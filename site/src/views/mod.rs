@@ -1,0 +1,154 @@
+//! Every page of the site, written with active (through Paquets' prelude).
+
+pub mod home;
+pub mod layout;
+pub mod pages;
+
+use paquets::prelude::*;
+
+use crate::brand::icon;
+use crate::i18n::{Head, Lang, Texts};
+use crate::routes::{Page as PageKind, Route};
+
+/// What a request needs to render a page.
+pub struct Ctx {
+    pub route: Route,
+    /// Absolute origin of the site (with the base path), for canonical and Open
+    /// Graph URLs, e.g. `https://maxlestage.github.io/FERRO`.
+    pub origin: String,
+    /// Play the opening animation (the home page, once per visit).
+    pub intro: bool,
+}
+
+impl Ctx {
+    pub fn t(&self) -> &'static Texts {
+        self.route.lang.texts()
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.route.lang
+    }
+
+    /// A section of the home page of the current language.
+    pub fn home(&self, anchor: &str) -> String {
+        let home = Route::new(self.lang(), PageKind::Home).href();
+        if anchor.is_empty() {
+            home
+        } else {
+            format!("{home}#{anchor}")
+        }
+    }
+}
+
+/// The page of a route.
+pub fn render(ctx: &Ctx) -> Page {
+    match ctx.route.page {
+        PageKind::Home => home::home(ctx),
+        PageKind::Legal => pages::legal(ctx),
+        PageKind::NotFound => pages::not_found(ctx),
+    }
+}
+
+// ----- Small pieces ----------------------------------------------------------------------
+
+/// Marks an element as revealed when it scrolls into view: `kind` is the movement
+/// (`up`, `left`, `right`, `zoom`, `blur`), `delay` in milliseconds staggers a group.
+pub fn reveal(element: Element, kind: &'static str, delay: usize) -> Element {
+    let element = element.attr("data-reveal", kind);
+    if delay == 0 {
+        element
+    } else {
+        element.style(format!("--d:{delay}ms"))
+    }
+}
+
+/// The heading of a section: number, label, title and lead.
+pub fn head(number: usize, head: &Head) -> Element {
+    div()
+        .class("head")
+        .child(reveal(
+            p().class("eyebrow")
+                .child(span().class("eyebrow__num").text(format!("{number:02}")))
+                .child(span().class("eyebrow__line").attr("aria-hidden", "true"))
+                .text(head.label),
+            "left",
+            0,
+        ))
+        .child(reveal(h2().class("head__title").text(head.title), "up", 80))
+        .child(reveal(p().class("head__lead").text(head.lead), "up", 160))
+}
+
+/// A section of the home page.
+pub fn section(id: &'static str, class: &'static str) -> Element {
+    html::section()
+        .id(id)
+        .class("section")
+        .class(class)
+        .attr("data-live", "")
+}
+
+/// A list of points, each ticked in turn.
+pub fn checklist(items: &[&'static str], class: &'static str) -> Element {
+    ul().class("checks")
+        .class(class)
+        .children(items.iter().enumerate().map(|(i, item)| {
+            reveal(
+                li().style(format!("--i:{i}"))
+                    .child(span().class("checks__box").child(icon("check")))
+                    .child(span().text(*item)),
+                "left",
+                0,
+            )
+            .style(format!("--i:{i};--d:{}ms", i * 55))
+        }))
+}
+
+/// A list of shell commands, as in a terminal.
+pub fn command_list(commands: &[&'static str]) -> Element {
+    ul().class("cli")
+        .children(commands.iter().enumerate().map(|(i, command)| {
+            reveal(
+                li().child(span().class("cli__prompt").text("$"))
+                    .child(code().text(*command)),
+                "up",
+                i * 70,
+            )
+        }))
+}
+
+/// Each letter rises in turn (CSS); `offset` chains several texts.
+pub fn split(text: &str, offset: usize) -> Element {
+    let mut root = span()
+        .class("split")
+        .attr("aria-label", text.to_owned())
+        .attr("role", "text");
+    let words: Vec<&str> = text.split(' ').collect();
+    // The index of the first letter of each word: one more per letter, and per space.
+    let mut next = offset;
+    let starts: Vec<usize> = words
+        .iter()
+        .map(|word| {
+            let start = next;
+            next += word.chars().count() + 1;
+            start
+        })
+        .collect();
+    for (w, (word, start)) in words.iter().zip(starts).enumerate() {
+        let letters = word.chars().enumerate().map(|(n, c)| {
+            span()
+                .class("ch")
+                .style(format!("--i:{}", start + n))
+                .text(c.to_string())
+        });
+        root = root.child(
+            span()
+                .class("word")
+                .attr("aria-hidden", "true")
+                .children(letters),
+        );
+        if w + 1 < words.len() {
+            root = root.text(" ");
+        }
+    }
+    root
+}
