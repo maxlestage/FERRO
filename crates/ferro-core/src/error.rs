@@ -65,6 +65,28 @@ pub enum Error {
     Archive(#[from] ferro_archive::ArchiveError),
     #[error("{failed} registr{} could not be refreshed (they keep their previous formulas)", if *failed == 1 { "y" } else { "ies" })]
     UpdateFailed { failed: usize },
+    #[error("there is nothing to roll back: no operation is left to undo")]
+    NothingToRollBack,
+    #[error("there is no operation #{0} in the history (see `ferro history`)")]
+    UnknownTransaction(i64),
+    #[error("operation #{id} {status}: it changed nothing, there is nothing to undo")]
+    NotCommitted { id: i64, status: &'static str },
+    #[error("operation #{id} was already rolled back by #{by}")]
+    AlreadyRolledBack { id: i64, by: i64 },
+    #[error(
+        "operation #{id} was made by an older FERRO, which did not keep what it changed: it cannot be undone"
+    )]
+    NoSnapshot { id: i64 },
+    #[error(
+        "operation #{id} cannot be undone: FERRO does not have the formula of {name} {version}, which was installed by FERRO 0.3 or older (`ferro install {name}` installs it again from its registry)"
+    )]
+    NoFormula {
+        id: i64,
+        name: String,
+        version: String,
+    },
+    #[error("{name} changed since operation #{id} ({now}): undo the later operations first")]
+    ChangedSince { id: i64, name: String, now: String },
     #[error("another FERRO is changing this installation: try again when it is done")]
     Busy,
     #[error("cannot {action} {path}: {source}")]

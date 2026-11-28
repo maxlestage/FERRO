@@ -37,10 +37,10 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.3.** FERRO instala, verifica, registra, actualiza y elimina binarios
-> precompilados, desde su registro oficial y desde los registros que añadas. Es
-> joven: el catálogo es pequeño, y la vuelta atrás, la compilación desde el código
-> fuente, los servicios y los bundles son las próximas fases de la
+> **Estado: 0.4.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> binarios precompilados, desde su registro oficial y desde los registros que añadas.
+> Es joven: el catálogo es pequeño, y la compilación desde el código fuente, los
+> registros firmados, los servicios y los bundles son las próximas fases de la
 > [hoja de ruta](docs/development/README.md#roadmap).
 
 ## Lo que hace FERRO
@@ -54,7 +54,7 @@ Installing ripgrep...
 | **Verifica** | Solo HTTPS, SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché |
 | **Extrae con seguridad** | Ninguna ruta sale del paquete: `..`, rutas absolutas, enlaces hostiles y archivos especiales se rechazan |
 | **Es transaccional** | Staging, validación y después activación; un fallo lo deshace todo y repone la versión anterior |
-| **Recuerda** | Estado local en SQLite, historial de operaciones (`history`) |
+| **Recuerda y deshace** | Estado local en SQLite, historial de operaciones (`history`), y `rollback` para deshacer cualquiera |
 | **Diagnostica** | `doctor` comprueba directorios, base de datos, `PATH`, paquetes y operaciones interrumpidas |
 | **Sin root** | Todo vive en `~/.ferro` |
 | **Habla JSON** | `--json` en cada comando |
@@ -88,6 +88,7 @@ ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep
 ferro history
+ferro rollback                   # deshacer la última operación
 ferro doctor
 ferro config set download.retries 5
 ```

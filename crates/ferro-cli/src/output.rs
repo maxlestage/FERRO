@@ -4,8 +4,8 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, SearchResult, Status, Step,
-    TapInfo, TapUpdate,
+    CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, Rollback, RollbackAction,
+    SearchResult, Status, Step, TapInfo, TapUpdate,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::json;
@@ -483,14 +483,28 @@ impl Output {
                 TransactionStatus::Failed => self.paint(RED, "failed"),
                 TransactionStatus::Started => self.paint(YELLOW, "interrupted"),
             };
-            self.line(&format!(
-                "#{:<4} {}  {:<9} {} {}  {status}",
+            let mut line = format!(
+                "#{:<4} {}  {:<9} {} {}",
                 record.id,
                 format_timestamp(record.started_at),
                 record.action,
                 record.package,
                 record.version
-            ));
+            );
+            if let Some(previous) = &record.previous_version {
+                line.push_str(&format!(" (was {previous})"));
+            }
+            line.push_str(&format!("  {status}"));
+            if let Some(reverted) = record.reverts {
+                line.push_str(&format!("  rollback of #{reverted}"));
+            }
+            if let Some(by) = record.reverted_by {
+                line.push_str(&format!(
+                    "  {}",
+                    self.paint(DIM, &format!("rolled back by #{by}"))
+                ));
+            }
+            self.line(&line);
             if let Some(detail) = &record.detail {
                 self.line(&format!("      {}", self.paint(DIM, detail)));
             }
@@ -498,6 +512,46 @@ impl Output {
         if history.is_empty() {
             self.hint("No operation yet.");
         }
+    }
+
+    /// What a rollback will do.
+    pub fn rollback_plan(&self, rollback: &Rollback, dry_run: bool) {
+        let target = &rollback.target;
+        self.banner();
+        self.note(&format!(
+            "Undoing #{}: {} {} {}",
+            target.id, target.action, target.package, target.version
+        ));
+        let what = match &rollback.action {
+            RollbackAction::Remove { name, version } => format!("  uninstall {name} {version}"),
+            RollbackAction::Restore {
+                formula, replaces, ..
+            } => {
+                let package = &formula.package;
+                match replaces {
+                    Some(now) => format!(
+                        "  install {} {} again, replacing {now}",
+                        package.name, package.version
+                    ),
+                    None => format!("  install {} {} again", package.name, package.version),
+                }
+            }
+        };
+        self.note(&what);
+        if dry_run {
+            self.note(&self.paint(BOLD, "Dry run: nothing was changed."));
+        }
+    }
+
+    pub fn rolled_back(&self, rollback: &Rollback, restored: Option<&InstalledPackage>) {
+        match restored {
+            Some(package) => self.done(&package.name, &format!("{} restored", package.version)),
+            None => self.done(
+                &rollback.target.package,
+                &format!("{} uninstalled", rollback.target.version),
+            ),
+        }
+        self.note(&self.paint(BOLD, &format!("Operation #{} undone.", rollback.target.id)));
     }
 
     pub fn doctor(&self, checks: &[Check]) {
@@ -589,6 +643,38 @@ pub fn size(bytes: u64) -> String {
         1_024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1_024.0),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
     }
+}
+
+/// The result of `ferro rollback`, for `--json`.
+pub fn rollback_json(
+    rollback: &Rollback,
+    restored: Option<&InstalledPackage>,
+    dry_run: bool,
+) -> serde_json::Value {
+    let action = match &rollback.action {
+        RollbackAction::Remove { name, version } => json!({
+            "uninstall": { "name": name, "version": version },
+        }),
+        RollbackAction::Restore {
+            formula,
+            registry,
+            replaces,
+            ..
+        } => json!({
+            "install": {
+                "name": formula.package.name,
+                "version": formula.package.version,
+                "registry": registry,
+                "replaces": replaces,
+            },
+        }),
+    };
+    json!({
+        "undoes": rollback.target,
+        "action": action,
+        "restored": restored,
+        "dry_run": dry_run,
+    })
 }
 
 /// The result of `ferro search`, for `--json`.
