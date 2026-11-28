@@ -58,7 +58,11 @@ jobs:
           "$FERRO_HOME/bin/bat" --version
           "$FERRO_HOME/bin/jq" --version
           PATH="$FERRO_HOME/bin:$PATH" $ferro doctor
+          $ferro search grep
+          $ferro outdated
+          $ferro pin jq && $ferro upgrade --dry-run && $ferro unpin jq
           $ferro uninstall ripgrep fd bat jq
+          $ferro cleanup --all
           test -z "$($ferro list)"
 
   site:

@@ -37,6 +37,12 @@ pub struct Plan {
     /// With `no_dependencies`: what the installed packages will miss.
     pub missing_dependencies: Vec<String>,
     pub force: bool,
+    /// An upgrade: installed versions are replaced.
+    pub upgrade: bool,
+    /// Upgrades: pinned packages left alone, `(name, pinned version)`.
+    pub held: Vec<(String, String)>,
+    /// Upgrades: packages that are already at their newest version.
+    pub up_to_date: Vec<String>,
 }
 
 impl Ferro {
@@ -55,7 +61,7 @@ impl Ferro {
         Ok(plan)
     }
 
-    fn visit(
+    pub(crate) fn visit(
         &self,
         formula: Formula,
         registry: String,
@@ -80,6 +86,18 @@ impl Ferro {
             return Ok(());
         }
         let installed = self.db.installed(&name)?;
+        // Installing another version of a pinned package is refused.
+        if installed.is_some()
+            && explicit
+            && options.force
+            && let Some(pinned) = self.db.pinned(&name)?
+            && pinned != formula.package.version
+        {
+            return Err(Error::Pinned {
+                name,
+                version: pinned,
+            });
+        }
         if let Some(installed) = &installed
             && !(explicit && options.force)
         {
