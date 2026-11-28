@@ -67,6 +67,52 @@ pub struct TransactionRecord {
     pub detail: Option<String>,
 }
 
+/// Where the formulas of a registry come from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TapKind {
+    /// Built into the `ferro` binary (the official registry).
+    Embedded,
+    /// A Git repository, cloned over HTTPS.
+    Git,
+    /// An archive (`.tar.gz`, `.tar.xz`, `.zip`) downloaded over HTTPS.
+    Archive,
+    /// A directory of this machine, read where it is.
+    Local,
+}
+
+impl TapKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TapKind::Embedded => "embedded",
+            TapKind::Git => "git",
+            TapKind::Archive => "archive",
+            TapKind::Local => "local",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "embedded" => Some(TapKind::Embedded),
+            "git" => Some(TapKind::Git),
+            "archive" => Some(TapKind::Archive),
+            "local" => Some(TapKind::Local),
+            _ => None,
+        }
+    }
+}
+
+/// A registry added with `ferro tap add`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Tap {
+    pub name: String,
+    pub kind: TapKind,
+    /// An address, or the path of a directory.
+    pub source: String,
+    pub added_at: i64,
+    pub updated_at: i64,
+}
+
 /// `2026-11-28 20:05:00 UTC` for seconds since the Unix epoch.
 pub fn format_timestamp(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
