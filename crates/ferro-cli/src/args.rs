@@ -65,6 +65,55 @@ pub enum Command {
         /// A package (`ripgrep`) or a formula file (`./tool.toml`)
         package: String,
     },
+    /// Search the registries
+    Search {
+        /// Words of a name or a description; nothing lists every package
+        query: Option<String>,
+        /// Only the packages of a category (`search`, `json`…)
+        #[arg(long)]
+        category: Option<String>,
+    },
+    /// List the installed packages that have a newer version
+    Outdated,
+    /// Upgrade installed packages to their newest version
+    Upgrade {
+        /// The packages to upgrade; none (or --all) upgrades everything
+        packages: Vec<String>,
+        /// Upgrade every installed package
+        #[arg(long, conflicts_with = "packages")]
+        all: bool,
+        /// Show what would be upgraded, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Hold a package at its installed version (`node`, or `node@22` to check it)
+    #[command(arg_required_else_help = true)]
+    Pin { package: String },
+    /// Release a pinned package
+    #[command(arg_required_else_help = true)]
+    Unpin { package: String },
+    /// List the pinned packages
+    Pins,
+    /// Remove the dependencies nothing needs any more
+    Autoremove {
+        /// Show what would be removed, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove leftovers of interrupted operations and unused cached artifacts
+    Cleanup {
+        /// Also remove the cached artifacts of installed packages
+        #[arg(long)]
+        all: bool,
+        /// Show what would be removed, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Manage the cache of downloaded artifacts
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
     /// Show the history of operations
     History {
         /// How many operations to show
@@ -80,6 +129,18 @@ pub enum Command {
     },
     /// Show the version of FERRO
     Version,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheCommand {
+    /// How much the cache holds
+    Info,
+    /// Every cached artifact, and the package it belongs to
+    List,
+    /// Remove the artifacts no installed package uses
+    Clean,
+    /// Remove every cached artifact
+    Clear,
 }
 
 #[derive(Debug, Subcommand)]
@@ -105,6 +166,30 @@ mod tests {
     #[test]
     fn the_command_line_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn maintenance_commands_are_parsed() {
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "upgrade"]).unwrap().command,
+            Command::Upgrade { all: false, .. }
+        ));
+        assert!(Cli::try_parse_from(["ferro", "upgrade", "git", "--all"]).is_err());
+        assert!(Cli::try_parse_from(["ferro", "pin"]).is_err());
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "search", "--category", "json"])
+                .unwrap()
+                .command,
+            Command::Search { query: None, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "cache", "clean"])
+                .unwrap()
+                .command,
+            Command::Cache {
+                command: CacheCommand::Clean
+            }
+        ));
     }
 
     #[test]

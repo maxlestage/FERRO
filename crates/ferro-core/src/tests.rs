@@ -1,3 +1,4 @@
+use ferro_installer::InstallError;
 use ferro_testkit::{TempDir, TestServer, publish_tool};
 
 use super::*;
@@ -337,4 +338,221 @@ fn the_doctor_finds_what_is_broken() {
     let (state, detail) = status(&world.ferro(), "registries");
     assert_eq!(state, Status::Warning);
     assert!(detail.contains("broken.toml"), "{detail}");
+}
+
+#[test]
+fn search_finds_packages_and_tells_which_are_installed() {
+    let world = World::new();
+    world.publish("grepper", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["grepper"], InstallOptions::default()).unwrap();
+    let results = ferro.search("grep", None).unwrap();
+    let found: Vec<(&str, Option<&str>)> = results
+        .iter()
+        .map(|r| {
+            (
+                r.found.formula.package.name.as_str(),
+                r.installed.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(found, [("grepper", Some("1.0.0")), ("ripgrep", None)]);
+    assert!(ferro.search("zzz", None).unwrap().is_empty());
+}
+
+#[test]
+fn upgrades_replace_older_versions_and_respect_pins() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    world.publish("library", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "library"], InstallOptions::default()).unwrap();
+    assert!(ferro.outdated().unwrap().is_empty());
+
+    // New versions are published; app 2 needs a package it did not need before.
+    drop(ferro);
+    world.publish("app", "2.0.0", &["extra"]);
+    world.publish("library", "1.1.0", &[]);
+    world.publish("extra", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    let outdated = ferro.outdated().unwrap();
+    let summary: Vec<(&str, &str, &str, bool)> = outdated
+        .iter()
+        .map(|o| {
+            (
+                o.name.as_str(),
+                o.installed.as_str(),
+                o.available.as_str(),
+                o.major,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("app", "1.0.0", "2.0.0", true),
+            ("library", "1.0.0", "1.1.0", false)
+        ]
+    );
+
+    // A pinned package is held, and cannot be replaced by another version.
+    assert_eq!(
+        ferro.pin("library").unwrap(),
+        ("library".to_owned(), "1.0.0".to_owned())
+    );
+    assert!(matches!(
+        ferro.pin("library@2"),
+        Err(Error::PinMismatch { .. })
+    ));
+    assert!(matches!(
+        ferro.pin("absent"),
+        Err(Error::Install(InstallError::NotInstalled { .. }))
+    ));
+    assert_eq!(
+        ferro.outdated().unwrap()[1].pinned.as_deref(),
+        Some("1.0.0")
+    );
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    assert!(matches!(
+        ferro.plan_install(&targets(&["library"]), force),
+        Err(Error::Pinned { .. })
+    ));
+
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    assert_eq!(names(&plan), [("extra", false), ("app", true)]);
+    assert_eq!(plan.steps[1].replaces.as_deref(), Some("1.0.0"));
+    assert_eq!(plan.held, [("library".to_owned(), "1.0.0".to_owned())]);
+    ferro.install(&plan, &mut Silent).unwrap();
+    let versions: Vec<(String, String)> = ferro
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.name, p.version))
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            ("app".to_owned(), "2.0.0".to_owned()),
+            ("extra".to_owned(), "1.0.0".to_owned()),
+            ("library".to_owned(), "1.0.0".to_owned()),
+        ]
+    );
+    assert!(!ferro.paths().package_dir("app", "1.0.0").exists());
+
+    // Released, it is upgraded; asking for a package that is up to date is fine.
+    assert!(ferro.unpin("library").unwrap());
+    assert!(!ferro.unpin("library").unwrap());
+    let plan = ferro
+        .plan_upgrade(&["library".to_owned(), "app".to_owned()])
+        .unwrap();
+    assert_eq!(names(&plan), [("library", true)]);
+    assert_eq!(plan.up_to_date, ["app"]);
+    ferro.install(&plan, &mut Silent).unwrap();
+    assert!(ferro.outdated().unwrap().is_empty());
+    assert!(matches!(
+        ferro.plan_upgrade(&["absent".to_owned()]),
+        Err(Error::Install(InstallError::NotInstalled { .. }))
+    ));
+}
+
+#[test]
+fn a_pin_goes_with_its_package() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    ferro.pin("tool@1").unwrap();
+    assert_eq!(ferro.pins().unwrap().len(), 1);
+    ferro.uninstall("tool", false).unwrap();
+    assert!(ferro.pins().unwrap().is_empty());
+}
+
+#[test]
+fn autoremove_takes_the_dependencies_nothing_needs() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &["library"]);
+    world.publish("library", "1.0.0", &["base"]);
+    world.publish("base", "1.0.0", &[]);
+    world.publish("kept", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "kept"], InstallOptions::default()).unwrap();
+    assert!(ferro.plan_autoremove().unwrap().is_empty());
+
+    ferro.uninstall("app", false).unwrap();
+    let plan: Vec<String> = ferro
+        .plan_autoremove()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(plan, ["library", "base"]);
+    assert_eq!(ferro.list().unwrap().len(), 3, "planning changes nothing");
+    let removed: Vec<String> = ferro
+        .autoremove()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(removed, ["library", "base"]);
+    let left: Vec<String> = ferro.list().unwrap().into_iter().map(|p| p.name).collect();
+    assert_eq!(left, ["kept"], "a package asked for stays");
+}
+
+#[test]
+fn cleanup_removes_leftovers_and_unused_artifacts() {
+    let world = World::new();
+    world.publish("used", "1.0.0", &[]);
+    world.publish("gone", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["used", "gone"], InstallOptions::default()).unwrap();
+    ferro.uninstall("gone", false).unwrap();
+    let paths = ferro.paths().clone();
+    std::fs::create_dir_all(paths.tmp().join("txn-41")).unwrap();
+    std::fs::write(paths.tmp().join("txn-41/file"), "12345").unwrap();
+    std::fs::write(paths.downloads().join("abc.part"), "123").unwrap();
+    let entries = ferro.cache_entries().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.iter().filter(|e| e.package.is_some()).count(), 1);
+
+    let preview = ferro.cleanup(false, true).unwrap();
+    assert_eq!(
+        (
+            preview.leftovers,
+            preview.partial_downloads,
+            preview.cache_files
+        ),
+        (1, 1, 1)
+    );
+    assert!(preview.bytes >= 8);
+    assert!(
+        paths.tmp().join("txn-41").exists(),
+        "a dry run changes nothing"
+    );
+
+    let done = ferro.cleanup(false, false).unwrap();
+    assert_eq!(done, preview);
+    assert!(std::fs::read_dir(paths.tmp()).unwrap().next().is_none());
+    assert!(
+        std::fs::read_dir(paths.downloads())
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert_eq!(
+        ferro.cache_usage().files,
+        1,
+        "the artifact of an installed package stays"
+    );
+    assert_eq!(ferro.cleanup(true, false).unwrap().cache_files, 1);
+    assert_eq!(ferro.cache_usage().files, 0);
+    assert_eq!(ferro.cleanup(false, false).unwrap(), Cleanup::default());
+    assert!(
+        ferro
+            .doctor()
+            .iter()
+            .all(|c| c.name == "PATH" || c.status == Status::Ok)
+    );
 }

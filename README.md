@@ -37,16 +37,18 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.1, the Core Installer.** FERRO installs, verifies, records and removes
-> precompiled binaries. It is young: the catalog is small, and updates, search,
-> builds from source, services and bundles are the next phases of the
-> [roadmap](docs/development/README.md#roadmap).
+> **Status: 0.2.** FERRO installs, verifies, records, upgrades and removes
+> precompiled binaries. It is young: the catalog is small, and third-party
+> registries, rollback, builds from source, services and bundles are the next phases
+> of the [roadmap](docs/development/README.md#roadmap).
 
-## What 0.1 does
+## What FERRO does
 
 | | |
 |---|---|
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first |
+| **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version |
+| **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
 | **Extracts safely** | No path leaves the package: `..`, absolute paths, hostile links and special files are refused |
 | **Is transactional** | Staging, validation, then activation; a failure undoes everything and puts the previous version back |
@@ -76,6 +78,9 @@ Prebuilt binaries for the four platforms are produced by the
 ferro install ripgrep            # a package of the official registry
 ferro install ./tool.toml        # or your own formula
 ferro install jq --dry-run       # what would happen
+ferro search grep
+ferro outdated && ferro upgrade
+ferro pin ripgrep
 ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep

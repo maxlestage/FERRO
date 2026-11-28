@@ -41,10 +41,13 @@ on every platform.
 | 1. Foundation | Workspace, CLI, configuration, types, SQLite, directories, logs, `doctor`, `config` | **Done (0.1)** |
 | 2. Installation | Downloads, SHA-256, safe extraction, binaries, links, `install`, `uninstall`, `list`, `info` | **Done (0.1)** |
 | 3. Formulas | FFM, TOML parser, validation, installing from a formula | **Done (0.1)** for binaries |
-| 4. Registry | Official registry, index, `search`, synchronization, third-party registries (`tap`) | Started: embedded official registry, local registries |
-| 5. Resolver | Version constraints, conflicts, installation plans | Started: transitive dependencies, cycles |
-| 6. Transactions | Staging, atomic activation, history, `rollback`, cleanup | Started: staging, undo on failure, history |
+| 4. Registry | Official registry, index, `search`, synchronization, third-party registries (`tap`) | Started: embedded official registry, local registries, `search` (0.2). Next: `tap`, `update` |
+| 5. Resolver | Version constraints, conflicts, installation plans | Started: transitive dependencies, cycles, upgrade plans (0.2) |
+| 6. Transactions | Staging, atomic activation, history, `rollback`, cleanup | Started: staging, undo on failure, history, `cleanup` (0.2). Next: `rollback` |
 | 7. Build engine | Cargo, Make, CMake, Meson, parallel builds, build cache | |
 | 8. Advanced security | Signed registries and artifacts, keys, audits, isolation, provenance | |
-| 9. Environments | Bundles: export, import, diff, sync; pinning | |
+| 9. Environments | Bundles: export, import, diff, sync; pinning | Started: `pin`, `unpin`, `pins` (0.2) |
 | 10. Ecosystem | TUI, services, community registry, formula tools, stable release | |
+
+Also in 0.2: `outdated`, `upgrade`, `autoremove` and `cache` (`info`, `list`,
+`clean`, `clear`).

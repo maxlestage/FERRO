@@ -404,3 +404,121 @@ fn doctor_and_config() {
     assert_eq!(world.ok(&["install", "tool", "--quiet"]), "");
     assert_eq!(world.ok(&["list", "--quiet"]), "tool\n");
 }
+
+#[test]
+fn search_outdated_upgrade_and_pins() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &[]);
+    world.ok(&["install", "app", "tool"]);
+
+    let search = world.ok(&["search", "app"]);
+    assert!(
+        search.starts_with("app")
+            && search.contains("(installed 1.0.0)")
+            && search.contains("[test]"),
+        "{search}"
+    );
+    let all = world.json(&["search"]);
+    assert!(all.as_array().unwrap().len() >= 6, "{all}");
+    assert_eq!(
+        world.json(&["search", "--category", "json"])[0]["name"],
+        "jq"
+    );
+    assert_eq!(world.ok(&["search", "zzzz"]), "");
+
+    assert_eq!(world.ok(&["outdated"]), "");
+    world.publish("app", "2.0.0", &[]);
+    world.publish("tool", "1.1.0", &[]);
+    let outdated = world.ok(&["outdated"]);
+    assert!(
+        outdated.contains("app            1.0.0 → 2.0.0  (major)"),
+        "{outdated}"
+    );
+    assert!(
+        outdated.contains("tool           1.0.0 → 1.1.0"),
+        "{outdated}"
+    );
+
+    let pinned = world.ok(&["pin", "tool"]);
+    assert!(pinned.contains("tool         pinned at 1.0.0"), "{pinned}");
+    assert!(world.ok(&["pins"]).starts_with("tool           1.0.0"));
+    assert!(world.fails(&["pin", "app@3"]).contains("which is not `3`"));
+
+    let preview = world.ok(&["upgrade", "--dry-run"]);
+    assert!(
+        preview.contains("tool is pinned at 1.0.0: left alone"),
+        "{preview}"
+    );
+    assert!(
+        preview.contains("app 2.0.0 (test), replaces 1.0.0"),
+        "{preview}"
+    );
+    let upgraded = world.ok(&["upgrade"]);
+    assert!(
+        upgraded.contains("✓ app          1.0.0 → 2.0.0")
+            && upgraded.contains("1 package upgraded."),
+        "{upgraded}"
+    );
+    assert_eq!(world.run_installed("app"), "app 2.0.0");
+    assert_eq!(world.run_installed("tool"), "tool 1.0.0");
+
+    assert!(world.ok(&["unpin", "tool"]).contains("unpinned"));
+    assert!(world.ok(&["unpin", "tool"]).contains("was not pinned"));
+    let upgraded = world.json(&["upgrade", "tool"]);
+    assert_eq!(upgraded["installed"][0]["version"], "1.1.0");
+    assert!(world.ok(&["upgrade"]).contains("Everything is up to date."));
+    assert!(
+        world
+            .fails(&["upgrade", "absent"])
+            .contains("absent is not installed")
+    );
+}
+
+#[test]
+fn autoremove_cleanup_and_cache() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &["library"]);
+    world.publish("library", "1.0.0", &[]);
+    world.ok(&["install", "app"]);
+    assert!(world.ok(&["autoremove"]).contains("No unused dependency."));
+    world.ok(&["uninstall", "app"]);
+    assert!(
+        world
+            .ok(&["autoremove", "--dry-run"])
+            .contains("library 1.0.0")
+    );
+    assert!(world.ok(&["autoremove"]).contains("1 package removed."));
+    assert_eq!(world.ok(&["list"]), "");
+
+    let info = world.ok(&["cache", "info"]);
+    assert!(info.starts_with("2 artifact(s)"), "{info}");
+    let list = world.ok(&["cache", "list"]);
+    assert_eq!(list.matches("unused").count(), 2, "{list}");
+    world.ok(&["install", "app"]);
+    assert_eq!(world.ok(&["cache", "list"]).matches("unused").count(), 0);
+
+    std::fs::write(world.home().join("downloads/x.part"), "partial").unwrap();
+    let preview = world.ok(&["cleanup", "--dry-run"]);
+    assert!(
+        preview.contains("1 unfinished download(s) would be removed"),
+        "{preview}"
+    );
+    let done = world.json(&["cleanup"]);
+    assert_eq!(done["cleanup"]["partial_downloads"], 1);
+    assert_eq!(done["cleanup"]["cache_files"], 0);
+    assert!(world.ok(&["cleanup"]).contains("Nothing to clean up."));
+    assert!(
+        world
+            .ok(&["cleanup", "--all"])
+            .contains("2 cached artifact(s) removed")
+    );
+    assert_eq!(world.json(&["cache", "info"])["files"], 0);
+    world.ok(&["uninstall", "app", "library"]);
+    world.ok(&["install", "app"]);
+    assert!(
+        world
+            .ok(&["cache", "clear"])
+            .contains("2 artifact(s) removed")
+    );
+}

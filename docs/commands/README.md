@@ -1,13 +1,19 @@
 # Commands
 
-FERRO 0.1 is the *Core Installer*: it installs, verifies, records and removes
-precompiled binaries.
+FERRO 0.2 installs, verifies, records, upgrades and removes precompiled binaries.
 
 ```sh
 ferro install ripgrep fd      # install packages
 ferro uninstall fd            # remove one
 ferro list                    # what is installed
 ferro info jq                 # what is known about a package
+ferro search grep             # find packages
+ferro outdated                # what has a newer version
+ferro upgrade                 # upgrade everything (pinned packages excepted)
+ferro pin ripgrep             # hold a package at its version
+ferro autoremove              # remove dependencies nothing needs
+ferro cleanup                 # remove leftovers and unused cached files
+ferro cache info              # the cache of downloaded artifacts
 ferro history                 # what was done
 ferro doctor                  # is the installation healthy?
 ferro config list             # the settings
@@ -61,6 +67,54 @@ needs and which ones were installed as dependencies.
 The description, license, registry, platforms, dependencies, commands, the artifact
 for this machine with its SHA-256, and whether it is installed.
 
+## `ferro search [query]`
+
+Searches every registry: the name first (exact, then starting with the query, then
+containing it), then the categories, then the descriptions. Without a query, every
+package is listed. `--category <name>` keeps the packages of a category. Installed
+packages are marked.
+
+## `ferro outdated`
+
+The installed packages that have a newer version in their registry: installed and
+available versions, `(major)` when the major version changes, and the pin when there
+is one. Packages installed from a formula file are not compared.
+
+## `ferro upgrade [package]...`
+
+Upgrades the packages named, or every installed package (also `--all`). New
+dependencies of the new versions are installed first. A pinned package is left
+alone, and said so. Each upgrade is a transaction like an installation: if it fails,
+the previous version is put back. Unlike `install --force`, an upgrade never
+replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
+
+## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
+
+`pin` holds an installed package at its version: `upgrade` leaves it alone, and
+`install --force` refuses another version. `ferro pin node@22` also checks that the
+installed version is a 22.x.y. `unpin` releases it; `pins` lists them. Uninstalling a
+package releases its pin.
+
+## `ferro autoremove`
+
+Removes the packages that were installed as dependencies and that no installed
+package needs any more, including dependencies of dependencies. Packages you asked
+for, and pinned ones, stay. `--dry-run` shows the list.
+
+## `ferro cleanup`
+
+Removes what interrupted operations left (staging directories, unfinished
+downloads), closes them in the history, and removes the cached artifacts no
+installed package uses. `--all` also removes the cached artifacts of installed
+packages (they are downloaded again if needed). `--dry-run` shows what would go and
+the space it would free.
+
+## `ferro cache info|list|clean|clear`
+
+`info`: how many artifacts and how much space. `list`: each artifact, its size and
+the installed package it belongs to (or `unused`). `clean`: the same as
+`ferro cleanup`. `clear`: removes every cached artifact.
+
 ## `ferro history`
 
 The last operations, most recent first (`--limit <n>`, 20 by default): installation
@@ -99,8 +153,8 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.1 yet
+## Not in 0.2 yet
 
-`update`, `upgrade`, `search`, `outdated`, `cleanup`, `autoremove`, `cache`, `pin`,
-`tap`, `formula`, `build`, `services`, `bundle`, `rollback`, `ui` and `completions`
-belong to the next phases: see the [roadmap](../development/README.md#roadmap).
+`update`, `tap`, `formula`, `build`, `services`, `bundle`, `rollback`, `ui` and
+`completions` belong to the next phases: see the
+[roadmap](../development/README.md#roadmap).

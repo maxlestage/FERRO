@@ -208,6 +208,57 @@ impl RegistrySet {
         })
     }
 
+    /// The packages matching `query` (in their name, description or categories), and
+    /// in `category` when one is given; the newest version of each, most relevant
+    /// first. An empty query lists everything (of the category).
+    pub fn search(&self, query: &str, category: Option<&str>) -> Vec<Found> {
+        let query = query.trim().to_lowercase();
+        let category = category.map(|c| c.trim().to_lowercase());
+        // The newest formula of each package of each registry.
+        let mut newest: Vec<(&str, &Formula, Version)> = Vec::new();
+        for (registry, formula) in self.formulas() {
+            let Ok(version) = parse_version(&formula.package.version) else {
+                continue;
+            };
+            let same = newest
+                .iter_mut()
+                .find(|(r, f, _)| *r == registry && f.package.name == formula.package.name);
+            match same {
+                Some(entry) if entry.2 < version => *entry = (registry, formula, version),
+                Some(_) => {}
+                None => newest.push((registry, formula, version)),
+            }
+        }
+        let mut hits: Vec<(u32, Found)> = newest
+            .into_iter()
+            .filter(|(_, formula, _)| {
+                category.as_ref().is_none_or(|wanted| {
+                    formula
+                        .package
+                        .categories
+                        .iter()
+                        .any(|c| c.to_lowercase() == *wanted)
+                })
+            })
+            .filter_map(|(registry, formula, _)| {
+                let score = relevance(formula, &query)?;
+                Some((
+                    score,
+                    Found {
+                        registry: registry.to_owned(),
+                        formula: formula.clone(),
+                    },
+                ))
+            })
+            .collect();
+        hits.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.formula.package.name.cmp(&b.1.formula.package.name))
+                .then_with(|| a.1.registry.cmp(&b.1.registry))
+        });
+        hits.into_iter().map(|(_, found)| found).collect()
+    }
+
     /// Known names close to `name`.
     fn suggestions(&self, name: &str) -> Vec<String> {
         let mut names: Vec<String> = self
@@ -222,6 +273,29 @@ impl RegistrySet {
         names.truncate(3);
         names
     }
+}
+
+/// How well a formula matches a query (lowercase); `None` when it does not.
+fn relevance(formula: &Formula, query: &str) -> Option<u32> {
+    if query.is_empty() {
+        return Some(1);
+    }
+    let package = &formula.package;
+    let name = package.name.as_str();
+    let score = if name == query {
+        100
+    } else if name.starts_with(query) {
+        80
+    } else if name.contains(query) {
+        60
+    } else if package.categories.iter().any(|c| c.to_lowercase() == query) {
+        40
+    } else if package.description.to_lowercase().contains(query) {
+        20
+    } else {
+        return None;
+    };
+    Some(score)
 }
 
 fn read_sorted(directory: &Path) -> Vec<std::path::PathBuf> {
@@ -370,6 +444,47 @@ bin = ["{name}"]
         );
         // A version only one of them has is not ambiguous.
         assert_eq!(set.find(&spec("ripgrep@99")).unwrap().registry, "community");
+    }
+
+    #[test]
+    fn search_ranks_names_before_descriptions() {
+        let dir = TempDir::new("search");
+        write_formula(dir.path(), "community", "grepper", "1.0.0");
+        write_formula(dir.path(), "community", "grepper", "1.5.0");
+        write_formula(dir.path(), "community", "zgrep", "1.0.0");
+        let set = RegistrySet::load(dir.path());
+        let names = |hits: Vec<Found>| -> Vec<(String, String)> {
+            hits.into_iter()
+                .map(|f| (f.formula.package.name, f.formula.package.version))
+                .collect()
+        };
+        // An exact name, then a name that starts with it, then one that contains it.
+        let hits = names(set.search("grep", None));
+        assert_eq!(
+            hits[0],
+            ("grepper".to_owned(), "1.5.0".to_owned()),
+            "{hits:?}"
+        );
+        let containing: Vec<&str> = hits[1..].iter().map(|h| h.0.as_str()).collect();
+        assert_eq!(containing, ["ripgrep", "zgrep"]);
+        // A description: ripgrep says "regex pattern".
+        let hits = names(set.search("REGEX", None));
+        assert_eq!(hits, [("ripgrep".to_owned(), "16.0.0".to_owned())]);
+        assert!(set.search("nothing-matches-this", None).is_empty());
+        // Categories filter, and an empty query lists everything.
+        let json = names(set.search("", Some("json")));
+        assert_eq!(json, [("jq".to_owned(), "1.8.2".to_owned())]);
+        let search: Vec<String> = names(set.search("", Some("search")))
+            .into_iter()
+            .map(|h| h.0)
+            .collect();
+        assert_eq!(search, ["fd", "ripgrep"]);
+        assert_eq!(set.search("", None).len(), 6);
+        assert_eq!(
+            names(set.search("json", None))[0].0,
+            "jq",
+            "a category matches"
+        );
     }
 
     #[test]
