@@ -3,7 +3,7 @@
 
 use paquets::prelude::*;
 
-use super::layout::layout;
+use super::layout::{layout, layout_app};
 use super::{Ctx, reveal};
 use crate::brand::icon;
 use crate::i18n::Lang;
@@ -57,6 +57,49 @@ pub fn legal(ctx: &Ctx) -> Page {
     layout(ctx, t.legal_title, t.legal_lead, content)
 }
 
+/// The interactive demo: a canvas that egui takes over, filling the screen under the
+/// navigation. Until the bundle has started, and in browsers that cannot run it, the
+/// page says what the demo is.
+pub fn demo(ctx: &Ctx) -> Page {
+    let t = ctx.t();
+    let content = main().class("play").child(
+        div()
+            .class("play__stage")
+            .child(
+                div()
+                    .class("play__intro")
+                    .child(div().class("play__ring").attr("aria-hidden", "true"))
+                    .child(h1().class("play__title").text(t.demo.title))
+                    .child(p().class("play__lead").text(t.demo.lead))
+                    .child(p().class("play__loading").text(t.demo_loading))
+                    .child(p().class("play__failed").text(t.demo_failed))
+                    .child(
+                        a().class("btn btn--ghost btn--sm")
+                            .href(ctx.home("demo"))
+                            .child(icon("arrow"))
+                            .child(span().text(t.back_home)),
+                    ),
+            )
+            .child(
+                canvas()
+                    .class("play__canvas")
+                    .id("ferro-playground")
+                    .attr("aria-label", t.demo.label),
+            ),
+    );
+    let page = layout_app(ctx, t.demo_page_title, t.demo.lead, content);
+    match &ctx.play {
+        // The bundle starts by itself once loaded (its `start` function).
+        Some((js, wasm)) => {
+            let (js, wasm) = (link(js), link(wasm));
+            page.head(format!(
+                r#"<link rel="modulepreload" href="{js}"/><link rel="preload" href="{wasm}" as="fetch" type="application/wasm" crossorigin=""/><script type="module">import init from "{js}";init({{module_or_path:"{wasm}"}});</script>"#
+            ))
+        }
+        None => page,
+    }
+}
+
 fn lost(ctx: &Ctx, actions: Element) -> Element {
     let t = ctx.t();
     main().class("lost").child(
@@ -94,6 +137,7 @@ pub fn language_picker(origin: &str, target: &str) -> Page {
         route: Route::new(Lang::En, PageKind::NotFound),
         origin: origin.to_owned(),
         intro: false,
+        play: None,
     };
     let t = ctx.t();
     let content = main()

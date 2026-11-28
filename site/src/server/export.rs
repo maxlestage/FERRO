@@ -35,6 +35,9 @@ pub async fn export(out: &Path, base_path: &str, site_url: Option<String>) -> io
     if !dir.join("pkg").is_dir() {
         eprintln!("warning: pkg/ is missing: the pages will not be animated (see README.md)");
     }
+    if !dir.join("play").is_dir() {
+        eprintln!("warning: play/ is missing: the demo will not start (see README.md)");
+    }
     let site_url = site_url
         .filter(|u| !u.trim().is_empty())
         .unwrap_or_else(|| default_site_url(base));
@@ -108,15 +111,17 @@ pub async fn export(out: &Path, base_path: &str, site_url: Option<String>) -> io
         let body = get(file.to_owned(), 200).await?;
         write(file, body.as_bytes())?;
     }
-    let root = dir.join("pkg");
-    for file in files(&root) {
-        let relative = file.strip_prefix(&root).map_err(io::Error::other)?;
-        let url = format!("pkg/{}", relative.to_string_lossy().replace('\\', "/"));
-        // wasm-bindgen's own files, not needed to run the bundle.
-        if url.ends_with(".gitignore") || url.ends_with("package.json") {
-            continue;
+    for folder in ["pkg", "play"] {
+        let root = dir.join(folder);
+        for file in files(&root) {
+            let relative = file.strip_prefix(&root).map_err(io::Error::other)?;
+            let url = format!("{folder}/{}", relative.to_string_lossy().replace('\\', "/"));
+            // wasm-bindgen's own files, not needed to run the bundles.
+            if url.ends_with(".gitignore") || url.ends_with("package.json") {
+                continue;
+            }
+            write(&url, &std::fs::read(&file)?)?;
         }
-        write(&url, &std::fs::read(&file)?)?;
     }
     // Files are served as they are: no Jekyll processing on GitHub Pages.
     write(".nojekyll", b"")?;

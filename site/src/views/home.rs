@@ -8,6 +8,7 @@ use crate::brand::{github, icon, wordmark};
 use crate::data::{
     BUNDLE_COMMANDS, COMMANDS, FORMULA, MODULES, PRODUCTS, REPO, SERVICE_COMMANDS, TAP_COMMANDS,
 };
+use crate::routes::{Page as PageKind, Route};
 
 fn external(link: Element) -> Element {
     link.attr("target", "_blank").attr("rel", "noopener")
@@ -73,6 +74,12 @@ fn hero(ctx: &Ctx) -> Element {
                                         .attr("data-sparks", "")
                                         .child(span().text(t.cta_explore))
                                         .child(icon("arrow")),
+                                )
+                                .child(
+                                    a().class("btn btn--ghost")
+                                        .href(Route::new(ctx.lang(), PageKind::Demo).href())
+                                        .child(icon("play"))
+                                        .child(span().text(t.demo_cta)),
                                 )
                                 .child(
                                     external(a().class("btn btn--ghost").href(REPO))
@@ -254,6 +261,85 @@ fn commands(ctx: &Ctx) -> Element {
     )))
 }
 
+// ----- Interactive demo ------------------------------------------------------------------
+
+/// A still of the demo, animated in CSS: the real one opens on its own page.
+fn mock() -> Element {
+    let row = |name: &'static str, class: &'static str| {
+        div()
+            .class("mock__row")
+            .class(class)
+            .child(
+                div()
+                    .class("mock__text")
+                    .child(code().text(name))
+                    .child(i())
+                    .child(span().class("mock__bar").child(i())),
+            )
+            .child(span().class("mock__button"))
+    };
+    div()
+        .class("mock")
+        .attr("aria-hidden", "true")
+        .child(
+            div()
+                .class("mock__tabs")
+                .child(i().class("is-active"))
+                .child(i())
+                .child(i())
+                .child(i()),
+        )
+        .child(row("git", "mock__row--done"))
+        .child(row("ripgrep", "mock__row--busy"))
+        .child(row("fd", "mock__row--idle"))
+        .child(
+            div()
+                .class("mock__term")
+                .child(code().class("mock__line").text("$ ferro install ripgrep"))
+                .child(
+                    code()
+                        .class("mock__line mock__line--ok")
+                        .text("✓ ripgrep installed"),
+                ),
+        )
+        .child(span().class("mock__tap"))
+}
+
+fn demo(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    let href = Route::new(ctx.lang(), PageKind::Demo).href();
+    section("demo", "demo").child(
+        wrap().child(head(4, &t.demo)).child(
+            div()
+                .class("duo")
+                .child(reveal(
+                    a().class("demo__preview")
+                        .href(href.clone())
+                        .attr("aria-label", t.demo_cta)
+                        .attr("data-tilt", "")
+                        .child(div().class("demo__halo").attr("aria-hidden", "true"))
+                        .child(mock()),
+                    "zoom",
+                    0,
+                ))
+                .child(
+                    div()
+                        .class("demo__side")
+                        .child(checklist(&t.demo_points, ""))
+                        .child(reveal(
+                            a().class("btn btn--fire btn--lg")
+                                .href(href)
+                                .attr("data-sparks", "")
+                                .child(icon("play"))
+                                .child(span().text(t.demo_cta)),
+                            "up",
+                            200,
+                        )),
+                ),
+        ),
+    )
+}
+
 // ----- Smart installation ----------------------------------------------------------------
 
 fn install(ctx: &Ctx) -> Element {
@@ -261,7 +347,7 @@ fn install(ctx: &Ctx) -> Element {
     let icons = ["package", "hammer", "archive", "git", "laptop"];
     section("install", "install").child(
         wrap()
-            .child(head(4, &t.install))
+            .child(head(5, &t.install))
             .child(
                 ol().class("pipe")
                     .attr("aria-label", t.install.label)
@@ -360,7 +446,7 @@ fn graph(label: &'static str) -> Element {
 fn resolver(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("resolver", "resolver").child(
-        wrap().child(head(5, &t.resolver)).child(
+        wrap().child(head(6, &t.resolver)).child(
             div()
                 .class("duo")
                 .child(reveal(
@@ -409,7 +495,7 @@ fn formula(ctx: &Ctx) -> Element {
         }
     });
     section("formula", "formula").child(
-        wrap().child(head(6, &t.formula)).child(
+        wrap().child(head(7, &t.formula)).child(
             div()
                 .class("duo duo--code")
                 .child(
@@ -456,7 +542,7 @@ fn taps(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let kinds = ["official", "community", "private", "local", "git"];
     section("taps", "taps").child(
-        wrap().child(head(7, &t.taps)).child(
+        wrap().child(head(8, &t.taps)).child(
             div()
                 .class("duo")
                 .child(
@@ -496,7 +582,7 @@ fn taps(ctx: &Ctx) -> Element {
 fn security(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("security", "security").child(
-        wrap().child(head(8, &t.security)).child(
+        wrap().child(head(9, &t.security)).child(
             div()
                 .class("duo")
                 .child(
@@ -538,7 +624,7 @@ fn services(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let names = ["postgresql", "redis", "nginx"];
     section("services", "services").child(
-        wrap().child(head(9, &t.services)).child(
+        wrap().child(head(10, &t.services)).child(
             div()
                 .class("duo")
                 .child(
@@ -601,7 +687,7 @@ fn performance(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let packages = ["git", "ripgrep", "fd", "node"];
     section("performance", "performance").child(
-        wrap().child(head(10, &t.performance)).child(
+        wrap().child(head(11, &t.performance)).child(
             div()
                 .class("duo")
                 .child(
@@ -663,7 +749,7 @@ fn bundle(ctx: &Ctx) -> Element {
     };
     section("bundle", "bundle").child(
         wrap()
-            .child(head(11, &t.bundle))
+            .child(head(12, &t.bundle))
             .child(
                 reveal(div().class("transfer"), "zoom", 0)
                     .attr("aria-hidden", "true")
@@ -703,7 +789,7 @@ fn bundle(ctx: &Ctx) -> Element {
 fn architecture(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("architecture", "architecture").child(
-        wrap().child(head(12, &t.architecture)).child(
+        wrap().child(head(13, &t.architecture)).child(
             ol().class("modules")
                 .children(MODULES.iter().zip(t.module_roles).enumerate().map(
                     |(n, (name, role))| {
@@ -732,7 +818,7 @@ fn ecosystem(ctx: &Ctx) -> Element {
         "terminal", "globe", "book", "hammer", "shield", "package", "window",
     ];
     section("ecosystem", "ecosystem").child(
-        wrap().child(head(13, &t.ecosystem)).child(
+        wrap().child(head(14, &t.ecosystem)).child(
             ol().class("products").children(
                 PRODUCTS
                     .iter()
@@ -768,7 +854,7 @@ fn ecosystem(ctx: &Ctx) -> Element {
 fn platforms(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let icons = ["laptop", "terminal", "window"];
-    section("platforms", "platforms").child(wrap().child(head(14, &t.platforms)).child(
+    section("platforms", "platforms").child(wrap().child(head(15, &t.platforms)).child(
         div().class("grid grid--three").children(
             t.platform_list.iter().zip(icons).enumerate().map(
                 |(n, ((name, stage, text), icon_name))| {
@@ -848,6 +934,7 @@ pub fn home(ctx: &Ctx) -> Page {
         .child(vision(ctx))
         .child(features(ctx))
         .child(commands(ctx))
+        .child(demo(ctx))
         .child(install(ctx))
         .child(resolver(ctx))
         .child(formula(ctx))

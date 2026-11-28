@@ -282,7 +282,7 @@ fn menu_events() {
         }
     });
     on_passive(&window(), "resize", |_: web_sys::Event| {
-        if matches("(min-width: 1000px)") {
+        if matches("(min-width: 1100px)") {
             close_menu();
         }
     });
