@@ -1,0 +1,240 @@
+//! The whole site through Paquets' in-memory test client: every page of every
+//! language, the redirections, the sitemap, the images and the installable app.
+
+use std::sync::Arc;
+
+use ferro_site::data::COMMANDS;
+use ferro_site::routes::{Lang, Page, Route};
+use ferro_site::server::{Site, app};
+use paquets::securite::headers::ContentSecurityPolicy;
+use paquets::test::TestClient;
+
+/// A text as it is written in HTML: apostrophes are escaped.
+fn escaped(text: &str) -> String {
+    text.replace('\'', "&#x27;")
+}
+
+async fn client() -> TestClient {
+    let mut app = app(Arc::new(Site::new(true, None)));
+    // The tests ask for more pages per second than a visitor.
+    app.security(None);
+    app.test().await
+}
+
+#[tokio::test]
+async fn every_page_renders_in_every_language() {
+    let client = client().await;
+    let routes = Route::all();
+    assert_eq!(routes.len(), 6);
+    for route in routes {
+        let path = route.path();
+        let res = client.get(&path).header("host", "example.com").await;
+        assert_eq!(res.status(), 200, "{path}");
+        let html = res.text();
+        let code = route.lang.code();
+        let t = route.lang.texts();
+        assert!(
+            html.starts_with(&format!("<!DOCTYPE html><html lang=\"{code}\">")),
+            "{path}"
+        );
+        assert!(
+            html.contains(&format!(
+                r#"<link rel="canonical" href="http://example.com{path}"/>"#
+            )),
+            "{path}"
+        );
+        for lang in Lang::ALL {
+            let alternate = route.with_lang(lang).path();
+            assert!(
+                html.contains(&format!(
+                    r#"hreflang="{}" href="http://example.com{alternate}""#,
+                    lang.code()
+                )),
+                "{path}: {alternate}"
+            );
+        }
+        // Every page has an island (the menu button), so the browser bundle starts
+        // the page motion everywhere.
+        assert!(
+            html.contains(r#"<active-island data-island="burger""#),
+            "{path}"
+        );
+        assert!(html.contains("class=\"footer\""), "{path}");
+        assert!(html.contains(&escaped(t.footer_disclaimer)), "{path}");
+        assert!(
+            html.contains(&format!(r#"href="/{code}/manifest.webmanifest""#)),
+            "{path}"
+        );
+        // Nothing comes from another site: no font, no script, no tracker.
+        for foreign in [
+            "<script src=\"http",
+            "fonts.googleapis",
+            "<link rel=\"stylesheet\"",
+        ] {
+            assert!(!html.contains(foreign), "{path}: {foreign}");
+        }
+        // The page's own policy allows each inline style and script it wrote.
+        let csp = res
+            .header("content-security-policy")
+            .unwrap_or_default()
+            .to_owned();
+        // (The JSON-LD block is data: browsers do not run it.)
+        let code_only = match html.split_once(r#"<script type="application/ld+json">"#) {
+            Some((before, rest)) => {
+                let after = rest.split_once("</script>").map_or("", |(_, after)| after);
+                format!("{before}{after}")
+            }
+            None => html.clone(),
+        };
+        for hash in ContentSecurityPolicy::hashes_for_inline_styles(&html)
+            .into_iter()
+            .chain(ContentSecurityPolicy::hashes_for_inline_scripts(&code_only))
+        {
+            assert!(csp.contains(&hash), "{path}: {hash} missing from {csp}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_home_page_presents_the_whole_project() {
+    let client = client().await;
+    for lang in Lang::ALL {
+        let t = lang.texts();
+        let html = client.get(&format!("/{}/", lang.code())).await.text();
+        assert!(html.contains("<title>FERRO"), "{lang:?}");
+        for id in ferro_site::data::SECTIONS {
+            assert!(html.contains(&format!(r#"id="{id}""#)), "{lang:?}: #{id}");
+        }
+        for text in [t.tagline, t.vision.title, t.cta_follow, t.status] {
+            assert!(html.contains(&escaped(text)), "{lang:?}: {text}");
+        }
+        for command in &COMMANDS {
+            assert!(
+                html.contains(&format!("ferro {}", command.name)),
+                "{lang:?}: {}",
+                command.name
+            );
+        }
+        // The two islands of the page, rendered on the server too.
+        assert!(html.contains(r#"data-island="console""#), "{lang:?}");
+        assert!(html.contains(r#"data-island="explorer""#), "{lang:?}");
+        assert!(html.contains("3 packages installed successfully."));
+        assert!(html.contains("application/ld+json"), "{lang:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_intro_plays_once_per_visit() {
+    let client = client().await;
+    let first = client.get("/en/").await;
+    assert!(
+        first
+            .header("set-cookie")
+            .is_some_and(|c| c.starts_with("ferro-intro=1")),
+    );
+    assert!(first.text().contains("class=\"loader\""));
+    let next = client.get("/en/").header("cookie", "ferro-intro=1").await;
+    assert!(next.header("set-cookie").is_none());
+    assert!(!next.text().contains("class=\"loader\""));
+    // Only the home page has it.
+    assert!(
+        !client
+            .get("/en/legal/")
+            .await
+            .text()
+            .contains("class=\"loader\"")
+    );
+}
+
+#[tokio::test]
+async fn the_root_goes_to_the_language_of_the_browser() {
+    let client = client().await;
+    for (header, lang) in [
+        ("fr-FR,fr;q=0.9,en;q=0.8", "fr"),
+        ("es", "es"),
+        ("de-DE,de;q=0.9", "en"),
+        ("", "en"),
+    ] {
+        let res = client.get("/").header("accept-language", header).await;
+        assert_eq!(res.status(), 302, "{header}");
+        assert_eq!(res.header("location"), Some(format!("/{lang}/").as_str()));
+    }
+    // Without the final slash, a page moves to its address.
+    let res = client.get("/fr/legal").await;
+    assert_eq!(res.status(), 301);
+    assert_eq!(res.header("location"), Some("/fr/legal/"));
+}
+
+#[tokio::test]
+async fn unknown_addresses_are_not_found_in_their_language() {
+    let client = client().await;
+    for (path, lang) in [
+        ("/fr/nope/", Lang::Fr),
+        ("/es/a/b", Lang::Es),
+        ("/nope", Lang::En),
+    ] {
+        let res = client.get(path).await;
+        assert_eq!(res.status(), 404, "{path}");
+        let html = res.text();
+        assert!(html.contains(&escaped(lang.texts().nf_title)), "{path}");
+        assert!(html.contains(r#"content="noindex"#), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn search_engines_get_a_sitemap() {
+    let client = client().await;
+    let xml = client
+        .get("/sitemap.xml")
+        .header("host", "example.com")
+        .await
+        .text();
+    for route in Route::all() {
+        assert!(
+            xml.contains(&format!("<loc>http://example.com{}</loc>", route.path())),
+            "{}",
+            route.path()
+        );
+    }
+    assert!(!xml.contains(&Route::new(Lang::En, Page::NotFound).path()));
+    let robots = client
+        .get("/robots.txt")
+        .header("host", "example.com")
+        .await
+        .text();
+    assert!(robots.contains("Sitemap: http://example.com/sitemap.xml"));
+}
+
+#[tokio::test]
+async fn the_app_is_installable() {
+    let client = client().await;
+    for lang in Lang::ALL {
+        let code = lang.code();
+        let res = client.get(&format!("/{code}/manifest.webmanifest")).await;
+        assert_eq!(res.status(), 200);
+        let json = res.text();
+        assert!(json.contains(r#""name":"FERRO""#), "{json}");
+        assert!(
+            json.contains(&format!(r#""start_url":"/{code}/""#)),
+            "{json}"
+        );
+        assert!(json.contains("/icons/icon-maskable-512.png"), "{json}");
+    }
+    let worker = client.get("/sw.js").await;
+    assert_eq!(worker.status(), 200);
+    assert!(worker.text().contains("/icons/icon-192.png"));
+    for image in [
+        "/icons/icon-192.png",
+        "/icons/icon-512.png",
+        "/icons/icon-maskable-512.png",
+        "/icons/apple-touch-icon.png",
+        "/icons/social.png",
+    ] {
+        let res = client.get(image).await;
+        assert_eq!(res.status(), 200, "{image}");
+        assert_eq!(res.header("content-type"), Some("image/png"), "{image}");
+        assert!(res.bytes().starts_with(b"\x89PNG"), "{image}");
+    }
+    let favicon = client.get("/icons/favicon.svg").await;
+    assert_eq!(favicon.header("content-type"), Some("image/svg+xml"));
+}

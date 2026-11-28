@@ -1,0 +1,358 @@
+//! What every page shares: the head tags, the navigation, the menu and the footer.
+
+use paquets::prelude::*;
+
+use super::{Ctx, reveal};
+use crate::brand::{github, icon, mark, wordmark};
+use crate::data::{AUTHOR, AUTHOR_URL, BUILT_WITH, COMMANDS, ISSUES, REPO, SITE_SOURCE, YEAR};
+use crate::i18n::Lang;
+use crate::routes::{Page as PageKind, Route, base, link};
+
+/// The sections the navigation links, with the index of their text in `Texts::nav`.
+const NAV: [&str; 5] = [
+    "features",
+    "commands",
+    "security",
+    "architecture",
+    "ecosystem",
+];
+
+fn external(link: Element) -> Element {
+    link.attr("target", "_blank").attr("rel", "noopener")
+}
+
+/// The language selector: links to the same page in each language.
+pub fn lang_switch(ctx: &Ctx, class: &'static str) -> Element {
+    let index = Lang::ALL.iter().position(|&l| l == ctx.lang()).unwrap_or(0);
+    div()
+        .class("lang")
+        .class(class)
+        .attr("role", "group")
+        .attr("aria-label", ctx.t().lang_aria)
+        .style(format!("--idx:{index}"))
+        .child(span().class("lang__pill").attr("aria-hidden", "true"))
+        .children(Lang::ALL.map(|l| {
+            let route = if ctx.route.page == PageKind::NotFound {
+                Route::new(l, PageKind::Home)
+            } else {
+                ctx.route.with_lang(l)
+            };
+            let link = a()
+                .class("lang__btn")
+                .href(route.href())
+                .attr("hreflang", l.code())
+                .attr("lang", l.code())
+                .attr("title", l.name())
+                .text(l.code().to_uppercase());
+            if l == ctx.lang() {
+                link.class("is-active").attr("aria-current", "true")
+            } else {
+                link
+            }
+        }))
+}
+
+fn brand(ctx: &Ctx, id: &str) -> Element {
+    a().class("brand")
+        .href(ctx.home(""))
+        .attr("aria-label", ctx.t().brand_aria)
+        .child(mark(id))
+        .child(span().class("brand__name").text("FERRO"))
+}
+
+fn navbar(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    header()
+        .class("nav")
+        .id("nav")
+        .child(
+            div()
+                .class("nav__inner")
+                .child(brand(ctx, "mark-nav"))
+                .child(
+                    nav()
+                        .class("nav__links")
+                        .attr("aria-label", t.nav_aria)
+                        .children(NAV.iter().zip(t.nav).map(|(id, text)| {
+                            a().class("nav__link")
+                                .href(ctx.home(id))
+                                .attr("data-spy", *id)
+                                .text(text)
+                        })),
+                )
+                .child(lang_switch(ctx, "lang--nav"))
+                .child(
+                    external(a().class("nav__github").href(REPO))
+                        .attr("aria-label", t.cta_github)
+                        .child(github()),
+                )
+                .child(island("burger", ctx.lang().code(), crate::islands::burger)),
+        )
+        .child(div().class("nav__progress").attr("aria-hidden", "true"))
+}
+
+/// The full-screen menu of small screens.
+fn menu(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    let mut links: Vec<Element> = NAV
+        .iter()
+        .zip(t.nav)
+        .map(|(id, text)| a().href(ctx.home(id)).text(text))
+        .collect();
+    links.push(external(a().href(REPO)).text(t.github));
+    div()
+        .class("menu")
+        .id("menu")
+        .child(div().class("menu__glow").attr("aria-hidden", "true"))
+        .child(
+            nav()
+                .attr("aria-label", t.nav_aria)
+                .children(links.into_iter().enumerate().map(|(i, link)| {
+                    link.class("menu__link")
+                        .attr("data-menu-link", "")
+                        .style(format!("--i:{i}"))
+                        .child(span().class("menu__num").text(format!("{:02}", i + 1)))
+                })),
+        )
+        .child(
+            div()
+                .class("menu__foot")
+                .child(p().text(t.tagline))
+                .child(lang_switch(ctx, "lang--menu")),
+        )
+}
+
+/// The opening animation: the mark is struck on the anvil, sparks fly, the page opens.
+fn loader(ctx: &Ctx) -> Element {
+    div()
+        .class("loader")
+        .attr("aria-hidden", "true")
+        .child(
+            div()
+                .class("loader__inner")
+                .child(
+                    div()
+                        .class("loader__stage")
+                        .child(div().class("loader__ring"))
+                        .child(mark("mark-loader"))
+                        .children(
+                            (0..10)
+                                .map(|n| span().class("loader__spark").style(format!("--n:{n}"))),
+                        ),
+                )
+                .child(
+                    div().class("loader__word").children(
+                        "FERRO"
+                            .chars()
+                            .enumerate()
+                            .map(|(n, c)| span().style(format!("--i:{n}")).text(c.to_string())),
+                    ),
+                )
+                .child(div().class("loader__bar").child(span()))
+                .child(p().class("loader__label").text(ctx.t().loader)),
+        )
+        .child(div().class("loader__curtain"))
+}
+
+fn column(title: &'static str, links: Vec<Element>) -> Element {
+    div()
+        .class("footer__col")
+        .child(h3().class("footer__title").text(title))
+        .child(ul().children(links.into_iter().map(|l| li().child(l))))
+}
+
+/// The footer: the brand, every section, the commands, the project, the crates the
+/// site is built with, the legal links, the app, the languages and the signature.
+fn footer(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    let section_link = |id: &str, text: &'static str| a().href(ctx.home(id)).text(text);
+    let product = vec![
+        section_link("vision", t.vision.label),
+        section_link("features", t.features.label),
+        section_link("commands", t.commands.label),
+        section_link("install", t.install.label),
+        section_link("resolver", t.resolver.label),
+        section_link("formula", t.formula.label),
+        section_link("taps", t.taps.label),
+    ];
+    let engine = vec![
+        section_link("security", t.security.label),
+        section_link("services", t.services.label),
+        section_link("performance", t.performance.label),
+        section_link("bundle", t.bundle.label),
+        section_link("architecture", t.architecture.label),
+        section_link("ecosystem", t.ecosystem.label),
+        section_link("platforms", t.platforms.label),
+    ];
+    let project_links = [REPO, ISSUES, SITE_SOURCE, AUTHOR_URL];
+    let project: Vec<Element> = project_links
+        .iter()
+        .zip(t.footer_project)
+        .map(|(href, text)| external(a().href(*href)).text(text).child(icon("external")))
+        .collect();
+    let built: Vec<Element> = BUILT_WITH
+        .iter()
+        .map(|(name, href)| {
+            external(a().href(*href))
+                .text(*name)
+                .child(icon("external"))
+        })
+        .collect();
+    let legal = vec![
+        a().href(Route::new(ctx.lang(), PageKind::Legal).href())
+            .text(t.footer_legal),
+        a().href(link("/sitemap.xml")).text(t.footer_sitemap),
+        span().class("footer__plain").text(t.footer_privacy),
+    ];
+
+    html::footer()
+        .class("footer")
+        .child(div().class("footer__glow").attr("aria-hidden", "true"))
+        .child(
+            div()
+                .class("wrap")
+                .child(
+                    div()
+                        .class("footer__top")
+                        .child(
+                            reveal(div().class("footer__brand"), "up", 0)
+                                .child(brand(ctx, "mark-footer"))
+                                .child(p().class("footer__tagline").text(t.tagline))
+                                .child(p().class("footer__about").text(t.footer_about))
+                                .child(
+                                    ul().class("chips")
+                                        .child(
+                                            li().class("chip chip--live")
+                                                .child(i().class("dot"))
+                                                .text(t.status),
+                                        )
+                                        .child(li().class("chip").text("macOS"))
+                                        .child(li().class("chip").text("Linux"))
+                                        .child(li().class("chip").text("100% Rust")),
+                                )
+                                .child(
+                                    external(a().class("btn btn--ghost btn--sm").href(REPO))
+                                        .child(github())
+                                        .child(span().text(t.cta_follow)),
+                                ),
+                        )
+                        .child(
+                            reveal(div().class("footer__app"), "up", 100)
+                                .child(h3().class("footer__title").text(t.footer_cols[6]))
+                                .child(ul().class("footer__notes").children(
+                                    ["download", "zap", "globe"].iter().zip(t.footer_app).map(
+                                        |(name, text)| {
+                                            li().child(icon(name)).child(span().text(text))
+                                        },
+                                    ),
+                                ))
+                                .child(h3().class("footer__title").text(t.footer_languages))
+                                .child(lang_switch(ctx, "lang--footer")),
+                        ),
+                )
+                .child(
+                    reveal(div().class("footer__cols"), "up", 0)
+                        .child(column(t.footer_cols[0], product))
+                        .child(column(t.footer_cols[1], engine))
+                        .child(column(t.footer_cols[2], project))
+                        .child(column(t.footer_cols[4], built))
+                        .child(column(t.footer_cols[5], legal)),
+                )
+                .child(
+                    reveal(div().class("footer__commands"), "up", 0)
+                        .child(h3().class("footer__title").text(t.footer_cols[3]))
+                        .child(ul().class("footer__cmds").children(COMMANDS.iter().map(
+                            |command| {
+                                li().child(
+                                    a().href(ctx.home("commands"))
+                                        .child(code().text(format!("ferro {}", command.name))),
+                                )
+                            },
+                        ))),
+                )
+                .child(reveal(p().class("footer__built"), "up", 0).text(t.footer_built)),
+        )
+        .child(
+            div()
+                .class("footer__word")
+                .attr("data-reveal", "draw")
+                .child(wordmark("wm-footer")),
+        )
+        .child(
+            div().class("wrap").child(
+                div()
+                    .class("footer__bottom")
+                    .child(
+                        p().class("footer__copy")
+                            .text(format!("© {YEAR} "))
+                            .child(external(a().href(AUTHOR_URL)).text(AUTHOR))
+                            .text(format!(". {}", t.footer_rights)),
+                    )
+                    .child(p().class("footer__disclaimer").text(t.footer_disclaimer))
+                    .child(
+                        p().class("footer__made")
+                            .child(icon("hammer"))
+                            .child(span().text(t.footer_made)),
+                    )
+                    .child(
+                        a().class("totop")
+                            .href("#top")
+                            .attr("aria-label", t.top)
+                            .child(icon("up")),
+                    ),
+            ),
+        )
+}
+
+/// The page around `content`: head tags, navigation, footer, opening animation.
+pub fn layout(ctx: &Ctx, title: &str, description: &str, content: Element) -> Page {
+    let lang = ctx.lang();
+    let route = ctx.route;
+    let mut seo = Seo::new()
+        .site_name("FERRO")
+        .base_url(ctx.origin.clone())
+        .image("/icons/social.png")
+        .meta_property("og:image:width", "1200")
+        .meta_property("og:image:height", "630")
+        .meta_property("og:image:alt", "FERRO — Forge your environment.")
+        .og_type("website")
+        .locale(lang.locale())
+        .meta_name("author", AUTHOR);
+    if route.page == PageKind::NotFound {
+        seo = seo.noindex(true);
+    } else {
+        seo = seo.canonical(route.path());
+        for l in Lang::ALL {
+            seo = seo.alternate(l.code(), route.with_lang(l).path());
+        }
+        seo = seo.alternate("x-default", route.with_lang(Lang::En).path());
+    }
+    let head = format!(
+        r##"<meta name="color-scheme" content="dark"/><meta name="format-detection" content="telephone=no"/><link rel="icon" href="{}" type="image/svg+xml"/><link rel="apple-touch-icon" href="{}"/>"##,
+        link("/icons/favicon.svg"),
+        link("/icons/apple-touch-icon.png"),
+    );
+    let mut root = div()
+        .class("site")
+        .id("top")
+        .attr("data-base", base())
+        .attr("data-lang", lang.code())
+        .child(a().class("skip").href("#main").text(ctx.t().skip));
+    if ctx.intro {
+        root = root.class("site--intro").child(loader(ctx));
+    }
+    root = root
+        .child(navbar(ctx))
+        .child(menu(ctx))
+        .child(content.id("main"))
+        .child(footer(ctx));
+    Page::new(title)
+        .lang(lang.code())
+        .description(description)
+        .seo(seo)
+        .plain()
+        .view_transitions()
+        .style(crate::style::css())
+        .head(head)
+        .body(root)
+}
