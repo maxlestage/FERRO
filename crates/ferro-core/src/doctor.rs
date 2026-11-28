@@ -1,0 +1,222 @@
+//! `ferro doctor`: checks that the installation is healthy, and says what to do when
+//! it is not.
+
+use ferro_cache::ArtifactCache;
+use ferro_model::TransactionStatus;
+
+use crate::{Ferro, is_inside};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ok,
+    /// Works, but deserves attention.
+    Warning,
+    /// Broken.
+    Failure,
+}
+
+/// The result of one check.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct Check {
+    pub name: &'static str,
+    pub status: Status,
+    pub detail: String,
+}
+
+impl Check {
+    fn new(name: &'static str, status: Status, detail: impl Into<String>) -> Check {
+        Check {
+            name,
+            status,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl Ferro {
+    /// Every check, in the order they are shown.
+    pub fn doctor(&self) -> Vec<Check> {
+        let mut checks = vec![Check::new(
+            "system",
+            Status::Ok,
+            format!("{} is supported", self.platform),
+        )];
+
+        // Directories: present and writable by this user.
+        let unusable: Vec<String> = self
+            .paths
+            .directories()
+            .into_iter()
+            .filter(|(_, dir)| !dir.is_dir() || !ferro_platform::is_writable(dir))
+            .map(|(_, dir)| dir.display().to_string())
+            .collect();
+        checks.push(if unusable.is_empty() {
+            Check::new(
+                "directories",
+                Status::Ok,
+                format!("{} is in place and writable", self.paths.root.display()),
+            )
+        } else {
+            Check::new(
+                "directories",
+                Status::Failure,
+                format!("missing or not writable: {}", unusable.join(", ")),
+            )
+        });
+
+        checks.push(Check::new(
+            "configuration",
+            Status::Ok,
+            if self.paths.config_file().is_file() {
+                format!("{} is valid", self.paths.config_file().display())
+            } else {
+                "default settings (no config.toml yet)".to_owned()
+            },
+        ));
+
+        checks.push(match self.db.check_integrity() {
+            Ok(Ok(())) => Check::new(
+                "database",
+                Status::Ok,
+                format!(
+                    "intact, schema {}",
+                    self.db.schema_version().unwrap_or_default()
+                ),
+            ),
+            Ok(Err(report)) => {
+                Check::new("database", Status::Failure, format!("damaged: {report}"))
+            }
+            Err(error) => Check::new("database", Status::Failure, error.to_string()),
+        });
+
+        // The commands are only found when bin/ is on the PATH.
+        let bin = self.paths.bin();
+        checks.push(if ferro_platform::path_contains(&bin) {
+            Check::new("PATH", Status::Ok, format!("{} is on your PATH", bin.display()))
+        } else {
+            Check::new(
+                "PATH",
+                Status::Warning,
+                format!(
+                    "{0} is not on your PATH: add `export PATH=\"{0}:$PATH\"` to your shell profile",
+                    bin.display()
+                ),
+            )
+        });
+
+        let registries = self.registries.registries();
+        let formulas: usize = registries.iter().map(|(_, count)| count).sum();
+        checks.push(if self.registries.warnings().is_empty() {
+            Check::new(
+                "registries",
+                Status::Ok,
+                format!(
+                    "{} registr{}, {formulas} formulas",
+                    registries.len(),
+                    if registries.len() == 1 { "y" } else { "ies" }
+                ),
+            )
+        } else {
+            Check::new(
+                "registries",
+                Status::Warning,
+                format!(
+                    "{} formula(s) cannot be used: {}",
+                    self.registries.warnings().len(),
+                    self.registries.warnings().join("; ").replace('\n', " ")
+                ),
+            )
+        });
+
+        checks.push(self.check_packages());
+
+        // An operation that never finished: FERRO was interrupted.
+        let interrupted: Vec<String> = self
+            .db
+            .history(200)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|record| record.status == TransactionStatus::Started)
+            .map(|record| format!("#{} {} {}", record.id, record.action, record.package))
+            .collect();
+        let leftovers = std::fs::read_dir(self.paths.tmp())
+            .map(|entries| entries.flatten().count())
+            .unwrap_or(0);
+        checks.push(if interrupted.is_empty() && leftovers == 0 {
+            Check::new("transactions", Status::Ok, "no interrupted operation")
+        } else {
+            Check::new(
+                "transactions",
+                Status::Warning,
+                format!(
+                    "{} interrupted operation(s){}, {leftovers} leftover(s) in {}: run the operation again",
+                    interrupted.len(),
+                    if interrupted.is_empty() { String::new() } else { format!(" ({})", interrupted.join(", ")) },
+                    self.paths.tmp().display()
+                ),
+            )
+        });
+
+        let usage = ArtifactCache::new(self.paths.cache()).usage();
+        checks.push(Check::new(
+            "cache",
+            Status::Ok,
+            format!(
+                "{} artifact(s), {:.1} MB{}",
+                usage.files,
+                usage.bytes as f64 / 1_048_576.0,
+                if self.config.cache.enabled {
+                    ""
+                } else {
+                    " (disabled)"
+                }
+            ),
+        ));
+        checks
+    }
+
+    /// Every installed package has its files, and every command leads to them.
+    fn check_packages(&self) -> Check {
+        let packages = match self.db.all_installed() {
+            Ok(packages) => packages,
+            Err(error) => return Check::new("packages", Status::Failure, error.to_string()),
+        };
+        let mut problems = Vec::new();
+        for package in &packages {
+            let directory = self.paths.package_dir(&package.name, &package.version);
+            if !directory.is_dir() {
+                problems.push(format!("{}: its files are missing", package.name));
+                continue;
+            }
+            for command in &package.bins {
+                let link = self.paths.bin().join(command);
+                let target = std::fs::read_link(&link).ok();
+                let healthy = target.as_ref().is_some_and(|t| is_inside(t, &directory))
+                    && ferro_platform::is_executable(&link);
+                if !healthy {
+                    problems.push(format!(
+                        "{}: the command `{command}` is broken",
+                        package.name
+                    ));
+                }
+            }
+        }
+        if problems.is_empty() {
+            Check::new(
+                "packages",
+                Status::Ok,
+                format!("{} installed, every command in place", packages.len()),
+            )
+        } else {
+            Check::new(
+                "packages",
+                Status::Failure,
+                format!(
+                    "{} (reinstall with `ferro install --force <package>`)",
+                    problems.join("; ")
+                ),
+            )
+        }
+    }
+}

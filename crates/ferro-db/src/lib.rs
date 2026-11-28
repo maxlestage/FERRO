@@ -1,0 +1,431 @@
+//! The local state, in SQLite: which packages are installed, which commands they
+//! own, what they depend on, and the history of operations.
+//!
+//! The schema is versioned (`PRAGMA user_version`) and upgraded step by step when a
+//! newer FERRO opens an older database.
+
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus};
+use rusqlite::{Connection, OptionalExtension, params};
+
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error("cannot open the database {path}: {source}")]
+    Open {
+        path: String,
+        #[source]
+        source: rusqlite::Error,
+    },
+    #[error("the database was written by a newer FERRO (schema {found}, this one knows {known})")]
+    Newer { found: u32, known: u32 },
+    #[error("database error: {0}")]
+    Sql(#[from] rusqlite::Error),
+}
+
+/// One step per version of the schema: step `n` brings a database to version `n + 1`.
+const MIGRATIONS: [&str; 1] = ["
+    CREATE TABLE installed (
+        name         TEXT PRIMARY KEY,
+        version      TEXT NOT NULL,
+        description  TEXT NOT NULL,
+        license      TEXT,
+        homepage     TEXT,
+        registry     TEXT NOT NULL,
+        source_url   TEXT NOT NULL,
+        sha256       TEXT NOT NULL,
+        explicit     INTEGER NOT NULL,
+        installed_at INTEGER NOT NULL
+    );
+    -- A command belongs to one package: two packages cannot provide the same one.
+    CREATE TABLE commands (
+        name    TEXT PRIMARY KEY,
+        package TEXT NOT NULL REFERENCES installed(name) ON DELETE CASCADE
+    );
+    CREATE TABLE dependencies (
+        package    TEXT NOT NULL REFERENCES installed(name) ON DELETE CASCADE,
+        dependency TEXT NOT NULL,
+        PRIMARY KEY (package, dependency)
+    );
+    CREATE TABLE transactions (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        action      TEXT NOT NULL,
+        package     TEXT NOT NULL,
+        version     TEXT NOT NULL,
+        status      TEXT NOT NULL,
+        started_at  INTEGER NOT NULL,
+        finished_at INTEGER,
+        detail      TEXT
+    );
+"];
+
+/// Seconds since the Unix epoch.
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+#[derive(Debug)]
+pub struct Database {
+    connection: Connection,
+}
+
+impl Database {
+    /// Opens the database, creating or upgrading it as needed.
+    pub fn open(path: &Path) -> Result<Self, DbError> {
+        let connection = Connection::open(path).map_err(|source| DbError::Open {
+            path: path.display().to_string(),
+            source,
+        })?;
+        Database::prepare(connection)
+    }
+
+    /// A database that lives in memory (tests).
+    pub fn in_memory() -> Result<Self, DbError> {
+        Database::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(mut connection: Connection) -> Result<Self, DbError> {
+        connection.pragma_update(None, "foreign_keys", true)?;
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let known = MIGRATIONS.len() as u32;
+        if version > known {
+            return Err(DbError::Newer {
+                found: version,
+                known,
+            });
+        }
+        for (index, migration) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            let transaction = connection.transaction()?;
+            transaction.execute_batch(migration)?;
+            transaction.pragma_update(None, "user_version", index as u32 + 1)?;
+            transaction.commit()?;
+        }
+        Ok(Database { connection })
+    }
+
+    pub fn schema_version(&self) -> Result<u32, DbError> {
+        Ok(self
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))?)
+    }
+
+    /// SQLite's own check of the file: `Ok(())` when it finds nothing wrong.
+    pub fn check_integrity(&self) -> Result<Result<(), String>, DbError> {
+        let report: String = self
+            .connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        Ok(if report == "ok" { Ok(()) } else { Err(report) })
+    }
+
+    // ----- Installed packages ----------------------------------------------------------
+
+    /// Records a package, replacing what was recorded under the same name.
+    pub fn record_installed(&mut self, package: &InstalledPackage) -> Result<(), DbError> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute("DELETE FROM installed WHERE name = ?1", [&package.name])?;
+        transaction.execute(
+            "INSERT INTO installed (name, version, description, license, homepage, registry,
+                                    source_url, sha256, explicit, installed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                package.name,
+                package.version,
+                package.description,
+                package.license,
+                package.homepage,
+                package.registry,
+                package.source_url,
+                package.sha256,
+                package.explicit,
+                package.installed_at,
+            ],
+        )?;
+        for command in &package.bins {
+            transaction.execute(
+                "INSERT INTO commands (name, package) VALUES (?1, ?2)",
+                params![command, package.name],
+            )?;
+        }
+        for dependency in &package.dependencies {
+            transaction.execute(
+                "INSERT INTO dependencies (package, dependency) VALUES (?1, ?2)",
+                params![package.name, dependency],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Forgets a package; `false` when it was not recorded.
+    pub fn forget_installed(&mut self, name: &str) -> Result<bool, DbError> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM installed WHERE name = ?1", [name])?
+            > 0)
+    }
+
+    pub fn installed(&self, name: &str) -> Result<Option<InstalledPackage>, DbError> {
+        Ok(self.select_installed("WHERE name = ?1", [name])?.pop())
+    }
+
+    /// Every installed package, by name.
+    pub fn all_installed(&self) -> Result<Vec<InstalledPackage>, DbError> {
+        self.select_installed("ORDER BY name", [])
+    }
+
+    fn select_installed<P: rusqlite::Params>(
+        &self,
+        clause: &str,
+        params: P,
+    ) -> Result<Vec<InstalledPackage>, DbError> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT name, version, description, license, homepage, registry, source_url,
+                    sha256, explicit, installed_at
+             FROM installed {clause}"
+        ))?;
+        let mut packages = statement
+            .query_map(params, |row| {
+                Ok(InstalledPackage {
+                    name: row.get(0)?,
+                    version: row.get(1)?,
+                    description: row.get(2)?,
+                    license: row.get(3)?,
+                    homepage: row.get(4)?,
+                    registry: row.get(5)?,
+                    source_url: row.get(6)?,
+                    sha256: row.get(7)?,
+                    explicit: row.get(8)?,
+                    installed_at: row.get(9)?,
+                    bins: Vec::new(),
+                    dependencies: Vec::new(),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for package in &mut packages {
+            package.bins = self.column(
+                "SELECT name FROM commands WHERE package = ?1 ORDER BY name",
+                &package.name,
+            )?;
+            package.dependencies = self.column(
+                "SELECT dependency FROM dependencies WHERE package = ?1 ORDER BY dependency",
+                &package.name,
+            )?;
+        }
+        Ok(packages)
+    }
+
+    fn column(&self, sql: &str, parameter: &str) -> Result<Vec<String>, DbError> {
+        let mut statement = self.connection.prepare(sql)?;
+        let values = statement
+            .query_map([parameter], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(values)
+    }
+
+    /// The package that owns a command, if any.
+    pub fn command_owner(&self, command: &str) -> Result<Option<String>, DbError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT package FROM commands WHERE name = ?1",
+                [command],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The installed packages that need `name`.
+    pub fn dependents(&self, name: &str) -> Result<Vec<String>, DbError> {
+        self.column(
+            "SELECT package FROM dependencies WHERE dependency = ?1 ORDER BY package",
+            name,
+        )
+    }
+
+    // ----- History -----------------------------------------------------------------------
+
+    /// Opens a line of the history; returns its number.
+    pub fn begin(&self, action: &str, package: &str, version: &str) -> Result<i64, DbError> {
+        self.connection.execute(
+            "INSERT INTO transactions (action, package, version, status, started_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                action,
+                package,
+                version,
+                TransactionStatus::Started.as_str(),
+                now()
+            ],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    /// Closes a line of the history.
+    pub fn finish(
+        &self,
+        id: i64,
+        status: TransactionStatus,
+        detail: Option<&str>,
+    ) -> Result<(), DbError> {
+        self.connection.execute(
+            "UPDATE transactions SET status = ?1, finished_at = ?2, detail = ?3 WHERE id = ?4",
+            params![status.as_str(), now(), detail, id],
+        )?;
+        Ok(())
+    }
+
+    /// The last operations, most recent first.
+    pub fn history(&self, limit: u32) -> Result<Vec<TransactionRecord>, DbError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, action, package, version, status, started_at, finished_at, detail
+             FROM transactions ORDER BY id DESC LIMIT ?1",
+        )?;
+        let records = statement
+            .query_map([limit], |row| {
+                let status: String = row.get(4)?;
+                Ok(TransactionRecord {
+                    id: row.get(0)?,
+                    action: row.get(1)?,
+                    package: row.get(2)?,
+                    version: row.get(3)?,
+                    status: TransactionStatus::parse(&status).unwrap_or(TransactionStatus::Failed),
+                    started_at: row.get(5)?,
+                    finished_at: row.get(6)?,
+                    detail: row.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn package(name: &str, bins: &[&str], dependencies: &[&str]) -> InstalledPackage {
+        InstalledPackage {
+            name: name.to_owned(),
+            version: "1.0.0".to_owned(),
+            description: format!("The {name} package"),
+            license: Some("MIT".to_owned()),
+            homepage: None,
+            registry: "official".to_owned(),
+            source_url: format!("https://example.org/{name}.tar.gz"),
+            sha256: "0".repeat(64),
+            explicit: true,
+            installed_at: 1_795_896_300,
+            bins: bins.iter().map(|b| (*b).to_owned()).collect(),
+            dependencies: dependencies.iter().map(|d| (*d).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn packages_are_recorded_listed_and_forgotten() {
+        let mut db = Database::in_memory().unwrap();
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len() as u32);
+        assert_eq!(db.check_integrity().unwrap(), Ok(()));
+        assert!(db.all_installed().unwrap().is_empty());
+
+        let ripgrep = package("ripgrep", &["rg"], &["pcre2"]);
+        db.record_installed(&ripgrep).unwrap();
+        db.record_installed(&package("pcre2", &["pcre2grep", "pcre2test"], &[]))
+            .unwrap();
+        assert_eq!(db.installed("ripgrep").unwrap(), Some(ripgrep));
+        assert_eq!(db.installed("nope").unwrap(), None);
+        let names: Vec<String> = db
+            .all_installed()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["pcre2", "ripgrep"]);
+        assert_eq!(db.command_owner("rg").unwrap().as_deref(), Some("ripgrep"));
+        assert_eq!(db.command_owner("grep").unwrap(), None);
+        assert_eq!(db.dependents("pcre2").unwrap(), ["ripgrep"]);
+        assert!(db.dependents("ripgrep").unwrap().is_empty());
+
+        assert!(db.forget_installed("ripgrep").unwrap());
+        assert!(!db.forget_installed("ripgrep").unwrap());
+        // Its commands and dependencies went with it.
+        assert_eq!(db.command_owner("rg").unwrap(), None);
+        assert!(db.dependents("pcre2").unwrap().is_empty());
+    }
+
+    #[test]
+    fn recording_again_replaces_and_commands_have_one_owner() {
+        let mut db = Database::in_memory().unwrap();
+        db.record_installed(&package("tool", &["tool", "old"], &[]))
+            .unwrap();
+        let mut newer = package("tool", &["tool"], &[]);
+        newer.version = "2.0.0".to_owned();
+        db.record_installed(&newer).unwrap();
+        assert_eq!(db.installed("tool").unwrap(), Some(newer));
+        assert_eq!(db.command_owner("old").unwrap(), None);
+
+        // Another package cannot take a command that is owned: nothing is recorded.
+        let error = db
+            .record_installed(&package("other", &["tool"], &[]))
+            .unwrap_err();
+        assert!(matches!(error, DbError::Sql(_)));
+        assert_eq!(db.installed("other").unwrap(), None);
+    }
+
+    #[test]
+    fn the_history_keeps_every_operation() {
+        let db = Database::in_memory().unwrap();
+        let first = db.begin("install", "ripgrep", "16.0.0").unwrap();
+        db.finish(first, TransactionStatus::Committed, None)
+            .unwrap();
+        let second = db.begin("install", "fd", "10.5.2").unwrap();
+        db.finish(
+            second,
+            TransactionStatus::Failed,
+            Some("integrity check failed"),
+        )
+        .unwrap();
+        let third = db.begin("uninstall", "ripgrep", "16.0.0").unwrap();
+
+        let history = db.history(10).unwrap();
+        assert_eq!(
+            history.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [third, second, first]
+        );
+        assert_eq!(history[0].status, TransactionStatus::Started);
+        assert_eq!(history[0].finished_at, None);
+        assert_eq!(history[1].status, TransactionStatus::Failed);
+        assert_eq!(history[1].detail.as_deref(), Some("integrity check failed"));
+        assert_eq!(history[2].status, TransactionStatus::Committed);
+        assert!(history[2].finished_at.is_some());
+        assert_eq!(db.history(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_database_survives_being_reopened_and_refuses_the_future() {
+        let path = std::env::temp_dir().join(format!("ferro-db-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.record_installed(&package("jq", &["jq"], &[])).unwrap();
+        }
+        {
+            let db = Database::open(&path).unwrap();
+            assert!(db.installed("jq").unwrap().is_some());
+            db.connection
+                .pragma_update(None, "user_version", 99)
+                .unwrap();
+        }
+        assert!(matches!(
+            Database::open(&path),
+            Err(DbError::Newer { found: 99, .. })
+        ));
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            Database::open(Path::new("/nonexistent/dir/ferro.sqlite")),
+            Err(DbError::Open { .. })
+        ));
+    }
+}

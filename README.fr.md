@@ -4,76 +4,124 @@
 
 **Le gestionnaire de paquets natif Rust.**
 
-Rapide. Fiable. Sécurisé. Natif.
+Forgez votre environnement. Rapide. Fiable. Sécurisé. Natif.
 
 [English](README.md) · **Français** · [Español](README.es.md)
 
-[Site (Heroku)](https://ferro-c71e6a3f34d3.herokuapp.com/fr/) · [Site (GitHub Pages)](https://maxlestage.github.io/FERRO/fr/)
+[Site](https://ferro-c71e6a3f34d3.herokuapp.com/fr/) · [Démo interactive](https://ferro-c71e6a3f34d3.herokuapp.com/fr/demo/) · [Documentation](docs/README.md) (en anglais)
 
 </div>
 
 ---
 
-FERRO est un gestionnaire de paquets moderne pour macOS et Linux, entièrement écrit en
-Rust : installez, mettez à jour et gérez vos outils, applications, bibliothèques et
-services directement depuis le terminal.
+FERRO est un gestionnaire de paquets pour macOS et Linux, entièrement écrit en Rust.
+Son propre moteur, son propre format de formules, un installateur transactionnel :
+pas une surcouche à un autre outil.
 
-```sh
-ferro install git ripgrep fd
+```console
+$ ferro install ripgrep fd bat jq
+FERRO
+Resolving packages...
+  ripgrep 16.0.0 (official)
+  fd 10.5.2 (official)
+  bat 0.27.0 (official)
+  jq 1.8.2 (official)
+Downloading ripgrep...
+Verifying integrity of ripgrep...
+Installing ripgrep...
+…
+✓ ripgrep      16.0.0 installed
+✓ fd           10.5.2 installed
+✓ bat          0.27.0 installed
+✓ jq           1.8.2 installed
+4 packages installed successfully.
 ```
 
-> FERRO est en cours de développement. Ce dépôt contient, pour l'instant, son site de présentation.
+> **État : 0.1, le Core Installer.** FERRO installe, vérifie, enregistre et supprime
+> des binaires précompilés. Il est jeune : le catalogue est petit, et les mises à
+> jour, la recherche, la compilation depuis les sources, les services et les bundles
+> sont les prochaines phases de la
+> [feuille de route](docs/development/README.md#roadmap).
 
-## Le site
+## Ce que fait la 0.1
 
-Le site dans [`site/`](site) présente le projet. Il est écrit **uniquement en Rust**, avec le
-framework [Paquets](https://github.com/maxlestage/Paquets) :
-
-| Partie | Où |
+| | |
 |---|---|
-| Serveur, routes, export statique, images dessinées à partir du logo | `site/src/server/` |
-| Pages (accueil, mentions légales, page introuvable) | `site/src/views/` |
-| Feuille de styles, mobile first | `site/src/style/` |
-| Îlots (terminaux animés, explorateur de commandes, menu) | `site/src/islands.rs` |
-| Animations en WebAssembly (canvas 2D, mouvement au défilement) | `site/src/client/` |
-| Démo interactive, dessinée avec [egui](https://github.com/emilk/egui) | `site/playground/` |
-| Textes en anglais, français et espagnol | `site/src/i18n.rs` |
+| **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord |
+| **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
+| **Extrait en sécurité** | Aucun chemin ne sort du paquet : `..`, chemins absolus, liens hostiles et fichiers spéciaux sont refusés |
+| **Est transactionnel** | Staging, validation, puis activation ; un échec annule tout et remet la version précédente |
+| **Se souvient** | État local dans SQLite, historique des opérations (`history`) |
+| **Diagnostique** | `doctor` contrôle les répertoires, la base, le `PATH`, les paquets et les opérations interrompues |
+| **Sans root** | Tout vit dans `~/.ferro` |
+| **Parle JSON** | `--json` sur chaque commande |
 
-- **Mobile first**, et jamais plus large que l'écran.
-- **Trois langues** : `/en/`, `/fr/`, `/es/` (`/` suit le navigateur).
-- **Démo interactive** (`/fr/demo/`) : un FERRO simulé avec une interface graphique, dessinée avec egui en WebAssembly ; chaque geste affiche sa commande `ferro`.
-- **Installable (PWA)** et lisible hors ligne ; les icônes sont dessinées par le site lui-même.
-- **Aucun cookie, aucun traceur, rien n'est chargé depuis un autre site.**
+Plateformes : macOS (Apple Silicon et Intel) et Linux (x86_64 et ARM64).
 
-## Le lancer
+## Installer FERRO
+
+Avec Rust installé :
 
 ```sh
-cd site
-# 1. Les bundles du navigateur : pkg/ (îlots et animations) et play/ (la démo)
-./bundle.sh
-# 2. Le serveur, sur http://localhost:3000
-cargo run --release
-# Tout le site en fichiers statiques
-BASE_PATH=/FERRO cargo run --release -- export dist
+cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked
+echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # les commandes que FERRO installe
+ferro doctor
 ```
 
-`bundle.sh` utilise le `wasm-bindgen` de `site/Cargo.lock` (il le télécharge au besoin).
-Vérifications : `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-`cargo test --workspace`.
+Les binaires précompilés pour les quatre plateformes sont produits par le
+[workflow de release](.github/workflows/release.yml) quand une version est taguée.
 
-## Déploiements (tout se fait depuis un téléphone)
+## L'utiliser
 
-Chaque push est testé par [`ci.yml`](.github/workflows/ci.yml) ; une branche verte est
-**fusionnée automatiquement dans `master`** (sauf les branches nommées `wip/...`), puis déployée.
+```sh
+ferro install ripgrep            # un paquet du registre officiel
+ferro install ./outil.toml       # ou votre propre formule
+ferro install jq --dry-run       # ce qui se passerait
+ferro list --versions
+ferro info ripgrep
+ferro uninstall ripgrep
+ferro history
+ferro doctor
+ferro config set download.retries 5
+```
+
+Toutes les commandes et options : [docs/commands](docs/commands/README.md). Écrire une
+formule : [docs/formulas](docs/formulas/README.md).
+
+## Le dépôt
+
+| Dossier | Contenu |
+|---|---|
+| [`crates/`](crates) | Le gestionnaire de paquets : 15 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
+| [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire |
+| [`docs/`](docs/README.md) | Commandes, formules, architecture, sécurité, développement |
+| [`site/`](site) | Le site, écrit uniquement en Rust avec [Paquets](https://github.com/maxlestage/Paquets), et sa démo interactive ([egui](https://github.com/emilk/egui)) |
+
+```sh
+cargo test --workspace           # le gestionnaire de paquets
+cd site && ./bundle.sh && cargo run --release    # le site, sur http://localhost:3000
+```
+
+## Automatisation (tout se fait depuis un téléphone)
+
+Chaque push est testé par [`ci.yml`](.github/workflows/ci.yml) : le gestionnaire de
+paquets sur les quatre plateformes, où les paquets officiels sont réellement installés
+et exécutés, et le site. Une branche verte est **fusionnée automatiquement dans
+`master`** (sauf les branches nommées `wip/...`), puis le site est déployé.
 
 | Où | Comment | Réglage, une seule fois |
 |---|---|---|
-| **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exporte le site en fichiers statiques et les publie | *Settings → Pages → Source : GitHub Actions* |
-| **Heroku** | [`heroku.yml`](.github/workflows/heroku.yml) envoie `master` à Heroku, qui le construit avec le buildpack [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) ([`RustConfig`](RustConfig), [`heroku-build.sh`](heroku-build.sh), [`Procfile`](Procfile)) | *Settings → Secrets and variables → Actions* : secret `HEROKU_API_KEY` (Heroku → *Account settings* → *API Key*) |
+| **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exporte le site en fichiers statiques et les publie | aucun |
+| **Heroku** | [`heroku.yml`](.github/workflows/heroku.yml) envoie `master` à Heroku, qui le construit avec le buildpack [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) | secret `HEROKU_API_KEY` (*Settings → Secrets and variables → Actions*) |
+| **Releases** | [`release.yml`](.github/workflows/release.yml) construit `ferro` pour les quatre plateformes quand un tag `v…` est poussé | aucun |
 
-Les deux se lancent aussi à la main : *Actions → le workflow → Run workflow*.
+## Sécurité
+
+Ce que FERRO vérifie aujourd'hui et ce qu'il ne vérifie pas encore :
+[docs/security](docs/security/README.md). Pour signaler une vulnérabilité :
+[SECURITY.md](SECURITY.md).
 
 ## Auteur
 
-Conçu et développé par Maxime Nathan Lestage. FERRO est un projet indépendant, sans lien
-avec Homebrew.
+Conçu et développé par Maxime Nathan Lestage. FERRO est un projet indépendant, sans
+lien avec Homebrew.

@@ -1,0 +1,17 @@
+//! The types shared by every component of FERRO: platforms, package names and
+//! versions, formulas (FFM, the Ferro Formula Manifest) and the records of the local
+//! state. Keeping them in one crate keeps the components consistent.
+
+mod formula;
+mod name;
+mod platform;
+mod record;
+
+pub use formula::{
+    ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, PackageMeta,
+    PlatformSupport, Source, SourceKind, Test,
+};
+pub use name::{NameError, PackageName, PackageSpec, VersionSpec, parse_version};
+pub use platform::{Arch, Os, Platform};
+pub use record::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
+pub use semver::Version;

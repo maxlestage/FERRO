@@ -1,0 +1,406 @@
+//! The `ferro` binary, from the outside: a made-up registry served by a local HTTP
+//! server, and a FERRO home in a temporary directory.
+
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use ferro_testkit::{TempDir, TestServer, publish_tool};
+use serde_json::Value;
+
+struct World {
+    dir: TempDir,
+    server: TestServer,
+}
+
+impl World {
+    fn new() -> World {
+        World {
+            dir: TempDir::new("cli"),
+            server: TestServer::start(),
+        }
+    }
+
+    fn home(&self) -> std::path::PathBuf {
+        self.dir.path().join("ferro")
+    }
+
+    fn publish(&self, name: &str, version: &str, dependencies: &[&str]) -> std::path::PathBuf {
+        publish_tool(
+            &self.server,
+            &self.home().join("registries"),
+            "test",
+            name,
+            version,
+            dependencies,
+        )
+    }
+
+    fn ferro(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(args)
+            .env("FERRO_HOME", self.home())
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("ferro runs")
+    }
+
+    /// Runs `ferro`, expecting success; returns what it printed.
+    fn ok(&self, args: &[&str]) -> String {
+        let output = self.ferro(args);
+        assert!(
+            output.status.success(),
+            "ferro {args:?} failed:\n{}\n{}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        text(&output.stdout)
+    }
+
+    /// Runs `ferro`, expecting a failure; returns its error output.
+    fn fails(&self, args: &[&str]) -> String {
+        let output = self.ferro(args);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "ferro {args:?}: {}",
+            text(&output.stdout)
+        );
+        text(&output.stderr)
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let mut args = args.to_vec();
+        args.push("--json");
+        let printed = self.ok(&args);
+        serde_json::from_str(&printed).unwrap_or_else(|e| panic!("{args:?}: {e}\n{printed}"))
+    }
+
+    fn run_installed(&self, command: &str) -> String {
+        let output = Command::new(self.home().join("bin").join(command))
+            .output()
+            .unwrap_or_else(|e| panic!("{command}: {e}"));
+        text(&output.stdout).trim().to_owned()
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn version_and_help() {
+    let world = World::new();
+    let version = world.ok(&["version"]);
+    assert!(
+        version.starts_with(&format!("ferro {} (", env!("CARGO_PKG_VERSION"))),
+        "{version}"
+    );
+    assert_eq!(
+        world.json(&["version"])["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    // `version` does not need an installation.
+    assert!(!world.home().exists());
+
+    let help = world.ok(&["--help"]);
+    for command in [
+        "install",
+        "uninstall",
+        "list",
+        "info",
+        "history",
+        "doctor",
+        "config",
+        "version",
+    ] {
+        assert!(help.contains(command), "{command} is missing from:\n{help}");
+    }
+    // No command: the help, and a usage error.
+    assert_eq!(world.ferro(&[]).status.code(), Some(2));
+    assert_eq!(world.ferro(&["frobnicate"]).status.code(), Some(2));
+}
+
+#[test]
+fn installs_lists_describes_and_removes_packages() {
+    let world = World::new();
+    world.publish("app", "1.2.0", &["library"]);
+    world.publish("library", "0.9.0", &[]);
+
+    let plan = world.ok(&["install", "app", "--dry-run"]);
+    assert!(plan.contains("library 0.9.0 (test), dependency"), "{plan}");
+    assert!(
+        plan.contains("Dry run: 2 packages would be installed"),
+        "{plan}"
+    );
+    assert_eq!(world.ok(&["list"]), "");
+
+    let installed = world.ok(&["install", "app"]);
+    for expected in [
+        "FERRO",
+        "Resolving packages...",
+        "Downloading library...",
+        "Verifying integrity of app...",
+        "Installing app...",
+        "2 packages installed successfully.",
+    ] {
+        assert!(
+            installed.contains(expected),
+            "{expected:?} is missing from:\n{installed}"
+        );
+    }
+    assert_eq!(world.run_installed("app"), "app 1.2.0");
+    assert_eq!(world.run_installed("library"), "library 0.9.0");
+
+    assert_eq!(world.ok(&["list"]), "app\nlibrary\n");
+    let versions = world.ok(&["list", "--versions"]);
+    assert!(
+        versions.contains("app") && versions.contains("1.2.0"),
+        "{versions}"
+    );
+    let dependencies = world.ok(&["list", "--dependencies"]);
+    assert!(
+        dependencies.contains("needs: library") && dependencies.contains("(dependency)"),
+        "{dependencies}"
+    );
+    let list = world.json(&["list"]);
+    assert_eq!(list[0]["name"], "app");
+    assert_eq!(list[0]["explicit"], true);
+    assert_eq!(list[1]["explicit"], false);
+
+    let info = world.ok(&["info", "app"]);
+    for expected in [
+        "app 1.2.0",
+        "The app tool",
+        "License:",
+        "MIT",
+        "Dependencies:  library",
+        "installed (1.2.0",
+    ] {
+        assert!(
+            info.contains(expected),
+            "{expected:?} is missing from:\n{info}"
+        );
+    }
+    assert_eq!(
+        world.json(&["info", "library"])["installed"]["version"],
+        "0.9.0"
+    );
+
+    // Again: nothing to do, and not an error.
+    let again = world.ok(&["install", "app"]);
+    assert!(
+        again.contains("app 1.2.0 is already installed") && again.contains("Nothing to install."),
+        "{again}"
+    );
+
+    // A dependency is kept while it is needed.
+    let refused = world.fails(&["uninstall", "library"]);
+    assert!(refused.contains("library is needed by app"), "{refused}");
+    let removed = world.ok(&["uninstall", "app", "library"]);
+    assert!(removed.contains("2 packages removed."), "{removed}");
+    assert_eq!(world.ok(&["list"]), "");
+    assert!(!world.home().join("bin/app").exists());
+
+    // Four operations: the refused removal changed nothing, and is not one.
+    let history = world.ok(&["history"]);
+    assert_eq!(history.lines().count(), 4, "{history}");
+    assert!(
+        history
+            .lines()
+            .next()
+            .unwrap()
+            .contains("uninstall library 0.9.0"),
+        "{history}"
+    );
+    assert!(
+        history
+            .lines()
+            .last()
+            .unwrap()
+            .contains("install   library 0.9.0"),
+        "{history}"
+    );
+    let history = world.json(&["history", "--limit", "2"]);
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[0]["status"], "committed");
+}
+
+#[test]
+fn a_tampered_download_is_refused() {
+    let world = World::new();
+    let formula = world.publish("tool", "1.0.0", &[]);
+    // The server now serves something else than what the formula describes.
+    world
+        .server
+        .serve("/tool-1.0.0.tar.gz", "not the archive that was published");
+    let error = world.fails(&["install", "tool"]);
+    assert!(
+        error.contains("error:") && error.contains("integrity check failed"),
+        "{error}"
+    );
+    assert_eq!(world.ok(&["list"]), "");
+    assert!(!world.home().join("packages/tool").exists());
+    assert!(world.ok(&["history"]).contains("failed"));
+    // As JSON too.
+    let output = world.ferro(&["install", "tool", "--json"]);
+    let error: Value = serde_json::from_str(&text(&output.stderr)).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("integrity check failed")
+    );
+    drop(formula);
+}
+
+#[test]
+fn installs_from_a_formula_file_and_reports_mistakes() {
+    let world = World::new();
+    let file = world.publish("tool", "1.0.0", &[]);
+    let alone = world.dir.path().join("tool.toml");
+    std::fs::rename(&file, &alone).unwrap();
+    let unknown = world.fails(&["install", "tool"]);
+    assert!(
+        unknown.contains("no package named `tool` is known"),
+        "{unknown}"
+    );
+    world.ok(&["install", alone.to_str().unwrap()]);
+    assert_eq!(world.run_installed("tool"), "tool 1.0.0");
+    assert_eq!(world.json(&["list"])[0]["registry"], "file");
+
+    let broken = world.dir.path().join("broken.toml");
+    std::fs::write(
+        &broken,
+        std::fs::read_to_string(&alone)
+            .unwrap()
+            .replace("https://example.org", "http://example.org"),
+    )
+    .unwrap();
+    let error = world.fails(&["info", broken.to_str().unwrap()]);
+    assert!(
+        error.contains("package.homepage") && error.contains("not secure"),
+        "{error}"
+    );
+    assert!(
+        world
+            .fails(&["uninstall", "Not A Name"])
+            .contains("not valid")
+    );
+    assert!(
+        world
+            .fails(&["uninstall", "absent"])
+            .contains("absent is not installed")
+    );
+    assert!(
+        world
+            .fails(&["info", "ripgrap"])
+            .contains("did you mean ripgrep?")
+    );
+}
+
+#[test]
+fn the_official_packages_are_known_without_a_network() {
+    let world = World::new();
+    let info = world.ok(&["info", "ripgrep"]);
+    assert!(
+        info.contains("Registry:      official") && info.contains("Commands:      rg"),
+        "{info}"
+    );
+    assert!(info.contains("not installed"), "{info}");
+    let plan = world.json(&["install", "ripgrep", "fd", "bat", "jq", "--dry-run"]);
+    let planned: Vec<&str> = plan["planned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(planned, ["ripgrep", "fd", "bat", "jq"]);
+    assert_eq!(plan["installed"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn doctor_and_config() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let doctor = world.ok(&["doctor"]);
+    assert!(
+        doctor.contains("✓ system") && doctor.contains("! PATH"),
+        "{doctor}"
+    );
+    assert!(
+        doctor.contains("ready to forge, with 1 warning(s)"),
+        "{doctor}"
+    );
+
+    // With bin/ on the PATH, no warning is left.
+    let bin = world.home().join("bin");
+    let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .arg("doctor")
+        .env("FERRO_HOME", world.home())
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        text(&output.stdout).contains("Your system is ready to forge."),
+        "{}",
+        text(&output.stdout)
+    );
+
+    // A broken installation is a failure, with what to do.
+    world.ok(&["install", "tool"]);
+    std::fs::remove_file(bin.join("tool")).unwrap();
+    let output = world.ferro(&["doctor"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stdout).contains("✗ packages"),
+        "{}",
+        text(&output.stdout)
+    );
+    let checks = world.ferro(&["doctor", "--json"]);
+    let checks: Value = serde_json::from_str(&text(&checks.stdout)).unwrap();
+    assert!(
+        checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "packages" && c["status"] == "failure")
+    );
+    world.ok(&["install", "tool", "--force"]);
+    assert_eq!(world.ferro(&["doctor"]).status.code(), Some(0));
+
+    assert_eq!(world.ok(&["config", "get", "download.retries"]), "3\n");
+    world.ok(&["config", "set", "download.retries", "5"]);
+    assert_eq!(world.json(&["config", "list"])["download.retries"], "5");
+    assert!(world.ok(&["config", "list"]).contains("ui.color = auto"));
+    assert!(
+        world
+            .fails(&["config", "set", "ui.color", "pink"])
+            .contains("auto, always or never")
+    );
+    assert!(
+        world
+            .fails(&["config", "get", "nope"])
+            .contains("unknown setting")
+    );
+    world.ok(&["config", "reset"]);
+    assert_eq!(world.ok(&["config", "get", "download.retries"]), "3\n");
+    let path = world.ok(&["config", "path"]);
+    assert!(
+        Path::new(path.trim()).ends_with("ferro/config.toml"),
+        "{path}"
+    );
+
+    // Quiet: nothing but the result.
+    assert_eq!(world.ok(&["uninstall", "tool", "--quiet"]), "");
+    assert_eq!(world.ok(&["install", "tool", "--quiet"]), "");
+    assert_eq!(world.ok(&["list", "--quiet"]), "tool\n");
+}

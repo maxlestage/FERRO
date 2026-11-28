@@ -1,0 +1,30 @@
+[package]
+name = "ferro-core"
+description = "FERRO: the engine that orchestrates every operation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferro-model.workspace = true
+ferro-config.workspace = true
+ferro-platform.workspace = true
+ferro-security.workspace = true
+ferro-cache.workspace = true
+ferro-downloader.workspace = true
+ferro-formula.workspace = true
+ferro-registry.workspace = true
+ferro-db.workspace = true
+ferro-installer.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+ferro-testkit.workspace = true
