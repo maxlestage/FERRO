@@ -17,6 +17,12 @@ pub const CSS: &str = r###"
 .nav__link.is-active{color:var(--text)}
 .nav__link.is-active::after{transform:scaleX(1)}
 @media (hover:hover){.nav__link:hover{color:var(--text)}.nav__link:hover::after{transform:scaleX(1)}}
+.nav__link--demo{display:inline-flex;align-items:center;gap:6px;margin-left:6px;border:1px solid rgba(255,178,63,.45);color:var(--gold);background:rgba(255,178,63,.08)}
+.nav__link--demo::after{display:none}
+.nav__link--demo .icon{width:13px;height:13px;fill:currentColor;stroke-width:1.5}
+.nav__link--demo.is-active{background:var(--grad);border-color:transparent;color:#1a0c04}
+@media (hover:hover){.nav__link--demo:hover{background:rgba(255,178,63,.18);color:var(--gold)}}
+.site--app .nav{background:rgba(10,9,8,.92);border-bottom-color:var(--line)}
 .nav__github{display:none;place-items:center;width:42px;height:42px;border-radius:50%;border:1px solid var(--line-2);color:var(--muted);transition:color .25s,border-color .25s,transform .35s var(--spring)}
 .nav__github .icon{width:20px;height:20px}
 @media (hover:hover){.nav__github:hover{color:var(--text);border-color:var(--amber);transform:rotate(8deg)}}
@@ -74,8 +80,8 @@ pub const CSS: &str = r###"
 
 @media (min-width:480px){.lang--nav{display:inline-grid}}
 @media (min-width:640px){.nav__github{display:grid}}
-@media (min-width:1000px){
-.nav__links{display:flex;gap:2px;margin-right:12px}
+@media (min-width:1100px){
+.nav__links{display:flex;align-items:center;gap:2px;margin-right:12px}
 .burger{display:none}
 .menu{display:none}
 }

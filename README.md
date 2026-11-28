@@ -35,10 +35,12 @@ The site in [`site/`](site) presents the project. It is written **in Rust only**
 | Stylesheet, mobile first | `site/src/style/` |
 | Islands (typed terminals, commands explorer, menu) | `site/src/islands.rs` |
 | Animations in WebAssembly (2D canvas, scroll motion) | `site/src/client/` |
+| Interactive demo, drawn with [egui](https://github.com/emilk/egui) | `site/playground/` |
 | Texts in English, French and Spanish | `site/src/i18n.rs` |
 
 - **Mobile first**, and never wider than the screen.
 - **Three languages**: `/en/`, `/fr/`, `/es/` (`/` follows the browser).
+- **Interactive demo** (`/en/demo/`): a simulated FERRO with a graphical interface, drawn with egui in WebAssembly; every action shows its `ferro` command.
 - **Installable (PWA)** and readable offline; the icons are drawn by the site itself.
 - **No cookies, no tracker, nothing loaded from another site.**
 
@@ -46,18 +48,17 @@ The site in [`site/`](site) presents the project. It is written **in Rust only**
 
 ```sh
 cd site
-# 1. The browser bundle (islands and animations) → pkg/
-cargo build --lib --target wasm32-unknown-unknown --profile wasm-release
-wasm-bindgen --target web --no-typescript --out-dir pkg \
-  target/wasm32-unknown-unknown/wasm-release/ferro_site.wasm
+# 1. The browser bundles: pkg/ (islands and animations) and play/ (the demo)
+./bundle.sh
 # 2. The server, on http://localhost:3000
 cargo run --release
 # The whole site as static files
 BASE_PATH=/FERRO cargo run --release -- export dist
 ```
 
-`wasm-bindgen-cli` must match the `wasm-bindgen` version of `site/Cargo.toml`.
-Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+`bundle.sh` uses the `wasm-bindgen` of `site/Cargo.lock` (it downloads it if needed).
+Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo test --workspace`.
 
 ## Deployments (everything works from a phone)
 

@@ -100,6 +100,7 @@ pub fn social_svg() -> String {
 fn icon_path(name: &str) -> &'static str {
     match name {
         "arrow" => "M5 12h14M13 6l6 6-6 6",
+        "play" => "M7 4.5v15l12-7.5z",
         "up" => "M12 19V5M6 11l6-6 6 6",
         "check" => "M5 12.5l4.5 4.5L19 7.5",
         "zap" => "M13 2L4 14h7l-1 8 9-12h-7l1-8z",

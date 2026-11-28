@@ -1,8 +1,8 @@
 # Tests every push, then merges the branch into master automatically.
 #
 # - site: the website (a Paquets app: pages rendered in Rust, WebAssembly islands
-#   and animations): format, clippy (server and browser), tests, the browser
-#   bundle and the static export;
+#   and animations) and its interactive demo (egui): format, clippy (server and
+#   browser), tests, the browser bundles and the static export;
 # - merge: when everything is green, the branch is merged into master (except
 #   master itself and branches named wip/...), then the site is deployed to
 #   GitHub Pages (pages.yml) and to Heroku (heroku.yml): a push made by a
@@ -34,22 +34,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: site
-      - run: cargo fmt --check
+      - run: cargo fmt --all --check
       - name: Clippy (server)
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Clippy (browser, wasm32)
-        run: cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy --locked --workspace --lib --target wasm32-unknown-unknown -- -D warnings
       # Texts in three languages, routes, islands, every page through the app
-      # itself, the installable app, the static export behind /FERRO.
-      - run: cargo test --locked
-      - name: Browser bundle (WebAssembly)
-        run: |
-          cargo build --locked --lib --target wasm32-unknown-unknown --profile wasm-release
-          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
-          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/wasm-bindgen-${version}-x86_64-unknown-linux-musl.tar.gz" \
-            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin"
-          wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-            --out-dir pkg target/wasm32-unknown-unknown/wasm-release/ferro_site.wasm
+      # itself, the installable app, the static export behind /FERRO, and the
+      # demo (its operations, and its interface drawn on a small screen).
+      - run: cargo test --locked --workspace
+      # pkg/ (islands and animations) and play/ (the interactive demo, egui).
+      - name: Browser bundles (WebAssembly)
+        run: ./bundle.sh
       - name: Static export
         run: BASE_PATH="/${{ github.event.repository.name }}" cargo run --locked --release -- export dist
 

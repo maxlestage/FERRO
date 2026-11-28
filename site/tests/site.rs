@@ -25,7 +25,7 @@ async fn client() -> TestClient {
 async fn every_page_renders_in_every_language() {
     let client = client().await;
     let routes = Route::all();
-    assert_eq!(routes.len(), 6);
+    assert_eq!(routes.len(), 9);
     for route in routes {
         let path = route.path();
         let res = client.get(&path).header("host", "example.com").await;
@@ -59,8 +59,14 @@ async fn every_page_renders_in_every_language() {
             html.contains(r#"<active-island data-island="burger""#),
             "{path}"
         );
-        assert!(html.contains("class=\"footer\""), "{path}");
-        assert!(html.contains(&escaped(t.footer_disclaimer)), "{path}");
+        // The demo is an application that fills the screen: it has no footer.
+        if route.page == Page::Demo {
+            assert!(html.contains("site--app"), "{path}");
+            assert!(!html.contains("class=\"footer\""), "{path}");
+        } else {
+            assert!(html.contains("class=\"footer\""), "{path}");
+            assert!(html.contains(&escaped(t.footer_disclaimer)), "{path}");
+        }
         assert!(
             html.contains(&format!(r#"href="/{code}/manifest.webmanifest""#)),
             "{path}"
@@ -120,6 +126,28 @@ async fn the_home_page_presents_the_whole_project() {
         assert!(html.contains(r#"data-island="explorer""#), "{lang:?}");
         assert!(html.contains("3 packages installed successfully."));
         assert!(html.contains("application/ld+json"), "{lang:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_demo_page_hosts_the_egui_canvas() {
+    let client = client().await;
+    for lang in Lang::ALL {
+        let t = lang.texts();
+        let code = lang.code();
+        let html = client.get(&format!("/{code}/demo/")).await.text();
+        assert!(html.contains(r#"id="ferro-playground""#), "{code}");
+        // What the page says while the bundle loads, and without WebGL.
+        for text in [t.demo.title, t.demo_loading, t.demo_failed] {
+            assert!(html.contains(&escaped(text)), "{code}: {text}");
+        }
+        // The home page leads to it: the hero, the section, the menu, the footer.
+        let home = client.get(&format!("/{code}/")).await.text();
+        assert!(
+            home.matches(&format!(r#"href="/{code}/demo/""#)).count() >= 4,
+            "{code}"
+        );
+        assert!(home.contains(&escaped(t.demo_cta)), "{code}");
     }
 }
 
