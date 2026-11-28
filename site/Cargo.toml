@@ -1,0 +1,74 @@
+[package]
+name = "ferro-site"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "The presentation website of FERRO, the Rust-native package manager. Written in Rust with Paquets."
+authors = ["Maxime Nathan Lestage"]
+
+# Standalone crate: the package manager itself will live in the workspace at the root.
+[workspace]
+
+# The library holds what the server and the browser share (texts, routes, views,
+# islands) and, compiled to WebAssembly, the browser bundle (animations). The binary
+# is the server, and the static export for GitHub Pages.
+[lib]
+name = "ferro_site"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "ferro-site"
+path = "src/main.rs"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+paquets = { git = "https://github.com/maxlestage/Paquets", default-features = false, features = ["compress"] }
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
+# The icons of the installable app and the social image, drawn from the logo.
+resvg = { version = "0.50", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+paquets = { git = "https://github.com/maxlestage/Paquets", default-features = false, features = ["client"] }
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = [
+  "AddEventListenerOptions",
+  "CanvasRenderingContext2d",
+  "CssStyleDeclaration",
+  "Document",
+  "DomRect",
+  "DomTokenList",
+  "Element",
+  "Event",
+  "EventTarget",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "IntersectionObserver",
+  "IntersectionObserverEntry",
+  "IntersectionObserverInit",
+  "KeyboardEvent",
+  "Location",
+  "MediaQueryList",
+  "MouseEvent",
+  "Navigator",
+  "Node",
+  "NodeList",
+  "PointerEvent",
+  "Storage",
+  "Window",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The browser bundle: `cargo build --lib --target wasm32-unknown-unknown --profile wasm-release`.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+# wasm-bindgen reads the `target_features` section, which stripping removes.
+strip = false
