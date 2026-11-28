@@ -54,14 +54,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: site
-      - name: Browser bundle (WebAssembly)
-        run: |
-          cargo build --locked --lib --target wasm32-unknown-unknown --profile wasm-release
-          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
-          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/wasm-bindgen-${version}-x86_64-unknown-linux-musl.tar.gz" \
-            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin"
-          wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-            --out-dir pkg target/wasm32-unknown-unknown/wasm-release/ferro_site.wasm
+      # pkg/ (islands and animations) and play/ (the interactive demo, egui).
+      - name: Browser bundles (WebAssembly)
+        run: ./bundle.sh
       - name: Static export
         env:
           BASE_PATH: ${{ steps.pages.outputs.base_path }}

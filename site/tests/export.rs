@@ -43,6 +43,10 @@ async fn the_site_exports_to_static_files_behind_a_base_path() {
             read(&format!("{code}/legal/index.html")).contains(&escaped(lang.texts().legal_title))
         );
         assert!(read(&format!("{code}/404/index.html")).contains(&escaped(lang.texts().nf_title)));
+        let demo = read(&format!("{code}/demo/index.html"));
+        assert!(demo.contains(r#"id="ferro-playground""#), "{code}");
+        // Once built, the bundle of the demo is behind the base path too.
+        assert!(!demo.contains("\"/play/"), "{code}");
         let manifest = read(&format!("{code}/manifest.webmanifest"));
         assert!(
             manifest.contains(&format!(r#""start_url":"/FERRO/{code}/""#)),

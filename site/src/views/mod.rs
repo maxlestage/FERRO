@@ -18,6 +18,8 @@ pub struct Ctx {
     pub origin: String,
     /// Play the opening animation (the home page, once per visit).
     pub intro: bool,
+    /// The bundle of the interactive demo (its module, its binary), once built.
+    pub play: Option<(String, String)>,
 }
 
 impl Ctx {
@@ -44,6 +46,7 @@ impl Ctx {
 pub fn render(ctx: &Ctx) -> Page {
     match ctx.route.page {
         PageKind::Home => home::home(ctx),
+        PageKind::Demo => pages::demo(ctx),
         PageKind::Legal => pages::legal(ctx),
         PageKind::NotFound => pages::not_found(ctx),
     }

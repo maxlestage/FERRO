@@ -41,6 +41,28 @@ pub const CSS: &str = r###"
 .totop .icon{animation:float 2.4s ease-in-out infinite}
 @media (hover:hover){.totop:hover{transform:translateY(-4px);border-color:var(--amber);background:var(--fire);color:#1a0c04}}
 
+/* ----- Interactive demo page: an application under the navigation ----- */
+.play{position:fixed;inset:var(--nav) 0 0 0;background:var(--bg)}
+.play__stage{position:relative;width:100%;height:100%;max-width:1040px;margin-inline:auto;overflow:hidden}
+.play__canvas{position:absolute;inset:0;width:100%;height:100%;max-width:none;opacity:0;transition:opacity .6s var(--ease);touch-action:none}
+.play__stage.is-ready .play__canvas{opacity:1}
+.play__stage.is-failed .play__canvas{display:none}
+.play__intro{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px var(--pad);text-align:center;overflow-y:auto}
+.play__stage.is-ready .play__intro{visibility:hidden}
+.play__ring{width:54px;height:54px;border-radius:50%;border:3px solid var(--line-2);border-top-color:var(--fire);border-right-color:var(--amber);animation:spin .9s linear infinite}
+.play__stage.is-failed .play__ring{display:none}
+.play__title{font-size:clamp(1.5rem,6.6vw,2.4rem);font-weight:800;line-height:1.1;letter-spacing:-.03em;text-wrap:balance}
+.play__lead{max-width:520px;color:var(--muted)}
+.play__loading{color:var(--amber);font-family:var(--mono);font-size:12.5px;letter-spacing:.08em;animation:glow 1.6s ease-in-out infinite}
+.play__failed{display:none;max-width:480px;padding:12px 14px;border:1px solid rgba(255,178,63,.4);border-radius:var(--r-sm);background:rgba(255,178,63,.08);color:var(--gold);font-size:.95rem}
+.play__stage.is-failed .play__failed{display:block}
+.play__stage.is-failed .play__loading{display:none}
+.play .btn .icon{transform:rotate(180deg)}
+@media (min-width:1040px){
+.play{padding:18px 0 22px}
+.play__stage{border:1px solid var(--line-2);border-radius:20px;box-shadow:0 30px 90px -30px rgba(255,106,31,.35)}
+}
+
 /* ----- Legal page ----- */
 .doc{padding-block:calc(var(--nav) + 48px) 72px}
 .doc .wrap{display:grid;gap:14px}

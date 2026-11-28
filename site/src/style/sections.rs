@@ -44,6 +44,37 @@ pub const CSS: &str = r###"
 .explorer__count{flex:none;color:var(--dim);font-family:var(--mono);font-size:11.5px}
 .term--explorer .term__body{min-height:calc(13 * 1.75em + 28px)}
 
+/* ----- Interactive demo ----- */
+.demo__preview{position:relative;display:block;max-width:420px;width:100%;margin-inline:auto}
+.demo__halo{position:absolute;inset:14%;z-index:-1;border-radius:40px;background:conic-gradient(from 90deg,rgba(255,178,63,.5),rgba(224,58,26,.08),rgba(255,106,31,.5),rgba(255,178,63,.08),rgba(255,178,63,.5));filter:blur(34px);opacity:.5;animation:spin 16s linear infinite}
+.mock{position:relative;display:grid;gap:9px;padding:14px;border:1px solid var(--line-2);border-radius:22px;background:var(--bg-2);box-shadow:0 30px 80px -30px rgba(0,0,0,.9);transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .5s var(--ease),border-color .3s;overflow:hidden}
+.mock__tabs{display:flex;gap:6px;margin-bottom:3px}
+.mock__tabs i{height:26px;flex:1;border-radius:999px;background:var(--panel-2)}
+.mock__tabs i.is-active{background:var(--grad)}
+.mock__row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.mock__text{display:grid;gap:6px;flex:1}
+.mock__text code{color:var(--gold);font-size:13px;font-weight:700}
+.mock__text>i{width:74%;height:7px;border-radius:7px;background:var(--line-2)}
+.mock__bar{display:none;height:8px;border-radius:8px;background:var(--line);overflow:hidden}
+.mock__bar i{display:block;height:100%;border-radius:8px;background:var(--grad);transform-origin:left;animation:mock-bar 5s var(--ease) infinite}
+.mock__button{flex:none;width:68px;height:30px;border-radius:10px;background:var(--grad)}
+.mock__row--done .mock__button{width:22px;height:22px;border-radius:50%;background:rgba(95,227,155,.16);border:2px solid var(--ok)}
+.mock__row--busy .mock__bar{display:block}
+.mock__row--busy .mock__button{display:none}
+.mock__row--idle .mock__button{animation:mock-press 5s var(--ease) infinite}
+.mock__term{display:grid;gap:3px;margin-top:3px;padding:11px 12px;border-radius:12px;background:var(--bg);font-size:11.5px}
+.mock__line{color:var(--muted);white-space:nowrap;overflow:hidden;animation:mock-type 5s steps(24) infinite}
+.mock__line--ok{color:var(--ok);animation-name:mock-ok;animation-timing-function:linear}
+.mock__tap{position:absolute;right:38px;top:186px;width:26px;height:26px;border-radius:50%;border:2px solid var(--text);opacity:0;animation:mock-tap 5s var(--ease) infinite}
+@keyframes mock-bar{0%,8%{transform:scaleX(0)}70%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes mock-type{0%{max-width:0}30%,94%{max-width:100%}100%{max-width:0}}
+@keyframes mock-ok{0%,70%{opacity:0}76%,94%{opacity:1}100%{opacity:0}}
+@keyframes mock-press{0%,78%{transform:scale(1);filter:none}84%{transform:scale(.9);filter:brightness(1.4)}90%,100%{transform:scale(1);filter:none}}
+@keyframes mock-tap{0%,74%{opacity:0;transform:scale(1.6)}84%{opacity:.9;transform:scale(1)}94%,100%{opacity:0;transform:scale(.6)}}
+.demo__side{display:grid;gap:24px;justify-items:start}
+.demo__side .btn{width:100%}
+@media (hover:hover){.demo__preview:hover .mock{border-color:var(--amber)}}
+
 /* ----- Smart installation ----- */
 .pipe{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:28px;padding:22px 6px 18px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2)}
 .pipe__step{position:relative;display:grid;justify-items:center;gap:10px}
@@ -240,6 +271,7 @@ pub const CSS: &str = r###"
 .pipe__label{font-size:13.5px}
 .code__body{font-size:13px;padding:18px}
 .call__actions{display:flex;flex-wrap:wrap;justify-content:center;max-width:none}
+.demo__side .btn{width:auto}
 }
 @media (min-width:760px){
 .grid--three{grid-template-columns:repeat(3,1fr)}
