@@ -36,10 +36,12 @@ framework [Paquets](https://github.com/maxlestage/Paquets) :
 | Feuille de styles, mobile first | `site/src/style/` |
 | Îlots (terminaux animés, explorateur de commandes, menu) | `site/src/islands.rs` |
 | Animations en WebAssembly (canvas 2D, mouvement au défilement) | `site/src/client/` |
+| Démo interactive, dessinée avec [egui](https://github.com/emilk/egui) | `site/playground/` |
 | Textes en anglais, français et espagnol | `site/src/i18n.rs` |
 
 - **Mobile first**, et jamais plus large que l'écran.
 - **Trois langues** : `/en/`, `/fr/`, `/es/` (`/` suit le navigateur).
+- **Démo interactive** (`/fr/demo/`) : un FERRO simulé avec une interface graphique, dessinée avec egui en WebAssembly ; chaque geste affiche sa commande `ferro`.
 - **Installable (PWA)** et lisible hors ligne ; les icônes sont dessinées par le site lui-même.
 - **Aucun cookie, aucun traceur, rien n'est chargé depuis un autre site.**
 
@@ -47,18 +49,17 @@ framework [Paquets](https://github.com/maxlestage/Paquets) :
 
 ```sh
 cd site
-# 1. Le bundle du navigateur (îlots et animations) → pkg/
-cargo build --lib --target wasm32-unknown-unknown --profile wasm-release
-wasm-bindgen --target web --no-typescript --out-dir pkg \
-  target/wasm32-unknown-unknown/wasm-release/ferro_site.wasm
+# 1. Les bundles du navigateur : pkg/ (îlots et animations) et play/ (la démo)
+./bundle.sh
 # 2. Le serveur, sur http://localhost:3000
 cargo run --release
 # Tout le site en fichiers statiques
 BASE_PATH=/FERRO cargo run --release -- export dist
 ```
 
-`wasm-bindgen-cli` doit être la version de `wasm-bindgen` de `site/Cargo.toml`.
-Vérifications : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+`bundle.sh` utilise le `wasm-bindgen` de `site/Cargo.lock` (il le télécharge au besoin).
+Vérifications : `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo test --workspace`.
 
 ## Déploiements (tout se fait depuis un téléphone)
 

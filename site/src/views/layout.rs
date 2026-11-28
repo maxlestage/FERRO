@@ -78,7 +78,19 @@ fn navbar(ctx: &Ctx) -> Element {
                                 .href(ctx.home(id))
                                 .attr("data-spy", *id)
                                 .text(text)
-                        })),
+                        }))
+                        .child({
+                            let link = a()
+                                .class("nav__link nav__link--demo")
+                                .href(Route::new(ctx.lang(), PageKind::Demo).href())
+                                .child(icon("play"))
+                                .child(span().text(t.nav_demo));
+                            if ctx.route.page == PageKind::Demo {
+                                link.class("is-active").attr("aria-current", "page")
+                            } else {
+                                link
+                            }
+                        }),
                 )
                 .child(lang_switch(ctx, "lang--nav"))
                 .child(
@@ -99,6 +111,10 @@ fn menu(ctx: &Ctx) -> Element {
         .zip(t.nav)
         .map(|(id, text)| a().href(ctx.home(id)).text(text))
         .collect();
+    links.push(
+        a().href(Route::new(ctx.lang(), PageKind::Demo).href())
+            .text(t.nav_demo),
+    );
     links.push(external(a().href(REPO)).text(t.github));
     div()
         .class("menu")
@@ -170,6 +186,8 @@ fn footer(ctx: &Ctx) -> Element {
         section_link("vision", t.vision.label),
         section_link("features", t.features.label),
         section_link("commands", t.commands.label),
+        a().href(Route::new(ctx.lang(), PageKind::Demo).href())
+            .text(t.demo.label),
         section_link("install", t.install.label),
         section_link("resolver", t.resolver.label),
         section_link("formula", t.formula.label),
@@ -306,6 +324,16 @@ fn footer(ctx: &Ctx) -> Element {
 
 /// The page around `content`: head tags, navigation, footer, opening animation.
 pub fn layout(ctx: &Ctx, title: &str, description: &str, content: Element) -> Page {
+    shell(ctx, title, description, content, false)
+}
+
+/// A page that is an application: `content` fills the screen under the navigation,
+/// without a footer (the page does not scroll).
+pub fn layout_app(ctx: &Ctx, title: &str, description: &str, content: Element) -> Page {
+    shell(ctx, title, description, content, true)
+}
+
+fn shell(ctx: &Ctx, title: &str, description: &str, content: Element, app: bool) -> Page {
     let lang = ctx.lang();
     let route = ctx.route;
     let mut seo = Seo::new()
@@ -344,8 +372,12 @@ pub fn layout(ctx: &Ctx, title: &str, description: &str, content: Element) -> Pa
     root = root
         .child(navbar(ctx))
         .child(menu(ctx))
-        .child(content.id("main"))
-        .child(footer(ctx));
+        .child(content.id("main"));
+    root = if app {
+        root.class("site--app")
+    } else {
+        root.child(footer(ctx))
+    };
     Page::new(title)
         .lang(lang.code())
         .description(description)

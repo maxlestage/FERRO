@@ -10,10 +10,11 @@ pub const AUTHOR_URL: &str = "https://github.com/maxlestage";
 pub const YEAR: &str = "2026";
 
 /// The sections of the home page, in order: their anchors.
-pub const SECTIONS: [&str; 14] = [
+pub const SECTIONS: [&str; 15] = [
     "vision",
     "features",
     "commands",
+    "demo",
     "install",
     "resolver",
     "formula",
@@ -308,12 +309,14 @@ pub const FORMULA: [(&str, &str); 21] = [
     ("arch", "[\"arm64\", \"x86_64\"]"),
 ];
 
-/// The other projects of the author, which this site is built with.
-pub const BUILT_WITH: [(&str, &str); 6] = [
+/// What this site is built with: the other projects of the author, and egui for the
+/// interactive demo.
+pub const BUILT_WITH: [(&str, &str); 7] = [
     ("Paquets", "https://paquets-90dfc06b6fea.herokuapp.com/"),
     ("Active", "https://active-c1883a966650.herokuapp.com/"),
     ("Vitesse", "https://vitesse-f16135654c3d.herokuapp.com/"),
     ("Securite", "https://securite-2db4c1994be7.herokuapp.com/"),
     ("Memoire", "https://memoire-7f4525f1fdaf.herokuapp.com/"),
     ("Nuage DB", "https://github.com/maxlestage/Nuage"),
+    ("egui", "https://github.com/emilk/egui"),
 ];

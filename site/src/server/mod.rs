@@ -1,6 +1,7 @@
 //! The server: a `paquets::App` with the pages in three languages, the images drawn
 //! from the logo, the sitemap and the installable app (PWA). The browser bundle comes
-//! from `pkg/` (found by Paquets in the current directory).
+//! from `pkg/` (found by Paquets in the current directory), and the interactive demo
+//! (egui) from `play/`.
 
 pub mod art;
 pub mod export;
@@ -21,6 +22,20 @@ pub struct Site {
     pub site_url: Option<String>,
     /// The running server; `false` for the static export.
     pub live: bool,
+    /// The bundle of the interactive demo (`play/`): its module and its binary, with
+    /// their version. `None` until it is built.
+    pub play: Option<(String, String)>,
+}
+
+/// `play/ferro_playground.js` and its binary, as written by `wasm-bindgen --target web`.
+fn find_play(dir: &Path) -> Option<(String, String)> {
+    let js = std::fs::read(dir.join("ferro_playground.js")).ok()?;
+    let wasm = std::fs::read(dir.join("ferro_playground_bg.wasm")).ok()?;
+    let v = paquets::active::pwa::version([js, wasm]);
+    Some((
+        format!("/play/ferro_playground.js?v={v}"),
+        format!("/play/ferro_playground_bg.wasm?v={v}"),
+    ))
 }
 
 /// The `site/` folder: `SITE_DIR` when it has the crate, else the current directory.
@@ -46,6 +61,7 @@ impl Site {
                     }
                 }),
             live,
+            play: find_play(Path::new("play")),
         }
     }
 
@@ -86,7 +102,7 @@ fn root(req: &Request) -> Response {
         .header("cache-control", "no-cache")
 }
 
-/// A page of the site: `/{lang}/`, `/{lang}/legal/`.
+/// A page of the site: `/{lang}/`, `/{lang}/demo/`, `/{lang}/legal/`.
 fn page(site: &Site, req: &Request) -> Response {
     let path = req.path();
     let Some(route) = Route::parse(path) else {
@@ -109,6 +125,7 @@ fn page(site: &Site, req: &Request) -> Response {
         route,
         origin: site.origin(req),
         intro,
+        play: site.play.clone(),
     };
     let response = views::render(&ctx)
         .into_response()
@@ -130,6 +147,7 @@ fn not_found(site: &Site, req: &Request) -> Response {
         route: Route::new(lang, PageKind::NotFound),
         origin: site.origin(req),
         intro: false,
+        play: None,
     };
     views::pages::not_found(&ctx).into_response()
 }
@@ -194,8 +212,12 @@ pub fn app(site: Arc<Site>) -> App {
                 .send(image.bytes())
         });
     }
-    for path in ["/:lang", "/:lang/legal"] {
+    for path in ["/:lang", "/:lang/demo", "/:lang/legal"] {
         route(&mut app, path, &site, page);
+    }
+    // The interactive demo, once its bundle is built.
+    if site.play.is_some() {
+        app.static_dir("/play", "play");
     }
     // Installable on phones and computers, readable offline. Each language has its
     // manifest, so the installed app opens in the language it was installed from.

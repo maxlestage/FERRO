@@ -1,4 +1,4 @@
-//! The URLs of the site: `/{lang}/` and `/{lang}/legal/`, behind an optional base path
+//! The URLs of the site: `/{lang}/`, `/{lang}/demo/` and `/{lang}/legal/`, behind an optional base path
 //! (`/FERRO` when the site is published on GitHub Pages).
 
 use std::sync::OnceLock;
@@ -36,6 +36,7 @@ pub fn link(path: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Home,
+    Demo,
     Legal,
     NotFound,
 }
@@ -58,6 +59,7 @@ impl Route {
         let lang = Lang::parse(parts.first()?)?;
         let page = match parts[1..] {
             [] => Page::Home,
+            ["demo"] => Page::Demo,
             ["legal"] => Page::Legal,
             _ => Page::NotFound,
         };
@@ -69,6 +71,7 @@ impl Route {
         let l = self.lang.code();
         match self.page {
             Page::Home => format!("/{l}/"),
+            Page::Demo => format!("/{l}/demo/"),
             Page::Legal => format!("/{l}/legal/"),
             Page::NotFound => format!("/{l}/404/"),
         }
@@ -89,6 +92,7 @@ impl Route {
         let mut routes = Vec::new();
         for lang in Lang::ALL {
             routes.push(Route::new(lang, Page::Home));
+            routes.push(Route::new(lang, Page::Demo));
             routes.push(Route::new(lang, Page::Legal));
         }
         routes
@@ -107,6 +111,7 @@ mod tests {
         assert_eq!(legal.with_lang(Lang::Es).path(), "/es/legal/");
         assert_eq!(Route::parse("/en").unwrap().page, Page::Home);
         assert_eq!(Route::parse("/en/").unwrap().page, Page::Home);
+        assert_eq!(Route::parse("/es/demo").unwrap().page, Page::Demo);
         assert_eq!(Route::parse("/en/nope/").unwrap().page, Page::NotFound);
         assert_eq!(Route::parse("/de/"), None);
         assert_eq!(Route::parse("/"), None);
@@ -115,7 +120,7 @@ mod tests {
     #[test]
     fn lists_every_page_once() {
         let all = Route::all();
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 9);
         let mut paths: Vec<String> = all.iter().map(Route::path).collect();
         paths.sort();
         paths.dedup();

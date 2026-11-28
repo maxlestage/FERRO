@@ -7,8 +7,10 @@ publish = false
 description = "The presentation website of FERRO, the Rust-native package manager. Written in Rust with Paquets."
 authors = ["Maxime Nathan Lestage"]
 
-# Standalone crate: the package manager itself will live in the workspace at the root.
+# Standalone workspace: the package manager itself will live in the workspace at the
+# root. The interactive demo (egui) is its own crate, and its own browser bundle.
 [workspace]
+members = ["playground"]
 
 # The library holds what the server and the browser share (texts, routes, views,
 # islands) and, compiled to WebAssembly, the browser bundle (animations). The binary
