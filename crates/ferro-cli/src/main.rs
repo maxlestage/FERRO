@@ -12,7 +12,7 @@ use ferro_core::{Ferro, InstallOptions, Status, Target};
 use ferro_logging::Verbosity;
 use serde_json::json;
 
-use args::{CacheCommand, Cli, Command, ConfigCommand};
+use args::{CacheCommand, Cli, Command, ConfigCommand, TapCommand};
 use output::Output;
 
 fn main() -> ExitCode {
@@ -256,6 +256,43 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 }
             }
         },
+        Command::Update { tap } => update(&mut ferro, tap.as_deref(), out)?,
+        Command::Tap { command } => match command {
+            TapCommand::List => {
+                let taps = ferro.taps()?;
+                if out.json {
+                    out.json(&taps);
+                } else {
+                    out.taps(&taps);
+                }
+            }
+            TapCommand::Add { name, source } => {
+                out.step(&format!("Fetching {source}..."));
+                let info = ferro.tap_add(name, source)?;
+                if out.json {
+                    out.json(&info);
+                } else {
+                    out.tap_added(&info);
+                }
+            }
+            TapCommand::Remove { name, force } => {
+                let tap = ferro.tap_remove(name, *force)?;
+                if out.json {
+                    out.json(&json!({ "removed": tap }));
+                } else {
+                    out.done(&tap.name, "removed");
+                }
+            }
+            TapCommand::Info { name } => {
+                let info = ferro.tap_info(name)?;
+                if out.json {
+                    out.json(&info);
+                } else {
+                    out.tap_info(&info);
+                }
+            }
+            TapCommand::Update { name } => update(&mut ferro, name.as_deref(), out)?,
+        },
         Command::History { limit } => {
             let history = ferro.history(*limit)?;
             if out.json {
@@ -309,6 +346,31 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         },
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `ferro update` and `ferro tap update`: fails when a registry could not be refreshed.
+fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), ferro_core::Error> {
+    out.step("Refreshing the registries...");
+    let report = ferro.update(tap)?;
+    let failed = report.iter().filter(|r| r.error.is_some()).count();
+    if out.json {
+        out.json(&report);
+    } else {
+        out.updated(&report);
+    }
+    if failed > 0 {
+        return Err(ferro_core::Error::UpdateFailed { failed });
+    }
+    // What the refreshed registries offer.
+    if !out.json {
+        let outdated = ferro.outdated()?.len();
+        if outdated > 0 {
+            out.line(&format!(
+                "{outdated} package(s) can be upgraded: run `ferro upgrade`."
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `linux x86_64`, even on a system FERRO does not support.

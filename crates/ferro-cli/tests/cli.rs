@@ -522,3 +522,87 @@ fn autoremove_cleanup_and_cache() {
             .contains("2 artifact(s) removed")
     );
 }
+
+#[test]
+fn registries_are_added_refreshed_and_removed() {
+    let world = World::new();
+    // A directory of formulas, outside FERRO.
+    let mine = world.dir.path().join("formulas-of-mine");
+    publish_tool(
+        &world.server,
+        world.dir.path(),
+        "formulas-of-mine",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+
+    assert!(
+        world
+            .ok(&["update"])
+            .contains("Only the official registry is used")
+    );
+    let added = world.ok(&["tap", "add", "mine", mine.to_str().unwrap()]);
+    assert!(
+        added.contains("✓ mine         added, 1 formula(s)"),
+        "{added}"
+    );
+    let list = world.ok(&["tap", "list"]);
+    assert!(list.starts_with("official       embedded"), "{list}");
+    assert!(
+        list.contains("mine           local       1 formula(s)"),
+        "{list}"
+    );
+    assert_eq!(world.json(&["tap", "list"])[1]["tap"]["kind"], "local");
+
+    world.ok(&["install", "mine/tool"]);
+    let info = world.ok(&["tap", "info", "mine"]);
+    assert!(
+        info.contains("Installed:     tool") && info.contains("Kind:          local"),
+        "{info}"
+    );
+
+    publish_tool(
+        &world.server,
+        world.dir.path(),
+        "formulas-of-mine",
+        "tool",
+        "2.0.0",
+        &[],
+    );
+    let updated = world.ok(&["update"]);
+    assert!(updated.contains("✓ mine         2 formula(s)"), "{updated}");
+    assert!(
+        updated.contains("1 package(s) can be upgraded"),
+        "{updated}"
+    );
+
+    assert!(
+        world
+            .fails(&["tap", "remove", "mine"])
+            .contains("still used by tool")
+    );
+    assert!(
+        world
+            .fails(&["tap", "remove", "official"])
+            .contains("cannot be removed")
+    );
+    assert!(
+        world
+            .fails(&["tap", "add", "mine", mine.to_str().unwrap()])
+            .contains("already a registry")
+    );
+    assert!(
+        world
+            .fails(&["tap", "add", "x", "http://example.org/r.git"])
+            .contains("not secure")
+    );
+    assert!(
+        world
+            .fails(&["tap", "info", "nope"])
+            .contains("no registry named `nope`")
+    );
+    world.ok(&["tap", "remove", "mine", "--force"]);
+    assert!(mine.is_dir());
+    assert!(!world.ok(&["tap", "list"]).contains("mine"));
+}

@@ -41,6 +41,30 @@ pub enum Error {
         installed: String,
         wanted: String,
     },
+    #[error("there is already a registry named `{0}`")]
+    TapExists(String),
+    #[error("`{0}` is a name FERRO keeps for itself: choose another one")]
+    TapReserved(String),
+    #[error("there is no registry named `{0}` (see `ferro tap list`)")]
+    UnknownTap(String),
+    #[error("the official registry is part of FERRO: it cannot be removed")]
+    OfficialTap,
+    #[error("{origin} is not a FERRO registry: it has no `formulas/` directory")]
+    NotARegistry { origin: String },
+    #[error("`{0}` is neither an HTTPS address nor a directory of this machine")]
+    TapSource(String),
+    #[error(
+        "{name} is still used by {}: uninstall {} first, or use --force (they stay installed, but will no longer be upgraded)",
+        packages.join(", "),
+        if packages.len() == 1 { "it" } else { "them" }
+    )]
+    TapInUse { name: String, packages: Vec<String> },
+    #[error("cannot fetch {origin}: {message}")]
+    Git { origin: String, message: String },
+    #[error(transparent)]
+    Archive(#[from] ferro_archive::ArchiveError),
+    #[error("{failed} registr{} could not be refreshed (they keep their previous formulas)", if *failed == 1 { "y" } else { "ies" })]
+    UpdateFailed { failed: usize },
     #[error("another FERRO is changing this installation: try again when it is done")]
     Busy,
     #[error("cannot {action} {path}: {source}")]

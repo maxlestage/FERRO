@@ -22,6 +22,7 @@ ferro-formula.workspace = true
 ferro-registry.workspace = true
 ferro-db.workspace = true
 ferro-installer.workspace = true
+ferro-archive.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

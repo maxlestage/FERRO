@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus};
+use ferro_model::{InstalledPackage, Tap, TapKind, TransactionRecord, TransactionStatus};
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Debug, thiserror::Error)]
@@ -25,7 +25,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -67,6 +67,16 @@ const MIGRATIONS: [&str; 2] = [
         name      TEXT PRIMARY KEY,
         version   TEXT NOT NULL,
         pinned_at INTEGER NOT NULL
+    );
+",
+    "
+    -- Registries added with `ferro tap add`.
+    CREATE TABLE taps (
+        name       TEXT PRIMARY KEY,
+        kind       TEXT NOT NULL,
+        source     TEXT NOT NULL,
+        added_at   INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
     );
 ",
 ];
@@ -297,6 +307,75 @@ impl Database {
         Ok(pins)
     }
 
+    // ----- Taps --------------------------------------------------------------------------
+
+    /// Records a registry added with `ferro tap add`.
+    pub fn add_tap(&self, name: &str, kind: TapKind, source: &str) -> Result<(), DbError> {
+        let at = now();
+        self.connection.execute(
+            "INSERT INTO taps (name, kind, source, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![name, kind.as_str(), source, at],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets a registry; `false` when it was not recorded.
+    pub fn remove_tap(&self, name: &str) -> Result<bool, DbError> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM taps WHERE name = ?1", [name])?
+            > 0)
+    }
+
+    /// Notes that a registry was just refreshed.
+    pub fn touch_tap(&self, name: &str) -> Result<(), DbError> {
+        self.connection.execute(
+            "UPDATE taps SET updated_at = ?1 WHERE name = ?2",
+            params![now(), name],
+        )?;
+        Ok(())
+    }
+
+    pub fn tap(&self, name: &str) -> Result<Option<Tap>, DbError> {
+        Ok(self.select_taps("WHERE name = ?1", [name])?.pop())
+    }
+
+    /// Every registry added with `ferro tap add`, by name.
+    pub fn taps(&self) -> Result<Vec<Tap>, DbError> {
+        self.select_taps("ORDER BY name", [])
+    }
+
+    fn select_taps<P: rusqlite::Params>(
+        &self,
+        clause: &str,
+        params: P,
+    ) -> Result<Vec<Tap>, DbError> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT name, kind, source, added_at, updated_at FROM taps {clause}"
+        ))?;
+        let taps = statement
+            .query_map(params, |row| {
+                let kind: String = row.get(1)?;
+                Ok(Tap {
+                    name: row.get(0)?,
+                    kind: TapKind::parse(&kind).unwrap_or(TapKind::Local),
+                    source: row.get(2)?,
+                    added_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(taps)
+    }
+
+    /// The installed packages that came from a registry.
+    pub fn installed_from(&self, registry: &str) -> Result<Vec<String>, DbError> {
+        self.column(
+            "SELECT name FROM installed WHERE registry = ?1 ORDER BY name",
+            registry,
+        )
+    }
+
     // ----- History -----------------------------------------------------------------------
 
     /// Opens a line of the history; returns its number.
@@ -496,6 +575,39 @@ mod tests {
         assert!(db.unpin("node").unwrap());
         assert!(!db.unpin("node").unwrap());
         assert_eq!(db.pinned("node").unwrap(), None);
+    }
+
+    #[test]
+    fn taps_are_recorded_refreshed_and_forgotten() {
+        let mut db = Database::in_memory().unwrap();
+        assert!(db.taps().unwrap().is_empty());
+        db.add_tap(
+            "community",
+            TapKind::Git,
+            "https://example.org/registry.git",
+        )
+        .unwrap();
+        db.add_tap("mine", TapKind::Local, "/home/me/formulas")
+            .unwrap();
+        assert!(
+            db.add_tap("mine", TapKind::Local, "/elsewhere").is_err(),
+            "names are unique"
+        );
+        let tap = db.tap("community").unwrap().unwrap();
+        assert_eq!((tap.kind, tap.added_at), (TapKind::Git, tap.updated_at));
+        db.touch_tap("community").unwrap();
+        let names: Vec<String> = db.taps().unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["community", "mine"]);
+
+        let mut tool = package("tool", &["tool"], &[]);
+        tool.registry = "community".to_owned();
+        db.record_installed(&tool).unwrap();
+        assert_eq!(db.installed_from("community").unwrap(), ["tool"]);
+        assert!(db.installed_from("mine").unwrap().is_empty());
+
+        assert!(db.remove_tap("mine").unwrap());
+        assert!(!db.remove_tap("mine").unwrap());
+        assert_eq!(db.tap("mine").unwrap(), None);
     }
 
     #[test]
