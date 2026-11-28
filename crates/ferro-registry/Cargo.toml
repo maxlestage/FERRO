@@ -1,0 +1,20 @@
+[package]
+name = "ferro-registry"
+description = "FERRO: where formulas are found."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferro-model.workspace = true
+ferro-formula.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ferro-testkit.workspace = true

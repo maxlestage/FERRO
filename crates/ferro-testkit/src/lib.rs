@@ -1,0 +1,111 @@
+//! Helpers for the tests of FERRO: a small HTTP server on the loopback interface, and
+//! archives built in memory, including the malicious ones a package manager must
+//! refuse.
+
+mod archives;
+mod server;
+
+pub use archives::{Entry, tar_gz, tar_xz, zip};
+pub use server::TestServer;
+
+/// The SHA-256 digest of bytes, as hexadecimal.
+pub fn sha256(bytes: &[u8]) -> String {
+    ferro_security::hash_reader(bytes)
+        .map(|digest| digest.as_str().to_owned())
+        .unwrap_or_default()
+}
+
+/// A new empty directory for a test, removed when the value is dropped.
+#[derive(Debug)]
+pub struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    pub fn new(label: &str) -> TempDir {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ferro-test-{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temporary directory");
+        // Without symbolic links in the way (/tmp on macOS is one).
+        TempDir(dir.canonicalize().expect("a real path"))
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The archive of a made-up tool: `<name>-<version>/bin/<name>`, a script that prints
+/// `<name> <version>`, and a README.
+pub fn tool_archive(name: &str, version: &str) -> Vec<u8> {
+    let root = format!("{name}-{version}");
+    tar_gz(&[
+        Entry::Dir(format!("{root}/")),
+        Entry::bin(
+            &format!("{root}/bin/{name}"),
+            &format!("#!/bin/sh\necho {name} {version}\n"),
+        ),
+        Entry::file(&format!("{root}/README.md"), "read me"),
+    ])
+}
+
+/// The formula (FFM) of an archive made by [`tool_archive`], with a binary for each
+/// supported platform (the "binary" is a script: it runs everywhere).
+pub fn tool_formula(
+    name: &str,
+    version: &str,
+    url: &str,
+    digest: &str,
+    dependencies: &[&str],
+) -> String {
+    let mut text = format!(
+        "schema = 1\n\n[package]\nname = \"{name}\"\nversion = \"{version}\"\ndescription = \"The {name} tool\"\nhomepage = \"https://example.org/{name}\"\nlicense = \"MIT\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n\n[dependencies]\npackages = [{}]\n",
+        dependencies
+            .iter()
+            .map(|d| format!("\"{d}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    for os in ["macos", "linux"] {
+        for arch in ["x86_64", "aarch64"] {
+            text.push_str(&format!(
+                "\n[[binary]]\nos = \"{os}\"\narch = \"{arch}\"\nurl = \"{url}\"\nsha256 = \"{digest}\"\nstrip_components = 1\n"
+            ));
+        }
+    }
+    text.push_str(&format!("\n[install]\nbin = [\"bin/{name}\"]\n"));
+    text
+}
+
+/// Publishes a made-up tool: its archive on `server`, its formula in the local
+/// registry `registry` under `registries`. Returns the path of the formula.
+pub fn publish_tool(
+    server: &TestServer,
+    registries: &std::path::Path,
+    registry: &str,
+    name: &str,
+    version: &str,
+    dependencies: &[&str],
+) -> std::path::PathBuf {
+    let archive = tool_archive(name, version);
+    let url = server.serve(&format!("/{name}-{version}.tar.gz"), archive.clone());
+    let directory = registries.join(registry).join("formulas").join(name);
+    std::fs::create_dir_all(&directory).expect("a registry directory");
+    let file = directory.join(format!("{name}-{version}.toml"));
+    std::fs::write(
+        &file,
+        tool_formula(name, version, &url, &sha256(&archive), dependencies),
+    )
+    .expect("a formula file");
+    file
+}

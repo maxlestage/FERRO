@@ -1,0 +1,388 @@
+//! Where formulas are found: the official registry, embedded in the binary, and the
+//! local registries of the user (`~/.ferro/registries/<name>/formulas/<package>/`).
+//!
+//! When several registries have a package of the same name, FERRO does not choose
+//! silently: the user names the registry (`community/git`).
+
+use std::path::Path;
+
+use ferro_model::{Formula, PackageSpec, Version, parse_version};
+
+include!(concat!(env!("OUT_DIR"), "/official.rs"));
+
+/// The name of the registry embedded in the binary.
+pub const OFFICIAL_REGISTRY: &str = "official";
+
+#[derive(Debug, thiserror::Error)]
+pub enum RegistryError {
+    #[error("no package named `{name}` is known{}", suggest(suggestions))]
+    NotFound {
+        name: String,
+        suggestions: Vec<String>,
+    },
+    #[error("`{name}` has no version matching `{wanted}`: available: {}", available.join(", "))]
+    NoSuchVersion {
+        name: String,
+        wanted: String,
+        available: Vec<String>,
+    },
+    #[error("there is no registry named `{0}`")]
+    UnknownRegistry(String),
+    #[error(
+        "`{name}` exists in several registries ({}): choose one, e.g. `{}/{name}`",
+        registries.join(", "),
+        registries[0]
+    )]
+    Ambiguous {
+        name: String,
+        registries: Vec<String>,
+    },
+}
+
+fn suggest(suggestions: &[String]) -> String {
+    if suggestions.is_empty() {
+        String::new()
+    } else {
+        format!(": did you mean {}?", suggestions.join(", "))
+    }
+}
+
+/// A formula and the registry it comes from.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Found {
+    pub registry: String,
+    pub formula: Formula,
+}
+
+#[derive(Clone, Debug)]
+struct Registry {
+    name: String,
+    formulas: Vec<Formula>,
+}
+
+/// Every registry FERRO knows.
+#[derive(Clone, Debug)]
+pub struct RegistrySet {
+    registries: Vec<Registry>,
+    warnings: Vec<String>,
+}
+
+impl RegistrySet {
+    /// The official registry alone.
+    pub fn official() -> Self {
+        let mut warnings = Vec::new();
+        let formulas = OFFICIAL
+            .iter()
+            .filter_map(|(file, text)| {
+                ferro_formula::parse(text, &format!("official/{file}"))
+                    .map_err(|e| warnings.push(e.to_string()))
+                    .ok()
+            })
+            .collect();
+        RegistrySet {
+            registries: vec![Registry {
+                name: OFFICIAL_REGISTRY.to_owned(),
+                formulas,
+            }],
+            warnings,
+        }
+    }
+
+    /// The official registry and the local ones found under `directory`. A formula
+    /// that cannot be used is left out and reported in [`warnings`](Self::warnings).
+    pub fn load(directory: &Path) -> Self {
+        let mut set = RegistrySet::official();
+        let mut names: Vec<_> = std::fs::read_dir(directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        for name in names {
+            let mut formulas = Vec::new();
+            let mut files = Vec::new();
+            for package in read_sorted(&directory.join(&name).join("formulas")) {
+                files.extend(
+                    read_sorted(&package)
+                        .into_iter()
+                        .filter(|f| f.extension().is_some_and(|e| e == "toml")),
+                );
+            }
+            for file in files {
+                match ferro_formula::load(&file) {
+                    Ok(formula) => formulas.push(formula),
+                    Err(error) => set.warnings.push(error.to_string()),
+                }
+            }
+            // A local registry named like the official one adds to it.
+            match set.registries.iter_mut().find(|r| r.name == name) {
+                Some(registry) => registry.formulas.extend(formulas),
+                None => set.registries.push(Registry { name, formulas }),
+            }
+        }
+        set
+    }
+
+    /// Formulas that were left out, and why.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Each registry with its number of formulas.
+    pub fn registries(&self) -> Vec<(&str, usize)> {
+        self.registries
+            .iter()
+            .map(|r| (r.name.as_str(), r.formulas.len()))
+            .collect()
+    }
+
+    /// Every formula, with its registry.
+    pub fn formulas(&self) -> impl Iterator<Item = (&str, &Formula)> {
+        self.registries
+            .iter()
+            .flat_map(|r| r.formulas.iter().map(move |f| (r.name.as_str(), f)))
+    }
+
+    /// The formula a user asks for: the newest version that matches.
+    pub fn find(&self, spec: &PackageSpec) -> Result<Found, RegistryError> {
+        if let Some(wanted) = &spec.registry
+            && !self.registries.iter().any(|r| &r.name == wanted)
+        {
+            return Err(RegistryError::UnknownRegistry(wanted.clone()));
+        }
+        let name = spec.name.as_str();
+        let named: Vec<(&str, &Formula, Version)> = self
+            .formulas()
+            .filter(|(registry, formula)| {
+                formula.package.name == name
+                    && spec
+                        .registry
+                        .as_deref()
+                        .is_none_or(|wanted| wanted == *registry)
+            })
+            .filter_map(|(registry, formula)| {
+                Some((
+                    registry,
+                    formula,
+                    parse_version(&formula.package.version).ok()?,
+                ))
+            })
+            .collect();
+        if named.is_empty() {
+            return Err(RegistryError::NotFound {
+                name: name.to_owned(),
+                suggestions: self.suggestions(name),
+            });
+        }
+        let matching: Vec<&(&str, &Formula, Version)> = named
+            .iter()
+            .filter(|(_, _, version)| spec.version.is_none_or(|wanted| wanted.matches(version)))
+            .collect();
+        if matching.is_empty() {
+            let mut available: Vec<String> = named.iter().map(|(_, _, v)| v.to_string()).collect();
+            available.dedup();
+            return Err(RegistryError::NoSuchVersion {
+                name: name.to_owned(),
+                wanted: spec.version.map(|v| v.to_string()).unwrap_or_default(),
+                available,
+            });
+        }
+        let mut registries: Vec<String> =
+            matching.iter().map(|(r, _, _)| (*r).to_owned()).collect();
+        registries.dedup();
+        if registries.len() > 1 {
+            return Err(RegistryError::Ambiguous {
+                name: name.to_owned(),
+                registries,
+            });
+        }
+        let (registry, formula, _) = matching
+            .into_iter()
+            .max_by(|a, b| a.2.cmp(&b.2))
+            .expect("at least one match");
+        Ok(Found {
+            registry: (*registry).to_owned(),
+            formula: (*formula).clone(),
+        })
+    }
+
+    /// Known names close to `name`.
+    fn suggestions(&self, name: &str) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .formulas()
+            .map(|(_, formula)| formula.package.name.clone())
+            .filter(|known| {
+                known.contains(name) || name.contains(known.as_str()) || distance(known, name) <= 2
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names.truncate(3);
+        names
+    }
+}
+
+fn read_sorted(directory: &Path) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// The number of single-character edits between two names (Levenshtein).
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let current = row[j + 1];
+            row[j + 1] = (previous + usize::from(ca != cb))
+                .min(current + 1)
+                .min(row[j] + 1);
+            previous = current;
+        }
+    }
+    row[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_model::Platform;
+    use ferro_testkit::TempDir;
+
+    use super::*;
+
+    fn spec(text: &str) -> PackageSpec {
+        PackageSpec::parse(text).unwrap()
+    }
+
+    fn write_formula(root: &Path, registry: &str, name: &str, version: &str) {
+        let dir = root.join(registry).join("formulas").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!(
+            r#"schema = 1
+[package]
+name = "{name}"
+version = "{version}"
+description = "A test package"
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://example.org/{name}-{version}.tar.gz"
+sha256 = "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
+[install]
+bin = ["{name}"]
+"#
+        );
+        std::fs::write(dir.join(format!("{name}-{version}.toml")), text).unwrap();
+    }
+
+    /// Every formula shipped with FERRO is valid and installs on the four platforms.
+    #[test]
+    fn the_official_registry_is_valid_and_complete() {
+        let set = RegistrySet::official();
+        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
+        assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
+        assert!(OFFICIAL.len() >= 4);
+        for (_, formula) in set.formulas() {
+            let name = &formula.package.name;
+            for platform in Platform::ALL {
+                let binary = formula
+                    .binary_for(platform)
+                    .unwrap_or_else(|| panic!("{name}: no binary for {platform}"));
+                assert!(binary.url.starts_with("https://"), "{name}");
+            }
+            assert!(formula.package.license.is_some(), "{name}");
+            assert!(formula.package.homepage.is_some(), "{name}");
+        }
+        let found = set.find(&spec("ripgrep")).unwrap();
+        assert_eq!(found.registry, OFFICIAL_REGISTRY);
+        assert_eq!(found.formula.install.bin, ["rg"]);
+    }
+
+    #[test]
+    fn unknown_packages_come_with_suggestions() {
+        let set = RegistrySet::official();
+        let error = set.find(&spec("ripgrap")).unwrap_err().to_string();
+        assert!(error.contains("did you mean ripgrep?"), "{error}");
+        let error = set.find(&spec("zzzzzz")).unwrap_err().to_string();
+        assert_eq!(error, "no package named `zzzzzz` is known");
+        assert!(matches!(
+            set.find(&spec("nowhere/ripgrep")),
+            Err(RegistryError::UnknownRegistry(_))
+        ));
+        let error = set.find(&spec("ripgrep@1")).unwrap_err().to_string();
+        assert!(error.contains("no version matching `1`"), "{error}");
+    }
+
+    #[test]
+    fn local_registries_add_packages_and_versions() {
+        let dir = TempDir::new("registries");
+        write_formula(dir.path(), "community", "tool", "1.2.0");
+        write_formula(dir.path(), "community", "tool", "1.10.0");
+        write_formula(dir.path(), "community", "tool", "2.0.0");
+        write_formula(dir.path(), "community", "ripgrep", "99.0.0");
+        std::fs::write(
+            dir.path().join("community/formulas/tool/broken.toml"),
+            "schema = 9",
+        )
+        .unwrap();
+        let set = RegistrySet::load(dir.path());
+        assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
+        assert!(set.warnings()[0].contains("broken.toml"));
+
+        // The newest version, or the newest that matches.
+        assert_eq!(
+            set.find(&spec("tool")).unwrap().formula.package.version,
+            "2.0.0"
+        );
+        assert_eq!(
+            set.find(&spec("tool@1")).unwrap().formula.package.version,
+            "1.10.0"
+        );
+        assert_eq!(
+            set.find(&spec("tool@1.2")).unwrap().formula.package.version,
+            "1.2.0"
+        );
+
+        // The same name in two registries: the user chooses.
+        let error = set.find(&spec("ripgrep")).unwrap_err().to_string();
+        assert!(
+            error.contains("several registries (official, community)"),
+            "{error}"
+        );
+        let community = set.find(&spec("community/ripgrep")).unwrap();
+        assert_eq!(community.formula.package.version, "99.0.0");
+        assert_eq!(
+            set.find(&spec("official/ripgrep")).unwrap().registry,
+            "official"
+        );
+        // A version only one of them has is not ambiguous.
+        assert_eq!(set.find(&spec("ripgrep@99")).unwrap().registry, "community");
+    }
+
+    #[test]
+    fn a_missing_directory_is_an_empty_set_of_local_registries() {
+        let set = RegistrySet::load(Path::new("/nonexistent/ferro/registries"));
+        assert_eq!(set.registries().len(), 1);
+    }
+
+    #[test]
+    fn edit_distance() {
+        assert_eq!(distance("ripgrep", "ripgrep"), 0);
+        assert_eq!(distance("ripgrep", "ripgrap"), 1);
+        assert_eq!(distance("fd", "bat"), 3);
+        assert_eq!(distance("", "jq"), 2);
+    }
+}

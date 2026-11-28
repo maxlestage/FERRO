@@ -1,0 +1,9 @@
+# FERRO documentation
+
+| | |
+|---|---|
+| [Commands](commands/README.md) | Every command of `ferro` 0.1, its options, its output and its exit codes |
+| [Formulas](formulas/README.md) | FFM, the Ferro Formula Manifest: the format, its checks, writing your own |
+| [Architecture](architecture/README.md) | The crates, how an installation runs, where files and state live |
+| [Security](security/README.md) | What FERRO verifies today, and what it does not yet |
+| [Development](development/README.md) | Building, testing, the roadmap and where the project stands |

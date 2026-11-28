@@ -1,0 +1,555 @@
+//! Transactional installation and removal of packages.
+//!
+//! A package is never installed in place. It is downloaded (or taken from the cache),
+//! verified, extracted into a staging directory, checked, and only then moved to its
+//! final place and linked into `bin/`:
+//!
+//! ```text
+//! download → verify → extract (staging) → validate → commit → record
+//! ```
+//!
+//! If any step fails, what was done is undone: the staging directory is removed, the
+//! links and the previous version are put back, and the history says why.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use ferro_archive::{ArchiveError, Options as ExtractOptions, extract};
+use ferro_cache::{ArtifactCache, CacheError};
+use ferro_config::Paths;
+use ferro_db::{Database, DbError, now};
+use ferro_downloader::{DownloadError, Downloader};
+use ferro_formula::command_name;
+use ferro_model::{ArchiveFormat, Formula, InstalledPackage, Platform, TransactionStatus};
+use ferro_security::{SecurityError, Sha256Hex, verify_file};
+
+#[derive(Debug, thiserror::Error)]
+pub enum InstallError {
+    #[error("{name} {version} is already installed (use --force to install it again)")]
+    AlreadyInstalled { name: String, version: String },
+    #[error("{name} is not installed")]
+    NotInstalled { name: String },
+    #[error(
+        "{name} has no precompiled binary for {platform}: building from source arrives with the build engine"
+    )]
+    NoBinary { name: String, platform: Platform },
+    #[error("{name} cannot be installed: the command `{command}` already belongs to {owner}")]
+    CommandConflict {
+        name: String,
+        command: String,
+        owner: String,
+    },
+    #[error(
+        "{name} cannot be installed: {path} exists and was not put there by FERRO (use --force to replace it)"
+    )]
+    UnmanagedFile { name: String, path: String },
+    #[error("{name} is needed by {}: uninstall {} first, or use --force", by.join(", "), if by.len() == 1 { "it" } else { "them" })]
+    Needed { name: String, by: Vec<String> },
+    #[error(
+        "the archive of {name} does not contain `{bin}`, which its formula declares in install.bin"
+    )]
+    MissingCommand { name: String, bin: String },
+    #[error("the formula of {name} is not usable: {problem}")]
+    Formula { name: String, problem: String },
+    #[error(transparent)]
+    Download(#[from] DownloadError),
+    #[error(transparent)]
+    Integrity(#[from] SecurityError),
+    #[error(transparent)]
+    Archive(#[from] ArchiveError),
+    #[error(transparent)]
+    Cache(#[from] CacheError),
+    #[error(transparent)]
+    Db(#[from] DbError),
+    #[error("cannot {action} {path}: {source}")]
+    Io {
+        action: &'static str,
+        path: String,
+        #[source]
+        source: io::Error,
+    },
+}
+
+fn io_error(action: &'static str, path: &Path, source: io::Error) -> InstallError {
+    InstallError::Io {
+        action,
+        path: path.display().to_string(),
+        source,
+    }
+}
+
+/// The steps of an installation, as they start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Download,
+    /// The artifact was in the cache: nothing to download.
+    Cached,
+    Verify,
+    Extract,
+    Install,
+}
+
+/// Told what the installer is doing, to show it.
+pub trait Progress {
+    fn step(&mut self, package: &str, step: Step);
+    /// Bytes received so far, and the total when the server tells it.
+    fn downloading(&mut self, package: &str, received: u64, total: Option<u64>);
+}
+
+/// A [`Progress`] that shows nothing.
+#[derive(Debug, Default)]
+pub struct Silent;
+
+impl Progress for Silent {
+    fn step(&mut self, _: &str, _: Step) {}
+    fn downloading(&mut self, _: &str, _: u64, _: Option<u64>) {}
+}
+
+/// What to install.
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    pub formula: &'a Formula,
+    /// The registry the formula comes from.
+    pub registry: &'a str,
+    /// Asked for by the user (as opposed to a dependency).
+    pub explicit: bool,
+    /// Replace an installed version, and files FERRO does not know.
+    pub force: bool,
+}
+
+/// Undoes what a transaction did, in reverse order, unless it is committed.
+#[derive(Default)]
+struct Undo {
+    actions: Vec<Box<dyn FnOnce()>>,
+}
+
+impl Undo {
+    fn push(&mut self, action: impl FnOnce() + 'static) {
+        self.actions.push(Box::new(action));
+    }
+
+    fn commit(mut self) {
+        self.actions.clear();
+    }
+}
+
+impl Drop for Undo {
+    fn drop(&mut self) {
+        while let Some(action) = self.actions.pop() {
+            action();
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Installer<'a> {
+    paths: &'a Paths,
+    downloader: &'a Downloader,
+    /// `None`: artifacts are not kept.
+    cache: Option<ArtifactCache>,
+    platform: Platform,
+}
+
+impl<'a> Installer<'a> {
+    pub fn new(
+        paths: &'a Paths,
+        downloader: &'a Downloader,
+        cache: Option<ArtifactCache>,
+        platform: Platform,
+    ) -> Self {
+        Installer {
+            paths,
+            downloader,
+            cache,
+            platform,
+        }
+    }
+
+    /// Installs a package; every change is undone if a step fails.
+    pub fn install(
+        &self,
+        db: &mut Database,
+        request: Request<'_>,
+        progress: &mut dyn Progress,
+    ) -> Result<InstalledPackage, InstallError> {
+        let formula = request.formula;
+        let name = formula.package.name.as_str();
+        let version = formula.package.version.as_str();
+        let previous = db.installed(name)?;
+        if let Some(previous) = &previous
+            && !request.force
+        {
+            return Err(InstallError::AlreadyInstalled {
+                name: name.to_owned(),
+                version: previous.version.clone(),
+            });
+        }
+        // Refused before anything is downloaded.
+        let commands = self.commands(db, request)?;
+
+        let transaction = db.begin("install", name, version)?;
+        let result = self.perform(
+            db,
+            request,
+            previous.as_ref(),
+            &commands,
+            transaction,
+            progress,
+        );
+        // Staging and backup directories never outlive the transaction.
+        let _ = fs::remove_dir_all(self.staging(transaction));
+        let _ = fs::remove_dir_all(self.backup(transaction));
+        match &result {
+            Ok(package) => {
+                db.finish(transaction, TransactionStatus::Committed, None)?;
+                tracing::info!(package = name, version, "installed {}", package.name);
+            }
+            Err(error) => {
+                db.finish(
+                    transaction,
+                    TransactionStatus::Failed,
+                    Some(&error.to_string()),
+                )?;
+                // The caller reports the error; the log file keeps it.
+                tracing::info!(package = name, version, "installation failed: {error}");
+            }
+        }
+        result
+    }
+
+    /// The commands the package provides, after checking that it may take them.
+    fn commands(&self, db: &Database, request: Request<'_>) -> Result<Vec<String>, InstallError> {
+        let name = request.formula.package.name.as_str();
+        let mut commands = Vec::new();
+        for bin in &request.formula.install.bin {
+            let command = command_name(bin).ok_or_else(|| InstallError::Formula {
+                name: name.to_owned(),
+                problem: format!("`{bin}` is not a path inside the package"),
+            })?;
+            let link = self.paths.bin().join(command);
+            match db.command_owner(command)? {
+                Some(owner) if owner != name => {
+                    return Err(InstallError::CommandConflict {
+                        name: name.to_owned(),
+                        command: command.to_owned(),
+                        owner,
+                    });
+                }
+                Some(_) => {}
+                None if fs::symlink_metadata(&link).is_ok() && !request.force => {
+                    return Err(InstallError::UnmanagedFile {
+                        name: name.to_owned(),
+                        path: link.display().to_string(),
+                    });
+                }
+                None => {}
+            }
+            commands.push(command.to_owned());
+        }
+        Ok(commands)
+    }
+
+    fn staging(&self, transaction: i64) -> PathBuf {
+        self.paths.tmp().join(format!("txn-{transaction}"))
+    }
+
+    fn backup(&self, transaction: i64) -> PathBuf {
+        self.paths.tmp().join(format!("txn-{transaction}-previous"))
+    }
+
+    fn perform(
+        &self,
+        db: &mut Database,
+        request: Request<'_>,
+        previous: Option<&InstalledPackage>,
+        commands: &[String],
+        transaction: i64,
+        progress: &mut dyn Progress,
+    ) -> Result<InstalledPackage, InstallError> {
+        let formula = request.formula;
+        let name = formula.package.name.as_str();
+        let version = formula.package.version.as_str();
+        let binary = formula
+            .binary_for(self.platform)
+            .ok_or_else(|| InstallError::NoBinary {
+                name: name.to_owned(),
+                platform: self.platform,
+            })?;
+        let formula_problem = |problem: String| InstallError::Formula {
+            name: name.to_owned(),
+            problem,
+        };
+        let digest =
+            Sha256Hex::parse(&binary.sha256).map_err(|e| formula_problem(e.to_string()))?;
+        let format = binary
+            .format()
+            .ok_or_else(|| formula_problem("the format of its artifact is unknown".to_owned()))?;
+
+        // 1. The artifact: from the cache, or downloaded and verified.
+        let artifact = self.artifact(name, &binary.url, &digest, progress)?;
+
+        // 2. Extracted into a staging directory, never in place.
+        progress.step(name, Step::Extract);
+        let staging = self.staging(transaction);
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;
+        if format == ArchiveFormat::Binary {
+            // A bare executable: the file is the command.
+            let target = staging.join(&formula.install.bin[0]);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
+            }
+            fs::copy(&artifact.path, &target).map_err(|e| io_error("copy", &target, e))?;
+        } else {
+            let options = ExtractOptions {
+                strip_components: binary.strip_components,
+                ..ExtractOptions::default()
+            };
+            extract(&artifact.path, format, &staging, &options)?;
+        }
+        artifact.discard();
+
+        // 3. Validated: every declared command is there, inside the package.
+        let root = staging
+            .canonicalize()
+            .map_err(|e| io_error("open", &staging, e))?;
+        for bin in &formula.install.bin {
+            let missing = || InstallError::MissingCommand {
+                name: name.to_owned(),
+                bin: bin.clone(),
+            };
+            let path = staging.join(bin).canonicalize().map_err(|_| missing())?;
+            if !path.starts_with(&root) || !path.is_file() {
+                return Err(missing());
+            }
+            ferro_platform::make_executable(&path).map_err(|e| io_error("mark", &path, e))?;
+        }
+
+        // 4. Committed: from here on, each change registers how to undo it.
+        progress.step(name, Step::Install);
+        let mut undo = Undo::default();
+        let destination = self.paths.package_dir(name, version);
+        let backup = self.backup(transaction);
+        fs::create_dir_all(&backup).map_err(|e| io_error("create", &backup, e))?;
+        // The installed version steps aside (the same version, or another one).
+        let mut replaced = Vec::new();
+        if let Some(previous) = previous {
+            replaced.push(self.paths.package_dir(name, &previous.version));
+        }
+        if !replaced.contains(&destination) && destination.exists() {
+            // Left behind by an interrupted FERRO: not recorded, in the way.
+            replaced.push(destination.clone());
+        }
+        for (index, directory) in replaced.iter().enumerate().filter(|(_, d)| d.exists()) {
+            let aside = backup.join(index.to_string());
+            fs::rename(directory, &aside).map_err(|e| io_error("move", directory, e))?;
+            let (from, to) = (aside, directory.clone());
+            undo.push(move || {
+                let _ = fs::rename(&from, &to);
+            });
+        }
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
+        }
+        fs::rename(&staging, &destination).map_err(|e| io_error("install", &destination, e))?;
+        {
+            let destination = destination.clone();
+            undo.push(move || {
+                let _ = fs::remove_dir_all(&destination);
+            });
+        }
+
+        // The commands, linked into bin/. Links of the previous version go away,
+        // including those of commands the new version no longer has.
+        let bin_dir = self.paths.bin();
+        fs::create_dir_all(&bin_dir).map_err(|e| io_error("create", &bin_dir, e))?;
+        let mut stale: Vec<String> = previous.map(|p| p.bins.clone()).unwrap_or_default();
+        stale.extend(commands.iter().cloned());
+        stale.sort();
+        stale.dedup();
+        for command in &stale {
+            let link = bin_dir.join(command);
+            let Ok(meta) = fs::symlink_metadata(&link) else {
+                continue;
+            };
+            let old_target = meta
+                .file_type()
+                .is_symlink()
+                .then(|| fs::read_link(&link).ok())
+                .flatten();
+            fs::remove_file(&link).map_err(|e| io_error("replace", &link, e))?;
+            if let Some(target) = old_target {
+                undo.push(move || {
+                    let _ = fs::remove_file(&link);
+                    let _ = ferro_platform::symlink(&target, &link);
+                });
+            }
+        }
+        for (bin, command) in formula.install.bin.iter().zip(commands) {
+            let link = bin_dir.join(command);
+            ferro_platform::symlink(&destination.join(bin), &link)
+                .map_err(|e| io_error("link", &link, e))?;
+            undo.push(move || {
+                let _ = fs::remove_file(&link);
+            });
+        }
+
+        // 5. Recorded. Only then is the transaction final.
+        let package = InstalledPackage {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            description: formula.package.description.clone(),
+            license: formula.package.license.clone(),
+            homepage: formula.package.homepage.clone(),
+            registry: request.registry.to_owned(),
+            source_url: binary.url.clone(),
+            sha256: digest.as_str().to_owned(),
+            // Reinstalling a package the user asked for keeps it "asked for".
+            explicit: request.explicit || previous.is_some_and(|p| p.explicit),
+            installed_at: now(),
+            bins: {
+                let mut bins = commands.to_vec();
+                bins.sort();
+                bins
+            },
+            dependencies: {
+                let mut dependencies = formula.dependencies.packages.clone();
+                dependencies.sort();
+                dependencies
+            },
+        };
+        db.record_installed(&package)?;
+        undo.commit();
+        Ok(package)
+    }
+
+    /// The verified artifact of a package.
+    fn artifact(
+        &self,
+        name: &str,
+        url: &str,
+        digest: &Sha256Hex,
+        progress: &mut dyn Progress,
+    ) -> Result<Artifact, InstallError> {
+        if let Some(path) = self.cache.as_ref().and_then(|cache| cache.lookup(digest)) {
+            progress.step(name, Step::Cached);
+            return Ok(Artifact {
+                path,
+                temporary: false,
+            });
+        }
+        progress.step(name, Step::Download);
+        // Named after its digest: two packages never share a download in progress.
+        let file = self.paths.downloads().join(digest.as_str());
+        let downloaded = self
+            .downloader
+            .download(url, &file, &mut |received, total| {
+                progress.downloading(name, received, total);
+            })?;
+        progress.step(name, Step::Verify);
+        if &downloaded.sha256 != digest {
+            let _ = fs::remove_file(&file);
+            return Err(InstallError::Integrity(SecurityError::Mismatch {
+                path: url.to_owned(),
+                expected: digest.clone(),
+                actual: downloaded.sha256,
+            }));
+        }
+        // Read once more from the disk: what is installed is what was verified.
+        verify_file(&file, digest)?;
+        if let Some(cache) = &self.cache {
+            let path = cache.store(&file, digest)?;
+            let _ = fs::remove_file(&file);
+            return Ok(Artifact {
+                path,
+                temporary: false,
+            });
+        }
+        Ok(Artifact {
+            path: file,
+            temporary: true,
+        })
+    }
+
+    /// Removes an installed package: its links, its files, its record.
+    pub fn uninstall(
+        &self,
+        db: &mut Database,
+        name: &str,
+        force: bool,
+    ) -> Result<InstalledPackage, InstallError> {
+        let package = db
+            .installed(name)?
+            .ok_or_else(|| InstallError::NotInstalled {
+                name: name.to_owned(),
+            })?;
+        let by = db.dependents(name)?;
+        if !by.is_empty() && !force {
+            return Err(InstallError::Needed {
+                name: name.to_owned(),
+                by,
+            });
+        }
+        let transaction = db.begin("uninstall", name, &package.version)?;
+        let result = self.remove(db, &package, transaction);
+        match &result {
+            Ok(()) => db.finish(transaction, TransactionStatus::Committed, None)?,
+            Err(error) => db.finish(
+                transaction,
+                TransactionStatus::Failed,
+                Some(&error.to_string()),
+            )?,
+        }
+        result.map(|()| {
+            tracing::info!(package = name, "uninstalled");
+            package
+        })
+    }
+
+    fn remove(
+        &self,
+        db: &mut Database,
+        package: &InstalledPackage,
+        transaction: i64,
+    ) -> Result<(), InstallError> {
+        let directory = self.paths.package_dir(&package.name, &package.version);
+        // Only the links that lead into the package: a file the user put there
+        // under the same name is not FERRO's to delete.
+        let own = self.paths.packages().join(&package.name);
+        for command in &package.bins {
+            let link = self.paths.bin().join(command);
+            if fs::read_link(&link).is_ok_and(|target| target.starts_with(&own)) {
+                fs::remove_file(&link).map_err(|e| io_error("remove", &link, e))?;
+            }
+        }
+        if directory.exists() {
+            // Moved away in one step, then deleted: never half a package in place.
+            let trash = self.paths.tmp().join(format!("txn-{transaction}-removed"));
+            fs::create_dir_all(self.paths.tmp()).map_err(|e| io_error("create", &trash, e))?;
+            fs::rename(&directory, &trash).map_err(|e| io_error("remove", &directory, e))?;
+            fs::remove_dir_all(&trash).map_err(|e| io_error("remove", &trash, e))?;
+        }
+        let _ = fs::remove_dir(&own);
+        db.forget_installed(&package.name)?;
+        Ok(())
+    }
+}
+
+/// An artifact ready to be extracted.
+struct Artifact {
+    path: PathBuf,
+    /// Not kept in the cache: deleted once used.
+    temporary: bool,
+}
+
+impl Artifact {
+    fn discard(self) {
+        if self.temporary {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

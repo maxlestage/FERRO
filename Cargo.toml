@@ -1,0 +1,61 @@
+# FERRO: the Rust-native package manager. One crate per responsibility; the website
+# in site/ is a workspace of its own.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["site"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Maxime Nathan Lestage"]
+repository = "https://github.com/maxlestage/FERRO"
+publish = false
+
+[workspace.dependencies]
+ferro-archive = { path = "crates/ferro-archive" }
+ferro-cache = { path = "crates/ferro-cache" }
+ferro-config = { path = "crates/ferro-config" }
+ferro-core = { path = "crates/ferro-core" }
+ferro-db = { path = "crates/ferro-db" }
+ferro-downloader = { path = "crates/ferro-downloader" }
+ferro-formula = { path = "crates/ferro-formula" }
+ferro-installer = { path = "crates/ferro-installer" }
+ferro-logging = { path = "crates/ferro-logging" }
+ferro-model = { path = "crates/ferro-model" }
+ferro-platform = { path = "crates/ferro-platform" }
+ferro-registry = { path = "crates/ferro-registry" }
+ferro-security = { path = "crates/ferro-security" }
+ferro-testkit = { path = "crates/ferro-testkit" }
+
+# Every dependency has a reason, written next to it.
+clap = { version = "4.6", features = ["derive"] }                    # the command line
+flate2 = "1.1"                                                        # .tar.gz archives
+liblzma = "0.4"                                                       # .tar.xz archives (maintained successor of xz2)
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] } # HTTPS downloads
+rusqlite = { version = "0.43", features = ["bundled"] }               # the local state (SQLite)
+semver = "1"                                                          # versions
+serde = { version = "1", features = ["derive"] }                      # formulas, configuration, JSON output
+serde_json = "1"                                                      # --json
+sha2 = "0.11"                                                         # integrity of artifacts
+tar = "0.4"                                                           # tar archives
+thiserror = "2"                                                       # error types
+tokio = { version = "1.54", features = ["rt", "time"] }               # runs the downloads (timeouts while reading)
+toml = "1.2"                                                          # formulas (FFM) and configuration
+tracing = "0.1"                                                       # logs and diagnostics
+tracing-subscriber = "0.3"                                            # log outputs
+zip = { version = "9", default-features = false, features = ["deflate"] } # .zip archives
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

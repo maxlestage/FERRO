@@ -1,0 +1,426 @@
+//! Downloads: HTTPS only, with a time limit while waiting for data, several attempts,
+//! and resuming where an interrupted download stopped.
+//!
+//! A file is first written next to its destination as `<name>.part`, and takes its
+//! name only once complete: a file with the final name is always a whole file. Its
+//! SHA-256 digest is returned; comparing it with the expected one is the caller's job.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
+use reqwest::StatusCode;
+use reqwest::header::RANGE;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DownloadError {
+    #[error(transparent)]
+    Url(#[from] UrlError),
+    #[error("{url} answered {status}")]
+    Status { url: String, status: u16 },
+    #[error("cannot download {url}: {message}")]
+    Network { url: String, message: String },
+    #[error("cannot download {url}: it redirects to {target}, which is not secure")]
+    InsecureRedirect { url: String, target: String },
+    #[error("cannot write {path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("cannot start the downloader: {0}")]
+    Setup(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Options {
+    /// How long to wait for a connection, and for more data once connected.
+    pub timeout: Duration,
+    /// How many times a failed download is tried again.
+    pub retries: u32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            timeout: Duration::from_secs(60),
+            retries: 3,
+        }
+    }
+}
+
+/// A downloaded file.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Downloaded {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub sha256: Sha256Hex,
+}
+
+/// Why an attempt failed, and whether another one may succeed.
+enum Failure {
+    Retry(DownloadError),
+    Fatal(DownloadError),
+}
+
+#[derive(Debug)]
+pub struct Downloader {
+    client: reqwest::Client,
+    runtime: tokio::runtime::Runtime,
+    retries: u32,
+    /// The pause before the second attempt; doubled before each of the next ones.
+    backoff: Duration,
+}
+
+impl Downloader {
+    pub fn new(options: Options) -> Result<Self, DownloadError> {
+        let redirects = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 10 {
+                attempt.error("too many redirections")
+            } else if check_url(attempt.url().as_str()).is_err() {
+                // An HTTPS address must not lead to a plain HTTP one.
+                let target = attempt.url().to_string();
+                attempt.error(InsecureTarget(target))
+            } else {
+                attempt.follow()
+            }
+        });
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(options.timeout)
+            .read_timeout(options.timeout)
+            .redirect(redirects)
+            .build()
+            .map_err(|e| DownloadError::Setup(e.to_string()))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| DownloadError::Setup(e.to_string()))?;
+        Ok(Downloader {
+            client,
+            runtime,
+            retries: options.retries,
+            backoff: Duration::from_millis(500),
+        })
+    }
+
+    /// Shortens the pauses between attempts (tests).
+    pub fn with_backoff(mut self, backoff: Duration) -> Self {
+        self.backoff = backoff;
+        self
+    }
+
+    /// Downloads `url` to `destination`. `progress` is called with the bytes received
+    /// so far and the total size when the server tells it.
+    pub fn download(
+        &self,
+        url: &str,
+        destination: &Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Downloaded, DownloadError> {
+        check_url(url)?;
+        let part = part_path(destination);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
+        }
+        let mut attempt = 0;
+        loop {
+            match self.runtime.block_on(self.attempt(url, &part, progress)) {
+                Ok(()) => break,
+                Err(Failure::Fatal(error)) => {
+                    let _ = fs::remove_file(&part);
+                    return Err(error);
+                }
+                Err(Failure::Retry(error)) if attempt >= self.retries => {
+                    // What was received stays in the `.part` file: the next run
+                    // resumes from it.
+                    return Err(error);
+                }
+                Err(Failure::Retry(error)) => {
+                    attempt += 1;
+                    tracing::warn!(%url, attempt, "download failed, trying again: {error}");
+                    std::thread::sleep(self.backoff * 2u32.pow(attempt - 1));
+                }
+            }
+        }
+        fs::rename(&part, destination).map_err(|e| io_error(destination, e))?;
+        let sha256 = hash_file(destination).map_err(|e| DownloadError::Io {
+            path: destination.display().to_string(),
+            source: std::io::Error::other(e.to_string()),
+        })?;
+        let bytes = fs::metadata(destination)
+            .map_err(|e| io_error(destination, e))?
+            .len();
+        tracing::debug!(%url, bytes, %sha256, "downloaded");
+        Ok(Downloaded {
+            path: destination.to_path_buf(),
+            bytes,
+            sha256,
+        })
+    }
+
+    /// One request: continues the `.part` file when there is one.
+    async fn attempt(
+        &self,
+        url: &str,
+        part: &Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<(), Failure> {
+        let network = |e: reqwest::Error| {
+            // The redirect policy's refusal travels inside the error.
+            let mut source: Option<&dyn std::error::Error> = Some(&e);
+            while let Some(error) = source {
+                if let Some(InsecureTarget(target)) = error.downcast_ref::<InsecureTarget>() {
+                    return Failure::Fatal(DownloadError::InsecureRedirect {
+                        url: url.to_owned(),
+                        target: target.clone(),
+                    });
+                }
+                source = error.source();
+            }
+            Failure::Retry(DownloadError::Network {
+                url: url.to_owned(),
+                message: describe(&e),
+            })
+        };
+        let write = |e| Failure::Fatal(io_error(part, e));
+
+        let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+        let mut request = self.client.get(url);
+        if have > 0 {
+            request = request.header(RANGE, format!("bytes={have}-"));
+        }
+        let mut response = request.send().await.map_err(network)?;
+        let status = response.status();
+        let (mut received, mut file) = match status {
+            // The server continues where the file stops.
+            StatusCode::PARTIAL_CONTENT if have > 0 => (
+                have,
+                OpenOptions::new().append(true).open(part).map_err(write)?,
+            ),
+            // The whole file (the server ignored the range, or there was none).
+            StatusCode::OK => (
+                0,
+                OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(part)
+                    .map_err(write)?,
+            ),
+            // The `.part` file does not match what the server has: start again.
+            StatusCode::RANGE_NOT_SATISFIABLE => {
+                let _ = fs::remove_file(part);
+                return Err(Failure::Retry(DownloadError::Status {
+                    url: url.to_owned(),
+                    status: status.as_u16(),
+                }));
+            }
+            _ => {
+                let error = DownloadError::Status {
+                    url: url.to_owned(),
+                    status: status.as_u16(),
+                };
+                // Another try may help when the server is in trouble, not when it
+                // says no.
+                return Err(
+                    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+                        Failure::Retry(error)
+                    } else {
+                        Failure::Fatal(error)
+                    },
+                );
+            }
+        };
+        let total = response.content_length().map(|length| received + length);
+        progress(received, total);
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            file.write_all(&chunk).map_err(write)?;
+            received += chunk.len() as u64;
+            progress(received, total);
+        }
+        file.flush().map_err(write)?;
+        if total.is_some_and(|total| received < total) {
+            return Err(Failure::Retry(DownloadError::Network {
+                url: url.to_owned(),
+                message: "the connection closed before the end of the file".to_owned(),
+            }));
+        }
+        Ok(())
+    }
+}
+
+/// The address a redirection was refused for.
+#[derive(Debug)]
+struct InsecureTarget(String);
+
+impl std::fmt::Display for InsecureTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "insecure redirection to {}", self.0)
+    }
+}
+
+impl std::error::Error for InsecureTarget {}
+
+/// An error with its causes, on one line.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+fn io_error(path: &Path, source: std::io::Error) -> DownloadError {
+    DownloadError::Io {
+        path: path.display().to_string(),
+        source,
+    }
+}
+
+/// `<destination>.part`.
+fn part_path(destination: &Path) -> PathBuf {
+    let mut name = destination.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_testkit::{TempDir, TestServer, sha256};
+
+    use super::*;
+
+    fn downloader(retries: u32) -> Downloader {
+        Downloader::new(Options {
+            timeout: Duration::from_secs(5),
+            retries,
+        })
+        .unwrap()
+        .with_backoff(Duration::from_millis(5))
+    }
+
+    fn body() -> Vec<u8> {
+        (0..200_000u32).flat_map(|n| n.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn downloads_a_file_and_returns_its_digest() {
+        let (server, dir) = (TestServer::start(), TempDir::new("download"));
+        let url = server.serve("/tool.tar.gz", body());
+        let destination = dir.path().join("sub/tool.tar.gz");
+        let mut seen = Vec::new();
+        let done = downloader(0)
+            .download(&url, &destination, &mut |received, total| {
+                seen.push((received, total))
+            })
+            .unwrap();
+        assert_eq!(done.bytes, body().len() as u64);
+        assert_eq!(done.sha256.as_str(), sha256(&body()));
+        assert_eq!(fs::read(&destination).unwrap(), body());
+        assert!(!part_path(&destination).exists());
+        assert_eq!(seen.last(), Some(&(done.bytes, Some(done.bytes))));
+        assert!(seen.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    }
+
+    #[test]
+    fn a_server_in_trouble_is_tried_again() {
+        let (server, dir) = (TestServer::start(), TempDir::new("retry"));
+        let url = server.serve("/a", "content");
+        server.fail_first("/a", 2);
+        let destination = dir.path().join("a");
+        let done = downloader(3)
+            .download(&url, &destination, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(done.bytes, 7);
+        assert_eq!(server.hits("/a"), 3);
+
+        // Not more often than allowed.
+        server.fail_first("/a", 5);
+        let error = downloader(1)
+            .download(&url, &dir.path().join("b"), &mut |_, _| {})
+            .unwrap_err();
+        assert!(
+            matches!(error, DownloadError::Status { status: 500, .. }),
+            "{error}"
+        );
+        assert_eq!(server.hits("/a"), 5);
+    }
+
+    #[test]
+    fn a_refusal_is_not_tried_again() {
+        let (server, dir) = (TestServer::start(), TempDir::new("missing"));
+        let destination = dir.path().join("a");
+        let error = downloader(3)
+            .download(&server.url("/missing"), &destination, &mut |_, _| {})
+            .unwrap_err();
+        assert!(
+            matches!(error, DownloadError::Status { status: 404, .. }),
+            "{error}"
+        );
+        assert_eq!(server.hits("/missing"), 1);
+        assert!(!destination.exists() && !part_path(&destination).exists());
+    }
+
+    #[test]
+    fn an_interrupted_download_resumes_where_it_stopped() {
+        let (server, dir) = (TestServer::start(), TempDir::new("resume"));
+        let url = server.serve("/big", body());
+        server.cut_once_after("/big", 300_000);
+        let destination = dir.path().join("big");
+        let done = downloader(2)
+            .download(&url, &destination, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(done.sha256.as_str(), sha256(&body()));
+        assert_eq!(server.ranges("/big"), ["bytes=300000-"]);
+
+        // A later run continues a `.part` file left by an earlier one.
+        let later = dir.path().join("later");
+        fs::write(part_path(&later), &body()[..1000]).unwrap();
+        let done = downloader(0)
+            .download(&url, &later, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(done.sha256.as_str(), sha256(&body()));
+        assert_eq!(
+            server.ranges("/big").last().map(String::as_str),
+            Some("bytes=1000-")
+        );
+    }
+
+    #[test]
+    fn redirections_are_followed_unless_they_leave_https() {
+        let (server, dir) = (TestServer::start(), TempDir::new("redirect"));
+        server.serve("/real", "content");
+        let url = server.redirect("/moved", &server.url("/real"));
+        let done = downloader(0)
+            .download(&url, &dir.path().join("a"), &mut |_, _| {})
+            .unwrap();
+        assert_eq!(done.bytes, 7);
+
+        let url = server.redirect("/downgrade", "http://example.org/evil");
+        let error = downloader(2)
+            .download(&url, &dir.path().join("b"), &mut |_, _| {})
+            .unwrap_err();
+        assert!(
+            matches!(&error, DownloadError::InsecureRedirect { target, .. } if target.contains("example.org")),
+            "{error}"
+        );
+        assert_eq!(server.hits("/downgrade"), 1, "not tried again");
+    }
+
+    #[test]
+    fn insecure_addresses_are_refused_before_any_request() {
+        let dir = TempDir::new("insecure");
+        for url in ["http://example.org/a", "ftp://example.org/a", "not a url"] {
+            let error = downloader(0)
+                .download(url, &dir.path().join("a"), &mut |_, _| {})
+                .unwrap_err();
+            assert!(matches!(error, DownloadError::Url(_)), "{url}: {error}");
+        }
+    }
+}
