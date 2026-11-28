@@ -37,10 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.3.** FERRO installs, verifies, records, upgrades and removes
+> **Status: 0.4.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > precompiled binaries, from its official registry and from the registries you add.
-> It is young: the catalog is small, and rollback, builds from source, services and
-> bundles are the next phases of the [roadmap](docs/development/README.md#roadmap).
+> It is young: the catalog is small, and builds from source, signed registries,
+> services and bundles are the next phases of the
+> [roadmap](docs/development/README.md#roadmap).
 
 ## What FERRO does
 
@@ -53,7 +54,7 @@ Installing ripgrep...
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
 | **Extracts safely** | No path leaves the package: `..`, absolute paths, hostile links and special files are refused |
 | **Is transactional** | Staging, validation, then activation; a failure undoes everything and puts the previous version back |
-| **Remembers** | Local state in SQLite, a history of operations (`history`) |
+| **Remembers and undoes** | Local state in SQLite, a history of operations (`history`), and `rollback` to undo any of them |
 | **Diagnoses** | `doctor` checks directories, database, `PATH`, packages and interrupted operations |
 | **Needs no root** | Everything lives in `~/.ferro` |
 | **Speaks JSON** | `--json` on every command |
@@ -87,6 +88,7 @@ ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep
 ferro history
+ferro rollback                   # undo the last operation
 ferro doctor
 ferro config set download.retries 5
 ```

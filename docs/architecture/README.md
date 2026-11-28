@@ -3,12 +3,12 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.3)
+## Crates (0.4)
 
 | Crate | Responsibility |
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
-| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `doctor`, the lock |
+| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, the lock |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-db` | The local state in SQLite, with schema migrations |
@@ -70,6 +70,9 @@ From the commit point on, each change registers how to undo it: the previous ver
 moves aside instead of being deleted, links remember their old target. A failure
 puts everything back, in reverse order.
 
+Every committed operation keeps a snapshot of what it changed. `ferro rollback`
+turns it into the opposite operation, run as an ordinary transaction.
+
 Only one FERRO changes an installation at a time (`state/lock`); reading is always
 possible.
 
@@ -95,9 +98,9 @@ SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
 
 | Table | Content |
 |---|---|
-| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency |
+| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency, the formula it came from (schema 4) |
 | `commands` | Which package owns each command of `bin/` |
 | `dependencies` | What each installed package needs |
-| `transactions` | The history: action, package, version, status, dates, reason of a failure |
+| `transactions` | The history: action, package, version, status, dates, reason of a failure; since schema 4, a snapshot (the formula installed or removed, and the version replaced) and the links between an operation and its rollback |
 | `pins` | Packages held at a version (schema 2) |
 | `taps` | Registries added with `ferro tap add`: kind, source, dates (schema 3) |

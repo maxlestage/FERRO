@@ -7,7 +7,9 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ferro_model::{InstalledPackage, Tap, TapKind, TransactionRecord, TransactionStatus};
+use ferro_model::{
+    InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord, TransactionStatus,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Debug, thiserror::Error)]
@@ -25,7 +27,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -78,6 +80,19 @@ const MIGRATIONS: [&str; 3] = [
         added_at   INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
     );
+",
+    "
+    -- What each operation changed, to undo it (`ferro rollback`).
+    ALTER TABLE installed ADD COLUMN formula TEXT;
+    ALTER TABLE transactions ADD COLUMN registry TEXT;
+    ALTER TABLE transactions ADD COLUMN explicit INTEGER;
+    ALTER TABLE transactions ADD COLUMN formula TEXT;
+    ALTER TABLE transactions ADD COLUMN previous_version TEXT;
+    ALTER TABLE transactions ADD COLUMN previous_registry TEXT;
+    ALTER TABLE transactions ADD COLUMN previous_explicit INTEGER;
+    ALTER TABLE transactions ADD COLUMN previous_formula TEXT;
+    ALTER TABLE transactions ADD COLUMN reverts INTEGER;
+    ALTER TABLE transactions ADD COLUMN reverted_by INTEGER;
 ",
 ];
 
@@ -149,8 +164,8 @@ impl Database {
         transaction.execute("DELETE FROM installed WHERE name = ?1", [&package.name])?;
         transaction.execute(
             "INSERT INTO installed (name, version, description, license, homepage, registry,
-                                    source_url, sha256, explicit, installed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                    source_url, sha256, explicit, installed_at, formula)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 package.name,
                 package.version,
@@ -162,6 +177,7 @@ impl Database {
                 package.sha256,
                 package.explicit,
                 package.installed_at,
+                package.formula,
             ],
         )?;
         for command in &package.bins {
@@ -204,7 +220,7 @@ impl Database {
     ) -> Result<Vec<InstalledPackage>, DbError> {
         let mut statement = self.connection.prepare(&format!(
             "SELECT name, version, description, license, homepage, registry, source_url,
-                    sha256, explicit, installed_at
+                    sha256, explicit, installed_at, formula
              FROM installed {clause}"
         ))?;
         let mut packages = statement
@@ -222,6 +238,7 @@ impl Database {
                     installed_at: row.get(9)?,
                     bins: Vec::new(),
                     dependencies: Vec::new(),
+                    formula: row.get(10)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -432,14 +449,96 @@ impl Database {
             .collect())
     }
 
+    /// Keeps what an operation changed, to undo it later.
+    pub fn set_snapshot(&self, id: i64, snapshot: &Snapshot) -> Result<(), DbError> {
+        let previous = snapshot.previous.as_ref();
+        self.connection.execute(
+            "UPDATE transactions SET registry = ?1, explicit = ?2, formula = ?3,
+                    previous_version = ?4, previous_registry = ?5, previous_explicit = ?6,
+                    previous_formula = ?7
+             WHERE id = ?8",
+            params![
+                snapshot.package.registry,
+                snapshot.package.explicit,
+                snapshot.package.formula,
+                previous.map(|p| &p.version),
+                previous.map(|p| &p.registry),
+                previous.map(|p| p.explicit),
+                previous.and_then(|p| p.formula.as_ref()),
+                id
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// What an operation changed; `None` when it was not kept (FERRO 0.3 or older).
+    pub fn snapshot(&self, id: i64) -> Result<Option<Snapshot>, DbError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT version, registry, explicit, formula, previous_version, previous_registry,
+                        previous_explicit, previous_formula
+                 FROM transactions WHERE id = ?1 AND registry IS NOT NULL",
+                [id],
+                |row| {
+                    let previous_version: Option<String> = row.get(4)?;
+                    Ok(Snapshot {
+                        package: PackageState {
+                            version: row.get(0)?,
+                            registry: row.get(1)?,
+                            explicit: row.get(2)?,
+                            formula: row.get(3)?,
+                        },
+                        previous: match previous_version {
+                            Some(version) => Some(PackageState {
+                                version,
+                                registry: row.get(5)?,
+                                explicit: row.get(6)?,
+                                formula: row.get(7)?,
+                            }),
+                            None => None,
+                        },
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Records that `by` (a rollback) undid `id`, and what it undid.
+    pub fn mark_reverted(&self, id: i64, by: i64) -> Result<(), DbError> {
+        self.connection.execute(
+            "UPDATE transactions SET reverted_by = ?1 WHERE id = ?2",
+            params![by, id],
+        )?;
+        self.connection.execute(
+            "UPDATE transactions SET reverts = ?1 WHERE id = ?2",
+            params![id, by],
+        )?;
+        Ok(())
+    }
+
+    /// One operation of the history.
+    pub fn transaction(&self, id: i64) -> Result<Option<TransactionRecord>, DbError> {
+        Ok(self.select_transactions("WHERE id = ?1", [id])?.pop())
+    }
+
     /// The last operations, most recent first.
     pub fn history(&self, limit: u32) -> Result<Vec<TransactionRecord>, DbError> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, action, package, version, status, started_at, finished_at, detail
-             FROM transactions ORDER BY id DESC LIMIT ?1",
-        )?;
+        self.select_transactions("ORDER BY id DESC LIMIT ?1", [limit])
+    }
+
+    fn select_transactions<P: rusqlite::Params>(
+        &self,
+        clause: &str,
+        params: P,
+    ) -> Result<Vec<TransactionRecord>, DbError> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT id, action, package, version, status, started_at, finished_at, detail,
+                    previous_version, reverts, reverted_by
+             FROM transactions {clause}"
+        ))?;
         let records = statement
-            .query_map([limit], |row| {
+            .query_map(params, |row| {
                 let status: String = row.get(4)?;
                 Ok(TransactionRecord {
                     id: row.get(0)?,
@@ -450,6 +549,9 @@ impl Database {
                     started_at: row.get(5)?,
                     finished_at: row.get(6)?,
                     detail: row.get(7)?,
+                    previous_version: row.get(8)?,
+                    reverts: row.get(9)?,
+                    reverted_by: row.get(10)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -475,6 +577,7 @@ mod tests {
             installed_at: 1_795_896_300,
             bins: bins.iter().map(|b| (*b).to_owned()).collect(),
             dependencies: dependencies.iter().map(|d| (*d).to_owned()).collect(),
+            formula: Some(format!("# formula of {name}")),
         }
     }
 
@@ -608,6 +711,56 @@ mod tests {
         assert!(db.remove_tap("mine").unwrap());
         assert!(!db.remove_tap("mine").unwrap());
         assert_eq!(db.tap("mine").unwrap(), None);
+    }
+
+    #[test]
+    fn operations_keep_what_they_changed() {
+        let mut db = Database::in_memory().unwrap();
+        let installed = package("tool", &["tool"], &[]);
+        db.record_installed(&installed).unwrap();
+        assert_eq!(
+            db.installed("tool").unwrap().unwrap().formula,
+            installed.formula
+        );
+
+        let first = db.begin("install", "tool", "1.0.0").unwrap();
+        assert_eq!(db.snapshot(first).unwrap(), None, "nothing kept yet");
+        let snapshot = Snapshot {
+            package: PackageState {
+                version: "1.0.0".to_owned(),
+                formula: Some("schema = 1".to_owned()),
+                registry: "official".to_owned(),
+                explicit: true,
+            },
+            previous: Some(PackageState {
+                version: "0.9.0".to_owned(),
+                formula: None,
+                registry: "community".to_owned(),
+                explicit: false,
+            }),
+        };
+        db.set_snapshot(first, &snapshot).unwrap();
+        assert_eq!(db.snapshot(first).unwrap(), Some(snapshot));
+        assert_eq!(
+            db.transaction(first)
+                .unwrap()
+                .unwrap()
+                .previous_version
+                .as_deref(),
+            Some("0.9.0")
+        );
+
+        let rollback = db.begin("uninstall", "tool", "1.0.0").unwrap();
+        db.mark_reverted(first, rollback).unwrap();
+        assert_eq!(
+            db.transaction(first).unwrap().unwrap().reverted_by,
+            Some(rollback)
+        );
+        assert_eq!(
+            db.transaction(rollback).unwrap().unwrap().reverts,
+            Some(first)
+        );
+        assert_eq!(db.transaction(99).unwrap(), None);
     }
 
     #[test]
