@@ -1,0 +1,193 @@
+//! `ferro rollback`: undoes an operation of the history.
+//!
+//! Every installation and removal keeps what it changed (a snapshot: the formula of
+//! the package, and of the version it replaced). Undoing it is then an ordinary,
+//! transactional operation of FERRO:
+//!
+//! | Undone operation | What the rollback does |
+//! |---|---|
+//! | install of a new package | uninstalls it |
+//! | install over another version (upgrade, `--force`) | installs that version again |
+//! | uninstall | installs the package again, at the same version |
+//!
+//! The artifacts come from the cache when they are still there, from their address
+//! otherwise, and are verified as always. Only what FERRO manages is restored.
+
+use ferro_cache::ArtifactCache;
+use ferro_installer::{Installer, Request};
+use ferro_model::{Formula, InstalledPackage, TransactionRecord, TransactionStatus};
+
+use crate::{Error, Ferro, Progress};
+
+/// What a rollback will do.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum RollbackAction {
+    /// Uninstall a package that the operation installed.
+    Remove { name: String, version: String },
+    /// Install a version again: the one the operation replaced or removed.
+    Restore {
+        formula: Box<Formula>,
+        registry: String,
+        explicit: bool,
+        /// The version installed now, which it replaces.
+        replaces: Option<String>,
+    },
+}
+
+/// The operation to undo, and how.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Rollback {
+    pub target: TransactionRecord,
+    pub action: RollbackAction,
+}
+
+impl Ferro {
+    /// Decides how to undo operation `id`, or the last operation not undone yet (a
+    /// rollback itself is skipped: rolling back again walks further back in time).
+    pub fn plan_rollback(&self, id: Option<i64>) -> Result<Rollback, Error> {
+        let target = match id {
+            Some(id) => {
+                let record = self
+                    .db
+                    .transaction(id)?
+                    .ok_or(Error::UnknownTransaction(id))?;
+                match record.status {
+                    TransactionStatus::Committed => {}
+                    TransactionStatus::Failed => {
+                        return Err(Error::NotCommitted {
+                            id,
+                            status: "failed",
+                        });
+                    }
+                    TransactionStatus::Started => {
+                        return Err(Error::NotCommitted {
+                            id,
+                            status: "never finished",
+                        });
+                    }
+                }
+                if let Some(by) = record.reverted_by {
+                    return Err(Error::AlreadyRolledBack { id, by });
+                }
+                record
+            }
+            None => self
+                .db
+                .history(u32::MAX)?
+                .into_iter()
+                .find(|r| {
+                    r.status == TransactionStatus::Committed
+                        && r.reverted_by.is_none()
+                        && r.reverts.is_none()
+                })
+                .ok_or(Error::NothingToRollBack)?,
+        };
+        let id = target.id;
+        let snapshot = self.db.snapshot(id)?.ok_or(Error::NoSnapshot { id })?;
+        let installed = self.db.installed(&target.package)?;
+        let changed = |now: String| Error::ChangedSince {
+            id,
+            name: target.package.clone(),
+            now,
+        };
+        let action = match target.action.as_str() {
+            "install" => {
+                // The package must still be what the operation left.
+                match &installed {
+                    Some(package) if package.version == target.version => {}
+                    Some(package) => {
+                        return Err(changed(format!("{} is installed now", package.version)));
+                    }
+                    None => return Err(changed("it is not installed now".to_owned())),
+                }
+                match snapshot.previous {
+                    None => RollbackAction::Remove {
+                        name: target.package.clone(),
+                        version: target.version.clone(),
+                    },
+                    Some(previous) => {
+                        let text = previous.formula.ok_or_else(|| Error::NoFormula {
+                            id,
+                            name: target.package.clone(),
+                            version: previous.version.clone(),
+                        })?;
+                        let formula = ferro_formula::parse(&text, &format!("operation #{id}"))?;
+                        if let Some(pinned) = self.db.pinned(&target.package)? {
+                            return Err(Error::Pinned {
+                                name: target.package.clone(),
+                                version: pinned,
+                            });
+                        }
+                        RollbackAction::Restore {
+                            formula: Box::new(formula),
+                            registry: previous.registry,
+                            explicit: previous.explicit,
+                            replaces: Some(target.version.clone()),
+                        }
+                    }
+                }
+            }
+            "uninstall" => {
+                if let Some(package) = &installed {
+                    return Err(changed(format!("{} is installed again", package.version)));
+                }
+                let text = snapshot.package.formula.ok_or_else(|| Error::NoFormula {
+                    id,
+                    name: target.package.clone(),
+                    version: target.version.clone(),
+                })?;
+                RollbackAction::Restore {
+                    formula: Box::new(ferro_formula::parse(&text, &format!("operation #{id}"))?),
+                    registry: snapshot.package.registry,
+                    explicit: snapshot.package.explicit,
+                    replaces: None,
+                }
+            }
+            _ => return Err(Error::NoSnapshot { id }),
+        };
+        Ok(Rollback { target, action })
+    }
+
+    /// Undoes an operation as [`plan_rollback`](Self::plan_rollback) decided.
+    /// Returns the package installed again, if any.
+    pub fn rollback(
+        &mut self,
+        rollback: &Rollback,
+        progress: &mut dyn Progress,
+    ) -> Result<Option<InstalledPackage>, Error> {
+        self.lock()?;
+        let id = rollback.target.id;
+        match &rollback.action {
+            RollbackAction::Remove { name, .. } => {
+                let downloader = self.downloader()?;
+                let installer = Installer::new(&self.paths, &downloader, None, self.platform);
+                installer.uninstall(&mut self.db, name, false, Some(id))?;
+                self.db.unpin(name)?;
+                Ok(None)
+            }
+            RollbackAction::Restore {
+                formula,
+                registry,
+                explicit,
+                ..
+            } => {
+                let downloader = self.downloader()?;
+                let cache = self
+                    .config
+                    .cache
+                    .enabled
+                    .then(|| ArtifactCache::new(self.paths.cache()));
+                let installer = Installer::new(&self.paths, &downloader, cache, self.platform);
+                let request = Request {
+                    formula,
+                    registry,
+                    explicit: *explicit,
+                    force: false,
+                    upgrade: true,
+                    reverts: Some(id),
+                };
+                Ok(Some(installer.install(&mut self.db, request, progress)?))
+            }
+        }
+    }
+}

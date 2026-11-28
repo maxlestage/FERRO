@@ -124,6 +124,15 @@ pub enum Command {
         #[command(subcommand)]
         command: TapCommand,
     },
+    /// Undo the last operation, or the one given
+    Rollback {
+        /// The number of the operation to undo (see `ferro history`)
+        #[arg(long, value_name = "ID")]
+        transaction: Option<i64>,
+        /// Show what would be done, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Show the history of operations
     History {
         /// How many operations to show
@@ -226,6 +235,16 @@ mod tests {
             Cli::try_parse_from(["ferro", "update"]).unwrap().command,
             Command::Update { tap: None }
         ));
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "rollback", "--transaction", "12"])
+                .unwrap()
+                .command,
+            Command::Rollback {
+                transaction: Some(12),
+                dry_run: false
+            }
+        ));
+        assert!(Cli::try_parse_from(["ferro", "rollback", "--transaction", "x"]).is_err());
     }
 
     #[test]
