@@ -3,12 +3,12 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.2)
+## Crates (0.3)
 
 | Crate | Responsibility |
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
-| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, `doctor`, the lock |
+| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `doctor`, the lock |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-db` | The local state in SQLite, with schema migrations |
@@ -82,7 +82,7 @@ possible.
 ├── cache/                verified artifacts, by SHA-256
 ├── downloads/            downloads in progress (*.part resume)
 ├── db/ferro.sqlite       the local state
-├── registries/<name>/formulas/<package>/*.toml
+├── registries/<name>/    formulas/<package>/*.toml (a link for a local registry)
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
 ├── state/lock
@@ -100,3 +100,4 @@ SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
 | `dependencies` | What each installed package needs |
 | `transactions` | The history: action, package, version, status, dates, reason of a failure |
 | `pins` | Packages held at a version (schema 2) |
+| `taps` | Registries added with `ferro tap add`: kind, source, dates (schema 3) |

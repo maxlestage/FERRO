@@ -114,6 +114,16 @@ pub enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
+    /// Refresh the registries added with `ferro tap add`
+    Update {
+        /// One registry; none refreshes them all
+        tap: Option<String>,
+    },
+    /// Add, list and remove registries
+    Tap {
+        #[command(subcommand)]
+        command: TapCommand,
+    },
     /// Show the history of operations
     History {
         /// How many operations to show
@@ -129,6 +139,33 @@ pub enum Command {
     },
     /// Show the version of FERRO
     Version,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TapCommand {
+    /// Every registry, with its formulas
+    List,
+    /// Add a registry: a Git repository or an archive (HTTPS), or a directory
+    #[command(arg_required_else_help = true)]
+    Add {
+        /// Its name, used to choose it (`ferro install <name>/<package>`)
+        name: String,
+        /// `https://…/registry.git`, `https://…/registry.tar.gz`, or a directory
+        source: String,
+    },
+    /// Remove a registry (the packages installed from it stay)
+    #[command(arg_required_else_help = true)]
+    Remove {
+        name: String,
+        /// Remove it even while packages installed from it remain
+        #[arg(long)]
+        force: bool,
+    },
+    /// What is known about a registry
+    #[command(arg_required_else_help = true)]
+    Info { name: String },
+    /// Refresh the registries (the same as `ferro update`)
+    Update { name: Option<String> },
 }
 
 #[derive(Debug, Subcommand)]
@@ -166,6 +203,29 @@ mod tests {
     #[test]
     fn the_command_line_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn registry_commands_are_parsed() {
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ferro",
+                "tap",
+                "add",
+                "community",
+                "https://example.org/r.git"
+            ])
+            .unwrap()
+            .command,
+            Command::Tap {
+                command: TapCommand::Add { .. }
+            }
+        ));
+        assert!(Cli::try_parse_from(["ferro", "tap", "add", "community"]).is_err());
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "update"]).unwrap().command,
+            Command::Update { tap: None }
+        ));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # Commands
 
-FERRO 0.2 installs, verifies, records, upgrades and removes precompiled binaries.
+FERRO 0.3 installs, verifies, records, upgrades and removes precompiled binaries, from
+the official registry and from the registries you add.
 
 ```sh
 ferro install ripgrep fd      # install packages
@@ -14,6 +15,8 @@ ferro pin ripgrep             # hold a package at its version
 ferro autoremove              # remove dependencies nothing needs
 ferro cleanup                 # remove leftovers and unused cached files
 ferro cache info              # the cache of downloaded artifacts
+ferro tap add community https://example.org/registry.git   # add a registry
+ferro update                  # refresh the registries
 ferro history                 # what was done
 ferro doctor                  # is the installation healthy?
 ferro config list             # the settings
@@ -115,6 +118,45 @@ the space it would free.
 the installed package it belongs to (or `unused`). `clean`: the same as
 `ferro cleanup`. `clear`: removes every cached artifact.
 
+## `ferro tap`
+
+```sh
+ferro tap list
+ferro tap add <name> <source>
+ferro tap info <name>
+ferro tap update [name]
+ferro tap remove <name> [--force]
+```
+
+A registry is a directory laid out as `formulas/<package>/<file>.toml` (see
+[Formulas](../formulas/README.md)). Its source can be:
+
+| Source | Example | How it is fetched |
+|---|---|---|
+| A Git repository | `https://github.com/example/ferro-registry.git` | `git clone` over HTTPS (Git must be installed); only the files are kept |
+| An archive | `https://example.org/registry.tar.gz` (`.tar.xz`, `.zip`) | Downloaded over HTTPS and extracted safely; a single top directory is lifted |
+| A directory | `~/my-formulas` | Read where it is: linked, never copied, never deleted |
+
+Plain HTTP is refused. A registry is fetched into a staging directory and checked
+(it must have `formulas/`) before it takes its place. `official` and `file` are
+reserved names.
+
+Packages are found in every registry. When two have a package of the same name,
+choose one: `ferro install community/tool`. `ferro tap info` shows the source, the
+dates, the formulas that cannot be used and why, and the installed packages that
+came from it.
+
+`ferro tap remove` refuses while packages installed from the registry remain;
+`--force` removes it anyway: they stay installed, but are no longer upgraded.
+
+## `ferro update [registry]`
+
+Refreshes the registries added with `ferro tap add` (all of them, or one): Git and
+archive registries are fetched again, local ones are read again. A registry that
+cannot be refreshed keeps its previous formulas, and the command fails after
+refreshing the others. It then says how many packages can be upgraded. The official
+registry comes with `ferro` itself: it is updated by updating FERRO.
+
 ## `ferro history`
 
 The last operations, most recent first (`--limit <n>`, 20 by default): installation
@@ -153,8 +195,8 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.2 yet
+## Not in 0.3 yet
 
-`update`, `tap`, `formula`, `build`, `services`, `bundle`, `rollback`, `ui` and
-`completions` belong to the next phases: see the
+`rollback`, `formula`, `build`, `services`, `bundle`, `ui` and `completions` belong
+to the next phases: see the
 [roadmap](../development/README.md#roadmap).

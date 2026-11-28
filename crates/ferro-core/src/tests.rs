@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use ferro_installer::InstallError;
 use ferro_testkit::{TempDir, TestServer, publish_tool};
 
@@ -555,4 +557,281 @@ fn cleanup_removes_leftovers_and_unused_artifacts() {
             .iter()
             .all(|c| c.name == "PATH" || c.status == Status::Ok)
     );
+}
+
+// ----- Registries (`ferro tap`, `ferro update`) ------------------------------------------
+
+/// The formula of a made-up tool whose archive is served by `world`.
+fn served_formula(world: &World, name: &str, version: &str) -> String {
+    let archive = ferro_testkit::tool_archive(name, version);
+    let url = world
+        .server
+        .serve(&format!("/{name}-{version}.tar.gz"), archive.clone());
+    ferro_testkit::tool_formula(name, version, &url, &ferro_testkit::sha256(&archive), &[])
+}
+
+fn package_names(ferro: &Ferro, registry: &str) -> Vec<String> {
+    let mut names: Vec<String> = ferro
+        .registries()
+        .formulas()
+        .filter(|(r, _)| *r == registry)
+        .map(|(_, f)| format!("{} {}", f.package.name, f.package.version))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_local_directory_becomes_a_registry_and_stays_the_users() {
+    let world = World::new();
+    let mine = world.dir.path().join("my-formulas");
+    publish_tool(
+        &world.server,
+        world.dir.path(),
+        "my-formulas",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+    let mut ferro = world.ferro();
+    let info = ferro.tap_add("mine", mine.to_str().unwrap()).unwrap();
+    assert_eq!(
+        (info.tap.kind, info.formulas),
+        (ferro_model::TapKind::Local, 1)
+    );
+    install(&mut ferro, &["mine/tool"], InstallOptions::default()).unwrap();
+    assert_eq!(ferro.list().unwrap()[0].registry, "mine");
+    assert_eq!(ferro.tap_info("mine").unwrap().installed, ["tool"]);
+
+    // A new formula in the directory is seen at the next update.
+    publish_tool(
+        &world.server,
+        world.dir.path(),
+        "my-formulas",
+        "tool",
+        "2.0.0",
+        &[],
+    );
+    let report = ferro.update(None).unwrap();
+    assert_eq!(report[0].formulas, Some(2));
+    assert_eq!(ferro.outdated().unwrap()[0].available, "2.0.0");
+
+    assert!(matches!(
+        ferro.tap_remove("mine", false),
+        Err(Error::TapInUse { .. })
+    ));
+    ferro.tap_remove("mine", true).unwrap();
+    assert!(
+        mine.join("formulas/tool").is_dir(),
+        "the user's directory stays"
+    );
+    assert_eq!(ferro.list().unwrap().len(), 1, "installed packages stay");
+    assert!(
+        ferro.outdated().unwrap().is_empty(),
+        "and are no longer compared"
+    );
+    assert!(package_names(&ferro, "mine").is_empty());
+}
+
+#[test]
+fn an_archive_registry_is_downloaded_and_refreshed() {
+    let world = World::new();
+    let archive = |formulas: &[(&str, String)]| {
+        let entries: Vec<ferro_testkit::Entry> = formulas
+            .iter()
+            .map(|(path, text)| {
+                ferro_testkit::Entry::file(&format!("registry-main/formulas/{path}"), text)
+            })
+            .collect();
+        ferro_testkit::tar_gz(&entries)
+    };
+    let v1 = served_formula(&world, "tool", "1.0.0");
+    let url = world.server.serve(
+        "/registry.tar.gz",
+        archive(&[("tool/tool-1.0.0.toml", v1.clone())]),
+    );
+    let mut ferro = world.ferro();
+    let info = ferro.tap_add("community", &url).unwrap();
+    assert_eq!(
+        (info.tap.kind, info.formulas),
+        (ferro_model::TapKind::Archive, 1)
+    );
+    assert!(
+        ferro
+            .paths()
+            .registries()
+            .join("community/formulas/tool")
+            .is_dir()
+    );
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+
+    let v2 = served_formula(&world, "tool", "2.0.0");
+    world.server.serve(
+        "/registry.tar.gz",
+        archive(&[("tool/tool-1.0.0.toml", v1), ("tool/tool-2.0.0.toml", v2)]),
+    );
+    let report = ferro.update(Some("community")).unwrap();
+    assert_eq!(
+        (report[0].formulas, report[0].error.as_deref()),
+        (Some(2), None)
+    );
+    assert_eq!(
+        package_names(&ferro, "community"),
+        ["tool 1.0.0", "tool 2.0.0"]
+    );
+
+    // A registry that cannot be fetched keeps what it had.
+    world.server.serve("/registry.tar.gz", "not an archive");
+    let report = ferro.update(None).unwrap();
+    assert!(
+        report[0].error.as_ref().unwrap().contains("damaged"),
+        "{report:?}"
+    );
+    assert_eq!(package_names(&ferro, "community").len(), 2);
+    assert!(
+        std::fs::read_dir(ferro.paths().tmp())
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_git_registry_is_cloned_and_refreshed() {
+    let world = World::new();
+    let git = |dir: &Path, args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=FERRO",
+                "-c",
+                "user.email=ferro@example.org",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    // A working copy, and the bare repository served over plain HTTP ("dumb" protocol).
+    let work = world.dir.path().join("work");
+    std::fs::create_dir_all(work.join("formulas/tool")).unwrap();
+    std::fs::write(
+        work.join("formulas/tool/tool-1.0.0.toml"),
+        served_formula(&world, "tool", "1.0.0"),
+    )
+    .unwrap();
+    git(&work, &["init", "--quiet"]);
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "--quiet", "-m", "tool 1.0.0"]);
+    let bare = world.dir.path().join("registry.git");
+    git(
+        world.dir.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            work.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    git(&bare, &["update-server-info"]);
+    let url = world.server.serve_tree("/registry.git", &bare);
+
+    let mut ferro = world.ferro();
+    let info = ferro.tap_add("community", &url).unwrap();
+    assert_eq!(
+        (info.tap.kind, info.formulas),
+        (ferro_model::TapKind::Git, 1)
+    );
+    assert!(!ferro.paths().registries().join("community/.git").exists());
+
+    std::fs::write(
+        work.join("formulas/tool/tool-2.0.0.toml"),
+        served_formula(&world, "tool", "2.0.0"),
+    )
+    .unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "--quiet", "-m", "tool 2.0.0"]);
+    git(
+        &work,
+        &["push", "--quiet", bare.to_str().unwrap(), "HEAD:main"],
+    );
+    git(&bare, &["update-server-info"]);
+    world.server.serve_tree("/registry.git", &bare);
+    assert_eq!(ferro.update(None).unwrap()[0].formulas, Some(2));
+
+    let error = ferro
+        .tap_add("missing", &world.server.url("/nowhere.git"))
+        .unwrap_err();
+    assert!(matches!(error, Error::Git { .. }), "{error}");
+}
+
+#[test]
+fn wrong_registries_are_refused() {
+    let world = World::new();
+    let mut ferro = world.ferro();
+    let empty = world.dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let empty = empty.to_str().unwrap();
+    assert!(matches!(
+        ferro.tap_add("official", empty),
+        Err(Error::TapReserved(_))
+    ));
+    assert!(matches!(
+        ferro.tap_add("file", empty),
+        Err(Error::TapReserved(_))
+    ));
+    assert!(matches!(
+        ferro.tap_add("Bad Name", empty),
+        Err(Error::Name(_))
+    ));
+    assert!(matches!(
+        ferro.tap_add("x", empty),
+        Err(Error::NotARegistry { .. })
+    ));
+    assert!(matches!(
+        ferro.tap_add("x", "/no/such/dir"),
+        Err(Error::TapSource(_))
+    ));
+    assert!(matches!(
+        ferro.tap_add("x", "http://example.org/r.git"),
+        Err(Error::TapSource(_))
+    ));
+    assert!(matches!(
+        ferro.tap_remove("official", false),
+        Err(Error::OfficialTap)
+    ));
+    assert!(matches!(
+        ferro.tap_remove("nope", false),
+        Err(Error::UnknownTap(_))
+    ));
+    assert!(matches!(
+        ferro.update(Some("nope")),
+        Err(Error::UnknownTap(_))
+    ));
+
+    drop(ferro);
+    world.publish("tool", "1.0.0", &[]);
+    let registry = world.paths().registries().join("test");
+    let mut ferro = world.ferro();
+    // `test` exists as a plain directory under registries/: the name is taken.
+    assert!(matches!(
+        ferro.tap_add("test", registry.to_str().unwrap()),
+        Err(Error::TapExists(_))
+    ));
+    let taps: Vec<String> = ferro
+        .taps()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.tap.name)
+        .collect();
+    assert_eq!(taps, ["official"]);
+    assert!(ferro.update(None).unwrap().is_empty());
 }

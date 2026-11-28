@@ -129,6 +129,26 @@ impl Ferro {
             )
         });
 
+        // A registry added with `ferro tap add` whose files are gone.
+        let broken_taps: Vec<String> = self
+            .db
+            .taps()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|tap| !ferro_registry::is_registry(&self.paths.registries().join(&tap.name)))
+            .map(|tap| format!("{} ({})", tap.name, tap.source))
+            .collect();
+        if !broken_taps.is_empty() {
+            checks.push(Check::new(
+                "taps",
+                Status::Warning,
+                format!(
+                    "unreadable: {}: run `ferro update`, or `ferro tap remove` them",
+                    broken_taps.join(", ")
+                ),
+            ));
+        }
+
         checks.push(self.check_packages());
 
         // An operation that never finished: FERRO was interrupted.

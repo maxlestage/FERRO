@@ -101,21 +101,8 @@ impl RegistrySet {
             .collect();
         names.sort();
         for name in names {
-            let mut formulas = Vec::new();
-            let mut files = Vec::new();
-            for package in read_sorted(&directory.join(&name).join("formulas")) {
-                files.extend(
-                    read_sorted(&package)
-                        .into_iter()
-                        .filter(|f| f.extension().is_some_and(|e| e == "toml")),
-                );
-            }
-            for file in files {
-                match ferro_formula::load(&file) {
-                    Ok(formula) => formulas.push(formula),
-                    Err(error) => set.warnings.push(error.to_string()),
-                }
-            }
+            let (formulas, warnings) = read_registry(&directory.join(&name));
+            set.warnings.extend(warnings);
             // A local registry named like the official one adds to it.
             match set.registries.iter_mut().find(|r| r.name == name) {
                 Some(registry) => registry.formulas.extend(formulas),
@@ -273,6 +260,32 @@ impl RegistrySet {
         names.truncate(3);
         names
     }
+}
+
+/// Whether `directory` is laid out as a registry (`formulas/<package>/*.toml`).
+pub fn is_registry(directory: &Path) -> bool {
+    directory.join("formulas").is_dir()
+}
+
+/// The formulas of the registry in `directory`, and why the others cannot be used.
+pub fn read_registry(directory: &Path) -> (Vec<Formula>, Vec<String>) {
+    let mut files = Vec::new();
+    for package in read_sorted(&directory.join("formulas")) {
+        files.extend(
+            read_sorted(&package)
+                .into_iter()
+                .filter(|f| f.extension().is_some_and(|e| e == "toml")),
+        );
+    }
+    let mut formulas = Vec::new();
+    let mut warnings = Vec::new();
+    for file in files {
+        match ferro_formula::load(&file) {
+            Ok(formula) => formulas.push(formula),
+            Err(error) => warnings.push(error.to_string()),
+        }
+    }
+    (formulas, warnings)
 }
 
 /// How well a formula matches a query (lowercase); `None` when it does not.

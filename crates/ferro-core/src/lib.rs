@@ -6,6 +6,7 @@ mod doctor;
 mod error;
 mod maintain;
 mod plan;
+mod taps;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
+pub use taps::{TapInfo, TapUpdate};
 
 /// The version of FERRO.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -145,10 +147,7 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Vec<InstalledPackage>, Error> {
         self.lock()?;
-        let downloader = Downloader::new(DownloadOptions {
-            timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
-            retries: self.config.download.retries,
-        })?;
+        let downloader = self.downloader()?;
         let cache = self
             .config
             .cache
@@ -167,6 +166,19 @@ impl Ferro {
             installed.push(installer.install(&mut self.db, request, progress)?);
         }
         Ok(installed)
+    }
+
+    /// A downloader with the settings of the configuration.
+    fn downloader(&self) -> Result<Downloader, Error> {
+        Ok(Downloader::new(DownloadOptions {
+            timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
+            retries: self.config.download.retries,
+        })?)
+    }
+
+    /// Reads the registries again (after a tap was added, removed or refreshed).
+    fn reload_registries(&mut self) {
+        self.registries = RegistrySet::load(&self.paths.registries());
     }
 
     /// Removes an installed package.

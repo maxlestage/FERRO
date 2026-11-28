@@ -37,10 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.2.** FERRO instala, verifica, registra, actualiza y elimina binarios
-> precompilados. Es joven: el catálogo es pequeño, y los repositorios de terceros, la
-> vuelta atrás, la compilación desde el código fuente, los servicios y los bundles son
-> las próximas fases de la [hoja de ruta](docs/development/README.md#roadmap).
+> **Estado: 0.3.** FERRO instala, verifica, registra, actualiza y elimina binarios
+> precompilados, desde su registro oficial y desde los registros que añadas. Es
+> joven: el catálogo es pequeño, y la vuelta atrás, la compilación desde el código
+> fuente, los servicios y los bundles son las próximas fases de la
+> [hoja de ruta](docs/development/README.md#roadmap).
 
 ## Lo que hace FERRO
 
@@ -48,6 +49,7 @@ Installing ripgrep...
 |---|---|
 | **Instala y elimina** | `install`, `uninstall`, `list`, `info`, con las dependencias instaladas primero |
 | **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión |
+| **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza |
 | **Pone orden** | `autoremove` para las dependencias sin usar, `cleanup` y `cache` para los archivos |
 | **Verifica** | Solo HTTPS, SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché |
 | **Extrae con seguridad** | Ninguna ruta sale del paquete: `..`, rutas absolutas, enlaces hostiles y archivos especiales se rechazan |
@@ -81,6 +83,7 @@ ferro install jq --dry-run       # lo que ocurriría
 ferro search grep
 ferro outdated && ferro upgrade
 ferro pin ripgrep
+ferro tap add comunidad https://example.org/ferro-registry.git && ferro update
 ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep
