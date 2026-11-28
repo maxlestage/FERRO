@@ -150,7 +150,7 @@ impl Ferro {
                 "transactions",
                 Status::Warning,
                 format!(
-                    "{} interrupted operation(s){}, {leftovers} leftover(s) in {}: run the operation again",
+                    "{} interrupted operation(s){}, {leftovers} leftover(s) in {}: run `ferro cleanup`, then the operation again",
                     interrupted.len(),
                     if interrupted.is_empty() { String::new() } else { format!(" ({})", interrupted.join(", ")) },
                     self.paths.tmp().display()

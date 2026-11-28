@@ -118,6 +118,7 @@ bin = [{}]
                 registry: "test",
                 explicit: true,
                 force,
+                upgrade: false,
             },
             &mut Silent,
         )
@@ -372,6 +373,46 @@ fn a_failed_replacement_puts_the_previous_version_back() {
 }
 
 #[test]
+fn an_upgrade_replaces_the_version_but_not_foreign_files() {
+    let mut world = World::new();
+    world.install(&world.tool("tool", "1.0.0"), false).unwrap();
+    let newer = world.publish(
+        "tool",
+        "2.0.0",
+        &[
+            Entry::bin("tool", "#!/bin/sh\necho tool 2.0.0\n"),
+            Entry::bin("extra", "x"),
+        ],
+        &["tool", "extra"],
+    );
+    // `extra` is a file of the user: an upgrade does not take it.
+    fs::write(world.paths.bin().join("extra"), "mine").unwrap();
+    let upgrade = |world: &mut World, formula: &Formula| {
+        let cache = ArtifactCache::new(world.paths.cache());
+        Installer::new(&world.paths, &world.downloader, Some(cache), LINUX).install(
+            &mut world.db,
+            Request {
+                formula,
+                registry: "test",
+                explicit: false,
+                force: false,
+                upgrade: true,
+            },
+            &mut Silent,
+        )
+    };
+    assert!(matches!(
+        upgrade(&mut world, &newer),
+        Err(InstallError::UnmanagedFile { .. })
+    ));
+    fs::remove_file(world.paths.bin().join("extra")).unwrap();
+    let package = upgrade(&mut world, &newer).unwrap();
+    assert_eq!(package.version, "2.0.0");
+    assert!(package.explicit, "an upgrade keeps a package asked for");
+    assert_eq!(world.run("tool"), "tool 2.0.0");
+}
+
+#[test]
 fn commands_have_one_owner_and_foreign_files_are_kept() {
     let mut world = World::new();
     let first = world.publish("first", "1.0.0", &[Entry::bin("shared", "x")], &["shared"]);
@@ -467,6 +508,7 @@ fn a_platform_without_a_binary_is_reported() {
         registry: "test",
         explicit: true,
         force: false,
+        upgrade: false,
     };
     let error = installer
         .install(&mut world.db, request, &mut Silent)
@@ -485,6 +527,7 @@ fn without_a_cache_nothing_is_kept() {
         registry: "test",
         explicit: false,
         force: false,
+        upgrade: false,
     };
     let package = installer
         .install(&mut world.db, request, &mut Silent)
@@ -513,6 +556,7 @@ fn progress_is_reported_step_by_step() {
         registry: "test",
         explicit: true,
         force: true,
+        upgrade: false,
     };
     let cache = || Some(ArtifactCache::new(world.paths.cache()));
     let mut first = Recorder::default();

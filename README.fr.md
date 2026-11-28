@@ -37,17 +37,19 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.1, le Core Installer.** FERRO installe, vérifie, enregistre et supprime
-> des binaires précompilés. Il est jeune : le catalogue est petit, et les mises à
-> jour, la recherche, la compilation depuis les sources, les services et les bundles
-> sont les prochaines phases de la
+> **État : 0.2.** FERRO installe, vérifie, enregistre, met à niveau et supprime des
+> binaires précompilés. Il est jeune : le catalogue est petit, et les dépôts tiers,
+> le retour en arrière, la compilation depuis les sources, les services et les
+> bundles sont les prochaines phases de la
 > [feuille de route](docs/development/README.md#roadmap).
 
-## Ce que fait la 0.1
+## Ce que fait FERRO
 
 | | |
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord |
+| **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version |
+| **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers |
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
 | **Extrait en sécurité** | Aucun chemin ne sort du paquet : `..`, chemins absolus, liens hostiles et fichiers spéciaux sont refusés |
 | **Est transactionnel** | Staging, validation, puis activation ; un échec annule tout et remet la version précédente |
@@ -77,6 +79,9 @@ Les binaires précompilés pour les quatre plateformes sont produits par le
 ferro install ripgrep            # un paquet du registre officiel
 ferro install ./outil.toml       # ou votre propre formule
 ferro install jq --dry-run       # ce qui se passerait
+ferro search grep
+ferro outdated && ferro upgrade
+ferro pin ripgrep
 ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep

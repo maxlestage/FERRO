@@ -12,7 +12,7 @@ use ferro_core::{Ferro, InstallOptions, Status, Target};
 use ferro_logging::Verbosity;
 use serde_json::json;
 
-use args::{Cli, Command, ConfigCommand};
+use args::{CacheCommand, Cli, Command, ConfigCommand};
 use output::Output;
 
 fn main() -> ExitCode {
@@ -123,6 +123,139 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 out.info(&info);
             }
         }
+        Command::Search { query, category } => {
+            let results = ferro.search(query.as_deref().unwrap_or(""), category.as_deref())?;
+            if out.json {
+                out.json(&output::search_json(&results));
+            } else {
+                out.search(&results);
+            }
+        }
+        Command::Outdated => {
+            let outdated = ferro.outdated()?;
+            if out.json {
+                out.json(&outdated);
+            } else {
+                out.outdated(&outdated);
+            }
+        }
+        Command::Upgrade {
+            packages, dry_run, ..
+        } => {
+            out.banner();
+            out.step("Looking for newer versions...");
+            let plan = ferro.plan_upgrade(packages)?;
+            out.plan(&plan, *dry_run);
+            if *dry_run {
+                if out.json {
+                    out.json(&output::plan_json(&plan, &[]));
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let upgraded = ferro.install(&plan, out)?;
+            if out.json {
+                out.json(&output::plan_json(&plan, &upgraded));
+            } else {
+                out.upgraded(&upgraded, &plan);
+            }
+        }
+        Command::Pin { package } => {
+            let (name, version) = ferro.pin(package)?;
+            if out.json {
+                out.json(&json!({ "pinned": name, "version": version }));
+            } else {
+                out.done(&name, &format!("pinned at {version}"));
+            }
+        }
+        Command::Unpin { package } => {
+            let released = ferro.unpin(package)?;
+            if out.json {
+                out.json(&json!({ "unpinned": package, "was_pinned": released }));
+            } else if released {
+                out.done(package, "unpinned");
+            } else {
+                out.line(&format!("{package} was not pinned"));
+            }
+        }
+        Command::Pins => {
+            let pins = ferro.pins()?;
+            if out.json {
+                let pins: Vec<_> = pins
+                    .iter()
+                    .map(|(name, version, at)| json!({ "name": name, "version": version, "pinned_at": at }))
+                    .collect();
+                out.json(&pins);
+            } else {
+                out.pins(&pins);
+            }
+        }
+        Command::Autoremove { dry_run } => {
+            let removed = if *dry_run {
+                ferro.plan_autoremove()?
+            } else {
+                ferro.autoremove()?
+            };
+            if out.json {
+                out.json(&json!({ "removed": removed, "dry_run": dry_run }));
+            } else {
+                out.autoremoved(&removed, *dry_run);
+            }
+        }
+        Command::Cleanup { all, dry_run } => {
+            let report = ferro.cleanup(*all, *dry_run)?;
+            if out.json {
+                out.json(&json!({ "cleanup": report, "dry_run": dry_run }));
+            } else {
+                out.cleanup(&report, *dry_run);
+            }
+        }
+        Command::Cache { command } => match command {
+            CacheCommand::Info => {
+                let usage = ferro.cache_usage();
+                let path = ferro.paths().cache();
+                if out.json {
+                    out.json(&json!({ "files": usage.files, "bytes": usage.bytes, "path": path, "enabled": ferro.config().cache.enabled }));
+                } else {
+                    out.cache_info(
+                        usage.files,
+                        usage.bytes,
+                        &path,
+                        ferro.config().cache.enabled,
+                    );
+                }
+            }
+            CacheCommand::List => {
+                let entries = ferro.cache_entries()?;
+                if out.json {
+                    out.json(&entries);
+                } else {
+                    out.cache_list(&entries);
+                }
+            }
+            CacheCommand::Clean => {
+                let report = ferro.cleanup(false, false)?;
+                if out.json {
+                    out.json(&json!({ "cleanup": report }));
+                } else {
+                    out.cleanup(&report, false);
+                }
+            }
+            CacheCommand::Clear => {
+                let freed = ferro.cache_clear()?;
+                if out.json {
+                    out.json(&json!({ "files": freed.files, "bytes": freed.bytes }));
+                } else {
+                    out.done(
+                        "cache",
+                        &format!(
+                            "{} artifact(s) removed, {} freed",
+                            freed.files,
+                            output::size(freed.bytes)
+                        ),
+                    );
+                }
+            }
+        },
         Command::History { limit } => {
             let history = ferro.history(*limit)?;
             if out.json {

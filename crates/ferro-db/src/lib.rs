@@ -25,7 +25,8 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 1] = ["
+const MIGRATIONS: [&str; 2] = [
+    "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
         version      TEXT NOT NULL,
@@ -58,7 +59,17 @@ const MIGRATIONS: [&str; 1] = ["
         finished_at INTEGER,
         detail      TEXT
     );
-"];
+",
+    "
+    -- Versions held back from upgrades. Not tied to `installed`: reinstalling a
+    -- package (which replaces its row) keeps its pin.
+    CREATE TABLE pins (
+        name      TEXT PRIMARY KEY,
+        version   TEXT NOT NULL,
+        pinned_at INTEGER NOT NULL
+    );
+",
+];
 
 /// Seconds since the Unix epoch.
 pub fn now() -> i64 {
@@ -245,6 +256,47 @@ impl Database {
         )
     }
 
+    // ----- Pins --------------------------------------------------------------------------
+
+    /// Holds `name` at `version`: upgrades leave it alone.
+    pub fn pin(&self, name: &str, version: &str) -> Result<(), DbError> {
+        self.connection.execute(
+            "INSERT INTO pins (name, version, pinned_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(name) DO UPDATE SET version = excluded.version, pinned_at = excluded.pinned_at",
+            params![name, version, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Releases a pin; `false` when there was none.
+    pub fn unpin(&self, name: &str) -> Result<bool, DbError> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM pins WHERE name = ?1", [name])?
+            > 0)
+    }
+
+    /// The version `name` is pinned at, if it is.
+    pub fn pinned(&self, name: &str) -> Result<Option<String>, DbError> {
+        Ok(self
+            .connection
+            .query_row("SELECT version FROM pins WHERE name = ?1", [name], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Every pin: name, version, when (seconds since the Unix epoch), by name.
+    pub fn pins(&self) -> Result<Vec<(String, String, i64)>, DbError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT name, version, pinned_at FROM pins ORDER BY name")?;
+        let pins = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(pins)
+    }
+
     // ----- History -----------------------------------------------------------------------
 
     /// Opens a line of the history; returns its number.
@@ -275,6 +327,30 @@ impl Database {
             params![status.as_str(), now(), detail, id],
         )?;
         Ok(())
+    }
+
+    /// Closes the operations that never finished (FERRO was interrupted) as failed;
+    /// returns how many there were.
+    pub fn close_interrupted(&self) -> Result<usize, DbError> {
+        Ok(self.connection.execute(
+            "UPDATE transactions SET status = ?1, finished_at = ?2,
+                    detail = 'interrupted: FERRO stopped before the end'
+             WHERE status = ?3",
+            params![
+                TransactionStatus::Failed.as_str(),
+                now(),
+                TransactionStatus::Started.as_str()
+            ],
+        )?)
+    }
+
+    /// The operations that never finished.
+    pub fn interrupted(&self) -> Result<Vec<TransactionRecord>, DbError> {
+        Ok(self
+            .history(u32::MAX)?
+            .into_iter()
+            .filter(|record| record.status == TransactionStatus::Started)
+            .collect())
     }
 
     /// The last operations, most recent first.
@@ -401,6 +477,63 @@ mod tests {
         assert_eq!(history[2].status, TransactionStatus::Committed);
         assert!(history[2].finished_at.is_some());
         assert_eq!(db.history(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pins_survive_a_reinstallation_and_go_when_released() {
+        let mut db = Database::in_memory().unwrap();
+        db.record_installed(&package("node", &["node"], &[]))
+            .unwrap();
+        assert_eq!(db.pinned("node").unwrap(), None);
+        db.pin("node", "1.0.0").unwrap();
+        db.pin("node", "1.0.0").unwrap();
+        db.record_installed(&package("node", &["node"], &[]))
+            .unwrap();
+        assert_eq!(db.pinned("node").unwrap().as_deref(), Some("1.0.0"));
+        db.pin("jq", "1.8.2").unwrap();
+        let pins: Vec<String> = db.pins().unwrap().into_iter().map(|p| p.0).collect();
+        assert_eq!(pins, ["jq", "node"]);
+        assert!(db.unpin("node").unwrap());
+        assert!(!db.unpin("node").unwrap());
+        assert_eq!(db.pinned("node").unwrap(), None);
+    }
+
+    #[test]
+    fn interrupted_operations_are_found_and_closed() {
+        let db = Database::in_memory().unwrap();
+        let done = db.begin("install", "a", "1.0.0").unwrap();
+        db.finish(done, TransactionStatus::Committed, None).unwrap();
+        db.begin("install", "b", "1.0.0").unwrap();
+        assert_eq!(db.interrupted().unwrap().len(), 1);
+        assert_eq!(db.close_interrupted().unwrap(), 1);
+        assert!(db.interrupted().unwrap().is_empty());
+        let record = db.history(1).unwrap().remove(0);
+        assert_eq!(record.status, TransactionStatus::Failed);
+        assert!(record.detail.unwrap().contains("interrupted"));
+        assert_eq!(db.close_interrupted().unwrap(), 0);
+    }
+
+    /// A database of an older schema is brought up to date, its data kept.
+    #[test]
+    fn an_older_database_is_upgraded() {
+        let path = std::env::temp_dir().join(format!("ferro-db-old-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(MIGRATIONS[0]).unwrap();
+            connection.pragma_update(None, "user_version", 1).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO installed VALUES ('jq', '1.8.2', 'JSON', NULL, NULL, 'official', 'https://x', 'abc', 1, 0)",
+                    [],
+                )
+                .unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len() as u32);
+        assert!(db.installed("jq").unwrap().is_some());
+        db.pin("jq", "1.8.2").unwrap();
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
