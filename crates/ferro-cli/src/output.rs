@@ -5,6 +5,7 @@ use std::io::{IsTerminal, Write};
 use ferro_config::{Color, Config};
 use ferro_core::{
     CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, SearchResult, Status, Step,
+    TapInfo, TapUpdate,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::json;
@@ -307,6 +308,73 @@ impl Output {
         }
         if entries.is_empty() {
             self.hint("The cache is empty.");
+        }
+    }
+
+    pub fn taps(&self, taps: &[TapInfo]) {
+        for info in taps {
+            self.line(&format!(
+                "{:<14} {:<9} {:>3} formula(s)  {}",
+                info.tap.name,
+                info.tap.kind.as_str(),
+                info.formulas,
+                info.tap.source
+            ));
+        }
+    }
+
+    pub fn tap_added(&self, info: &TapInfo) {
+        self.done(
+            &info.tap.name,
+            &format!("added, {} formula(s)", info.formulas),
+        );
+        for warning in &info.warnings {
+            eprintln!(
+                "{} {}",
+                self.paint(YELLOW, "warning:"),
+                warning.replace('\n', " ")
+            );
+        }
+    }
+
+    pub fn tap_info(&self, info: &TapInfo) {
+        let tap = &info.tap;
+        self.line(&self.paint(BOLD, &tap.name));
+        let row = |label: &str, value: String| self.line(&format!("{label:<14} {value}"));
+        row("Kind:", tap.kind.as_str().to_owned());
+        row("Source:", tap.source.clone());
+        row("Formulas:", info.formulas.to_string());
+        if tap.added_at > 0 {
+            row("Added:", format_timestamp(tap.added_at));
+            row("Refreshed:", format_timestamp(tap.updated_at));
+        }
+        row(
+            "Installed:",
+            if info.installed.is_empty() {
+                "none".to_owned()
+            } else {
+                info.installed.join(", ")
+            },
+        );
+        for warning in &info.warnings {
+            row("Unusable:", warning.replace('\n', " "));
+        }
+    }
+
+    pub fn updated(&self, report: &[TapUpdate]) {
+        for tap in report {
+            match (&tap.formulas, &tap.error) {
+                (Some(count), _) => self.done(&tap.name, &format!("{count} formula(s)")),
+                (None, Some(error)) => self.line(&format!(
+                    "{} {:<12} {error}",
+                    self.paint(RED, "✗"),
+                    tap.name
+                )),
+                (None, None) => {}
+            }
+        }
+        if report.is_empty() {
+            self.note("Only the official registry is used: it is up to date with ferro itself.");
         }
     }
 

@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.2 reads it.
+format. This is schema 1, as FERRO 0.3 reads it.
 
 ```toml
 schema = 1
@@ -56,10 +56,10 @@ commands = ["rg --version"]
 | `install.bin` | yes | The executables to put on the `PATH` |
 | `test.commands` | no | Commands that check the installation |
 
-A formula needs at least one `[[binary]]` or a `[source]`. FERRO 0.2 installs from
+A formula needs at least one `[[binary]]` or a `[source]`. FERRO 0.3 installs from
 `[[binary]]` only: `[source]` and `[build]` are read and checked, and used by the
 build engine of a later phase. `test.commands` is read too; nothing of a formula is
-executed in 0.2.
+executed in 0.3.
 
 ### `[[binary]]`
 
@@ -102,7 +102,15 @@ ferro install ./tool.toml
 ferro info ./tool.toml
 ```
 
-Or put them in a local registry: `~/.ferro/registries/<registry>/formulas/<package>/<file>.toml`.
+Or make them a registry: a directory, a Git repository or an archive laid out as
+`formulas/<package>/<file>.toml`, added with `ferro tap add`:
+
+```sh
+ferro tap add mine ~/my-formulas
+ferro tap add community https://github.com/example/ferro-registry.git
+```
+
+(A directory placed directly in `~/.ferro/registries/<name>/` is read too.)
 `ferro install tool` finds them; several files of a package are several versions, and
 the newest that matches is used. When two registries have a package of the same name,
 FERRO asks you to choose: `ferro install community/tool`.
@@ -112,5 +120,4 @@ FERRO asks you to choose: `ferro install community/tool`.
 [`registry/official/`](../../registry/official) is embedded in the `ferro` binary:
 a fresh FERRO knows these packages without a network. Every formula there is checked
 by the tests, has a binary for the four platforms, and the CI installs and runs each
-of them on each platform. Synchronizing registries over the network comes with the
-registry phase.
+of them on each platform. The other registries are refreshed with `ferro update`.

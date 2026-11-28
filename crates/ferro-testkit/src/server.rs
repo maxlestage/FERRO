@@ -62,6 +62,29 @@ impl TestServer {
         self.url(path)
     }
 
+    /// Serves every file under `dir` at `prefix/<relative path>` (a Git repository
+    /// over the "dumb" HTTP protocol, a static site…); returns the address of `prefix`.
+    pub fn serve_tree(&self, prefix: &str, dir: &std::path::Path) -> String {
+        fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(dir, &mut files);
+        for file in files {
+            let relative = file.strip_prefix(dir).expect("inside the tree");
+            let path = format!("{prefix}/{}", relative.to_string_lossy());
+            self.serve(&path, std::fs::read(&file).expect("a readable file"));
+        }
+        self.url(prefix)
+    }
+
     /// The first `count` requests for `path` get a `500`.
     pub fn fail_first(&self, path: &str, count: usize) {
         self.route(path, |route| route.failures = count);
@@ -107,7 +130,9 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
     if reader.read_line(&mut line).is_err() {
         return;
     }
-    let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
+    // Routed without the query string (`info/refs?service=…` is `info/refs`).
+    let target = line.split_whitespace().nth(1).unwrap_or("/");
+    let path = target.split('?').next().unwrap_or(target).to_owned();
     let mut range = None;
     loop {
         let mut header = String::new();
