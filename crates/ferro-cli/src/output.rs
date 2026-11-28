@@ -3,7 +3,9 @@
 use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
-use ferro_core::{Check, Info, Plan, Progress, Status, Step};
+use ferro_core::{
+    CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, SearchResult, Status, Step,
+};
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::json;
 
@@ -120,6 +122,9 @@ impl Output {
         for (name, version) in &plan.already_installed {
             self.note(&format!("  {name} {version} is already installed"));
         }
+        for (name, version) in &plan.held {
+            self.note(&format!("  {name} is pinned at {version}: left alone"));
+        }
         for step in &plan.steps {
             let package = &step.formula.package;
             let mut line = format!("  {} {} ({})", package.name, package.version, step.registry);
@@ -144,10 +149,164 @@ impl Output {
             self.note(&self.paint(
                 BOLD,
                 &format!(
-                    "Dry run: {count} package{} would be installed, nothing was changed.",
-                    if count == 1 { "" } else { "s" }
+                    "Dry run: {count} package{} would be {}, nothing was changed.",
+                    if count == 1 { "" } else { "s" },
+                    if plan.upgrade {
+                        "upgraded or installed"
+                    } else {
+                        "installed"
+                    }
                 ),
             ));
+        }
+    }
+
+    pub fn upgraded(&self, upgraded: &[InstalledPackage], plan: &Plan) {
+        for package in upgraded {
+            let step = plan
+                .steps
+                .iter()
+                .find(|s| s.formula.package.name == package.name);
+            let detail = match step.and_then(|s| s.replaces.as_deref()) {
+                Some(old) => format!("{old} → {}", package.version),
+                None => format!("{} installed", package.version),
+            };
+            self.done(&package.name, &detail);
+        }
+        if upgraded.is_empty() {
+            self.note("Everything is up to date.");
+        } else {
+            self.summary(upgraded.len(), "upgraded");
+        }
+    }
+
+    pub fn search(&self, results: &[SearchResult]) {
+        for result in results {
+            let package = &result.found.formula.package;
+            let mut line = format!(
+                "{:<14} {:<10} {}",
+                package.name, package.version, package.description
+            );
+            if result.found.registry != "official" {
+                line.push_str(&format!("  [{}]", result.found.registry));
+            }
+            if let Some(version) = &result.installed {
+                line.push_str(&format!(
+                    "  {}",
+                    self.paint(GREEN, &format!("(installed {version})"))
+                ));
+            }
+            self.line(&line);
+        }
+        if results.is_empty() {
+            self.hint("No package matches.");
+        }
+    }
+
+    pub fn outdated(&self, outdated: &[Outdated]) {
+        for package in outdated {
+            let mut line = format!(
+                "{:<14} {} → {}",
+                package.name, package.installed, package.available
+            );
+            if package.major {
+                line.push_str(&format!("  {}", self.paint(YELLOW, "(major)")));
+            }
+            if let Some(pinned) = &package.pinned {
+                line.push_str(&format!("  (pinned at {pinned})"));
+            }
+            self.line(&line);
+        }
+        if outdated.is_empty() {
+            self.hint("Everything is up to date.");
+        }
+    }
+
+    pub fn pins(&self, pins: &[(String, String, i64)]) {
+        for (name, version, at) in pins {
+            self.line(&format!(
+                "{name:<14} {version:<10} since {}",
+                format_timestamp(*at)
+            ));
+        }
+        if pins.is_empty() {
+            self.hint("No package is pinned.");
+        }
+    }
+
+    pub fn autoremoved(&self, removed: &[InstalledPackage], dry_run: bool) {
+        for package in removed {
+            if dry_run {
+                self.line(&format!("  {} {}", package.name, package.version));
+            } else {
+                self.done(&package.name, &format!("{} removed", package.version));
+            }
+        }
+        match (removed.len(), dry_run) {
+            (0, _) => self.note("No unused dependency."),
+            (n, true) => self.note(&format!(
+                "Dry run: {n} package(s) would be removed, nothing was changed."
+            )),
+            (n, false) => self.summary(n, "removed"),
+        }
+    }
+
+    pub fn cleanup(&self, report: &Cleanup, dry_run: bool) {
+        let verb = if dry_run {
+            "would be removed"
+        } else {
+            "removed"
+        };
+        let rows = [
+            (report.leftovers, "leftover(s) of interrupted operations"),
+            (report.partial_downloads, "unfinished download(s)"),
+            (report.cache_files, "cached artifact(s)"),
+        ];
+        for (count, what) in rows {
+            if count > 0 {
+                self.line(&format!("  {count} {what} {verb}"));
+            }
+        }
+        if report.interrupted > 0 {
+            self.line(&format!(
+                "  {} interrupted operation(s) {} in the history",
+                report.interrupted,
+                if dry_run { "would be closed" } else { "closed" }
+            ));
+        }
+        if report == &Cleanup::default() {
+            self.note("Nothing to clean up.");
+        } else {
+            self.note(&self.paint(
+                BOLD,
+                &format!(
+                    "{} {}.",
+                    size(report.bytes),
+                    if dry_run { "would be freed" } else { "freed" }
+                ),
+            ));
+        }
+    }
+
+    pub fn cache_info(&self, files: u64, bytes: u64, path: &std::path::Path, enabled: bool) {
+        self.line(&format!("{files} artifact(s), {}", size(bytes)));
+        self.line(&format!("in {}", path.display()));
+        if !enabled {
+            self.line("The cache is disabled (`ferro config set cache.enabled true`).");
+        }
+    }
+
+    pub fn cache_list(&self, entries: &[CacheEntry]) {
+        for entry in entries {
+            let owner = entry.package.as_deref().unwrap_or("unused");
+            self.line(&format!(
+                "{}  {:>9}  {owner}",
+                &entry.sha256[..16],
+                size(entry.bytes)
+            ));
+        }
+        if entries.is_empty() {
+            self.hint("The cache is empty.");
         }
     }
 
@@ -355,6 +514,35 @@ impl Progress for Output {
     }
 }
 
+/// A size in bytes, for people.
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_024 => format!("{bytes} B"),
+        1_024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1_024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+/// The result of `ferro search`, for `--json`.
+pub fn search_json(results: &[SearchResult]) -> serde_json::Value {
+    json!(
+        results
+            .iter()
+            .map(|result| {
+                let package = &result.found.formula.package;
+                json!({
+                    "name": package.name,
+                    "version": package.version,
+                    "description": package.description,
+                    "categories": package.categories,
+                    "registry": result.found.registry,
+                    "installed": result.installed,
+                })
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
 /// The result of `ferro install`, for `--json`.
 pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Value {
     json!({
@@ -370,6 +558,11 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
             "version": version,
         })).collect::<Vec<_>>(),
         "missing_dependencies": plan.missing_dependencies,
+        "held": plan.held.iter().map(|(name, version)| json!({
+            "name": name,
+            "version": version,
+        })).collect::<Vec<_>>(),
+        "up_to_date": plan.up_to_date,
         "installed": installed,
     })
 }

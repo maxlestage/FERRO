@@ -3,12 +3,12 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.1)
+## Crates (0.2)
 
 | Crate | Responsibility |
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
-| `ferro-core` | The engine: plans installations, runs operations, `doctor`, the lock |
+| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, `doctor`, the lock |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-db` | The local state in SQLite, with schema migrations |
@@ -99,3 +99,4 @@ SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
 | `commands` | Which package owns each command of `bin/` |
 | `dependencies` | What each installed package needs |
 | `transactions` | The history: action, package, version, status, dates, reason of a failure |
+| `pins` | Packages held at a version (schema 2) |

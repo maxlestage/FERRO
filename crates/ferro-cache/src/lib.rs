@@ -76,6 +76,35 @@ impl ArtifactCache {
         Ok(path)
     }
 
+    /// Every cached artifact: its digest, its path and its size, by digest.
+    pub fn entries(&self) -> Vec<(Sha256Hex, PathBuf, u64)> {
+        let mut entries: Vec<_> = self
+            .files()
+            .into_iter()
+            .filter_map(|path| {
+                let digest = Sha256Hex::parse(path.file_name()?.to_str()?).ok()?;
+                let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                Some((digest, path, size))
+            })
+            .collect();
+        entries.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        entries
+    }
+
+    /// Removes one artifact; returns the bytes freed (0 when it was not cached).
+    pub fn remove(&self, digest: &Sha256Hex) -> Result<u64, CacheError> {
+        let path = self.path(digest);
+        let size = match fs::metadata(&path) {
+            Ok(meta) => meta.len(),
+            Err(_) => return Ok(0),
+        };
+        fs::remove_file(&path).map_err(|e| error(&path, e))?;
+        if let Some(bucket) = path.parent() {
+            let _ = fs::remove_dir(bucket);
+        }
+        Ok(size)
+    }
+
     pub fn usage(&self) -> Usage {
         let mut usage = Usage::default();
         for file in self.files() {
@@ -139,6 +168,32 @@ mod tests {
         assert_eq!(cache.clear().unwrap(), Usage { files: 1, bytes: 8 });
         assert_eq!(cache.lookup(&digest), None);
         assert_eq!(cache.clear().unwrap(), Usage::default());
+    }
+
+    #[test]
+    fn entries_are_listed_and_removed_one_by_one() {
+        let dir = TempDir::new("cache-entries");
+        let cache = ArtifactCache::new(dir.path().join("cache"));
+        let file = dir.path().join("download");
+        let mut digests = Vec::new();
+        for content in ["first", "second"] {
+            fs::write(&file, content).unwrap();
+            let digest = Sha256Hex::parse(&sha256(content.as_bytes())).unwrap();
+            cache.store(&file, &digest).unwrap();
+            digests.push(digest);
+        }
+        // Something that is not an artifact is not listed.
+        fs::write(cache.root.join("stray"), "x").unwrap();
+        let entries = cache.entries();
+        assert_eq!(entries.len(), 2);
+        assert!(
+            entries
+                .iter()
+                .any(|(d, _, size)| d == &digests[1] && *size == 6)
+        );
+        assert_eq!(cache.remove(&digests[0]).unwrap(), 5);
+        assert_eq!(cache.remove(&digests[0]).unwrap(), 0);
+        assert_eq!(cache.entries().len(), 1);
     }
 
     #[test]

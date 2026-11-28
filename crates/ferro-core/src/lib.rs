@@ -4,6 +4,7 @@
 
 mod doctor;
 mod error;
+mod maintain;
 mod plan;
 
 use std::fs::File;
@@ -19,7 +20,9 @@ use ferro_registry::RegistrySet;
 
 pub use doctor::{Check, Status};
 pub use error::Error;
+pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
+pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
 
 /// The version of FERRO.
@@ -159,6 +162,7 @@ impl Ferro {
                 registry: &step.registry,
                 explicit: step.explicit,
                 force: plan.force,
+                upgrade: plan.upgrade,
             };
             installed.push(installer.install(&mut self.db, request, progress)?);
         }
@@ -171,7 +175,10 @@ impl Ferro {
         // Removing needs no network: the downloader is only part of the installer.
         let downloader = Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
-        Ok(installer.uninstall(&mut self.db, name, force)?)
+        let package = installer.uninstall(&mut self.db, name, force)?;
+        // A pin is about an installed package: it goes with it.
+        self.db.unpin(name)?;
+        Ok(package)
     }
 
     /// The installed packages, by name.

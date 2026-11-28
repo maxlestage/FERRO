@@ -116,6 +116,8 @@ pub struct Request<'a> {
     pub explicit: bool,
     /// Replace an installed version, and files FERRO does not know.
     pub force: bool,
+    /// Replace the installed version (an upgrade), but not files FERRO does not know.
+    pub upgrade: bool,
 }
 
 /// Undoes what a transaction did, in reverse order, unless it is committed.
@@ -179,6 +181,7 @@ impl<'a> Installer<'a> {
         let previous = db.installed(name)?;
         if let Some(previous) = &previous
             && !request.force
+            && !request.upgrade
         {
             return Err(InstallError::AlreadyInstalled {
                 name: name.to_owned(),

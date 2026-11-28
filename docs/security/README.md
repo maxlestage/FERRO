@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.1 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.2 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -16,7 +16,7 @@ What FERRO 0.1 guarantees, and what it does not yet. To report a vulnerability, 
   written through a link, hard links, devices and named pipes are refused.
   Permissions are reduced to "executable or not" (no setuid, no world-writable
   files). The number of entries and the unpacked size are limited.
-- **No code from a formula is executed.** FERRO 0.1 installs precompiled binaries: it
+- **No code from a formula is executed.** FERRO 0.2 installs precompiled binaries: it
   copies and links files. Build and test commands are read, not run.
 - **No root.** Everything lives under `~/.ferro`, with the permissions of the user.
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
