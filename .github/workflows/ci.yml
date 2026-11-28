@@ -91,5 +91,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run pages.yml --ref master --repo "$GITHUB_REPOSITORY"
-          gh workflow run heroku.yml --ref master --repo "$GITHUB_REPOSITORY"
+          # A workflow that has just reached master is not registered at once:
+          # each start is tried again for a minute.
+          for workflow in pages.yml heroku.yml; do
+            for attempt in 1 2 3 4 5 6; do
+              if gh workflow run "$workflow" --ref master --repo "$GITHUB_REPOSITORY"; then
+                break
+              fi
+              if [ "$attempt" = 6 ]; then
+                echo "::error::$workflow could not be started."
+                exit 1
+              fi
+              sleep 10
+            done
+          done

@@ -328,7 +328,7 @@ pub fn layout(ctx: &Ctx, title: &str, description: &str, content: Element) -> Pa
         seo = seo.alternate("x-default", route.with_lang(Lang::En).path());
     }
     let head = format!(
-        r##"<meta name="color-scheme" content="dark"/><meta name="format-detection" content="telephone=no"/><link rel="icon" href="{}" type="image/svg+xml"/><link rel="apple-touch-icon" href="{}"/>"##,
+        r##"<meta name="color-scheme" content="dark"/><meta name="format-detection" content="telephone=no"/><link rel="icon" href="{}" type="image/svg+xml"/><link rel="apple-touch-icon" sizes="180x180" href="{}"/>"##,
         link("/icons/favicon.svg"),
         link("/icons/apple-touch-icon.png"),
     );
