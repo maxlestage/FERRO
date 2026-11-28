@@ -1,0 +1,101 @@
+# Architecture
+
+FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
+understood, tested and replaced on its own.
+
+## Crates (0.1)
+
+| Crate | Responsibility |
+|---|---|
+| `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
+| `ferro-core` | The engine: plans installations, runs operations, `doctor`, the lock |
+| `ferro-model` | Shared types: platforms, package names and versions, formulas, records |
+| `ferro-config` | The directories under `~/.ferro` and `config.toml` |
+| `ferro-db` | The local state in SQLite, with schema migrations |
+| `ferro-formula` | Reading and validating formulas (FFM) |
+| `ferro-registry` | Finding formulas: the embedded official registry, local registries |
+| `ferro-installer` | Transactional installation and removal |
+| `ferro-downloader` | HTTPS downloads: time limits, retries, resume |
+| `ferro-cache` | Verified artifacts, kept by SHA-256 |
+| `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip` |
+| `ferro-security` | SHA-256 digests and the policy for addresses |
+| `ferro-platform` | What depends on the operating system |
+| `ferro-logging` | Logs, to the terminal and to `logs/ferro.log` |
+| `ferro-testkit` | Test helpers: a local HTTP server, archives built in memory |
+
+Later phases add `ferro-resolver` (version constraints), `ferro-build`,
+`ferro-services`, `ferro-env` (bundles) and `ferro-tui`.
+
+```mermaid
+flowchart TD
+    CLI["ferro-cli"] --> CORE["ferro-core"]
+    CORE --> REG["ferro-registry"]
+    CORE --> INST["ferro-installer"]
+    CORE --> DB["ferro-db"]
+    CORE --> CONFIG["ferro-config"]
+    REG --> FORMULA["ferro-formula"]
+    INST --> DOWN["ferro-downloader"]
+    INST --> CACHE["ferro-cache"]
+    INST --> ARC["ferro-archive"]
+    INST --> DB
+    DOWN --> SEC["ferro-security"]
+    CACHE --> SEC
+    FORMULA --> SEC
+    CONFIG --> PLATFORM["ferro-platform"]
+    FORMULA --> MODEL["ferro-model"]
+```
+
+The engine is synchronous; downloads run on a small Tokio runtime inside
+`ferro-downloader`, which is what gives them a time limit while reading.
+
+## An installation
+
+```mermaid
+flowchart TD
+    A["ferro install ripgrep"] --> B["Plan: formulas, dependencies first, each once"]
+    B --> C["Artifact: from the cache, or downloaded"]
+    C --> D["Verify the SHA-256"]
+    D --> E["Extract into tmp/txn-N (staging)"]
+    E --> F["Validate: every declared command is there"]
+    F --> G["Commit: move to packages/name/version, link into bin/"]
+    G --> H["Record in the database"]
+    H --> I["History: committed"]
+    D -->|mismatch| X["Undo everything; history: failed"]
+    E -->|unsafe archive| X
+    F -->|missing command| X
+    G -->|error| X
+```
+
+From the commit point on, each change registers how to undo it: the previous version
+moves aside instead of being deleted, links remember their old target. A failure
+puts everything back, in reverse order.
+
+Only one FERRO changes an installation at a time (`state/lock`); reading is always
+possible.
+
+## Storage
+
+```
+~/.ferro/                 (FERRO_HOME changes it; no root access needed)
+├── bin/                  links to the commands: put this on your PATH
+├── packages/<name>/<version>/
+├── cache/                verified artifacts, by SHA-256
+├── downloads/            downloads in progress (*.part resume)
+├── db/ferro.sqlite       the local state
+├── registries/<name>/formulas/<package>/*.toml
+├── logs/ferro.log
+├── tmp/                  staging directories of running transactions
+├── state/lock
+└── config.toml
+```
+
+## Database
+
+SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
+
+| Table | Content |
+|---|---|
+| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency |
+| `commands` | Which package owns each command of `bin/` |
+| `dependencies` | What each installed package needs |
+| `transactions` | The history: action, package, version, status, dates, reason of a failure |

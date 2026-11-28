@@ -1,0 +1,233 @@
+//! The engine of FERRO: it orchestrates the other crates for each operation
+//! (install, uninstall, list, info, doctor, history, configuration), and knows nothing
+//! of the command line that drives it.
+
+mod doctor;
+mod error;
+mod plan;
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use ferro_cache::ArtifactCache;
+use ferro_config::{Config, Paths};
+use ferro_db::Database;
+use ferro_downloader::{Downloader, Options as DownloadOptions};
+use ferro_installer::{Installer, Request};
+use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, TransactionRecord};
+use ferro_registry::RegistrySet;
+
+pub use doctor::{Check, Status};
+pub use error::Error;
+pub use ferro_installer::{Progress, Silent, Step};
+pub use plan::{InstallOptions, Plan, PlanStep};
+
+/// The version of FERRO.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// What to install: a package of a registry, or a formula file.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Target {
+    Package(PackageSpec),
+    File(PathBuf),
+}
+
+impl Target {
+    /// `ripgrep`, `node@22`, `community/git`, or the path of a `.toml` formula.
+    pub fn parse(text: &str) -> Result<Target, Error> {
+        if text.ends_with(".toml") {
+            Ok(Target::File(PathBuf::from(text)))
+        } else {
+            Ok(Target::Package(PackageSpec::parse(text)?))
+        }
+    }
+}
+
+/// What is known about a package.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Info {
+    pub formula: Formula,
+    pub registry: String,
+    /// The artifact for this machine, when the formula has one.
+    pub binary: Option<Binary>,
+    pub platform: Platform,
+    pub installed: Option<InstalledPackage>,
+}
+
+#[derive(Debug)]
+pub struct Ferro {
+    paths: Paths,
+    config: Config,
+    db: Database,
+    registries: RegistrySet,
+    platform: Platform,
+    /// Held while this FERRO changes the installation.
+    lock: Option<File>,
+}
+
+impl Ferro {
+    /// Opens the installation under `paths`, creating what does not exist yet.
+    pub fn open(paths: Paths) -> Result<Ferro, Error> {
+        let platform = ferro_platform::current_platform()?;
+        paths.ensure().map_err(|source| Error::Io {
+            action: "create the directories of",
+            path: paths.root.display().to_string(),
+            source,
+        })?;
+        let config = Config::load(&paths.config_file())?;
+        let db = Database::open(&paths.db_file())?;
+        let registries = RegistrySet::load(&paths.registries());
+        Ok(Ferro {
+            paths,
+            config,
+            db,
+            registries,
+            platform,
+            lock: None,
+        })
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    pub fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    pub fn registries(&self) -> &RegistrySet {
+        &self.registries
+    }
+
+    /// Makes this FERRO the only one changing the installation, until it is dropped.
+    fn lock(&mut self) -> Result<(), Error> {
+        if self.lock.is_some() {
+            return Ok(());
+        }
+        let path = self.paths.lock_file();
+        let io = |source| Error::Io {
+            action: "lock",
+            path: path.display().to_string(),
+            source,
+        };
+        let file = File::create(&path).map_err(io)?;
+        match file.try_lock() {
+            Ok(()) => {
+                self.lock = Some(file);
+                Ok(())
+            }
+            Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
+            Err(std::fs::TryLockError::Error(source)) => Err(io(source)),
+        }
+    }
+
+    // ----- Packages --------------------------------------------------------------------
+
+    /// The formula of a target and the registry it comes from.
+    fn resolve(&self, target: &Target) -> Result<(Formula, String), Error> {
+        match target {
+            Target::Package(spec) => {
+                let found = self.registries.find(spec)?;
+                Ok((found.formula, found.registry))
+            }
+            Target::File(path) => Ok((ferro_formula::load(path)?, "file".to_owned())),
+        }
+    }
+
+    /// Installs what a plan says, in its order. Stops at the first failure: what was
+    /// installed before it stays installed.
+    pub fn install(
+        &mut self,
+        plan: &Plan,
+        progress: &mut dyn Progress,
+    ) -> Result<Vec<InstalledPackage>, Error> {
+        self.lock()?;
+        let downloader = Downloader::new(DownloadOptions {
+            timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
+            retries: self.config.download.retries,
+        })?;
+        let cache = self
+            .config
+            .cache
+            .enabled
+            .then(|| ArtifactCache::new(self.paths.cache()));
+        let installer = Installer::new(&self.paths, &downloader, cache, self.platform);
+        let mut installed = Vec::new();
+        for step in &plan.steps {
+            let request = Request {
+                formula: &step.formula,
+                registry: &step.registry,
+                explicit: step.explicit,
+                force: plan.force,
+            };
+            installed.push(installer.install(&mut self.db, request, progress)?);
+        }
+        Ok(installed)
+    }
+
+    /// Removes an installed package.
+    pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
+        self.lock()?;
+        // Removing needs no network: the downloader is only part of the installer.
+        let downloader = Downloader::new(DownloadOptions::default())?;
+        let installer = Installer::new(&self.paths, &downloader, None, self.platform);
+        Ok(installer.uninstall(&mut self.db, name, force)?)
+    }
+
+    /// The installed packages, by name.
+    pub fn list(&self) -> Result<Vec<InstalledPackage>, Error> {
+        Ok(self.db.all_installed()?)
+    }
+
+    pub fn installed(&self, name: &str) -> Result<Option<InstalledPackage>, Error> {
+        Ok(self.db.installed(name)?)
+    }
+
+    /// What is known about a package: its formula, and whether it is installed.
+    pub fn info(&self, target: &Target) -> Result<Info, Error> {
+        let (formula, registry) = self.resolve(target)?;
+        Ok(Info {
+            binary: formula.binary_for(self.platform).cloned(),
+            installed: self.db.installed(&formula.package.name)?,
+            platform: self.platform,
+            formula,
+            registry,
+        })
+    }
+
+    /// The last operations, most recent first.
+    pub fn history(&self, limit: u32) -> Result<Vec<TransactionRecord>, Error> {
+        Ok(self.db.history(limit)?)
+    }
+
+    // ----- Configuration -----------------------------------------------------------------
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Changes a setting and writes the configuration.
+    pub fn set_config(&mut self, key: &str, value: &str) -> Result<(), Error> {
+        let mut config = self.config.clone();
+        config.set(key, value)?;
+        config.save(&self.paths.config_file())?;
+        self.config = config;
+        Ok(())
+    }
+
+    /// Back to the defaults.
+    pub fn reset_config(&mut self) -> Result<(), Error> {
+        let config = Config::default();
+        config.save(&self.paths.config_file())?;
+        self.config = config;
+        Ok(())
+    }
+}
+
+/// Whether `path` is inside `directory`.
+fn is_inside(path: &Path, directory: &Path) -> bool {
+    path.starts_with(directory)
+}
+
+#[cfg(test)]
+mod tests;

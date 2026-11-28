@@ -1,0 +1,532 @@
+use ferro_downloader::Options;
+use ferro_model::{Arch, Os};
+use ferro_testkit::{Entry, TempDir, TestServer, sha256, tar_gz};
+
+use super::*;
+
+const LINUX: Platform = Platform::new(Os::Linux, Arch::X86_64);
+
+/// A FERRO home, a server and a database, for one test.
+struct World {
+    dir: TempDir,
+    paths: Paths,
+    server: TestServer,
+    downloader: Downloader,
+    db: Database,
+}
+
+impl World {
+    fn new() -> World {
+        let dir = TempDir::new("installer");
+        let paths = Paths::at(dir.path().join("ferro"));
+        paths.ensure().unwrap();
+        World {
+            paths,
+            dir,
+            server: TestServer::start(),
+            downloader: Downloader::new(Options {
+                timeout: std::time::Duration::from_secs(5),
+                retries: 0,
+            })
+            .unwrap(),
+            db: Database::in_memory().unwrap(),
+        }
+    }
+
+    fn installer(&self) -> Installer<'_> {
+        let cache = ArtifactCache::new(self.paths.cache());
+        Installer::new(&self.paths, &self.downloader, Some(cache), LINUX)
+    }
+
+    /// Publishes an archive on the server and returns the formula of the package.
+    fn publish(&self, name: &str, version: &str, entries: &[Entry], bins: &[&str]) -> Formula {
+        let archive = tar_gz(entries);
+        let url = self
+            .server
+            .serve(&format!("/{name}-{version}.tar.gz"), archive.clone());
+        self.formula(name, version, &url, &sha256(&archive), bins, "")
+    }
+
+    fn formula(
+        &self,
+        name: &str,
+        version: &str,
+        url: &str,
+        digest: &str,
+        bins: &[&str],
+        extra: &str,
+    ) -> Formula {
+        let bins: Vec<String> = bins.iter().map(|b| format!("{b:?}")).collect();
+        let text = format!(
+            r#"schema = 1
+[package]
+name = "{name}"
+version = "{version}"
+description = "The {name} tool"
+license = "MIT"
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "{url}"
+sha256 = "{digest}"
+{extra}
+[install]
+bin = [{}]
+"#,
+            bins.join(", ")
+        );
+        ferro_formula::parse(&text, name).unwrap()
+    }
+
+    /// The usual package: `<name>-<version>/bin/<name>`, stripped of its first level.
+    fn tool(&self, name: &str, version: &str) -> Formula {
+        let root = format!("{name}-{version}");
+        let archive = tar_gz(&[
+            Entry::Dir(format!("{root}/")),
+            Entry::bin(
+                &format!("{root}/bin/{name}"),
+                &format!("#!/bin/sh\necho {name} {version}\n"),
+            ),
+            Entry::file(&format!("{root}/README.md"), "read me"),
+        ]);
+        let path = format!("/{root}.tar.gz");
+        let url = self.server.serve(&path, archive.clone());
+        self.formula(
+            name,
+            version,
+            &url,
+            &sha256(&archive),
+            &[&format!("bin/{name}")],
+            "strip_components = 1",
+        )
+    }
+
+    fn install(
+        &mut self,
+        formula: &Formula,
+        force: bool,
+    ) -> Result<InstalledPackage, InstallError> {
+        let cache = ArtifactCache::new(self.paths.cache());
+        let installer = Installer::new(&self.paths, &self.downloader, Some(cache), LINUX);
+        installer.install(
+            &mut self.db,
+            Request {
+                formula,
+                registry: "test",
+                explicit: true,
+                force,
+            },
+            &mut Silent,
+        )
+    }
+
+    fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, InstallError> {
+        let cache = ArtifactCache::new(self.paths.cache());
+        let installer = Installer::new(&self.paths, &self.downloader, Some(cache), LINUX);
+        installer.uninstall(&mut self.db, name, force)
+    }
+
+    fn run(&self, command: &str) -> String {
+        let output = std::process::Command::new(self.paths.bin().join(command))
+            .output()
+            .unwrap_or_else(|e| panic!("{command}: {e}"));
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    /// Nothing of a transaction is left behind.
+    fn assert_clean(&self) {
+        for dir in [self.paths.tmp(), self.paths.downloads()] {
+            let left: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            assert!(left.is_empty(), "left in {}: {left:?}", dir.display());
+        }
+    }
+
+    fn last_status(&self) -> (String, TransactionStatus, Option<String>) {
+        let record = self.db.history(1).unwrap().remove(0);
+        (record.action, record.status, record.detail)
+    }
+}
+
+#[test]
+fn installs_links_records_and_uninstalls_a_package() {
+    let mut world = World::new();
+    let formula = world.tool("tool", "1.2.0");
+    let package = world.install(&formula, false).unwrap();
+    assert_eq!(
+        (package.name.as_str(), package.version.as_str()),
+        ("tool", "1.2.0")
+    );
+    assert_eq!(package.bins, ["tool"]);
+    assert!(package.explicit);
+
+    let directory = world.paths.package_dir("tool", "1.2.0");
+    assert!(directory.join("bin/tool").is_file() && directory.join("README.md").is_file());
+    assert_eq!(
+        fs::read_link(world.paths.bin().join("tool")).unwrap(),
+        directory.join("bin/tool")
+    );
+    assert_eq!(world.run("tool"), "tool 1.2.0");
+    assert_eq!(world.db.installed("tool").unwrap(), Some(package));
+    assert_eq!(
+        world.last_status(),
+        ("install".into(), TransactionStatus::Committed, None)
+    );
+    world.assert_clean();
+
+    let removed = world.uninstall("tool", false).unwrap();
+    assert_eq!(removed.version, "1.2.0");
+    assert!(!world.paths.packages().join("tool").exists());
+    assert!(fs::symlink_metadata(world.paths.bin().join("tool")).is_err());
+    assert_eq!(world.db.installed("tool").unwrap(), None);
+    assert_eq!(
+        world.last_status(),
+        ("uninstall".into(), TransactionStatus::Committed, None)
+    );
+    world.assert_clean();
+    assert!(matches!(
+        world.uninstall("tool", false),
+        Err(InstallError::NotInstalled { .. })
+    ));
+}
+
+#[test]
+fn a_verified_artifact_is_not_downloaded_twice() {
+    let mut world = World::new();
+    let formula = world.tool("tool", "1.0.0");
+    world.install(&formula, false).unwrap();
+    world.uninstall("tool", false).unwrap();
+    world.install(&formula, false).unwrap();
+    assert_eq!(world.server.hits("/tool-1.0.0.tar.gz"), 1);
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+
+    // A cache entry that was tampered with is downloaded again, not installed.
+    world.uninstall("tool", false).unwrap();
+    let digest = Sha256Hex::parse(&formula.binaries[0].sha256).unwrap();
+    let cached = world.installer().cache.unwrap().lookup(&digest).unwrap();
+    fs::write(&cached, "tampered").unwrap();
+    world.install(&formula, false).unwrap();
+    assert_eq!(world.server.hits("/tool-1.0.0.tar.gz"), 2);
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+}
+
+#[test]
+fn an_artifact_with_the_wrong_digest_is_never_installed() {
+    let mut world = World::new();
+    let mut formula = world.tool("tool", "1.0.0");
+    formula.binaries[0].sha256 = sha256(b"something else");
+    let error = world.install(&formula, false).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            InstallError::Integrity(SecurityError::Mismatch { .. })
+        ),
+        "{error}"
+    );
+    assert!(error.to_string().contains("integrity check failed"));
+    assert!(!world.paths.packages().join("tool").exists());
+    assert!(fs::symlink_metadata(world.paths.bin().join("tool")).is_err());
+    assert_eq!(world.db.installed("tool").unwrap(), None);
+    world.assert_clean();
+    let (action, status, detail) = world.last_status();
+    assert_eq!(
+        (action.as_str(), status),
+        ("install", TransactionStatus::Failed)
+    );
+    assert!(detail.unwrap().contains("integrity check failed"));
+    // Nothing unverified reached the cache.
+    assert_eq!(world.installer().cache.unwrap().usage().files, 0);
+}
+
+#[test]
+fn a_package_without_its_declared_command_is_rolled_back() {
+    let mut world = World::new();
+    let formula = world.publish("tool", "1.0.0", &[Entry::bin("other", "x")], &["tool"]);
+    let error = world.install(&formula, false).unwrap_err();
+    assert!(
+        matches!(error, InstallError::MissingCommand { .. }),
+        "{error}"
+    );
+    assert!(!world.paths.packages().join("tool").exists());
+    world.assert_clean();
+
+    // A command that is a link out of the package is not a command of the package.
+    let formula = world.publish(
+        "sneaky",
+        "1.0.0",
+        &[Entry::symlink("sneaky", "elsewhere")],
+        &["sneaky"],
+    );
+    assert!(matches!(
+        world.install(&formula, false),
+        Err(InstallError::MissingCommand { .. })
+    ));
+    world.assert_clean();
+}
+
+#[test]
+fn a_malicious_archive_is_refused_and_leaves_nothing() {
+    let mut world = World::new();
+    let formula = world.publish(
+        "evil",
+        "1.0.0",
+        &[
+            Entry::bin("evil", "x"),
+            Entry::file("../../../escaped", "x"),
+        ],
+        &["evil"],
+    );
+    let error = world.install(&formula, false).unwrap_err();
+    assert!(
+        matches!(error, InstallError::Archive(ArchiveError::UnsafePath(_))),
+        "{error}"
+    );
+    assert!(!world.dir.path().join("escaped").exists());
+    assert!(!world.paths.root.join("escaped").exists());
+    assert!(!world.paths.packages().join("evil").exists());
+    world.assert_clean();
+}
+
+#[test]
+fn installing_twice_needs_force_and_force_replaces() {
+    let mut world = World::new();
+    let old = world.tool("tool", "1.0.0");
+    world.install(&old, false).unwrap();
+    let error = world.install(&old, false).unwrap_err();
+    assert!(
+        matches!(error, InstallError::AlreadyInstalled { .. }),
+        "{error}"
+    );
+
+    // The same version again, then a newer one over it.
+    world.install(&old, true).unwrap();
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+    let new = world.tool("tool", "2.0.0");
+    let package = world.install(&new, true).unwrap();
+    assert_eq!(package.version, "2.0.0");
+    assert_eq!(world.run("tool"), "tool 2.0.0");
+    assert!(!world.paths.package_dir("tool", "1.0.0").exists());
+    assert!(world.paths.package_dir("tool", "2.0.0").exists());
+    world.assert_clean();
+}
+
+#[test]
+fn a_failed_replacement_puts_the_previous_version_back() {
+    let mut world = World::new();
+    let old = world.tool("tool", "1.0.0");
+    world.install(&old, false).unwrap();
+
+    // The new version wants a command that belongs to another package: refused
+    // before anything changes.
+    let other = world.publish("other", "1.0.0", &[Entry::bin("extra", "x")], &["extra"]);
+    let new = world.publish(
+        "tool",
+        "2.0.0",
+        &[
+            Entry::bin("tool", "#!/bin/sh\necho tool 2.0.0\n"),
+            Entry::bin("extra", "x"),
+        ],
+        &["tool", "extra"],
+    );
+    world.install(&other, false).unwrap();
+    let error = world.install(&new, true).unwrap_err();
+    assert!(
+        matches!(error, InstallError::CommandConflict { .. }),
+        "{error}"
+    );
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+
+    // And when the failure comes after the files were moved.
+    let broken = world.publish(
+        "tool",
+        "3.0.0",
+        &[Entry::bin("tool", "#!/bin/sh\necho tool 3.0.0\n")],
+        &["tool"],
+    );
+    // Something FERRO cannot replace sits where the link goes.
+    let link = world.paths.bin().join("tool");
+    fs::remove_file(&link).unwrap();
+    fs::create_dir(&link).unwrap();
+    fs::write(link.join("keep"), "x").unwrap();
+    let error = world.install(&broken, true).unwrap_err();
+    assert!(matches!(error, InstallError::Io { .. }), "{error}");
+    assert!(
+        world
+            .paths
+            .package_dir("tool", "1.0.0")
+            .join("bin/tool")
+            .is_file()
+    );
+    assert!(!world.paths.package_dir("tool", "3.0.0").exists());
+    assert_eq!(
+        world.db.installed("tool").unwrap().unwrap().version,
+        "1.0.0"
+    );
+    world.assert_clean();
+}
+
+#[test]
+fn commands_have_one_owner_and_foreign_files_are_kept() {
+    let mut world = World::new();
+    let first = world.publish("first", "1.0.0", &[Entry::bin("shared", "x")], &["shared"]);
+    let second = world.publish("second", "1.0.0", &[Entry::bin("shared", "y")], &["shared"]);
+    world.install(&first, false).unwrap();
+    for force in [false, true] {
+        let error = world.install(&second, force).unwrap_err();
+        assert!(
+            matches!(&error, InstallError::CommandConflict { owner, .. } if owner == "first"),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        world.server.hits("/second-1.0.0.tar.gz"),
+        0,
+        "refused before downloading"
+    );
+
+    // A file the user put in bin/ is not replaced without --force.
+    let mine = world.paths.bin().join("mine");
+    fs::write(&mine, "my own script").unwrap();
+    let third = world.publish("third", "1.0.0", &[Entry::bin("mine", "z")], &["mine"]);
+    assert!(matches!(
+        world.install(&third, false),
+        Err(InstallError::UnmanagedFile { .. })
+    ));
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "my own script");
+    world.install(&third, true).unwrap();
+    assert!(fs::read_link(&mine).is_ok());
+}
+
+#[test]
+fn a_needed_package_is_not_removed_without_force() {
+    let mut world = World::new();
+    let library = world.tool("library", "1.0.0");
+    let mut app = world.tool("app", "1.0.0");
+    app.dependencies.packages = vec!["library".to_owned()];
+    world.install(&library, false).unwrap();
+    world.install(&app, false).unwrap();
+
+    let error = world.uninstall("library", false).unwrap_err();
+    assert!(
+        matches!(&error, InstallError::Needed { by, .. } if by == &["app".to_owned()]),
+        "{error}"
+    );
+    assert_eq!(world.run("library"), "library 1.0.0");
+    world.uninstall("library", true).unwrap();
+    assert!(world.db.installed("library").unwrap().is_none());
+    world.uninstall("app", false).unwrap();
+}
+
+#[test]
+fn uninstalling_keeps_a_file_that_replaced_a_link() {
+    let mut world = World::new();
+    let formula = world.tool("tool", "1.0.0");
+    world.install(&formula, false).unwrap();
+    let link = world.paths.bin().join("tool");
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, "the user's own tool").unwrap();
+    world.uninstall("tool", false).unwrap();
+    assert_eq!(fs::read_to_string(&link).unwrap(), "the user's own tool");
+}
+
+#[test]
+fn bare_executables_are_installed_under_their_command_name() {
+    let mut world = World::new();
+    let body = "#!/bin/sh\necho jq-like\n";
+    let url = world.server.serve("/tool-linux-amd64", body);
+    let formula = world.formula(
+        "tool",
+        "1.0.0",
+        &url,
+        &sha256(body.as_bytes()),
+        &["tool"],
+        "format = \"binary\"",
+    );
+    world.install(&formula, false).unwrap();
+    assert_eq!(world.run("tool"), "jq-like");
+    assert!(ferro_platform::is_executable(
+        &world.paths.package_dir("tool", "1.0.0").join("tool")
+    ));
+}
+
+#[test]
+fn a_platform_without_a_binary_is_reported() {
+    let mut world = World::new();
+    let formula = world.tool("tool", "1.0.0");
+    let cache = ArtifactCache::new(world.paths.cache());
+    let mac = Platform::new(Os::Macos, Arch::Aarch64);
+    let installer = Installer::new(&world.paths, &world.downloader, Some(cache), mac);
+    let request = Request {
+        formula: &formula,
+        registry: "test",
+        explicit: true,
+        force: false,
+    };
+    let error = installer
+        .install(&mut world.db, request, &mut Silent)
+        .unwrap_err();
+    assert!(matches!(error, InstallError::NoBinary { .. }), "{error}");
+    assert!(error.to_string().contains("macos aarch64"));
+}
+
+#[test]
+fn without_a_cache_nothing_is_kept() {
+    let mut world = World::new();
+    let formula = world.tool("tool", "1.0.0");
+    let installer = Installer::new(&world.paths, &world.downloader, None, LINUX);
+    let request = Request {
+        formula: &formula,
+        registry: "test",
+        explicit: false,
+        force: false,
+    };
+    let package = installer
+        .install(&mut world.db, request, &mut Silent)
+        .unwrap();
+    assert!(!package.explicit);
+    assert_eq!(ArtifactCache::new(world.paths.cache()).usage().files, 0);
+    world.assert_clean();
+}
+
+#[test]
+fn progress_is_reported_step_by_step() {
+    #[derive(Default)]
+    struct Recorder(Vec<Step>, u64);
+    impl Progress for Recorder {
+        fn step(&mut self, _: &str, step: Step) {
+            self.0.push(step);
+        }
+        fn downloading(&mut self, _: &str, received: u64, _: Option<u64>) {
+            self.1 = received;
+        }
+    }
+    let mut world = World::new();
+    let formula = world.tool("tool", "1.0.0");
+    let request = Request {
+        formula: &formula,
+        registry: "test",
+        explicit: true,
+        force: true,
+    };
+    let cache = || Some(ArtifactCache::new(world.paths.cache()));
+    let mut first = Recorder::default();
+    Installer::new(&world.paths, &world.downloader, cache(), LINUX)
+        .install(&mut world.db, request, &mut first)
+        .unwrap();
+    assert_eq!(
+        first.0,
+        [Step::Download, Step::Verify, Step::Extract, Step::Install]
+    );
+    assert!(first.1 > 0);
+    let mut second = Recorder::default();
+    Installer::new(&world.paths, &world.downloader, cache(), LINUX)
+        .install(&mut world.db, request, &mut second)
+        .unwrap();
+    assert_eq!(second.0, [Step::Cached, Step::Extract, Step::Install]);
+}

@@ -1,0 +1,4 @@
+# The official registry of FERRO. Formulas live in formulas/<package>/<package>.toml.
+schema = 1
+name = "official"
+description = "Packages maintained with FERRO."

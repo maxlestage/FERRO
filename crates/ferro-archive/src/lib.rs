@@ -1,0 +1,591 @@
+//! Safe extraction of archives (`.tar.gz`, `.tar.xz`, `.zip`).
+//!
+//! An archive is untrusted input: nothing it contains may be written outside the
+//! destination. Every entry is checked before it touches the disk:
+//!
+//! - absolute paths and `..` are refused;
+//! - a symbolic link may only point inside the destination, and nothing is ever
+//!   written through a link;
+//! - hard links, devices and named pipes are refused;
+//! - permissions are reduced to "executable or not" (no setuid, no world-writable);
+//! - the number of entries and the total size are limited (decompression bombs).
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+
+use ferro_model::ArchiveFormat;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArchiveError {
+    #[error("unsafe path in the archive: `{0}` would be written outside the package")]
+    UnsafePath(String),
+    #[error("unsafe link in the archive: `{entry}` points to `{target}`, outside the package")]
+    LinkEscapes { entry: String, target: String },
+    #[error("unsafe archive: `{0}` would be written through a symbolic link")]
+    ThroughLink(String),
+    #[error("unsupported entry in the archive: `{entry}` is a {kind}")]
+    UnsupportedEntry { entry: String, kind: &'static str },
+    #[error("the archive has more than {0} entries")]
+    TooManyEntries(u64),
+    #[error("the archive unpacks to more than {0} bytes")]
+    TooLarge(u64),
+    #[error("the archive is damaged or is not a {format} file: {message}")]
+    Corrupt {
+        format: &'static str,
+        message: String,
+    },
+    #[error("`binary` artifacts are not archives: there is nothing to extract")]
+    NotAnArchive,
+    #[error("cannot {action} {path}: {source}")]
+    Io {
+        action: &'static str,
+        path: String,
+        #[source]
+        source: io::Error,
+    },
+}
+
+/// What an archive may contain at most.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Limits {
+    pub max_entries: u64,
+    pub max_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_entries: 200_000,
+            max_bytes: 4 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Options {
+    /// Leading directories of each entry to leave out.
+    pub strip_components: u32,
+    pub limits: Limits,
+}
+
+/// What was extracted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Summary {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// Extracts `archive` into the directory `destination`, created if needed.
+pub fn extract(
+    archive: &Path,
+    format: ArchiveFormat,
+    destination: &Path,
+    options: &Options,
+) -> Result<Summary, ArchiveError> {
+    fs::create_dir_all(destination).map_err(|e| io_error("create", destination, e))?;
+    let root = destination
+        .canonicalize()
+        .map_err(|e| io_error("open", destination, e))?;
+    let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
+    let mut extractor = Extractor {
+        root,
+        options: *options,
+        entries: 0,
+        summary: Summary::default(),
+    };
+    match format {
+        ArchiveFormat::TarGz => {
+            extractor.tar(flate2::read::MultiGzDecoder::new(file), "tar.gz")?;
+        }
+        ArchiveFormat::TarXz => extractor.tar(liblzma::read::XzDecoder::new(file), "tar.xz")?,
+        ArchiveFormat::Zip => extractor.zip(file)?,
+        ArchiveFormat::Binary => return Err(ArchiveError::NotAnArchive),
+    }
+    Ok(extractor.summary)
+}
+
+fn io_error(action: &'static str, path: &Path, source: io::Error) -> ArchiveError {
+    ArchiveError::Io {
+        action,
+        path: path.display().to_string(),
+        source,
+    }
+}
+
+struct Extractor {
+    /// The destination, without symbolic links in its own path.
+    root: PathBuf,
+    options: Options,
+    entries: u64,
+    summary: Summary,
+}
+
+impl Extractor {
+    /// Counts an entry and returns where it goes, relative to the destination; `None`
+    /// when the stripped components are all it had.
+    fn place(&mut self, raw: &Path) -> Result<Option<PathBuf>, ArchiveError> {
+        self.entries += 1;
+        if self.entries > self.options.limits.max_entries {
+            return Err(ArchiveError::TooManyEntries(
+                self.options.limits.max_entries,
+            ));
+        }
+        let unsafe_path = || ArchiveError::UnsafePath(raw.display().to_string());
+        let mut parts = Vec::new();
+        for component in raw.components() {
+            match component {
+                Component::Normal(part) => parts.push(part),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(unsafe_path());
+                }
+            }
+        }
+        // A backslash is an ordinary character here, and a separator elsewhere:
+        // refuse the doubt.
+        if raw.as_os_str().as_encoded_bytes().contains(&b'\\') {
+            return Err(unsafe_path());
+        }
+        let kept: PathBuf = parts
+            .into_iter()
+            .skip(self.options.strip_components as usize)
+            .collect();
+        Ok((!kept.as_os_str().is_empty()).then_some(kept))
+    }
+
+    /// The path on disk of `relative`, after checking that nothing on the way to it is
+    /// a symbolic link, and creating its parent directories.
+    fn prepare(&self, relative: &Path) -> Result<PathBuf, ArchiveError> {
+        let through_link = || ArchiveError::ThroughLink(relative.display().to_string());
+        let mut current = self.root.clone();
+        let count = relative.components().count();
+        for (index, component) in relative.components().enumerate() {
+            current.push(component);
+            match fs::symlink_metadata(&current) {
+                // The entry itself may replace a file, never a link; its parents must
+                // be real directories.
+                Ok(meta) if meta.file_type().is_symlink() => return Err(through_link()),
+                Ok(meta) if index + 1 < count && !meta.is_dir() => return Err(through_link()),
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if index + 1 < count {
+                        fs::create_dir(&current).map_err(|e| io_error("create", &current, e))?;
+                    }
+                }
+                Err(e) => return Err(io_error("inspect", &current, e)),
+            }
+        }
+        Ok(current)
+    }
+
+    fn directory(&mut self, relative: &Path) -> Result<(), ArchiveError> {
+        let path = self.prepare(relative)?;
+        if !path.is_dir() {
+            fs::create_dir(&path).map_err(|e| io_error("create", &path, e))?;
+        }
+        Ok(())
+    }
+
+    fn file(
+        &mut self,
+        relative: &Path,
+        mut data: impl Read,
+        mode: Option<u32>,
+    ) -> Result<(), ArchiveError> {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let path = self.prepare(relative)?;
+        // Executable or not: nothing else of the archive's permissions is kept.
+        let mode = if mode.is_some_and(|m| m & 0o111 != 0) {
+            0o755
+        } else {
+            0o644
+        };
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(mode)
+            .open(&path)
+            .map_err(|e| io_error("write", &path, e))?;
+        // One byte more than what is left tells a file that is too large.
+        let left = self.options.limits.max_bytes - self.summary.bytes;
+        let written = io::copy(&mut (&mut data).take(left + 1), &mut file)
+            .map_err(|e| io_error("write", &path, e))?;
+        if written > left {
+            return Err(ArchiveError::TooLarge(self.options.limits.max_bytes));
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+            .map_err(|e| io_error("write", &path, e))?;
+        self.summary.files += 1;
+        self.summary.bytes += written;
+        Ok(())
+    }
+
+    fn symlink(&mut self, relative: &Path, target: &Path) -> Result<(), ArchiveError> {
+        let escapes = || ArchiveError::LinkEscapes {
+            entry: relative.display().to_string(),
+            target: target.display().to_string(),
+        };
+        // Followed step by step from the directory of the link, the target must
+        // never leave the destination.
+        let mut depth = relative.components().count() as i64 - 1;
+        for component in target.components() {
+            match component {
+                Component::Normal(_) => depth += 1,
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return Err(escapes());
+                    }
+                }
+                Component::RootDir | Component::Prefix(_) => return Err(escapes()),
+            }
+        }
+        if target.as_os_str().is_empty() {
+            return Err(escapes());
+        }
+        let path = self.prepare(relative)?;
+        if fs::symlink_metadata(&path).is_ok() {
+            fs::remove_file(&path).map_err(|e| io_error("replace", &path, e))?;
+        }
+        std::os::unix::fs::symlink(target, &path).map_err(|e| io_error("link", &path, e))?;
+        self.summary.files += 1;
+        Ok(())
+    }
+
+    fn tar(&mut self, reader: impl Read, format: &'static str) -> Result<(), ArchiveError> {
+        let corrupt = |e: io::Error| ArchiveError::Corrupt {
+            format,
+            message: e.to_string(),
+        };
+        let mut archive = tar::Archive::new(reader);
+        for entry in archive.entries().map_err(corrupt)? {
+            let mut entry = entry.map_err(corrupt)?;
+            let raw = entry.path().map_err(corrupt)?.into_owned();
+            let kind = entry.header().entry_type();
+            let unsupported = |kind| ArchiveError::UnsupportedEntry {
+                entry: raw.display().to_string(),
+                kind,
+            };
+            let Some(relative) = self.place(&raw)? else {
+                continue;
+            };
+            match kind {
+                tar::EntryType::Regular | tar::EntryType::Continuous => {
+                    let mode = entry.header().mode().ok();
+                    self.file(&relative, &mut entry, mode)?;
+                }
+                tar::EntryType::Directory => self.directory(&relative)?,
+                tar::EntryType::Symlink => {
+                    let target = entry
+                        .link_name()
+                        .map_err(corrupt)?
+                        .ok_or_else(|| unsupported("symbolic link without a target"))?
+                        .into_owned();
+                    self.symlink(&relative, &target)?;
+                }
+                tar::EntryType::Link => return Err(unsupported("hard link")),
+                tar::EntryType::Char | tar::EntryType::Block => return Err(unsupported("device")),
+                tar::EntryType::Fifo => return Err(unsupported("named pipe")),
+                _ => return Err(unsupported("special entry")),
+            }
+        }
+        Ok(())
+    }
+
+    fn zip(&mut self, file: File) -> Result<(), ArchiveError> {
+        let corrupt = |e: zip::result::ZipError| ArchiveError::Corrupt {
+            format: "zip",
+            message: e.to_string(),
+        };
+        let mut archive = zip::ZipArchive::new(file).map_err(corrupt)?;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).map_err(corrupt)?;
+            let raw = PathBuf::from(entry.name().map_err(corrupt)?.into_owned());
+            let Some(relative) = self.place(&raw)? else {
+                continue;
+            };
+            if entry.is_dir() {
+                self.directory(&relative)?;
+            } else if entry.is_symlink() {
+                // The target of a link is its content: a path, so a short text.
+                let mut target = String::new();
+                (&mut entry)
+                    .take(4096)
+                    .read_to_string(&mut target)
+                    .map_err(|e| ArchiveError::Corrupt {
+                        format: "zip",
+                        message: e.to_string(),
+                    })?;
+                self.symlink(&relative, Path::new(&target))?;
+            } else {
+                let mode = entry.unix_mode();
+                self.file(&relative, &mut entry, mode)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use ferro_testkit::{Entry, TempDir, tar_gz, tar_xz, zip};
+
+    use super::*;
+
+    /// Extracts `bytes` into a new directory next to a file that must stay untouched.
+    fn unpack(
+        bytes: &[u8],
+        format: ArchiveFormat,
+        options: &Options,
+    ) -> (TempDir, Result<Summary, ArchiveError>) {
+        let dir = TempDir::new("archive");
+        let archive = dir.path().join("archive");
+        fs::write(&archive, bytes).unwrap();
+        fs::write(dir.path().join("outside"), "untouched").unwrap();
+        let result = extract(&archive, format, &dir.path().join("out"), options);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("outside")).unwrap(),
+            "untouched"
+        );
+        (dir, result)
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn extracts_files_directories_and_links_in_every_format() {
+        let entries = [
+            Entry::Dir("tool-1.0/".into()),
+            Entry::bin("tool-1.0/bin/tool", "#!/bin/sh\necho tool\n"),
+            Entry::file("tool-1.0/README.md", "read me"),
+            Entry::symlink("tool-1.0/bin/alias", "tool"),
+            Entry::symlink("tool-1.0/doc", "./README.md"),
+        ];
+        for (bytes, format) in [
+            (tar_gz(&entries), ArchiveFormat::TarGz),
+            (tar_xz(&entries), ArchiveFormat::TarXz),
+            (zip(&entries), ArchiveFormat::Zip),
+        ] {
+            let (dir, result) = unpack(&bytes, format, &Options::default());
+            let summary = result.unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            assert_eq!(summary.files, 4, "{format:?}");
+            let out = dir.path().join("out/tool-1.0");
+            assert_eq!(
+                fs::read_to_string(out.join("README.md")).unwrap(),
+                "read me"
+            );
+            assert_eq!(mode(&out.join("bin/tool")), 0o755, "{format:?}");
+            assert_eq!(mode(&out.join("README.md")), 0o644, "{format:?}");
+            assert_eq!(
+                fs::read_link(out.join("bin/alias")).unwrap(),
+                Path::new("tool")
+            );
+            assert!(
+                fs::read_to_string(out.join("bin/alias"))
+                    .unwrap()
+                    .contains("echo tool")
+            );
+        }
+    }
+
+    #[test]
+    fn leading_directories_can_be_stripped() {
+        let bytes = tar_gz(&[
+            Entry::Dir("tool-1.0/".into()),
+            Entry::bin("tool-1.0/tool", "x"),
+            Entry::file("tool-1.0/doc/guide.md", "guide"),
+            Entry::symlink("tool-1.0/doc/up", "../tool"),
+        ]);
+        let options = Options {
+            strip_components: 1,
+            ..Options::default()
+        };
+        let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &options);
+        result.unwrap();
+        let out = dir.path().join("out");
+        assert!(out.join("tool").is_file() && out.join("doc/guide.md").is_file());
+        assert!(!out.join("tool-1.0").exists());
+        // After stripping, `../tool` from `doc/` is still inside the package.
+        assert_eq!(fs::read_to_string(out.join("doc/up")).unwrap(), "x");
+    }
+
+    #[test]
+    fn paths_that_leave_the_destination_are_refused() {
+        for path in [
+            "../outside",
+            "a/../../outside",
+            "/tmp/ferro-evil",
+            "a\\..\\outside",
+        ] {
+            for (bytes, format) in [
+                (tar_gz(&[Entry::file(path, "evil")]), ArchiveFormat::TarGz),
+                (zip(&[Entry::file(path, "evil")]), ArchiveFormat::Zip),
+            ] {
+                let (_dir, result) = unpack(&bytes, format, &Options::default());
+                assert!(
+                    matches!(result, Err(ArchiveError::UnsafePath(_))),
+                    "{path} ({format:?}): {result:?}"
+                );
+            }
+        }
+        assert!(!Path::new("/tmp/ferro-evil").exists());
+    }
+
+    #[test]
+    fn links_that_leave_the_destination_are_refused() {
+        for target in ["/etc/passwd", "../outside", "a/../../outside", ""] {
+            for (bytes, format) in [
+                (
+                    tar_gz(&[Entry::symlink("link", target)]),
+                    ArchiveFormat::TarGz,
+                ),
+                (zip(&[Entry::symlink("link", target)]), ArchiveFormat::Zip),
+            ] {
+                let (dir, result) = unpack(&bytes, format, &Options::default());
+                assert!(
+                    matches!(
+                        result,
+                        Err(ArchiveError::LinkEscapes { .. }
+                            | ArchiveError::UnsupportedEntry { .. })
+                    ),
+                    "{target:?} ({format:?}): {result:?}"
+                );
+                assert!(fs::symlink_metadata(dir.path().join("out/link")).is_err());
+            }
+        }
+        // Stripping a directory must not let a link climb one level higher.
+        let bytes = tar_gz(&[Entry::symlink("pkg/link", "../outside")]);
+        let options = Options {
+            strip_components: 1,
+            ..Options::default()
+        };
+        let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &options);
+        assert!(
+            matches!(result, Err(ArchiveError::LinkEscapes { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn nothing_is_written_through_a_link() {
+        // A link to a directory inside the package, then a file "inside" the link:
+        // the start of an escape.
+        let inside = [
+            Entry::Dir("real/".into()),
+            Entry::symlink("alias", "real"),
+            Entry::file("alias/file", "x"),
+        ];
+        // A link replaced by a file of the same name (a zip cannot repeat a name).
+        let replaced = [Entry::symlink("name", "other"), Entry::file("name", "x")];
+        for (bytes, format) in [
+            (tar_gz(&inside), ArchiveFormat::TarGz),
+            (zip(&inside), ArchiveFormat::Zip),
+            (tar_gz(&replaced), ArchiveFormat::TarGz),
+        ] {
+            let (_dir, result) = unpack(&bytes, format, &Options::default());
+            assert!(
+                matches!(result, Err(ArchiveError::ThroughLink(_))),
+                "{format:?}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hard_links_and_special_files_are_refused() {
+        for entry in [
+            Entry::Hardlink {
+                path: "link".into(),
+                target: "/etc/passwd".into(),
+            },
+            Entry::Fifo("pipe".into()),
+        ] {
+            let (_dir, result) =
+                unpack(&tar_gz(&[entry]), ArchiveFormat::TarGz, &Options::default());
+            assert!(
+                matches!(result, Err(ArchiveError::UnsupportedEntry { .. })),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dangerous_permissions_are_dropped() {
+        let entries = [
+            Entry::File {
+                path: "setuid".into(),
+                data: b"x".to_vec(),
+                mode: 0o4777,
+            },
+            Entry::File {
+                path: "writable".into(),
+                data: b"x".to_vec(),
+                mode: 0o666,
+            },
+        ];
+        let (dir, result) = unpack(&tar_gz(&entries), ArchiveFormat::TarGz, &Options::default());
+        result.unwrap();
+        assert_eq!(mode(&dir.path().join("out/setuid")), 0o755);
+        assert_eq!(mode(&dir.path().join("out/writable")), 0o644);
+    }
+
+    #[test]
+    fn archives_that_are_too_big_are_refused() {
+        let entries = [
+            Entry::file("a", &"x".repeat(600)),
+            Entry::file("b", &"y".repeat(600)),
+        ];
+        let small = Options {
+            limits: Limits {
+                max_entries: 10,
+                max_bytes: 1000,
+            },
+            ..Options::default()
+        };
+        for (bytes, format) in [
+            (tar_gz(&entries), ArchiveFormat::TarGz),
+            (zip(&entries), ArchiveFormat::Zip),
+        ] {
+            let (_dir, result) = unpack(&bytes, format, &small);
+            assert!(
+                matches!(result, Err(ArchiveError::TooLarge(1000))),
+                "{format:?}: {result:?}"
+            );
+        }
+        let few = Options {
+            limits: Limits {
+                max_entries: 1,
+                max_bytes: 10_000,
+            },
+            ..Options::default()
+        };
+        let (_dir, result) = unpack(&tar_gz(&entries), ArchiveFormat::TarGz, &few);
+        assert!(
+            matches!(result, Err(ArchiveError::TooManyEntries(1))),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn damaged_archives_are_reported() {
+        for format in [
+            ArchiveFormat::TarGz,
+            ArchiveFormat::TarXz,
+            ArchiveFormat::Zip,
+        ] {
+            let (_dir, result) = unpack(b"this is not an archive", format, &Options::default());
+            assert!(
+                matches!(result, Err(ArchiveError::Corrupt { .. })),
+                "{format:?}: {result:?}"
+            );
+        }
+        let (_dir, result) = unpack(b"x", ArchiveFormat::Binary, &Options::default());
+        assert!(matches!(result, Err(ArchiveError::NotAnArchive)));
+    }
+}

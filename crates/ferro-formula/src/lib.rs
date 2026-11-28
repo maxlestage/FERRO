@@ -1,0 +1,426 @@
+//! Loading and validating formulas (FFM, the Ferro Formula Manifest).
+//!
+//! A formula is read strictly (an unknown field is an error, so a typo is caught),
+//! then checked as a whole before anything is installed from it: names, versions,
+//! addresses, digests, platforms and paths.
+
+use std::collections::HashSet;
+use std::path::{Component, Path};
+
+use ferro_model::{
+    ArchiveFormat, FORMULA_SCHEMA, Formula, PackageName, Platform, SourceKind, parse_version,
+};
+use ferro_security::{Sha256Hex, check_url};
+
+#[derive(Debug, thiserror::Error)]
+pub enum FormulaError {
+    #[error("cannot read the formula {path}: {source}")]
+    Read {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{origin} is not a valid formula: {message}")]
+    Parse { origin: String, message: String },
+    #[error("the formula {origin} has {} problem(s):\n{}", problems.len(), bullet_list(problems))]
+    Invalid {
+        origin: String,
+        problems: Vec<String>,
+    },
+}
+
+fn bullet_list(problems: &[String]) -> String {
+    problems
+        .iter()
+        .map(|p| format!("  - {p}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Reads a formula from its text and checks it. `origin` names it in messages.
+pub fn parse(text: &str, origin: &str) -> Result<Formula, FormulaError> {
+    let formula: Formula = toml::from_str(text).map_err(|e| FormulaError::Parse {
+        origin: origin.to_owned(),
+        message: match e.span() {
+            Some(span) => format!("line {}: {}", line_of(text, span.start), e.message()),
+            None => e.message().to_owned(),
+        },
+    })?;
+    let problems = problems(&formula);
+    if problems.is_empty() {
+        Ok(formula)
+    } else {
+        Err(FormulaError::Invalid {
+            origin: origin.to_owned(),
+            problems,
+        })
+    }
+}
+
+fn line_of(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())].matches('\n').count() + 1
+}
+
+/// Reads and checks a formula file.
+pub fn load(path: &Path) -> Result<Formula, FormulaError> {
+    let shown = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|source| FormulaError::Read {
+        path: shown.clone(),
+        source,
+    })?;
+    parse(&text, &shown)
+}
+
+/// The formula as TOML, the way it is stored with an installed package.
+pub fn to_toml(formula: &Formula) -> String {
+    toml::to_string_pretty(formula).unwrap_or_default()
+}
+
+/// Everything that is wrong with a formula; empty when it can be used.
+pub fn problems(formula: &Formula) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut problem = |text: String| problems.push(text);
+
+    if formula.schema != FORMULA_SCHEMA {
+        problem(format!(
+            "schema {} is not supported: this FERRO reads schema {FORMULA_SCHEMA}",
+            formula.schema
+        ));
+    }
+    let package = &formula.package;
+    if let Err(e) = PackageName::new(&package.name) {
+        problem(format!("package.name: {e}"));
+    }
+    if let Err(e) = parse_version(&package.version) {
+        problem(format!("package.version: {e}"));
+    }
+    if package.description.trim().is_empty() {
+        problem("package.description is empty".to_owned());
+    }
+    if let Some(homepage) = &package.homepage
+        && let Err(e) = check_url(homepage)
+    {
+        problem(format!("package.homepage: {e}"));
+    }
+
+    if formula.platform.os.is_empty() || formula.platform.arch.is_empty() {
+        problem("platform.os and platform.arch must each name at least one value".to_owned());
+    }
+
+    let mut seen = HashSet::new();
+    for dependency in &formula.dependencies.packages {
+        match PackageName::new(dependency) {
+            Err(e) => problem(format!("dependencies.packages: {e}")),
+            Ok(_) if dependency == &package.name => {
+                problem("dependencies.packages: a package cannot depend on itself".to_owned());
+            }
+            Ok(_) if !seen.insert(dependency) => {
+                problem(format!(
+                    "dependencies.packages: `{dependency}` is listed twice"
+                ));
+            }
+            Ok(_) => {}
+        }
+    }
+
+    if formula.binaries.is_empty() && formula.source.is_none() {
+        problem(
+            "the formula has neither a [[binary]] nor a [source]: nothing to install".to_owned(),
+        );
+    }
+    let mut platforms: HashSet<Platform> = HashSet::new();
+    for binary in &formula.binaries {
+        let platform = binary.platform();
+        let label = format!("binary for {platform}");
+        if !formula.platform.supports(platform) {
+            problem(format!("{label}: this platform is not in [platform]"));
+        }
+        if !platforms.insert(platform) {
+            problem(format!("{label}: there are several"));
+        }
+        if let Err(e) = check_url(&binary.url) {
+            problem(format!("{label}: {e}"));
+        }
+        if let Err(e) = Sha256Hex::parse(&binary.sha256) {
+            problem(format!("{label}: {e}"));
+        }
+        match binary.format() {
+            None => problem(format!(
+                "{label}: the format cannot be told from the address: add `format` (tar.gz, tar.xz, zip or binary)"
+            )),
+            Some(ArchiveFormat::Binary) => {
+                if formula.install.bin.len() != 1 {
+                    problem(format!(
+                        "{label}: a bare executable needs exactly one name in install.bin"
+                    ));
+                }
+                if binary.strip_components != 0 {
+                    problem(format!(
+                        "{label}: strip_components has no meaning for a bare executable"
+                    ));
+                }
+            }
+            Some(_) => {}
+        }
+    }
+
+    if let Some(source) = &formula.source {
+        match source.kind {
+            SourceKind::Archive | SourceKind::Binary | SourceKind::Git => match &source.url {
+                None => problem("source.url is missing".to_owned()),
+                Some(url) => {
+                    if let Err(e) = check_url(url) {
+                        problem(format!("source.url: {e}"));
+                    }
+                }
+            },
+            SourceKind::Cargo | SourceKind::Local => {}
+        }
+        if matches!(source.kind, SourceKind::Archive | SourceKind::Binary) {
+            match &source.sha256 {
+                None => problem("source.sha256 is missing".to_owned()),
+                Some(digest) => {
+                    if let Err(e) = Sha256Hex::parse(digest) {
+                        problem(format!("source.sha256: {e}"));
+                    }
+                }
+            }
+        }
+    }
+
+    if formula.install.bin.is_empty() {
+        problem("install.bin is empty: the package would put no command on the PATH".to_owned());
+    }
+    let mut commands = HashSet::new();
+    for bin in &formula.install.bin {
+        match command_name(bin) {
+            None => problem(format!(
+                "install.bin: `{bin}` must be a path inside the package (no `..`, not absolute)"
+            )),
+            Some(name) if !commands.insert(name.to_owned()) => {
+                problem(format!("install.bin: the command `{name}` is listed twice"));
+            }
+            Some(_) => {}
+        }
+    }
+    problems
+}
+
+/// The command a path of `install.bin` provides (its file name), when the path is a
+/// safe one: relative, inside the package, with a name usable as a command.
+pub fn command_name(bin: &str) -> Option<&str> {
+    let path = Path::new(bin);
+    if bin.is_empty()
+        || bin.ends_with('/')
+        || bin.contains('\\')
+        || !path.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    let safe = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '.'))
+        && !name.starts_with(['.', '-']);
+    safe.then_some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_model::{Arch, Os};
+
+    use super::*;
+
+    const DIGEST: &str = "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0";
+
+    fn formula(change: impl FnOnce(&mut String)) -> Result<Formula, FormulaError> {
+        let mut text = format!(
+            r#"schema = 1
+
+[package]
+name = "ripgrep"
+version = "16.0.0"
+description = "Recursively search directories for a regex pattern"
+homepage = "https://github.com/BurntSushi/ripgrep"
+license = "Unlicense OR MIT"
+categories = ["search", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[dependencies]
+packages = ["pcre2"]
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://example.org/ripgrep-16.0.0-linux.tar.gz"
+sha256 = "{DIGEST}"
+strip_components = 1
+
+[install]
+bin = ["rg"]
+
+[test]
+commands = ["rg --version"]
+"#
+        );
+        change(&mut text);
+        parse(&text, "ripgrep.toml")
+    }
+
+    fn problems_of(change: impl FnOnce(&mut String)) -> String {
+        match formula(change) {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("the formula should be refused"),
+        }
+    }
+
+    #[test]
+    fn a_complete_formula_is_read() {
+        let formula = formula(|_| {}).unwrap();
+        assert_eq!(formula.package.name, "ripgrep");
+        assert_eq!(formula.dependencies.packages, ["pcre2"]);
+        let linux = Platform::new(Os::Linux, Arch::X86_64);
+        let binary = formula.binary_for(linux).unwrap();
+        assert_eq!(binary.format(), Some(ArchiveFormat::TarGz));
+        assert_eq!(binary.strip_components, 1);
+        assert!(
+            formula
+                .binary_for(Platform::new(Os::Macos, Arch::Aarch64))
+                .is_none()
+        );
+        // Written back, it reads the same.
+        assert_eq!(parse(&to_toml(&formula), "again").unwrap(), formula);
+    }
+
+    #[test]
+    fn typos_and_broken_toml_are_reported_with_their_line() {
+        let error = problems_of(|t| *t = t.replace("homepage =", "homepge ="));
+        assert!(
+            error.contains("line 7") && error.contains("homepge"),
+            "{error}"
+        );
+        let error = problems_of(|t| *t = t.replace("schema = 1", "schema = "));
+        assert!(error.contains("not a valid formula"), "{error}");
+        let error = problems_of(|t| *t = t.replace("os = \"linux\"", "os = \"windows\""));
+        assert!(error.contains("line 19"), "{error}");
+    }
+
+    #[test]
+    fn every_field_is_checked() {
+        for (from, to, expected) in [
+            ("schema = 1", "schema = 2", "schema 2 is not supported"),
+            ("name = \"ripgrep\"", "name = \"Rip Grep\"", "package.name"),
+            (
+                "version = \"16.0.0\"",
+                "version = \"latest\"",
+                "package.version",
+            ),
+            (
+                "description = \"Recursively search directories for a regex pattern\"",
+                "description = \" \"",
+                "package.description is empty",
+            ),
+            (
+                "https://github.com",
+                "http://github.com",
+                "package.homepage",
+            ),
+            (
+                "packages = [\"pcre2\"]",
+                "packages = [\"ripgrep\"]",
+                "depend on itself",
+            ),
+            (
+                "packages = [\"pcre2\"]",
+                "packages = [\"pcre2\", \"pcre2\"]",
+                "listed twice",
+            ),
+            (
+                "packages = [\"pcre2\"]",
+                "packages = [\"../x\"]",
+                "dependencies.packages",
+            ),
+            ("https://example.org", "http://example.org", "not secure"),
+            (
+                "https://example.org",
+                "https://user:pw@example.org",
+                "credentials",
+            ),
+            (DIGEST, "REPLACE_WITH_VERIFIED_HASH", "not a SHA-256 digest"),
+            ("linux.tar.gz", "linux.bin", "format cannot be told"),
+            (
+                "arch = [\"x86_64\", \"aarch64\"]",
+                "arch = [\"aarch64\"]",
+                "not in [platform]",
+            ),
+            ("bin = [\"rg\"]", "bin = []", "install.bin is empty"),
+            ("bin = [\"rg\"]", "bin = [\"../rg\"]", "inside the package"),
+            (
+                "bin = [\"rg\"]",
+                "bin = [\"/usr/bin/rg\"]",
+                "inside the package",
+            ),
+            (
+                "bin = [\"rg\"]",
+                "bin = [\"a/rg\", \"b/rg\"]",
+                "listed twice",
+            ),
+        ] {
+            let error = problems_of(|t| {
+                assert!(t.contains(from), "{from}");
+                *t = t.replace(from, to);
+            });
+            assert!(error.contains(expected), "{from} -> {to}: {error}");
+        }
+    }
+
+    #[test]
+    fn several_problems_are_reported_together() {
+        let error = problems_of(|t| {
+            *t = t
+                .replace("version = \"16.0.0\"", "version = \"x\"")
+                .replace(DIGEST, "abc");
+        });
+        assert!(error.contains("2 problem(s)"), "{error}");
+    }
+
+    #[test]
+    fn bare_executables_need_one_command_name() {
+        let bare = |t: &mut String| {
+            *t = t
+                .replace("linux.tar.gz\"", "linux\"\nformat = \"binary\"")
+                .replace("strip_components = 1\n", "");
+        };
+        let formula = formula(bare).unwrap();
+        assert_eq!(formula.binaries[0].format(), Some(ArchiveFormat::Binary));
+        let error = problems_of(|t| {
+            bare(t);
+            *t = t.replace("bin = [\"rg\"]", "bin = [\"rg\", \"rgx\"]");
+        });
+        assert!(error.contains("exactly one name"), "{error}");
+    }
+
+    #[test]
+    fn a_formula_needs_something_to_install() {
+        let error = problems_of(|t| {
+            let start = t.find("[[binary]]").unwrap();
+            let end = t.find("[install]").unwrap();
+            t.replace_range(start..end, "");
+        });
+        assert!(error.contains("nothing to install"), "{error}");
+    }
+
+    #[test]
+    fn command_names_are_safe_file_names() {
+        assert_eq!(command_name("rg"), Some("rg"));
+        assert_eq!(command_name("bin/c++filt"), Some("c++filt"));
+        for bad in [
+            "", "../rg", "/rg", "a/../rg", "bin/", ".hidden", "-rf", "a b", "a\\b",
+        ] {
+            assert_eq!(command_name(bad), None, "{bad}");
+        }
+    }
+}
