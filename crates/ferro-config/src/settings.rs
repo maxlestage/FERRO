@@ -1,0 +1,312 @@
+//! `config.toml`: the settings a user can change, with `ferro config`.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// The version of the configuration format.
+pub const CONFIG_SCHEMA: u32 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("cannot write {path}: {source}")]
+    Write {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{path} is not a valid configuration: {message}")]
+    Parse { path: String, message: String },
+    #[error(
+        "{path} uses configuration schema {found}, and this FERRO understands schema {CONFIG_SCHEMA}"
+    )]
+    Schema { path: String, found: u32 },
+    #[error("unknown setting `{0}`: run `ferro config list` to see the settings")]
+    UnknownKey(String),
+    #[error("`{value}` is not a valid value for {key}: {expected}")]
+    InvalidValue {
+        key: String,
+        value: String,
+        expected: &'static str,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Color {
+    /// Colors when the output is a terminal.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Download {
+    /// Seconds without data before a download is given up.
+    pub timeout_secs: u64,
+    /// How many times a failed download is tried again.
+    pub retries: u32,
+}
+
+impl Default for Download {
+    fn default() -> Self {
+        Download {
+            timeout_secs: 60,
+            retries: 3,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cache {
+    /// Keep verified artifacts, to install them again without downloading.
+    pub enabled: bool,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Cache { enabled: true }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ui {
+    pub color: Color,
+}
+
+/// The configuration, with its defaults.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub schema: u32,
+    pub download: Download,
+    pub cache: Cache,
+    pub ui: Ui,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            schema: CONFIG_SCHEMA,
+            download: Download::default(),
+            cache: Cache::default(),
+            ui: Ui::default(),
+        }
+    }
+}
+
+impl Config {
+    /// The settings and what they are for, in the order they are listed.
+    pub const KEYS: [(&'static str, &'static str); 4] = [
+        (
+            "download.timeout_secs",
+            "seconds without data before a download is given up (1 to 3600)",
+        ),
+        (
+            "download.retries",
+            "how many times a failed download is tried again (0 to 10)",
+        ),
+        (
+            "cache.enabled",
+            "keep verified artifacts to install them again without downloading (true or false)",
+        ),
+        ("ui.color", "colors in the terminal (auto, always or never)"),
+    ];
+
+    /// Reads the configuration; the defaults when the file does not exist.
+    pub fn load(path: &Path) -> Result<Config, ConfigError> {
+        let shown = path.display().to_string();
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: shown,
+                    source,
+                });
+            }
+        };
+        let config: Config = toml::from_str(&text).map_err(|e| ConfigError::Parse {
+            path: shown.clone(),
+            message: e.message().to_owned(),
+        })?;
+        if config.schema != CONFIG_SCHEMA {
+            return Err(ConfigError::Schema {
+                path: shown,
+                found: config.schema,
+            });
+        }
+        // The file may have been edited by hand: its values follow the same rules.
+        for (key, _) in Config::KEYS {
+            let value = config.get(key)?;
+            Config::default().set(key, &value)?;
+        }
+        Ok(config)
+    }
+
+    /// Writes the configuration, through a temporary file so that it is never half
+    /// written.
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        let write = |source| ConfigError::Write {
+            path: path.display().to_string(),
+            source,
+        };
+        let text = toml::to_string_pretty(self).map_err(|e| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        let temporary = path.with_extension("toml.tmp");
+        std::fs::write(&temporary, text).map_err(write)?;
+        std::fs::rename(&temporary, path).map_err(write)
+    }
+
+    /// The value of a setting, as text.
+    pub fn get(&self, key: &str) -> Result<String, ConfigError> {
+        Ok(match key {
+            "download.timeout_secs" => self.download.timeout_secs.to_string(),
+            "download.retries" => self.download.retries.to_string(),
+            "cache.enabled" => self.cache.enabled.to_string(),
+            "ui.color" => match self.ui.color {
+                Color::Auto => "auto",
+                Color::Always => "always",
+                Color::Never => "never",
+            }
+            .to_owned(),
+            _ => return Err(ConfigError::UnknownKey(key.to_owned())),
+        })
+    }
+
+    /// Changes a setting, checking its value.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), ConfigError> {
+        let invalid = |expected| ConfigError::InvalidValue {
+            key: key.to_owned(),
+            value: value.to_owned(),
+            expected,
+        };
+        match key {
+            "download.timeout_secs" => {
+                let expected = "a number of seconds from 1 to 3600";
+                let seconds: u64 = value.parse().map_err(|_| invalid(expected))?;
+                if !(1..=3600).contains(&seconds) {
+                    return Err(invalid(expected));
+                }
+                self.download.timeout_secs = seconds;
+            }
+            "download.retries" => {
+                let expected = "a number from 0 to 10";
+                let retries: u32 = value.parse().map_err(|_| invalid(expected))?;
+                if retries > 10 {
+                    return Err(invalid(expected));
+                }
+                self.download.retries = retries;
+            }
+            "cache.enabled" => {
+                self.cache.enabled = value.parse().map_err(|_| invalid("true or false"))?;
+            }
+            "ui.color" => {
+                self.ui.color = match value {
+                    "auto" => Color::Auto,
+                    "always" => Color::Always,
+                    "never" => Color::Never,
+                    _ => return Err(invalid("auto, always or never")),
+                };
+            }
+            _ => return Err(ConfigError::UnknownKey(key.to_owned())),
+        }
+        Ok(())
+    }
+
+    /// Every setting with its value.
+    pub fn list(&self) -> Vec<(&'static str, String)> {
+        Config::KEYS
+            .iter()
+            .filter_map(|(key, _)| Some((*key, self.get(key).ok()?)))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("ferro-config-{}-{name}.toml", std::process::id()))
+    }
+
+    #[test]
+    fn settings_are_read_changed_and_written() {
+        let path = file("roundtrip");
+        let _ = std::fs::remove_file(&path);
+        let mut config = Config::load(&path).unwrap();
+        assert_eq!(config, Config::default());
+        config.set("download.retries", "5").unwrap();
+        config.set("ui.color", "never").unwrap();
+        config.set("cache.enabled", "false").unwrap();
+        config.save(&path).unwrap();
+        let read = Config::load(&path).unwrap();
+        assert_eq!(read, config);
+        assert_eq!(read.get("download.retries").unwrap(), "5");
+        assert_eq!(read.list().len(), Config::KEYS.len());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn wrong_keys_and_values_are_refused() {
+        let mut config = Config::default();
+        assert!(matches!(
+            config.set("core.nope", "1"),
+            Err(ConfigError::UnknownKey(_))
+        ));
+        assert!(matches!(
+            config.get("nope"),
+            Err(ConfigError::UnknownKey(_))
+        ));
+        for (key, value) in [
+            ("download.timeout_secs", "0"),
+            ("download.timeout_secs", "soon"),
+            ("download.retries", "11"),
+            ("cache.enabled", "yes"),
+            ("ui.color", "blue"),
+        ] {
+            assert!(
+                matches!(
+                    config.set(key, value),
+                    Err(ConfigError::InvalidValue { .. })
+                ),
+                "{key} = {value}"
+            );
+        }
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn a_file_edited_by_hand_is_checked() {
+        let path = file("edited");
+        for (text, expected) in [
+            ("schema = 2\n", "schema 2"),
+            ("[download]\nretries = 99\n", "download.retries"),
+            ("[downlod]\nretries = 1\n", "not a valid configuration"),
+            ("schema = \n", "not a valid configuration"),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let error = Config::load(&path).unwrap_err().to_string();
+            assert!(error.contains(expected), "{text:?}: {error}");
+        }
+        // A partial file keeps the defaults of what it does not say.
+        std::fs::write(&path, "[ui]\ncolor = \"always\"\n").unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.ui.color, Color::Always);
+        assert_eq!(config.download, Download::default());
+        std::fs::remove_file(&path).unwrap();
+    }
+}

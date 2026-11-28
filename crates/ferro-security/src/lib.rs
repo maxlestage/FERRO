@@ -1,0 +1,249 @@
+//! Integrity of artifacts: SHA-256 digests, computed and compared.
+//!
+//! A digest proves that a file is the one the formula describes, not who published
+//! it: authenticating registries and artifacts (signatures) comes on top of it.
+
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, thiserror::Error)]
+pub enum SecurityError {
+    #[error("`{0}` is not a SHA-256 digest: 64 hexadecimal characters are expected")]
+    InvalidDigest(String),
+    #[error("integrity check failed for {path}: expected sha256 {expected}, got {actual}")]
+    Mismatch {
+        path: String,
+        expected: Sha256Hex,
+        actual: Sha256Hex,
+    },
+    #[error("cannot read {path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: io::Error,
+    },
+}
+
+/// A SHA-256 digest, as 64 lowercase hexadecimal characters.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Sha256Hex(String);
+
+impl Sha256Hex {
+    pub fn parse(text: &str) -> Result<Self, SecurityError> {
+        let text = text.trim();
+        if text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(Sha256Hex(text.to_ascii_lowercase()))
+        } else {
+            Err(SecurityError::InvalidDigest(text.to_owned()))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Sha256Hex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Computes a digest piece by piece, e.g. while a file is downloaded.
+#[derive(Default)]
+pub struct Hasher(Sha256);
+
+impl fmt::Debug for Hasher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Hasher")
+    }
+}
+
+impl Hasher {
+    pub fn new() -> Self {
+        Hasher(Sha256::new())
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    pub fn finish(self) -> Sha256Hex {
+        let mut hex = String::with_capacity(64);
+        for byte in self.0.finalize() {
+            hex.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
+            hex.push(char::from_digit(u32::from(byte & 0xf), 16).unwrap_or('0'));
+        }
+        Sha256Hex(hex)
+    }
+}
+
+/// The digest of everything `reader` yields.
+pub fn hash_reader(mut reader: impl Read) -> io::Result<Sha256Hex> {
+    let mut hasher = Hasher::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(hasher.finish());
+        }
+        hasher.update(&buffer[..read]);
+    }
+}
+
+/// The digest of a file.
+pub fn hash_file(path: &Path) -> Result<Sha256Hex, SecurityError> {
+    let io = |source| SecurityError::Io {
+        path: path.display().to_string(),
+        source,
+    };
+    hash_reader(File::open(path).map_err(io)?).map_err(io)
+}
+
+/// Checks that a file has the expected digest.
+pub fn verify_file(path: &Path, expected: &Sha256Hex) -> Result<(), SecurityError> {
+    let actual = hash_file(path)?;
+    if &actual == expected {
+        Ok(())
+    } else {
+        Err(SecurityError::Mismatch {
+            path: path.display().to_string(),
+            expected: expected.clone(),
+            actual,
+        })
+    }
+}
+
+/// Why an address is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UrlError {
+    #[error("`{0}` is not a download address: `https://host/path` is expected")]
+    Malformed(String),
+    #[error("`{0}` is not secure: FERRO only downloads over HTTPS")]
+    Insecure(String),
+    #[error("`{0}` carries a user name or a password: credentials do not belong in addresses")]
+    Credentials(String),
+}
+
+/// Checks that FERRO may download from `url`: HTTPS only. Plain HTTP is accepted for
+/// this machine alone (`localhost`, `127.0.0.1`, `[::1]`), where nobody is in the
+/// middle: a registry being developed, or a test.
+pub fn check_url(url: &str) -> Result<(), UrlError> {
+    let malformed = || UrlError::Malformed(url.to_owned());
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(malformed());
+    }
+    let (scheme, rest) = url.split_once("://").ok_or_else(malformed)?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return Err(UrlError::Credentials(url.to_owned()));
+    }
+    // The host, without the port: `[::1]:8080` keeps its brackets.
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((inside, _)) => format!("[{inside}]"),
+            None => return Err(malformed()),
+        },
+        None => authority.split(':').next().unwrap_or("").to_owned(),
+    };
+    if host.is_empty() {
+        return Err(malformed());
+    }
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => Ok(()),
+        "http" if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") => Ok(()),
+        "http" => Err(UrlError::Insecure(url.to_owned())),
+        _ => Err(malformed()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_and_this_machine_are_accepted() {
+        for ok in [
+            "https://example.org/a.tar.gz",
+            "HTTPS://example.org",
+            "http://127.0.0.1:8080/a",
+            "http://localhost/a",
+            "http://[::1]:9/a",
+        ] {
+            assert_eq!(check_url(ok), Ok(()), "{ok}");
+        }
+        for (bad, insecure) in [
+            ("http://example.org/a.tar.gz", true),
+            ("http://127.0.0.1.example.org/a", true),
+            ("http://localhost.example.org/a", true),
+            ("ftp://example.org/a", false),
+            ("file:///etc/passwd", false),
+            ("example.org/a", false),
+            ("https:///a", false),
+            ("https://exa mple.org/a", false),
+            ("", false),
+        ] {
+            let error = check_url(bad).unwrap_err();
+            assert_eq!(
+                matches!(error, UrlError::Insecure(_)),
+                insecure,
+                "{bad}: {error}"
+            );
+        }
+        assert!(matches!(
+            check_url("https://user:secret@example.org/a"),
+            Err(UrlError::Credentials(_))
+        ));
+        // A host that only looks local.
+        assert!(check_url("http://127.0.0.1@example.org/a").is_err());
+    }
+
+    const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn digests_match_the_known_vectors() {
+        assert_eq!(hash_reader(&b""[..]).unwrap().as_str(), EMPTY);
+        assert_eq!(hash_reader(&b"abc"[..]).unwrap().as_str(), ABC);
+        let mut hasher = Hasher::new();
+        hasher.update(b"a");
+        hasher.update(b"bc");
+        assert_eq!(hasher.finish().as_str(), ABC);
+    }
+
+    #[test]
+    fn digests_are_parsed_strictly() {
+        assert_eq!(Sha256Hex::parse(&ABC.to_uppercase()).unwrap().as_str(), ABC);
+        for bad in [
+            "",
+            "abc",
+            "REPLACE_WITH_VERIFIED_HASH",
+            &ABC[1..],
+            &format!("{ABC}0"),
+            &ABC.replace('b', "g"),
+        ] {
+            assert!(Sha256Hex::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_modified_file_is_refused() {
+        let path = std::env::temp_dir().join(format!("ferro-security-{}", std::process::id()));
+        std::fs::write(&path, "abc").unwrap();
+        let expected = Sha256Hex::parse(ABC).unwrap();
+        verify_file(&path, &expected).unwrap();
+        std::fs::write(&path, "abd").unwrap();
+        let error = verify_file(&path, &expected).unwrap_err();
+        assert!(matches!(error, SecurityError::Mismatch { .. }), "{error}");
+        assert!(error.to_string().contains(ABC));
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            verify_file(&path, &expected),
+            Err(SecurityError::Io { .. })
+        ));
+    }
+}

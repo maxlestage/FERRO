@@ -4,73 +4,120 @@
 
 **The Rust-native package manager.**
 
-Fast. Reliable. Secure. Native.
+Forge your environment. Fast. Reliable. Secure. Native.
 
 **English** · [Français](README.fr.md) · [Español](README.es.md)
 
-[Website (Heroku)](https://ferro-c71e6a3f34d3.herokuapp.com/) · [Website (GitHub Pages)](https://maxlestage.github.io/FERRO/)
+[Website](https://ferro-c71e6a3f34d3.herokuapp.com/) · [Interactive demo](https://ferro-c71e6a3f34d3.herokuapp.com/en/demo/) · [Documentation](docs/README.md)
 
 </div>
 
 ---
 
-FERRO is a modern package manager for macOS and Linux, written entirely in Rust: install,
-update and manage tools, applications, libraries and services straight from the terminal.
+FERRO is a package manager for macOS and Linux, written entirely in Rust. Its own
+engine, its own formula format, a transactional installer: not a wrapper around
+another tool.
 
-```sh
-ferro install git ripgrep fd
+```console
+$ ferro install ripgrep fd bat jq
+FERRO
+Resolving packages...
+  ripgrep 16.0.0 (official)
+  fd 10.5.2 (official)
+  bat 0.27.0 (official)
+  jq 1.8.2 (official)
+Downloading ripgrep...
+Verifying integrity of ripgrep...
+Installing ripgrep...
+…
+✓ ripgrep      16.0.0 installed
+✓ fd           10.5.2 installed
+✓ bat          0.27.0 installed
+✓ jq           1.8.2 installed
+4 packages installed successfully.
 ```
 
-> FERRO is in development. This repository holds, for now, its presentation website.
+> **Status: 0.1, the Core Installer.** FERRO installs, verifies, records and removes
+> precompiled binaries. It is young: the catalog is small, and updates, search,
+> builds from source, services and bundles are the next phases of the
+> [roadmap](docs/development/README.md#roadmap).
 
-## The website
+## What 0.1 does
 
-The site in [`site/`](site) presents the project. It is written **in Rust only**, with the
-[Paquets](https://github.com/maxlestage/Paquets) framework:
-
-| Part | Where |
+| | |
 |---|---|
-| Server, routes, static export, images drawn from the logo | `site/src/server/` |
-| Pages (home, legal notice, not found) | `site/src/views/` |
-| Stylesheet, mobile first | `site/src/style/` |
-| Islands (typed terminals, commands explorer, menu) | `site/src/islands.rs` |
-| Animations in WebAssembly (2D canvas, scroll motion) | `site/src/client/` |
-| Interactive demo, drawn with [egui](https://github.com/emilk/egui) | `site/playground/` |
-| Texts in English, French and Spanish | `site/src/i18n.rs` |
+| **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first |
+| **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
+| **Extracts safely** | No path leaves the package: `..`, absolute paths, hostile links and special files are refused |
+| **Is transactional** | Staging, validation, then activation; a failure undoes everything and puts the previous version back |
+| **Remembers** | Local state in SQLite, a history of operations (`history`) |
+| **Diagnoses** | `doctor` checks directories, database, `PATH`, packages and interrupted operations |
+| **Needs no root** | Everything lives in `~/.ferro` |
+| **Speaks JSON** | `--json` on every command |
 
-- **Mobile first**, and never wider than the screen.
-- **Three languages**: `/en/`, `/fr/`, `/es/` (`/` follows the browser).
-- **Interactive demo** (`/en/demo/`): a simulated FERRO with a graphical interface, drawn with egui in WebAssembly; every action shows its `ferro` command.
-- **Installable (PWA)** and readable offline; the icons are drawn by the site itself.
-- **No cookies, no tracker, nothing loaded from another site.**
+Platforms: macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
 
-## Run it
+## Install FERRO
+
+With Rust installed:
 
 ```sh
-cd site
-# 1. The browser bundles: pkg/ (islands and animations) and play/ (the demo)
-./bundle.sh
-# 2. The server, on http://localhost:3000
-cargo run --release
-# The whole site as static files
-BASE_PATH=/FERRO cargo run --release -- export dist
+cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked
+echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # the commands FERRO installs
+ferro doctor
 ```
 
-`bundle.sh` uses the `wasm-bindgen` of `site/Cargo.lock` (it downloads it if needed).
-Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-`cargo test --workspace`.
+Prebuilt binaries for the four platforms are produced by the
+[release workflow](.github/workflows/release.yml) when a version is tagged.
 
-## Deployments (everything works from a phone)
+## Use it
 
-Every push is tested by [`ci.yml`](.github/workflows/ci.yml); a green branch is **merged
-into `master` automatically** (except branches named `wip/...`), then deployed.
+```sh
+ferro install ripgrep            # a package of the official registry
+ferro install ./tool.toml        # or your own formula
+ferro install jq --dry-run       # what would happen
+ferro list --versions
+ferro info ripgrep
+ferro uninstall ripgrep
+ferro history
+ferro doctor
+ferro config set download.retries 5
+```
+
+Every command and option: [docs/commands](docs/commands/README.md). Writing a formula:
+[docs/formulas](docs/formulas/README.md).
+
+## The repository
+
+| Folder | Content |
+|---|---|
+| [`crates/`](crates) | The package manager: 15 crates, one per responsibility ([architecture](docs/architecture/README.md)) |
+| [`registry/official/`](registry/official) | The official formulas, embedded in the binary |
+| [`docs/`](docs/README.md) | Commands, formulas, architecture, security, development |
+| [`site/`](site) | The website, written in Rust only with [Paquets](https://github.com/maxlestage/Paquets), and its interactive demo ([egui](https://github.com/emilk/egui)) |
+
+```sh
+cargo test --workspace           # the package manager
+cd site && ./bundle.sh && cargo run --release    # the website, on http://localhost:3000
+```
+
+## Automation (everything works from a phone)
+
+Every push is tested by [`ci.yml`](.github/workflows/ci.yml): the package manager on
+the four platforms, where the official packages are installed and run for real, and
+the website. A green branch is **merged into `master` automatically** (except
+branches named `wip/...`), then the website is deployed.
 
 | Where | How | Setup, once |
 |---|---|---|
-| **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them | *Settings → Pages → Source: GitHub Actions* |
-| **Heroku** | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` to Heroku, which builds it with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack ([`RustConfig`](RustConfig), [`heroku-build.sh`](heroku-build.sh), [`Procfile`](Procfile)) | *Settings → Secrets and variables → Actions*: secret `HEROKU_API_KEY` (Heroku → *Account settings* → *API Key*) |
+| **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them | none |
+| **Heroku** | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` to Heroku, which builds it with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack | secret `HEROKU_API_KEY` (*Settings → Secrets and variables → Actions*) |
+| **Releases** | [`release.yml`](.github/workflows/release.yml) builds `ferro` for the four platforms when a tag `v…` is pushed | none |
 
-Both can also be started by hand: *Actions → the workflow → Run workflow*.
+## Security
+
+What FERRO verifies today and what it does not yet: [docs/security](docs/security/README.md).
+To report a vulnerability: [SECURITY.md](SECURITY.md).
 
 ## Author
 
