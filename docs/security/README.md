@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.3 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.4 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -16,7 +16,7 @@ What FERRO 0.3 guarantees, and what it does not yet. To report a vulnerability, 
   written through a link, hard links, devices and named pipes are refused.
   Permissions are reduced to "executable or not" (no setuid, no world-writable
   files). The number of entries and the unpacked size are limited.
-- **No code from a formula is executed.** FERRO 0.3 installs precompiled binaries: it
+- **No code from a formula is executed.** FERRO 0.4 installs precompiled binaries: it
   copies and links files. Build and test commands are read, not run.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
@@ -26,6 +26,9 @@ What FERRO 0.3 guarantees, and what it does not yet. To report a vulnerability, 
 - **No root.** Everything lives under `~/.ferro`, with the permissions of the user.
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
   version back; an interrupted one is reported by `ferro doctor`.
+- **Rollbacks verify too.** Undoing an operation installs the previous version from
+  the formula that was kept, with its digest: from the cache after a fresh check, or
+  downloaded again over HTTPS.
 - **Commands have one owner.** A package cannot take the command of another, and a
   file you placed in `bin/` is not replaced without `--force`.
 

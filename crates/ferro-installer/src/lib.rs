@@ -21,7 +21,9 @@ use ferro_config::Paths;
 use ferro_db::{Database, DbError, now};
 use ferro_downloader::{DownloadError, Downloader};
 use ferro_formula::command_name;
-use ferro_model::{ArchiveFormat, Formula, InstalledPackage, Platform, TransactionStatus};
+use ferro_model::{
+    ArchiveFormat, Formula, InstalledPackage, PackageState, Platform, Snapshot, TransactionStatus,
+};
 use ferro_security::{SecurityError, Sha256Hex, verify_file};
 
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +120,8 @@ pub struct Request<'a> {
     pub force: bool,
     /// Replace the installed version (an upgrade), but not files FERRO does not know.
     pub upgrade: bool,
+    /// The operation this installation undoes (`ferro rollback`).
+    pub reverts: Option<i64>,
 }
 
 /// Undoes what a transaction did, in reverse order, unless it is committed.
@@ -206,6 +210,17 @@ impl<'a> Installer<'a> {
         match &result {
             Ok(package) => {
                 db.finish(transaction, TransactionStatus::Committed, None)?;
+                // What it changed, to undo it later.
+                db.set_snapshot(
+                    transaction,
+                    &Snapshot {
+                        package: state(package),
+                        previous: previous.as_ref().map(state),
+                    },
+                )?;
+                if let Some(reverted) = request.reverts {
+                    db.mark_reverted(reverted, transaction)?;
+                }
                 tracing::info!(package = name, version, "installed {}", package.name);
             }
             Err(error) => {
@@ -411,6 +426,7 @@ impl<'a> Installer<'a> {
             // Reinstalling a package the user asked for keeps it "asked for".
             explicit: request.explicit || previous.is_some_and(|p| p.explicit),
             installed_at: now(),
+            formula: Some(ferro_formula::to_toml(formula)),
             bins: {
                 let mut bins = commands.to_vec();
                 bins.sort();
@@ -476,11 +492,13 @@ impl<'a> Installer<'a> {
     }
 
     /// Removes an installed package: its links, its files, its record.
+    /// `reverts`: the operation this removal undoes (`ferro rollback`).
     pub fn uninstall(
         &self,
         db: &mut Database,
         name: &str,
         force: bool,
+        reverts: Option<i64>,
     ) -> Result<InstalledPackage, InstallError> {
         let package = db
             .installed(name)?
@@ -497,7 +515,19 @@ impl<'a> Installer<'a> {
         let transaction = db.begin("uninstall", name, &package.version)?;
         let result = self.remove(db, &package, transaction);
         match &result {
-            Ok(()) => db.finish(transaction, TransactionStatus::Committed, None)?,
+            Ok(()) => {
+                db.finish(transaction, TransactionStatus::Committed, None)?;
+                db.set_snapshot(
+                    transaction,
+                    &Snapshot {
+                        package: state(&package),
+                        previous: None,
+                    },
+                )?;
+                if let Some(reverted) = reverts {
+                    db.mark_reverted(reverted, transaction)?;
+                }
+            }
             Err(error) => db.finish(
                 transaction,
                 TransactionStatus::Failed,
@@ -536,6 +566,16 @@ impl<'a> Installer<'a> {
         let _ = fs::remove_dir(&own);
         db.forget_installed(&package.name)?;
         Ok(())
+    }
+}
+
+/// What a package was installed from, for the history.
+fn state(package: &InstalledPackage) -> PackageState {
+    PackageState {
+        version: package.version.clone(),
+        formula: package.formula.clone(),
+        registry: package.registry.clone(),
+        explicit: package.explicit,
     }
 }
 

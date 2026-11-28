@@ -64,6 +64,8 @@ jobs:
           $ferro tap add mine "$PWD/registry/official" && $ferro update && $ferro tap list
           $ferro tap remove mine --force
           $ferro uninstall ripgrep fd bat jq
+          $ferro rollback && "$FERRO_HOME/bin/jq" --version && $ferro uninstall jq
+          $ferro history --limit 5
           $ferro cleanup --all
           test -z "$($ferro list)"
 

@@ -22,6 +22,10 @@ pub struct InstalledPackage {
     pub bins: Vec<String>,
     /// The packages it needs.
     pub dependencies: Vec<String>,
+    /// The formula it was installed from (TOML), kept to install it again on a
+    /// rollback. `None` for packages installed by FERRO 0.3 or older.
+    #[serde(skip)]
+    pub formula: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -65,6 +69,30 @@ pub struct TransactionRecord {
     pub finished_at: Option<i64>,
     /// Why it failed, when it did.
     pub detail: Option<String>,
+    /// The version it replaced, for an installation over another version.
+    pub previous_version: Option<String>,
+    /// The operation this one undid, when it was a rollback.
+    pub reverts: Option<i64>,
+    /// The rollback that undid this operation, if any.
+    pub reverted_by: Option<i64>,
+}
+
+/// What a version of a package was installed from.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PackageState {
+    pub version: String,
+    /// The formula, as TOML; `None` when FERRO did not keep it (0.3 or older).
+    pub formula: Option<String>,
+    pub registry: String,
+    pub explicit: bool,
+}
+
+/// What an operation changed, kept so that it can be undone: the package it
+/// installed or removed, and the version an installation replaced.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub package: PackageState,
+    pub previous: Option<PackageState>,
 }
 
 /// Where the formulas of a registry come from.

@@ -606,3 +606,62 @@ fn registries_are_added_refreshed_and_removed() {
     assert!(mine.is_dir());
     assert!(!world.ok(&["tap", "list"]).contains("mine"));
 }
+
+#[test]
+fn operations_are_rolled_back() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["upgrade"]);
+    assert_eq!(world.run_installed("tool"), "tool 2.0.0");
+
+    let preview = world.ok(&["rollback", "--dry-run"]);
+    assert!(
+        preview.contains("Undoing #2: install tool 2.0.0"),
+        "{preview}"
+    );
+    assert!(
+        preview.contains("install tool 1.0.0 again, replacing 2.0.0"),
+        "{preview}"
+    );
+    assert_eq!(
+        world.run_installed("tool"),
+        "tool 2.0.0",
+        "a dry run changes nothing"
+    );
+
+    let done = world.ok(&["rollback"]);
+    assert!(
+        done.contains("✓ tool         1.0.0 restored") && done.contains("Operation #2 undone."),
+        "{done}"
+    );
+    assert_eq!(world.run_installed("tool"), "tool 1.0.0");
+
+    let history = world.ok(&["history"]);
+    assert!(
+        history.contains("install   tool 2.0.0 (was 1.0.0)  done  rolled back by #3"),
+        "{history}"
+    );
+    assert!(
+        history.contains("install   tool 1.0.0 (was 2.0.0)  done  rollback of #2"),
+        "{history}"
+    );
+    let json = world.json(&["history", "--limit", "1"]);
+    assert_eq!(json[0]["reverts"], 2);
+
+    let undone = world.json(&["rollback"]);
+    assert_eq!(undone["action"]["uninstall"]["name"], "tool");
+    assert_eq!(world.ok(&["list"]), "");
+    assert!(world.fails(&["rollback"]).contains("nothing to roll back"));
+    assert!(
+        world
+            .fails(&["rollback", "--transaction", "2"])
+            .contains("already rolled back by #3")
+    );
+    assert!(
+        world
+            .fails(&["rollback", "--transaction", "99"])
+            .contains("no operation #99")
+    );
+}

@@ -119,6 +119,7 @@ bin = [{}]
                 explicit: true,
                 force,
                 upgrade: false,
+                reverts: None,
             },
             &mut Silent,
         )
@@ -127,7 +128,7 @@ bin = [{}]
     fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, InstallError> {
         let cache = ArtifactCache::new(self.paths.cache());
         let installer = Installer::new(&self.paths, &self.downloader, Some(cache), LINUX);
-        installer.uninstall(&mut self.db, name, force)
+        installer.uninstall(&mut self.db, name, force, None)
     }
 
     fn run(&self, command: &str) -> String {
@@ -397,6 +398,7 @@ fn an_upgrade_replaces_the_version_but_not_foreign_files() {
                 explicit: false,
                 force: false,
                 upgrade: true,
+                reverts: None,
             },
             &mut Silent,
         )
@@ -509,6 +511,7 @@ fn a_platform_without_a_binary_is_reported() {
         explicit: true,
         force: false,
         upgrade: false,
+        reverts: None,
     };
     let error = installer
         .install(&mut world.db, request, &mut Silent)
@@ -528,6 +531,7 @@ fn without_a_cache_nothing_is_kept() {
         explicit: false,
         force: false,
         upgrade: false,
+        reverts: None,
     };
     let package = installer
         .install(&mut world.db, request, &mut Silent)
@@ -557,6 +561,7 @@ fn progress_is_reported_step_by_step() {
         explicit: true,
         force: true,
         upgrade: false,
+        reverts: None,
     };
     let cache = || Some(ArtifactCache::new(world.paths.cache()));
     let mut first = Recorder::default();

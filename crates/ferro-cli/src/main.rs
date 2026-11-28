@@ -256,6 +256,25 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 }
             }
         },
+        Command::Rollback {
+            transaction,
+            dry_run,
+        } => {
+            let rollback = ferro.plan_rollback(*transaction)?;
+            out.rollback_plan(&rollback, *dry_run);
+            if *dry_run {
+                if out.json {
+                    out.json(&output::rollback_json(&rollback, None, true));
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let restored = ferro.rollback(&rollback, out)?;
+            if out.json {
+                out.json(&output::rollback_json(&rollback, restored.as_ref(), false));
+            } else {
+                out.rolled_back(&rollback, restored.as_ref());
+            }
+        }
         Command::Update { tap } => update(&mut ferro, tap.as_deref(), out)?,
         Command::Tap { command } => match command {
             TapCommand::List => {

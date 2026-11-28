@@ -37,11 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.3.** FERRO installe, vérifie, enregistre, met à niveau et supprime des
-> binaires précompilés, depuis son registre officiel et depuis les registres que vous
-> ajoutez. Il est jeune : le catalogue est petit, et le retour en arrière, la
-> compilation depuis les sources, les services et les bundles sont les prochaines
-> phases de la [feuille de route](docs/development/README.md#roadmap).
+> **État : 0.4.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> annule des binaires précompilés, depuis son registre officiel et depuis les
+> registres que vous ajoutez. Il est jeune : le catalogue est petit, et la
+> compilation depuis les sources, les registres signés, les services et les bundles
+> sont les prochaines phases de la [feuille de route](docs/development/README.md#roadmap).
 
 ## Ce que fait FERRO
 
@@ -54,7 +54,7 @@ Installing ripgrep...
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
 | **Extrait en sécurité** | Aucun chemin ne sort du paquet : `..`, chemins absolus, liens hostiles et fichiers spéciaux sont refusés |
 | **Est transactionnel** | Staging, validation, puis activation ; un échec annule tout et remet la version précédente |
-| **Se souvient** | État local dans SQLite, historique des opérations (`history`) |
+| **Se souvient et annule** | État local dans SQLite, historique des opérations (`history`), et `rollback` pour annuler n'importe laquelle |
 | **Diagnostique** | `doctor` contrôle les répertoires, la base, le `PATH`, les paquets et les opérations interrompues |
 | **Sans root** | Tout vit dans `~/.ferro` |
 | **Parle JSON** | `--json` sur chaque commande |
@@ -88,6 +88,7 @@ ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep
 ferro history
+ferro rollback                   # annuler la dernière opération
 ferro doctor
 ferro config set download.retries 5
 ```

@@ -6,6 +6,7 @@ mod doctor;
 mod error;
 mod maintain;
 mod plan;
+mod rollback;
 mod taps;
 
 use std::fs::File;
@@ -25,6 +26,7 @@ pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
+pub use rollback::{Rollback, RollbackAction};
 pub use taps::{TapInfo, TapUpdate};
 
 /// The version of FERRO.
@@ -162,6 +164,7 @@ impl Ferro {
                 explicit: step.explicit,
                 force: plan.force,
                 upgrade: plan.upgrade,
+                reverts: None,
             };
             installed.push(installer.install(&mut self.db, request, progress)?);
         }
@@ -187,7 +190,7 @@ impl Ferro {
         // Removing needs no network: the downloader is only part of the installer.
         let downloader = Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
-        let package = installer.uninstall(&mut self.db, name, force)?;
+        let package = installer.uninstall(&mut self.db, name, force, None)?;
         // A pin is about an installed package: it goes with it.
         self.db.unpin(name)?;
         Ok(package)

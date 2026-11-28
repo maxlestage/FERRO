@@ -1,7 +1,7 @@
 # Commands
 
-FERRO 0.3 installs, verifies, records, upgrades and removes precompiled binaries, from
-the official registry and from the registries you add.
+FERRO 0.4 installs, verifies, records, upgrades, removes and rolls back precompiled
+binaries, from the official registry and from the registries you add.
 
 ```sh
 ferro install ripgrep fd      # install packages
@@ -18,6 +18,7 @@ ferro cache info              # the cache of downloaded artifacts
 ferro tap add community https://example.org/registry.git   # add a registry
 ferro update                  # refresh the registries
 ferro history                 # what was done
+ferro rollback                # undo the last operation
 ferro doctor                  # is the installation healthy?
 ferro config list             # the settings
 ferro version
@@ -159,9 +160,33 @@ registry comes with `ferro` itself: it is updated by updating FERRO.
 
 ## `ferro history`
 
-The last operations, most recent first (`--limit <n>`, 20 by default): installation
-or removal, package, version, date, and how it ended (`done`, `failed` with the
-reason, `interrupted`).
+The last operations, most recent first (`--limit <n>`, 20 by default): number,
+date, installation or removal, package, version (and the version it replaced), and
+how it ended: `done`, `failed` with the reason, or `interrupted`. Rollbacks say which
+operation they undid, and undone operations which rollback undid them.
+
+## `ferro rollback`
+
+Undoes the last operation that is not undone yet, or the one named with
+`--transaction <id>` (its number in `ferro history`). `--dry-run` shows what would
+happen.
+
+| Undone operation | What the rollback does |
+|---|---|
+| Installation of a new package | Uninstalls it |
+| Installation over another version (`upgrade`, `install --force`) | Installs that version again |
+| Removal | Installs the package again, at the same version |
+
+Rolling back again goes further back in time: a rollback is never picked by
+`ferro rollback` itself. To redo what a rollback undid, roll back that rollback by its
+number.
+
+A rollback is an ordinary transaction: the artifact comes from the cache, or is
+downloaded again from its address, and is verified as always. It is refused, with
+the reason, when the package changed since the operation (undo the later operations
+first), when the package is pinned at another version, when another package needs
+the one it would remove, and for operations recorded by FERRO 0.3 or older, which
+did not keep what they changed. Only what FERRO manages is restored.
 
 ## `ferro doctor`
 
@@ -195,8 +220,8 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.3 yet
+## Not in 0.4 yet
 
-`rollback`, `formula`, `build`, `services`, `bundle`, `ui` and `completions` belong
-to the next phases: see the
+`formula`, `build`, `services`, `bundle`, `ui` and `completions` belong to the next
+phases: see the
 [roadmap](../development/README.md#roadmap).

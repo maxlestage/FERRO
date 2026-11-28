@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.3 reads it.
+format. This is schema 1, as FERRO 0.4 reads it.
 
 ```toml
 schema = 1
@@ -56,10 +56,10 @@ commands = ["rg --version"]
 | `install.bin` | yes | The executables to put on the `PATH` |
 | `test.commands` | no | Commands that check the installation |
 
-A formula needs at least one `[[binary]]` or a `[source]`. FERRO 0.3 installs from
+A formula needs at least one `[[binary]]` or a `[source]`. FERRO 0.4 installs from
 `[[binary]]` only: `[source]` and `[build]` are read and checked, and used by the
 build engine of a later phase. `test.commands` is read too; nothing of a formula is
-executed in 0.3.
+executed in 0.4.
 
 ### `[[binary]]`
 

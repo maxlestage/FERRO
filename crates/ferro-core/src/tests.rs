@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use ferro_installer::InstallError;
+use ferro_model::TransactionStatus;
 use ferro_testkit::{TempDir, TestServer, publish_tool};
 
 use super::*;
@@ -834,4 +835,181 @@ fn wrong_registries_are_refused() {
         .collect();
     assert_eq!(taps, ["official"]);
     assert!(ferro.update(None).unwrap().is_empty());
+}
+
+// ----- Rollback --------------------------------------------------------------------------
+
+fn version_of(ferro: &Ferro, name: &str) -> Option<String> {
+    ferro.installed(name).unwrap().map(|p| p.version)
+}
+
+#[test]
+fn rolling_back_walks_back_through_the_history() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    drop(ferro);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    assert_eq!(version_of(&ferro, "tool").as_deref(), Some("2.0.0"));
+
+    // Undo the upgrade: 1.0.0 comes back, from the cache.
+    let rollback = ferro.plan_rollback(None).unwrap();
+    assert_eq!(rollback.target.version, "2.0.0");
+    assert!(
+        matches!(&rollback.action, RollbackAction::Restore { replaces: Some(v), .. } if v == "2.0.0")
+    );
+    let restored = ferro.rollback(&rollback, &mut Silent).unwrap().unwrap();
+    assert_eq!(restored.version, "1.0.0");
+    assert!(restored.explicit);
+    assert_eq!(
+        world.server.hits("/tool-1.0.0.tar.gz"),
+        1,
+        "the artifact came from the cache"
+    );
+    assert!(!ferro.paths().package_dir("tool", "2.0.0").exists());
+
+    // The history tells who undid what.
+    let history = ferro.history(10).unwrap();
+    let upgrade = history.iter().find(|r| r.version == "2.0.0").unwrap();
+    let undo = history
+        .iter()
+        .find(|r| r.reverts == Some(upgrade.id))
+        .unwrap();
+    assert_eq!(upgrade.reverted_by, Some(undo.id));
+    assert_eq!(upgrade.previous_version.as_deref(), Some("1.0.0"));
+    assert!(matches!(
+        ferro.plan_rollback(Some(upgrade.id)),
+        Err(Error::AlreadyRolledBack { .. })
+    ));
+    // A rollback can be undone by naming it: 2.0.0 would come back.
+    let redo = ferro.plan_rollback(Some(undo.id)).unwrap();
+    assert!(
+        matches!(&redo.action, RollbackAction::Restore { formula, replaces: Some(v), .. }
+            if v == "1.0.0" && formula.package.version == "2.0.0"),
+        "{redo:?}"
+    );
+
+    // Again: the rollback itself is skipped, the first installation is undone.
+    let rollback = ferro.plan_rollback(None).unwrap();
+    assert_eq!(
+        (
+            rollback.target.action.as_str(),
+            rollback.target.version.as_str()
+        ),
+        ("install", "1.0.0")
+    );
+    assert!(matches!(rollback.action, RollbackAction::Remove { .. }));
+    assert_eq!(ferro.rollback(&rollback, &mut Silent).unwrap(), None);
+    assert!(ferro.list().unwrap().is_empty());
+    assert!(matches!(
+        ferro.plan_rollback(None),
+        Err(Error::NothingToRollBack)
+    ));
+    // The rollback that is now out of step is refused, with the reason.
+    assert!(matches!(
+        ferro.plan_rollback(Some(undo.id)),
+        Err(Error::ChangedSince { .. })
+    ));
+}
+
+#[test]
+fn a_removed_package_comes_back_even_without_its_cache() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    ferro.uninstall("app", false).unwrap();
+    ferro.cleanup(true, false).unwrap();
+    let rollback = ferro.plan_rollback(None).unwrap();
+    assert_eq!(rollback.target.action, "uninstall");
+    let restored = ferro.rollback(&rollback, &mut Silent).unwrap().unwrap();
+    assert_eq!(
+        (restored.version.as_str(), restored.registry.as_str()),
+        ("1.0.0", "test")
+    );
+    assert_eq!(
+        world.server.hits("/app-1.0.0.tar.gz"),
+        2,
+        "downloaded again, and verified"
+    );
+    let link = ferro.paths().bin().join("app");
+    assert!(ferro_platform::is_executable(&link));
+}
+
+#[test]
+fn what_cannot_be_undone_is_refused() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    assert!(matches!(
+        ferro.plan_rollback(None),
+        Err(Error::NothingToRollBack)
+    ));
+    assert!(matches!(
+        ferro.plan_rollback(Some(42)),
+        Err(Error::UnknownTransaction(42))
+    ));
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let first = ferro.history(1).unwrap()[0].id;
+
+    // A failed operation changed nothing.
+    let failed = ferro.db.begin("install", "x", "1.0.0").unwrap();
+    ferro
+        .db
+        .finish(failed, TransactionStatus::Failed, Some("boom"))
+        .unwrap();
+    assert!(matches!(
+        ferro.plan_rollback(Some(failed)),
+        Err(Error::NotCommitted { .. })
+    ));
+    // An operation recorded by an older FERRO kept nothing.
+    let old = ferro.db.begin("install", "y", "1.0.0").unwrap();
+    ferro
+        .db
+        .finish(old, TransactionStatus::Committed, None)
+        .unwrap();
+    assert!(matches!(
+        ferro.plan_rollback(Some(old)),
+        Err(Error::NoSnapshot { .. })
+    ));
+
+    // A removal of a package whose formula was not kept (installed by 0.3 or older).
+    let mut legacy = ferro.installed("tool").unwrap().unwrap();
+    legacy.name = "legacy".to_owned();
+    legacy.bins = vec!["legacy".to_owned()];
+    legacy.formula = None;
+    ferro.db.record_installed(&legacy).unwrap();
+    ferro.uninstall("legacy", true).unwrap();
+    let error = ferro.plan_rollback(None).unwrap_err();
+    assert!(matches!(error, Error::NoFormula { .. }), "{error}");
+    assert!(
+        error.to_string().contains("ferro install legacy"),
+        "{error}"
+    );
+
+    // The package changed since: the later operation has to be undone first.
+    drop(ferro);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    let error = ferro.plan_rollback(Some(first)).unwrap_err();
+    assert!(matches!(error, Error::ChangedSince { .. }), "{error}");
+    assert!(
+        error.to_string().contains("2.0.0 is installed now"),
+        "{error}"
+    );
+
+    // A pinned package keeps its version.
+    ferro.pin("tool").unwrap();
+    assert!(matches!(
+        ferro.plan_rollback(None),
+        Err(Error::Pinned { .. })
+    ));
+    ferro.unpin("tool").unwrap();
+    assert!(ferro.plan_rollback(None).is_ok());
 }
