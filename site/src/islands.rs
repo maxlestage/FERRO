@@ -3,12 +3,13 @@
 
 use paquets::prelude::*;
 
-use crate::data::{COMMANDS, Command, Kind, Line};
+use crate::data::{CATALOG, COMMANDS, Command, Kind, Line, Package};
 use crate::i18n::Lang;
 
 /// Every island, registered under the name used by [`island`].
-pub const ISLANDS: [(&str, paquets::active::IslandFn); 3] = [
+pub const ISLANDS: [(&str, paquets::active::IslandFn); 4] = [
     ("burger", burger),
+    ("catalog", catalog),
     ("console", console),
     ("explorer", explorer),
 ];
@@ -115,7 +116,7 @@ fn window_bar(title: &'static str) -> Element {
 
 // ----- Hero terminal ---------------------------------------------------------------------
 
-/// The terminal of the hero: `ferro install git ripgrep fd`, typed when it comes into
+/// The terminal of the hero: `ferro install ripgrep fd bat`, typed when it comes into
 /// view. The server renders the finished session (readable without WebAssembly).
 pub fn console(props: &str) -> Node {
     let t = lang(props).texts();
@@ -220,6 +221,105 @@ pub fn explorer(props: &str) -> Node {
         .into()
 }
 
+// ----- Catalog ---------------------------------------------------------------------------
+
+/// Whether a package matches a search: its name, description, categories or commands.
+pub fn matches(package: &Package, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || package.name.contains(&query)
+        || package.description.to_lowercase().contains(&query)
+        || package.categories.iter().any(|c| c.contains(&query))
+        || package.commands.iter().any(|c| c.contains(&query))
+}
+
+/// The name of a platform of a formula (`macos x86_64`), as people say it.
+fn platform_name(platform: &str) -> &'static str {
+    match platform {
+        "macos x86_64" => "macOS Intel",
+        "macos aarch64" => "macOS Apple Silicon",
+        "linux x86_64" => "Linux x86_64",
+        "linux aarch64" => "Linux ARM64",
+        _ => "",
+    }
+}
+
+/// The official catalog, with a search. The server renders every package (readable
+/// without WebAssembly); in the browser, typing hides those that do not match.
+pub fn catalog(props: &str) -> Node {
+    let t = lang(props).texts();
+    let query = use_state(String::new());
+    let shown = move || {
+        let query = query.get();
+        CATALOG.iter().filter(|p| matches(p, &query)).count()
+    };
+    let cards = CATALOG.iter().map(move |package| {
+        let built: Vec<&str> = package.built.iter().map(|p| platform_name(p)).collect();
+        let mut card = li()
+            .class("pkg")
+            .class_if("is-hidden", move || !matches(package, &query.get()))
+            .child(
+                div()
+                    .class("pkg__head")
+                    .child(h3().class("pkg__name").text(package.name))
+                    .child(span().class("pkg__version").text(package.version)),
+            )
+            .child(p().class("pkg__text").text(package.description))
+            .child(
+                p().class("pkg__meta")
+                    .child(code().text(format!("ferro install {}", package.name))),
+            )
+            .child(p().class("pkg__meta pkg__meta--dim").text(format!(
+                "{} {} · {} {}",
+                t.catalog_commands,
+                package.commands.join(", "),
+                t.catalog_license,
+                package.license
+            )));
+        if !built.is_empty() {
+            card = card.child(p().class("pkg__built").text(format!(
+                "{} {}",
+                t.catalog_built,
+                built.join(", ")
+            )));
+        }
+        card
+    });
+    div()
+        .class("catalog")
+        .child(
+            div()
+                .class("catalog__bar")
+                .child(
+                    input()
+                        .class("catalog__search")
+                        .attr("type", "search")
+                        .attr("placeholder", t.catalog_search)
+                        .attr("aria-label", t.catalog_search)
+                        .attr("aria-controls", "catalog-list")
+                        .on_input(move |event| query.set(event.value())),
+                )
+                .child(
+                    p().class("catalog__count")
+                        .attr("aria-live", "polite")
+                        .text_dyn(move || {
+                            format!("{} / {} {}", shown(), CATALOG.len(), t.catalog_packages)
+                        }),
+                ),
+        )
+        .child(
+            ul().class("catalog__list")
+                .attr("id", "catalog-list")
+                .children(cards),
+        )
+        .child(
+            p().class("catalog__empty")
+                .class_if("is-hidden", move || shown() > 0)
+                .text(t.catalog_empty),
+        )
+        .into()
+}
+
 // ----- Menu button -----------------------------------------------------------------------
 
 /// The button of the navigation on small screens: opens and closes the menu.
@@ -284,10 +384,39 @@ mod tests {
     }
 
     #[test]
+    fn the_catalog_is_the_official_registry_and_can_be_searched() {
+        assert!(CATALOG.len() >= 26);
+        let names: Vec<&str> = CATALOG.iter().map(|p| p.name).collect();
+        for name in ["ripgrep", "fzf", "go", "uv", "tree"] {
+            assert!(names.contains(&name), "{name}");
+        }
+        let find = |q: &str| -> Vec<&str> {
+            CATALOG
+                .iter()
+                .filter(|p| matches(p, q))
+                .map(|p| p.name)
+                .collect()
+        };
+        assert_eq!(find("").len(), CATALOG.len());
+        assert!(find("python").contains(&"ruff") && find("python").contains(&"uv"));
+        assert_eq!(find("UVX"), ["uv"]);
+        assert!(find("zzz-nothing").is_empty());
+        // Built from source where no binary is published.
+        let tree = CATALOG.iter().find(|p| p.name == "tree").unwrap();
+        assert_eq!(tree.built.len(), 4);
+        let html = island("catalog", "fr", catalog).render();
+        assert!(
+            html.contains("ferro install ripgrep") && html.contains("macOS Intel"),
+            "catalog"
+        );
+        assert!(html.contains(&format!("{} / {}", CATALOG.len(), CATALOG.len())));
+    }
+
+    #[test]
     fn islands_render_on_the_server() {
         let html = island("explorer", "fr", explorer).render();
         assert!(html.contains("Installer un logiciel"));
-        assert!(html.contains("ferro install git ripgrep fd"));
+        assert!(html.contains("ferro install ripgrep fd bat"));
         assert!(html.contains("01/18"));
         let html = island("console", "es", console).render();
         assert!(html.contains("Repetir"));
