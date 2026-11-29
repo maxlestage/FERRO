@@ -113,7 +113,7 @@ The specification is done. What comes next, in this order:
 |---|---|---|
 | 11. Catalog | 15 to 20 essential tools first, then a second wave; each one checked (licence, binaries, platforms, dependencies, reproducibility) and installed by the CI on the four platforms | **Done (0.16)**: first wave fzf, eza, zoxide, delta, hyperfine, just, starship (0.15); second wave tree, dust, procs, bottom, tokei, tealdeer, watchexec, zellij, lazygit, xh, yazi, ruff, deno, uv, go (0.16): 26 packages |
 | 12. Site v2 | The website shows FERRO as it is: installation, features, the catalog with a search, a terminal demonstration, architecture, security (guarantees and limits), measured benchmarks, documentation, roadmap, FAQ, and what each version brought (without releases) | **Done (0.16)**: every text true to FERRO in the three languages, demonstration sessions as `ferro` prints them, the real formula of ripgrep, a searchable catalog generated from `registry/official`, how to get FERRO, what it does not guarantee, the roadmap, the history of every version and a FAQ. Benchmarks come with phase 13, once measured |
-| 13. Performance | Parallel downloads, a smarter cache, faster resolution and installation, measured | **In progress**: artifacts downloaded several at a time into the cache before the installations, `download.parallel` (0.17), [measured](#measurements) |
+| 13. Performance | Parallel downloads, a smarter cache, faster resolution and installation, measured | **In progress**: artifacts downloaded several at a time into the cache before the installations, `download.parallel` (0.17); packages extracted and digested ahead on several threads, faster extraction, file digests on several threads (0.18); [measured](#measurements) |
 | 14. Security, further | Builds that cannot read sensitive files where the system allows it, delegated keys and several signatures, provenance of sources | |
 | 15. Profiles | Environments per project, machine or use, on top of bundles; several versions of a package side by side | |
 
@@ -122,7 +122,30 @@ The specification is done. What comes next, in this order:
 Measured with [`scripts/bench-install.sh`](../../scripts/bench-install.sh), which anyone
 can run again: `ferro install --yes` of the 24 official packages that have a binary for
 the machine (tokei and tree, built from source, are left out: a build measures the
-compiler), 237 MB of artifacts, from an empty FERRO home each time.
+compiler), 237 MB of artifacts (about 700 MB once extracted), from an empty FERRO home
+(cold cache), then, everything removed, from the cache (warm cache).
+
+### 0.18: packages prepared ahead
+
+29 November 2026, Linux x86_64, 4 processors (Intel Xeon 2.1 GHz), a cloud container
+whose downloads go through an HTTPS proxy. FERRO 0.17 and 0.18 one after the other, four
+times (`scripts/bench-install.sh 1 4`, with `FERRO=` pointing at the 0.17 binary for it):
+
+| `download.parallel` 4 | Pass 1 | Pass 2 | Pass 3 | Pass 4 |
+|---|---|---|---|---|
+| 0.17, cold cache | 12.7 s | 14.5 s | 15.6 s | 15.9 s |
+| 0.18, cold cache | 10.7 s | 11.5 s | 13.5 s | 12.3 s |
+| 0.17, warm cache | 9.2 s | 9.6 s | 9.4 s | 9.8 s |
+| 0.18, warm cache | 7.2 s | 7.7 s | 7.5 s | 7.4 s |
+
+From the cache, what is left is mostly writing about 700 MB of files: on this container
+the disk was slower that hour than for the 0.17 measurements below (the warm cache took
+5.8 s then, 7.4 to 9.8 s here), which is why only times measured side by side are
+compared. Inside one installation (`ferro -v` shows the time of each step), Go and its
+15,659 files: extracted in 0.9 to 1.1 s instead of 1.1 to 1.4 s (GNU tar takes 1.9 s on
+the same archive), digested in 0.11 s instead of 0.30 s.
+
+### 0.17: downloads in parallel
 
 29 November 2026, FERRO 0.17, Linux x86_64, 4 processors (Intel Xeon 2.1 GHz), a cloud
 container whose downloads go through an HTTPS proxy, `scripts/bench-install.sh 3 1 4 8`:

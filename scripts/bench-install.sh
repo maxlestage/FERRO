@@ -1,8 +1,8 @@
 #!/bin/sh
 # Times `ferro install` of the official packages that have a binary for this machine,
-# from an empty FERRO home (cold cache), for each value of `download.parallel`, then
-# once more from the cache. Every round starts from scratch; nothing outside the
-# temporary directory is touched.
+# for each value of `download.parallel`: from an empty FERRO home (cold cache), then,
+# everything removed, from the cache (warm cache). Every round starts from scratch;
+# nothing outside the temporary directory is touched.
 #
 #   scripts/bench-install.sh [rounds] [parallel values...]
 #   scripts/bench-install.sh 3 1 4 8
@@ -34,13 +34,12 @@ for round in $(seq "$rounds"); do
         # shellcheck disable=SC2086
         "$ferro" install --yes $packages >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
         echo "round $round, parallel $parallel, cold cache: $(echo "$(now) - $start" | bc) s"
+        # shellcheck disable=SC2086
+        "$ferro" uninstall $packages >/dev/null
+        start=$(now)
+        # shellcheck disable=SC2086
+        "$ferro" install --yes $packages >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
+        echo "round $round, parallel $parallel, warm cache: $(echo "$(now) - $start" | bc) s"
     done
 done
-# From the cache: everything removed, then installed again.
-# shellcheck disable=SC2086
-"$ferro" uninstall $packages >/dev/null
-start=$(now)
-# shellcheck disable=SC2086
-"$ferro" install --yes $packages >/dev/null
-echo "warm cache: $(echo "$(now) - $start" | bc) s"
 echo "artifacts: $(du -sh "$FERRO_HOME/cache" | cut -f1)"

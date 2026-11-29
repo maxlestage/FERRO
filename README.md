@@ -40,11 +40,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.17.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.18.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, and audits what it installed. The whole specification is implemented; its
-> official catalog has 26 packages, and it downloads several artifacts at a time
+> official catalog has 26 packages, and it prepares several packages at a time
 > ([measured](docs/development/README.md#measurements); see the
 > [roadmap](docs/development/README.md#roadmap-from-015)).
 
@@ -52,7 +52,7 @@ Installing ripgrep...
 
 | | |
 |---|---|
-| **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first and artifacts downloaded several at a time (`download.parallel`) |
+| **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first and packages downloaded and extracted several at a time (`download.parallel`) |
 | **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, isolated (bubblewrap, sandbox-exec: no network, no writes outside); commands shown and accepted first (`--yes`) |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |

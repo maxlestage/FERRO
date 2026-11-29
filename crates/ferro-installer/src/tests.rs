@@ -219,7 +219,13 @@ fn a_verified_artifact_is_not_downloaded_twice() {
     // A cache entry that was tampered with is downloaded again, not installed.
     world.uninstall("tool", false).unwrap();
     let digest = Sha256Hex::parse(&formula.binaries[0].sha256).unwrap();
-    let cached = world.installer().cache.unwrap().lookup(&digest).unwrap();
+    let cached = world
+        .installer()
+        .cache
+        .as_ref()
+        .unwrap()
+        .lookup(&digest)
+        .unwrap();
     fs::write(&cached, "tampered").unwrap();
     world.install(&formula, false).unwrap();
     assert_eq!(world.server.hits("/tool-1.0.0.tar.gz"), 2);
@@ -251,7 +257,7 @@ fn an_artifact_with_the_wrong_digest_is_never_installed() {
     );
     assert!(detail.unwrap().contains("integrity check failed"));
     // Nothing unverified reached the cache.
-    assert_eq!(world.installer().cache.unwrap().usage().files, 0);
+    assert_eq!(world.installer().cache.as_ref().unwrap().usage().files, 0);
 }
 
 #[test]
@@ -683,6 +689,7 @@ fn a_package_is_built_from_its_verified_sources() {
         "{log}"
     );
     world.assert_clean();
+    drop(installer);
 
     // Without permission to build, the installer does not: there is no binary.
     let error = world.install(&formula, true).unwrap_err();
@@ -759,6 +766,7 @@ fn artifacts_are_downloaded_ahead_several_at_a_time() {
     assert_eq!(world.installer().prefetch(&packages, 1, &mut Silent), 0);
     let uncached = Installer::new(&world.paths, &world.downloader, None, LINUX);
     assert_eq!(uncached.prefetch(&packages, 4, &mut Silent), 0);
+    drop(uncached);
     assert_eq!(world.server.hits("/tool1-1.0.0.tar.gz"), 0);
 
     let mut progress = Recorder::default();
@@ -774,27 +782,44 @@ fn artifacts_are_downloaded_ahead_several_at_a_time() {
     // Everything is in the cache now: nothing more to download.
     assert_eq!(world.installer().prefetch(&packages, 3, &mut progress), 0);
 
-    let mut installing = Recorder::default();
+    // Prepared ahead by the installer that installs: the transactions only move,
+    // link and record.
     let cache = Some(ArtifactCache::new(world.paths.cache()));
-    Installer::new(&world.paths, &world.downloader, cache, LINUX)
-        .install(
-            &mut world.db,
-            Request {
-                formula: &tools[2],
-                registry: "test",
-                explicit: true,
-                force: false,
-                upgrade: false,
-                reverts: None,
-                build: false,
-                signed_by: None,
-            },
-            &mut installing,
-        )
-        .unwrap();
-    assert_eq!(installing.0[0], Step::Cached);
-    assert_eq!(world.server.hits("/tool3-1.0.0.tar.gz"), 1);
+    let installer = Installer::new(&world.paths, &world.downloader, cache, LINUX);
+    assert_eq!(installer.prefetch(&packages, 3, &mut Silent), 0);
+    let prepared = fs::read_dir(world.paths.tmp()).unwrap().count();
+    assert_eq!(prepared, 5);
+    for tool in &tools[..4] {
+        let mut installing = Recorder::default();
+        installer
+            .install(
+                &mut world.db,
+                Request {
+                    formula: tool,
+                    registry: "test",
+                    explicit: true,
+                    force: false,
+                    upgrade: false,
+                    reverts: None,
+                    build: false,
+                    signed_by: None,
+                },
+                &mut installing,
+            )
+            .unwrap();
+        assert_eq!(installing.0, [Step::Install]);
+    }
+    // The one prepared and not installed goes away with the installer.
+    drop(installer);
+    world.assert_clean();
+    // What was installed is what an installation without preparation records.
+    let ahead = world.db.files("tool3").unwrap();
     assert_eq!(world.run("tool3"), "tool3 1.0.0");
+    world.uninstall("tool3", false).unwrap();
+    world.install(&tools[2], false).unwrap();
+    assert_eq!(ahead, world.db.files("tool3").unwrap());
+    assert_eq!(ahead.len(), 2);
+    assert_eq!(world.server.hits("/tool3-1.0.0.tar.gz"), 1);
 }
 
 #[test]
@@ -811,17 +836,95 @@ fn a_failed_download_ahead_is_left_to_the_installation() {
         &["missing"],
         "",
     );
-    let packages = [(&good, false), (&tampered, false), (&missing, false)];
-    assert_eq!(world.installer().prefetch(&packages, 4, &mut Silent), 1);
-    // Only the verified artifact reached the cache, and nothing was left behind.
-    assert_eq!(world.installer().cache.unwrap().usage().files, 1);
-    world.assert_clean();
-    // The installation reports the error itself.
-    let error = world.install(&tampered, false).unwrap_err();
+    // Verified, but refused when extracted.
+    let evil = world.publish(
+        "evil",
+        "1.0.0",
+        &[
+            Entry::bin("evil", "x"),
+            Entry::file("../../../escaped", "x"),
+        ],
+        &["evil"],
+    );
+    let packages = [
+        (&good, false),
+        (&tampered, false),
+        (&missing, false),
+        (&evil, false),
+    ];
+    let cache = Some(ArtifactCache::new(world.paths.cache()));
+    let installer = Installer::new(&world.paths, &world.downloader, cache, LINUX);
+    assert_eq!(installer.prefetch(&packages, 4, &mut Silent), 2);
+    // Only verified artifacts reached the cache; only what extracted safely waits.
+    assert_eq!(installer.cache.as_ref().unwrap().usage().files, 2);
+    let waiting: Vec<_> = fs::read_dir(world.paths.tmp())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert!(waiting[0].starts_with("ahead-good-1.0.0-"), "{waiting:?}");
+    // The installations report the errors themselves.
+    let request = |formula| Request {
+        formula,
+        registry: "test",
+        explicit: true,
+        force: false,
+        upgrade: false,
+        reverts: None,
+        build: false,
+        signed_by: None,
+    };
+    let error = installer
+        .install(&mut world.db, request(&tampered), &mut Silent)
+        .unwrap_err();
     assert!(
         error.to_string().contains("integrity check failed"),
         "{error}"
     );
-    world.install(&good, false).unwrap();
+    let error = installer
+        .install(&mut world.db, request(&evil), &mut Silent)
+        .unwrap_err();
+    assert!(
+        matches!(error, InstallError::Archive(ArchiveError::UnsafePath(_))),
+        "{error}"
+    );
+    installer
+        .install(&mut world.db, request(&good), &mut Silent)
+        .unwrap();
     assert_eq!(world.server.hits("/good-1.0.0.tar.gz"), 1);
+    world.assert_clean();
+    drop(installer);
+    assert!(!world.dir.path().join("escaped").exists());
+}
+
+#[test]
+fn what_was_prepared_for_another_version_is_not_used() {
+    let mut world = World::new();
+    let old = world.tool("tool", "1.0.0");
+    let other = world.tool("other", "1.0.0");
+    let cache = Some(ArtifactCache::new(world.paths.cache()));
+    let installer = Installer::new(&world.paths, &world.downloader, cache, LINUX);
+    installer.prefetch(&[(&old, false), (&other, false)], 2, &mut Silent);
+    let new = world.tool("tool", "2.0.0");
+    installer
+        .install(
+            &mut world.db,
+            Request {
+                formula: &new,
+                registry: "test",
+                explicit: true,
+                force: false,
+                upgrade: false,
+                reverts: None,
+                build: false,
+                signed_by: None,
+            },
+            &mut Silent,
+        )
+        .unwrap();
+    assert_eq!(world.run("tool"), "tool 2.0.0");
+    // Its preparation is gone; the other one waits for its installer to end.
+    drop(installer);
+    world.assert_clean();
 }
