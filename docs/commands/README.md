@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.11 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.12 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
 you add, signed or not.
 
@@ -26,6 +26,8 @@ ferro rollback                # undo the last operation
 ferro doctor                  # is the installation healthy?
 ferro audit                   # are the installed files those FERRO installed?
 ferro config list             # the settings
+ferro formula new tool        # write a formula to fill in
+ferro completions zsh         # completion of the shell
 ferro version
 ```
 
@@ -417,6 +419,33 @@ ferro config path
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
+## `ferro formula`
+
+```sh
+ferro formula new <name> [--version 1.0.0] [-o file]   # <name>.toml by default
+ferro formula digest <file or https://…>               # the SHA-256 to write in it
+ferro formula check <file>...                          # exit code 1 if one is invalid
+```
+
+`new` writes a formula with every section, marked `REPLACE` where it must be filled
+in; it never overwrites a file. `digest` gives the SHA-256 of an artifact, from a
+file or downloaded over HTTPS (and thrown away). `check` applies every check of the
+[format](../formulas/README.md#checks) and tells, for each platform the formula
+supports, whether it installs a precompiled binary, builds from source, or has
+nothing to install. A formula still holding the placeholders of the template is
+refused.
+
+## `ferro completions <shell>`
+
+Prints the completion script of `bash`, `zsh`, `fish`, `elvish` or `powershell`:
+commands, options and their values. It needs no installation of FERRO.
+
+```sh
+ferro completions bash > ~/.local/share/bash-completion/completions/ferro
+ferro completions zsh > ~/.zfunc/_ferro        # with fpath+=(~/.zfunc) before compinit
+ferro completions fish > ~/.config/fish/completions/ferro.fish
+```
+
 ## Environment
 
 | Variable | Effect |
@@ -425,8 +454,8 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.11 yet
+## Not in 0.12 yet
 
-`formula`, `services`, `ui` and `completions` belong to the next
+`services` and `ui` belong to the next
 phases: see the
 [roadmap](../development/README.md#roadmap).

@@ -234,6 +234,58 @@ impl Ferro {
         })?)
     }
 
+    /// The SHA-256 of an artifact, for a formula (`ferro formula digest`): a file of
+    /// this machine, or an HTTPS address, downloaded and thrown away. Returns the
+    /// digest and the size.
+    pub fn artifact_digest(&self, source: &str) -> Result<(String, u64), Error> {
+        let io = |action, path: &Path, source| Error::Io {
+            action,
+            path: path.display().to_string(),
+            source,
+        };
+        if !source.contains("://") {
+            let path = Path::new(source);
+            let size = std::fs::metadata(path)
+                .map_err(|e| io("read", path, e))?
+                .len();
+            let digest =
+                ferro_security::hash_file(path).map_err(ferro_installer::InstallError::from)?;
+            return Ok((digest.to_string(), size));
+        }
+        let downloads = self.paths.downloads();
+        std::fs::create_dir_all(&downloads).map_err(|e| io("create", &downloads, e))?;
+        let temporary = downloads.join(format!("digest-{}", std::process::id()));
+        let result = self
+            .downloader()?
+            .download(source, &temporary, &mut |_, _| {});
+        let _ = std::fs::remove_file(&temporary);
+        let downloaded = result?;
+        Ok((downloaded.sha256.to_string(), downloaded.bytes))
+    }
+
+    /// What a formula file gives on each platform: `(platform, how)`, where `how` is
+    /// `binary`, `build` or `none`.
+    pub fn formula_platforms(formula: &Formula) -> Vec<(String, &'static str)> {
+        let mut platforms = Vec::new();
+        for os in &formula.platform.os {
+            for arch in &formula.platform.arch {
+                let platform = Platform {
+                    os: *os,
+                    arch: *arch,
+                };
+                let how = if formula.binary_for(platform).is_some() {
+                    "binary"
+                } else if plan::buildable(formula) {
+                    "build"
+                } else {
+                    "none"
+                };
+                platforms.push((platform.to_string(), how));
+            }
+        }
+        platforms
+    }
+
     /// The commands a build of `formula` runs, as they are shown before it runs.
     /// How builds from source are isolated, as `build.sandbox` asks and the system
     /// allows: `Ok(None)` when they run without isolation.

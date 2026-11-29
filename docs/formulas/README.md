@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.9 reads it.
+format. This is schema 1, as FERRO 0.12 reads it.
 
 ```toml
 schema = 1
@@ -165,6 +165,14 @@ A formula is refused, with every problem listed, when:
 - `install.bin` is empty, names a command twice, or has a path that is absolute or contains `..`;
 - a dependency is not a valid name or requirement, is listed twice, or is the package itself;
 - `[build]` has an unknown `system`, a `custom` build has no `command`, the `[source]` is missing or is not an `archive`, `install.artifacts` is empty or has a path outside the sources, or a command of `install.bin` is not one of the artifacts.
+
+## Writing a formula
+
+```sh
+ferro formula new tool --version 1.4.0      # tool.toml, every section to fill in
+ferro formula digest https://example.org/tool-1.4.0-x86_64-linux.tar.gz
+ferro formula check tool.toml                # problems, and what each platform gets
+```
 
 ## Using your own formulas
 
