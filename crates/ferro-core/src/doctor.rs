@@ -149,6 +149,61 @@ impl Ferro {
             ));
         }
 
+        // Signed registries: each signature holds, and none expires soon.
+        let signed: Vec<_> = self
+            .db
+            .taps()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|tap| tap.key.is_some())
+            .collect();
+        if !signed.is_empty() || self.config.security.require_signatures {
+            let soon = ferro_db::now() + 14 * 86_400;
+            let mut invalid = Vec::new();
+            let mut expiring = Vec::new();
+            for tap in &signed {
+                match self.check(tap) {
+                    Ok(verified) => {
+                        if ferro_model::parse_date(&verified.expires).is_some_and(|at| at <= soon) {
+                            expiring.push(format!("{} (until {})", tap.name, verified.expires));
+                        }
+                    }
+                    Err(error) => invalid.push(format!("{}: {error}", tap.name)),
+                }
+            }
+            let required = if self.config.security.require_signatures {
+                ", unsigned registries are not used"
+            } else {
+                ""
+            };
+            checks.push(if !invalid.is_empty() {
+                Check::new(
+                    "signatures",
+                    Status::Failure,
+                    format!("not used, the signature fails: {}", invalid.join("; ")),
+                )
+            } else if !expiring.is_empty() {
+                Check::new(
+                    "signatures",
+                    Status::Warning,
+                    format!(
+                        "expiring within 14 days, the registry must be signed again: {}",
+                        expiring.join(", ")
+                    ),
+                )
+            } else {
+                Check::new(
+                    "signatures",
+                    Status::Ok,
+                    format!(
+                        "{} signed registr{} verified{required}",
+                        signed.len(),
+                        if signed.len() == 1 { "y" } else { "ies" }
+                    ),
+                )
+            });
+        }
+
         checks.push(self.check_packages());
 
         // An operation that never finished: FERRO was interrupted.

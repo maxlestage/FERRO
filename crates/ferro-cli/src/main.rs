@@ -12,7 +12,7 @@ use ferro_core::{Ferro, InstallOptions, Status, Target};
 use ferro_logging::Verbosity;
 use serde_json::json;
 
-use args::{CacheCommand, Cli, Command, ConfigCommand, TapCommand};
+use args::{CacheCommand, Cli, Command, ConfigCommand, KeyCommand, TapCommand};
 use output::Output;
 
 fn main() -> ExitCode {
@@ -37,6 +37,44 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             out.line(&format!("ferro {} ({platform})", ferro_core::VERSION));
         }
         return Ok(ExitCode::SUCCESS);
+    }
+    // Keys and signatures are for those who publish registries: no installation needed.
+    match &cli.command {
+        Command::Key { command } => {
+            let (file, public) = match command {
+                KeyCommand::Generate { file } => (file, ferro_core::generate_key(file)?),
+                KeyCommand::Public { file } => (file, ferro_core::public_key(file)?),
+            };
+            if out.json {
+                out.json(&json!({ "file": file, "public_key": public.to_string() }));
+            } else {
+                if matches!(command, KeyCommand::Generate { .. }) {
+                    out.done(
+                        &file.display().to_string(),
+                        "created: keep this file secret, never commit it",
+                    );
+                }
+                out.line(&public.to_string());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Tap {
+            command:
+                TapCommand::Sign {
+                    directory,
+                    key,
+                    days,
+                },
+        } => {
+            let signed = ferro_core::sign_registry(directory, key, *days)?;
+            if out.json {
+                out.json(&signed);
+            } else {
+                out.signed(&directory.display().to_string(), &signed);
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
     }
 
     let paths = Paths::resolve()?;
@@ -305,9 +343,9 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     out.taps(&taps);
                 }
             }
-            TapCommand::Add { name, source } => {
+            TapCommand::Add { name, source, key } => {
                 out.step(&format!("Fetching {source}..."));
-                let info = ferro.tap_add(name, source)?;
+                let info = ferro.tap_add(name, source, key.as_deref())?;
                 if out.json {
                     out.json(&info);
                 } else {
@@ -331,7 +369,17 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 }
             }
             TapCommand::Update { name } => update(&mut ferro, name.as_deref(), out)?,
+            TapCommand::Verify { name } => {
+                let verified = ferro.tap_verify(name)?;
+                if out.json {
+                    out.json(&verified);
+                } else {
+                    out.signed(name, &verified);
+                }
+            }
+            TapCommand::Sign { .. } => unreachable!("handled above"),
         },
+        Command::Key { .. } => unreachable!("handled above"),
         Command::History { limit } => {
             let history = ferro.history(*limit)?;
             if out.json {

@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Write};
 use ferro_config::{Color, Config};
 use ferro_core::{
     CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, Rollback, RollbackAction,
-    SearchResult, Status, Step, TapInfo, TapUpdate,
+    SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::json;
@@ -352,19 +352,35 @@ impl Output {
     pub fn taps(&self, taps: &[TapInfo]) {
         for info in taps {
             self.line(&format!(
-                "{:<14} {:<9} {:>3} formula(s)  {}",
+                "{:<14} {:<9} {:>3} formula(s)  {}{}",
                 info.tap.name,
                 info.tap.kind.as_str(),
                 info.formulas,
-                info.tap.source
+                info.tap.source,
+                match &info.signature {
+                    Some(SignatureStatus::Valid(_)) => "  (signed)".to_owned(),
+                    Some(SignatureStatus::Invalid { .. }) => {
+                        format!("  {}", self.paint(RED, "(signature invalid)"))
+                    }
+                    None => String::new(),
+                }
             ));
         }
     }
 
     pub fn tap_added(&self, info: &TapInfo) {
+        let signed = match &info.signature {
+            Some(SignatureStatus::Valid(verified)) => {
+                format!(
+                    ", signed (version {}, valid until {})",
+                    verified.version, verified.expires
+                )
+            }
+            _ => String::new(),
+        };
         self.done(
             &info.tap.name,
-            &format!("added, {} formula(s)", info.formulas),
+            &format!("added, {} formula(s){signed}", info.formulas),
         );
         for warning in &info.warnings {
             eprintln!(
@@ -382,6 +398,26 @@ impl Output {
         row("Kind:", tap.kind.as_str().to_owned());
         row("Source:", tap.source.clone());
         row("Formulas:", info.formulas.to_string());
+        match &info.signature {
+            Some(SignatureStatus::Valid(verified)) => row(
+                "Signature:",
+                format!(
+                    "valid, {} (version {}, signed {}, valid until {})",
+                    verified.key, verified.version, verified.signed_at, verified.expires
+                ),
+            ),
+            Some(SignatureStatus::Invalid { key, problem }) => row(
+                "Signature:",
+                format!(
+                    "{} {problem} (key {key}): none of its formulas are used",
+                    self.paint(RED, "INVALID:")
+                ),
+            ),
+            None if tap.kind != ferro_model::TapKind::Embedded => {
+                row("Signature:", "none (added without --key)".to_owned())
+            }
+            None => row("Signature:", "part of the ferro binary".to_owned()),
+        }
         if tap.added_at > 0 {
             row("Added:", format_timestamp(tap.added_at));
             row("Refreshed:", format_timestamp(tap.updated_at));
@@ -397,6 +433,21 @@ impl Output {
         for warning in &info.warnings {
             row("Unusable:", warning.replace('\n', " "));
         }
+    }
+
+    /// A registry that was signed, or whose signature holds.
+    pub fn signed(&self, name: &str, verified: &Verified) {
+        self.done(
+            name,
+            &format!(
+                "signed by {}: version {}, {} file(s), signed {}, valid until {}",
+                verified.key,
+                verified.version,
+                verified.files,
+                verified.signed_at,
+                verified.expires
+            ),
+        );
     }
 
     pub fn updated(&self, report: &[TapUpdate]) {

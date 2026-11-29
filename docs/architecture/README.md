@@ -3,7 +3,7 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.6)
+## Crates (0.7)
 
 | Crate | Responsibility |
 |---|---|
@@ -13,14 +13,14 @@ understood, tested and replaced on its own.
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-db` | The local state in SQLite, with schema migrations |
 | `ferro-formula` | Reading and validating formulas (FFM) |
-| `ferro-registry` | Finding formulas: the embedded official registry, local registries |
+| `ferro-registry` | Finding formulas: the embedded official registry, local registries; signed manifests (`ferro tap sign`), checked when registries are read |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, logs, collecting the artifacts |
 | `ferro-downloader` | HTTPS downloads: time limits, retries, resume |
 | `ferro-cache` | Verified artifacts, kept by SHA-256 |
 | `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip` |
-| `ferro-security` | SHA-256 digests and the policy for addresses |
+| `ferro-security` | SHA-256 digests, Ed25519 keys and signatures, the policy for addresses |
 | `ferro-platform` | What depends on the operating system |
 | `ferro-logging` | Logs, to the terminal and to `logs/ferro.log` |
 | `ferro-testkit` | Test helpers: a local HTTP server, archives built in memory |
@@ -44,6 +44,7 @@ flowchart TD
     INST --> DB
     DOWN --> SEC["ferro-security"]
     CACHE --> SEC
+    REG --> SEC
     FORMULA --> SEC
     CONFIG --> PLATFORM["ferro-platform"]
     FORMULA --> MODEL["ferro-model"]
@@ -107,4 +108,4 @@ SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
 | `dependencies` | What each installed package needs |
 | `transactions` | The history: action, package, version, status, dates, reason of a failure; since schema 4, a snapshot (the formula installed or removed, and the version replaced) and the links between an operation and its rollback |
 | `pins` | Packages held at a version (schema 2) |
-| `taps` | Registries added with `ferro tap add`: kind, source, dates (schema 3) |
+| `taps` | Registries added with `ferro tap add`: kind, source, dates (schema 3); the public key of a signed one and the highest manifest version seen (schema 5) |

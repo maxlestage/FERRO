@@ -1,8 +1,8 @@
 # Commands
 
-FERRO 0.6 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.7 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
-you add.
+you add, signed or not.
 
 ```sh
 ferro install ripgrep fd      # install packages
@@ -17,6 +17,7 @@ ferro autoremove              # remove dependencies nothing needs
 ferro cleanup                 # remove leftovers and unused cached files
 ferro cache info              # the cache of downloaded artifacts
 ferro tap add community https://example.org/registry.git   # add a registry
+ferro tap add community https://example.org/registry.git --key ed25519:…   # a signed one
 ferro update                  # refresh the registries
 ferro history                 # what was done
 ferro rollback                # undo the last operation
@@ -169,10 +170,12 @@ the installed package it belongs to (or `unused`). `clean`: the same as
 
 ```sh
 ferro tap list
-ferro tap add <name> <source>
+ferro tap add <name> <source> [--key <public key>]
 ferro tap info <name>
+ferro tap verify <name>
 ferro tap update [name]
 ferro tap remove <name> [--force]
+ferro tap sign <directory> --key <file> [--days 90]
 ```
 
 A registry is a directory laid out as `formulas/<package>/<file>.toml` (see
@@ -195,6 +198,43 @@ came from it.
 
 `ferro tap remove` refuses while packages installed from the registry remain;
 `--force` removes it anyway: they stay installed, but are no longer upgraded.
+
+### Signed registries
+
+A registry added with `--key` must be signed with that key. Its signature is checked
+before it is added, before a refresh replaces it, and each time FERRO reads it:
+
+| What happens | What FERRO does |
+|---|---|
+| Signed with another key, a manifest edited by hand | Refused when added; when refreshed, the previous copy stays |
+| A file under `formulas/` changed, added or removed since the signing | The whole registry is left out (`tap info` says why, `doctor` fails) |
+| An older manifest than one already seen (a rollback, a replayed copy) | Refused; the newer copy stays |
+| The signature expired (frozen metadata) | The registry is left out until it is signed again |
+
+`ferro tap verify <name>` checks it now and shows the key, the version, the date of
+signing and the expiry. With `ferro config set security.require_signatures true`,
+registries without a key are not used at all, and `tap add` asks for `--key`. The
+official registry is part of the `ferro` binary: it is as trustworthy as the binary.
+
+To publish a signed registry:
+
+```sh
+ferro key generate ~/.ferro-signing.key     # once: prints the public key to publish
+ferro tap sign ./my-registry --key ~/.ferro-signing.key --days 90
+```
+
+`ferro tap sign` writes `ferro-registry.toml` (every file under `formulas/` with its
+SHA-256, a version one higher than the previous one, and an expiry date) and
+`ferro-registry.sig` (its Ed25519 signature). Commit both with the formulas, and sign
+again after any change and before the expiry. Keep the key file secret, out of the
+repository: whoever has it can sign in your name. See
+[the format](../formulas/README.md#signed-registries).
+
+## `ferro key generate|public <file>`
+
+`generate` creates a signing key in a new file, readable only by you (it never
+overwrites one), and prints its public key, `ed25519:` and 64 hexadecimal characters.
+`public` prints the public key of an existing key file.
 
 ## `ferro update [registry]`
 
@@ -259,6 +299,7 @@ ferro config path
 | `cache.enabled` | `true` | Keep verified artifacts to install them again without downloading |
 | `build.enabled` | `true` | Allow builds from source (each one is still shown and accepted) |
 | `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |
+| `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
 ## Environment
@@ -269,7 +310,7 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.6 yet
+## Not in 0.7 yet
 
 `formula`, `services`, `bundle`, `ui` and `completions` belong to the next
 phases: see the
