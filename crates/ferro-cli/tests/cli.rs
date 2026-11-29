@@ -900,3 +900,67 @@ fn audit_checks_installed_files() {
     );
     assert!(world.fails(&["audit", "nothing"]).contains("nothing"));
 }
+
+#[test]
+fn trust_policies_and_key_rotation() {
+    let world = World::new();
+    let registry = world.dir.path().join("mine");
+    ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "mine",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+    let directory = registry.to_str().unwrap();
+    world.ok(&["tap", "add", "mine", directory]);
+
+    let policy = world.ok(&["tap", "policy", "mine"]);
+    assert!(
+        policy.contains("any HTTPS host") && policy.contains("allowed"),
+        "{policy}"
+    );
+    let policy = world.json(&[
+        "tap",
+        "policy",
+        "mine",
+        "--builds",
+        "deny",
+        "--hosts",
+        "example.org,github.com",
+    ]);
+    assert_eq!(policy["allow_builds"], false);
+    assert_eq!(policy["hosts"][1], "github.com");
+    assert!(
+        world
+            .ok(&["tap", "info", "mine"])
+            .contains("builds denied, artifacts from example.org, github.com")
+    );
+    let refused = world.fails(&["install", "tool"]);
+    assert!(refused.contains("not on a host the policy"), "{refused}");
+    world.ok(&["tap", "policy", "mine", "--hosts", "any"]);
+    world.ok(&["install", "tool"]);
+
+    // A key given afterwards: the registry must verify with it.
+    let key = world.dir.path().join("signing.key");
+    let public = world.ok(&["key", "generate", key.to_str().unwrap()]);
+    let public = public.lines().last().unwrap();
+    assert!(
+        world
+            .fails(&["tap", "key", "mine", public])
+            .contains("cannot be trusted")
+    );
+    world.ok(&["tap", "sign", directory, "--key", key.to_str().unwrap()]);
+    assert!(
+        world
+            .ok(&["tap", "key", "mine", public])
+            .contains("now signed with")
+    );
+    assert!(world.ok(&["tap", "list"]).contains("(signed)"));
+    assert!(
+        world
+            .ok(&["tap", "key", "mine", "--remove"])
+            .contains("no longer signed")
+    );
+}

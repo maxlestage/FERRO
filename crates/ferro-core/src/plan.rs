@@ -290,6 +290,12 @@ impl Ferro {
                     name: decision.name.clone(),
                 });
             }
+            if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
+                return Err(Error::Policy {
+                    name: decision.name.clone(),
+                    reason,
+                });
+            }
             plan.steps.push(PlanStep {
                 build,
                 formula,

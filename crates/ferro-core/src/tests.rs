@@ -254,7 +254,17 @@ fn only_one_ferro_changes_an_installation_at_a_time() {
         "reading is always possible"
     );
     drop(first);
-    second.uninstall("tool", false).unwrap();
+    // Released. Other tests of this process start programs in parallel: one of them
+    // may hold a copy of the lock for an instant, until it starts.
+    let mut result = second.uninstall("tool", false);
+    for _ in 0..50 {
+        if !matches!(result, Err(Error::Busy)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        result = second.uninstall("tool", false);
+    }
+    result.unwrap();
 }
 
 #[test]
@@ -1444,4 +1454,144 @@ fn a_package_from_a_signed_registry_records_its_key() {
         "{:?}",
         audit.notes
     );
+}
+
+#[test]
+fn trust_policies_limit_builds_and_hosts() {
+    let world = World::new();
+    let directory = world.dir.path().join("mine");
+    ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "mine",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+    ferro_testkit::publish_source_tool(&world.server, world.dir.path(), "mine", "maker", "1.0.0");
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), None)
+        .unwrap();
+    assert!(matches!(
+        ferro.tap_policy("official", Some(false), None),
+        Err(Error::OfficialTap)
+    ));
+
+    // No builds from this registry: refused before anything happens.
+    let tap = ferro.tap_policy("mine", Some(false), None).unwrap();
+    assert!(!tap.allow_builds);
+    let error = ferro
+        .plan_install(&targets(&["maker"]), InstallOptions::default())
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Policy { .. }) && error.to_string().contains("builds"),
+        "{error}"
+    );
+    ferro
+        .plan_install(&targets(&["tool"]), InstallOptions::default())
+        .unwrap();
+
+    // Artifacts from other hosts only: refused; this one allowed (and its subdomains).
+    ferro
+        .tap_policy("mine", Some(true), Some(vec!["example.org".to_owned()]))
+        .unwrap();
+    let error = ferro
+        .plan_install(&targets(&["tool"]), InstallOptions::default())
+        .unwrap_err();
+    assert!(error.to_string().contains("example.org"), "{error}");
+    let tap = ferro
+        .tap_policy(
+            "mine",
+            None,
+            Some(vec!["*.example.org".to_owned(), "127.0.0.1".to_owned()]),
+        )
+        .unwrap();
+    assert_eq!(
+        tap.hosts.as_deref(),
+        Some(&["example.org".to_owned(), "127.0.0.1".to_owned()][..])
+    );
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    assert!(matches!(
+        ferro.tap_policy("mine", None, Some(vec!["not a host".to_owned()])),
+        Err(Error::InvalidHost(_))
+    ));
+
+    // A stricter policy afterwards: the audit says so.
+    ferro
+        .tap_policy("mine", None, Some(vec!["example.org".to_owned()]))
+        .unwrap();
+    let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
+    assert_eq!(audit.status, Status::Warning);
+    assert!(
+        audit.notes.iter().any(|n| n.contains("no longer allowed")),
+        "{:?}",
+        audit.notes
+    );
+    // Any host again.
+    assert_eq!(
+        ferro
+            .tap_policy("mine", None, Some(Vec::new()))
+            .unwrap()
+            .hosts,
+        None
+    );
+}
+
+#[test]
+fn a_registry_key_is_rotated_and_removed() {
+    let world = World::new();
+    let old = world.dir.path().join("old.key");
+    let new = world.dir.path().join("new.key");
+    let old_public = generate_key(&old).unwrap().to_string();
+    let new_public = generate_key(&new).unwrap().to_string();
+    let directory = world.dir.path().join("mine");
+    ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "mine",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+    sign_registry(&directory, &old, 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&old_public))
+        .unwrap();
+
+    // The new key does not verify the registry yet: refused, the old one stays.
+    assert!(matches!(
+        ferro.tap_key("mine", Some(&new_public)),
+        Err(Error::Untrusted { .. })
+    ));
+    assert_eq!(
+        ferro.db.tap("mine").unwrap().unwrap().key.as_deref(),
+        Some(old_public.as_str())
+    );
+    // Signed again with the new key (version 2): accepted.
+    sign_registry(&directory, &new, 30).unwrap();
+    let tap = ferro.tap_key("mine", Some(&new_public)).unwrap();
+    assert_eq!(
+        (tap.key.as_deref(), tap.signed_version),
+        (Some(new_public.as_str()), 2)
+    );
+    assert_eq!(package_names(&ferro, "mine"), ["tool 1.0.0"]);
+
+    // Unsigned again: allowed, unless signatures are required.
+    ferro
+        .set_config("security.require_signatures", "true")
+        .unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    assert!(matches!(
+        ferro.tap_key("mine", None),
+        Err(Error::SignatureRequired(_))
+    ));
+    ferro
+        .set_config("security.require_signatures", "false")
+        .unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    assert_eq!(ferro.tap_key("mine", None).unwrap().key, None);
 }
