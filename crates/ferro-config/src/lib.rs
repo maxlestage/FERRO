@@ -9,5 +9,6 @@ mod settings;
 
 pub use paths::Paths;
 pub use settings::{
-    BuildSettings, CONFIG_SCHEMA, Color, Config, ConfigError, Sandbox, SecuritySettings,
+    Attestations, BuildSettings, CONFIG_SCHEMA, Color, Config, ConfigError, Sandbox,
+    SecuritySettings, ServiceHardening, ServicesSettings,
 };

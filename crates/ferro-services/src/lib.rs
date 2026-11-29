@@ -71,6 +71,41 @@ pub struct Spec {
     pub directory: PathBuf,
     /// Where its output goes.
     pub log: PathBuf,
+    /// How much the manager confines it.
+    pub hardening: Hardening,
+    /// The home directory: read-only for the service, but for its directory and
+    /// its log.
+    pub home: PathBuf,
+    /// Files and directories it must not see at all (keys, credentials).
+    pub secrets: Vec<PathBuf>,
+}
+
+/// How a service is confined by its manager.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Hardening {
+    /// All the manager offers: the system and the home directory read-only but
+    /// for its own directory and log, secrets hidden, a private `/tmp` and devices
+    /// (systemd), a sandbox profile (launchd); no new privileges.
+    #[default]
+    Full,
+    /// What needs no namespace (systemd): no new privileges, no SUID files, no
+    /// real-time scheduling, native system calls only, files private to the user.
+    Basic,
+}
+
+impl Hardening {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Hardening::Full => "full",
+            Hardening::Basic => "basic",
+        }
+    }
+}
+
+impl fmt::Display for Hardening {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// What a service is doing.
@@ -225,7 +260,9 @@ impl Manager {
 
     /// Starts a service, and at every login from now on. Starting a started service
     /// replaces its description and restarts it.
-    pub fn start(&self, spec: &Spec) -> Result<(), ServiceError> {
+    /// Returns the hardening it runs with: the one asked for, or `Basic` where the
+    /// system cannot give more.
+    pub fn start(&self, spec: &Spec) -> Result<Hardening, ServiceError> {
         let file = self.file(&spec.package);
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent).map_err(|e| io("create", parent, e))?;
@@ -240,7 +277,33 @@ impl Manager {
                 fs::write(&file, self.render(spec)).map_err(|e| io("write", &file, e))?;
                 run("systemctl", &["--user", "daemon-reload"])?;
                 run("systemctl", &["--user", "enable", &unit])?;
-                run("systemctl", &["--user", "restart", &unit])?;
+                if let Err(error) = run("systemctl", &["--user", "restart", &unit]) {
+                    // 226/NAMESPACE: this system gives the user manager no namespace
+                    // (no unprivileged user namespaces). The rest of the hardening
+                    // still applies.
+                    let status = run(
+                        "systemctl",
+                        &[
+                            "--user",
+                            "show",
+                            "--property=ExecMainStatus",
+                            "--value",
+                            &unit,
+                        ],
+                    )
+                    .unwrap_or_default();
+                    if spec.hardening != Hardening::Full || status.trim() != "226" {
+                        return Err(error);
+                    }
+                    let basic = Spec {
+                        hardening: Hardening::Basic,
+                        ..spec.clone()
+                    };
+                    fs::write(&file, self.render(&basic)).map_err(|e| io("write", &file, e))?;
+                    run("systemctl", &["--user", "daemon-reload"])?;
+                    run("systemctl", &["--user", "restart", &unit])?;
+                    return Ok(Hardening::Basic);
+                }
             }
             Manager::Launchd { uid, .. } => {
                 // A loaded agent is unloaded first: launchd reads its file at load.
@@ -250,7 +313,20 @@ impl Manager {
                 run("launchctl", &["bootstrap", &format!("gui/{uid}"), &path])?;
             }
         }
-        Ok(())
+        Ok(spec.hardening)
+    }
+
+    /// The hardening of the service FERRO started for `package`, as its file says:
+    /// `None` when it was not started, or by a FERRO older than 0.31.
+    pub fn hardening(&self, package: &str) -> Option<Hardening> {
+        let text = fs::read_to_string(self.file(package)).ok()?;
+        if text.contains("ProtectSystem=strict") || text.contains("/usr/bin/sandbox-exec") {
+            Some(Hardening::Full)
+        } else if text.contains("NoNewPrivileges=yes") || text.contains("<key>Umask</key>") {
+            Some(Hardening::Basic)
+        } else {
+            None
+        }
     }
 
     /// Stops a service and forgets it: it no longer starts at login.
@@ -341,6 +417,41 @@ fn systemd_unit(spec: &Spec) -> String {
             systemd_quote(&format!("{name}={value}"))
         ));
     }
+    unit.push_str(
+        "# Hardening: no new privileges, no SUID files, native system calls only.\n\
+         NoNewPrivileges=yes\n\
+         RestrictSUIDSGID=yes\n\
+         RestrictRealtime=yes\n\
+         LockPersonality=yes\n\
+         SystemCallArchitectures=native\n\
+         UMask=0077\n",
+    );
+    if spec.hardening == Hardening::Full {
+        let log_directory = spec.log.parent().unwrap_or(&spec.log);
+        unit.push_str(&format!(
+            "# The system and the home directory read-only, but for its directory and\n\
+             # its log; secrets hidden; its own /tmp and devices.\n\
+             ProtectSystem=strict\n\
+             ProtectHome=read-only\n\
+             ReadWritePaths={} {}\n\
+             PrivateTmp=yes\n\
+             PrivateDevices=yes\n\
+             ProtectKernelTunables=yes\n\
+             ProtectKernelModules=yes\n\
+             ProtectControlGroups=yes\n",
+            systemd_quote(&spec.directory.display().to_string()),
+            systemd_quote(&log_directory.display().to_string()),
+        ));
+        if !spec.secrets.is_empty() {
+            // `-`: a path that does not exist is not an error.
+            let hidden: Vec<String> = spec
+                .secrets
+                .iter()
+                .map(|path| format!("-{}", systemd_quote(&path.display().to_string())))
+                .collect();
+            unit.push_str(&format!("InaccessiblePaths={}\n", hidden.join(" ")));
+        }
+    }
     unit.push_str("\n[Install]\nWantedBy=default.target\n");
     unit
 }
@@ -354,11 +465,42 @@ fn xml(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+/// `"…"` for a sandbox profile: backslashes and quotes escaped.
+fn sandbox_quote(path: &Path) -> String {
+    let text = path.display().to_string();
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The sandbox profile of a service (macOS): everything allowed but writing in
+/// the home directory (except its directory and its log) and touching secrets.
+pub fn seatbelt_profile(spec: &Spec) -> String {
+    let log_directory = spec.log.parent().unwrap_or(&spec.log);
+    let mut profile = format!(
+        "(version 1)\n(allow default)\n(deny file-write* (subpath {}))\n(allow file-write* (subpath {}) (subpath {}))\n",
+        sandbox_quote(&spec.home),
+        sandbox_quote(&spec.directory),
+        sandbox_quote(log_directory),
+    );
+    for secret in &spec.secrets {
+        profile.push_str(&format!(
+            "(deny file-read* file-write* (subpath {}))\n",
+            sandbox_quote(secret)
+        ));
+    }
+    profile
+}
+
 fn launchd_plist(label: &str, spec: &Spec) -> String {
-    let mut arguments = format!(
+    let mut arguments = String::new();
+    if spec.hardening == Hardening::Full {
+        for argument in ["/usr/bin/sandbox-exec", "-p", &seatbelt_profile(spec)] {
+            arguments.push_str(&format!("    <string>{}</string>\n", xml(argument)));
+        }
+    }
+    arguments.push_str(&format!(
         "    <string>{}</string>\n",
         xml(&spec.program.display().to_string())
-    );
+    ));
     for arg in &spec.args {
         arguments.push_str(&format!("    <string>{}</string>\n", xml(arg)));
     }
@@ -398,6 +540,8 @@ fn launchd_plist(label: &str, spec: &Spec) -> String {
   <key>EnvironmentVariables</key>
   <dict>
 {environment}  </dict>
+  <key>Umask</key>
+  <integer>63</integer>
   <key>StandardOutPath</key>
   <string>{log}</string>
   <key>StandardErrorPath</key>
@@ -429,6 +573,9 @@ mod tests {
             environment: BTreeMap::from([("WEB_MODE".to_owned(), "a<b".to_owned())]),
             directory: PathBuf::from("/home/me/.ferro/var/web"),
             log: PathBuf::from("/home/me/.ferro/logs/web.log"),
+            hardening: Hardening::Full,
+            home: PathBuf::from("/home/me"),
+            secrets: vec![PathBuf::from("/home/me/.ssh")],
         }
     }
 
@@ -547,6 +694,73 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stdout)
         );
+    }
+
+    #[test]
+    fn services_are_hardened_by_their_manager() {
+        let systemd = Manager::Systemd {
+            directory: PathBuf::from("/tmp/units"),
+        };
+        let unit = systemd.render(&spec());
+        for line in [
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+            "ProtectHome=read-only",
+            r#"ReadWritePaths="/home/me/.ferro/var/web" "/home/me/.ferro/logs""#,
+            "PrivateTmp=yes",
+            r#"InaccessiblePaths=-"/home/me/.ssh""#,
+        ] {
+            assert!(unit.contains(line), "{line}\n{unit}");
+        }
+        let basic = systemd.render(&Spec {
+            hardening: Hardening::Basic,
+            ..spec()
+        });
+        assert!(basic.contains("NoNewPrivileges=yes") && !basic.contains("ProtectSystem"));
+
+        let launchd = Manager::Launchd {
+            directory: PathBuf::from("/tmp/agents"),
+            uid: "501".to_owned(),
+        };
+        let agent = launchd.render(&spec());
+        assert!(agent.contains("<string>/usr/bin/sandbox-exec</string>"));
+        let profile = seatbelt_profile(&spec());
+        assert!(profile.contains(r#"(deny file-write* (subpath "/home/me"))"#));
+        assert!(profile.contains(r#"(deny file-read* file-write* (subpath "/home/me/.ssh"))"#));
+    }
+
+    /// On macOS, the profile really confines: writing in the home directory is
+    /// refused, in its own directory allowed, secrets unreadable.
+    #[test]
+    fn the_sandbox_of_a_service_confines_it() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let dir = ferro_testkit::TempDir::new("sandboxed-service");
+        let home = dir.path().canonicalize().unwrap();
+        let own = home.join(".ferro/var/web");
+        let secret = home.join(".ssh");
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(&secret).unwrap();
+        fs::write(secret.join("id"), "key").unwrap();
+        let spec = Spec {
+            home: home.clone(),
+            directory: own.clone(),
+            log: home.join(".ferro/logs/web.log"),
+            secrets: vec![secret.clone()],
+            ..spec()
+        };
+        let sh = |script: String| {
+            Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", &seatbelt_profile(&spec), "/bin/sh", "-c", &script])
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(sh(format!("echo ok > '{}/out'", own.display())));
+        assert!(!sh(format!("echo no > '{}/planted'", home.display())));
+        assert!(!sh(format!("cat '{}/id'", secret.display())));
+        assert!(!home.join("planted").exists());
     }
 
     #[test]

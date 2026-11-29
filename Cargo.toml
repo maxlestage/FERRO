@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.29.0"
+version = "0.31.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -16,6 +16,7 @@ publish = false
 
 [workspace.dependencies]
 ferro-archive = { path = "crates/ferro-archive" }
+ferro-attest = { path = "crates/ferro-attest" }
 ferro-build = { path = "crates/ferro-build" }
 ferro-services = { path = "crates/ferro-services" }
 ferro-tui = { path = "crates/ferro-tui" }
@@ -47,6 +48,10 @@ serde = { version = "1", features = ["derive"] }                      # formulas
 serde_json = "1"                                                      # --json
 sha2 = "0.11"                                                         # integrity of artifacts
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }  # signatures of registries
+base64 = "0.23"                                                       # attestations (Sigstore bundles)
+ecdsa = { version = "0.17", default-features = false, features = ["der", "algorithm"] }  # attestations: certificates and signatures
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }   # attestations: keys of signers and of the log
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }   # attestations: keys of the certificate authority
 getrandom = "0.4"                                                     # signing keys
 tar = "0.4"                                                           # tar archives
 thiserror = "2"                                                       # error types

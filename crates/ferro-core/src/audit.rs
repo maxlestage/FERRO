@@ -28,6 +28,9 @@ pub struct Provenance {
     pub repository: Option<String>,
     /// Where its artifact came from, compared with that repository.
     pub origin: ferro_model::Origin,
+    /// The build attestation of its artifact, verified at installation: who built
+    /// it, where and from which commit.
+    pub attestation: Option<ferro_attest::Attestation>,
 }
 
 impl Provenance {
@@ -46,6 +49,10 @@ impl Provenance {
             built: package.built,
             origin: ferro_model::origin(&package.source_url, repository.as_deref()),
             repository,
+            attestation: package
+                .attestation
+                .as_deref()
+                .and_then(|text| serde_json::from_str(text).ok()),
         }
     }
 }
@@ -88,6 +95,155 @@ impl Ferro {
             .iter()
             .map(|package| self.audit_one(package))
             .collect()
+    }
+
+    /// Audits the installed packages named, or all of them, against their
+    /// registry too: the artifact its formula names is verified again (from the
+    /// cache, or downloaded), extracted aside, and its files compared with those on
+    /// disk and with those FERRO recorded. A change hidden in FERRO's database as
+    /// well is found; one in the registry's signed formula is not possible.
+    pub fn audit_deep(
+        &self,
+        names: &[String],
+        progress: &mut dyn ferro_installer::Progress,
+    ) -> Result<Vec<Audit>, Error> {
+        let mut audits = self.audit(names)?;
+        let downloader = self.downloader()?;
+        let cache = self
+            .config
+            .cache
+            .enabled
+            .then(|| ferro_cache::ArtifactCache::new(self.paths.cache()));
+        let installer =
+            ferro_installer::Installer::new(&self.paths, &downloader, cache, self.platform);
+        for audit in &mut audits {
+            let package = self.db.installed(&audit.name)?.ok_or_else(|| {
+                Error::Install(ferro_installer::InstallError::NotInstalled {
+                    name: audit.name.clone(),
+                })
+            })?;
+            self.deepen(audit, &package, &installer, progress)?;
+        }
+        Ok(audits)
+    }
+
+    fn deepen(
+        &self,
+        audit: &mut Audit,
+        package: &InstalledPackage,
+        installer: &ferro_installer::Installer<'_>,
+        progress: &mut dyn ferro_installer::Progress,
+    ) -> Result<(), Error> {
+        let fail = |audit: &mut Audit, note: String| {
+            audit.status = Status::Failure;
+            audit.notes.insert(0, note);
+        };
+        if package.built {
+            audit.notes.push(
+                "built from source: there is no artifact of its registry to compare it with (builds are not reproduced)"
+                    .to_owned(),
+            );
+            return Ok(());
+        }
+        // The formula of its registry for this version, or the one FERRO kept.
+        let from_registry = self
+            .registries
+            .formulas()
+            .find(|(registry, formula)| {
+                *registry == package.registry
+                    && formula.package.name == package.name
+                    && formula.package.version == package.version
+            })
+            .map(|(_, formula)| formula.clone());
+        let formula = match from_registry {
+            Some(formula) => formula,
+            None => {
+                let kept = package
+                    .formula
+                    .as_deref()
+                    .and_then(|text| ferro_formula::parse(text, &package.name).ok());
+                let Some(kept) = kept else {
+                    audit.notes.push(format!(
+                        "its registry no longer has {} {}, and FERRO kept no formula: compared with the database only",
+                        package.name, package.version
+                    ));
+                    return Ok(());
+                };
+                if audit.status == Status::Ok {
+                    audit.status = Status::Warning;
+                }
+                audit.notes.push(format!(
+                    "its registry no longer has {} {}: compared with the formula FERRO kept, which is only as trustworthy as its database",
+                    package.name, package.version
+                ));
+                kept
+            }
+        };
+        let Some(binary) = formula.binary_for(self.platform) else {
+            audit.notes.push("its formula has no binary for this machine any more: compared with the database only".to_owned());
+            return Ok(());
+        };
+        if !binary.sha256.eq_ignore_ascii_case(&package.sha256) {
+            fail(
+                audit,
+                format!(
+                    "FERRO's database says its artifact was {}, its formula says {}",
+                    package.sha256, binary.sha256
+                ),
+            );
+        }
+        let reference = installer.reference_files(&formula, progress)?;
+
+        // The files on disk, against the artifact.
+        let directory = self.paths.package_dir(&package.name, &package.version);
+        let present: BTreeMap<String, String> = if directory.is_dir() {
+            ferro_security::digest_tree(&directory)
+                .map_err(ferro_installer::InstallError::from)?
+                .into_iter()
+                .map(|entry| (entry.path, entry.digest))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let push = |list: &mut Vec<String>, path: &str| {
+            if !list.iter().any(|p| p == path) {
+                list.push(path.to_owned());
+            }
+        };
+        for file in &reference {
+            match present.get(&file.path) {
+                None => push(&mut audit.missing, &file.path),
+                Some(digest) if *digest != file.digest => push(&mut audit.changed, &file.path),
+                Some(_) => {}
+            }
+        }
+        for path in present.keys() {
+            if reference.iter().all(|file| file.path != *path) {
+                push(&mut audit.added, path);
+            }
+        }
+        for list in [&mut audit.changed, &mut audit.missing, &mut audit.added] {
+            list.sort();
+        }
+        if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
+            audit.status = Status::Failure;
+        }
+
+        // What FERRO recorded, against the artifact.
+        let mut recorded = self.db.files(&package.name)?;
+        let mut expected = reference;
+        recorded.sort_by(|a, b| a.path.cmp(&b.path));
+        expected.sort_by(|a, b| a.path.cmp(&b.path));
+        if !recorded.is_empty() && recorded != expected {
+            fail(
+                audit,
+                "FERRO's database does not match the artifact of its registry: it was changed since the installation".to_owned(),
+            );
+        }
+        audit
+            .notes
+            .push("compared with the artifact of its registry, verified again".to_owned());
+        Ok(())
     }
 
     fn audit_one(&self, package: &InstalledPackage) -> Result<Audit, Error> {

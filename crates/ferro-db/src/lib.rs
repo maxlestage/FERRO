@@ -30,7 +30,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 10] = [
+const MIGRATIONS: [&str; 11] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -148,6 +148,10 @@ const MIGRATIONS: [&str; 10] = [
         PRIMARY KEY (name, version)
     );
 ",
+    "
+    -- The build attestation of a package's artifact, verified at installation (JSON).
+    ALTER TABLE installed ADD COLUMN attestation TEXT;
+",
 ];
 
 /// Seconds since the Unix epoch.
@@ -219,8 +223,8 @@ impl Database {
         transaction.execute(
             "INSERT INTO installed (name, version, description, license, homepage, registry,
                                     source_url, sha256, explicit, installed_at, formula,
-                                    built, signed_by)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                    built, signed_by, attestation)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 package.name,
                 package.version,
@@ -235,6 +239,7 @@ impl Database {
                 package.formula,
                 package.built,
                 package.signed_by,
+                package.attestation,
             ],
         )?;
         for file in &package.files {
@@ -374,7 +379,8 @@ impl Database {
     ) -> Result<Vec<InstalledPackage>, DbError> {
         let mut statement = self.connection.prepare(&format!(
             "SELECT name, version, description, license, homepage, registry, source_url,
-                    sha256, explicit, installed_at, formula, built, signed_by
+                    sha256, explicit, installed_at, formula, built, signed_by,
+                    attestation
              FROM installed {clause}"
         ))?;
         let mut packages = statement
@@ -395,6 +401,7 @@ impl Database {
                     formula: row.get(10)?,
                     built: row.get(11)?,
                     signed_by: row.get(12)?,
+                    attestation: row.get(13)?,
                     files: Vec::new(),
                 })
             })?
@@ -829,6 +836,7 @@ mod tests {
             formula: Some(format!("# formula of {name}")),
             built: false,
             signed_by: None,
+            attestation: None,
             files: Vec::new(),
         }
     }

@@ -88,6 +88,23 @@ impl Default for Cache {
     }
 }
 
+/// How services are confined by their manager.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceHardening {
+    /// All the manager offers (systemd's protections, a sandbox profile on macOS).
+    #[default]
+    Full,
+    /// What needs no namespace: no new privileges, restricted system calls.
+    Basic,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServicesSettings {
+    pub hardening: ServiceHardening,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ui {
@@ -133,12 +150,38 @@ impl Default for BuildSettings {
     }
 }
 
+/// Build attestations of artifacts: checked where projects publish them, required,
+/// or not looked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Attestations {
+    /// Verified when the project publishes one; a false one stops the installation.
+    #[default]
+    Check,
+    /// Every artifact must have one, verified.
+    Required,
+    /// Not looked for.
+    Off,
+}
+
+impl Attestations {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Attestations::Check => "check",
+            Attestations::Required => "required",
+            Attestations::Off => "off",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecuritySettings {
     /// Use only signed registries (`ferro tap add --key`); the official one is part
     /// of the binary.
     pub require_signatures: bool,
+    /// Build attestations of artifacts (GitHub, npm, PyPI; Sigstore).
+    pub attestations: Attestations,
 }
 
 /// The configuration, with its defaults.
@@ -150,6 +193,7 @@ pub struct Config {
     pub cache: Cache,
     pub build: BuildSettings,
     pub security: SecuritySettings,
+    pub services: ServicesSettings,
     pub ui: Ui,
 }
 
@@ -161,6 +205,7 @@ impl Default for Config {
             cache: Cache::default(),
             build: BuildSettings::default(),
             security: SecuritySettings::default(),
+            services: ServicesSettings::default(),
             ui: Ui::default(),
         }
     }
@@ -168,7 +213,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 11] = [
+    pub const KEYS: [(&'static str, &'static str); 13] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -208,6 +253,14 @@ impl Config {
         (
             "security.require_signatures",
             "use only registries signed with a key you trust (true or false)",
+        ),
+        (
+            "security.attestations",
+            "build attestations of artifacts: check (where published), required or off",
+        ),
+        (
+            "services.hardening",
+            "how services are confined: full (all the service manager offers) or basic",
         ),
         ("ui.color", "colors in the terminal (auto, always or never)"),
     ];
@@ -277,6 +330,12 @@ impl Config {
             .to_owned(),
             "build.readable" => self.build.readable.join(":"),
             "security.require_signatures" => self.security.require_signatures.to_string(),
+            "security.attestations" => self.security.attestations.as_str().to_owned(),
+            "services.hardening" => match self.services.hardening {
+                ServiceHardening::Full => "full",
+                ServiceHardening::Basic => "basic",
+            }
+            .to_owned(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
                 Color::Always => "always",
@@ -369,6 +428,21 @@ impl Config {
             "security.require_signatures" => {
                 self.security.require_signatures =
                     value.parse().map_err(|_| invalid("true or false"))?;
+            }
+            "security.attestations" => {
+                self.security.attestations = match value {
+                    "check" => Attestations::Check,
+                    "required" => Attestations::Required,
+                    "off" => Attestations::Off,
+                    _ => return Err(invalid("check, required or off")),
+                };
+            }
+            "services.hardening" => {
+                self.services.hardening = match value {
+                    "full" => ServiceHardening::Full,
+                    "basic" => ServiceHardening::Basic,
+                    _ => return Err(invalid("full or basic")),
+                };
             }
             "ui.color" => {
                 self.ui.color = match value {

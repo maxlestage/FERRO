@@ -26,6 +26,7 @@ ferro history                 # what was done
 ferro rollback                # undo the last operation
 ferro doctor                  # is the installation healthy?
 ferro audit                   # are the installed files those FERRO installed?
+ferro audit --deep            # … and those of the artifact of their registry?
 ferro config list             # the settings
 ferro services start web      # run a package in the background
 ferro ui                      # the interactive interface
@@ -518,11 +519,18 @@ first), when the package is pinned at another version, when another package need
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
 
-## `ferro audit [package]...`
+## `ferro audit [--deep] [package]...`
 
 Checks the installed packages named, or all of them. At installation FERRO records
 the SHA-256 of every file of a package (and the target of every link); the audit
-compares the files on disk with it, and reports:
+compares the files on disk with it, and reports what follows. With `--deep`, it also
+takes the formula of the package's registry for that version (signed, when the
+registry is), verifies its artifact again (from the cache, or downloaded), extracts it
+aside and compares its files with those on disk and with those FERRO recorded: a
+change hidden in FERRO's own database too is a failure (`FERRO's database does not
+match the artifact of its registry`). A package built from source is compared with
+the database only (builds are not reproduced); one whose registry no longer has its
+version is compared with the formula FERRO kept, and says so.
 
 | Finding | Status |
 |---|---|
@@ -535,7 +543,9 @@ compares the files on disk with it, and reports:
 
 Each line shows the provenance of the package: `community (signed by ed25519:…),
 precompiled, from its repository` (or `from crates.io`, or `from go.dev, not its
-repository`: see [provenance](../formulas/README.md#provenance)). `--json` gives the files and the provenance in full. A package
+repository`: see [provenance](../formulas/README.md#provenance)), then, when the build
+attestation of its artifact was verified at installation, `attested: built by
+<workflow> at <commit>` (see [build attestations](../formulas/README.md#build-attestations)). `--json` gives the files and the provenance in full. A package
 restored by `ferro rollback` is recorded without a signing key: it comes from the
 formula FERRO kept, not from a registry.
 
@@ -568,6 +578,8 @@ ferro config path
 | `build.sandbox` | `required` | Isolate builds: `required` (or do not build), `auto` (when the system can), `off` |
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
+| `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
+| `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
 ## `ferro services`
@@ -596,7 +608,19 @@ again with the new version after an upgrade, and is stopped before its package i
 uninstalled. The state is `running`, `failed` (started, not running now) or
 `stopped`. Where the manager cannot be reached (no systemd session for the user, in
 a container for example), `start` says so and writes nothing; `ferro doctor` checks
-the services. A service runs with your rights, without the isolation of builds.
+the services.
+
+A service is confined by its manager (`services.hardening`, `full` by default):
+
+| | `full` | `basic` |
+|---|---|---|
+| Linux (systemd) | the system read-only (`ProtectSystem=strict`), the home directory read-only (`ProtectHome=read-only`) but for its directory and its log, keys and credentials hidden (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.kube`, `~/.netrc`, Cargo's credentials…), its own `/tmp` and devices, the kernel's settings, modules and control groups protected; and all of `basic` | no new privileges, no SUID files, no real-time scheduling, native system calls only, files private to the user (`UMask=0077`) |
+| macOS (launchd) | run through `sandbox-exec`: writing in the home directory refused but for its directory and its log, keys and credentials neither read nor written; files private to the user | files private to the user |
+
+Where systemd cannot give a user's service a namespace (no unprivileged user
+namespaces), `start` falls back to `basic` and says so. `ferro services list` and
+`info` show the hardening of each started service. A service that must write
+elsewhere in your home directory runs with `ferro config set services.hardening basic`.
 
 ## `ferro ui`
 

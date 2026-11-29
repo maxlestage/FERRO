@@ -23,6 +23,7 @@ understood, tested and replaced on its own.
 | `ferro-cache` | Verified artifacts, kept by SHA-256 |
 | `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip` |
 | `ferro-security` | SHA-256 digests, Ed25519 keys and signatures, the policy for addresses |
+| `ferro-attest` | Build attestations (Sigstore bundles of GitHub, npm and PyPI), verified offline: certificates, signatures, the transparency log, where they are published |
 | `ferro-platform` | What depends on the operating system |
 | `ferro-logging` | Logs, to the terminal and to `logs/ferro.log` |
 | `ferro-testkit` | Test helpers: a local HTTP server, archives built in memory |
@@ -45,6 +46,7 @@ flowchart TD
     INST --> ARC["ferro-archive"]
     INST --> BUILD["ferro-build"]
     CORE --> SERV["ferro-services"]
+    CORE --> ATTEST["ferro-attest"]
     INST --> DB
     DOWN --> SEC["ferro-security"]
     CACHE --> SEC
@@ -63,7 +65,7 @@ The engine is synchronous; downloads run on a small Tokio runtime inside
 flowchart TD
     A["ferro install ripgrep"] --> B["Plan: the resolver chooses versions, dependencies first, each once"]
     B --> C["Artifact: from the cache, or downloaded"]
-    C --> D["Verify the SHA-256"]
+    C --> D["Verify the SHA-256, then the build attestation where published"]
     D --> E["Extract into tmp/txn-N (staging)"]
     E --> F["Validate: every declared command is there"]
     F --> G["Commit: move to packages/name/version, link into bin/"]

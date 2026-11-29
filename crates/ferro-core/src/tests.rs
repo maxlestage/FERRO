@@ -2267,3 +2267,153 @@ fn a_version_side_by_side_can_be_built_from_source() {
         Err(Error::BuildsDisabled { .. })
     ));
 }
+
+// ----- Build attestations ---------------------------------------------------------
+
+/// A real package of npm and its real attestations (sigstore-js 5.0.1).
+const NPM_TARBALL: &[u8] = include_bytes!("../../ferro-attest/tests/fixtures/sigstore-5.0.1.tgz");
+const NPM_ATTESTATIONS: &str =
+    include_str!("../../ferro-attest/tests/fixtures/npm-sigstore-5.0.1.json");
+
+/// Publishes that package, its formula declaring `repository`, and `attestations`
+/// where its formula says they are.
+fn publish_attested(world: &World, repository: &str, attestations: &str) {
+    let url = world
+        .server
+        .serve("/sigstore-5.0.1.tgz", NPM_TARBALL.to_vec());
+    let place = world.server.serve(
+        "/sigstore-5.0.1.attestations.json",
+        attestations.as_bytes().to_vec(),
+    );
+    let digest = ferro_testkit::sha256(NPM_TARBALL);
+    let mut formula = format!(
+        "schema = 1\n\n[package]\nname = \"sigstore\"\nversion = \"5.0.1\"\ndescription = \"Sigstore for JavaScript\"\nhomepage = \"https://example.org/sigstore\"\nrepository = \"{repository}\"\nlicense = \"Apache-2.0\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n"
+    );
+    for os in ["macos", "linux"] {
+        for arch in ["x86_64", "aarch64"] {
+            formula.push_str(&format!(
+                "\n[[binary]]\nos = \"{os}\"\narch = \"{arch}\"\nurl = \"{url}\"\nsha256 = \"{digest}\"\nstrip_components = 1\nattestation = \"{place}\"\n"
+            ));
+        }
+    }
+    formula.push_str("\n[install]\nbin = [\"dist/index.js\"]\n");
+    let directory = world.paths().registries().join("test/formulas/sigstore");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("sigstore-5.0.1.toml"), formula).unwrap();
+}
+
+#[test]
+fn an_attested_artifact_records_who_built_it() {
+    let world = World::new();
+    publish_attested(
+        &world,
+        "https://github.com/sigstore/sigstore-js",
+        NPM_ATTESTATIONS,
+    );
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap();
+    let audit = &ferro.audit(&["sigstore".to_owned()]).unwrap()[0];
+    let attestation = audit.provenance.attestation.as_ref().expect("attested");
+    assert_eq!(
+        attestation.repository.as_deref(),
+        Some("https://github.com/sigstore/sigstore-js")
+    );
+    assert_eq!(attestation.commit.as_ref().map(String::len), Some(40));
+    assert_eq!(
+        attestation.predicate.as_deref(),
+        Some("https://slsa.dev/provenance/v1")
+    );
+}
+
+#[test]
+fn an_attestation_of_another_repository_is_refused() {
+    let world = World::new();
+    publish_attested(&world, "https://github.com/someone/else", NPM_ATTESTATIONS);
+    let mut ferro = world.ferro();
+    let error = install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap_err();
+    assert!(
+        matches!(&error, Error::Attestation { problem, .. } if problem.contains("sigstore/sigstore-js")),
+        "{error}"
+    );
+    assert!(ferro.db.installed("sigstore").unwrap().is_none());
+}
+
+#[test]
+fn a_false_attestation_is_refused_even_when_only_checked() {
+    let world = World::new();
+    // The signed statement, replaced by another one: its signature no longer holds.
+    let mut document: serde_json::Value = serde_json::from_str(NPM_ATTESTATIONS).unwrap();
+    for attestation in document["attestations"].as_array_mut().unwrap() {
+        attestation["bundle"]["dsseEnvelope"]["payload"] =
+            serde_json::Value::String("eyJfdHlwZSI6ImZvcmdlZCJ9".to_owned());
+    }
+    publish_attested(
+        &world,
+        "https://github.com/sigstore/sigstore-js",
+        &document.to_string(),
+    );
+    let mut ferro = world.ferro();
+    let error = install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap_err();
+    assert!(matches!(error, Error::Attestation { .. }), "{error}");
+    assert!(ferro.db.installed("sigstore").unwrap().is_none());
+
+    // Not looked for: installed, nothing attested, the attestation not even fetched.
+    ferro.set_config("security.attestations", "off").unwrap();
+    install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap();
+    let audit = &ferro.audit(&["sigstore".to_owned()]).unwrap()[0];
+    assert_eq!(audit.provenance.attestation, None);
+    assert_eq!(world.server.hits("/sigstore-5.0.1.attestations.json"), 1);
+}
+
+#[test]
+fn required_attestations_refuse_artifacts_without_one() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    ferro
+        .set_config("security.attestations", "required")
+        .unwrap();
+    let error = install(&mut ferro, &["tool"], InstallOptions::default()).unwrap_err();
+    assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+    assert!(ferro.db.installed("tool").unwrap().is_none());
+    // Checked only where published (the default): installed, not attested.
+    ferro.set_config("security.attestations", "check").unwrap();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    assert_eq!(ferro.audit(&[]).unwrap()[0].provenance.attestation, None);
+}
+
+#[test]
+fn a_deep_audit_finds_a_change_hidden_in_the_database_too() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let audit = &ferro.audit_deep(&[], &mut Silent).unwrap()[0];
+    assert_eq!(audit.status, Status::Ok, "{audit:?}");
+    assert!(
+        audit
+            .notes
+            .iter()
+            .any(|n| n.contains("artifact of its registry"))
+    );
+
+    // A file changed, and its digest in the database with it: the plain audit sees
+    // nothing, the deep one sees both.
+    let directory = ferro.paths().package_dir("tool", "1.0.0");
+    let mut package = ferro.db.installed("tool").unwrap().unwrap();
+    let mut files = ferro.db.files("tool").unwrap();
+    let changed = files[0].path.clone();
+    std::fs::write(directory.join(&changed), "#!/bin/sh\necho hidden\n").unwrap();
+    files[0].digest = ferro_testkit::sha256(b"#!/bin/sh\necho hidden\n");
+    package.files = files;
+    ferro.db.record_installed(&package).unwrap();
+    assert_eq!(ferro.audit(&[]).unwrap()[0].status, Status::Ok);
+    let audit = &ferro.audit_deep(&["tool".to_owned()], &mut Silent).unwrap()[0];
+    assert_eq!(audit.status, Status::Failure);
+    assert_eq!(audit.changed, [changed]);
+    assert!(
+        audit.notes[0].contains("database does not match"),
+        "{:?}",
+        audit.notes
+    );
+}

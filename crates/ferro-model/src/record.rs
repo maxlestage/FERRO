@@ -32,6 +32,10 @@ pub struct InstalledPackage {
     /// The key the registry of its formula was signed with, when it was signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<String>,
+    /// The build attestation of its artifact, verified at installation (JSON: who
+    /// built it, where, from which commit). `None` when none was verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<String>,
     /// What each of its files held when it was installed (`ferro audit`); empty for
     /// packages installed by FERRO 0.7 or older. Read with `Database::files`.
     #[serde(skip)]
