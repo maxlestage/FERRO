@@ -86,7 +86,23 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   package registry the project publishes to, or from elsewhere (`formula check`,
   `info`, `audit`), and a registry can be made to refuse the last kind (`ferro tap
   policy --provenance declared`). This compares addresses: it says where an artifact
-  is downloaded from, not how it was built (no build attestation is checked).
+  is downloaded from; build attestations, below, say how it was built.
+- **Build attestations.** Projects that build their releases in a CI publish
+  attestations signed through [Sigstore](https://www.sigstore.dev): GitHub
+  (`actions/attest`), npm (`--provenance`), PyPI (PEP 740). FERRO finds them on its
+  own for artifacts downloaded from GitHub releases, npm and PyPI, or where a formula
+  names them (`attestation = "…"`, such as a `.sigstore.json` file), and verifies them
+  entirely offline, with Sigstore's roots of trust shipped in the binary: the
+  certificate of the signer was issued by Sigstore's authority (Fulcio) for signing
+  code; the signature is that certificate's; the transparency log (Rekor) signed the
+  promise of the entry, which dates it while the certificate was valid, and its proof
+  of inclusion up to a checkpoint signed by the log holds; the entry is about this
+  very signature; the statement names the artifact's digest. The repository the
+  certificate names must be the one its formula declares. A false attestation stops
+  the installation whatever the setting; `security.attestations` is `check` (where
+  published, the default), `required` (no artifact without one) or `off`. What was
+  verified (repository, workflow, commit, runner) is recorded with the package and
+  shown by `ferro audit`.
 - **Dependencies audited.** The CI checks the Rust dependencies with
   [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every push: known
   vulnerabilities (RustSec), unmaintained and yanked crates, licences (permissive
@@ -122,6 +138,17 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
 - **Services.** A service runs with your rights, started by the service manager of
   your user (never as root); it is not isolated like a build. Start only services
   of packages you trust.
+- **Attestations, where they cannot be checked.** An attestation says which workflow,
+  in which repository and from which commit, built an artifact: not that the workflow
+  or the commit can be trusted. Only Sigstore's public instance is known: attestations
+  of private repositories (GitHub's own instance), signed with a publisher's key (npm's
+  publication attestations), or dated by a timestamp authority instead of the log's
+  promise (Rekor v2) are not verified, nor are the certificate transparency
+  timestamps (SCT) of certificates; they count as no attestation, and
+  `security.attestations required` refuses them. The roots of trust are those shipped
+  with FERRO: a new root of Sigstore needs a new FERRO. GitHub answers 60 requests an
+  hour without an account: beyond that, an attestation cannot be fetched and counts
+  as none (`required` refuses).
 - **Audit scope.** `ferro audit` compares files with what FERRO recorded in its own
   database: someone who can change both (your user account) can hide a change. It
   detects accidents and tampering by other programs, not a compromised account.

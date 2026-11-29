@@ -28,6 +28,9 @@ pub struct Provenance {
     pub repository: Option<String>,
     /// Where its artifact came from, compared with that repository.
     pub origin: ferro_model::Origin,
+    /// The build attestation of its artifact, verified at installation: who built
+    /// it, where and from which commit.
+    pub attestation: Option<ferro_attest::Attestation>,
 }
 
 impl Provenance {
@@ -46,6 +49,10 @@ impl Provenance {
             built: package.built,
             origin: ferro_model::origin(&package.source_url, repository.as_deref()),
             repository,
+            attestation: package
+                .attestation
+                .as_deref()
+                .and_then(|text| serde_json::from_str(text).ok()),
         }
     }
 }

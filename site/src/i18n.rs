@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 29],
+    pub history_list: [(&'static str, &'static str); 30],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.29 · 26 packages",
+    status: "Version 0.30 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -536,7 +536,7 @@ pub const EN: Texts = Texts {
     architecture: Head {
         label: "Architecture",
         title: "100% Rust, crate by crate.",
-        lead: "19 crates, each with one job: the binary, the engine, the resolver, the installer, the build engine, security, services, the interface in the terminal…",
+        lead: "20 crates, each with one job: the binary, the engine, the resolver, the installer, the build engine, security, services, the interface in the terminal…",
     },
     module_roles: [
         "Command line: arguments, output, JSON",
@@ -557,7 +557,7 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Sixteen phases done, and the limits are next.",
-        lead: "Version 0.29: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
+        lead: "Version 0.30: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
     },
     product_roles: [
         "30 commands, text or JSON output, completions for five shells",
@@ -717,11 +717,15 @@ pub const EN: Texts = Texts {
             "0.29",
             "Delegations with several keys, delegating further; key rotations announced by the registry.",
         ),
+        (
+            "0.30",
+            "Build attestations (GitHub, npm, PyPI) verified offline, bound to the declared repository.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.29.",
+        lead: "Short answers, true to FERRO 0.30.",
     },
     faq_list: [
         (
@@ -844,7 +848,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.29 · 26 paquets",
+    status: "Version 0.30 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1149,7 +1153,7 @@ pub const FR: Texts = Texts {
     architecture: Head {
         label: "Architecture",
         title: "100 % Rust, crate par crate.",
-        lead: "19 crates, chacune avec un seul rôle : le binaire, le moteur, le résolveur, l'installateur, le moteur de compilation, la sécurité, les services, l'interface dans le terminal…",
+        lead: "20 crates, chacune avec un seul rôle : le binaire, le moteur, le résolveur, l'installateur, le moteur de compilation, la sécurité, les services, l'interface dans le terminal…",
     },
     module_roles: [
         "Ligne de commande : arguments, affichage, JSON",
@@ -1170,7 +1174,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Seize phases réalisées, et les limites sont les suivantes.",
-        lead: "Version 0.29 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
+        lead: "Version 0.30 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
     },
     product_roles: [
         "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1336,11 +1340,15 @@ pub const FR: Texts = Texts {
             "0.29",
             "Délégations à plusieurs clés, qui délèguent plus loin ; rotation des clés annoncée par le registre.",
         ),
+        (
+            "0.30",
+            "Attestations de compilation (GitHub, npm, PyPI) vérifiées hors ligne, liées au dépôt déclaré.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.29.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.30.",
     },
     faq_list: [
         (
@@ -1463,7 +1471,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.29 · 26 paquetes",
+    status: "Versión 0.30 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1765,7 +1773,7 @@ pub const ES: Texts = Texts {
     architecture: Head {
         label: "Arquitectura",
         title: "100 % Rust, crate a crate.",
-        lead: "19 crates, cada una con una sola función: el binario, el motor, el resolutor, el instalador, el motor de compilación, la seguridad, los servicios, la interfaz en la terminal…",
+        lead: "20 crates, cada una con una sola función: el binario, el motor, el resolutor, el instalador, el motor de compilación, la seguridad, los servicios, la interfaz en la terminal…",
     },
     module_roles: [
         "Línea de comandos: argumentos, salida, JSON",
@@ -1786,7 +1794,7 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Dieciséis fases hechas, y los límites son lo siguiente.",
-        lead: "Versión 0.29: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
+        lead: "Versión 0.30: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
     },
     product_roles: [
         "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1952,11 +1960,15 @@ pub const ES: Texts = Texts {
             "0.29",
             "Delegaciones con varias claves, que delegan más allá; rotación de claves anunciada por el registro.",
         ),
+        (
+            "0.30",
+            "Atestaciones de compilación (GitHub, npm, PyPI) verificadas sin conexión, ligadas al repositorio declarado.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.29.",
+        lead: "Respuestas breves, fieles a FERRO 0.30.",
     },
     faq_list: [
         (

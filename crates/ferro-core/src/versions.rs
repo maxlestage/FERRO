@@ -87,6 +87,7 @@ impl Ferro {
             .iter()
             .find(|(n, _)| *n == step.registry)
             .map(|(_, verified)| verified.key.clone());
+        let attestation = self.attest(&step.formula, step.build, &downloader)?;
         let request = Request {
             formula: &step.formula,
             registry: &step.registry,
@@ -96,6 +97,7 @@ impl Ferro {
             reverts: None,
             build: step.build,
             signed_by: signed_by.as_deref(),
+            attestation: attestation.as_deref(),
         };
         Ok(installer.install_side_by_side(&mut self.db, request, progress)?)
     }

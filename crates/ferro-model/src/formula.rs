@@ -123,6 +123,10 @@ pub struct Source {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Where the build attestation of its archive is published, when FERRO cannot
+    /// find it on its own (see `Binary::attestation`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<String>,
 }
 
 /// How an artifact is packed.
@@ -183,6 +187,11 @@ pub struct Binary {
     /// Needed when the address does not end with it (`binary` for a bare executable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<ArchiveFormat>,
+    /// Where its build attestation is published (a Sigstore bundle, such as a
+    /// `.sigstore.json` file of the release), when FERRO cannot find it on its own:
+    /// it looks on GitHub, npm and PyPI by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {

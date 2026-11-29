@@ -310,3 +310,30 @@ package. A registry whose policy is `--provenance declared` refuses those packag
 (see [trust policies](../commands/README.md#trust-policies)). Every official formula
 declares its repository, and the CI checks that its artifacts come from it or from
 crates.io; the one exception is Go, whose official downloads are on `go.dev`.
+
+## Build attestations
+
+FERRO looks for the build attestation of each artifact where its project publishes
+it, and verifies it (see [security](../security/README.md)):
+
+| The artifact comes from | Its attestations are looked for at |
+|---|---|
+| A release on GitHub (`https://github.com/<owner>/<repo>/releases/download/…`) | `https://api.github.com/repos/<owner>/<repo>/attestations/sha256:<digest>` |
+| npm (`https://registry.npmjs.org/<name>/-/<name>-<version>.tgz`) | `https://registry.npmjs.org/-/npm/v1/attestations/<name>@<version>` |
+| PyPI (`https://files.pythonhosted.org/…/<file>`) | `https://pypi.org/integrity/<project>/<version>/<file>/provenance` |
+
+Elsewhere, a formula says where they are, next to the artifact:
+
+```toml
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://example.org/tool-1.0.0-linux.tar.gz"
+sha256 = "…"
+attestation = "https://example.org/tool-1.0.0-linux.tar.gz.sigstore.json"
+```
+
+`attestation` is accepted in `[source]` too. The document is a Sigstore bundle, a
+list of them (`{"attestations": [...]}`) or the attestations of a PyPI file. The
+repository its certificate names must be `package.repository`: an attestation made
+in another repository refuses the artifact.

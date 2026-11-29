@@ -1104,8 +1104,12 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
     } else {
         "precompiled"
     };
+    let attested = match &provenance.attestation {
+        Some(attestation) => format!(", attested: built by {attestation}"),
+        None => String::new(),
+    };
     format!(
-        "{} ({signed}), {how}, from {}",
+        "{} ({signed}), {how}, from {}{attested}",
         provenance.registry, provenance.origin
     )
 }

@@ -2,6 +2,7 @@
 //! (install, uninstall, list, info, doctor, history, configuration), and knows nothing
 //! of the command line that drives it.
 
+mod attest;
 mod audit;
 mod bundle;
 mod doctor;
@@ -233,8 +234,14 @@ impl Ferro {
             .map(|step| (&step.formula, step.build))
             .collect();
         installer.prefetch(&packages, self.config.download.parallel as usize, progress);
+        // The build attestations, all verified before anything changes.
+        let attestations = plan
+            .steps
+            .iter()
+            .map(|step| self.attest(&step.formula, step.build, &downloader))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut installed = Vec::new();
-        for step in &plan.steps {
+        for (step, attestation) in plan.steps.iter().zip(&attestations) {
             // Its provenance: the keys of its registry, when that one verified, or
             // the key its package is delegated to.
             let signed_by = self
@@ -262,6 +269,7 @@ impl Ferro {
                 reverts: None,
                 build: step.build,
                 signed_by: signed_by.as_deref(),
+                attestation: attestation.as_deref(),
             };
             let package = installer.install(&mut self.db, request, progress)?;
             self.refresh_service_of(&package);

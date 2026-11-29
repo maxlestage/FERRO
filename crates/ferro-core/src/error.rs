@@ -56,6 +56,12 @@ pub enum Error {
         "nothing was built: builds are isolated, and cannot be here: {reason}. To build without isolation, with your rights: `ferro config set build.sandbox auto`"
     )]
     NoIsolation { reason: String },
+    #[error(
+        "{name} has no build attestation FERRO can verify ({reason}), and security.attestations is `required`"
+    )]
+    NotAttested { name: String, reason: String },
+    #[error("nothing was installed: the build attestation of {name} is refused: {problem}")]
+    Attestation { name: String, problem: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]
     MissingDependency { name: String, dependency: String },
     #[error("these packages depend on each other in a circle: {}", chain.join(" → "))]

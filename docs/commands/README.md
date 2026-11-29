@@ -535,7 +535,9 @@ compares the files on disk with it, and reports:
 
 Each line shows the provenance of the package: `community (signed by ed25519:…),
 precompiled, from its repository` (or `from crates.io`, or `from go.dev, not its
-repository`: see [provenance](../formulas/README.md#provenance)). `--json` gives the files and the provenance in full. A package
+repository`: see [provenance](../formulas/README.md#provenance)), then, when the build
+attestation of its artifact was verified at installation, `attested: built by
+<workflow> at <commit>` (see [build attestations](../formulas/README.md#build-attestations)). `--json` gives the files and the provenance in full. A package
 restored by `ferro rollback` is recorded without a signing key: it comes from the
 formula FERRO kept, not from a registry.
 
@@ -568,6 +570,7 @@ ferro config path
 | `build.sandbox` | `required` | Isolate builds: `required` (or do not build), `auto` (when the system can), `off` |
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
+| `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
 ## `ferro services`
