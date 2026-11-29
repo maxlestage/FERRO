@@ -254,7 +254,17 @@ fn only_one_ferro_changes_an_installation_at_a_time() {
         "reading is always possible"
     );
     drop(first);
-    second.uninstall("tool", false).unwrap();
+    // Released. Other tests of this process start programs in parallel: one of them
+    // may hold a copy of the lock for an instant, until it starts.
+    let mut result = second.uninstall("tool", false);
+    for _ in 0..50 {
+        if !matches!(result, Err(Error::Busy)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        result = second.uninstall("tool", false);
+    }
+    result.unwrap();
 }
 
 #[test]
