@@ -459,12 +459,13 @@ fn scramble() {
                     }
                     // 1.1 s of rolling, 3.4 s still.
                     let t = (now - *start.get_or_insert(now)) % 4500.0;
-                    let settled = ((t / 1100.0) * text.len() as f64) as usize;
+                    let settled = ((t / 1100.0) * text.chars().count() as f64) as usize;
                     let shown: String = text
                         .chars()
                         .enumerate()
                         .map(|(i, c)| {
-                            if i < settled {
+                            // What is not a digit (the `…` of a shortened digest) stays.
+                            if i < settled || !c.is_ascii_hexdigit() {
                                 c
                             } else {
                                 HEX[(random() * 16.0) as usize % 16] as char

@@ -167,6 +167,9 @@ pub struct Texts {
     pub commands_aria: &'static str,
     pub catalog: Head,
     pub catalog_search: &'static str,
+    /// The descriptions of the official packages in this language, by name; the
+    /// formula's own (English) when a package is not listed.
+    pub catalog_descriptions: &'static [(&'static str, &'static str)],
     pub catalog_packages: &'static str,
     pub catalog_empty: &'static str,
     pub catalog_commands: &'static str,
@@ -404,7 +407,8 @@ pub const EN: Texts = Texts {
         title: "26 packages, verified on four platforms.",
         lead: "The official catalog, built into ferro: every artifact checked against its SHA-256, every package installed and run by the CI on macOS and Linux, Intel and ARM.",
     },
-    catalog_search: "Search a package, a command, a category…",
+    catalog_search: "Search packages…",
+    catalog_descriptions: &[],
     catalog_packages: "packages",
     catalog_empty: "No package matches: try another word.",
     catalog_commands: "Commands:",
@@ -1145,7 +1149,83 @@ pub const FR: Texts = Texts {
         title: "26 paquets, vérifiés sur quatre plateformes.",
         lead: "Le catalogue officiel, intégré à ferro : chaque artefact vérifié par son SHA-256, chaque paquet installé et exécuté par la CI sur macOS et Linux, Intel et ARM.",
     },
-    catalog_search: "Chercher un paquet, une commande, une catégorie…",
+    catalog_search: "Chercher un paquet…",
+    catalog_descriptions: &[
+        (
+            "bat",
+            "Un clone de cat avec coloration syntaxique et intégration Git",
+        ),
+        (
+            "bottom",
+            "Un moniteur graphique des processus et du système, dans le terminal",
+        ),
+        (
+            "delta",
+            "Un afficheur avec coloration syntaxique pour git, diff et grep",
+        ),
+        (
+            "deno",
+            "Un environnement d'exécution moderne pour JavaScript et TypeScript",
+        ),
+        (
+            "dust",
+            "Une version plus intuitive de du, pour voir ce qui prend de la place",
+        ),
+        ("eza", "Un remplaçant moderne de ls"),
+        ("fd", "Une alternative simple, rapide et agréable à find"),
+        ("fzf", "Un sélecteur flou en ligne de commande"),
+        ("go", "Le langage Go : compilateur et outils"),
+        (
+            "hyperfine",
+            "Un outil de mesure de performances en ligne de commande",
+        ),
+        ("jq", "Un processeur JSON en ligne de commande"),
+        (
+            "just",
+            "Une façon pratique d'enregistrer et de lancer les commandes d'un projet",
+        ),
+        ("lazygit", "Une interface simple pour git, dans le terminal"),
+        ("procs", "Un remplaçant moderne de ps"),
+        (
+            "ripgrep",
+            "Cherche récursivement un motif (regex) dans des dossiers",
+        ),
+        ("ruff", "Un linter et formateur Python extrêmement rapide"),
+        (
+            "starship",
+            "L'invite minimale, rapide et personnalisable pour tous les shells",
+        ),
+        (
+            "tealdeer",
+            "Des pages de manuel simplifiées, écrites par la communauté (tldr)",
+        ),
+        ("tokei", "Compte les lignes de code d'un projet, rapidement"),
+        ("tree", "Affiche le contenu des dossiers sous forme d'arbre"),
+        (
+            "uv",
+            "Un gestionnaire de paquets et de projets Python extrêmement rapide",
+        ),
+        (
+            "watchexec",
+            "Lance une commande quand des fichiers changent",
+        ),
+        (
+            "xh",
+            "Un outil simple et rapide pour envoyer des requêtes HTTP",
+        ),
+        (
+            "yazi",
+            "Un gestionnaire de fichiers rapide, dans le terminal",
+        ),
+        (
+            "zellij",
+            "Un espace de travail et multiplexeur pour le terminal",
+        ),
+        (
+            "zoxide",
+            "Une commande cd plus futée, qui apprend vos habitudes",
+        ),
+    ],
     catalog_packages: "paquets",
     catalog_empty: "Aucun paquet ne correspond : essayez un autre mot.",
     catalog_commands: "Commandes :",
@@ -1897,7 +1977,86 @@ pub const ES: Texts = Texts {
         title: "26 paquetes, verificados en cuatro plataformas.",
         lead: "El catálogo oficial, integrado en ferro: cada artefacto comprobado con su SHA-256, cada paquete instalado y ejecutado por la CI en macOS y Linux, Intel y ARM.",
     },
-    catalog_search: "Busca un paquete, un comando, una categoría…",
+    catalog_search: "Buscar un paquete…",
+    catalog_descriptions: &[
+        (
+            "bat",
+            "Un clon de cat con resaltado de sintaxis e integración con Git",
+        ),
+        (
+            "bottom",
+            "Un monitor gráfico de procesos y del sistema, en la terminal",
+        ),
+        (
+            "delta",
+            "Un paginador con resaltado de sintaxis para git, diff y grep",
+        ),
+        (
+            "deno",
+            "Un entorno de ejecución moderno para JavaScript y TypeScript",
+        ),
+        (
+            "dust",
+            "Una versión más intuitiva de du, para ver qué ocupa espacio",
+        ),
+        ("eza", "Un sustituto moderno de ls"),
+        ("fd", "Una alternativa sencilla, rápida y cómoda a find"),
+        ("fzf", "Un buscador difuso para la línea de comandos"),
+        ("go", "El lenguaje Go: compilador y herramientas"),
+        (
+            "hyperfine",
+            "Una herramienta de medición de rendimiento en la línea de comandos",
+        ),
+        ("jq", "Un procesador de JSON en la línea de comandos"),
+        (
+            "just",
+            "Una forma práctica de guardar y ejecutar los comandos de un proyecto",
+        ),
+        ("lazygit", "Una interfaz sencilla para git, en la terminal"),
+        ("procs", "Un sustituto moderno de ps"),
+        (
+            "ripgrep",
+            "Busca recursivamente un patrón (regex) en carpetas",
+        ),
+        (
+            "ruff",
+            "Un linter y formateador de Python extremadamente rápido",
+        ),
+        (
+            "starship",
+            "El prompt mínimo, rápido y personalizable para cualquier shell",
+        ),
+        (
+            "tealdeer",
+            "Páginas de manual simplificadas, escritas por la comunidad (tldr)",
+        ),
+        (
+            "tokei",
+            "Cuenta las líneas de código de un proyecto, rápidamente",
+        ),
+        (
+            "tree",
+            "Muestra el contenido de las carpetas en forma de árbol",
+        ),
+        (
+            "uv",
+            "Un gestor de paquetes y proyectos de Python extremadamente rápido",
+        ),
+        ("watchexec", "Ejecuta un comando cuando cambian archivos"),
+        (
+            "xh",
+            "Una herramienta sencilla y rápida para enviar peticiones HTTP",
+        ),
+        ("yazi", "Un gestor de archivos rápido, en la terminal"),
+        (
+            "zellij",
+            "Un espacio de trabajo y multiplexor para la terminal",
+        ),
+        (
+            "zoxide",
+            "Un comando cd más listo, que aprende tus costumbres",
+        ),
+    ],
     catalog_packages: "paquetes",
     catalog_empty: "Ningún paquete coincide: prueba con otra palabra.",
     catalog_commands: "Comandos:",
