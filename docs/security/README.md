@@ -61,6 +61,11 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   which a number must have signed its manifest (`ferro tap add --key … --key …
   --threshold 2`; maintainers co-sign with `ferro tap sign --add`): one key lost or
   stolen is not enough to change it. Each key counts once.
+- **Delegated keys.** The keys of a registry can delegate some packages (names or
+  prefixes) to another key (`ferro tap delegate`), which then signs them alone in a
+  manifest of its own (`ferro tap sign --delegation`), with its own version and
+  expiry: a delegated key that lists another package, an older delegated manifest
+  and an expired one are refused. A delegated key cannot delegate further.
 - **Trust policies.** Each registry can be denied builds from source and limited to
   the hosts its artifacts may come from (`ferro tap policy`); refused packages are
   refused before anything is downloaded. The key of a signed registry is rotated
@@ -94,9 +99,9 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, so they are as trustworthy as the binary. Registries added
   without `--key` and formula files are trusted as you trust their author and the
-  HTTPS server they come from. Keys sign the whole registry: there are no delegated
-  roles limited to some packages, and a rotation (`ferro tap key`) is decided by you,
-  not announced by the registry. Artifacts are authenticated through
+  HTTPS server they come from. A rotation of a registry's keys (`ferro tap key`) is
+  decided by you, not announced by the registry; a delegation has one key, with no
+  threshold of its own, and delegations are one level deep. Artifacts are authenticated through
   the signed manifest that carries the digest of their formula (as TUF's targets
   metadata does), not by a signature of their own.
 - **Isolation where the system offers none.** Without bubblewrap (or where user

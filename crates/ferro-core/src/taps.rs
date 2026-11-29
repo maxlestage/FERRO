@@ -15,6 +15,7 @@
 //! (`ferro tap sign`): its signature is checked before it is added, before a refresh
 //! replaces it, and every time it is read. See [`ferro_registry::manifest`].
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -132,6 +133,7 @@ impl Ferro {
             &self.tap_dir(&tap.name),
             &key_set(key)?,
             tap.signed_version,
+            &self.db.delegation_versions(&tap.name)?,
         )
     }
 
@@ -187,9 +189,10 @@ impl Ferro {
         match key {
             Some(key) => {
                 let key = key_set(key)?;
-                let verified = verify(name, &self.tap_dir(name), &key, tap.signed_version)?;
+                let seen = self.db.delegation_versions(name)?;
+                let verified = verify(name, &self.tap_dir(name), &key, tap.signed_version, &seen)?;
                 self.db.set_tap_key(name, Some(&key.to_string()))?;
-                self.db.saw_tap_version(name, verified.version)?;
+                self.saw(name, &verified)?;
             }
             None if self.config.security.require_signatures => {
                 return Err(Error::SignatureRequired(name.to_owned()));
@@ -200,6 +203,17 @@ impl Ferro {
         self.db
             .tap(name)?
             .ok_or_else(|| Error::UnknownTap(name.to_owned()))
+    }
+
+    /// Records the versions of a registry's manifests just verified: older ones
+    /// will be refused.
+    fn saw(&self, name: &str, verified: &Verified) -> Result<(), Error> {
+        self.db.saw_tap_version(name, verified.version)?;
+        for delegation in &verified.delegations {
+            self.db
+                .saw_delegation_version(name, &delegation.name, delegation.version)?;
+        }
+        Ok(())
     }
 
     fn signed_or_plain(&self, name: &str) -> Result<Tap, Error> {
@@ -305,6 +319,7 @@ impl Ferro {
         }
         let (kind, source) = classify(source)?;
         let mut version = 0;
+        let mut delegated = Vec::new();
         match kind {
             TapKind::Local => {
                 let path = PathBuf::from(&source);
@@ -312,7 +327,9 @@ impl Ferro {
                     return Err(Error::NotARegistry { origin: source });
                 }
                 if let Some(key) = &key {
-                    version = verify(&name, &path, key, 0)?.version;
+                    let verified = verify(&name, &path, key, 0, &BTreeMap::new())?;
+                    version = verified.version;
+                    delegated = verified.delegations;
                 }
                 ferro_platform::symlink(&path, &destination)
                     .map_err(|e| io("link", &destination, e))?;
@@ -320,8 +337,11 @@ impl Ferro {
             _ => {
                 let staging = self.fetch(&name, kind, &source)?;
                 if let Some(key) = &key {
-                    match verify(&name, &staging, key, 0) {
-                        Ok(verified) => version = verified.version,
+                    match verify(&name, &staging, key, 0, &BTreeMap::new()) {
+                        Ok(verified) => {
+                            version = verified.version;
+                            delegated = verified.delegations;
+                        }
                         Err(error) => {
                             let _ = fs::remove_dir_all(&staging);
                             return Err(error);
@@ -334,6 +354,10 @@ impl Ferro {
         let key = key.map(|key| key.to_string());
         self.db
             .add_tap(&name, kind, &source, key.as_deref(), version)?;
+        for delegation in &delegated {
+            self.db
+                .saw_delegation_version(&name, &delegation.name, delegation.version)?;
+        }
         self.reload_registries();
         let tap = self
             .db
@@ -417,8 +441,9 @@ impl Ferro {
             let staging = self.fetch(&tap.name, tap.kind, &tap.source)?;
             // A signed registry is replaced only by a newer copy that verifies.
             if let Some(key) = &key {
-                match verify(&tap.name, &staging, key, tap.signed_version) {
-                    Ok(verified) => self.db.saw_tap_version(&tap.name, verified.version)?,
+                let seen = self.db.delegation_versions(&tap.name)?;
+                match verify(&tap.name, &staging, key, tap.signed_version, &seen) {
+                    Ok(verified) => self.saw(&tap.name, &verified)?,
                     Err(error) => {
                         let _ = fs::remove_dir_all(&staging);
                         return Err(error);
@@ -442,8 +467,9 @@ impl Ferro {
                 origin: tap.source.clone(),
             });
         } else if let Some(key) = &key {
-            let verified = verify(&tap.name, &destination, key, tap.signed_version)?;
-            self.db.saw_tap_version(&tap.name, verified.version)?;
+            let seen = self.db.delegation_versions(&tap.name)?;
+            let verified = verify(&tap.name, &destination, key, tap.signed_version, &seen)?;
+            self.saw(&tap.name, &verified)?;
         }
         self.db.touch_tap(&tap.name)?;
         Ok(read_registry(&destination).0.len())
@@ -495,10 +521,18 @@ impl Ferro {
 }
 
 /// Checks the signature of the registry `name` in `directory`.
-fn verify(name: &str, directory: &Path, key: &KeySet, seen: u64) -> Result<Verified, Error> {
-    manifest::verify(directory, key, seen, ferro_db::now()).map_err(|problem| Error::Untrusted {
-        name: name.to_owned(),
-        problem,
+fn verify(
+    name: &str,
+    directory: &Path,
+    key: &KeySet,
+    seen: u64,
+    delegations: &BTreeMap<String, u64>,
+) -> Result<Verified, Error> {
+    manifest::verify_with(directory, key, seen, delegations, ferro_db::now()).map_err(|problem| {
+        Error::Untrusted {
+            name: name.to_owned(),
+            problem,
+        }
     })
 }
 
@@ -549,6 +583,55 @@ pub fn cosign_registry(directory: &Path, key: &Path) -> Result<Verified, Error> 
     manifest::cosign(directory, &key, ferro_db::now()).map_err(|problem| Error::Sign {
         directory: directory.display().to_string(),
         problem,
+    })
+}
+
+/// Delegates the packages matching `packages` (names, or prefixes ending with `*`)
+/// of the registry in `directory` to the public key `to`, under `name`, and signs
+/// its root manifest with the key saved in `key`, for `days`. `None` (or empty
+/// `packages`) removes the delegation.
+pub fn delegate_registry(
+    directory: &Path,
+    key: &Path,
+    name: &str,
+    to: Option<&str>,
+    packages: &[String],
+    days: u32,
+) -> Result<Verified, Error> {
+    let key = read_key(key)?;
+    let (to, packages) = match to {
+        Some(to) => (PublicKey::parse(to)?, packages),
+        None => (key.public(), &[][..]),
+    };
+    manifest::delegate(
+        directory,
+        &key,
+        name,
+        &to,
+        packages.to_vec(),
+        days,
+        ferro_db::now(),
+    )
+    .map_err(|problem| Error::Sign {
+        directory: directory.display().to_string(),
+        problem,
+    })
+}
+
+/// Signs the manifest of the delegation `name` of the registry in `directory`
+/// with the delegated key saved in `key`, for `days`.
+pub fn sign_delegation(
+    directory: &Path,
+    key: &Path,
+    name: &str,
+    days: u32,
+) -> Result<Verified, Error> {
+    let key = read_key(key)?;
+    manifest::sign_delegation(directory, &key, name, days, ferro_db::now()).map_err(|problem| {
+        Error::Sign {
+            directory: directory.display().to_string(),
+            problem,
+        }
     })
 }
 

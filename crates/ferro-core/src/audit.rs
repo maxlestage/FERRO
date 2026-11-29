@@ -171,7 +171,7 @@ impl Ferro {
                     &mut audit,
                     format!("its registry `{registry}` was removed: it is no longer upgraded"),
                 ),
-                Some(signed) if key.as_deref() != Some(signed.as_str()) => warn(
+                Some(signed) if !signed_with_trusted_keys(signed, key.as_deref()) => warn(
                     &mut audit,
                     format!(
                         "its registry `{registry}` is no longer trusted with the key it was signed with"
@@ -207,5 +207,55 @@ impl Ferro {
             );
         }
         Ok(audit)
+    }
+}
+
+/// Whether the keys a package was signed with (`ed25519:…, ed25519:…`, or
+/// `ed25519:… (delegation `name` of ed25519:…)`) are among the keys its registry
+/// is trusted with now (`key`, as recorded).
+fn signed_with_trusted_keys(signed: &str, key: Option<&str>) -> bool {
+    let Some(trusted) = key.and_then(|key| crate::taps::key_set(key).ok()) else {
+        return false;
+    };
+    // A delegated package: the root keys are those after "of".
+    let root = match signed.split_once("(delegation ") {
+        Some((_, rest)) => rest.split_once(" of ").map_or("", |(_, keys)| keys),
+        None => signed,
+    };
+    let keys: Vec<&str> = root
+        .split([',', ' ', '(', ')'])
+        .filter(|word| word.starts_with("ed25519:"))
+        .collect();
+    !keys.is_empty()
+        && keys.iter().all(|word| {
+            ferro_security::PublicKey::parse(word).is_ok_and(|key| trusted.keys().contains(&key))
+        })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::signed_with_trusted_keys;
+
+    #[test]
+    fn signatures_are_compared_key_by_key() {
+        let keys: Vec<String> = (0..3)
+            .map(|_| {
+                ferro_security::SecretKey::generate()
+                    .unwrap()
+                    .public()
+                    .to_string()
+            })
+            .collect();
+        let (a, b, c) = (&keys[0], &keys[1], &keys[2]);
+        let both = format!("2 of {a}, {b}");
+        assert!(signed_with_trusted_keys(a, Some(a)));
+        assert!(signed_with_trusted_keys(&format!("{a}, {b}"), Some(&both)));
+        assert!(!signed_with_trusted_keys(&format!("{a}, {c}"), Some(&both)));
+        assert!(!signed_with_trusted_keys(a, Some(b)));
+        assert!(!signed_with_trusted_keys(a, None));
+        // Delegated: the root key counts, not the delegated one.
+        let delegated = format!("{c} (delegation `team` of {a})");
+        assert!(signed_with_trusted_keys(&delegated, Some(a)));
+        assert!(!signed_with_trusted_keys(&delegated, Some(c)));
     }
 }

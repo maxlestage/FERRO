@@ -268,8 +268,35 @@ pub enum TapCommand {
         days: u32,
         /// Add this key's signature to the registry as it is signed (for a registry
         /// trusted with several keys), instead of signing it anew
-        #[arg(long, conflicts_with = "days")]
+        #[arg(long, conflicts_with_all = ["days", "delegation"])]
         add: bool,
+        /// Sign the manifest of this delegation, with its delegated key
+        #[arg(long, value_name = "NAME")]
+        delegation: Option<String>,
+    },
+    /// Delegate packages of a registry you publish to another key (signs the
+    /// registry with your key)
+    #[command(arg_required_else_help = true)]
+    Delegate {
+        /// The registry: a directory with `formulas/`
+        directory: std::path::PathBuf,
+        /// The name of the delegation (lowercase letters, digits and -)
+        name: String,
+        /// The public key the packages are delegated to (`ed25519:…`)
+        #[arg(long, value_name = "PUBLIC_KEY", required_unless_present = "remove")]
+        to: Option<String>,
+        /// The packages, comma-separated: names, or prefixes ending with `*`
+        #[arg(long, value_delimiter = ',', required_unless_present = "remove")]
+        packages: Vec<String>,
+        /// Remove the delegation: its packages are signed by the registry's keys again
+        #[arg(long, conflicts_with_all = ["to", "packages"])]
+        remove: bool,
+        /// The file of the registry's secret key
+        #[arg(long, value_name = "FILE")]
+        key: std::path::PathBuf,
+        /// How many days the signature is valid: sign again before
+        #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(1..=3650))]
+        days: u32,
     },
     /// Remove a registry (the packages installed from it stay)
     #[command(arg_required_else_help = true)]
@@ -492,6 +519,74 @@ mod tests {
         assert!(
             Cli::try_parse_from([
                 "ferro", "tap", "sign", "/r", "--key", "k", "--add", "--days", "9"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn delegations_are_parsed() {
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ferro", "tap", "delegate", "/r", "team", "--to", "ed25519:t", "--packages",
+                "lib*,tool", "--key", "root.key",
+            ])
+            .unwrap()
+            .command,
+            Command::Tap {
+                command: TapCommand::Delegate { ref packages, remove: false, .. }
+            } if packages.len() == 2
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ferro", "tap", "delegate", "/r", "team", "--remove", "--key", "k"
+            ])
+            .unwrap()
+            .command,
+            Command::Tap {
+                command: TapCommand::Delegate {
+                    remove: true,
+                    to: None,
+                    ..
+                }
+            }
+        ));
+        // Neither a key to delegate to nor --remove.
+        assert!(
+            Cli::try_parse_from(["ferro", "tap", "delegate", "/r", "team", "--key", "k"]).is_err()
+        );
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ferro",
+                "tap",
+                "sign",
+                "/r",
+                "--key",
+                "k",
+                "--delegation",
+                "team"
+            ])
+            .unwrap()
+            .command,
+            Command::Tap {
+                command: TapCommand::Sign {
+                    delegation: Some(_),
+                    add: false,
+                    ..
+                }
+            }
+        ));
+        assert!(
+            Cli::try_parse_from([
+                "ferro",
+                "tap",
+                "sign",
+                "/r",
+                "--key",
+                "k",
+                "--delegation",
+                "t",
+                "--add"
             ])
             .is_err()
         );
