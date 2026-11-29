@@ -263,3 +263,20 @@ fn attestations_are_found_where_projects_publish_them() {
         None
     );
 }
+
+#[test]
+fn an_unknown_authority_is_not_checked_rather_than_refused() {
+    // Without Sigstore's authority: the same attestation can no longer be checked,
+    // which is not a forgery.
+    let sigstore = TrustRoot::sigstore();
+    let trust = TrustRoot {
+        authorities: Vec::new(),
+        logs: sigstore.logs,
+    };
+    let bundles = parse(PYPI).unwrap();
+    let error = verify(&bundles[0], &pypi(), &trust).unwrap_err();
+    assert!(
+        matches!(&error, AttestError::Unsupported(problem) if problem.contains("sigstore.dev, sigstore-intermediate")),
+        "{error}"
+    );
+}

@@ -265,6 +265,20 @@ pub fn verify(
                 .any(|issuer| certificate.signed_by(issuer))
     });
     if !issued {
+        // An authority FERRO does not know (GitHub's own instance, which signs the
+        // attestations of releases, or that of a company) proves nothing either
+        // way; one it knows that did not sign is a forgery.
+        let known = trust
+            .authorities
+            .iter()
+            .flat_map(|authority| &authority.certificates)
+            .any(|issuer| issuer.subject == certificate.issuer);
+        if !known {
+            return Err(AttestError::Unsupported(format!(
+                "its certificate was issued by {}, an authority FERRO does not know",
+                certificate.issuer_name()
+            )));
+        }
         return Err(invalid(
             "its certificate was not issued by Sigstore's certificate authority",
         ));
