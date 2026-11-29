@@ -541,9 +541,22 @@ fn cleanup_removes_leftovers_and_unused_artifacts() {
     std::fs::create_dir_all(paths.tmp().join("txn-41")).unwrap();
     std::fs::write(paths.tmp().join("txn-41/file"), "12345").unwrap();
     std::fs::write(paths.downloads().join("abc.part"), "123").unwrap();
+    // An artifact nothing needs any more (`gone` is still kept for a rollback).
+    let stray = world.dir.path().join("stray");
+    std::fs::write(&stray, "stray artifact").unwrap();
+    let digest =
+        ferro_security::Sha256Hex::parse(&ferro_testkit::sha256(b"stray artifact")).unwrap();
+    ArtifactCache::new(paths.cache())
+        .store(&stray, &digest)
+        .unwrap();
     let entries = ferro.cache_entries().unwrap();
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries.iter().filter(|e| e.package.is_some()).count(), 1);
+    assert_eq!(entries.len(), 3);
+    let labels: Vec<_> = entries
+        .iter()
+        .filter_map(|e| e.package.as_deref())
+        .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(labels.contains(&"gone 1.0.0 (rollback)"), "{labels:?}");
 
     let preview = ferro.cleanup(false, true).unwrap();
     assert_eq!(
@@ -571,10 +584,10 @@ fn cleanup_removes_leftovers_and_unused_artifacts() {
     );
     assert_eq!(
         ferro.cache_usage().files,
-        1,
-        "the artifact of an installed package stays"
+        2,
+        "the artifacts of an installed package and of a rollback stay"
     );
-    assert_eq!(ferro.cleanup(true, false).unwrap().cache_files, 1);
+    assert_eq!(ferro.cleanup(true, false).unwrap().cache_files, 2);
     assert_eq!(ferro.cache_usage().files, 0);
     assert_eq!(ferro.cleanup(false, false).unwrap(), Cleanup::default());
     assert!(
@@ -1777,4 +1790,66 @@ fn a_package_service_is_described_started_and_stopped() {
         }
     }
     ferro.uninstall("daemon", false).unwrap();
+}
+
+#[test]
+fn the_cache_stays_under_its_limit_without_losing_what_is_needed() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    world.publish("gone", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    ferro.set_config("cache.max_size_mb", "1").unwrap();
+    install(&mut ferro, &["gone"], InstallOptions::default()).unwrap();
+    ferro.uninstall("gone", false).unwrap();
+
+    // Old artifacts nothing needs any more, 400 KB each, used one and two days ago.
+    let cache = ArtifactCache::new(world.paths().cache());
+    let file = world.dir.path().join("old");
+    let mut strays = Vec::new();
+    for (days, byte) in [(2u64, 1u8), (1, 2)] {
+        let content = vec![byte; 400 * 1024];
+        std::fs::write(&file, &content).unwrap();
+        let digest = ferro_security::Sha256Hex::parse(&ferro_testkit::sha256(&content)).unwrap();
+        let stored = cache.store(&file, &digest).unwrap();
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        std::fs::File::options()
+            .append(true)
+            .open(&stored)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        strays.push(digest);
+    }
+    // 800 KB and a few small artifacts: still under 1 MB, nothing goes.
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    assert_eq!(cache.usage().files, 4);
+
+    // One more stray tips it over: the least recently used goes first, and only
+    // as many as needed.
+    let content = vec![3u8; 400 * 1024];
+    std::fs::write(&file, &content).unwrap();
+    let newest = ferro_security::Sha256Hex::parse(&ferro_testkit::sha256(&content)).unwrap();
+    cache.store(&file, &newest).unwrap();
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+    let left: Vec<_> = cache.entries().into_iter().map(|(d, _, _)| d).collect();
+    assert!(!left.contains(&strays[0]), "the oldest stray went");
+    assert!(left.contains(&strays[1]) && left.contains(&newest));
+    assert!(cache.usage().bytes <= 1024 * 1024);
+    // Kept: the installed packages, and what undoing the removal of `gone` needs.
+    let entries = ferro.cache_entries().unwrap();
+    let labels: Vec<_> = entries.iter().filter_map(|e| e.package.clone()).collect();
+    for expected in ["app 1.0.0", "other 1.0.0", "gone 1.0.0 (rollback)"] {
+        assert!(labels.iter().any(|l| l == expected), "{labels:?}");
+    }
+
+    // No limit: nothing is removed.
+    ferro.set_config("cache.max_size_mb", "0").unwrap();
+    let content = vec![4u8; 900 * 1024];
+    std::fs::write(&file, &content).unwrap();
+    let big = ferro_security::Sha256Hex::parse(&ferro_testkit::sha256(&content)).unwrap();
+    cache.store(&file, &big).unwrap();
+    ferro.uninstall("other", false).unwrap();
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+    assert_eq!(cache.entries().len(), left.len() + 1);
 }

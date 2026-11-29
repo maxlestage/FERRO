@@ -74,11 +74,17 @@ impl Default for Download {
 pub struct Cache {
     /// Keep verified artifacts, to install them again without downloading.
     pub enabled: bool,
+    /// Above this size, in megabytes, the artifacts nothing needs are removed after
+    /// an installation, least recently used first; 0: no limit.
+    pub max_size_mb: u64,
 }
 
 impl Default for Cache {
     fn default() -> Self {
-        Cache { enabled: true }
+        Cache {
+            enabled: true,
+            max_size_mb: 1024,
+        }
     }
 }
 
@@ -158,7 +164,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 9] = [
+    pub const KEYS: [(&'static str, &'static str); 10] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -174,6 +180,10 @@ impl Config {
         (
             "cache.enabled",
             "keep verified artifacts to install them again without downloading (true or false)",
+        ),
+        (
+            "cache.max_size_mb",
+            "above this size the artifacts nothing needs go, least recently used first; 0: no limit (0 to 1000000)",
         ),
         (
             "build.enabled",
@@ -248,6 +258,7 @@ impl Config {
             "download.retries" => self.download.retries.to_string(),
             "download.parallel" => self.download.parallel.to_string(),
             "cache.enabled" => self.cache.enabled.to_string(),
+            "cache.max_size_mb" => self.cache.max_size_mb.to_string(),
             "build.enabled" => self.build.enabled.to_string(),
             "build.jobs" => self.build.jobs.to_string(),
             "build.sandbox" => match self.build.sandbox {
@@ -301,6 +312,14 @@ impl Config {
             }
             "cache.enabled" => {
                 self.cache.enabled = value.parse().map_err(|_| invalid("true or false"))?;
+            }
+            "cache.max_size_mb" => {
+                let expected = "a number of megabytes from 0 (no limit) to 1000000";
+                let size: u64 = value.parse().map_err(|_| invalid(expected))?;
+                if size > 1_000_000 {
+                    return Err(invalid(expected));
+                }
+                self.cache.max_size_mb = size;
             }
             "build.enabled" => {
                 self.build.enabled = value.parse().map_err(|_| invalid("true or false"))?;
@@ -390,6 +409,8 @@ mod tests {
             ("download.parallel", "0"),
             ("download.parallel", "17"),
             ("cache.enabled", "yes"),
+            ("cache.max_size_mb", "-1"),
+            ("cache.max_size_mb", "1000001"),
             ("build.enabled", "maybe"),
             ("build.jobs", "300"),
             ("ui.color", "blue"),

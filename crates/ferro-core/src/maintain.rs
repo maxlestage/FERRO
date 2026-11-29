@@ -6,12 +6,17 @@ use std::path::Path;
 
 use ferro_cache::{ArtifactCache, Usage};
 use ferro_installer::InstallError;
-use ferro_model::{InstalledPackage, PackageName, PackageSpec, Version, parse_version};
+use ferro_model::{
+    InstalledPackage, PackageName, PackageSpec, TransactionStatus, Version, parse_version,
+};
 use ferro_registry::Found;
 use ferro_security::Sha256Hex;
 use serde::Serialize;
 
 use crate::{Error, Ferro};
+
+/// How many of the last operations the cache keeps what a rollback needs for.
+const ROLLBACK_DEPTH: u32 = 20;
 
 /// A package of a registry, and its installed version if it is installed.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -237,9 +242,9 @@ impl Ferro {
             self.db.close_interrupted()? as u64
         };
         let cache = ArtifactCache::new(self.paths.cache());
-        let used = self.used_digests()?;
+        let kept = self.kept_digests()?;
         for (digest, _, bytes) in cache.entries() {
-            if all || !used.contains(&digest) {
+            if all || !kept.iter().any(|(d, _)| *d == digest) {
                 report.cache_files += 1;
                 report.bytes += bytes;
                 if !dry_run {
@@ -250,27 +255,85 @@ impl Ferro {
         Ok(report)
     }
 
-    /// The digests of the artifacts of the installed packages.
-    fn used_digests(&self) -> Result<Vec<Sha256Hex>, Error> {
-        Ok(self
+    /// The artifacts the cache keeps whatever its size: those of the installed
+    /// packages, and those `ferro rollback` would install again to undo one of the
+    /// last operations (the version an installation replaced, a removed package).
+    pub(crate) fn kept_digests(&self) -> Result<Vec<(Sha256Hex, String)>, Error> {
+        let mut kept: Vec<(Sha256Hex, String)> = self
             .db
             .all_installed()?
             .into_iter()
-            .filter_map(|p| Sha256Hex::parse(&p.sha256).ok())
-            .collect())
+            .filter_map(|p| {
+                let label = format!("{} {}", p.name, p.version);
+                Some((Sha256Hex::parse(&p.sha256).ok()?, label))
+            })
+            .collect();
+        for record in self.db.history(ROLLBACK_DEPTH)? {
+            if record.status != TransactionStatus::Committed || record.reverted_by.is_some() {
+                continue;
+            }
+            let Some(snapshot) = self.db.snapshot(record.id)? else {
+                continue;
+            };
+            let state = if record.action == "uninstall" {
+                Some(snapshot.package)
+            } else {
+                snapshot.previous
+            };
+            let Some(formula) = state
+                .and_then(|state| state.formula)
+                .and_then(|text| ferro_formula::parse(&text, &record.package).ok())
+            else {
+                continue;
+            };
+            let label = format!(
+                "{} {} (rollback)",
+                formula.package.name, formula.package.version
+            );
+            let binary = formula.binary_for(self.platform).map(|b| b.sha256.clone());
+            let source = formula.source.as_ref().and_then(|s| s.sha256.clone());
+            for digest in binary.into_iter().chain(source) {
+                if let Ok(digest) = Sha256Hex::parse(&digest)
+                    && !kept.iter().any(|(d, _)| *d == digest)
+                {
+                    kept.push((digest, label.clone()));
+                }
+            }
+        }
+        Ok(kept)
     }
 
-    /// The cached artifacts, with the installed package each belongs to.
+    /// Brings the cache back under `cache.max_size_mb`: the artifacts nothing keeps
+    /// go, least recently used first. Returns what was removed.
+    pub(crate) fn trim_cache(&self) -> Result<Usage, Error> {
+        let limit = self.config.cache.max_size_mb;
+        if limit == 0 || !self.config.cache.enabled {
+            return Ok(Usage::default());
+        }
+        let keep: Vec<Sha256Hex> = self.kept_digests()?.into_iter().map(|(d, _)| d).collect();
+        let removed = ArtifactCache::new(self.paths.cache()).trim(limit * 1024 * 1024, &keep)?;
+        if removed.files > 0 {
+            tracing::info!(
+                "cache above {limit} MB: {} unused artifact(s) removed, {} bytes freed",
+                removed.files,
+                removed.bytes
+            );
+        }
+        Ok(removed)
+    }
+
+    /// The cached artifacts, with the package each belongs to: an installed one, or
+    /// a version a rollback would install again.
     pub fn cache_entries(&self) -> Result<Vec<CacheEntry>, Error> {
-        let installed = self.db.all_installed()?;
+        let kept = self.kept_digests()?;
         Ok(ArtifactCache::new(self.paths.cache())
             .entries()
             .into_iter()
             .map(|(digest, _, bytes)| CacheEntry {
-                package: installed
+                package: kept
                     .iter()
-                    .find(|p| p.sha256 == digest.as_str())
-                    .map(|p| format!("{} {}", p.name, p.version)),
+                    .find(|(d, _)| *d == digest)
+                    .map(|(_, label)| label.clone()),
                 sha256: digest.as_str().to_owned(),
                 bytes,
             })

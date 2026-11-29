@@ -235,6 +235,11 @@ impl Ferro {
             self.refresh_service_of(&package);
             installed.push(package);
         }
+        drop(installer);
+        // The cache stays within its limit; a failure there fails no installation.
+        if let Err(error) = self.trim_cache() {
+            tracing::warn!("the cache could not be trimmed: {error}");
+        }
         Ok(installed)
     }
 

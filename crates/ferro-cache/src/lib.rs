@@ -54,7 +54,10 @@ impl ArtifactCache {
             return None;
         }
         match verify_file(&path, digest) {
-            Ok(()) => Some(path),
+            Ok(()) => {
+                touch(&path);
+                Some(path)
+            }
             Err(problem) => {
                 tracing::warn!("discarding a damaged cache entry: {problem}");
                 let _ = fs::remove_file(&path);
@@ -73,7 +76,36 @@ impl ArtifactCache {
         let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
         fs::copy(file, &temporary).map_err(|e| error(&temporary, e))?;
         fs::rename(&temporary, &path).map_err(|e| error(&path, e))?;
+        touch(&path);
         Ok(path)
+    }
+
+    /// Removes the artifacts not in `keep`, least recently used first, until the
+    /// cache holds at most `limit` bytes. What is in `keep` stays, even above the
+    /// limit. Returns what was removed.
+    pub fn trim(&self, limit: u64, keep: &[Sha256Hex]) -> Result<Usage, CacheError> {
+        let mut removed = Usage::default();
+        let mut total = self.usage().bytes;
+        if total <= limit {
+            return Ok(removed);
+        }
+        let mut candidates: Vec<(std::time::SystemTime, Sha256Hex)> = self
+            .entries()
+            .into_iter()
+            .filter(|(digest, _, _)| !keep.contains(digest))
+            .map(|(digest, path, _)| (last_use(&path), digest))
+            .collect();
+        candidates.sort_by(|x, y| x.0.cmp(&y.0).then_with(|| x.1.as_str().cmp(y.1.as_str())));
+        for (_, digest) in candidates {
+            if total <= limit {
+                break;
+            }
+            let bytes = self.remove(&digest)?;
+            total = total.saturating_sub(bytes);
+            removed.files += 1;
+            removed.bytes += bytes;
+        }
+        Ok(removed)
     }
 
     /// Every cached artifact: its digest, its path and its size, by digest.
@@ -144,6 +176,21 @@ impl ArtifactCache {
     }
 }
 
+/// Records that a cached file was just used (its modification time: the content of
+/// a cache entry never changes).
+fn touch(path: &Path) {
+    if let Ok(file) = fs::File::options().append(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// When a cached file was last used.
+fn last_use(path: &Path) -> std::time::SystemTime {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .unwrap_or(std::time::UNIX_EPOCH)
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_testkit::{TempDir, sha256};
@@ -194,6 +241,54 @@ mod tests {
         assert_eq!(cache.remove(&digests[0]).unwrap(), 5);
         assert_eq!(cache.remove(&digests[0]).unwrap(), 0);
         assert_eq!(cache.entries().len(), 1);
+    }
+
+    #[test]
+    fn the_least_recently_used_artifacts_go_first_and_kept_ones_stay() {
+        let dir = TempDir::new("cache-trim");
+        let cache = ArtifactCache::new(dir.path().join("cache"));
+        let file = dir.path().join("download");
+        let mut digests = Vec::new();
+        // Four artifacts of 100 bytes, used an hour apart: a is the oldest.
+        for (age, content) in [(4, "a"), (3, "b"), (2, "c"), (1, "d")] {
+            fs::write(&file, content.repeat(100)).unwrap();
+            let digest = Sha256Hex::parse(&sha256(content.repeat(100).as_bytes())).unwrap();
+            let stored = cache.store(&file, &digest).unwrap();
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age * 3600);
+            fs::File::options()
+                .append(true)
+                .open(&stored)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+            digests.push(digest);
+        }
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| digests[i].clone());
+        // Under the limit: nothing goes.
+        assert_eq!(cache.trim(400, &[]).unwrap(), Usage::default());
+        // b is used again: it becomes the most recent.
+        assert!(cache.lookup(&b).is_some());
+        // a is kept whatever its age; c, then d are the least recently used.
+        let removed = cache.trim(200, std::slice::from_ref(&a)).unwrap();
+        assert_eq!(
+            removed,
+            Usage {
+                files: 2,
+                bytes: 200
+            }
+        );
+        assert!(cache.lookup(&a).is_some() && cache.lookup(&b).is_some());
+        assert!(cache.lookup(&c).is_none() && cache.lookup(&d).is_none());
+        // What is kept stays even above the limit.
+        let removed = cache.trim(0, &[a.clone(), b.clone()]).unwrap();
+        assert_eq!(removed, Usage::default());
+        assert_eq!(
+            cache.usage(),
+            Usage {
+                files: 2,
+                bytes: 200
+            }
+        );
     }
 
     #[test]
