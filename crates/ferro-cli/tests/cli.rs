@@ -1179,3 +1179,90 @@ fn the_interface_needs_a_terminal() {
     assert!(world.fails(&["ui"]).contains("needs a terminal"));
     assert!(world.ok(&["help", "ui"]).contains("interactive interface"));
 }
+
+#[test]
+fn profiles_save_and_switch_environments() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    world.publish("db", "1.0.0", &[]);
+    assert!(world.ok(&["profile", "list"]).contains("No profile yet"));
+    world.ok(&["install", "app"]);
+    assert!(
+        world
+            .ok(&["profile", "save", "work"])
+            .contains("saved: 1 package(s)")
+    );
+    world.ok(&["uninstall", "app"]);
+    world.ok(&["install", "db"]);
+    world.ok(&["profile", "save", "home"]);
+
+    // A dry run shows the difference and changes nothing.
+    let preview = world.ok(&["profile", "use", "work", "--dry-run"]);
+    assert!(preview.contains("Dry run"), "{preview}");
+    assert_eq!(world.ok(&["list"]), "db\n");
+    // Different: exit code 1.
+    assert!(!world.ferro(&["profile", "diff", "work"]).status.success());
+    let used = world.ok(&["profile", "use", "work"]);
+    assert!(used.contains("is the profile in use"), "{used}");
+    assert_eq!(world.ok(&["list"]), "app\n");
+    assert_eq!(world.run_installed("app"), "app 1.0.0");
+    let listed = world.ok(&["profile", "list"]);
+    assert!(
+        listed.contains("* work") && listed.contains("  home"),
+        "{listed}"
+    );
+    assert!(
+        world
+            .ok(&["profile", "diff", "work"])
+            .contains("those of the bundle")
+    );
+    assert!(
+        world
+            .ok(&["profile", "show", "work"])
+            .contains("name = \"app\"")
+    );
+    // --keep adds without removing.
+    world.ok(&["profile", "use", "home", "--keep"]);
+    assert_eq!(world.ok(&["list"]), "app\ndb\n");
+    assert_eq!(world.json(&["profile", "list"])["active"]["value"], "home");
+
+    assert!(
+        world
+            .fails(&["profile", "use", "nope"])
+            .contains("no profile named `nope`")
+    );
+    assert!(
+        world
+            .ok(&["profile", "remove", "home"])
+            .contains("forgotten")
+    );
+    assert!(world.json(&["profile", "list"])["active"].is_null());
+
+    // Without a name: the Ferrofile.toml of the project, found from a subdirectory.
+    let project = world.dir.path().join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    let no_project = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .args(["profile", "diff"])
+        .current_dir(project.join("src"))
+        .env("FERRO_HOME", world.home())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&no_project.stderr).contains("no Ferrofile.toml"));
+    let ferrofile = world.ok(&["profile", "show", "work"]);
+    std::fs::write(project.join("Ferrofile.toml"), ferrofile).unwrap();
+    let used = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .args(["profile", "use"])
+        .current_dir(project.join("src"))
+        .env("FERRO_HOME", world.home())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&used.stdout);
+    assert!(
+        used.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&used.stderr)
+    );
+    assert!(text.contains("(project) is the profile in use"), "{text}");
+    assert_eq!(world.ok(&["list"]), "app\n");
+}
