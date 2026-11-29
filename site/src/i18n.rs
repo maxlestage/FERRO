@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 24],
+    pub history_list: [(&'static str, &'static str); 25],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.24 · 26 packages",
+    status: "Version 0.25 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -556,11 +556,11 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Fourteen phases done, and it keeps going.",
-        lead: "Version 0.24: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase. Now: profiles.",
+        title: "Fifteen phases done: the roadmap is complete.",
+        lead: "Version 0.25: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, and profiles with several versions side by side.",
     },
     product_roles: [
-        "28 commands, text or JSON output, completions for five shells",
+        "30 commands, text or JSON output, completions for five shells",
         "26 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -568,7 +568,7 @@ pub const EN: Texts = Texts {
         "Export, import, diff and sync an environment",
         "ferro ui: packages, upgrades and services",
     ],
-    roadmap_title: "What comes next",
+    roadmap_title: "The roadmap, done",
     roadmap: [
         (
             "11 · Catalog",
@@ -592,8 +592,8 @@ pub const EN: Texts = Texts {
         ),
         (
             "15 · Profiles",
-            "In progress",
-            "Environments saved under a name or per project (0.24); next, several versions side by side.",
+            "Done",
+            "Environments saved under a name or per project, several versions of a package side by side.",
         ),
     ],
     platforms: Head {
@@ -690,11 +690,15 @@ pub const EN: Texts = Texts {
             "0.24",
             "Profiles: environments saved under a name or per project.",
         ),
+        (
+            "0.25",
+            "Several versions of a package side by side; the roadmap is complete.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.24.",
+        lead: "Short answers, true to FERRO 0.25.",
     },
     faq_list: [
         (
@@ -817,7 +821,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.24 · 26 paquets",
+    status: "Version 0.25 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1142,11 +1146,11 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Quatorze phases réalisées, et la suite continue.",
-        lead: "Version 0.24 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire. En cours : les profils.",
+        title: "Quinze phases réalisées : la feuille de route est terminée.",
+        lead: "Version 0.25 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, et des profils avec plusieurs versions côte à côte.",
     },
     product_roles: [
-        "28 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "26 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -1154,7 +1158,7 @@ pub const FR: Texts = Texts {
         "Exporter, importer, comparer et synchroniser un environnement",
         "ferro ui : paquets, mises à niveau et services",
     ],
-    roadmap_title: "La suite",
+    roadmap_title: "La feuille de route, terminée",
     roadmap: [
         (
             "11 · Catalogue",
@@ -1178,8 +1182,8 @@ pub const FR: Texts = Texts {
         ),
         (
             "15 · Profils",
-            "En cours",
-            "Des environnements enregistrés sous un nom ou par projet (0.24) ; ensuite, plusieurs versions côte à côte.",
+            "Fait",
+            "Des environnements enregistrés sous un nom ou par projet, plusieurs versions d'un paquet côte à côte.",
         ),
     ],
     platforms: Head {
@@ -1279,11 +1283,15 @@ pub const FR: Texts = Texts {
             "0.24",
             "Profils : des environnements enregistrés sous un nom ou par projet.",
         ),
+        (
+            "0.25",
+            "Plusieurs versions d'un paquet côte à côte ; la feuille de route est terminée.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.24.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.25.",
     },
     faq_list: [
         (
@@ -1406,7 +1414,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.24 · 26 paquetes",
+    status: "Versión 0.25 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1728,11 +1736,11 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Catorce fases hechas, y sigue adelante.",
-        lead: "Versión 0.24: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional. Ahora: los perfiles.",
+        title: "Quince fases hechas: la hoja de ruta está completa.",
+        lead: "Versión 0.25: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, y perfiles con varias versiones a la vez.",
     },
     product_roles: [
-        "28 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "26 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -1740,7 +1748,7 @@ pub const ES: Texts = Texts {
         "Exportar, importar, comparar y sincronizar un entorno",
         "ferro ui: paquetes, actualizaciones y servicios",
     ],
-    roadmap_title: "Lo que viene",
+    roadmap_title: "La hoja de ruta, completa",
     roadmap: [
         (
             "11 · Catálogo",
@@ -1764,8 +1772,8 @@ pub const ES: Texts = Texts {
         ),
         (
             "15 · Perfiles",
-            "En curso",
-            "Entornos guardados con un nombre o por proyecto (0.24); después, varias versiones a la vez.",
+            "Hecho",
+            "Entornos guardados con un nombre o por proyecto, varias versiones de un paquete a la vez.",
         ),
     ],
     platforms: Head {
@@ -1865,11 +1873,15 @@ pub const ES: Texts = Texts {
             "0.24",
             "Perfiles: entornos guardados con un nombre o por proyecto.",
         ),
+        (
+            "0.25",
+            "Varias versiones de un paquete a la vez; la hoja de ruta está completa.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.24.",
+        lead: "Respuestas breves, fieles a FERRO 0.25.",
     },
     faq_list: [
         (

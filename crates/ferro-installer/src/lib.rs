@@ -35,6 +35,14 @@ pub enum InstallError {
     AlreadyInstalled { name: String, version: String },
     #[error("{name} is not installed")]
     NotInstalled { name: String },
+    #[error("{name} {version} is not kept side by side (`ferro versions {name}`)")]
+    NotKept { name: String, version: String },
+    #[error("{name} {version} cannot be switched to: {reason}")]
+    CannotSwitch {
+        name: String,
+        version: String,
+        reason: String,
+    },
     #[error(
         "{name} has no precompiled binary for {platform}: building from source arrives with the build engine"
     )]
@@ -264,7 +272,9 @@ impl<'a> Installer<'a> {
         let result = self.perform(
             db,
             request,
-            previous.as_ref(),
+            Placement::Active {
+                previous: previous.as_ref(),
+            },
             &commands,
             transaction,
             progress,
@@ -346,11 +356,15 @@ impl<'a> Installer<'a> {
         &self,
         db: &mut Database,
         request: Request<'_>,
-        previous: Option<&InstalledPackage>,
+        placement: Placement<'_>,
         commands: &[String],
         transaction: i64,
         progress: &mut dyn Progress,
     ) -> Result<InstalledPackage, InstallError> {
+        let (previous, side_by_side) = match placement {
+            Placement::Active { previous } => (previous, false),
+            Placement::Beside => (None, true),
+        };
         let formula = request.formula;
         let name = formula.package.name.as_str();
         let version = formula.package.version.as_str();
@@ -525,7 +539,11 @@ impl<'a> Installer<'a> {
             started.elapsed()
         );
         let started = std::time::Instant::now();
-        db.record_installed(&package)?;
+        if side_by_side {
+            db.record_kept(&package)?;
+        } else {
+            db.record_installed(&package)?;
+        }
         undo.commit();
         tracing::debug!(package = name, "recorded in {:?}", started.elapsed());
         Ok(package)
@@ -906,6 +924,266 @@ impl<'a> Installer<'a> {
         })
     }
 
+    /// Installs another version of an installed package side by side with the
+    /// active one: in its own directory, its commands linked as `<command>@<version>`;
+    /// the active version and its commands are not touched.
+    pub fn install_side_by_side(
+        &self,
+        db: &mut Database,
+        request: Request<'_>,
+        progress: &mut dyn Progress,
+    ) -> Result<InstalledPackage, InstallError> {
+        let formula = request.formula;
+        let name = formula.package.name.as_str();
+        let version = formula.package.version.as_str();
+        let active = db
+            .installed(name)?
+            .ok_or_else(|| InstallError::NotInstalled {
+                name: name.to_owned(),
+            })?;
+        if active.version == version || db.kept(name, version)?.is_some() {
+            return Err(InstallError::AlreadyInstalled {
+                name: name.to_owned(),
+                version: version.to_owned(),
+            });
+        }
+        let own = self.paths.packages().join(name);
+        let mut commands = Vec::new();
+        for bin in &formula.install.bin {
+            let command = command_name(bin).ok_or_else(|| InstallError::Formula {
+                name: name.to_owned(),
+                problem: format!("`{bin}` is not a path inside the package"),
+            })?;
+            let versioned = format!("{command}@{version}");
+            let link = self.paths.bin().join(&versioned);
+            let ours = fs::read_link(&link).is_ok_and(|target| target.starts_with(&own));
+            if fs::symlink_metadata(&link).is_ok() && !ours && !request.force {
+                return Err(InstallError::UnmanagedFile {
+                    name: name.to_owned(),
+                    path: link.display().to_string(),
+                });
+            }
+            commands.push(versioned);
+        }
+        let transaction = db.begin("keep", name, version)?;
+        let result = self.perform(
+            db,
+            request,
+            Placement::Beside,
+            &commands,
+            transaction,
+            progress,
+        );
+        let _ = fs::remove_dir_all(self.staging(transaction));
+        let _ = fs::remove_dir_all(self.backup(transaction));
+        let _ = fs::remove_dir_all(self.sources(transaction));
+        let error = result.as_ref().err().map(ToString::to_string);
+        let status = if error.is_none() {
+            TransactionStatus::Committed
+        } else {
+            TransactionStatus::Failed
+        };
+        db.finish(transaction, status, error.as_deref())?;
+        result
+    }
+
+    /// Removes a version kept side by side: its commands `<command>@<version>` and
+    /// its directory.
+    pub fn remove_kept(
+        &self,
+        db: &mut Database,
+        name: &str,
+        version: &str,
+    ) -> Result<InstalledPackage, InstallError> {
+        let kept = db
+            .kept(name, version)?
+            .ok_or_else(|| InstallError::NotKept {
+                name: name.to_owned(),
+                version: version.to_owned(),
+            })?;
+        let transaction = db.begin("remove-kept", name, version)?;
+        let directory = self.paths.package_dir(name, version);
+        let result = (|| {
+            for command in &kept.bins {
+                let link = self.paths.bin().join(command);
+                if fs::read_link(&link).is_ok_and(|target| target.starts_with(&directory)) {
+                    fs::remove_file(&link).map_err(|e| io_error("remove", &link, e))?;
+                }
+            }
+            if directory.exists() {
+                let trash = self.paths.tmp().join(format!("txn-{transaction}-removed"));
+                fs::create_dir_all(self.paths.tmp()).map_err(|e| io_error("create", &trash, e))?;
+                fs::rename(&directory, &trash).map_err(|e| io_error("remove", &directory, e))?;
+                fs::remove_dir_all(&trash).map_err(|e| io_error("remove", &trash, e))?;
+            }
+            db.forget_kept(name, version)?;
+            Ok(())
+        })();
+        let error = result.as_ref().err().map(ToString::to_string);
+        let status = if error.is_none() {
+            TransactionStatus::Committed
+        } else {
+            TransactionStatus::Failed
+        };
+        db.finish(transaction, status, error.as_deref())?;
+        result.map(|()| kept)
+    }
+
+    /// Makes a kept version the active one: its commands take the plain names, and
+    /// the version active until now is kept side by side (`<command>@<version>`).
+    /// Returns the new active version and the one now kept.
+    pub fn switch(
+        &self,
+        db: &mut Database,
+        name: &str,
+        version: &str,
+    ) -> Result<(InstalledPackage, InstalledPackage), InstallError> {
+        let active = db
+            .installed(name)?
+            .ok_or_else(|| InstallError::NotInstalled {
+                name: name.to_owned(),
+            })?;
+        let kept = db
+            .kept(name, version)?
+            .ok_or_else(|| InstallError::NotKept {
+                name: name.to_owned(),
+                version: version.to_owned(),
+            })?;
+        let cannot = |reason: String| InstallError::CannotSwitch {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            reason,
+        };
+        // The paths of the commands, from the formulas the versions were installed
+        // from.
+        let commands_of =
+            |package: &InstalledPackage| -> Result<Vec<(String, String)>, InstallError> {
+                let text = package.formula.as_deref().ok_or_else(|| {
+                    cannot(format!(
+                        "{} {} was installed without its formula being kept",
+                        package.name, package.version
+                    ))
+                })?;
+                let formula =
+                    ferro_formula::parse(text, name).map_err(|e| cannot(e.to_string()))?;
+                formula
+                    .install
+                    .bin
+                    .iter()
+                    .map(|bin| {
+                        command_name(bin)
+                            .map(|command| (command.to_owned(), bin.clone()))
+                            .ok_or_else(|| {
+                                cannot(format!("`{bin}` is not a path inside the package"))
+                            })
+                    })
+                    .collect()
+            };
+        let old = commands_of(&active)?;
+        let new = commands_of(&kept)?;
+        for (command, _) in &new {
+            if let Some(owner) = db.command_owner(command)?
+                && owner != name
+            {
+                return Err(InstallError::CommandConflict {
+                    name: name.to_owned(),
+                    command: command.clone(),
+                    owner,
+                });
+            }
+        }
+        let transaction = db.begin("switch", name, version)?;
+        let bin = self.paths.bin();
+        let (active_dir, kept_dir) = (
+            self.paths.package_dir(name, &active.version),
+            self.paths.package_dir(name, version),
+        );
+        let mut undo = Undo::default();
+        let result = (|| {
+            // Every link involved goes, then comes back pointing where it now must.
+            let mut gone: Vec<PathBuf> = Vec::new();
+            let links = old
+                .iter()
+                .map(|(c, _)| c.clone())
+                .chain(new.iter().map(|(c, _)| format!("{c}@{version}")))
+                .chain(new.iter().map(|(c, _)| c.clone()))
+                .chain(old.iter().map(|(c, _)| format!("{c}@{}", active.version)));
+            for command in links {
+                let link = bin.join(&command);
+                if gone.contains(&link) {
+                    continue;
+                }
+                let Ok(meta) = fs::symlink_metadata(&link) else {
+                    continue;
+                };
+                let target = fs::read_link(&link).ok();
+                let ours = target
+                    .as_ref()
+                    .is_some_and(|t| t.starts_with(self.paths.packages().join(name)));
+                if !meta.file_type().is_symlink() || !ours {
+                    return Err(InstallError::UnmanagedFile {
+                        name: name.to_owned(),
+                        path: link.display().to_string(),
+                    });
+                }
+                fs::remove_file(&link).map_err(|e| io_error("replace", &link, e))?;
+                gone.push(link.clone());
+                undo.push(move || {
+                    let _ = fs::remove_file(&link);
+                    if let Some(target) = target {
+                        let _ = ferro_platform::symlink(&target, &link);
+                    }
+                });
+            }
+            let mut make = |command: String, path: PathBuf| -> Result<(), InstallError> {
+                let link = bin.join(command);
+                ferro_platform::symlink(&path, &link).map_err(|e| io_error("link", &link, e))?;
+                undo.push(move || {
+                    let _ = fs::remove_file(&link);
+                });
+                Ok(())
+            };
+            for (command, path) in &new {
+                make(command.clone(), kept_dir.join(path))?;
+            }
+            for (command, path) in &old {
+                make(
+                    format!("{command}@{}", active.version),
+                    active_dir.join(path),
+                )?;
+            }
+            let mut now_active = kept.clone();
+            now_active.bins = new.iter().map(|(c, _)| c.clone()).collect();
+            now_active.bins.sort();
+            now_active.explicit = active.explicit;
+            let mut now_kept = active.clone();
+            now_kept.files = db.files(name)?;
+            now_kept.bins = old
+                .iter()
+                .map(|(c, _)| format!("{c}@{}", active.version))
+                .collect();
+            now_kept.bins.sort();
+            db.record_installed(&now_active)?;
+            db.record_kept(&now_kept)?;
+            db.forget_kept(name, version)?;
+            Ok((now_active, now_kept))
+        })();
+        let error = result.as_ref().err().map(ToString::to_string);
+        if error.is_none() {
+            undo.commit();
+        }
+        db.finish(
+            transaction,
+            if error.is_none() {
+                TransactionStatus::Committed
+            } else {
+                TransactionStatus::Failed
+            },
+            error.as_deref(),
+        )?;
+        result
+    }
+
     fn remove(
         &self,
         db: &mut Database,
@@ -933,6 +1211,17 @@ impl<'a> Installer<'a> {
         db.forget_installed(&package.name)?;
         Ok(())
     }
+}
+
+/// Where an installation puts a package.
+#[derive(Clone, Copy)]
+enum Placement<'a> {
+    /// As the active version, replacing `previous` if any.
+    Active {
+        previous: Option<&'a InstalledPackage>,
+    },
+    /// Beside the active version, its commands as `<command>@<version>`.
+    Beside,
 }
 
 /// The only directory inside `directory`, if that is all it holds (source archives

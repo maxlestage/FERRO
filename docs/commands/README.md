@@ -57,6 +57,7 @@ formula file (`./tool.toml`).
 | `--no-dependencies` | Install without the dependencies; the missing ones are reported, never silent |
 | `--build-from-source` | Build the packages named from source, even when there is a binary for this platform |
 | `-y`, `--yes` | Accept the builds from source without being asked |
+| `--side-by-side` | Install the versions named (`tool@1.2.0`) beside the active ones (see [versions side by side](#versions-side-by-side)) |
 
 Everything is decided before anything is downloaded. The resolver chooses a version
 of each package so that every requirement holds: the version asked for, the
@@ -140,7 +141,9 @@ false`. The sources are verified like any artifact; the output of the build is k
 
 Removes the links, the files and the record of a package. A package that others need
 is kept, unless `--force`. A file you put in `bin/` under the name of a command is
-yours: FERRO leaves it.
+yours: FERRO leaves it. `ferro uninstall tool@1.2.0` removes a version kept side by
+side; a package with kept versions is uninstalled once they are gone (or after
+`ferro switch`).
 
 ## `ferro list`
 
@@ -407,6 +410,28 @@ be accepted (`--yes`), and the policies of the registries apply.
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
 of the bundle (a newer installed version goes back to the exported one) and, with
 `--prune`, removes the packages the bundle does not have.
+
+## Versions side by side
+
+```sh
+ferro install go@1.26.3 --side-by-side   # beside the active go: go@1.26.3, gofmt@1.26.3
+ferro versions go                        # * the active version, and those kept
+ferro switch go 1.26.3                   # 1.26.3 becomes `go`; the other one go@<version>
+ferro uninstall go@1.26.3                # remove a kept version
+```
+
+A package has one active version, whose commands have their names, and can keep
+other versions beside it, each in its own directory, with its commands named
+`<command>@<version>`: both can be used at the same time. `--side-by-side` installs a
+precompiled binary (a version that would be built from source is refused) from a
+verified registry, under the same policies as any installation, and touches neither
+the active version nor its commands. `ferro switch` exchanges them: the kept version
+becomes active (its commands take the plain names, its record replaces the active
+one) and the version active until then is kept under versioned names; a pinned
+package is not switched. Each of these steps is in `ferro history`; `ferro rollback`
+leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
+versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
+and profiles hold the active versions only.
 
 ## `ferro profile`
 

@@ -263,6 +263,7 @@ impl Ferro {
             .db
             .all_installed()?
             .into_iter()
+            .chain(self.db.all_kept()?)
             .filter_map(|p| {
                 let label = format!("{} {}", p.name, p.version);
                 Some((Sha256Hex::parse(&p.sha256).ok()?, label))
