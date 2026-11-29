@@ -403,7 +403,12 @@ pub enum Isolation {
     /// Linux: [bubblewrap](https://github.com/containers/bubblewrap), with
     /// namespaces: the whole system read-only, a private `/tmp`, no network, no
     /// other processes.
-    Bubblewrap { version: String },
+    Bubblewrap {
+        version: String,
+        /// The `bwrap` that was tried, found once in the `PATH`: the one every
+        /// build runs.
+        program: PathBuf,
+    },
     /// macOS: `sandbox-exec`, with a Seatbelt profile denying the network and
     /// writes outside the build.
     SandboxExec,
@@ -412,7 +417,7 @@ pub enum Isolation {
 impl fmt::Display for Isolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Isolation::Bubblewrap { version } => write!(f, "bubblewrap {version}"),
+            Isolation::Bubblewrap { version, .. } => write!(f, "bubblewrap {version}"),
             Isolation::SandboxExec => f.write_str("sandbox-exec (macOS Seatbelt)"),
         }
     }
@@ -444,7 +449,11 @@ impl Isolation {
             }
             return Ok(Isolation::SandboxExec);
         }
-        let Some(version) = tool_version("bwrap", "--version") else {
+        let Some(program) = in_path("bwrap") else {
+            return Err("bubblewrap (bwrap) is not installed".to_owned());
+        };
+        let program_text = program.display().to_string();
+        let Some(version) = tool_version(&program_text, "--version") else {
             return Err("bubblewrap (bwrap) is not installed".to_owned());
         };
         let version = version.trim_start_matches("bubblewrap").trim().to_owned();
@@ -458,21 +467,21 @@ impl Isolation {
             "--die-with-parent",
             "true",
         ];
-        if !works("bwrap", &trial) {
+        if !works(&program_text, &trial) {
             return Err(format!(
                 "bubblewrap {version} is installed but cannot create a sandbox here (unprivileged user namespaces may be turned off)"
             ));
         }
-        Ok(Isolation::Bubblewrap { version })
+        Ok(Isolation::Bubblewrap { version, program })
     }
 
     /// The command that runs `step` in `directory`, isolated: only `writable`
     /// directories can be written, and only what `view` shows can be read.
     fn command(&self, step: &Step, directory: &Path, writable: &[PathBuf], view: &View) -> Command {
         match self {
-            Isolation::Bubblewrap { .. } => {
+            Isolation::Bubblewrap { program, .. } => {
                 // An empty root, then what the build may see of the machine.
-                let mut command = Command::new("bwrap");
+                let mut command = Command::new(program);
                 for path in &view.system {
                     command.arg("--ro-bind").arg(path).arg(path);
                 }
@@ -741,6 +750,17 @@ fn run_steps(
 }
 
 /// `<tool> --version`, first line; `None` when the tool is not installed.
+/// The first executable file named `name` in the `PATH`.
+fn in_path(name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(name))
+        .find(|path| {
+            fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
 pub fn tool_version(tool: &str, flag: &str) -> Option<String> {
     let output = Command::new(tool)
         .arg(flag)
