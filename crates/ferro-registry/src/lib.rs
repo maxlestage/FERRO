@@ -449,6 +449,24 @@ bin = ["{name}"]
             );
             assert!(formula.package.license.is_some(), "{name}");
             assert!(formula.package.homepage.is_some(), "{name}");
+            // Provenance: every artifact comes from the repository of the project or
+            // from the package registry it publishes its sources to. Go is the one
+            // exception: its official downloads are on go.dev.
+            let repository = formula.package.repository.as_deref();
+            assert!(repository.is_some(), "{name}: package.repository");
+            let artifacts = formula
+                .binaries
+                .iter()
+                .map(|b| b.url.clone())
+                .chain(formula.source.as_ref().and_then(|s| s.url.clone()));
+            for url in artifacts {
+                let origin = ferro_model::origin(&url, repository);
+                if name == "go" {
+                    assert_eq!(origin, ferro_model::Origin::Elsewhere("go.dev".to_owned()));
+                } else {
+                    assert!(origin.is_declared(), "{name}: {url} comes from {origin}");
+                }
+            }
         }
         let found = set.find(&spec("ripgrep")).unwrap();
         assert_eq!(found.registry, OFFICIAL_REGISTRY);

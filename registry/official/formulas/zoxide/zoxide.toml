@@ -5,6 +5,7 @@ name = "zoxide"
 version = "0.10.0"
 description = "A smarter cd command, which learns your habits"
 homepage = "https://github.com/ajeetdsouza/zoxide"
+repository = "https://github.com/ajeetdsouza/zoxide"
 license = "MIT"
 categories = ["files", "shell"]
 

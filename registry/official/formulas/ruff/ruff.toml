@@ -5,6 +5,7 @@ name = "ruff"
 version = "0.17.6"
 description = "An extremely fast Python linter and code formatter"
 homepage = "https://docs.astral.sh/ruff"
+repository = "https://github.com/astral-sh/ruff"
 license = "MIT"
 categories = ["python", "lint"]
 

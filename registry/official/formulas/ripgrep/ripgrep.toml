@@ -5,6 +5,7 @@ name = "ripgrep"
 version = "16.0.0"
 description = "Recursively search directories for a regex pattern"
 homepage = "https://github.com/BurntSushi/ripgrep"
+repository = "https://github.com/BurntSushi/ripgrep"
 license = "Unlicense OR MIT"
 categories = ["search", "cli"]
 

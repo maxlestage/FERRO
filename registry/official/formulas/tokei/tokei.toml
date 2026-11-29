@@ -5,6 +5,7 @@ name = "tokei"
 version = "15.0.0"
 description = "Counts the lines of code of a project, quickly"
 homepage = "https://github.com/XAMPPRocky/tokei"
+repository = "https://github.com/XAMPPRocky/tokei"
 license = "MIT OR Apache-2.0"
 categories = ["code", "cli"]
 

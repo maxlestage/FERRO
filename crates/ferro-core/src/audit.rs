@@ -24,16 +24,28 @@ pub struct Provenance {
     pub sha256: String,
     /// Built from source, rather than a precompiled artifact.
     pub built: bool,
+    /// The repository of its sources, as its formula declares it.
+    pub repository: Option<String>,
+    /// Where its artifact came from, compared with that repository.
+    pub origin: ferro_model::Origin,
 }
 
 impl Provenance {
     pub fn of(package: &InstalledPackage) -> Provenance {
+        // The formula kept at installation says where the project lives.
+        let repository = package
+            .formula
+            .as_deref()
+            .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+            .and_then(|formula| formula.package.repository);
         Provenance {
             registry: package.registry.clone(),
             signed_by: package.signed_by.clone(),
             source_url: package.source_url.clone(),
             sha256: package.sha256.clone(),
             built: package.built,
+            origin: ferro_model::origin(&package.source_url, repository.as_deref()),
+            repository,
         }
     }
 }

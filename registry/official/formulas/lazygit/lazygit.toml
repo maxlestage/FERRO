@@ -5,6 +5,7 @@ name = "lazygit"
 version = "0.66.3"
 description = "A simple terminal interface for git"
 homepage = "https://github.com/jesseduffield/lazygit"
+repository = "https://github.com/jesseduffield/lazygit"
 license = "MIT"
 categories = ["git", "terminal"]
 
