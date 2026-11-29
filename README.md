@@ -26,8 +26,11 @@ Resolving packages...
   fd 10.5.2 (official)
   bat 0.27.0 (official)
   jq 1.8.2 (official)
-Downloading ripgrep...
-Verifying integrity of ripgrep...
+Downloading 4 artifacts, 4 at a time...
+Downloaded and verified ripgrep
+Downloaded and verified jq
+Downloaded and verified fd
+Downloaded and verified bat
 Installing ripgrep...
 …
 ✓ ripgrep      16.0.0 installed
@@ -37,18 +40,19 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.16.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.17.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, and audits what it installed. The whole specification is implemented; its
-> official catalog has 26 packages (see the
+> official catalog has 26 packages, and it downloads several artifacts at a time
+> ([measured](docs/development/README.md#measurements); see the
 > [roadmap](docs/development/README.md#roadmap-from-015)).
 
 ## What FERRO does
 
 | | |
 |---|---|
-| **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first |
+| **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first and artifacts downloaded several at a time (`download.parallel`) |
 | **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, isolated (bubblewrap, sandbox-exec: no network, no writes outside); commands shown and accepted first (`--yes`) |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |

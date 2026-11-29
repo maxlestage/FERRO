@@ -54,6 +54,9 @@ pub struct Download {
     pub timeout_secs: u64,
     /// How many times a failed download is tried again.
     pub retries: u32,
+    /// How many artifacts are downloaded at the same time before an installation
+    /// of several packages.
+    pub parallel: u32,
 }
 
 impl Default for Download {
@@ -61,6 +64,7 @@ impl Default for Download {
         Download {
             timeout_secs: 60,
             retries: 3,
+            parallel: 4,
         }
     }
 }
@@ -154,7 +158,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 8] = [
+    pub const KEYS: [(&'static str, &'static str); 9] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -162,6 +166,10 @@ impl Config {
         (
             "download.retries",
             "how many times a failed download is tried again (0 to 10)",
+        ),
+        (
+            "download.parallel",
+            "artifacts downloaded at the same time when installing several packages (1 to 16)",
         ),
         (
             "cache.enabled",
@@ -238,6 +246,7 @@ impl Config {
         Ok(match key {
             "download.timeout_secs" => self.download.timeout_secs.to_string(),
             "download.retries" => self.download.retries.to_string(),
+            "download.parallel" => self.download.parallel.to_string(),
             "cache.enabled" => self.cache.enabled.to_string(),
             "build.enabled" => self.build.enabled.to_string(),
             "build.jobs" => self.build.jobs.to_string(),
@@ -281,6 +290,14 @@ impl Config {
                     return Err(invalid(expected));
                 }
                 self.download.retries = retries;
+            }
+            "download.parallel" => {
+                let expected = "a number from 1 to 16";
+                let parallel: u32 = value.parse().map_err(|_| invalid(expected))?;
+                if !(1..=16).contains(&parallel) {
+                    return Err(invalid(expected));
+                }
+                self.download.parallel = parallel;
             }
             "cache.enabled" => {
                 self.cache.enabled = value.parse().map_err(|_| invalid("true or false"))?;
@@ -370,6 +387,8 @@ mod tests {
             ("download.timeout_secs", "0"),
             ("download.timeout_secs", "soon"),
             ("download.retries", "11"),
+            ("download.parallel", "0"),
+            ("download.parallel", "17"),
             ("cache.enabled", "yes"),
             ("build.enabled", "maybe"),
             ("build.jobs", "300"),

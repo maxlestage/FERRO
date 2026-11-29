@@ -84,6 +84,11 @@ cache), verified against the SHA-256 of its formula, extracted into a staging
 directory, checked, moved into place and linked into `~/.ferro/bin`. If a step
 fails, what was done is undone and the previous version, if any, is put back.
 
+When several artifacts are missing from the cache, they are first downloaded
+`download.parallel` at a time (4 by default) and verified into the cache; the
+transactions then take them from there, one after the other. A download that fails
+then is tried again by the transaction of its package, which reports the error.
+
 ### Builds from source
 
 A package without a binary for your platform, but with a
@@ -414,6 +419,7 @@ ferro config path
 |---|---|---|
 | `download.timeout_secs` | `60` | Seconds without data before a download is given up |
 | `download.retries` | `3` | How many times a failed download is tried again |
+| `download.parallel` | `4` | Artifacts downloaded at the same time, into the cache, before installing several packages (1 to 16; `1`: one after the other) |
 | `cache.enabled` | `true` | Keep verified artifacts to install them again without downloading |
 | `build.enabled` | `true` | Allow builds from source (each one is still shown and accepted) |
 | `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |

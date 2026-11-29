@@ -79,7 +79,7 @@ pub struct Command {
 use Kind::{Brand, Dim, Ok, Step, Sum, Text};
 
 /// The eighteen commands of the explorer, in the order of the reference table. The
-/// sessions are written as FERRO prints them (`ferro` 0.16, official catalog).
+/// sessions are written as FERRO prints them (`ferro` 0.17, official catalog).
 pub const COMMANDS: [Command; 18] = [
     Command {
         name: "install",
@@ -87,9 +87,11 @@ pub const COMMANDS: [Command; 18] = [
         out: &[
             Line(Brand, "FERRO"),
             Line(Step, "Resolving packages..."),
-            Line(Step, "Downloading ripgrep..."),
-            Line(Step, "Verifying integrity..."),
-            Line(Step, "Installing packages..."),
+            Line(Step, "Downloading 3 artifacts, 3 at a time..."),
+            Line(Step, "Downloaded and verified fd"),
+            Line(Step, "Downloaded and verified ripgrep"),
+            Line(Step, "Downloaded and verified bat"),
+            Line(Step, "Installing ripgrep..."),
             Line(Ok, "ripgrep   16.0.0 installed"),
             Line(Ok, "fd        10.5.2 installed"),
             Line(Ok, "bat       0.27.0 installed"),
