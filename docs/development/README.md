@@ -107,7 +107,7 @@ Also in 0.2: `outdated`, `upgrade`, `autoremove` and `cache` (`info`, `list`,
 
 ## Roadmap from 0.15
 
-The specification is done. What comes next, in this order:
+The specification is done. The phases that followed it, all done in 0.25:
 
 | Phase | Content | State |
 |---|---|---|
@@ -115,7 +115,7 @@ The specification is done. What comes next, in this order:
 | 12. Site v2 | The website shows FERRO as it is: installation, features, the catalog with a search, a terminal demonstration, architecture, security (guarantees and limits), measured benchmarks, documentation, roadmap, FAQ, and what each version brought (without releases) | **Done (0.16)**: every text true to FERRO in the three languages, demonstration sessions as `ferro` prints them, the real formula of ripgrep, a searchable catalog generated from `registry/official`, how to get FERRO, what it does not guarantee, the roadmap, the history of every version and a FAQ. Benchmarks come with phase 13, once measured |
 | 13. Performance | Parallel downloads, a smarter cache, faster resolution and installation, measured | **Done (0.19)**: artifacts downloaded several at a time into the cache before the installations, `download.parallel` (0.17); packages extracted and digested ahead on several threads, faster extraction, file digests on several threads (0.18); a cache bounded by `cache.max_size_mb`, least recently used artifacts out first, never those of installed packages or of a rollback of the last 20 operations (0.19). Resolution, measured, needed nothing |
 | 14. Security, further | Builds that cannot read sensitive files where the system allows it, delegated keys and several signatures, provenance of sources | **Done (0.23)**: isolated builds no longer see the home directory, but for the toolchains they may need, Cargo credentials hidden even there (0.20); registries trusted with several keys and a threshold, co-signatures (`tap sign --add`) (0.21); provenance of sources: `package.repository`, the origin of each artifact, `tap policy --provenance declared`, every official formula checked by the CI (0.22); delegated keys: packages handed over to another key that signs them alone, with rollback protection (`tap delegate`, `tap sign --delegation`) (0.23) |
-| 15. Profiles | Environments per project, machine or use, on top of bundles; several versions of a package side by side | **In progress**: `ferro profile save`, `use`, `list`, `diff`, `show`, `remove`, and the `Ferrofile.toml` of a project (0.24) |
+| 15. Profiles | Environments per project, machine or use, on top of bundles; several versions of a package side by side | **Done (0.25)**: `ferro profile save`, `use`, `list`, `diff`, `show`, `remove`, and the `Ferrofile.toml` of a project (0.24); several versions of a package side by side: `install --side-by-side`, `versions`, `switch`, `uninstall <name>@<version>` (0.25) |
 
 ## Measurements
 

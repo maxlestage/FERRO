@@ -1266,3 +1266,53 @@ fn profiles_save_and_switch_environments() {
     assert!(text.contains("(project) is the profile in use"), "{text}");
     assert_eq!(world.ok(&["list"]), "app\n");
 }
+
+#[test]
+fn versions_side_by_side_from_the_command_line() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    let kept = world.ok(&["install", "tool@1.0.0", "--side-by-side"]);
+    assert!(
+        kept.contains("1.0.0 installed side by side: tool@1.0.0"),
+        "{kept}"
+    );
+    assert_eq!(world.run_installed("tool"), "tool 2.0.0");
+    assert_eq!(world.run_installed("tool@1.0.0"), "tool 1.0.0");
+    let versions = world.ok(&["versions", "tool"]);
+    assert!(
+        versions.contains("* 2.0.0")
+            && versions.contains("  1.0.0")
+            && versions.contains("kept: tool@1.0.0"),
+        "{versions}"
+    );
+    assert!(
+        world
+            .fails(&["uninstall", "tool"])
+            .contains("versions kept side by side")
+    );
+    assert!(
+        world
+            .ok(&["switch", "tool", "1.0.0"])
+            .contains("1.0.0 is active; 2.0.0 is kept as tool@2.0.0")
+    );
+    assert_eq!(world.run_installed("tool"), "tool 1.0.0");
+    assert_eq!(
+        world.json(&["versions", "tool"])["kept"][0]["version"],
+        "2.0.0"
+    );
+    assert!(world.ok(&["doctor"]).contains("kept beside them"));
+    assert!(
+        world
+            .ok(&["uninstall", "tool@2.0.0"])
+            .contains("2.0.0 uninstalled")
+    );
+    assert!(
+        world
+            .fails(&["switch", "tool", "2.0.0"])
+            .contains("is not kept side by side")
+    );
+    world.ok(&["uninstall", "tool"]);
+    assert!(world.ok(&["versions", "tool"]).contains("not installed"));
+}
