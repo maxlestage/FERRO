@@ -288,7 +288,10 @@ fn the_doctor_finds_what_is_broken() {
     };
     // A new installation is healthy; its bin/ is just not on the PATH yet.
     for check in ferro.doctor() {
-        let expected = if check.name == "PATH" {
+        // Builds are isolated only where the system offers it.
+        let unisolated =
+            check.name == "build isolation" && ferro_build::Isolation::detect().is_err();
+        let expected = if check.name == "PATH" || unisolated {
             Status::Warning
         } else {
             Status::Ok
@@ -560,7 +563,7 @@ fn cleanup_removes_leftovers_and_unused_artifacts() {
         ferro
             .doctor()
             .iter()
-            .all(|c| c.name == "PATH" || c.status == Status::Ok)
+            .all(|c| c.name == "PATH" || c.name == "build isolation" || c.status == Status::Ok)
     );
 }
 

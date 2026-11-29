@@ -313,11 +313,15 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 && let ferro_core::RollbackAction::Restore { formula, .. } = &rollback.action
             {
                 let steps = ferro.build_steps(formula)?;
-                out.build_notice(&[(
-                    formula.package.name.clone(),
-                    formula.package.version.clone(),
-                    steps,
-                )]);
+                let isolation = ferro.build_isolation()?.map(|i| i.to_string());
+                out.build_notice(
+                    &[(
+                        formula.package.name.clone(),
+                        formula.package.version.clone(),
+                        steps,
+                    )],
+                    isolation.as_deref(),
+                );
                 accept(*yes || *dry_run, out)?;
             }
             if *dry_run {
@@ -469,7 +473,8 @@ fn confirm_builds(
     if builds.is_empty() {
         return Ok(());
     }
-    out.build_notice(&builds);
+    let isolation = ferro.build_isolation()?.map(|i| i.to_string());
+    out.build_notice(&builds, isolation.as_deref());
     accept(accepted, out)
 }
 

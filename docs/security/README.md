@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.8 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.9 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -23,6 +23,14 @@ What FERRO 0.8 guarantees, and what it does not yet. To report a vulnerability, 
   Sources are verified against their SHA-256 and extracted safely like any artifact,
   the build runs with a cleared environment, and its output is logged. Test commands
   are read, not run.
+- **Isolated builds.** Where the system offers it, a build from source is isolated:
+  with bubblewrap on Linux (namespaces: the system read-only, a private `/tmp`, no
+  network, no other processes), with `sandbox-exec` on macOS (a Seatbelt profile
+  denying the network and writes). It can write only in its build directory, its
+  temporary directory and FERRO's Cargo cache (on macOS, also the private temporary
+  directories of the user under `/var/folders`, where the developer tools keep their
+  caches). Only `cargo fetch` gets the network. `build.sandbox = "required"` refuses
+  to build without isolation.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
   the previous version; an archive goes through the same safe extraction as packages.
@@ -63,10 +71,13 @@ What FERRO 0.8 guarantees, and what it does not yet. To report a vulnerability, 
   roles, thresholds of several keys or key rotation inside the registry yet (to change
   keys, add the registry again with the new one), and artifacts are not signed on
   their own, only through the formulas that name them.
-- **Isolation.** Builds from source are **not sandboxed**: they run with your rights
-  and can read and write what you can. FERRO states it before each build and in the
-  build log. Isolating builds with what the system offers belongs to the advanced
-  security phase.
+- **Isolation where the system offers none.** Without bubblewrap (or where user
+  namespaces are turned off), a build runs with your rights and can read and write
+  what you can: FERRO states it before each build, in the build log and in
+  `ferro doctor`. An isolated build still reads the whole system (your files
+  included) and runs with your user; isolation limits what it can change and reach,
+  not what it can read. `sandbox-exec` is deprecated by Apple, although still
+  shipped.
 - **Audit scope.** `ferro audit` compares files with what FERRO recorded in its own
   database: someone who can change both (your user account) can hide a change. It
   detects accidents and tampering by other programs, not a compromised account.

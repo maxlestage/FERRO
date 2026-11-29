@@ -44,6 +44,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Builds from source are isolated with bubblewrap on Linux (sandbox-exec is part
+      # of macOS): installed here so that the tests exercise the isolation. Ubuntu
+      # restricts unprivileged user namespaces with AppArmor; the runner lifts it.
+      - name: Isolation of builds (bubblewrap)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          if bwrap --ro-bind / / --dev /dev --unshare-all --die-with-parent true; then
+            echo "builds are isolated with $(bwrap --version)"
+          else
+            echo "::warning::bubblewrap cannot isolate builds on this runner"
+          fi
       # Unit tests of every crate, and the `ferro` binary from the outside, against
       # a registry served by a local HTTP server.
       - run: cargo test --locked --workspace
