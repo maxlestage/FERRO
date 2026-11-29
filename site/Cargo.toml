@@ -24,6 +24,10 @@ crate-type = ["cdylib", "rlib"]
 name = "ferro-site"
 path = "src/main.rs"
 
+# The catalog section is generated from the official registry (build.rs).
+[build-dependencies]
+toml = "1.2"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 paquets = { git = "https://github.com/maxlestage/Paquets", default-features = false, features = ["compress"] }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }

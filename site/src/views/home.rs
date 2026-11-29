@@ -160,7 +160,14 @@ fn marquee(ctx: &Ctx) -> Element {
 fn vision(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let icons = ["zap", "sure", "lock", "cpu"];
-    let numbers: [(&str, &str); 5] = [("18", ""), ("14", ""), ("2", ""), ("100", "%"), ("0", "")];
+    // Counted from FERRO itself: its commands, its crates, the official catalog.
+    let numbers: [(String, &str); 5] = [
+        ("27".to_owned(), ""),
+        ("19".to_owned(), ""),
+        (crate::data::CATALOG.len().to_string(), ""),
+        ("100".to_owned(), "%"),
+        ("0".to_owned(), ""),
+    ];
     section("vision", "vision").child(
         wrap()
             .child(head(1, &t.vision))
@@ -194,7 +201,11 @@ fn vision(ctx: &Ctx) -> Element {
                                 li().class("stat")
                                     .child(
                                         p().class("stat__value")
-                                            .child(span().attr("data-count", *value).text(*value))
+                                            .child(
+                                                span()
+                                                    .attr("data-count", value.clone())
+                                                    .text(value.clone()),
+                                            )
                                             .child(span().class("stat__unit").text(*unit)),
                                     )
                                     .child(p().class("stat__label").text(label)),
@@ -247,6 +258,19 @@ fn features(ctx: &Ctx) -> Element {
 }
 
 // ----- Commands --------------------------------------------------------------------------
+
+fn catalog(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    section("catalog", "catalog").child(wrap().child(head(4, &t.catalog)).child(reveal(
+        div().class("catalog__island").child(island(
+            "catalog",
+            ctx.lang().code(),
+            crate::islands::catalog,
+        )),
+        "up",
+        0,
+    )))
+}
 
 fn commands(ctx: &Ctx) -> Element {
     let t = ctx.t();
@@ -309,7 +333,7 @@ fn demo(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let href = Route::new(ctx.lang(), PageKind::Demo).href();
     section("demo", "demo").child(
-        wrap().child(head(4, &t.demo)).child(
+        wrap().child(head(5, &t.demo)).child(
             div()
                 .class("duo")
                 .child(reveal(
@@ -347,7 +371,7 @@ fn install(ctx: &Ctx) -> Element {
     let icons = ["package", "hammer", "archive", "git", "laptop"];
     section("install", "install").child(
         wrap()
-            .child(head(5, &t.install))
+            .child(head(6, &t.install))
             .child(
                 ol().class("pipe")
                     .attr("aria-label", t.install.label)
@@ -446,7 +470,7 @@ fn graph(label: &'static str) -> Element {
 fn resolver(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("resolver", "resolver").child(
-        wrap().child(head(6, &t.resolver)).child(
+        wrap().child(head(7, &t.resolver)).child(
             div()
                 .class("duo")
                 .child(reveal(
@@ -495,7 +519,7 @@ fn formula(ctx: &Ctx) -> Element {
         }
     });
     section("formula", "formula").child(
-        wrap().child(head(7, &t.formula)).child(
+        wrap().child(head(8, &t.formula)).child(
             div()
                 .class("duo duo--code")
                 .child(
@@ -542,7 +566,7 @@ fn taps(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let kinds = ["official", "community", "private", "local", "git"];
     section("taps", "taps").child(
-        wrap().child(head(8, &t.taps)).child(
+        wrap().child(head(9, &t.taps)).child(
             div()
                 .class("duo")
                 .child(
@@ -582,7 +606,7 @@ fn taps(ctx: &Ctx) -> Element {
 fn security(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("security", "security").child(
-        wrap().child(head(9, &t.security)).child(
+        wrap().child(head(10, &t.security)).child(
             div()
                 .class("duo")
                 .child(
@@ -624,7 +648,7 @@ fn services(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let names = ["postgresql", "redis", "nginx"];
     section("services", "services").child(
-        wrap().child(head(10, &t.services)).child(
+        wrap().child(head(11, &t.services)).child(
             div()
                 .class("duo")
                 .child(
@@ -685,9 +709,9 @@ fn services(ctx: &Ctx) -> Element {
 
 fn performance(ctx: &Ctx) -> Element {
     let t = ctx.t();
-    let packages = ["git", "ripgrep", "fd", "node"];
+    let packages = ["ripgrep", "fd", "bat", "jq"];
     section("performance", "performance").child(
-        wrap().child(head(11, &t.performance)).child(
+        wrap().child(head(12, &t.performance)).child(
             div()
                 .class("duo")
                 .child(
@@ -696,7 +720,7 @@ fn performance(ctx: &Ctx) -> Element {
                             div()
                                 .class("panel__bar")
                                 .child(span().text(t.downloads))
-                                .child(span().class("downloads__count").text("×4")),
+                                .child(span().class("downloads__count").text("SHA-256")),
                         )
                         .child(ul().class("bars").children(packages.iter().enumerate().map(
                             |(n, name)| {
@@ -749,7 +773,7 @@ fn bundle(ctx: &Ctx) -> Element {
     };
     section("bundle", "bundle").child(
         wrap()
-            .child(head(12, &t.bundle))
+            .child(head(13, &t.bundle))
             .child(
                 reveal(div().class("transfer"), "zoom", 0)
                     .attr("aria-hidden", "true")
@@ -789,7 +813,7 @@ fn bundle(ctx: &Ctx) -> Element {
 fn architecture(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("architecture", "architecture").child(
-        wrap().child(head(13, &t.architecture)).child(
+        wrap().child(head(14, &t.architecture)).child(
             ol().class("modules")
                 .children(MODULES.iter().zip(t.module_roles).enumerate().map(
                     |(n, (name, role))| {
@@ -818,7 +842,7 @@ fn ecosystem(ctx: &Ctx) -> Element {
         "terminal", "globe", "book", "hammer", "shield", "package", "window",
     ];
     section("ecosystem", "ecosystem").child(
-        wrap().child(head(14, &t.ecosystem)).child(
+        wrap().child(head(15, &t.ecosystem)).child(
             ol().class("products").children(
                 PRODUCTS
                     .iter()
@@ -854,7 +878,7 @@ fn ecosystem(ctx: &Ctx) -> Element {
 fn platforms(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let icons = ["laptop", "terminal", "window"];
-    section("platforms", "platforms").child(wrap().child(head(15, &t.platforms)).child(
+    section("platforms", "platforms").child(wrap().child(head(16, &t.platforms)).child(
         div().class("grid grid--three").children(
             t.platform_list.iter().zip(icons).enumerate().map(
                 |(n, ((name, stage, text), icon_name))| {
@@ -934,6 +958,7 @@ pub fn home(ctx: &Ctx) -> Page {
         .child(vision(ctx))
         .child(features(ctx))
         .child(commands(ctx))
+        .child(catalog(ctx))
         .child(demo(ctx))
         .child(install(ctx))
         .child(resolver(ctx))
