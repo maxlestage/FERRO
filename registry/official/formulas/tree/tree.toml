@@ -1,0 +1,29 @@
+schema = 1
+
+[package]
+name = "tree"
+version = "2.3.2"
+description = "Lists the contents of directories as a tree"
+homepage = "https://oldmanprogrammer.net/source.php?dir=projects/tree"
+license = "GPL-2.0-or-later"
+categories = ["files", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# No precompiled binary is published: built from source on every platform.
+[source]
+type = "archive"
+url = "https://gitlab.com/OldManProgrammer/unix-tree/-/archive/2.3.2/unix-tree-2.3.2.tar.gz"
+sha256 = "513a53cbc42ca1f4ea06af2bab1f5283524a3848266b1d162416f8033afc4985"
+
+[build]
+system = "make"
+
+[install]
+artifacts = ["tree"]
+bin = ["tree"]
+
+[test]
+commands = ["tree --version"]
