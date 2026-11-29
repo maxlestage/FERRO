@@ -102,6 +102,8 @@ pub enum Error {
         version: String,
         problem: String,
     },
+    #[error("--explain explains `install`, `upgrade` and `uninstall`, not `{0}`")]
+    NotExplained(String),
     #[error("`ferro ui` needs a terminal: the other commands work without one")]
     NoTerminal,
     #[error(transparent)]

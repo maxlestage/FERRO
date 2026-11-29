@@ -911,6 +911,16 @@ impl Output {
                 Status::Failure => self.paint(RED, "✗"),
             };
             self.line(&format!("{mark} {:<14} {}", check.name, check.detail));
+            if let Some(fix) = &check.fix
+                && check.status != Status::Ok
+            {
+                let label = if check.action.is_some() {
+                    "fix:"
+                } else {
+                    "advice:"
+                };
+                self.line(&format!("  {:<14} {}", self.paint(DIM, label), fix));
+            }
         }
         let failures = checks
             .iter()
@@ -928,6 +938,148 @@ impl Output {
                 (f, _) => format!("{f} problem(s) to fix."),
             },
         ));
+        if checks.iter().any(|c| c.action.is_some()) {
+            self.line(&self.paint(
+                DIM,
+                "`ferro doctor --fix` applies the fixes above, after asking.",
+            ));
+        }
+    }
+
+    /// `ferro why`.
+    pub fn why(&self, why: &ferro_core::Why) {
+        let row = |label: &str, value: String| self.line(&format!("  {label:<13} {value}"));
+        self.line(&self.paint(BOLD, &format!("{} {}", why.name, why.version)));
+        row(
+            "Installed:",
+            format!(
+                "{}, {}{}",
+                if why.explicit {
+                    "asked for"
+                } else {
+                    "as a dependency"
+                },
+                format_timestamp(why.installed_at),
+                why.transaction
+                    .map(|id| format!(" (operation #{id})"))
+                    .unwrap_or_default()
+            ),
+        );
+        if let Some(pin) = &why.pinned {
+            row("Pinned:", pin.clone());
+        }
+        row(
+            "Needed by:",
+            if why.needed_by.is_empty() {
+                "nothing".to_owned()
+            } else {
+                why.needed_by.join(", ")
+            },
+        );
+        for chain in &why.chains {
+            row("Through:", chain.join(" → "));
+        }
+        if !why.roots.is_empty() {
+            row("Asked for:", why.roots.join(", "));
+        }
+        row(
+            "Needs:",
+            if why.dependencies.is_empty() {
+                "nothing".to_owned()
+            } else {
+                why.dependencies.join(", ")
+            },
+        );
+        row(
+            "Removing it:",
+            if why.impacted.is_empty() {
+                "breaks nothing".to_owned()
+            } else {
+                format!("breaks {}", why.impacted.join(", "))
+            },
+        );
+        row("From:", provenance(&why.provenance));
+        if !why.commands.is_empty() {
+            row("Commands:", why.commands.join(", "));
+        }
+    }
+
+    /// `ferro why --tree` and `--reverse`.
+    pub fn tree(&self, tree: &ferro_core::Tree) {
+        fn walk(output: &Output, tree: &ferro_core::Tree, prefix: &str, last: bool, root: bool) {
+            let label = format!(
+                "{}{}{}",
+                tree.name,
+                tree.version
+                    .as_deref()
+                    .map(|v| format!(" {v}"))
+                    .unwrap_or_default(),
+                if tree.repeated { " (shown above)" } else { "" }
+            );
+            if root {
+                output.line(&output.paint(BOLD, &label));
+            } else {
+                output.line(&format!(
+                    "{prefix}{}{label}",
+                    if last { "└── " } else { "├── " }
+                ));
+            }
+            let child_prefix = if root {
+                String::new()
+            } else {
+                format!("{prefix}{}", if last { "    " } else { "│   " })
+            };
+            for (i, child) in tree.children.iter().enumerate() {
+                walk(
+                    output,
+                    child,
+                    &child_prefix,
+                    i + 1 == tree.children.len(),
+                    false,
+                );
+            }
+        }
+        walk(self, tree, "", true, true);
+        if tree.children.is_empty() {
+            self.line(&self.paint(DIM, "(nothing)"));
+        }
+    }
+
+    /// `--explain`.
+    pub fn explanation(&self, explanation: &ferro_core::Explanation) {
+        self.line(&self.paint(
+            BOLD,
+            &format!(
+                "Plan: {} ({} package{})",
+                explanation.action,
+                explanation.steps.len(),
+                if explanation.steps.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ),
+        ));
+        for (n, step) in explanation.steps.iter().enumerate() {
+            self.line("");
+            self.line(&format!(
+                "{} {} {} — {}",
+                self.paint(YELLOW, &format!("{}.", n + 1)),
+                self.paint(BOLD, &step.package),
+                step.version,
+                step.why
+            ));
+            for action in &step.actions {
+                self.line(&format!("   · {action}"));
+            }
+        }
+        if !explanation.notes.is_empty() {
+            self.line("");
+            for note in &explanation.notes {
+                self.line(&format!("{} {note}", self.paint(DIM, "note:")));
+            }
+        }
+        self.line(&self.paint(DIM, "Nothing was changed (--explain)."));
     }
 
     pub fn settings(&self, settings: &[(&'static str, String)]) {

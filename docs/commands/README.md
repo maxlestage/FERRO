@@ -24,7 +24,10 @@ ferro bundle import           # reproduce it, elsewhere
 ferro profile save work       # save the environment under a name, then `profile use work`
 ferro history                 # what was done
 ferro rollback                # undo the last operation
-ferro doctor                  # is the installation healthy?
+ferro doctor                  # is the installation, and what is around it, healthy?
+ferro doctor --fix            # … and apply the corrections FERRO proposes
+ferro why openssl             # why it is installed, what needs it, what its removal breaks
+ferro install git --explain   # what would happen, step by step and why; nothing is done
 ferro audit                   # are the installed files those FERRO installed?
 ferro audit --deep            # … and those of the artifact of their registry?
 ferro config list             # the settings
@@ -42,6 +45,7 @@ Options accepted by every command:
 | `--json` | Print the result as JSON (errors too, on standard error) |
 | `-q`, `--quiet` | Only the result and the errors |
 | `-v`, `--verbose` | What FERRO does, step by step |
+| `--explain` | `install`, `upgrade` and `uninstall` only: what would happen, step by step and why, and nothing is done (see [`--explain`](#--explain)) |
 
 Exit codes: `0` success, `1` failure, `2` wrong usage.
 
@@ -549,12 +553,54 @@ attestation of its artifact was verified at installation, `attested: built by
 restored by `ferro rollback` is recorded without a signing key: it comes from the
 formula FERRO kept, not from a registry.
 
-## `ferro doctor`
+## `ferro doctor [--fix [--yes]]`
 
-Checks the system, the directories, the configuration, the database, the `PATH`, the
-registries, the installed packages (files present, commands leading to them), the
-interrupted operations and the cache. Exits with `1` when something is broken;
-warnings (such as `bin/` missing from the `PATH`) do not fail it.
+Checks FERRO and its environment, and says what to do about each problem. Exits with
+`1` when something is broken; warnings do not fail it.
+
+| Check | What it looks at | Correction |
+|---|---|---|
+| system, directories, configuration, database | FERRO itself | missing directories created |
+| `PATH` | `~/.ferro/bin` on the `PATH` | advice (your shell profile is yours) |
+| registries, taps, signatures | readable, signatures holding, none expiring within 14 days | advice |
+| packages | files present, every command leading to them | installed again (`install --force`) |
+| conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
+| unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
+| dependencies | installed packages whose dependencies are not installed | the missing ones installed |
+| architecture | commands built for another system or processor (ELF and Mach-O headers, universal binaries) | installed again |
+| permissions | files of FERRO writable by group or others, or set-user/set-group | write access and those bits taken away |
+| leftovers | directories of packages FERRO no longer has, service files of packages that are gone | removed |
+| disk | space left where FERRO lives (under 1 GB: warning, under 200 MB: failure) | advice (`ferro cleanup --all`) |
+| transactions | operations that never finished, leftovers in `tmp/` | `ferro cleanup` |
+| build tools, build isolation, services, cache | what builds and services need | advice |
+
+`--fix` shows every correction FERRO can apply, asks once (`--yes` does not ask),
+applies them and checks again. It never removes a file FERRO did not install, and
+packages that would be built from source are not built without `--yes`. `--json`
+gives the checks (with `fix`), and with `--fix` what was applied before and after.
+
+## `ferro why <package> [--tree | --reverse]`
+
+Why a package is installed: asked for or as a dependency, when and by which
+operation, its pin, what needs it directly, each chain from a package you asked for
+down to it (`git → curl → openssl`), what it needs, every installed package its
+removal would break, where it comes from (registry, signature, origin, attestation)
+and its commands. `--tree` draws what it needs, `--reverse` what needs it; a package
+already drawn is marked instead of repeated. `--json` gives everything.
+
+## `--explain`
+
+`ferro install … --explain`, `ferro upgrade … --explain` and `ferro uninstall …
+--explain` (or `ferro --explain install …`) describe the operation before it runs and
+do nothing: for each package, why it is there (asked for, needed by which packages),
+which version and why (the newest every requirement allows, the one it is pinned
+at, the version it replaces), who vouches for its formula (official, signed and by
+which keys, delegated, unsigned, a file), where its files come from and how they are
+checked (the precompiled binary and its SHA-256, or a build from source, why, and how
+it is isolated), where its build attestation is looked for, the commands it links and
+whether it has a service (never started). For a removal: what needs it (refused
+without `--force`), its service stopped, its files and commands removed, its pin
+released, and the dependencies nothing would need any more. `--json` gives the plan.
 
 ## `ferro config`
 

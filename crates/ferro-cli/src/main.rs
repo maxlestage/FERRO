@@ -51,6 +51,20 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if cli.explain
+        && !matches!(
+            cli.command,
+            Command::Install { .. } | Command::Upgrade { .. } | Command::Uninstall { .. }
+        )
+    {
+        let name = format!("{:?}", cli.command);
+        let name = name
+            .split([' ', '{', '('])
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        return Err(ferro_core::Error::NotExplained(name));
+    }
     // Keys and signatures are for those who publish registries: no installation needed.
     match &cli.command {
         Command::Key { command } => {
@@ -226,6 +240,15 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             out.banner();
             out.step("Resolving packages...");
             let plan = ferro.plan_install(&targets, options)?;
+            if cli.explain {
+                let explanation = ferro.explain_plan(&plan);
+                if out.json {
+                    out.json(&explanation);
+                } else {
+                    out.explanation(&explanation);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             out.plan(&plan, *dry_run);
             confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
@@ -242,6 +265,19 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
         }
         Command::Uninstall { packages, force } => {
+            if cli.explain {
+                let names: Vec<String> = packages
+                    .iter()
+                    .map(|p| p.split('@').next().unwrap_or(p).to_owned())
+                    .collect();
+                let explanation = ferro.explain_uninstall(&names, *force)?;
+                if out.json {
+                    out.json(&explanation);
+                } else {
+                    out.explanation(&explanation);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut removed = Vec::new();
             for target in packages {
                 let (name, version) = match target.split_once('@') {
@@ -311,6 +347,15 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             out.banner();
             out.step("Looking for newer versions...");
             let plan = ferro.plan_upgrade(packages)?;
+            if cli.explain {
+                let explanation = ferro.explain_plan(&plan);
+                if out.json {
+                    out.json(&explanation);
+                } else {
+                    out.explanation(&explanation);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             out.plan(&plan, *dry_run);
             confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
@@ -680,16 +725,82 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Doctor => {
+        Command::Doctor { fix, yes } => {
             let checks = ferro.doctor();
-            let broken = checks.iter().any(|c| c.status == Status::Failure);
-            if out.json {
-                out.json(&checks);
-            } else {
+            if !*fix {
+                let broken = checks.iter().any(|c| c.status == Status::Failure);
+                if out.json {
+                    out.json(&checks);
+                } else {
+                    out.doctor(&checks);
+                }
+                return Ok(if broken {
+                    ExitCode::FAILURE
+                } else {
+                    ExitCode::SUCCESS
+                });
+            }
+            let fixes: Vec<ferro_core::Fix> =
+                checks.iter().filter_map(|c| c.action.clone()).collect();
+            if !out.json {
                 out.doctor(&checks);
+            }
+            let mut applied = Vec::new();
+            if fixes.is_empty() {
+                out.line("Nothing FERRO can correct by itself.");
+            } else {
+                out.line("FERRO will:");
+                for fix in &fixes {
+                    out.line(&format!("  - {}", fix.describe()));
+                }
+                if !(*yes || out.ask("Apply these corrections?")) {
+                    return Ok(ExitCode::FAILURE);
+                }
+                for fix in &fixes {
+                    match ferro.apply_fix(fix, *yes, out) {
+                        Ok(message) => {
+                            out.done("doctor", &message);
+                            applied.push(json!({ "fix": fix.describe(), "done": message }));
+                        }
+                        Err(error) => {
+                            out.error(&error);
+                            applied
+                                .push(json!({ "fix": fix.describe(), "error": error.to_string() }));
+                        }
+                    }
+                }
+            }
+            let after = ferro.doctor();
+            let broken = after.iter().any(|c| c.status == Status::Failure);
+            if out.json {
+                out.json(&json!({ "before": checks, "applied": applied, "after": after }));
+            } else if !fixes.is_empty() {
+                out.line("");
+                out.doctor(&after);
             }
             if broken {
                 return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Why {
+            package,
+            tree,
+            reverse,
+        } => {
+            if *tree || *reverse {
+                let tree = ferro.why_tree(package, *reverse)?;
+                if out.json {
+                    out.json(&tree);
+                } else {
+                    out.tree(&tree);
+                }
+            } else {
+                let why = ferro.why(package)?;
+                if out.json {
+                    out.json(&why);
+                } else {
+                    out.why(&why);
+                }
             }
         }
         Command::Config { command } => match command {
