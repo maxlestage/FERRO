@@ -5,8 +5,10 @@
 mod attest;
 mod audit;
 mod bundle;
+mod diagnose;
 mod doctor;
 mod error;
+mod explain;
 mod maintain;
 mod plan;
 mod profiles;
@@ -14,6 +16,7 @@ mod rollback;
 mod services;
 mod taps;
 mod versions;
+mod why;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -31,8 +34,10 @@ pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
 };
+pub use diagnose::Fix;
 pub use doctor::{Check, Status};
 pub use error::Error;
+pub use explain::{ExplainedStep, Explanation};
 pub use ferro_build::Isolation;
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
@@ -46,6 +51,7 @@ pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
 };
+pub use why::{Tree, Why};
 
 /// The version of FERRO.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

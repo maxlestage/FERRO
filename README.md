@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.31.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.32.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
@@ -67,7 +67,8 @@ Installing ripgrep...
 | **Extracts safely** | No path leaves the package: `..`, absolute paths, hostile links and special files are refused |
 | **Is transactional** | Staging, validation, then activation; a failure undoes everything and puts the previous version back |
 | **Remembers and undoes** | Local state in SQLite, a history of operations (`history`), and `rollback` to undo any of them |
-| **Diagnoses** | `doctor` checks directories, database, `PATH`, packages and interrupted operations |
+| **Diagnoses** | `doctor` checks FERRO and what is around it: `PATH` conflicts and duplicates, unknown files, missing dependencies, binaries for another machine, permissions, leftovers, disk; `doctor --fix` applies the corrections it proposes, after asking |
+| **Explains** | `why` tells why a package is installed, what needs it and what its removal breaks (`--tree`, `--reverse`); `--explain` describes an installation, an upgrade or a removal step by step, with the reason of each step, before anything is done |
 | **Needs no root** | Everything lives in `~/.ferro` |
 | **Speaks JSON** | `--json` on every command; `completions` for bash, zsh, fish, elvish and PowerShell |
 | **Has an interface** | `ui`: installed and available packages, upgrades and services, in the terminal |
