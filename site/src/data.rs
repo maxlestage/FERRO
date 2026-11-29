@@ -19,11 +19,7 @@ pub struct Package {
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
 /// The repository of the project.
-pub const REPO: &str = "https://github.com/maxlestage/FERRO";
-pub const ISSUES: &str = "https://github.com/maxlestage/FERRO/issues";
-pub const SITE_SOURCE: &str = "https://github.com/maxlestage/FERRO/tree/master/site";
 pub const AUTHOR: &str = "Maxime Nathan Lestage";
-pub const AUTHOR_URL: &str = "https://github.com/maxlestage";
 pub const YEAR: &str = "2026";
 
 /// The sections of the home page, in order: their anchors.
@@ -315,6 +311,164 @@ pub fn other_origin(origin: &str) -> &'static str {
     }
 }
 
+/// The usage guide: the anchor of each section and its commands, in the order of
+/// `Guide::sections` (the same in every language).
+pub const GUIDE: [(&str, &[&str]); 16] = [
+    (
+        "start",
+        &[
+            "ferro doctor",
+            "ferro search grep",
+            "ferro info ripgrep",
+            "ferro install ripgrep",
+            "rg --version",
+            "ferro list --versions",
+        ],
+    ),
+    (
+        "find",
+        &[
+            "ferro search json",
+            "ferro search --category search",
+            "ferro search",
+            "ferro info jq",
+        ],
+    ),
+    (
+        "install",
+        &[
+            "ferro install ripgrep fd bat",
+            "ferro install deno@2",
+            "ferro install community/tool",
+            "ferro install ./tool.toml",
+            "ferro install bat --dry-run",
+        ],
+    ),
+    (
+        "remove",
+        &[
+            "ferro uninstall fd",
+            "ferro autoremove --dry-run",
+            "ferro autoremove",
+        ],
+    ),
+    (
+        "upgrade",
+        &[
+            "ferro update",
+            "ferro outdated",
+            "ferro upgrade",
+            "ferro upgrade ripgrep",
+            "ferro pin deno",
+            "ferro pins",
+            "ferro unpin deno",
+        ],
+    ),
+    (
+        "build",
+        &[
+            "ferro install tokei --build-from-source",
+            "ferro install tokei --build-from-source --yes",
+            "ferro config get build.sandbox",
+        ],
+    ),
+    (
+        "versions",
+        &[
+            "ferro install go@<version> --side-by-side",
+            "ferro versions go",
+            "ferro switch go <version>",
+            "ferro uninstall go@<version>",
+        ],
+    ),
+    (
+        "undo",
+        &[
+            "ferro history",
+            "ferro rollback --dry-run",
+            "ferro rollback",
+            "ferro rollback --transaction 12",
+        ],
+    ),
+    (
+        "environments",
+        &[
+            "ferro bundle export",
+            "ferro bundle diff",
+            "ferro bundle import",
+            "ferro bundle sync --prune",
+            "ferro profile save work",
+            "ferro profile use work",
+            "ferro profile use",
+        ],
+    ),
+    (
+        "registries",
+        &[
+            "ferro tap add community https://example.org/registry.git --key ed25519:…",
+            "ferro tap list",
+            "ferro tap info community",
+            "ferro tap policy community --builds deny",
+            "ferro update community",
+            "ferro tap remove community",
+        ],
+    ),
+    (
+        "services",
+        &[
+            "ferro services list",
+            "ferro services start web",
+            "ferro services info web",
+            "ferro services stop web",
+        ],
+    ),
+    (
+        "check",
+        &[
+            "ferro doctor",
+            "ferro audit",
+            "ferro audit --deep",
+            "ferro info ripgrep",
+        ],
+    ),
+    (
+        "settings",
+        &[
+            "ferro config list",
+            "ferro config set download.parallel 8",
+            "ferro config set security.attestations required",
+            "ferro config reset",
+        ],
+    ),
+    (
+        "terminal",
+        &[
+            "ferro ui",
+            "ferro completions zsh > ~/.zfunc/_ferro",
+            "ferro list --json",
+            "ferro upgrade --verbose",
+        ],
+    ),
+    (
+        "formulas",
+        &[
+            "ferro formula new tool",
+            "ferro formula digest https://example.org/tool-1.0.0.tar.gz",
+            "ferro formula check tool.toml",
+            "ferro install ./tool.toml",
+        ],
+    ),
+    (
+        "cleanup",
+        &[
+            "ferro cleanup --dry-run",
+            "ferro cleanup",
+            "ferro cache info",
+            "ferro version",
+        ],
+    ),
+];
+
 /// The binaries the CI builds (`dl/ferro-<asset>.tar.gz` and its `.sha256`), in the
 /// order of `Get::platforms`.
 pub const ASSETS: [&str; 4] = [
@@ -374,12 +528,11 @@ pub const FORMULA: [(&str, &str); 21] = [
 
 /// What this site is built with: the other projects of the author, and egui for the
 /// interactive demo.
-pub const BUILT_WITH: [(&str, &str); 7] = [
+pub const BUILT_WITH: [(&str, &str); 6] = [
     ("Paquets", "https://paquets-90dfc06b6fea.herokuapp.com/"),
     ("Active", "https://active-c1883a966650.herokuapp.com/"),
     ("Vitesse", "https://vitesse-f16135654c3d.herokuapp.com/"),
     ("Securite", "https://securite-2db4c1994be7.herokuapp.com/"),
     ("Memoire", "https://memoire-7f4525f1fdaf.herokuapp.com/"),
-    ("Nuage DB", "https://github.com/maxlestage/Nuage"),
-    ("egui", "https://github.com/emilk/egui"),
+    ("egui", "https://www.egui.rs/"),
 ];

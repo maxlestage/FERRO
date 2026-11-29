@@ -180,6 +180,76 @@ pub fn install(ctx: &Ctx) -> Page {
     layout(ctx, g.title, g.lead, content)
 }
 
+/// The usage guide: a table of contents, then every task with its explanation and
+/// its commands to copy.
+pub fn guide(ctx: &Ctx) -> Page {
+    let t = ctx.t();
+    let g = &t.guide;
+    let contents =
+        nav()
+            .class("card guide__toc")
+            .attr("aria-label", g.contents)
+            .child(h2().text(g.contents))
+            .child(
+                ol().children(g.sections.iter().zip(crate::data::GUIDE).map(
+                    |((title, _), (id, _))| li().child(a().href(format!("#{id}")).text(*title)),
+                )),
+            );
+    let sections = g.sections.iter().zip(crate::data::GUIDE).enumerate().map(
+        |(n, ((title, text), (id, commands)))| {
+            reveal(
+                article()
+                    .class("card guide__part")
+                    .id(id)
+                    .child(span().class("doc__num").text(format!("{:02}", n + 1)))
+                    .child(h2().text(*title))
+                    .child(p().text(*text))
+                    .children(
+                        commands
+                            .iter()
+                            .map(|command| copy_command(command, t.get.copy, t.get.copied)),
+                    ),
+                "up",
+                0,
+            )
+        },
+    );
+    let content = main().class("doc guide").child(
+        div()
+            .class("wrap wrap--narrow")
+            .child(
+                div()
+                    .class("head")
+                    .child(reveal(
+                        p().class("eyebrow")
+                            .child(icon("book"))
+                            .child(span().class("eyebrow__line").attr("aria-hidden", "true"))
+                            .text("FERRO"),
+                        "left",
+                        0,
+                    ))
+                    .child(reveal(h1().class("head__title").text(g.title), "up", 80))
+                    .child(reveal(p().class("head__lead").text(g.lead), "up", 160))
+                    .child(
+                        a().class("btn btn--fire btn--sm guide__get")
+                            .href(Route::new(ctx.lang(), PageKind::Install).href())
+                            .child(icon("download"))
+                            .child(span().text(t.get.cta)),
+                    ),
+            )
+            .child(contents)
+            .children(sections)
+            .child(p().class("note").text(g.more))
+            .child(
+                a().class("btn btn--ghost")
+                    .href(ctx.home(""))
+                    .child(icon("arrow"))
+                    .child(span().text(t.back_home)),
+            ),
+    );
+    layout(ctx, g.title, g.lead, content)
+}
+
 /// The interactive demo: a canvas that egui takes over, filling the screen under the
 /// navigation. Until the bundle has started, and in browsers that cannot run it, the
 /// page says what the demo is.

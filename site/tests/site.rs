@@ -10,6 +10,15 @@ use paquets::securite::headers::ContentSecurityPolicy;
 use paquets::test::TestClient;
 
 /// A text as it is written in HTML: apostrophes are escaped.
+/// Text as the page writes it inside an attribute.
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#x27;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn escaped(text: &str) -> String {
     text.replace('\'', "&#x27;")
 }
@@ -25,7 +34,7 @@ async fn client() -> TestClient {
 async fn every_page_renders_in_every_language() {
     let client = client().await;
     let routes = Route::all();
-    assert_eq!(routes.len(), 12);
+    assert_eq!(routes.len(), 15);
     for route in routes {
         let path = route.path();
         let res = client.get(&path).header("host", "example.com").await;
@@ -111,7 +120,7 @@ async fn the_home_page_presents_the_whole_project() {
         for id in ferro_site::data::SECTIONS {
             assert!(html.contains(&format!(r#"id="{id}""#)), "{lang:?}: #{id}");
         }
-        for text in [t.tagline, t.vision.title, t.cta_follow, t.status] {
+        for text in [t.tagline, t.vision.title, t.get.cta, t.status] {
             assert!(html.contains(&escaped(text)), "{lang:?}: {text}");
         }
         for command in &COMMANDS {
@@ -308,6 +317,46 @@ async fn installing_ferro_is_obvious_and_uses_the_site_itself() {
             "{code}"
         );
         assert!(!page.contains("cargo install"), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn the_guide_covers_every_task_with_its_commands() {
+    let client = client().await;
+    for lang in Lang::ALL {
+        let code = lang.code();
+        let t = lang.texts();
+        let path = Route::new(lang, Page::Guide).path();
+        let page = client.get(&path).header("host", "example.com").await.text();
+        assert!(page.contains(&format!(">{}</h1>", t.guide.title)), "{code}");
+        for ((title, _), (id, commands)) in t.guide.sections.iter().zip(ferro_site::data::GUIDE) {
+            assert!(page.contains(&format!(r##"href="#{id}""##)), "{code} {id}");
+            assert!(page.contains(&format!(r#"id="{id}""#)), "{code} {id}");
+            assert!(page.contains(&escaped(title)), "{code} {title}");
+            for command in commands {
+                assert!(
+                    page.contains(&format!("data-copy=\"{}\"", html_escape(command))),
+                    "{code} {command}"
+                );
+            }
+        }
+        // Linked from the navigation of every page.
+        let home = client.get(&format!("/{code}/")).await.text();
+        assert!(home.contains(&format!(r#"href="{path}""#)), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn the_site_links_to_no_github_repository() {
+    let client = client().await;
+    for route in Route::all() {
+        let html = client
+            .get(&route.path())
+            .header("host", "example.com")
+            .await
+            .text();
+        assert!(!html.contains("github.com/maxlestage"), "{}", route.path());
+        assert!(!html.contains("nav__github"), "{}", route.path());
     }
 }
 

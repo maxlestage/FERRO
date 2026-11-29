@@ -361,6 +361,7 @@ pub const CSS: &str = r###"
 .copycmd{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 8px 8px 14px;border:1px solid rgba(255,178,63,.35);border-radius:var(--r-sm);background:var(--bg-2);font-family:var(--mono);font-size:12.5px;line-height:1.5}
 .copycmd__prompt{flex:none;color:var(--amber)}
 .copycmd__code{flex:1;min-width:0;color:var(--gold);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+.copycmd__code .w{white-space:nowrap}
 .copycmd__btn{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:8px 12px;border:1px solid var(--line-2);border-radius:999px;color:var(--text);font-family:var(--sans,inherit);font-size:13px;font-weight:700;background:rgba(255,232,208,.05);transition:background .25s,border-color .25s,color .25s}
 .copycmd__btn .icon{width:15px;height:15px}
 .copycmd__btn.is-copied{background:var(--grad);border-color:transparent;color:#1a0c04}
@@ -383,5 +384,16 @@ pub const CSS: &str = r###"
 .getdl__sum{color:var(--gold);font-family:var(--mono);font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
 .getpage .doc__part .copycmd{margin-top:4px}
 .doc .getdl .btn{margin-top:0}
-.doc .getdl .btn .icon{transform:none}
+.doc .getdl a.btn .icon{transform:none}
+/* ----- The usage guide ----- */
+.guide__toc{display:grid;gap:10px}
+.guide__toc h2{font-size:1.1rem}
+.guide__toc ol{display:grid;gap:6px;padding-left:1.4em;list-style:decimal;color:var(--dim)}
+.guide__toc a{color:var(--gold);text-decoration:underline;text-decoration-color:rgba(255,178,63,.35);text-underline-offset:3px}
+.guide__part{display:grid;gap:10px;min-width:0;scroll-margin-top:calc(var(--nav) + 16px)}
+.guide__part h2{font-size:1.25rem;letter-spacing:-.01em}
+.guide__part p{color:var(--muted)}
+.doc .guide__get{margin-top:16px}
+.doc a.btn.guide__get .icon{transform:none}
+@media (min-width:760px){.guide__toc ol{grid-template-columns:1fr 1fr;column-gap:28px}}
 "###;

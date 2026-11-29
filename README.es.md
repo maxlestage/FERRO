@@ -78,7 +78,7 @@ Plataformas: macOS (Apple Silicon e Intel) y Linux (x86_64 y ARM64).
 
 ## Instalar FERRO
 
-Sin Rust, sin Cargo, sin root (paso a paso, con los binarios a mano: la
+Sin Rust, sin Cargo, sin root (después la [guía de uso](https://ferro-c71e6a3f34d3.herokuapp.com/es/guide/); paso a paso, con los binarios a mano: la
 [página Instalar](https://ferro-c71e6a3f34d3.herokuapp.com/es/install/), también en su
 [espejo](https://maxlestage.github.io/FERRO/es/install/)):
 
