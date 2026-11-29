@@ -285,6 +285,42 @@ impl Ferro {
             });
         }
 
+        // Services: only when an installed package has one.
+        if let Ok(services) = self.services()
+            && !services.is_empty()
+        {
+            let manager = self.service_manager();
+            let failed: Vec<&str> = services
+                .iter()
+                .filter(|s| s.state == "failed")
+                .map(|s| s.package.as_str())
+                .collect();
+            checks.push(match manager.available() {
+                Err(error) => Check::new(
+                    "services",
+                    Status::Warning,
+                    format!("{} package(s) have a service, and {error}", services.len()),
+                ),
+                Ok(()) if !failed.is_empty() => Check::new(
+                    "services",
+                    Status::Failure,
+                    format!(
+                        "not running: {} (see `ferro services info`)",
+                        failed.join(", ")
+                    ),
+                ),
+                Ok(()) => Check::new(
+                    "services",
+                    Status::Ok,
+                    format!(
+                        "{manager}: {} running, {} stopped",
+                        services.iter().filter(|s| s.state == "running").count(),
+                        services.iter().filter(|s| s.state == "stopped").count()
+                    ),
+                ),
+            });
+        }
+
         let usage = ArtifactCache::new(self.paths.cache()).usage();
         checks.push(Check::new(
             "cache",

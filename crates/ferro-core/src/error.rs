@@ -81,6 +81,10 @@ pub enum Error {
         version: String,
         problem: String,
     },
+    #[error(transparent)]
+    Service(#[from] ferro_services::ServiceError),
+    #[error("{0} has no service: its formula has no [service]")]
+    NoService(String),
     #[error("{name} cannot be installed: {reason}")]
     Policy { name: String, reason: String },
     #[error("`{0}` is not a host name (e.g. github.com)")]

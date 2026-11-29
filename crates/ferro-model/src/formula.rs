@@ -29,6 +29,32 @@ pub struct Formula {
     pub install: Install,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<Test>,
+    /// A program meant to run in the background (`ferro services`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<Service>,
+}
+
+/// How a package runs as a service, started by the service manager of the system
+/// (systemd for the user on Linux, launchd on macOS).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    /// The command: a command of `install.bin`, then its arguments.
+    pub command: Vec<String>,
+    /// When it is started again: `on-failure` (the default), `always` or `never`.
+    #[serde(default = "Service::default_restart")]
+    pub restart: String,
+    /// Environment variables it runs with.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub environment: std::collections::BTreeMap<String, String>,
+}
+
+impl Service {
+    pub const RESTARTS: [&'static str; 3] = ["on-failure", "always", "never"];
+
+    fn default_restart() -> String {
+        "on-failure".to_owned()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
