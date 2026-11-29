@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 23],
+    pub history_list: [(&'static str, &'static str); 24],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.23 · 26 packages",
+    status: "Version 0.24 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -557,10 +557,10 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Fourteen phases done, and it keeps going.",
-        lead: "Version 0.23: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase. Next: profiles.",
+        lead: "Version 0.24: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase. Now: profiles.",
     },
     product_roles: [
-        "27 commands, text or JSON output, completions for five shells",
+        "28 commands, text or JSON output, completions for five shells",
         "26 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -592,8 +592,8 @@ pub const EN: Texts = Texts {
         ),
         (
             "15 · Profiles",
-            "Up next",
-            "Environments per project or machine; several versions side by side.",
+            "In progress",
+            "Environments saved under a name or per project (0.24); next, several versions side by side.",
         ),
     ],
     platforms: Head {
@@ -686,11 +686,15 @@ pub const EN: Texts = Texts {
             "0.23",
             "Delegated keys: packages signed by another key, alone.",
         ),
+        (
+            "0.24",
+            "Profiles: environments saved under a name or per project.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.23.",
+        lead: "Short answers, true to FERRO 0.24.",
     },
     faq_list: [
         (
@@ -813,7 +817,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.23 · 26 paquets",
+    status: "Version 0.24 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1139,10 +1143,10 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Quatorze phases réalisées, et la suite continue.",
-        lead: "Version 0.23 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire. Ensuite : les profils.",
+        lead: "Version 0.24 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire. En cours : les profils.",
     },
     product_roles: [
-        "27 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "28 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "26 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -1174,8 +1178,8 @@ pub const FR: Texts = Texts {
         ),
         (
             "15 · Profils",
-            "À suivre",
-            "Des environnements par projet ou par machine ; plusieurs versions côte à côte.",
+            "En cours",
+            "Des environnements enregistrés sous un nom ou par projet (0.24) ; ensuite, plusieurs versions côte à côte.",
         ),
     ],
     platforms: Head {
@@ -1271,11 +1275,15 @@ pub const FR: Texts = Texts {
             "0.23",
             "Clés déléguées : des paquets signés par une autre clé, seule.",
         ),
+        (
+            "0.24",
+            "Profils : des environnements enregistrés sous un nom ou par projet.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.23.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.24.",
     },
     faq_list: [
         (
@@ -1398,7 +1406,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.23 · 26 paquetes",
+    status: "Versión 0.24 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1721,10 +1729,10 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Catorce fases hechas, y sigue adelante.",
-        lead: "Versión 0.23: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional. Después: los perfiles.",
+        lead: "Versión 0.24: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional. Ahora: los perfiles.",
     },
     product_roles: [
-        "27 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "28 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "26 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -1756,8 +1764,8 @@ pub const ES: Texts = Texts {
         ),
         (
             "15 · Perfiles",
-            "A continuación",
-            "Entornos por proyecto o por máquina; varias versiones a la vez.",
+            "En curso",
+            "Entornos guardados con un nombre o por proyecto (0.24); después, varias versiones a la vez.",
         ),
     ],
     platforms: Head {
@@ -1853,11 +1861,15 @@ pub const ES: Texts = Texts {
             "0.23",
             "Claves delegadas: paquetes firmados por otra clave, sola.",
         ),
+        (
+            "0.24",
+            "Perfiles: entornos guardados con un nombre o por proyecto.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.23.",
+        lead: "Respuestas breves, fieles a FERRO 0.24.",
     },
     faq_list: [
         (

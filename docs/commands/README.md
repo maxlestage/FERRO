@@ -21,6 +21,7 @@ ferro tap add community https://example.org/registry.git --key ed25519:…   # a
 ferro update                  # refresh the registries
 ferro bundle export           # write the environment to Ferrofile.toml
 ferro bundle import           # reproduce it, elsewhere
+ferro profile save work       # save the environment under a name, then `profile use work`
 ferro history                 # what was done
 ferro rollback                # undo the last operation
 ferro doctor                  # is the installation healthy?
@@ -406,6 +407,28 @@ be accepted (`--yes`), and the policies of the registries apply.
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
 of the bundle (a newer installed version goes back to the exported one) and, with
 `--prune`, removes the packages the bundle does not have.
+
+## `ferro profile`
+
+```sh
+ferro profile save work          # the environment as it is, under a name
+ferro profile use work           # make it the environment again
+ferro profile use                # the Ferrofile.toml of the project you are in
+ferro profile list               # the saved profiles; * the one in use
+ferro profile diff [name]        # exit code 1 when the environment differs
+ferro profile show [name]        # print it
+ferro profile remove work        # forget it (the installed packages stay)
+```
+
+A profile is a bundle (see `ferro bundle`): packages at their exact versions,
+registries and pins. `save` writes it to `~/.ferro/profiles/<name>.toml`, replacing a
+profile of that name. `use` makes the environment what the profile says: its
+registries added, its packages installed at their versions (each one a transaction,
+undone by `ferro rollback`), pins set as it says, and the installed packages it does
+not have removed; `--keep` keeps them, `--dry-run` shows the difference, `-y` accepts
+builds from source. Without a name, `use`, `diff` and `show` take the `Ferrofile.toml`
+of the current directory or of the nearest directory above: one environment per
+project, versioned with it. The profile used last is marked in `ferro profile list`.
 
 ## `ferro history`
 

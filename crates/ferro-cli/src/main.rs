@@ -14,7 +14,7 @@ use serde_json::json;
 
 use args::{
     BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
-    ServicesCommand, TapCommand,
+    ProfileCommand, ServicesCommand, TapCommand,
 };
 use output::Output;
 
@@ -488,6 +488,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         },
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(&mut ferro, command, out),
+        Command::Profile { command } => return profile(&mut ferro, command, out),
         Command::Formula { command } => return formula(&ferro, command, out),
         Command::Ui => {
             use std::io::IsTerminal;
@@ -764,6 +765,147 @@ fn formula(
 }
 
 /// `ferro bundle …`
+/// Makes the environment what `bundle` says (`bundle import|sync`, `profile use`).
+fn sync_bundle(
+    ferro: &mut Ferro,
+    bundle: &ferro_core::Bundle,
+    prune: bool,
+    dry_run: bool,
+    yes: bool,
+    out: &mut Output,
+) -> Result<(), ferro_core::Error> {
+    out.banner();
+    let diff = ferro.bundle_diff(bundle)?;
+    if dry_run {
+        if out.json {
+            out.json(&diff);
+        } else {
+            out.bundle_diff(&diff);
+            out.line("Dry run: nothing was changed.");
+        }
+        return Ok(());
+    }
+    let added = ferro.bundle_add_taps(bundle)?;
+    for tap in &added {
+        out.done(tap, "registry added");
+    }
+    let plan = ferro.plan_bundle(bundle)?;
+    out.plan(&plan, false);
+    confirm_builds(ferro, &plan, yes, out)?;
+    let mut synced = ferro.bundle_sync(bundle, prune, out)?;
+    synced.taps_added = added;
+    if out.json {
+        out.json(&synced);
+    } else {
+        out.synced(&synced);
+    }
+    Ok(())
+}
+
+/// The profile named, or the Ferrofile.toml of the project of the current
+/// directory.
+fn profile_ref(name: Option<&str>) -> Result<ferro_core::ProfileRef, ferro_core::Error> {
+    match name {
+        Some(name) => Ok(ferro_core::ProfileRef::Named(name.to_owned())),
+        None => {
+            let here = std::env::current_dir().map_err(|source| ferro_core::Error::Io {
+                action: "read",
+                path: ".".to_owned(),
+                source,
+            })?;
+            Ok(ferro_core::ProfileRef::Project(
+                ferro_core::project_profile(&here)?,
+            ))
+        }
+    }
+}
+
+fn profile(
+    ferro: &mut Ferro,
+    command: &ProfileCommand,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    match command {
+        ProfileCommand::List => {
+            let profiles = ferro.profiles()?;
+            let active = ferro.active_profile();
+            if out.json {
+                out.json(&json!({ "profiles": profiles, "active": active }));
+            } else if profiles.is_empty() && active.is_none() {
+                out.line("No profile yet: `ferro profile save <name>` saves the environment.");
+            } else {
+                for profile in &profiles {
+                    let mark = if profile.active { "*" } else { " " };
+                    out.line(&format!(
+                        "{mark} {:<16} {} package(s), {} registr(y/ies)",
+                        profile.name, profile.packages, profile.taps
+                    ));
+                }
+                if let Some(project @ ferro_core::ProfileRef::Project(_)) = &active {
+                    out.line(&format!("* {project}"));
+                }
+            }
+        }
+        ProfileCommand::Save { name } => {
+            let (file, bundle) = ferro.profile_save(name)?;
+            if out.json {
+                out.json(&json!({ "name": name, "file": file, "packages": bundle.packages.len() }));
+            } else {
+                out.done(
+                    name,
+                    &format!(
+                        "saved: {} package(s), {} registr(y/ies) ({})",
+                        bundle.packages.len(),
+                        bundle.taps.len(),
+                        file.display()
+                    ),
+                );
+            }
+        }
+        ProfileCommand::Use {
+            name,
+            keep,
+            dry_run,
+            yes,
+        } => {
+            let profile = profile_ref(name.as_deref())?;
+            let bundle = ferro.profile(&profile)?;
+            sync_bundle(ferro, &bundle, !keep, *dry_run, *yes, out)?;
+            if !dry_run {
+                ferro.set_active_profile(&profile)?;
+                if !out.json {
+                    out.done(&profile.to_string(), "is the profile in use");
+                }
+            }
+        }
+        ProfileCommand::Diff { name } => {
+            let bundle = ferro.profile(&profile_ref(name.as_deref())?)?;
+            let diff = ferro.bundle_diff(&bundle)?;
+            if out.json {
+                out.json(&diff);
+            } else {
+                out.bundle_diff(&diff);
+            }
+            if !diff.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        ProfileCommand::Show { name } => {
+            let bundle = ferro.profile(&profile_ref(name.as_deref())?)?;
+            print!("{}", bundle.to_toml());
+        }
+        ProfileCommand::Remove { name } => {
+            let file = ferro.profile_remove(name)?;
+            if out.json {
+                out.json(&json!({ "removed": name, "file": file }));
+            } else {
+                out.done(name, "forgotten: the installed packages stay");
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn bundle(
     ferro: &mut Ferro,
     command: &BundleCommand,
@@ -813,31 +955,7 @@ fn bundle(
         } => {
             let prune = matches!(command, BundleCommand::Sync { prune: true, .. });
             let bundle = ferro_core::Bundle::load(file)?;
-            out.banner();
-            let diff = ferro.bundle_diff(&bundle)?;
-            if *dry_run {
-                if out.json {
-                    out.json(&diff);
-                } else {
-                    out.bundle_diff(&diff);
-                    out.line("Dry run: nothing was changed.");
-                }
-                return Ok(ExitCode::SUCCESS);
-            }
-            let added = ferro.bundle_add_taps(&bundle)?;
-            for tap in &added {
-                out.done(tap, "registry added");
-            }
-            let plan = ferro.plan_bundle(&bundle)?;
-            out.plan(&plan, false);
-            confirm_builds(ferro, &plan, *yes, out)?;
-            let mut synced = ferro.bundle_sync(&bundle, prune, out)?;
-            synced.taps_added = added;
-            if out.json {
-                out.json(&synced);
-            } else {
-                out.synced(&synced);
-            }
+            sync_bundle(ferro, &bundle, prune, *dry_run, *yes, out)?;
         }
     }
     Ok(ExitCode::SUCCESS)
