@@ -31,10 +31,38 @@ the freshly built binary, and audits the dependencies with cargo-deny
 ## Adding a package to the official registry
 
 Write `registry/official/formulas/<name>/<name>.toml` (see
-[Formulas](../formulas/README.md)), with a binary for each of the four platforms and
-digests you computed from the published files, compared with the digests the
-publisher gives when there are some. The tests check the formula; the CI installs it
-on every platform.
+[Formulas](../formulas/README.md); `ferro formula new` writes one to fill in), with:
+
+- a binary for each of the four platforms where the project publishes one (static
+  `musl` builds preferred on Linux), and a `[source]` with a `[build]` for the
+  platforms without one (for a Rust tool, its crates.io package: `.crate`);
+- digests you computed from the published files (`ferro formula digest`), compared
+  with the checksums the project publishes when there are some;
+- its licence (an SPDX expression, as the project states it), homepage and a test
+  command.
+
+`ferro formula check` and the tests check the formula. The CI installs **every**
+official package on the four platforms, builds from source included, runs its test
+commands and audits the installation.
+
+### The official catalog
+
+| Package | Version | Licence | Linux x86_64 / arm64 | macOS Intel / Apple Silicon |
+|---|---|---|---|---|
+| bat | 0.27.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| delta | 0.23.0 | MIT | binary / binary | **built** / binary |
+| eza | 0.23.5 | EUPL-1.2 | binary / binary | **built** / **built** |
+| fd | 10.5.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| fzf | 0.75.0 | MIT | binary / binary | binary / binary |
+| hyperfine | 2.0.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| jq | 1.8.2 | MIT | binary / binary | binary / binary |
+| just | 1.59.0 | CC0-1.0 | binary / binary | binary / binary |
+| ripgrep | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
+| starship | 1.27.0 | ISC | binary / binary | binary / binary |
+| zoxide | 0.10.0 | MIT | binary / binary | binary / binary |
+
+"Built": the project publishes no binary for that platform; FERRO builds it from the
+crates.io package, isolated, after showing the build and having it accepted.
 
 ## Roadmap
 
@@ -53,3 +81,15 @@ on every platform.
 
 Also in 0.2: `outdated`, `upgrade`, `autoremove` and `cache` (`info`, `list`,
 `clean`, `clear`).
+
+## Roadmap from 0.15
+
+The specification is done. What comes next, in this order:
+
+| Phase | Content | State |
+|---|---|---|
+| 11. Catalog | 15 to 20 essential tools first, then a second wave; each one checked (licence, binaries, platforms, dependencies, reproducibility) and installed by the CI on the four platforms | Started (0.15): fzf, eza, zoxide, delta, hyperfine, just, starship (11 packages). Next wave: tree, dust, procs, bottom, tokei, tealdeer, watchexec, zellij, lazygit, xh, yazi, ruff, deno, uv, go |
+| 12. Site v2 | The website shows FERRO as it is: installation, features, the catalog with a search, a terminal demonstration, architecture, security (guarantees and limits), measured benchmarks, documentation, roadmap, FAQ, and what each version brought (without releases) | |
+| 13. Performance | Parallel downloads, a smarter cache, faster resolution and installation, measured | |
+| 14. Security, further | Builds that cannot read sensitive files where the system allows it, delegated keys and several signatures, provenance of sources | |
+| 15. Profiles | Environments per project, machine or use, on top of bundles; several versions of a package side by side | |
