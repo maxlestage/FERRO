@@ -1,4 +1,4 @@
-//! The URLs of the site: `/{lang}/`, `/{lang}/install/`, `/{lang}/demo/` and `/{lang}/legal/`, behind an optional base path
+//! The URLs of the site: `/{lang}/`, `/{lang}/install/`, `/{lang}/guide/`, `/{lang}/demo/` and `/{lang}/legal/`, behind an optional base path
 //! (`/FERRO` when the site is published on GitHub Pages).
 
 use std::sync::OnceLock;
@@ -37,6 +37,7 @@ pub fn link(path: &str) -> String {
 pub enum Page {
     Home,
     Install,
+    Guide,
     Demo,
     Legal,
     NotFound,
@@ -61,6 +62,7 @@ impl Route {
         let page = match parts[1..] {
             [] => Page::Home,
             ["install"] => Page::Install,
+            ["guide"] => Page::Guide,
             ["demo"] => Page::Demo,
             ["legal"] => Page::Legal,
             _ => Page::NotFound,
@@ -74,6 +76,7 @@ impl Route {
         match self.page {
             Page::Home => format!("/{l}/"),
             Page::Install => format!("/{l}/install/"),
+            Page::Guide => format!("/{l}/guide/"),
             Page::Demo => format!("/{l}/demo/"),
             Page::Legal => format!("/{l}/legal/"),
             Page::NotFound => format!("/{l}/404/"),
@@ -96,6 +99,7 @@ impl Route {
         for lang in Lang::ALL {
             routes.push(Route::new(lang, Page::Home));
             routes.push(Route::new(lang, Page::Install));
+            routes.push(Route::new(lang, Page::Guide));
             routes.push(Route::new(lang, Page::Demo));
             routes.push(Route::new(lang, Page::Legal));
         }
@@ -125,7 +129,7 @@ mod tests {
     #[test]
     fn lists_every_page_once() {
         let all = Route::all();
-        assert_eq!(all.len(), 12);
+        assert_eq!(all.len(), 15);
         let mut paths: Vec<String> = all.iter().map(Route::path).collect();
         paths.sort();
         paths.dedup();

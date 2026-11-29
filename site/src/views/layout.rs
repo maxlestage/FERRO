@@ -3,8 +3,8 @@
 use paquets::prelude::*;
 
 use super::{Ctx, reveal};
-use crate::brand::{github, icon, mark, wordmark};
-use crate::data::{AUTHOR, AUTHOR_URL, BUILT_WITH, COMMANDS, ISSUES, REPO, SITE_SOURCE, YEAR};
+use crate::brand::{icon, mark, wordmark};
+use crate::data::{AUTHOR, BUILT_WITH, COMMANDS, YEAR};
 use crate::i18n::Lang;
 use crate::routes::{Page as PageKind, Route, base, link};
 
@@ -81,6 +81,17 @@ fn navbar(ctx: &Ctx) -> Element {
                         }))
                         .child({
                             let link = a()
+                                .class("nav__link")
+                                .href(Route::new(ctx.lang(), PageKind::Guide).href())
+                                .text(t.guide.nav);
+                            if ctx.route.page == PageKind::Guide {
+                                link.class("is-active").attr("aria-current", "page")
+                            } else {
+                                link
+                            }
+                        })
+                        .child({
+                            let link = a()
                                 .class("nav__link nav__link--demo")
                                 .href(Route::new(ctx.lang(), PageKind::Demo).href())
                                 .child(icon("play"))
@@ -106,11 +117,6 @@ fn navbar(ctx: &Ctx) -> Element {
                     }
                 })
                 .child(lang_switch(ctx, "lang--nav"))
-                .child(
-                    external(a().class("nav__github").href(REPO))
-                        .attr("aria-label", t.cta_github)
-                        .child(github()),
-                )
                 .child(island("burger", ctx.lang().code(), crate::islands::burger)),
         )
         .child(div().class("nav__progress").attr("aria-hidden", "true"))
@@ -133,7 +139,10 @@ fn menu(ctx: &Ctx) -> Element {
         a().href(Route::new(ctx.lang(), PageKind::Demo).href())
             .text(t.nav_demo),
     );
-    links.push(external(a().href(REPO)).text(t.github));
+    links.push(
+        a().href(Route::new(ctx.lang(), PageKind::Guide).href())
+            .text(t.guide.nav),
+    );
     div()
         .class("menu")
         .id("menu")
@@ -220,11 +229,16 @@ fn footer(ctx: &Ctx) -> Element {
         section_link("ecosystem", t.ecosystem.label),
         section_link("platforms", t.platforms.label),
     ];
-    let project_links = [REPO, ISSUES, SITE_SOURCE, AUTHOR_URL];
+    let project_links = [
+        Route::new(ctx.lang(), PageKind::Install).href(),
+        Route::new(ctx.lang(), PageKind::Guide).href(),
+        Route::new(ctx.lang(), PageKind::Demo).href(),
+        ctx.home("ecosystem"),
+    ];
     let project: Vec<Element> = project_links
-        .iter()
+        .into_iter()
         .zip(t.footer_project)
-        .map(|(href, text)| external(a().href(*href)).text(text).child(icon("external")))
+        .map(|(href, text)| a().href(href).text(text))
         .collect();
     let built: Vec<Element> = BUILT_WITH
         .iter()
@@ -267,9 +281,10 @@ fn footer(ctx: &Ctx) -> Element {
                                         .child(li().class("chip").text("100% Rust")),
                                 )
                                 .child(
-                                    external(a().class("btn btn--ghost btn--sm").href(REPO))
-                                        .child(github())
-                                        .child(span().text(t.cta_follow)),
+                                    a().class("btn btn--fire btn--sm")
+                                        .href(Route::new(ctx.lang(), PageKind::Install).href())
+                                        .child(icon("download"))
+                                        .child(span().text(t.get.cta)),
                                 ),
                         )
                         .child(
@@ -321,7 +336,7 @@ fn footer(ctx: &Ctx) -> Element {
                     .child(
                         p().class("footer__copy")
                             .text(format!("© {YEAR} "))
-                            .child(external(a().href(AUTHOR_URL)).text(AUTHOR))
+                            .text(AUTHOR)
                             .text(format!(". {}", t.footer_rights)),
                     )
                     .child(p().class("footer__disclaimer").text(t.footer_disclaimer))
