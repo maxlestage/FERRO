@@ -249,9 +249,41 @@ impl Ferro {
             match (self.config.build.enabled, tools.is_empty()) {
                 (false, _) => "building from source is turned off".to_owned(),
                 (true, true) => "none found: only precompiled packages can be installed".to_owned(),
-                (true, false) => format!("{} (builds are not sandboxed)", tools.join(", ")),
+                (true, false) => tools.join(", "),
             },
         ));
+        if self.config.build.enabled {
+            let sandbox = self.config.build.sandbox;
+            checks.push(match (sandbox, ferro_build::Isolation::detect()) {
+                (ferro_config::Sandbox::Off, _) => Check::new(
+                    "build isolation",
+                    Status::Warning,
+                    "off (build.sandbox): builds run with your rights".to_owned(),
+                ),
+                (_, Ok(isolation)) => Check::new(
+                    "build isolation",
+                    Status::Ok,
+                    format!("{isolation}: no network, writes only in the build directory"),
+                ),
+                (ferro_config::Sandbox::Required, Err(reason)) => Check::new(
+                    "build isolation",
+                    Status::Failure,
+                    format!("required, and unavailable: {reason}; nothing can be built"),
+                ),
+                (ferro_config::Sandbox::Auto, Err(reason)) => Check::new(
+                    "build isolation",
+                    Status::Warning,
+                    format!(
+                        "unavailable ({reason}): builds run with your rights{}",
+                        if cfg!(target_os = "linux") {
+                            "; install bubblewrap to isolate them"
+                        } else {
+                            ""
+                        }
+                    ),
+                ),
+            });
+        }
 
         let usage = ArtifactCache::new(self.paths.cache()).usage();
         checks.push(Check::new(

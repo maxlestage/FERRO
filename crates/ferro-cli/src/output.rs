@@ -166,14 +166,20 @@ impl Output {
     }
 
     /// What builds from source will run: shown before anything runs.
-    pub fn build_notice(&self, builds: &[(String, String, Vec<String>)]) {
+    pub fn build_notice(&self, builds: &[(String, String, Vec<String>)], isolation: Option<&str>) {
         if self.json {
             return;
         }
-        eprintln!(
-            "{} these packages are built from source. Their build runs these commands with your rights, without a sandbox:",
-            self.paint(YELLOW, "warning:")
-        );
+        match isolation {
+            Some(isolation) => eprintln!(
+                "{} these packages are built from source. Their build runs these commands, isolated with {isolation}: no network (but to fetch Cargo dependencies), writes only in its build directory:",
+                self.paint(YELLOW, "note:")
+            ),
+            None => eprintln!(
+                "{} these packages are built from source. Their build runs these commands with your rights, without a sandbox:",
+                self.paint(YELLOW, "warning:")
+            ),
+        }
         for (name, version, steps) in builds {
             eprintln!("  {name} {version}:");
             for step in steps {

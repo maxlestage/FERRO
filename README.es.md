@@ -37,19 +37,19 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.8.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.9.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
-> Meson), desde su registro oficial y desde los registros que añadas, firmados con
-> Ed25519 o no. Es joven: el catálogo es pequeño, y las compilaciones aisladas, los
-> servicios y los bundles son las próximas fases de la
-> [hoja de ruta](docs/development/README.md#roadmap).
+> Meson) de forma aislada, desde su registro oficial y desde los registros que
+> añadas, firmados con Ed25519 o no, y audita lo que instaló. Es joven: el catálogo
+> es pequeño, y los bundles, los servicios y la interfaz TUI son las próximas fases
+> de la [hoja de ruta](docs/development/README.md#roadmap).
 
 ## Lo que hace FERRO
 
 | | |
 |---|---|
 | **Instala y elimina** | `install`, `uninstall`, `list`, `info`, con las dependencias instaladas primero |
-| **Compila desde el código fuente** | Cargo, Make, CMake, Meson o un comando, en paralelo; comandos mostrados y aceptados antes (`--yes`), registros guardados |
+| **Compila desde el código fuente** | Cargo, Make, CMake, Meson o un comando, en paralelo, aislado (bubblewrap, sandbox-exec: sin red, sin escrituras fuera); comandos mostrados y aceptados antes (`--yes`) |
 | **Resuelve** | Requisitos de versión (`openssl >= 3`), paquetes instalados y fijados respetados, conflictos explicados |
 | **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión |
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza |

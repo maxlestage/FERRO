@@ -194,7 +194,12 @@ impl Ferro {
                     .enabled
                     .then(|| ArtifactCache::new(self.paths.cache()));
                 let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
-                    .with_jobs(self.config.build.jobs as usize);
+                    .with_jobs(self.config.build.jobs as usize)
+                    .with_isolation(if rollback.build {
+                        self.build_isolation()?
+                    } else {
+                        None
+                    });
                 let request = Request {
                     formula,
                     registry,

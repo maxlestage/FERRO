@@ -39,6 +39,10 @@ pub enum Error {
         "building from source is turned off (`ferro config set build.enabled true` turns it on): {name} has no precompiled binary for this machine"
     )]
     BuildsDisabled { name: String },
+    #[error(
+        "nothing was built: build.sandbox is `required` and builds cannot be isolated here: {reason}"
+    )]
+    NoIsolation { reason: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]
     MissingDependency { name: String, dependency: String },
     #[error("these packages depend on each other in a circle: {}", chain.join(" → "))]
