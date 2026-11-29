@@ -303,6 +303,12 @@ fn systemd_quote(text: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// A path or text for a setting that is not a command line: no quotes, only `%`
+/// (systemd's specifiers) escaped.
+fn systemd_plain(text: &str) -> String {
+    text.replace(['\n', '\r'], " ").replace('%', "%%")
+}
+
 fn systemd_unit(spec: &Spec) -> String {
     let mut exec = systemd_quote(&spec.program.display().to_string());
     for arg in &spec.args {
@@ -325,9 +331,9 @@ fn systemd_unit(spec: &Spec) -> String {
          StandardOutput=append:{log}\n\
          StandardError=append:{log}\n",
         package = spec.package,
-        description = spec.description.replace(['\n', '\r'], " "),
-        directory = systemd_quote(&spec.directory.display().to_string()),
-        log = spec.log.display(),
+        description = systemd_plain(&spec.description),
+        directory = systemd_plain(&spec.directory.display().to_string()),
+        log = systemd_plain(&spec.log.display().to_string()),
     );
     for (name, value) in &spec.environment {
         unit.push_str(&format!(
@@ -446,6 +452,11 @@ mod tests {
         assert!(unit.contains("Restart=on-failure") && unit.contains("WantedBy=default.target"));
         assert!(unit.contains(r#"Environment="WEB_MODE=a<b""#));
         assert!(unit.contains("StandardOutput=append:/home/me/.ferro/logs/web.log"));
+        // Not a command line: no quotes.
+        assert!(
+            unit.contains("WorkingDirectory=/home/me/.ferro/var/web\n"),
+            "{unit}"
+        );
         let mut always = spec();
         always.restart = Restart::Never;
         assert!(manager.render(&always).contains("Restart=no"));
@@ -475,6 +486,66 @@ mod tests {
             manager
                 .render(&always)
                 .contains("<key>KeepAlive</key>\n  <true/>")
+        );
+    }
+
+    /// Where systemd is installed, it accepts the unit as written.
+    #[test]
+    fn systemd_accepts_the_unit() {
+        if Command::new("systemd-analyze")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("systemd-analyze is not installed: test skipped");
+            return;
+        }
+        let dir = ferro_testkit::TempDir::new("unit");
+        let mut spec = spec();
+        spec.program = PathBuf::from("/bin/sh");
+        spec.directory = dir.path().join("var with space");
+        spec.log = dir.path().join("logs/web.log");
+        fs::create_dir_all(&spec.directory).unwrap();
+        let manager = Manager::Systemd {
+            directory: dir.path().to_path_buf(),
+        };
+        let file = manager.file("web");
+        fs::write(&file, manager.render(&spec)).unwrap();
+        let output = Command::new("systemd-analyze")
+            .args(["verify", "--man=no"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && !errors.contains("ferro-web.service:"),
+            "{errors}\n{}",
+            manager.render(&spec)
+        );
+    }
+
+    /// On macOS, the agent is a valid property list.
+    #[test]
+    fn launchd_accepts_the_agent() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let dir = ferro_testkit::TempDir::new("agent");
+        let manager = Manager::Launchd {
+            directory: dir.path().to_path_buf(),
+            uid: "501".to_owned(),
+        };
+        let file = manager.file("web");
+        fs::write(&file, manager.render(&spec())).unwrap();
+        let output = Command::new("plutil")
+            .arg("-lint")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
         );
     }
 
