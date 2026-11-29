@@ -79,7 +79,7 @@ pub struct Command {
 use Kind::{Brand, Dim, Ok, Step, Sum, Text};
 
 /// The eighteen commands of the explorer, in the order of the reference table. The
-/// sessions are written as FERRO prints them (`ferro` 0.30, official catalog).
+/// sessions are written as FERRO prints them (`ferro` 0.31, official catalog).
 pub const COMMANDS: [Command; 18] = [
     Command {
         name: "install",

@@ -497,8 +497,12 @@ impl Output {
                 "failed" => self.paint(RED, "failed"),
                 other => self.paint(DIM, other),
             };
+            let hardening = match &service.hardening {
+                Some(hardening) => self.paint(DIM, &format!("  hardening: {hardening}")),
+                None => String::new(),
+            };
             self.line(&format!(
-                "{:<14} {:<10} {state}",
+                "{:<14} {:<10} {state}{hardening}",
                 service.package, service.version
             ));
         }
@@ -512,6 +516,9 @@ impl Output {
         row("State:", info.state.clone());
         row("Command:", info.command.join(" "));
         row("Restart:", info.restart.clone());
+        if let Some(hardening) = &info.hardening {
+            row("Hardening:", hardening.clone());
+        }
         row("Log:", info.log.display().to_string());
         row("File:", info.file.display().to_string());
         self.line("");

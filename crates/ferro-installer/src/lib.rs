@@ -562,6 +562,28 @@ impl<'a> Installer<'a> {
         Ok(package)
     }
 
+    /// The files a package holds once installed from the precompiled artifact of
+    /// `formula`: the artifact verified with the digest of the formula (from the
+    /// cache, or downloaded again), extracted into a directory of its own, digested,
+    /// and thrown away (`ferro audit --deep`).
+    pub fn reference_files(
+        &self,
+        formula: &Formula,
+        progress: &mut dyn Progress,
+    ) -> Result<Vec<ferro_model::InstalledFile>, InstallError> {
+        let staging = self.paths.tmp().join(format!(
+            "audit-{}-{}",
+            formula.package.name, formula.package.version
+        ));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;
+        let files = self
+            .unpack(formula, &staging, progress)
+            .and_then(|_| installed_files(&staging));
+        let _ = fs::remove_dir_all(&staging);
+        files
+    }
+
     /// The precompiled artifact of the package for this platform, extracted into
     /// `staging`. Returns the paths of the commands, the address and the digest.
     fn unpack(
