@@ -158,7 +158,6 @@ fn scroll_state(root: &HtmlElement) {
             Some((id, section))
         })
         .collect();
-    let last = Rc::new(Cell::new(0.0_f64));
     let root = root.clone();
     let update = move || {
         let y = window().scroll_y().unwrap_or(0.0);
@@ -172,16 +171,9 @@ fn scroll_state(root: &HtmlElement) {
         set(&root, "--scroll", &format!("{progress:.4}"));
         if let Some(nav) = &nav {
             let list = nav.class_list();
+            // Always there: the menu and the way to install stay in reach.
             let _ = list.toggle_with_force("nav--solid", y > 12.0);
-            let down = y > last.get() + 4.0;
-            let up = y < last.get() - 4.0;
-            if y < 120.0 || up {
-                let _ = list.remove_1("nav--hidden");
-            } else if down {
-                let _ = list.add_1("nav--hidden");
-            }
         }
-        last.set(y);
         if let Some(hero) = &hero {
             let depth = (y / f64::from(hero.offset_height().max(1))).clamp(0.0, 1.0);
             set(hero, "--hs", &format!("{depth:.3}"));
