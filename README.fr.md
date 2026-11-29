@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.19.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.20.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, et audite ce qu'il a installé. Tout le
@@ -53,7 +53,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord et les paquets téléchargés et extraits plusieurs à la fois (`download.parallel`) |
-| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs) ; commandes affichées et acceptées d'abord (`--yes`) |
+| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, dossier personnel masqué sauf les chaînes d'outils) ; commandes affichées et acceptées d'abord (`--yes`) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
 | **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version |

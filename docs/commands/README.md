@@ -102,7 +102,7 @@ the commands of each build and asks:
 ```console
 $ ferro install tool
   tool 1.4.0 (community), built from source
-note: these packages are built from source. Their build runs these commands, isolated with bubblewrap 0.9.0: no network (but to fetch Cargo dependencies), writes only in its build directory:
+note: these packages are built from source. Their build runs these commands, isolated with bubblewrap 0.9.0: no network (but to fetch Cargo dependencies), writes only in its build directory, does not see your home directory (but its toolchains):
   tool 1.4.0:
     $ cargo fetch
     $ cargo build --release --offline --jobs 8
@@ -115,7 +115,10 @@ Builds are isolated where the system offers it: with
 system read-only, has no network, and writes only in its build directory, its
 temporary directory and FERRO's Cargo cache; Cargo dependencies are fetched first
 (`cargo fetch`, the only step with network, still unable to write elsewhere), then
-the build runs offline. Without a way to isolate, the notice says
+the build runs offline. It does not see your home directory either, but for the
+toolchains it may need there (`~/.cargo`, `~/.rustup`, the directories of your `PATH`,
+certificate files, FERRO's packages), Cargo credentials hidden even there: see
+[Security](../security/README.md); the build log lists what it could read. Without a way to isolate, the notice says
 `warning: … with your rights, without a sandbox`. `build.sandbox` chooses:
 
 | `build.sandbox` | Builds |

@@ -147,8 +147,10 @@ built for now.
 **A build runs code from the formula and from the sources.** FERRO shows it before
 every build and builds nothing you did not accept. Where the system offers it, the
 build is isolated (bubblewrap on Linux, `sandbox-exec` on macOS): no network but the
-step that fetches Cargo dependencies, and writes only in its build directory; where
-it does not, the build runs with your rights, and FERRO says so (see
+step that fetches Cargo dependencies, writes only in its build directory, and sees
+of the home directory only the toolchains it may need (`~/.cargo`, `~/.rustup`, the
+directories of the `PATH`): a build must not rely on other files there; where it
+does not, the build runs with your rights, and FERRO says so (see
 [`build.sandbox`](../commands/README.md#builds-from-source)). A build that needs the
 network for anything else than Cargo dependencies fails when isolated: vendor them in
 the source archive.
