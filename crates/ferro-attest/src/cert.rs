@@ -230,6 +230,34 @@ impl Certificate {
         })
     }
 
+    /// The organisation and common name of its issuer (`sigstore.dev, sigstore-intermediate`).
+    pub fn issuer_name(&self) -> String {
+        let mut parts = Vec::new();
+        let mut read = || -> Result<(), AttestError> {
+            let name = Reader::new(&self.issuer).take("issuer")?;
+            let mut sets = name.children();
+            while let Some(set) = sets.next_element()? {
+                let mut attributes = set.children();
+                while let Some(attribute) = attributes.next_element()? {
+                    let mut fields = attribute.children();
+                    let kind = der::oid(fields.take("attribute")?.value)?;
+                    let value = fields.take("value")?;
+                    // O (organisation) and CN (common name).
+                    if kind == "2.5.4.10" || kind == "2.5.4.3" {
+                        parts.push(String::from_utf8_lossy(value.value).into_owned());
+                    }
+                }
+            }
+            Ok(())
+        };
+        let read_ok = read().is_ok();
+        if parts.is_empty() || !read_ok {
+            "an unnamed authority".to_owned()
+        } else {
+            parts.join(", ")
+        }
+    }
+
     /// Whether `issuer` signed this certificate.
     pub fn signed_by(&self, issuer: &Certificate) -> bool {
         self.issuer == issuer.subject

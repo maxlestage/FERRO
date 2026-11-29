@@ -147,7 +147,8 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
 - **Attestations, where they cannot be checked.** An attestation says which workflow,
   in which repository and from which commit, built an artifact: not that the workflow
   or the commit can be trusted. Only Sigstore's public instance is known: attestations
-  of private repositories (GitHub's own instance), signed with a publisher's key (npm's
+  issued by another authority (GitHub's own instance, which signs private
+  repositories and the attestations GitHub makes of releases), signed with a publisher's key (npm's
   publication attestations), or dated by a timestamp authority instead of the log's
   promise (Rekor v2) are not verified, nor are the certificate transparency
   timestamps (SCT) of certificates; they count as no attestation, and
