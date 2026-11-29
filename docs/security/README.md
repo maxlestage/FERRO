@@ -23,27 +23,29 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   Sources are verified against their SHA-256 and extracted safely like any artifact,
   the build runs with a cleared environment, and its output is logged. Test commands
   are read, not run.
-- **Isolated builds.** Where the system offers it, a build from source is isolated:
-  with bubblewrap on Linux (namespaces: the system read-only, a private `/tmp`, no
-  network, no other processes), with `sandbox-exec` on macOS (a Seatbelt profile
-  denying the network and writes). It can write only in its build directory, its
+- **Isolated builds.** A build from source is isolated: with bubblewrap on Linux
+  (namespaces: no network, no other processes, a private `/tmp`), with `sandbox-exec`
+  on macOS (a Seatbelt profile). It can write only in its build directory, its
   temporary directory and FERRO's Cargo cache (on macOS, also the private temporary
   directories of the user under `/var/folders`, where the developer tools keep their
-  caches). Only `cargo fetch` gets the network. `build.sandbox = "required"` refuses
-  to build without isolation.
-- **The home directory hidden from builds.** An isolated build does not see your home
-  directory: SSH and signing keys (FERRO's included), cloud and registry credentials,
-  browser profiles, documents. Only what a build may need stays readable there:
-  `~/.cargo` and `~/.rustup`, the directories of your `PATH` inside it, the
-  certificate files named by `SSL_CERT_FILE`, `SSL_CERT_DIR` or `CARGO_HTTP_CAINFO`,
-  and FERRO's packages and commands; even there, Cargo's `credentials` and
-  `credentials.toml` are hidden. On Linux the home directory is replaced by an
-  empty, read-only one into which these directories are mounted; on macOS the
-  Seatbelt profile denies reading it, but for them (and for the metadata, not the
-  content, of the directories on the way to them, which resolving a path needs, and
-  of the build log the tools write to; and `~/.CFUserTextEncoding`, the text encoding
-  Apple's tools read at start). The build log lists what was
-  readable.
+  caches). Only `cargo fetch` gets the network. Where builds cannot be isolated
+  (Linux without bubblewrap), nothing is built: `build.sandbox` is `required` unless
+  you choose `auto` or `off`.
+- **Builds read only what they need.** An isolated build sees neither your home
+  directory (SSH and signing keys, FERRO's included, cloud and registry credentials,
+  browser profiles, documents) nor the rest of the machine (other users, `/var`,
+  `/run` and its sockets, `/mnt`, other disks, the settings of `/etc`). It reads:
+  the programs and libraries of the system (`/usr`, `/bin`, `/lib`, `/opt`, `/nix`;
+  on macOS `/System`, `/usr`, `/bin`, `/opt`, the developer tools and Xcode); of
+  `/etc`, a fixed list (certificates, name resolution, `passwd`, the dynamic linker);
+  its toolchains (`~/.cargo` and `~/.rustup`, the directories of your `PATH`, the
+  certificate files named by `SSL_CERT_FILE`, `SSL_CERT_DIR` or `CARGO_HTTP_CAINFO`);
+  FERRO's packages and commands; and what you add with `build.readable`. Even there,
+  Cargo's `credentials` and `credentials.toml` are hidden. On Linux the build starts
+  from an empty root into which these are mounted read-only; on macOS the profile
+  denies every read but these (and the metadata, not the content, of the directories
+  on the way to them, which resolving a path needs, of the build log the tools write
+  to, and `~/.CFUserTextEncoding`). The build log lists what was readable.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
   the previous version; an archive goes through the same safe extraction as packages.
@@ -104,14 +106,14 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   threshold of its own, and delegations are one level deep. Artifacts are authenticated through
   the signed manifest that carries the digest of their formula (as TUF's targets
   metadata does), not by a signature of their own.
-- **Isolation where the system offers none.** Without bubblewrap (or where user
-  namespaces are turned off), a build runs with your rights and can read and write
-  what you can: FERRO states it before each build, in the build log and in
-  `ferro doctor`. An isolated build still reads the rest of the system (outside your
-  home directory, what your user can read, such as `/etc` and other users'
-  world-readable files), and what it may read of your home directory: a directory of
-  your `PATH` holding secrets would be readable. It runs with your user. `sandbox-exec` is deprecated by Apple, although still
-  shipped.
+- **Isolation is a choice you can undo.** With `build.sandbox` set to `auto` (where
+  the system cannot isolate) or `off`, a build runs with your rights and can read and
+  write what you can: FERRO states it before each build, in the build log and in
+  `ferro doctor`. An isolated build runs with your user and reads what the list above
+  shows: a directory of your `PATH`, or one you add with `build.readable`, is readable
+  with everything in it. `sandbox-exec` is deprecated by Apple, although still
+  shipped: there is no other way for a command-line tool to sandbox a process on
+  macOS.
 - **Services.** A service runs with your rights, started by the service manager of
   your user (never as root); it is not isolated like a build. Start only services
   of packages you trust.

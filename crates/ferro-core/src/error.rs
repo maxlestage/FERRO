@@ -57,7 +57,7 @@ pub enum Error {
     )]
     BuildsDisabled { name: String },
     #[error(
-        "nothing was built: build.sandbox is `required` and builds cannot be isolated here: {reason}"
+        "nothing was built: builds are isolated, and cannot be here: {reason}. To build without isolation, with your rights: `ferro config set build.sandbox auto`"
     )]
     NoIsolation { reason: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]

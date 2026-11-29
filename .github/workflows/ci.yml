@@ -82,14 +82,8 @@ jobs:
           # Every official package, built from source where it has no binary for
           # this platform (the build logs are shown if one fails).
           packages=$(ls registry/official/formulas)
-          # On failure: the end of the build logs and, on macOS, what the sandbox denied.
-          $ferro install --yes $packages || {
-            tail -n 60 "$FERRO_HOME"/logs/build-*.log
-            if [ "$(uname)" = Darwin ]; then
-              log show --last 15m --style compact --predicate 'eventMessage CONTAINS "deny("' | tail -n 40 || true
-            fi
-            exit 1
-          }
+          # On failure: the end of the build logs.
+          $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
           # The test commands of each formula, with the installed commands.
           for formula in registry/official/formulas/*/*.toml; do
             sed -n 's/^commands = \[\(.*\)\]$/\1/p' "$formula" | tr ',' '\n' | sed 's/^ *"//; s/" *$//' |
@@ -141,6 +135,15 @@ jobs:
           name: ${{ env.ASSET }}
           path: dl/
           if-no-files-found: error
+      # After a failure on macOS: what the sandbox of builds refused to each program,
+      # most frequent first (system agents left out).
+      - name: What the sandbox refused (macOS)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          log show --last 30m --style compact --predicate 'eventMessage CONTAINS "deny(1) file-"' |
+            sed -n -E 's/.*Sandbox: ([^(]+)\([0-9]+\) deny\(1\) (.*)/\1 \2/p' |
+            grep -v -E '^(AuthenticationServicesAgent|PasswordBreachAgent|dasd|mobileassetd|mds|mdworker|suggestd|siriknowledged) ' |
+            sort | uniq -c | sort -rn | head -n 100 || true
 
   site:
     name: Website (fmt, clippy, tests, WebAssembly, static export)

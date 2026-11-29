@@ -41,6 +41,19 @@ impl World {
     }
 }
 
+/// Builds are isolated unless told otherwise: on a machine that cannot isolate
+/// them, the tests that build accept builds without isolation, as a user would.
+fn accept_builds_here(ferro: &mut Ferro) {
+    if ferro_build::Isolation::detect().is_err() {
+        // Refused first, with the way out.
+        assert!(matches!(
+            ferro.build_isolation(),
+            Err(Error::NoIsolation { .. })
+        ));
+        ferro.set_config("build.sandbox", "auto").unwrap();
+    }
+}
+
 fn targets(names: &[&str]) -> Vec<Target> {
     names.iter().map(|n| Target::parse(n).unwrap()).collect()
 }
@@ -1135,6 +1148,7 @@ fn packages_without_a_binary_are_planned_and_built_from_source() {
     );
     world.publish("app", "1.0.0", &["maker"]);
     let mut ferro = world.ferro();
+    accept_builds_here(&mut ferro);
     let plan = ferro
         .plan_install(&targets(&["app"]), InstallOptions::default())
         .unwrap();
@@ -1491,6 +1505,7 @@ fn trust_policies_limit_builds_and_hosts() {
     );
     ferro_testkit::publish_source_tool(&world.server, world.dir.path(), "mine", "maker", "1.0.0");
     let mut ferro = world.ferro();
+    accept_builds_here(&mut ferro);
     ferro
         .tap_add("mine", directory.to_str().unwrap(), None)
         .unwrap();

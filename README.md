@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.26.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.27.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, and audits what it installed. The whole specification is implemented; its
@@ -53,7 +53,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first and packages downloaded and extracted several at a time (`download.parallel`) |
-| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, isolated (bubblewrap, sandbox-exec: no network, no writes outside, your home directory hidden but for toolchains); commands shown and accepted first (`--yes`) |
+| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, always isolated (bubblewrap, sandbox-exec: no network, no writes outside, reads only the system and its toolchains: nothing of your home directory or of the rest of the machine); commands shown and accepted first (`--yes`) |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Switches** | `profile save` and `profile use`: environments saved under a name, or the `Ferrofile.toml` of a project, made current in one command; several versions of a package side by side (`install --side-by-side`, `switch`) |

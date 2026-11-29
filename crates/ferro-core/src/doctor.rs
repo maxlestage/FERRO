@@ -263,12 +263,21 @@ impl Ferro {
                 (_, Ok(isolation)) => Check::new(
                     "build isolation",
                     Status::Ok,
-                    format!("{isolation}: no network, writes only in the build directory"),
+                    format!(
+                        "{isolation}: no network, writes only in the build directory, reads only the system and its toolchains"
+                    ),
                 ),
                 (ferro_config::Sandbox::Required, Err(reason)) => Check::new(
                     "build isolation",
-                    Status::Failure,
-                    format!("required, and unavailable: {reason}; nothing can be built"),
+                    Status::Warning,
+                    format!(
+                        "unavailable ({reason}): packages are not built from source{} (precompiled ones install as usual)",
+                        if cfg!(target_os = "linux") {
+                            " until bubblewrap is installed"
+                        } else {
+                            ""
+                        }
+                    ),
                 ),
                 (ferro_config::Sandbox::Auto, Err(reason)) => Check::new(
                     "build isolation",

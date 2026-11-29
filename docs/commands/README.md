@@ -104,29 +104,30 @@ the commands of each build and asks:
 ```console
 $ ferro install tool
   tool 1.4.0 (community), built from source
-note: these packages are built from source. Their build runs these commands, isolated with bubblewrap 0.9.0: no network (but to fetch Cargo dependencies), writes only in its build directory, does not see your home directory (but its toolchains):
+note: these packages are built from source. Their build runs these commands, isolated with bubblewrap 0.9.0: no network (but to fetch Cargo dependencies), writes only in its build directory, reads only the system and its toolchains (nothing of your home directory):
   tool 1.4.0:
     $ cargo fetch
     $ cargo build --release --offline --jobs 8
 Build from source? [y/N]
 ```
 
-Builds are isolated where the system offers it: with
-[bubblewrap](https://github.com/containers/bubblewrap) on Linux (install the
-`bubblewrap` package), with `sandbox-exec` on macOS. An isolated build sees the
-system read-only, has no network, and writes only in its build directory, its
-temporary directory and FERRO's Cargo cache; Cargo dependencies are fetched first
-(`cargo fetch`, the only step with network, still unable to write elsewhere), then
-the build runs offline. It does not see your home directory either, but for the
-toolchains it may need there (`~/.cargo`, `~/.rustup`, the directories of your `PATH`,
-certificate files, FERRO's packages), Cargo credentials hidden even there: see
-[Security](../security/README.md); the build log lists what it could read. Without a way to isolate, the notice says
-`warning: … with your rights, without a sandbox`. `build.sandbox` chooses:
+Builds are isolated: with [bubblewrap](https://github.com/containers/bubblewrap) on
+Linux (install the `bubblewrap` package), with `sandbox-exec` on macOS. An isolated
+build has no network and writes only in its build directory, its temporary directory
+and FERRO's Cargo cache; Cargo dependencies are fetched first (`cargo fetch`, the
+only step with network, still unable to write elsewhere), then the build runs
+offline. It reads only the programs and libraries of the system, its toolchains
+(`~/.cargo`, `~/.rustup`, the directories of your `PATH`, certificate files) and
+FERRO's packages: nothing else of your home directory or of the machine, Cargo
+credentials hidden even there (see [Security](../security/README.md)); the build log
+lists what it could read. A build that needs something else, an SDK in an unusual
+place, gets it with `ferro config set build.readable /path/one:/path/two`.
+`build.sandbox` chooses:
 
 | `build.sandbox` | Builds |
 |---|---|
-| `auto` (default) | Isolated when the system can; otherwise run, and said so |
-| `required` | Isolated, or nothing is built |
+| `required` (default) | Isolated, or nothing is built: where the system cannot isolate (Linux without bubblewrap), the error says how to install it or to accept builds without it |
+| `auto` | Isolated when the system can; otherwise run with your rights, and said so (`warning: … with your rights, without a sandbox`) |
 | `off` | Never isolated |
 
 `ferro doctor` tells which applies on this machine.
@@ -533,7 +534,8 @@ ferro config path
 | `cache.max_size_mb` | `1024` | Above this size, after an installation, the artifacts nothing needs go, least recently used first; those of installed packages and of recent rollbacks stay. `0`: no limit |
 | `build.enabled` | `true` | Allow builds from source (each one is still shown and accepted) |
 | `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |
-| `build.sandbox` | `auto` | Isolate builds: `auto` (when the system can), `required` (or do not build), `off` |
+| `build.sandbox` | `required` | Isolate builds: `required` (or do not build), `auto` (when the system can), `off` |
+| `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
