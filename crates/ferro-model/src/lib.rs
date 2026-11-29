@@ -15,6 +15,6 @@ pub use name::{Dependency, NameError, PackageName, PackageSpec, VersionSpec, par
 pub use platform::{Arch, Os, Platform};
 pub use record::{
     InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord, TransactionStatus,
-    format_timestamp,
+    format_date, format_timestamp, parse_date,
 };
 pub use semver::{Version, VersionReq};

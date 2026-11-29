@@ -8,4 +8,4 @@ mod paths;
 mod settings;
 
 pub use paths::Paths;
-pub use settings::{BuildSettings, CONFIG_SCHEMA, Color, Config, ConfigError};
+pub use settings::{BuildSettings, CONFIG_SCHEMA, Color, Config, ConfigError, SecuritySettings};

@@ -746,3 +746,93 @@ fn builds_from_source_are_shown_and_accepted() {
             .contains("cannot be built")
     );
 }
+
+#[test]
+fn registries_are_signed_and_verified() {
+    let world = World::new();
+    // A registry of one's own, published as a directory.
+    let registry = world.dir.path().join("published");
+    ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "published",
+        "signed-tool",
+        "1.0.0",
+        &[],
+    );
+    let key = world.dir.path().join("signing.key");
+    let key_arg = key.to_str().unwrap();
+
+    let created = world.ok(&["key", "generate", key_arg]);
+    assert!(created.contains("keep this file secret"), "{created}");
+    let public = created.lines().last().unwrap().to_owned();
+    assert!(public.starts_with("ed25519:"), "{public}");
+    assert_eq!(world.ok(&["key", "public", key_arg]).trim(), public);
+    assert!(
+        world
+            .fails(&["key", "generate", key_arg])
+            .contains("already exists")
+    );
+    assert!(!std::fs::read_to_string(&key).unwrap().is_empty());
+
+    let directory = registry.to_str().unwrap();
+    let signed = world.json(&["tap", "sign", directory, "--key", key_arg, "--days", "30"]);
+    assert_eq!(
+        (signed["version"].as_u64(), signed["files"].as_u64()),
+        (Some(1), Some(1))
+    );
+    assert!(registry.join("ferro-registry.sig").is_file());
+
+    // Added with another key: refused.
+    let stranger = world.dir.path().join("stranger.key");
+    let other = world.ok(&["key", "generate", stranger.to_str().unwrap()]);
+    let other = other.lines().last().unwrap();
+    let refused = world.fails(&["tap", "add", "mine", directory, "--key", other]);
+    assert!(
+        refused.contains("cannot be trusted") && refused.contains("does not match"),
+        "{refused}"
+    );
+
+    let added = world.ok(&["tap", "add", "mine", directory, "--key", &public]);
+    assert!(added.contains("signed (version 1"), "{added}");
+    assert!(world.ok(&["tap", "list"]).contains("(signed)"));
+    assert!(
+        world
+            .ok(&["tap", "verify", "mine"])
+            .contains("version 1, 1 file(s)")
+    );
+    world.ok(&["install", "signed-tool"]);
+    assert!(world.ok(&["doctor"]).contains("1 signed registry verified"));
+
+    // Changed after the signing: the registry is no longer used.
+    let formula = registry.join("formulas/signed-tool/signed-tool-1.0.0.toml");
+    let original = std::fs::read_to_string(&formula).unwrap();
+    std::fs::write(&formula, format!("{original}\n# changed\n")).unwrap();
+    assert!(
+        world
+            .fails(&["tap", "verify", "mine"])
+            .contains("was changed")
+    );
+    assert!(world.ok(&["tap", "info", "mine"]).contains("INVALID"));
+    let doctor = world.ferro(&["doctor"]);
+    assert_eq!(doctor.status.code(), Some(1));
+    assert!(text(&doctor.stdout).contains("the signature fails"));
+    assert!(
+        world
+            .fails(&["info", "mine/signed-tool"])
+            .contains("signed-tool")
+    );
+
+    // Signed again: version 2, trusted again.
+    world.ok(&["tap", "sign", directory, "--key", key_arg]);
+    assert!(world.ok(&["tap", "verify", "mine"]).contains("version 2"));
+
+    world.ok(&["config", "set", "security.require_signatures", "true"]);
+    let plain = world.dir.path().join("plain");
+    std::fs::create_dir_all(plain.join("formulas")).unwrap();
+    assert!(
+        world
+            .fails(&["tap", "add", "plain", plain.to_str().unwrap()])
+            .contains("require_signatures")
+    );
+}

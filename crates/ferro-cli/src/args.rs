@@ -128,6 +128,11 @@ pub enum Command {
         /// One registry; none refreshes them all
         tap: Option<String>,
     },
+    /// Create signing keys, for registries you publish
+    Key {
+        #[command(subcommand)]
+        command: KeyCommand,
+    },
     /// Add, list and remove registries
     Tap {
         #[command(subcommand)]
@@ -173,6 +178,25 @@ pub enum TapCommand {
         name: String,
         /// `https://…/registry.git`, `https://…/registry.tar.gz`, or a directory
         source: String,
+        /// The public key it is signed with (`ed25519:…`): it is used only while its
+        /// signature holds
+        #[arg(long, value_name = "PUBLIC_KEY")]
+        key: Option<String>,
+    },
+    /// Check the signature of a signed registry now
+    #[command(arg_required_else_help = true)]
+    Verify { name: String },
+    /// Sign a registry you publish (writes ferro-registry.toml and ferro-registry.sig)
+    #[command(arg_required_else_help = true)]
+    Sign {
+        /// The registry: a directory with `formulas/`
+        directory: std::path::PathBuf,
+        /// The file of the secret key (`ferro key generate`)
+        #[arg(long, value_name = "FILE")]
+        key: std::path::PathBuf,
+        /// How many days the signature is valid: sign again before
+        #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(1..=3650))]
+        days: u32,
     },
     /// Remove a registry (the packages installed from it stay)
     #[command(arg_required_else_help = true)]
@@ -187,6 +211,16 @@ pub enum TapCommand {
     Info { name: String },
     /// Refresh the registries (the same as `ferro update`)
     Update { name: Option<String> },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KeyCommand {
+    /// Create a signing key in a new file, and show its public key
+    #[command(arg_required_else_help = true)]
+    Generate { file: std::path::PathBuf },
+    /// Show the public key of a signing key
+    #[command(arg_required_else_help = true)]
+    Public { file: std::path::PathBuf },
 }
 
 #[derive(Debug, Subcommand)]

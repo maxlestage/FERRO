@@ -599,7 +599,7 @@ fn a_local_directory_becomes_a_registry_and_stays_the_users() {
         &[],
     );
     let mut ferro = world.ferro();
-    let info = ferro.tap_add("mine", mine.to_str().unwrap()).unwrap();
+    let info = ferro.tap_add("mine", mine.to_str().unwrap(), None).unwrap();
     assert_eq!(
         (info.tap.kind, info.formulas),
         (ferro_model::TapKind::Local, 1)
@@ -656,7 +656,7 @@ fn an_archive_registry_is_downloaded_and_refreshed() {
         archive(&[("tool/tool-1.0.0.toml", v1.clone())]),
     );
     let mut ferro = world.ferro();
-    let info = ferro.tap_add("community", &url).unwrap();
+    let info = ferro.tap_add("community", &url, None).unwrap();
     assert_eq!(
         (info.tap.kind, info.formulas),
         (ferro_model::TapKind::Archive, 1)
@@ -750,7 +750,7 @@ fn a_git_registry_is_cloned_and_refreshed() {
     let url = world.server.serve_tree("/registry.git", &bare);
 
     let mut ferro = world.ferro();
-    let info = ferro.tap_add("community", &url).unwrap();
+    let info = ferro.tap_add("community", &url, None).unwrap();
     assert_eq!(
         (info.tap.kind, info.formulas),
         (ferro_model::TapKind::Git, 1)
@@ -773,7 +773,7 @@ fn a_git_registry_is_cloned_and_refreshed() {
     assert_eq!(ferro.update(None).unwrap()[0].formulas, Some(2));
 
     let error = ferro
-        .tap_add("missing", &world.server.url("/nowhere.git"))
+        .tap_add("missing", &world.server.url("/nowhere.git"), None)
         .unwrap_err();
     assert!(matches!(error, Error::Git { .. }), "{error}");
 }
@@ -786,27 +786,27 @@ fn wrong_registries_are_refused() {
     std::fs::create_dir(&empty).unwrap();
     let empty = empty.to_str().unwrap();
     assert!(matches!(
-        ferro.tap_add("official", empty),
+        ferro.tap_add("official", empty, None),
         Err(Error::TapReserved(_))
     ));
     assert!(matches!(
-        ferro.tap_add("file", empty),
+        ferro.tap_add("file", empty, None),
         Err(Error::TapReserved(_))
     ));
     assert!(matches!(
-        ferro.tap_add("Bad Name", empty),
+        ferro.tap_add("Bad Name", empty, None),
         Err(Error::Name(_))
     ));
     assert!(matches!(
-        ferro.tap_add("x", empty),
+        ferro.tap_add("x", empty, None),
         Err(Error::NotARegistry { .. })
     ));
     assert!(matches!(
-        ferro.tap_add("x", "/no/such/dir"),
+        ferro.tap_add("x", "/no/such/dir", None),
         Err(Error::TapSource(_))
     ));
     assert!(matches!(
-        ferro.tap_add("x", "http://example.org/r.git"),
+        ferro.tap_add("x", "http://example.org/r.git", None),
         Err(Error::TapSource(_))
     ));
     assert!(matches!(
@@ -828,7 +828,7 @@ fn wrong_registries_are_refused() {
     let mut ferro = world.ferro();
     // `test` exists as a plain directory under registries/: the name is taken.
     assert!(matches!(
-        ferro.tap_add("test", registry.to_str().unwrap()),
+        ferro.tap_add("test", registry.to_str().unwrap(), None),
         Err(Error::TapExists(_))
     ));
     let taps: Vec<String> = ferro
@@ -1170,4 +1170,169 @@ fn building_from_source_can_be_asked_for() {
         .unwrap();
     assert!(plan.builds().next().is_none());
     ferro.install(&plan, &mut Silent).unwrap();
+}
+
+/// A registry signed with `key`, as an archive (`registry-main/…`), from formulas.
+fn signed_archive(
+    world: &World,
+    key_file: &Path,
+    label: &str,
+    formulas: &[(&str, String)],
+) -> Vec<u8> {
+    let directory = world.dir.path().join(format!("signed-{label}"));
+    let _ = std::fs::remove_dir_all(&directory);
+    for (path, text) in formulas {
+        let file = directory.join("formulas").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    // Each signing goes one version up: keep the previous manifest.
+    let previous = world.dir.path().join("signed-manifest");
+    if previous.is_file() {
+        std::fs::copy(&previous, directory.join(ferro_registry::MANIFEST)).unwrap();
+    }
+    sign_registry(&directory, key_file, 30).unwrap();
+    std::fs::copy(directory.join(ferro_registry::MANIFEST), &previous).unwrap();
+    let mut entries = Vec::new();
+    for name in [ferro_registry::MANIFEST, ferro_registry::SIGNATURE] {
+        let text = std::fs::read_to_string(directory.join(name)).unwrap();
+        entries.push(ferro_testkit::Entry::file(
+            &format!("registry-main/{name}"),
+            &text,
+        ));
+    }
+    for (path, text) in formulas {
+        entries.push(ferro_testkit::Entry::file(
+            &format!("registry-main/formulas/{path}"),
+            text,
+        ));
+    }
+    ferro_testkit::tar_gz(&entries)
+}
+
+#[test]
+fn signed_registries_are_checked_when_added_refreshed_and_read() {
+    let world = World::new();
+    let key_file = world.dir.path().join("signing.key");
+    let public = generate_key(&key_file).unwrap().to_string();
+    assert!(matches!(generate_key(&key_file), Err(Error::KeyExists(_))));
+    assert_eq!(public_key(&key_file).unwrap().to_string(), public);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&key_file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let v1 = served_formula(&world, "tool", "1.0.0");
+    let first = signed_archive(
+        &world,
+        &key_file,
+        "v1",
+        &[("tool/tool-1.0.0.toml", v1.clone())],
+    );
+    let url = world.server.serve("/registry.tar.gz", first.clone());
+    let mut ferro = world.ferro();
+
+    // Another key: refused, nothing added.
+    let stranger = ferro_security::SecretKey::generate()
+        .unwrap()
+        .public()
+        .to_string();
+    let error = ferro
+        .tap_add("community", &url, Some(&stranger))
+        .unwrap_err();
+    assert!(matches!(error, Error::Untrusted { .. }), "{error}");
+    assert!(ferro.db.tap("community").unwrap().is_none());
+    assert!(!ferro.paths().registries().join("community").exists());
+    assert!(
+        ferro
+            .tap_add("community", &url, Some("ed25519:nope"))
+            .is_err()
+    );
+
+    let info = ferro.tap_add("community", &url, Some(&public)).unwrap();
+    assert_eq!(info.formulas, 1);
+    assert!(matches!(&info.signature, Some(SignatureStatus::Valid(v)) if v.version == 1));
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+
+    // A newer signed copy replaces it.
+    let v2 = served_formula(&world, "tool", "2.0.0");
+    let second = signed_archive(
+        &world,
+        &key_file,
+        "v2",
+        &[("tool/tool-1.0.0.toml", v1), ("tool/tool-2.0.0.toml", v2)],
+    );
+    world.server.serve("/registry.tar.gz", second);
+    let report = ferro.update(Some("community")).unwrap();
+    assert_eq!(report[0].error, None);
+    assert_eq!(
+        ferro.db.tap("community").unwrap().unwrap().signed_version,
+        2
+    );
+
+    // The old copy served again: a rollback, refused; the newer one stays.
+    world.server.serve("/registry.tar.gz", first);
+    let report = ferro.update(Some("community")).unwrap();
+    let error = report[0].error.as_deref().unwrap();
+    assert!(error.contains("rollback"), "{error}");
+    assert_eq!(package_names(&ferro, "community").len(), 2);
+    assert_eq!(ferro.tap_verify("community").unwrap().version, 2);
+
+    // Changed on disk after the check: the registry is no longer used at all.
+    let formula = ferro
+        .paths()
+        .registries()
+        .join("community/formulas/tool/tool-2.0.0.toml");
+    let text = std::fs::read_to_string(&formula).unwrap();
+    std::fs::write(&formula, format!("{text}\n# changed\n")).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    assert!(package_names(&ferro, "community").is_empty());
+    assert!(
+        ferro
+            .registries()
+            .warnings()
+            .iter()
+            .any(|w| w.contains("was changed")),
+        "{:?}",
+        ferro.registries().warnings()
+    );
+    let info = ferro.tap_info("community").unwrap();
+    assert_eq!(info.formulas, 0);
+    assert!(matches!(
+        info.signature,
+        Some(SignatureStatus::Invalid { .. })
+    ));
+    assert!(matches!(
+        ferro.tap_verify("community"),
+        Err(Error::Untrusted { .. })
+    ));
+    assert!(matches!(
+        ferro.tap_verify("official"),
+        Err(Error::OfficialTap)
+    ));
+}
+
+#[test]
+fn signatures_can_be_required() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    ferro
+        .set_config("security.require_signatures", "true")
+        .unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    // The registry placed by hand is not signed: left out.
+    assert!(package_names(&ferro, "test").is_empty());
+    let mine = world.dir.path().join("mine");
+    std::fs::create_dir_all(mine.join("formulas")).unwrap();
+    assert!(matches!(
+        ferro.tap_add("mine", mine.to_str().unwrap(), None),
+        Err(Error::SignatureRequired(_))
+    ));
+    let error = ferro.tap_verify("test").unwrap_err();
+    assert!(matches!(error, Error::UnknownTap(_)), "{error}");
 }

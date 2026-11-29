@@ -1,7 +1,12 @@
-//! Integrity of artifacts: SHA-256 digests, computed and compared.
+//! Integrity and authenticity: SHA-256 digests, computed and compared, and Ed25519
+//! signatures.
 //!
 //! A digest proves that a file is the one the formula describes, not who published
-//! it: authenticating registries and artifacts (signatures) comes on top of it.
+//! it: a [signature](signature) says who did.
+
+pub mod signature;
+
+pub use signature::{PublicKey, SecretKey, Signature, SignatureError};
 
 use std::fmt;
 use std::fs::File;
