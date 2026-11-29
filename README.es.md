@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.31.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.32.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
@@ -67,7 +67,8 @@ Installing ripgrep...
 | **Extrae con seguridad** | Ninguna ruta sale del paquete: `..`, rutas absolutas, enlaces hostiles y archivos especiales se rechazan |
 | **Es transaccional** | Staging, validación y después activación; un fallo lo deshace todo y repone la versión anterior |
 | **Recuerda y deshace** | Estado local en SQLite, historial de operaciones (`history`), y `rollback` para deshacer cualquiera |
-| **Diagnostica** | `doctor` comprueba directorios, base de datos, `PATH`, paquetes y operaciones interrumpidas |
+| **Diagnostica** | `doctor` comprueba FERRO y su entorno: conflictos y duplicados del `PATH`, archivos desconocidos, dependencias que faltan, binarios de otra máquina, permisos, restos, disco; `doctor --fix` aplica las correcciones que propone, tras confirmar |
+| **Explica** | `why` dice por qué está instalado un paquete, qué lo necesita y qué rompería quitarlo (`--tree`, `--reverse`); `--explain` describe una instalación, una actualización o una eliminación paso a paso, con la razón de cada paso, antes de hacer nada |
 | **Sin root** | Todo vive en `~/.ferro` |
 | **Habla JSON** | `--json` en cada comando; `completions` para bash, zsh, fish, elvish y PowerShell |
 | **Tiene una interfaz** | `ui`: paquetes instalados y disponibles, actualizaciones y servicios, en la terminal |
