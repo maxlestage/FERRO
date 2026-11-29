@@ -424,21 +424,30 @@ bin = ["{name}"]
         std::fs::write(dir.join(format!("{name}-{version}.toml")), text).unwrap();
     }
 
-    /// Every formula shipped with FERRO is valid and installs on the four platforms.
+    /// Every formula shipped with FERRO is valid and installs on the four platforms:
+    /// with a binary, or built from source where there is none.
     #[test]
     fn the_official_registry_is_valid_and_complete() {
         let set = RegistrySet::official();
         assert!(set.warnings().is_empty(), "{:?}", set.warnings());
         assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
-        assert!(OFFICIAL.len() >= 4);
+        assert!(OFFICIAL.len() >= 11);
         for (_, formula) in set.formulas() {
             let name = &formula.package.name;
+            let buildable = formula.build.is_some() && formula.source.is_some();
             for platform in Platform::ALL {
-                let binary = formula
-                    .binary_for(platform)
-                    .unwrap_or_else(|| panic!("{name}: no binary for {platform}"));
-                assert!(binary.url.starts_with("https://"), "{name}");
+                match formula.binary_for(platform) {
+                    Some(binary) => assert!(binary.url.starts_with("https://"), "{name}"),
+                    None => assert!(buildable, "{name}: no binary for {platform}, and no build"),
+                }
             }
+            assert!(
+                formula
+                    .test
+                    .as_ref()
+                    .is_some_and(|t| !t.commands.is_empty()),
+                "{name}: the CI runs its test commands"
+            );
             assert!(formula.package.license.is_some(), "{name}");
             assert!(formula.package.homepage.is_some(), "{name}");
         }
@@ -571,7 +580,8 @@ bin = ["{name}"]
             "{hits:?}"
         );
         let containing: Vec<&str> = hits[1..].iter().map(|h| h.0.as_str()).collect();
-        assert_eq!(containing, ["ripgrep", "zgrep"]);
+        // Then descriptions: delta is "… for git, diff and grep output".
+        assert_eq!(containing, ["ripgrep", "zgrep", "delta"]);
         // A description: ripgrep says "regex pattern".
         let hits = names(set.search("REGEX", None));
         assert_eq!(hits, [("ripgrep".to_owned(), "16.0.0".to_owned())]);
@@ -583,8 +593,8 @@ bin = ["{name}"]
             .into_iter()
             .map(|h| h.0)
             .collect();
-        assert_eq!(search, ["fd", "ripgrep"]);
-        assert_eq!(set.search("", None).len(), 6);
+        assert_eq!(search, ["fd", "fzf", "ripgrep"]);
+        assert_eq!(set.search("", None).len(), OFFICIAL.len() + 2);
         assert_eq!(
             names(set.search("json", None))[0].0,
             "jq",

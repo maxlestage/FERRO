@@ -190,7 +190,18 @@ pub fn steps(build: &Build, jobs: usize) -> Result<Vec<Step>, BuildError> {
 
 /// The environment variables a build keeps from the shell; everything else (tokens,
 /// credentials…) is left out.
-const KEPT: [&str; 14] = [
+const KEPT: [&str; 23] = [
+    // The proxy and the certificates of the machine, for the step that fetches
+    // dependencies.
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CARGO_HTTP_CAINFO",
     "PATH",
     "HOME",
     "USER",
