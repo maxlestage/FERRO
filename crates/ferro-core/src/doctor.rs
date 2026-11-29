@@ -345,8 +345,12 @@ impl Ferro {
             Ok(packages) => packages,
             Err(error) => return Check::new("packages", Status::Failure, error.to_string()),
         };
+        let kept = match self.db.all_kept() {
+            Ok(kept) => kept,
+            Err(error) => return Check::new("packages", Status::Failure, error.to_string()),
+        };
         let mut problems = Vec::new();
-        for package in &packages {
+        for package in packages.iter().chain(&kept) {
             let directory = self.paths.package_dir(&package.name, &package.version);
             if !directory.is_dir() {
                 problems.push(format!("{}: its files are missing", package.name));
@@ -369,7 +373,15 @@ impl Ferro {
             Check::new(
                 "packages",
                 Status::Ok,
-                format!("{} installed, every command in place", packages.len()),
+                if kept.is_empty() {
+                    format!("{} installed, every command in place", packages.len())
+                } else {
+                    format!(
+                        "{} installed and {} version(s) kept beside them, every command in place",
+                        packages.len(),
+                        kept.len()
+                    )
+                },
             )
         } else {
             Check::new(

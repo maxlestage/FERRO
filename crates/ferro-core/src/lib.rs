@@ -12,6 +12,7 @@ mod profiles;
 mod rollback;
 mod services;
 mod taps;
+mod versions;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -359,6 +360,14 @@ impl Ferro {
     /// Removes an installed package.
     pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
         self.lock()?;
+        // The kept versions would be left without the package they belong to.
+        let kept = self.db.kept_versions(name)?;
+        if !kept.is_empty() {
+            return Err(Error::KeptVersions {
+                name: name.to_owned(),
+                versions: kept.into_iter().map(|p| p.version).collect(),
+            });
+        }
         // A service FERRO started does not outlive its package.
         if self.db.installed(name)?.is_some() {
             self.stop_service_of(name)?;

@@ -928,3 +928,108 @@ fn what_was_prepared_for_another_version_is_not_used() {
     drop(installer);
     world.assert_clean();
 }
+
+#[test]
+fn versions_are_kept_side_by_side_and_switched() {
+    let mut world = World::new();
+    let new = world.tool("tool", "2.0.0");
+    let old = world.tool("tool", "1.0.0");
+    let request = |formula| Request {
+        formula,
+        registry: "test",
+        explicit: true,
+        force: false,
+        upgrade: false,
+        reverts: None,
+        build: false,
+        signed_by: None,
+    };
+    // Nothing active: nothing to keep a version beside.
+    let error = Installer::new(&world.paths, &world.downloader, None, LINUX)
+        .install_side_by_side(&mut world.db, request(&old), &mut Silent)
+        .unwrap_err();
+    assert!(
+        matches!(error, InstallError::NotInstalled { .. }),
+        "{error}"
+    );
+    world.install(&new, false).unwrap();
+    let cache = || Some(ArtifactCache::new(world.paths.cache()));
+    let kept = Installer::new(&world.paths, &world.downloader, cache(), LINUX)
+        .install_side_by_side(&mut world.db, request(&old), &mut Silent)
+        .unwrap();
+    assert_eq!(kept.bins, ["tool@1.0.0"]);
+    // Both, each under its name; the active version untouched.
+    assert_eq!(world.run("tool"), "tool 2.0.0");
+    assert_eq!(world.run("tool@1.0.0"), "tool 1.0.0");
+    assert_eq!(
+        world.db.installed("tool").unwrap().unwrap().version,
+        "2.0.0"
+    );
+    assert_eq!(world.db.kept_versions("tool").unwrap().len(), 1);
+    // The active version, or the kept one again: already there.
+    for formula in [&new, &old] {
+        let again = Installer::new(&world.paths, &world.downloader, cache(), LINUX)
+            .install_side_by_side(&mut world.db, request(formula), &mut Silent);
+        assert!(matches!(again, Err(InstallError::AlreadyInstalled { .. })));
+    }
+
+    // Switch to 1.0.0: plain names lead to it, 2.0.0 is kept as tool@2.0.0.
+    let (active, now_kept) = Installer::new(&world.paths, &world.downloader, cache(), LINUX)
+        .switch(&mut world.db, "tool", "1.0.0")
+        .unwrap();
+    assert_eq!(
+        (active.version.as_str(), now_kept.version.as_str()),
+        ("1.0.0", "2.0.0")
+    );
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+    assert_eq!(world.run("tool@2.0.0"), "tool 2.0.0");
+    assert!(fs::symlink_metadata(world.paths.bin().join("tool@1.0.0")).is_err());
+    let installed = world.db.installed("tool").unwrap().unwrap();
+    assert_eq!(
+        (installed.version.as_str(), installed.bins.clone()),
+        ("1.0.0", vec!["tool".to_owned()])
+    );
+    assert_eq!(
+        world.db.files("tool").unwrap().len(),
+        2,
+        "the files of 1.0.0"
+    );
+    assert_eq!(
+        world.db.command_owner("tool").unwrap().as_deref(),
+        Some("tool")
+    );
+    // And back.
+    Installer::new(&world.paths, &world.downloader, cache(), LINUX)
+        .switch(&mut world.db, "tool", "2.0.0")
+        .unwrap();
+    assert_eq!(world.run("tool"), "tool 2.0.0");
+    assert_eq!(world.run("tool@1.0.0"), "tool 1.0.0");
+    assert!(matches!(
+        Installer::new(&world.paths, &world.downloader, cache(), LINUX).switch(
+            &mut world.db,
+            "tool",
+            "9.9.9"
+        ),
+        Err(InstallError::NotKept { .. })
+    ));
+
+    // The kept version goes; the active one stays.
+    let removed = Installer::new(&world.paths, &world.downloader, cache(), LINUX)
+        .remove_kept(&mut world.db, "tool", "1.0.0")
+        .unwrap();
+    assert_eq!(removed.version, "1.0.0");
+    assert!(fs::symlink_metadata(world.paths.bin().join("tool@1.0.0")).is_err());
+    assert!(!world.paths.package_dir("tool", "1.0.0").exists());
+    assert_eq!(world.run("tool"), "tool 2.0.0");
+    assert!(world.db.kept_versions("tool").unwrap().is_empty());
+    world.assert_clean();
+    // Each step is in the history.
+    let actions: Vec<_> = world
+        .db
+        .history(10)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.action)
+        .collect();
+    assert_eq!(actions[..4], ["remove-kept", "switch", "switch", "keep"]);
+}
