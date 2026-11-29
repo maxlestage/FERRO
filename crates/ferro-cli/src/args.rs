@@ -20,6 +20,10 @@ pub struct Cli {
     /// Print the result as JSON
     #[arg(long, global = true)]
     pub json: bool,
+    /// Explain what `install`, `upgrade` or `uninstall` would do, step by step and
+    /// why, and change nothing
+    #[arg(long, global = true)]
+    pub explain: bool,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -192,8 +196,28 @@ pub enum Command {
         #[arg(long, default_value_t = 20)]
         limit: u32,
     },
-    /// Check that the installation is healthy
-    Doctor,
+    /// Check the installation and its environment (PATH, duplicates, dependencies,
+    /// permissions, disk, leftovers, architecture), and propose corrections
+    Doctor {
+        /// Apply the corrections FERRO proposes, after showing them
+        #[arg(long)]
+        fix: bool,
+        /// Apply them without asking
+        #[arg(short, long, requires = "fix")]
+        yes: bool,
+    },
+    /// Why a package is installed: what needs it, where it comes from, what its
+    /// removal would touch
+    #[command(arg_required_else_help = true)]
+    Why {
+        package: String,
+        /// The tree of what it needs
+        #[arg(long, conflicts_with = "reverse")]
+        tree: bool,
+        /// The tree of what needs it
+        #[arg(long)]
+        reverse: bool,
+    },
     /// Check that installed packages are what was installed, and where they come from
     Audit {
         /// The packages to audit; none audits them all

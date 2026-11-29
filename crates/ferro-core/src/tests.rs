@@ -2417,3 +2417,132 @@ fn a_deep_audit_finds_a_change_hidden_in_the_database_too() {
         audit.notes
     );
 }
+
+// ----- Intelligence: why, explain, doctor --fix -------------------------------------------
+
+#[test]
+fn why_tells_what_needs_a_package_and_what_its_removal_breaks() {
+    let world = World::new();
+    world.publish("openssl", "3.0.0", &[]);
+    world.publish("curl", "8.0.0", &["openssl"]);
+    world.publish("git", "2.0.0", &["curl"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["git"], InstallOptions::default()).unwrap();
+
+    let why = ferro.why("openssl").unwrap();
+    assert!(!why.explicit);
+    assert_eq!(why.needed_by, ["curl"]);
+    assert_eq!(why.chains, [vec!["git", "curl", "openssl"]]);
+    assert_eq!(why.roots, ["git"]);
+    assert_eq!(why.impacted, ["curl", "git"]);
+    assert!(why.transaction.is_some());
+    let git = ferro.why("git").unwrap();
+    assert!(git.explicit && git.needed_by.is_empty() && git.impacted.is_empty());
+    assert_eq!(git.dependencies, ["curl"]);
+
+    let tree = ferro.why_tree("git", false).unwrap();
+    assert_eq!(tree.children[0].name, "curl");
+    assert_eq!(tree.children[0].children[0].name, "openssl");
+    let reverse = ferro.why_tree("openssl", true).unwrap();
+    assert_eq!(reverse.children[0].name, "curl");
+    assert_eq!(reverse.children[0].children[0].name, "git");
+    assert!(ferro.why("nope").is_err());
+}
+
+#[test]
+fn explain_gives_the_reason_of_every_step_and_changes_nothing() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["library"]);
+    let mut ferro = world.ferro();
+    let plan = ferro
+        .plan_install(&targets(&["app"]), InstallOptions::default())
+        .unwrap();
+    let explanation = ferro.explain_plan(&plan);
+    assert_eq!(explanation.action, "install");
+    let library = &explanation.steps[0];
+    assert_eq!(
+        (library.package.as_str(), library.why.as_str()),
+        ("library", "needed by app")
+    );
+    assert_eq!(explanation.steps[1].why, "asked for");
+    let actions = explanation.steps[1].actions.join("\n");
+    assert!(actions.contains("SHA-256"), "{actions}");
+    assert!(actions.contains("unsigned"), "{actions}");
+    assert!(actions.contains("its commands linked"), "{actions}");
+    assert!(ferro.db.all_installed().unwrap().is_empty());
+
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    let removal = ferro
+        .explain_uninstall(&["library".to_owned()], false)
+        .unwrap();
+    assert!(removal.steps[0].actions[0].starts_with("refused: needed by app"));
+    let removal = ferro.explain_uninstall(&["app".to_owned()], false).unwrap();
+    assert!(
+        removal.notes[0].contains("nothing will need library"),
+        "{:?}",
+        removal.notes
+    );
+}
+
+#[test]
+fn doctor_finds_problems_around_ferro_and_fixes_them_when_asked() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["library"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    let find =
+        |checks: &[Check], name: &str| checks.iter().find(|c| c.name == name).cloned().unwrap();
+    let healthy = ferro.doctor();
+    for name in [
+        "dependencies",
+        "permissions",
+        "leftovers",
+        "unmanaged",
+        "architecture",
+    ] {
+        assert_eq!(find(&healthy, name).status, Status::Ok, "{name}");
+    }
+
+    // A dependency removed by force, a leftover, a file of someone else in
+    // bin/, a directory others can write.
+    ferro.uninstall("library", true).unwrap();
+    std::fs::create_dir_all(ferro.paths().package_dir("ghost", "1.0")).unwrap();
+    std::fs::write(ferro.paths().bin().join("mine"), "#!/bin/sh\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(ferro.paths().bin(), std::fs::Permissions::from_mode(0o777))
+            .unwrap();
+    }
+    let checks = ferro.doctor();
+    let dependencies = find(&checks, "dependencies");
+    assert_eq!(dependencies.status, Status::Failure);
+    assert_eq!(
+        dependencies.action,
+        Some(Fix::InstallMissing(vec!["library".to_owned()]))
+    );
+    assert!(find(&checks, "leftovers").action.is_some());
+    assert!(find(&checks, "permissions").action.is_some());
+    let unmanaged = find(&checks, "unmanaged");
+    assert_eq!(unmanaged.status, Status::Warning);
+    assert!(
+        unmanaged.action.is_none(),
+        "a file of someone else is never removed"
+    );
+
+    for fix in checks.iter().filter_map(|c| c.action.clone()) {
+        ferro.apply_fix(&fix, false, &mut Silent).unwrap();
+    }
+    let after = ferro.doctor();
+    for name in ["dependencies", "permissions", "leftovers"] {
+        assert_eq!(
+            find(&after, name).status,
+            Status::Ok,
+            "{name}: {:?}",
+            find(&after, name)
+        );
+    }
+    assert!(ferro.paths().bin().join("mine").exists());
+    assert!(!ferro.paths().packages().join("ghost").exists());
+}

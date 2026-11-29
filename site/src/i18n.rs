@@ -122,7 +122,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 16],
+    pub sections: [(&'static str, &'static str); 17],
     pub more: &'static str,
 }
 
@@ -219,12 +219,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 9],
+    pub roadmap: [(&'static str, &'static str, &'static str); 11],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 31],
+    pub history_list: [(&'static str, &'static str); 32],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -277,7 +277,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.31 · 26 packages",
+    status: "Version 0.32 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -558,6 +558,10 @@ pub const EN: Texts = Texts {
                 "ferro doctor checks the system, the directories, the database, the PATH, the registries and the installed packages. ferro audit compares the installed files with what was installed; --deep also with the artifact of their registry, checked again. ferro info shows where a package comes from: its registry, its signing key and, when its project publishes one, its verified build attestation.",
             ),
             (
+                "Understand and repair",
+                "ferro why says why a package is installed: asked for or a dependency, the chain that brought it, what needs it and what its removal would break; --tree draws what it needs, --reverse what needs it. --explain describes an installation, an upgrade or a removal before it runs, with the reason of each step, and does nothing. ferro doctor --fix applies the corrections the diagnosis proposes, after showing them, and never removes a file FERRO did not install.",
+            ),
+            (
                 "Settings",
                 "ferro config list shows every setting and its value; ferro config set changes one, ferro config reset puts them all back. Among them: download.parallel (packages prepared at once), cache.max_size_mb, build.sandbox, security.require_signatures, security.attestations (check, required or off), services.hardening.",
             ),
@@ -720,11 +724,11 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Nineteen phases done, the limits lifted.",
-        lead: "Version 0.31: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Twenty phases done, and FERRO explains itself.",
+        lead: "Version 0.32: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
-        "30 commands, text or JSON output, completions for five shells",
+        "31 commands, text or JSON output, completions for five shells",
         "26 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -778,6 +782,16 @@ pub const EN: Texts = Texts {
             "19 · Usage guide",
             "Done",
             "Every task, step by step, with its commands to copy, in three languages.",
+        ),
+        (
+            "23 · Intelligence",
+            "Done",
+            "doctor looks around FERRO and proposes fixes; why explains each package; --explain tells each step before it runs.",
+        ),
+        (
+            "24 → 27",
+            "Next",
+            "Recovery (snapshots), isolated profiles, integrity (verify, quarantine), governance (policies).",
         ),
     ],
     platforms: Head {
@@ -899,11 +913,15 @@ pub const EN: Texts = Texts {
             "0.31",
             "Deep audit against the registry, services hardened by their manager, the site's licences audited.",
         ),
+        (
+            "0.32",
+            "FERRO explains itself: doctor looks around it and fixes, why, --explain.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.31.",
+        lead: "Short answers, true to FERRO 0.32.",
     },
     faq_list: [
         (
@@ -1019,7 +1037,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.31 · 26 paquets",
+    status: "Version 0.32 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1372,6 +1390,10 @@ pub const FR: Texts = Texts {
                 "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été installé ; --deep aussi à l'artefact de leur registre, revérifié. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée.",
             ),
             (
+                "Comprendre et réparer",
+                "ferro why dit pourquoi un paquet est installé : demandé ou dépendance, la chaîne qui l'a amené, ce qui en a besoin et ce que sa suppression casserait ; --tree dessine ce dont il a besoin, --reverse ce qui a besoin de lui. --explain décrit une installation, une mise à niveau ou une suppression avant qu'elle n'ait lieu, avec la raison de chaque étape, sans rien faire. ferro doctor --fix applique les corrections que le diagnostic propose, après les avoir montrées, et ne supprime jamais un fichier que FERRO n'a pas installé.",
+            ),
+            (
                 "Réglages",
                 "ferro config list montre chaque réglage et sa valeur ; ferro config set en change un, ferro config reset les remet tous. Parmi eux : download.parallel (paquets préparés à la fois), cache.max_size_mb, build.sandbox, security.require_signatures, security.attestations (check, required ou off), services.hardening.",
             ),
@@ -1537,11 +1559,11 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Dix-neuf phases réalisées, les limites levées.",
-        lead: "Version 0.31 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
+        title: "Vingt phases réalisées, et FERRO s'explique.",
+        lead: "Version 0.32 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
     },
     product_roles: [
-        "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "31 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "26 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -1595,6 +1617,16 @@ pub const FR: Texts = Texts {
             "19 · Guide d'utilisation",
             "Fait",
             "Chaque tâche, pas à pas, avec ses commandes à copier, en trois langues.",
+        ),
+        (
+            "23 · Intelligence",
+            "Fait",
+            "doctor regarde autour de FERRO et propose des corrections ; why explique chaque paquet ; --explain dit chaque étape avant qu'elle n'ait lieu.",
+        ),
+        (
+            "24 → 27",
+            "À venir",
+            "Récupération (instantanés), profils isolés, intégrité (verify, quarantaine), gouvernance (politiques).",
         ),
     ],
     platforms: Head {
@@ -1722,11 +1754,15 @@ pub const FR: Texts = Texts {
             "0.31",
             "Audit approfondi face au registre, services durcis par leur gestionnaire, licences du site auditées.",
         ),
+        (
+            "0.32",
+            "FERRO s'explique : doctor regarde autour de lui et répare, why, --explain.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.31.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.32.",
     },
     faq_list: [
         (
@@ -1847,7 +1883,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.31 · 26 paquetes",
+    status: "Versión 0.32 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2203,6 +2239,10 @@ pub const ES: Texts = Texts {
                 "ferro doctor comprueba el sistema, las carpetas, la base de datos, el PATH, los registros y los paquetes instalados. ferro audit compara los archivos instalados con lo que se instaló; --deep también con el artefacto de su registro, comprobado de nuevo. ferro info dice de dónde viene un paquete: su registro, su clave de firma y, cuando su proyecto la publica, su atestación de compilación verificada.",
             ),
             (
+                "Entender y reparar",
+                "ferro why dice por qué está instalado un paquete: pedido o dependencia, la cadena que lo trajo, qué lo necesita y qué rompería quitarlo; --tree dibuja lo que necesita, --reverse lo que lo necesita. --explain describe una instalación, una actualización o una eliminación antes de que ocurra, con la razón de cada paso, sin hacer nada. ferro doctor --fix aplica las correcciones que propone el diagnóstico, tras mostrarlas, y nunca borra un archivo que FERRO no instaló.",
+            ),
+            (
                 "Ajustes",
                 "ferro config list muestra cada ajuste y su valor; ferro config set cambia uno, ferro config reset los restablece todos. Entre ellos: download.parallel (paquetes preparados a la vez), cache.max_size_mb, build.sandbox, security.require_signatures, security.attestations (check, required u off), services.hardening.",
             ),
@@ -2365,11 +2405,11 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Diecinueve fases hechas, los límites levantados.",
-        lead: "Versión 0.31: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Veinte fases hechas, y FERRO se explica.",
+        lead: "Versión 0.32: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
-        "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "31 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "26 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -2423,6 +2463,16 @@ pub const ES: Texts = Texts {
             "19 · Guía de uso",
             "Hecho",
             "Cada tarea, paso a paso, con sus comandos para copiar, en tres idiomas.",
+        ),
+        (
+            "23 · Inteligencia",
+            "Hecho",
+            "doctor mira alrededor de FERRO y propone correcciones; why explica cada paquete; --explain cuenta cada paso antes de que ocurra.",
+        ),
+        (
+            "24 → 27",
+            "Próximamente",
+            "Recuperación (instantáneas), perfiles aislados, integridad (verify, cuarentena), gobernanza (políticas).",
         ),
     ],
     platforms: Head {
@@ -2550,11 +2600,15 @@ pub const ES: Texts = Texts {
             "0.31",
             "Auditoría profunda frente al registro, servicios reforzados por su gestor, licencias del sitio auditadas.",
         ),
+        (
+            "0.32",
+            "FERRO se explica: doctor mira a su alrededor y repara, why, --explain.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.31.",
+        lead: "Respuestas breves, fieles a FERRO 0.32.",
     },
     faq_list: [
         (

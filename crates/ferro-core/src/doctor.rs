@@ -22,15 +22,29 @@ pub struct Check {
     pub name: &'static str,
     pub status: Status,
     pub detail: String,
+    /// What to do about it: the correction `ferro doctor --fix` applies, or advice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// The correction itself, when FERRO can apply it.
+    #[serde(skip)]
+    pub action: Option<crate::Fix>,
 }
 
 impl Check {
-    fn new(name: &'static str, status: Status, detail: impl Into<String>) -> Check {
+    pub(crate) fn new(name: &'static str, status: Status, detail: impl Into<String>) -> Check {
         Check {
             name,
             status,
             detail: detail.into(),
+            fix: None,
+            action: None,
         }
+    }
+
+    fn with(mut self, fix: crate::Fix) -> Check {
+        self.fix = Some(fix.describe());
+        self.action = Some(fix);
+        self
     }
 }
 
@@ -63,6 +77,7 @@ impl Ferro {
                 Status::Failure,
                 format!("missing or not writable: {}", unusable.join(", ")),
             )
+            .with(crate::Fix::CreateDirectories)
         });
 
         checks.push(Check::new(
@@ -205,6 +220,7 @@ impl Ferro {
         }
 
         checks.push(self.check_packages());
+        checks.extend(self.diagnose());
 
         // An operation that never finished: FERRO was interrupted.
         let interrupted: Vec<String> = self
@@ -221,7 +237,7 @@ impl Ferro {
         checks.push(if interrupted.is_empty() && leftovers == 0 {
             Check::new("transactions", Status::Ok, "no interrupted operation")
         } else {
-            Check::new(
+            Check::with(Check::new(
                 "transactions",
                 Status::Warning,
                 format!(
@@ -230,7 +246,7 @@ impl Ferro {
                     if interrupted.is_empty() { String::new() } else { format!(" ({})", interrupted.join(", ")) },
                     self.paths.tmp().display()
                 ),
-            )
+            ), crate::Fix::Cleanup)
         });
 
         // The tools packages may be built with.
@@ -359,10 +375,12 @@ impl Ferro {
             Err(error) => return Check::new("packages", Status::Failure, error.to_string()),
         };
         let mut problems = Vec::new();
+        let mut broken: Vec<String> = Vec::new();
         for package in packages.iter().chain(&kept) {
             let directory = self.paths.package_dir(&package.name, &package.version);
             if !directory.is_dir() {
                 problems.push(format!("{}: its files are missing", package.name));
+                broken.push(package.name.clone());
                 continue;
             }
             for command in &package.bins {
@@ -375,6 +393,7 @@ impl Ferro {
                         "{}: the command `{command}` is broken",
                         package.name
                     ));
+                    broken.push(package.name.clone());
                 }
             }
         }
@@ -393,14 +412,23 @@ impl Ferro {
                 },
             )
         } else {
-            Check::new(
+            broken.sort();
+            broken.dedup();
+            // Versions kept side by side are not reinstalled this way.
+            broken.retain(|name| packages.iter().any(|p| &p.name == name));
+            let check = Check::new(
                 "packages",
                 Status::Failure,
                 format!(
                     "{} (reinstall with `ferro install --force <package>`)",
                     problems.join("; ")
                 ),
-            )
+            );
+            if broken.is_empty() {
+                check
+            } else {
+                check.with(crate::Fix::Reinstall(broken))
+            }
         }
     }
 }
