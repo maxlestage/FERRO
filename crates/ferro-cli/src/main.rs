@@ -78,13 +78,35 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     key,
                     days,
                     add,
+                    delegation,
                 },
         } => {
-            let signed = if *add {
-                ferro_core::cosign_registry(directory, key)?
-            } else {
-                ferro_core::sign_registry(directory, key, *days)?
+            let signed = match delegation {
+                Some(name) => ferro_core::sign_delegation(directory, key, name, *days)?,
+                None if *add => ferro_core::cosign_registry(directory, key)?,
+                None => ferro_core::sign_registry(directory, key, *days)?,
             };
+            if out.json {
+                out.json(&signed);
+            } else {
+                out.signed(&directory.display().to_string(), &signed);
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Tap {
+            command:
+                TapCommand::Delegate {
+                    directory,
+                    name,
+                    to,
+                    packages,
+                    remove,
+                    key,
+                    days,
+                },
+        } => {
+            let to = if *remove { None } else { to.as_deref() };
+            let signed = ferro_core::delegate_registry(directory, key, name, to, packages, *days)?;
             if out.json {
                 out.json(&signed);
             } else {
@@ -462,7 +484,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     }
                 }
             }
-            TapCommand::Sign { .. } => unreachable!("handled above"),
+            TapCommand::Sign { .. } | TapCommand::Delegate { .. } => unreachable!("handled above"),
         },
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(&mut ferro, command, out),

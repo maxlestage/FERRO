@@ -242,9 +242,32 @@ Since each formula carries the SHA-256 of its artifacts, the signature covers th
 artifacts too: a signed registry says who published the formulas and, through them,
 which files may be installed. In the terms of
 [TUF](https://theupdateframework.io/), the manifest is the signed metadata, its
-version protects from rollbacks and its expiry from frozen metadata. One key signs a
-registry; rotating it means giving users the new public key (`ferro tap remove`, then
-`ferro tap add --key`).
+version protects from rollbacks and its expiry from frozen metadata. A registry can
+be signed by several keys (`ferro-registry.sig` holds one signature per line), and
+its users choose how many must have signed (`ferro tap add --threshold`); `ferro tap
+key` changes the keys they trust.
+
+### Delegations
+
+The keys of a registry can delegate some packages to another key, as TUF's
+delegated targets do: a team signs its own packages, without the registry's keys,
+and can sign nothing else.
+
+```toml
+# in ferro-registry.toml, signed by the registry's keys
+[[delegation]]
+name = "team"
+key = "ed25519:…"
+packages = ["lib*", "tool"]   # names, or prefixes ending with *
+```
+
+The root manifest then lists no file of those packages: they are listed by
+`delegations/team.toml`, a manifest of the same form (with its own version and
+expiry, and no delegation of its own), signed by the delegated key in
+`delegations/team.sig`. A delegated manifest that lists a file of another package, a
+signature by another key, an older version than one already seen and an expired one
+are refused, and the whole registry with them. Without a delegated manifest, its
+packages can have no file in the registry.
 
 ## The official registry
 
