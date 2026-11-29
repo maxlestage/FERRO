@@ -1039,3 +1039,86 @@ fn a_bundle_is_exported_compared_and_imported_elsewhere() {
     );
     assert!(!world.ok(&["list"]).contains("extra"));
 }
+
+#[test]
+fn completions_are_printed_for_each_shell() {
+    let world = World::new();
+    for (shell, marker) in [
+        ("bash", "_ferro()"),
+        ("zsh", "#compdef ferro"),
+        ("fish", "complete -c ferro"),
+        ("elvish", "edit:completion:arg-completer[ferro]"),
+        ("powershell", "Register-ArgumentCompleter"),
+    ] {
+        let script = world.ok(&["completions", shell]);
+        assert!(
+            script.contains(marker),
+            "{shell}: {}",
+            &script[..script.len().min(200)]
+        );
+        assert!(
+            script.contains("bundle") && script.contains("rollback"),
+            "{shell}"
+        );
+    }
+    let output = world.ferro(&["completions", "tcsh"]);
+    assert_eq!(output.status.code(), Some(2));
+    // No installation is needed.
+    assert!(!world.home().exists());
+}
+
+#[test]
+fn formulas_are_written_checked_and_digested() {
+    let world = World::new();
+    let file = world.dir.path().join("tool.toml");
+    let file_arg = file.to_str().unwrap();
+    assert!(
+        world
+            .ok(&["formula", "new", "tool", "--version", "1.2", "-o", file_arg])
+            .contains("REPLACE")
+    );
+    assert!(
+        world
+            .fails(&["formula", "new", "tool", "-o", file_arg])
+            .contains("tool.toml")
+    );
+    assert!(
+        world
+            .fails(&["formula", "new", "Bad Name"])
+            .contains("Bad Name")
+    );
+    let template = std::fs::read_to_string(&file).unwrap();
+    assert!(template.contains("version = \"1.2.0\""));
+
+    // Not filled in: refused, with the problems.
+    let output = world.ferro(&["formula", "check", file_arg]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stdout).contains("✗"),
+        "{}",
+        text(&output.stdout)
+    );
+
+    // Filled in with a real digest.
+    let artifact = world.dir.path().join("tool.tar.gz");
+    std::fs::write(&artifact, ferro_testkit::tool_archive("tool", "1.2.0")).unwrap();
+    let digest = world.ok(&["formula", "digest", artifact.to_str().unwrap()]);
+    let digest = digest.trim();
+    assert_eq!(digest.len(), 64);
+    let url = world
+        .server
+        .serve("/tool.tar.gz", std::fs::read(&artifact).unwrap());
+    assert_eq!(world.ok(&["formula", "digest", &url]).trim(), digest);
+    let filled = template
+        .replace("REPLACE: one line saying what tool does", "A tool")
+        .replace("REPLACE_WITH_VERIFIED_HASH", digest);
+    std::fs::write(&file, filled).unwrap();
+    let report = world.ok(&["formula", "check", file_arg]);
+    assert!(
+        report.contains("tool 1.2.0 is valid") && report.contains("precompiled binary"),
+        "{report}"
+    );
+    let json = world.json(&["formula", "check", file_arg]);
+    assert_eq!(json[0]["valid"], true);
+    assert_eq!(json[0]["platforms"].as_array().unwrap().len(), 4);
+}
