@@ -584,11 +584,11 @@ pub const EN: Texts = Texts {
         },
         Legal {
             title: "Hosting",
-            text: "The site is served by Heroku (Salesforce, Inc., San Francisco, United States) and, as static files, by GitHub Pages (GitHub, Inc., San Francisco, United States).",
+            text: "The site is served, as static files, by GitHub Pages (GitHub, Inc., San Francisco, United States).",
         },
         Legal {
             title: "Personal data",
-            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the hosts may process technical data such as IP addresses in their logs to deliver the pages.",
+            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the host may process technical data such as IP addresses in its logs to deliver the pages.",
         },
         Legal {
             title: "Offline storage",
@@ -1007,11 +1007,11 @@ pub const FR: Texts = Texts {
         },
         Legal {
             title: "Hébergement",
-            text: "Le site est servi par Heroku (Salesforce, Inc., San Francisco, États-Unis) et, sous forme de fichiers statiques, par GitHub Pages (GitHub, Inc., San Francisco, États-Unis).",
+            text: "Le site est servi, sous forme de fichiers statiques, par GitHub Pages (GitHub, Inc., San Francisco, États-Unis).",
         },
         Legal {
             title: "Données personnelles",
-            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, les hébergeurs peuvent traiter des données techniques, telles que les adresses IP, dans leurs journaux pour délivrer les pages.",
+            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, l'hébergeur peut traiter des données techniques, telles que les adresses IP, dans ses journaux pour délivrer les pages.",
         },
         Legal {
             title: "Stockage hors ligne",
@@ -1427,11 +1427,11 @@ pub const ES: Texts = Texts {
         },
         Legal {
             title: "Alojamiento",
-            text: "El sitio lo sirve Heroku (Salesforce, Inc., San Francisco, Estados Unidos) y, como archivos estáticos, GitHub Pages (GitHub, Inc., San Francisco, Estados Unidos).",
+            text: "El sitio lo sirve, como archivos estáticos, GitHub Pages (GitHub, Inc., San Francisco, Estados Unidos).",
         },
         Legal {
             title: "Datos personales",
-            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los alojadores pueden tratar datos técnicos, como las direcciones IP, en sus registros para entregar las páginas.",
+            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, el alojador puede tratar datos técnicos, como las direcciones IP, en sus registros para entregar las páginas.",
         },
         Legal {
             title: "Almacenamiento sin conexión",

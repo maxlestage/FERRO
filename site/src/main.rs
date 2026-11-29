@@ -1,4 +1,4 @@
-//! `cargo run`: the website on `http://localhost:3000` (`PORT` on Heroku). Build the
+//! `cargo run`: the website on `http://localhost:3000` (or `PORT`). Build the
 //! browser bundle first (see `README.md`).
 //!
 //! `cargo run -- export dist`: the whole site as static files in `dist/`, for GitHub

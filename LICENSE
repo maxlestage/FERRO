@@ -1,0 +1,30 @@
+FERRO — Proprietary software
+
+Copyright (c) 2026 Maxime Nathan Lestage. All rights reserved.
+
+This software, its source code, its documentation, its website and every file of
+this repository are the property of Maxime Nathan Lestage. No licence is granted:
+no right to use, copy, modify, merge, publish, distribute, sublicense or sell any
+part of them is given without the prior written permission of the copyright holder.
+
+Being able to read this repository does not grant any of these rights.
+
+The third-party components that FERRO uses (Rust crates, programs installed by
+FERRO) remain under their own licences.
+
+---
+
+FERRO — Logiciel propriétaire
+
+Copyright (c) 2026 Maxime Nathan Lestage. Tous droits réservés.
+
+Ce logiciel, son code source, sa documentation, son site et chaque fichier de ce
+dépôt sont la propriété de Maxime Nathan Lestage. Aucune licence n'est accordée :
+aucun droit d'utiliser, copier, modifier, fusionner, publier, distribuer,
+sous-licencier ou vendre tout ou partie de ces éléments n'est donné sans
+l'autorisation écrite préalable du titulaire des droits.
+
+Pouvoir lire ce dépôt ne confère aucun de ces droits.
+
+Les composants tiers qu'utilise FERRO (crates Rust, programmes installés par FERRO)
+restent soumis à leurs propres licences.

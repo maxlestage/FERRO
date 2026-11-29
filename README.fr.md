@@ -8,7 +8,7 @@ Forgez votre environnement. Rapide. Fiable. Sécurisé. Natif.
 
 [English](README.md) · **Français** · [Español](README.es.md)
 
-[Site](https://ferro-c71e6a3f34d3.herokuapp.com/fr/) · [Démo interactive](https://ferro-c71e6a3f34d3.herokuapp.com/fr/demo/) · [Documentation](docs/README.md) (en anglais)
+[Site](https://maxlestage.github.io/FERRO/fr/) · [Démo interactive](https://maxlestage.github.io/FERRO/fr/demo/) · [Documentation](docs/README.md) (en anglais)
 
 </div>
 
@@ -77,8 +77,9 @@ echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # les commandes que 
 ferro doctor
 ```
 
-Les binaires précompilés pour les quatre plateformes sont produits par le
-[workflow de release](.github/workflows/release.yml) quand une version est taguée.
+Les binaires des quatre plateformes sont construits à la demande par le
+[workflow des binaires](.github/workflows/release.yml), pour le propriétaire du
+projet : rien n'est publié.
 
 ## L'utiliser
 
@@ -126,8 +127,13 @@ et exécutés, et le site. Une branche verte est **fusionnée automatiquement da
 | Où | Comment | Réglage, une seule fois |
 |---|---|---|
 | **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exporte le site en fichiers statiques et les publie | aucun |
-| **Heroku** | [`heroku.yml`](.github/workflows/heroku.yml) envoie `master` à Heroku, qui le construit avec le buildpack [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) | secret `HEROKU_API_KEY` (*Settings → Secrets and variables → Actions*) |
-| **Releases** | [`release.yml`](.github/workflows/release.yml) construit `ferro` pour les quatre plateformes quand un tag `v…` est poussé | aucun |
+| **Binaires** | [`release.yml`](.github/workflows/release.yml), lancé à la main, construit `ferro` pour les quatre plateformes et joint les archives à l'exécution : aucun tag, rien n'est publié | aucun |
+
+## Licence
+
+FERRO est un **logiciel propriétaire** : © 2026 Maxime Nathan Lestage, tous droits
+réservés. Aucun droit d'utilisation, de copie, de modification ou de distribution
+n'est accordé sans autorisation écrite ; voir [LICENSE](LICENSE).
 
 ## Sécurité
 

@@ -2,12 +2,11 @@
 # Builds the two browser bundles of the site (WebAssembly):
 #   pkg/   the islands and the animations of the pages (ferro-site);
 #   play/  the interactive demo, drawn with egui (ferro-playground).
-# Used by the CI, by the GitHub Pages workflow and by Heroku (../heroku-build.sh);
-# works by hand too: ./bundle.sh
+# Used by the CI and by the GitHub Pages workflow; works by hand too: ./bundle.sh
 set -euo pipefail
 
 cd "$(dirname "$0")"
-# On Heroku, Cargo builds into the buildpack's cache (CARGO_TARGET_DIR).
+# Where Cargo builds (CARGO_TARGET_DIR when it is set).
 target="${CARGO_TARGET_DIR:-target}"
 
 rustup target add wasm32-unknown-unknown
