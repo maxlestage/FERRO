@@ -435,13 +435,27 @@ impl Output {
             );
         }
         match &info.signature {
-            Some(SignatureStatus::Valid(verified)) => row(
-                "Signature:",
-                format!(
-                    "valid, {} (version {}, signed {}, valid until {})",
-                    verified.key, verified.version, verified.signed_at, verified.expires
-                ),
-            ),
+            Some(SignatureStatus::Valid(verified)) => {
+                row(
+                    "Signature:",
+                    format!(
+                        "valid, {} (version {}, signed {}, valid until {})",
+                        verified.key, verified.version, verified.signed_at, verified.expires
+                    ),
+                );
+                for delegation in &verified.delegations {
+                    row(
+                        "Delegation:",
+                        format!(
+                            "{}: {} to {} (version {})",
+                            delegation.name,
+                            delegation.packages.join(", "),
+                            delegation.key,
+                            delegation.version
+                        ),
+                    );
+                }
+            }
             Some(SignatureStatus::Invalid { key, problem }) => row(
                 "Signature:",
                 format!(
@@ -619,6 +633,19 @@ impl Output {
                 verified.expires
             ),
         );
+        for delegation in &verified.delegations {
+            let version = if delegation.version == 0 {
+                "not signed yet".to_owned()
+            } else {
+                format!("version {}", delegation.version)
+            };
+            self.line(&format!(
+                "    delegation {:<10} {} to {}: {version}",
+                delegation.name,
+                delegation.packages.join(", "),
+                delegation.key
+            ));
+        }
     }
 
     pub fn updated(&self, report: &[TapUpdate]) {

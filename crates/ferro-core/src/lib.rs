@@ -39,7 +39,8 @@ pub use plan::{InstallOptions, Plan, PlanStep};
 pub use rollback::{Rollback, RollbackAction};
 pub use services::ServiceInfo;
 pub use taps::{
-    SignatureStatus, TapInfo, TapUpdate, cosign_registry, generate_key, public_key, sign_registry,
+    SignatureStatus, TapInfo, TapUpdate, cosign_registry, delegate_registry, generate_key,
+    public_key, sign_delegation, sign_registry,
 };
 
 /// The version of FERRO.
@@ -96,12 +97,17 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
     for tap in db.taps()? {
         if let Some(key) = &tap.key {
             let keys = taps::key_set(key)?;
+            let delegations = db.delegation_versions(&tap.name)?;
+            trust.delegations.insert(tap.name.clone(), delegations);
             trust.keys.insert(tap.name, (keys, tap.signed_version));
         }
     }
     let registries = RegistrySet::load_trusted(&paths.registries(), &trust);
     for (name, verified) in registries.verified() {
         db.saw_tap_version(name, verified.version)?;
+        for delegation in &verified.delegations {
+            db.saw_delegation_version(name, &delegation.name, delegation.version)?;
+        }
     }
     Ok(registries)
 }
@@ -214,13 +220,22 @@ impl Ferro {
         installer.prefetch(&packages, self.config.download.parallel as usize, progress);
         let mut installed = Vec::new();
         for step in &plan.steps {
-            // Its provenance: the key of its registry, when that one verified.
+            // Its provenance: the keys of its registry, when that one verified, or
+            // the key its package is delegated to.
             let signed_by = self
                 .registries
                 .verified()
                 .iter()
                 .find(|(name, _)| *name == step.registry)
-                .map(|(_, verified)| verified.key.clone());
+                .map(
+                    |(_, verified)| match verified.delegation_of(&step.formula.package.name) {
+                        Some(delegation) => format!(
+                            "{} (delegation `{}` of {})",
+                            delegation.key, delegation.name, verified.key
+                        ),
+                        None => verified.key.clone(),
+                    },
+                );
             let request = Request {
                 formula: &step.formula,
                 registry: &step.registry,

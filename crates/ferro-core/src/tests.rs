@@ -1904,6 +1904,8 @@ fn a_registry_trusted_with_several_keys_needs_enough_signatures() {
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
     let package = ferro.installed("tool").unwrap().unwrap();
     assert_eq!(package.signed_by, Some(format!("{a}, {b}")));
+    // The keys it was signed with are those the registry is trusted with.
+    assert_eq!(ferro.audit(&[]).unwrap()[0].status, Status::Ok);
 
     // Signed anew by one key only: the registry is no longer used.
     sign_registry(&directory, &first, 30).unwrap();
@@ -1986,4 +1988,78 @@ fn a_policy_can_require_artifacts_from_the_declared_repository() {
     let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
     assert_eq!(audit.provenance.repository.as_deref(), Some(url.as_str()));
     assert!(!audit.provenance.origin.is_declared());
+}
+
+#[test]
+fn delegated_packages_are_trusted_through_the_root_keys() {
+    let world = World::new();
+    let root = world.dir.path().join("root.key");
+    let team = world.dir.path().join("team.key");
+    let root_public = generate_key(&root).unwrap().to_string();
+    let team_public = generate_key(&team).unwrap();
+    let directory = world.dir.path().join("mine");
+    for name in ["tool", "libz"] {
+        ferro_testkit::publish_tool(&world.server, world.dir.path(), "mine", name, "1.0.0", &[]);
+    }
+    delegate_registry(
+        &directory,
+        &root,
+        "team",
+        Some(&team_public.to_string()),
+        &["lib*".to_owned()],
+        30,
+    )
+    .unwrap();
+    sign_delegation(&directory, &team, "team", 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    let verified = ferro.tap_verify("mine").unwrap();
+    assert_eq!((verified.files, verified.delegations.len()), (2, 1));
+    install(&mut ferro, &["tool", "libz"], InstallOptions::default()).unwrap();
+    assert_eq!(
+        ferro
+            .installed("tool")
+            .unwrap()
+            .unwrap()
+            .signed_by
+            .as_deref(),
+        Some(root_public.as_str())
+    );
+    let delegated = ferro.installed("libz").unwrap().unwrap().signed_by.unwrap();
+    assert_eq!(
+        delegated,
+        format!("{team_public} (delegation `team` of {root_public})")
+    );
+    assert!(
+        ferro
+            .audit(&[])
+            .unwrap()
+            .iter()
+            .all(|a| a.status == Status::Ok),
+        "{:?}",
+        ferro.audit(&[]).unwrap()
+    );
+
+    // The team publishes a new version alone: its delegated manifest, no root key.
+    let old_manifest = std::fs::read(directory.join("delegations/team.toml")).unwrap();
+    let old_signature = std::fs::read(directory.join("delegations/team.sig")).unwrap();
+    ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "mine",
+        "libz",
+        "1.1.0",
+        &[],
+    );
+    sign_delegation(&directory, &team, "team", 30).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    assert_eq!(ferro.tap_verify("mine").unwrap().delegations[0].version, 2);
+    // Its previous manifest served again: a rollback, refused.
+    std::fs::write(directory.join("delegations/team.toml"), old_manifest).unwrap();
+    std::fs::write(directory.join("delegations/team.sig"), old_signature).unwrap();
+    let error = ferro.tap_verify("mine").unwrap_err().to_string();
+    assert!(error.contains("older than version 2"), "{error}");
 }
