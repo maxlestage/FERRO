@@ -1,0 +1,121 @@
+//! The catalog of the site comes from the official registry of FERRO itself
+//! (`../registry/official/formulas`): what the site lists is what `ferro install`
+//! installs, never a copy kept by hand.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+fn main() {
+    let formulas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../registry/official/formulas");
+    println!("cargo:rerun-if-changed={}", formulas.display());
+    let mut files: Vec<_> = std::fs::read_dir(&formulas)
+        .map(|dir| dir.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    files.sort();
+    let mut entries = Vec::new();
+    for package in files {
+        let mut tomls: Vec<_> = std::fs::read_dir(&package)
+            .map(|dir| {
+                dir.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        tomls.sort();
+        for file in tomls {
+            println!("cargo:rerun-if-changed={}", file.display());
+            let text = std::fs::read_to_string(&file).expect("a formula");
+            let formula: toml::Table = text.parse().expect("a formula in TOML");
+            entries.push(entry(&formula));
+        }
+    }
+    let mut out = String::from(
+        "/// The official catalog, from `registry/official/formulas` at compile time.\n",
+    );
+    writeln!(out, "pub const CATALOG: [Package; {}] = [", entries.len()).unwrap();
+    for entry in entries {
+        out.push_str(&entry);
+    }
+    out.push_str("];\n");
+    let dest = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("catalog.rs");
+    std::fs::write(dest, out).expect("the generated catalog");
+}
+
+fn string(table: &toml::Table, key: &str) -> String {
+    table
+        .get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn strings(value: Option<&toml::Value>) -> Vec<String> {
+    value
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|i| i.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn entry(formula: &toml::Table) -> String {
+    let empty = toml::Table::new();
+    let package = formula
+        .get("package")
+        .and_then(|p| p.as_table())
+        .unwrap_or(&empty);
+    let install = formula
+        .get("install")
+        .and_then(|p| p.as_table())
+        .unwrap_or(&empty);
+    let platform = formula
+        .get("platform")
+        .and_then(|p| p.as_table())
+        .unwrap_or(&empty);
+    let commands: Vec<String> = strings(install.get("bin"))
+        .into_iter()
+        .map(|bin| bin.rsplit('/').next().unwrap_or(&bin).to_owned())
+        .collect();
+    let binaries: Vec<(String, String)> = formula
+        .get("binary")
+        .and_then(|b| b.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|b| b.as_table())
+                .map(|b| (string(b, "os"), string(b, "arch")))
+                .collect()
+        })
+        .unwrap_or_default();
+    // The platforms where the package is built from source: no binary there.
+    let mut built = Vec::new();
+    for os in strings(platform.get("os")) {
+        for arch in strings(platform.get("arch")) {
+            if !binaries.contains(&(os.clone(), arch.clone())) {
+                built.push(format!("{os} {arch}"));
+            }
+        }
+    }
+    let list = |items: &[String]| {
+        items
+            .iter()
+            .map(|i| format!("{i:?}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "    Package {{ name: {:?}, version: {:?}, description: {:?}, license: {:?}, homepage: {:?}, categories: &[{}], commands: &[{}], built: &[{}] }},\n",
+        string(package, "name"),
+        string(package, "version"),
+        string(package, "description"),
+        string(package, "license"),
+        string(package, "homepage"),
+        list(&strings(package.get("categories"))),
+        list(&commands),
+        list(&built),
+    )
+}
