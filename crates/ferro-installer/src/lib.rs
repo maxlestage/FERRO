@@ -625,6 +625,8 @@ impl<'a> Installer<'a> {
             // FERRO's own Cargo cache: dependencies fetched once, reused offline.
             cargo_home: Some(self.paths.root.join("build-cache").join("cargo")),
             isolation: self.isolation.clone(),
+            // Tools installed by FERRO, which a build may use.
+            readable: vec![self.paths.packages(), self.paths.bin()],
         };
         tracing::info!(
             package = name,

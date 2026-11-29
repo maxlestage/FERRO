@@ -31,6 +31,19 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   directories of the user under `/var/folders`, where the developer tools keep their
   caches). Only `cargo fetch` gets the network. `build.sandbox = "required"` refuses
   to build without isolation.
+- **The home directory hidden from builds.** An isolated build does not see your home
+  directory: SSH and signing keys (FERRO's included), cloud and registry credentials,
+  browser profiles, documents. Only what a build may need stays readable there:
+  `~/.cargo` and `~/.rustup`, the directories of your `PATH` inside it, the
+  certificate files named by `SSL_CERT_FILE`, `SSL_CERT_DIR` or `CARGO_HTTP_CAINFO`,
+  and FERRO's packages and commands; even there, Cargo's `credentials` and
+  `credentials.toml` are hidden. On Linux the home directory is replaced by an
+  empty, read-only one into which these directories are mounted; on macOS the
+  Seatbelt profile denies reading it, but for them (and for the metadata, not the
+  content, of the directories on the way to them, which resolving a path needs, and
+  of the build log the tools write to; and `~/.CFUserTextEncoding`, the text encoding
+  Apple's tools read at start). The build log lists what was
+  readable.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
   the previous version; an archive goes through the same safe extraction as packages.
@@ -79,9 +92,10 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
 - **Isolation where the system offers none.** Without bubblewrap (or where user
   namespaces are turned off), a build runs with your rights and can read and write
   what you can: FERRO states it before each build, in the build log and in
-  `ferro doctor`. An isolated build still reads the whole system (your files
-  included) and runs with your user; isolation limits what it can change and reach,
-  not what it can read. `sandbox-exec` is deprecated by Apple, although still
+  `ferro doctor`. An isolated build still reads the rest of the system (outside your
+  home directory, what your user can read, such as `/etc` and other users'
+  world-readable files), and what it may read of your home directory: a directory of
+  your `PATH` holding secrets would be readable. It runs with your user. `sandbox-exec` is deprecated by Apple, although still
   shipped.
 - **Services.** A service runs with your rights, started by the service manager of
   your user (never as root); it is not isolated like a build. Start only services
