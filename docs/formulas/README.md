@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.6 reads it.
+format. This is schema 1, as FERRO 0.7 reads it.
 
 ```toml
 schema = 1
@@ -180,6 +180,36 @@ ferro tap add community https://github.com/example/ferro-registry.git
 `ferro install tool` finds them; several files of a package are several versions, and
 the newest that matches is used. When two registries have a package of the same name,
 FERRO asks you to choose: `ferro install community/tool`.
+
+## Signed registries
+
+A registry is signed with `ferro tap sign <directory> --key <file>`, which writes two
+files at its root:
+
+```toml
+# ferro-registry.toml
+# Written by `ferro tap sign`, and signed in ferro-registry.sig: sign again after any change.
+schema = 1
+version = 4               # one higher at every signing
+signed_at = "2026-11-29"
+expires = "2027-02-27"    # not used from this day on (UTC)
+
+[[file]]
+path = "formulas/tool/tool-1.4.0.toml"
+sha256 = "<the SHA-256 of the file>"
+```
+
+and `ferro-registry.sig`, the Ed25519 signature of `ferro-registry.toml` exactly as
+it is written (128 hexadecimal characters). Every file under `formulas/` is listed;
+links are refused. Files outside `formulas/` (a README, the CI) are not covered.
+
+Since each formula carries the SHA-256 of its artifacts, the signature covers the
+artifacts too: a signed registry says who published the formulas and, through them,
+which files may be installed. In the terms of
+[TUF](https://theupdateframework.io/), the manifest is the signed metadata, its
+version protects from rollbacks and its expiry from frozen metadata. One key signs a
+registry; rotating it means giving users the new public key (`ferro tap remove`, then
+`ferro tap add --key`).
 
 ## The official registry
 

@@ -27,7 +27,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 5] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -93,6 +93,12 @@ const MIGRATIONS: [&str; 4] = [
     ALTER TABLE transactions ADD COLUMN previous_formula TEXT;
     ALTER TABLE transactions ADD COLUMN reverts INTEGER;
     ALTER TABLE transactions ADD COLUMN reverted_by INTEGER;
+",
+    "
+    -- Signed registries: the key they must be signed with, and the highest version
+    -- of their manifest seen so far (an older one is a rollback).
+    ALTER TABLE taps ADD COLUMN key TEXT;
+    ALTER TABLE taps ADD COLUMN signed_version INTEGER NOT NULL DEFAULT 0;
 ",
 ];
 
@@ -326,12 +332,30 @@ impl Database {
 
     // ----- Taps --------------------------------------------------------------------------
 
-    /// Records a registry added with `ferro tap add`.
-    pub fn add_tap(&self, name: &str, kind: TapKind, source: &str) -> Result<(), DbError> {
+    /// Records a registry added with `ferro tap add`; `key` and `version` for a signed
+    /// one.
+    pub fn add_tap(
+        &self,
+        name: &str,
+        kind: TapKind,
+        source: &str,
+        key: Option<&str>,
+        version: u64,
+    ) -> Result<(), DbError> {
         let at = now();
         self.connection.execute(
-            "INSERT INTO taps (name, kind, source, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![name, kind.as_str(), source, at],
+            "INSERT INTO taps (name, kind, source, added_at, updated_at, key, signed_version)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
+            params![name, kind.as_str(), source, at, key, version as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Notes the version of a signed manifest that was verified. It only goes up.
+    pub fn saw_tap_version(&self, name: &str, version: u64) -> Result<(), DbError> {
+        self.connection.execute(
+            "UPDATE taps SET signed_version = MAX(signed_version, ?1) WHERE name = ?2",
+            params![version as i64, name],
         )?;
         Ok(())
     }
@@ -368,7 +392,7 @@ impl Database {
         params: P,
     ) -> Result<Vec<Tap>, DbError> {
         let mut statement = self.connection.prepare(&format!(
-            "SELECT name, kind, source, added_at, updated_at FROM taps {clause}"
+            "SELECT name, kind, source, added_at, updated_at, key, signed_version FROM taps {clause}"
         ))?;
         let taps = statement
             .query_map(params, |row| {
@@ -379,6 +403,8 @@ impl Database {
                     source: row.get(2)?,
                     added_at: row.get(3)?,
                     updated_at: row.get(4)?,
+                    key: row.get(5)?,
+                    signed_version: row.get::<_, i64>(6)?.max(0) as u64,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -688,16 +714,29 @@ mod tests {
             "community",
             TapKind::Git,
             "https://example.org/registry.git",
+            Some("ed25519:abc"),
+            3,
         )
         .unwrap();
-        db.add_tap("mine", TapKind::Local, "/home/me/formulas")
+        db.add_tap("mine", TapKind::Local, "/home/me/formulas", None, 0)
             .unwrap();
         assert!(
-            db.add_tap("mine", TapKind::Local, "/elsewhere").is_err(),
+            db.add_tap("mine", TapKind::Local, "/elsewhere", None, 0)
+                .is_err(),
             "names are unique"
         );
         let tap = db.tap("community").unwrap().unwrap();
         assert_eq!((tap.kind, tap.added_at), (TapKind::Git, tap.updated_at));
+        assert_eq!(
+            (tap.key.as_deref(), tap.signed_version),
+            (Some("ed25519:abc"), 3)
+        );
+        // The version seen only goes up.
+        db.saw_tap_version("community", 2).unwrap();
+        assert_eq!(db.tap("community").unwrap().unwrap().signed_version, 3);
+        db.saw_tap_version("community", 5).unwrap();
+        assert_eq!(db.tap("community").unwrap().unwrap().signed_version, 5);
+        assert_eq!(db.tap("mine").unwrap().unwrap().key, None);
         db.touch_tap("community").unwrap();
         let names: Vec<String> = db.taps().unwrap().into_iter().map(|t| t.name).collect();
         assert_eq!(names, ["community", "mine"]);

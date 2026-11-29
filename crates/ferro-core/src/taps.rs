@@ -10,6 +10,10 @@
 //!
 //! Fetching always happens in a staging directory, checked, then swapped in: a
 //! registry is never half updated.
+//!
+//! A registry added with a key (`--key ed25519:…`) must be signed with it
+//! (`ferro tap sign`): its signature is checked before it is added, before a refresh
+//! replaces it, and every time it is read. See [`ferro_registry::manifest`].
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,8 +21,8 @@ use std::process::Command;
 
 use ferro_archive::{Options as ExtractOptions, extract};
 use ferro_model::{ArchiveFormat, PackageName, Tap, TapKind};
-use ferro_registry::{OFFICIAL_REGISTRY, is_registry, read_registry};
-use ferro_security::check_url;
+use ferro_registry::{OFFICIAL_REGISTRY, Verified, is_registry, manifest, read_registry};
+use ferro_security::{PublicKey, SecretKey, check_url};
 use serde::Serialize;
 
 use crate::{Error, Ferro};
@@ -36,6 +40,17 @@ pub struct TapInfo {
     pub warnings: Vec<String>,
     /// Installed packages that came from it.
     pub installed: Vec<String>,
+    /// For a signed registry: whether its signature holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<SignatureStatus>,
+}
+
+/// The signature of a signed registry, as checked now.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case", tag = "status")]
+pub enum SignatureStatus {
+    Valid(Verified),
+    Invalid { key: String, problem: String },
 }
 
 /// How refreshing one registry went.
@@ -68,10 +83,13 @@ impl Ferro {
                 source: format!("built into ferro {}", crate::VERSION),
                 added_at: 0,
                 updated_at: 0,
+                key: None,
+                signed_version: 0,
             },
             formulas: official_count,
             warnings: Vec::new(),
             installed: self.db.installed_from(OFFICIAL_REGISTRY)?,
+            signature: None,
         }];
         for tap in self.db.taps()? {
             taps.push(self.describe(tap)?);
@@ -81,12 +99,51 @@ impl Ferro {
 
     fn describe(&self, tap: Tap) -> Result<TapInfo, Error> {
         let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name));
+        let signature = tap.key.as_ref().map(|key| match self.check(&tap) {
+            Ok(verified) => SignatureStatus::Valid(verified),
+            Err(error) => SignatureStatus::Invalid {
+                key: key.clone(),
+                problem: error.to_string(),
+            },
+        });
+        // A registry whose signature fails is not used: none of its formulas are.
+        let usable = !matches!(signature, Some(SignatureStatus::Invalid { .. }))
+            && (tap.key.is_some() || !self.config.security.require_signatures);
         Ok(TapInfo {
             installed: self.db.installed_from(&tap.name)?,
-            formulas: formulas.len(),
+            formulas: if usable { formulas.len() } else { 0 },
             warnings,
+            signature,
             tap,
         })
+    }
+
+    /// Checks the signature of a signed registry as it is now on disk.
+    pub(crate) fn check(&self, tap: &Tap) -> Result<Verified, Error> {
+        let key = tap
+            .key
+            .as_deref()
+            .ok_or_else(|| Error::TapNotSigned(tap.name.clone()))?;
+        verify(
+            &tap.name,
+            &self.tap_dir(&tap.name),
+            &PublicKey::parse(key)?,
+            tap.signed_version,
+        )
+    }
+
+    /// Checks the signature of a registry now (`ferro tap verify`).
+    pub fn tap_verify(&self, name: &str) -> Result<Verified, Error> {
+        if name == OFFICIAL_REGISTRY {
+            return Err(Error::OfficialTap);
+        }
+        let tap = self
+            .db
+            .tap(name)?
+            .ok_or_else(|| Error::UnknownTap(name.to_owned()))?;
+        let verified = self.check(&tap)?;
+        self.db.saw_tap_version(name, verified.version)?;
+        Ok(verified)
     }
 
     /// What is known about one registry.
@@ -98,33 +155,58 @@ impl Ferro {
     }
 
     /// Adds a registry from an HTTPS address (a Git repository, or an archive) or a
-    /// directory of this machine.
-    pub fn tap_add(&mut self, name: &str, source: &str) -> Result<TapInfo, Error> {
+    /// directory of this machine. With `key`, it must be signed with that key: it is
+    /// checked before anything is added.
+    pub fn tap_add(
+        &mut self,
+        name: &str,
+        source: &str,
+        key: Option<&str>,
+    ) -> Result<TapInfo, Error> {
         self.lock()?;
         let name = PackageName::new(name)?.as_str().to_owned();
         if RESERVED.contains(&name.as_str()) {
             return Err(Error::TapReserved(name));
+        }
+        let key = key.map(PublicKey::parse).transpose()?;
+        if key.is_none() && self.config.security.require_signatures {
+            return Err(Error::SignatureRequired(name));
         }
         let destination = self.tap_dir(&name);
         if self.db.tap(&name)?.is_some() || fs::symlink_metadata(&destination).is_ok() {
             return Err(Error::TapExists(name));
         }
         let (kind, source) = classify(source)?;
+        let mut version = 0;
         match kind {
             TapKind::Local => {
                 let path = PathBuf::from(&source);
                 if !is_registry(&path) {
                     return Err(Error::NotARegistry { origin: source });
                 }
+                if let Some(key) = &key {
+                    version = verify(&name, &path, key, 0)?.version;
+                }
                 ferro_platform::symlink(&path, &destination)
                     .map_err(|e| io("link", &destination, e))?;
             }
             _ => {
                 let staging = self.fetch(&name, kind, &source)?;
+                if let Some(key) = &key {
+                    match verify(&name, &staging, key, 0) {
+                        Ok(verified) => version = verified.version,
+                        Err(error) => {
+                            let _ = fs::remove_dir_all(&staging);
+                            return Err(error);
+                        }
+                    }
+                }
                 fs::rename(&staging, &destination).map_err(|e| io("install", &destination, e))?;
             }
         }
-        self.db.add_tap(&name, kind, &source)?;
+        let key = key.map(|key| key.to_string());
+        self.db
+            .add_tap(&name, kind, &source, key.as_deref(), version)?;
         self.reload_registries();
         let tap = self
             .db
@@ -203,8 +285,19 @@ impl Ferro {
 
     fn refresh(&self, tap: &Tap) -> Result<usize, Error> {
         let destination = self.tap_dir(&tap.name);
+        let key = tap.key.as_deref().map(PublicKey::parse).transpose()?;
         if tap.kind != TapKind::Local {
             let staging = self.fetch(&tap.name, tap.kind, &tap.source)?;
+            // A signed registry is replaced only by a newer copy that verifies.
+            if let Some(key) = &key {
+                match verify(&tap.name, &staging, key, tap.signed_version) {
+                    Ok(verified) => self.db.saw_tap_version(&tap.name, verified.version)?,
+                    Err(error) => {
+                        let _ = fs::remove_dir_all(&staging);
+                        return Err(error);
+                    }
+                }
+            }
             // The old version steps aside, the new one takes its place, then the old
             // one goes: there is always a whole registry in place.
             let previous = self.paths.tmp().join(format!("tap-{}-previous", tap.name));
@@ -221,6 +314,9 @@ impl Ferro {
             return Err(Error::NotARegistry {
                 origin: tap.source.clone(),
             });
+        } else if let Some(key) = &key {
+            let verified = verify(&tap.name, &destination, key, tap.signed_version)?;
+            self.db.saw_tap_version(&tap.name, verified.version)?;
         }
         self.db.touch_tap(&tap.name)?;
         Ok(read_registry(&destination).0.len())
@@ -269,6 +365,54 @@ impl Ferro {
         result?;
         Ok(())
     }
+}
+
+/// Checks the signature of the registry `name` in `directory`.
+fn verify(name: &str, directory: &Path, key: &PublicKey, seen: u64) -> Result<Verified, Error> {
+    manifest::verify(directory, key, seen, ferro_db::now()).map_err(|problem| Error::Untrusted {
+        name: name.to_owned(),
+        problem,
+    })
+}
+
+/// Creates a signing key in a new file, readable by its owner only. Returns its
+/// public key, the one to give to those who add the registry.
+pub fn generate_key(path: &Path) -> Result<PublicKey, Error> {
+    use std::io::Write;
+    let key = SecretKey::generate()?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::KeyExists(path.display().to_string())
+        } else {
+            io("create", path, e)
+        }
+    })?;
+    file.write_all(key.to_text().as_bytes())
+        .map_err(|e| io("write", path, e))?;
+    Ok(key.public())
+}
+
+fn read_key(path: &Path) -> Result<SecretKey, Error> {
+    let text = fs::read_to_string(path).map_err(|e| io("read", path, e))?;
+    Ok(SecretKey::parse(&text)?)
+}
+
+/// The public key of the signing key saved in `path`.
+pub fn public_key(path: &Path) -> Result<PublicKey, Error> {
+    Ok(read_key(path)?.public())
+}
+
+/// Signs the registry in `directory` with the key saved in `key`, for `days`.
+pub fn sign_registry(directory: &Path, key: &Path, days: u32) -> Result<Verified, Error> {
+    let key = read_key(key)?;
+    manifest::sign(directory, &key, days, ferro_db::now()).map_err(|problem| Error::Sign {
+        directory: directory.display().to_string(),
+        problem,
+    })
 }
 
 /// What kind of registry a source is, and the source as it is recorded.

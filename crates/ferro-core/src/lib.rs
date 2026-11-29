@@ -18,16 +18,17 @@ use ferro_db::Database;
 use ferro_downloader::{Downloader, Options as DownloadOptions};
 use ferro_installer::{Installer, Request};
 use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, TransactionRecord};
-use ferro_registry::RegistrySet;
+use ferro_registry::{RegistrySet, Trust};
 
 pub use doctor::{Check, Status};
 pub use error::Error;
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
+pub use ferro_registry::Verified;
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use rollback::{Rollback, RollbackAction};
-pub use taps::{TapInfo, TapUpdate};
+pub use taps::{SignatureStatus, TapInfo, TapUpdate, generate_key, public_key, sign_registry};
 
 /// The version of FERRO.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -72,6 +73,27 @@ pub struct Ferro {
     lock: Option<File>,
 }
 
+/// Reads the registries, checking the signed ones with the keys recorded for them,
+/// and notes the manifest versions seen (an older one is refused later: a rollback).
+fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<RegistrySet, Error> {
+    let mut trust = Trust {
+        require_signatures: config.security.require_signatures,
+        now: ferro_db::now(),
+        ..Trust::default()
+    };
+    for tap in db.taps()? {
+        if let Some(key) = &tap.key {
+            let key = ferro_security::PublicKey::parse(key)?;
+            trust.keys.insert(tap.name, (key, tap.signed_version));
+        }
+    }
+    let registries = RegistrySet::load_trusted(&paths.registries(), &trust);
+    for (name, verified) in registries.verified() {
+        db.saw_tap_version(name, verified.version)?;
+    }
+    Ok(registries)
+}
+
 impl Ferro {
     /// Opens the installation under `paths`, creating what does not exist yet.
     pub fn open(paths: Paths) -> Result<Ferro, Error> {
@@ -83,7 +105,7 @@ impl Ferro {
         })?;
         let config = Config::load(&paths.config_file())?;
         let db = Database::open(&paths.db_file())?;
-        let registries = RegistrySet::load(&paths.registries());
+        let registries = load_registries(&paths, &config, &db)?;
         Ok(Ferro {
             paths,
             config,
@@ -206,7 +228,10 @@ impl Ferro {
 
     /// Reads the registries again (after a tap was added, removed or refreshed).
     fn reload_registries(&mut self) {
-        self.registries = RegistrySet::load(&self.paths.registries());
+        match load_registries(&self.paths, &self.config, &self.db) {
+            Ok(registries) => self.registries = registries,
+            Err(error) => tracing::warn!(%error, "the registries could not be read again"),
+        }
     }
 
     /// Removes an installed package.

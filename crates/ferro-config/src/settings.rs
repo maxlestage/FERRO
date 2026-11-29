@@ -103,6 +103,14 @@ impl Default for BuildSettings {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecuritySettings {
+    /// Use only signed registries (`ferro tap add --key`); the official one is part
+    /// of the binary.
+    pub require_signatures: bool,
+}
+
 /// The configuration, with its defaults.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -111,6 +119,7 @@ pub struct Config {
     pub download: Download,
     pub cache: Cache,
     pub build: BuildSettings,
+    pub security: SecuritySettings,
     pub ui: Ui,
 }
 
@@ -121,6 +130,7 @@ impl Default for Config {
             download: Download::default(),
             cache: Cache::default(),
             build: BuildSettings::default(),
+            security: SecuritySettings::default(),
             ui: Ui::default(),
         }
     }
@@ -128,7 +138,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 6] = [
+    pub const KEYS: [(&'static str, &'static str); 7] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -148,6 +158,10 @@ impl Config {
         (
             "build.jobs",
             "parallel jobs of a build, 0 for the processors of the machine (0 to 256)",
+        ),
+        (
+            "security.require_signatures",
+            "use only registries signed with a key you trust (true or false)",
         ),
         ("ui.color", "colors in the terminal (auto, always or never)"),
     ];
@@ -207,6 +221,7 @@ impl Config {
             "cache.enabled" => self.cache.enabled.to_string(),
             "build.enabled" => self.build.enabled.to_string(),
             "build.jobs" => self.build.jobs.to_string(),
+            "security.require_signatures" => self.security.require_signatures.to_string(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
                 Color::Always => "always",
@@ -254,6 +269,10 @@ impl Config {
                     return Err(invalid(expected));
                 }
                 self.build.jobs = jobs;
+            }
+            "security.require_signatures" => {
+                self.security.require_signatures =
+                    value.parse().map_err(|_| invalid("true or false"))?;
             }
             "ui.color" => {
                 self.ui.color = match value {
