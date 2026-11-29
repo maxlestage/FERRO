@@ -115,7 +115,7 @@ fn root(req: &Request) -> Response {
         .header("cache-control", "no-cache")
 }
 
-/// A page of the site: `/{lang}/`, `/{lang}/demo/`, `/{lang}/legal/`.
+/// A page of the site: `/{lang}/`, `/{lang}/install/`, `/{lang}/demo/`, `/{lang}/legal/`.
 fn page(site: &Site, req: &Request) -> Response {
     let path = req.path();
     let Some(route) = Route::parse(path) else {
@@ -225,7 +225,7 @@ pub fn app(site: Arc<Site>) -> App {
                 .send(image.bytes())
         });
     }
-    for path in ["/:lang", "/:lang/demo", "/:lang/legal"] {
+    for path in ["/:lang", "/:lang/install", "/:lang/demo", "/:lang/legal"] {
         route(&mut app, path, &site, page);
     }
     // The interactive demo, once its bundle is built.
