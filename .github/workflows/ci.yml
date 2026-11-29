@@ -11,8 +11,8 @@
 #   browser), tests, the browser bundles and the static export;
 # - merge: when everything is green, the branch is merged into master (except
 #   master itself and branches named wip/...), then the site is deployed to
-#   GitHub Pages (pages.yml) and to Heroku (heroku.yml): a push made by a
-#   workflow starts no other workflow, so they are started explicitly.
+#   GitHub Pages (pages.yml): a push made by a workflow starts no other
+#   workflow, so it is started explicitly.
 
 name: CI
 
@@ -170,13 +170,13 @@ jobs:
           git push origin HEAD:master
           echo "::notice title=Auto-merge::$BRANCH merged into master"
       # A push made with GITHUB_TOKEN starts no workflow: deploy explicitly.
-      - name: Deploy master (GitHub Pages, Heroku)
+      - name: Deploy master (GitHub Pages)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A workflow that has just reached master is not registered at once:
-          # each start is tried again for a minute.
-          for workflow in pages.yml heroku.yml; do
+          # its start is tried again for a minute.
+          for workflow in pages.yml; do
             for attempt in 1 2 3 4 5 6; do
               if gh workflow run "$workflow" --ref master --repo "$GITHUB_REPOSITORY"; then
                 break

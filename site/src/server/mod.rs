@@ -241,7 +241,7 @@ pub fn app(site: Arc<Site>) -> App {
     app
 }
 
-/// `cargo run`: the server, on `PORT` (Heroku) or 3000.
+/// `cargo run`: the server, on `PORT` or 3000.
 pub fn run() -> io::Result<()> {
     routes::set_base(&std::env::var("BASE_PATH").unwrap_or_default());
     // Paquets serves `pkg/` from the current directory.

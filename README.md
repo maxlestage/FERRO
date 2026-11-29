@@ -8,7 +8,7 @@ Forge your environment. Fast. Reliable. Secure. Native.
 
 **English** · [Français](README.fr.md) · [Español](README.es.md)
 
-[Website](https://ferro-c71e6a3f34d3.herokuapp.com/) · [Interactive demo](https://ferro-c71e6a3f34d3.herokuapp.com/en/demo/) · [Documentation](docs/README.md)
+[Website](https://maxlestage.github.io/FERRO/) · [Interactive demo](https://maxlestage.github.io/FERRO/en/demo/) · [Documentation](docs/README.md)
 
 </div>
 
@@ -77,8 +77,9 @@ echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # the commands FERRO
 ferro doctor
 ```
 
-Prebuilt binaries for the four platforms are produced by the
-[release workflow](.github/workflows/release.yml) when a version is tagged.
+Binaries for the four platforms are built on demand by the
+[binaries workflow](.github/workflows/release.yml), for the owner of the project:
+nothing is published.
 
 ## Use it
 
@@ -126,8 +127,13 @@ branches named `wip/...`), then the website is deployed.
 | Where | How | Setup, once |
 |---|---|---|
 | **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them | none |
-| **Heroku** | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` to Heroku, which builds it with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack | secret `HEROKU_API_KEY` (*Settings → Secrets and variables → Actions*) |
-| **Releases** | [`release.yml`](.github/workflows/release.yml) builds `ferro` for the four platforms when a tag `v…` is pushed | none |
+| **Binaries** | [`release.yml`](.github/workflows/release.yml), started by hand, builds `ferro` for the four platforms and attaches the archives to the run: no tag, nothing published | none |
+
+## License
+
+FERRO is **proprietary software**: © 2026 Maxime Nathan Lestage, all rights reserved.
+No right to use, copy, modify or distribute it is granted without written
+permission; see [LICENSE](LICENSE).
 
 ## Security
 
