@@ -250,6 +250,9 @@ pub struct HomeView {
     pub readable: Vec<PathBuf>,
     /// Credentials inside readable directories (`~/.cargo/credentials.toml`).
     pub masked: Vec<PathBuf>,
+    /// Files whose metadata only can be read: the log the build writes to through
+    /// its output, which tools inspect (`fstat`).
+    pub metadata: Vec<PathBuf>,
 }
 
 impl HomeView {
@@ -301,6 +304,7 @@ impl HomeView {
             home,
             readable,
             masked,
+            metadata: Vec::new(),
         })
     }
 }
@@ -444,7 +448,8 @@ fn seatbelt_profile(writable: &[PathBuf], home: Option<&HomeView>, network: bool
         // Resolving a path inside (`realpath`) looks at each directory on the way:
         // their metadata only, not what they hold.
         let mut ancestors: Vec<&Path> = vec![&home.home];
-        for path in home.readable.iter().chain(writable) {
+        ancestors.extend(home.metadata.iter().map(PathBuf::as_path));
+        for path in home.readable.iter().chain(writable).chain(&home.metadata) {
             for ancestor in path.ancestors().skip(1) {
                 if ancestor.starts_with(&home.home) && !ancestors.contains(&ancestor) {
                     ancestors.push(ancestor);
@@ -547,7 +552,11 @@ pub fn run(
     let home = options
         .isolation
         .as_ref()
-        .and_then(|_| HomeView::of_home(&options.readable));
+        .and_then(|_| HomeView::of_home(&options.readable))
+        .map(|mut home| {
+            home.metadata.extend(options.log.canonicalize().ok());
+            home
+        });
     let shown = |paths: &[PathBuf]| {
         paths
             .iter()
@@ -946,6 +955,23 @@ mod tests {
             assert!(metadata.contains(&quoted(&ancestor)), "{metadata}");
         }
         assert!(!metadata.contains(&quoted(&work)), "{metadata}");
+        // The log of the build: its metadata, and the directories on the way to it.
+        let log = home.join("logs/build.log");
+        let mut with_log = view.clone();
+        with_log.metadata.push(log.clone());
+        let profile = seatbelt_profile(&[], Some(&with_log), false);
+        let metadata = profile
+            .lines()
+            .find(|l| l.starts_with("(allow file-read-metadata"))
+            .unwrap();
+        assert!(
+            metadata.contains(&quoted(&log)) && metadata.contains(&quoted(&home.join("logs"))),
+            "{metadata}"
+        );
+        assert!(
+            !profile.contains(&format!("(subpath {})", quoted(&log))),
+            "{profile}"
+        );
     }
 
     #[test]
