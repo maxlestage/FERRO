@@ -209,6 +209,10 @@ impl Ferro {
     /// will be refused.
     fn saw(&self, name: &str, verified: &Verified) -> Result<(), Error> {
         self.db.saw_tap_version(name, verified.version)?;
+        // The keys announced by the registry's rotations, from now on.
+        if self.db.tap(name)?.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
+            self.db.set_tap_key(name, Some(&verified.trusted))?;
+        }
         for delegation in &verified.delegations {
             self.db
                 .saw_delegation_version(name, &delegation.name, delegation.version)?;
@@ -587,21 +591,23 @@ pub fn cosign_registry(directory: &Path, key: &Path) -> Result<Verified, Error> 
 }
 
 /// Delegates the packages matching `packages` (names, or prefixes ending with `*`)
-/// of the registry in `directory` to the public key `to`, under `name`, and signs
-/// its root manifest with the key saved in `key`, for `days`. `None` (or empty
-/// `packages`) removes the delegation.
+/// of the registry in `directory` to the keys `to` (`ed25519:…`, or
+/// `2 of ed25519:…, ed25519:…`), under `name`; with `parent`, as a delegation of
+/// that delegation. Signs the manifest above it with the key saved in `key`, for
+/// `days`. `None` (or empty `packages`) removes the delegation.
 pub fn delegate_registry(
     directory: &Path,
     key: &Path,
     name: &str,
     to: Option<&str>,
     packages: &[String],
+    parent: Option<&str>,
     days: u32,
 ) -> Result<Verified, Error> {
     let key = read_key(key)?;
     let (to, packages) = match to {
-        Some(to) => (PublicKey::parse(to)?, packages),
-        None => (key.public(), &[][..]),
+        Some(to) => (key_set(to)?, packages),
+        None => (KeySet::from(key.public()), &[][..]),
     };
     manifest::delegate(
         directory,
@@ -609,10 +615,45 @@ pub fn delegate_registry(
         name,
         &to,
         packages.to_vec(),
+        parent,
         days,
         ferro_db::now(),
     )
     .map_err(|problem| Error::Sign {
+        directory: directory.display().to_string(),
+        problem,
+    })
+}
+
+/// Adds the signature of the key saved in `key` to the manifest of the delegation
+/// `name`, as it is (for a delegation with several keys).
+pub fn cosign_delegation(directory: &Path, key: &Path, name: &str) -> Result<Verified, Error> {
+    let key = read_key(key)?;
+    manifest::cosign_delegation(directory, &key, name, ferro_db::now()).map_err(|problem| {
+        Error::Sign {
+            directory: directory.display().to_string(),
+            problem,
+        }
+    })
+}
+
+/// Announces that the registry in `directory` is signed with the keys `to` from now
+/// on, signed with the key saved in `key` (one of the keys it replaces). Returns
+/// the number of the rotation.
+pub fn rotate_registry(directory: &Path, key: &Path, to: &str) -> Result<u64, Error> {
+    let key = read_key(key)?;
+    let to = key_set(to)?;
+    manifest::rotate(directory, &key, &to, ferro_db::now()).map_err(|problem| Error::Sign {
+        directory: directory.display().to_string(),
+        problem,
+    })
+}
+
+/// Adds the signature of the key saved in `key` to the last rotation announced by
+/// the registry in `directory`.
+pub fn cosign_rotation(directory: &Path, key: &Path) -> Result<u64, Error> {
+    let key = read_key(key)?;
+    manifest::cosign_rotation(directory, &key).map_err(|problem| Error::Sign {
         directory: directory.display().to_string(),
         problem,
     })

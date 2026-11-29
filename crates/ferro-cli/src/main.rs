@@ -99,18 +99,60 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     directory,
                     name,
                     to,
+                    threshold,
+                    under,
                     packages,
                     remove,
                     key,
                     days,
                 },
         } => {
-            let to = if *remove { None } else { to.as_deref() };
-            let signed = ferro_core::delegate_registry(directory, key, name, to, packages, *days)?;
+            let to = if *remove {
+                None
+            } else {
+                key_set(to, *threshold)
+            };
+            let signed = ferro_core::delegate_registry(
+                directory,
+                key,
+                name,
+                to.as_deref(),
+                packages,
+                under.as_deref(),
+                *days,
+            )?;
             if out.json {
                 out.json(&signed);
             } else {
                 out.signed(&directory.display().to_string(), &signed);
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Tap {
+            command:
+                TapCommand::Rotate {
+                    directory,
+                    to,
+                    threshold,
+                    add,
+                    key,
+                },
+        } => {
+            let number = if *add {
+                ferro_core::cosign_rotation(directory, key)?
+            } else {
+                let to = key_set(to, *threshold).unwrap_or_default();
+                ferro_core::rotate_registry(directory, key, &to)?
+            };
+            if out.json {
+                out.json(&json!({ "rotation": number }));
+            } else {
+                out.done(
+                    &directory.display().to_string(),
+                    &format!(
+                        "rotation {number} signed: it is followed once the keys it replaces and the keys it announces have signed it"
+                    ),
+                );
             }
             return Ok(ExitCode::SUCCESS);
         }
@@ -523,7 +565,9 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     }
                 }
             }
-            TapCommand::Sign { .. } | TapCommand::Delegate { .. } => unreachable!("handled above"),
+            TapCommand::Sign { .. } | TapCommand::Delegate { .. } | TapCommand::Rotate { .. } => {
+                unreachable!("handled above")
+            }
         },
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(&mut ferro, command, out),

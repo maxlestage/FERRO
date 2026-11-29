@@ -281,9 +281,9 @@ pub enum TapCommand {
         /// How many days the signature is valid: sign again before
         #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(1..=3650))]
         days: u32,
-        /// Add this key's signature to the registry as it is signed (for a registry
-        /// trusted with several keys), instead of signing it anew
-        #[arg(long, conflicts_with_all = ["days", "delegation"])]
+        /// Add this key's signature to the registry (or to the delegation) as it is
+        /// signed (for several keys), instead of signing it anew
+        #[arg(long, conflicts_with = "days")]
         add: bool,
         /// Sign the manifest of this delegation, with its delegated key
         #[arg(long, value_name = "NAME")]
@@ -297,9 +297,17 @@ pub enum TapCommand {
         directory: std::path::PathBuf,
         /// The name of the delegation (lowercase letters, digits and -)
         name: String,
-        /// The public key the packages are delegated to (`ed25519:…`)
+        /// The public key the packages are delegated to (`ed25519:…`); several
+        /// `--to`: as many of them as `--threshold` says must sign
         #[arg(long, value_name = "PUBLIC_KEY", required_unless_present = "remove")]
-        to: Option<String>,
+        to: Vec<String>,
+        /// How many of the keys must sign (all of them by default)
+        #[arg(long, value_name = "N", requires = "to")]
+        threshold: Option<usize>,
+        /// A delegation of this delegation (signed with one of its keys), instead of
+        /// the registry's keys
+        #[arg(long, value_name = "DELEGATION")]
+        under: Option<String>,
         /// The packages, comma-separated: names, or prefixes ending with `*`
         #[arg(long, value_delimiter = ',', required_unless_present = "remove")]
         packages: Vec<String>,
@@ -312,6 +320,25 @@ pub enum TapCommand {
         /// How many days the signature is valid: sign again before
         #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(1..=3650))]
         days: u32,
+    },
+    /// Announce new keys for a registry you publish: signed by the keys it
+    /// replaces, then by the new ones (`--add`); its users follow it
+    #[command(arg_required_else_help = true)]
+    Rotate {
+        /// The registry: a directory with `formulas/`
+        directory: std::path::PathBuf,
+        /// The new public keys (`ed25519:…`)
+        #[arg(long, value_name = "PUBLIC_KEY", required_unless_present = "add")]
+        to: Vec<String>,
+        /// How many of the new keys must sign (all of them by default)
+        #[arg(long, value_name = "N", requires = "to")]
+        threshold: Option<usize>,
+        /// Add this key's signature to the last rotation
+        #[arg(long, conflicts_with_all = ["to", "threshold"])]
+        add: bool,
+        /// The file of the secret key that signs
+        #[arg(long, value_name = "FILE")]
+        key: std::path::PathBuf,
     },
     /// Remove a registry (the packages installed from it stay)
     #[command(arg_required_else_help = true)]
@@ -591,9 +618,51 @@ mod tests {
             Command::Tap {
                 command: TapCommand::Delegate {
                     remove: true,
-                    to: None,
+                    ref to,
                     ..
                 }
+            } if to.is_empty()
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ferro", "tap", "rotate", "/r", "--to", "ed25519:a", "--to", "ed25519:b",
+                "--threshold", "2", "--key", "old.key",
+            ])
+            .unwrap()
+            .command,
+            Command::Tap {
+                command: TapCommand::Rotate { ref to, threshold: Some(2), add: false, .. }
+            } if to.len() == 2
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "tap", "rotate", "/r", "--add", "--key", "new.key"])
+                .unwrap()
+                .command,
+            Command::Tap {
+                command: TapCommand::Rotate { add: true, .. }
+            }
+        ));
+        assert!(Cli::try_parse_from(["ferro", "tap", "rotate", "/r", "--key", "k"]).is_err());
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ferro",
+                "tap",
+                "delegate",
+                "/r",
+                "png",
+                "--to",
+                "ed25519:p",
+                "--packages",
+                "libpng*",
+                "--under",
+                "team",
+                "--key",
+                "a.key",
+            ])
+            .unwrap()
+            .command,
+            Command::Tap {
+                command: TapCommand::Delegate { under: Some(_), .. }
             }
         ));
         // Neither a key to delegate to nor --remove.
@@ -621,7 +690,8 @@ mod tests {
                 }
             }
         ));
-        assert!(
+        // A co-signature of a delegation.
+        assert!(matches!(
             Cli::try_parse_from([
                 "ferro",
                 "tap",
@@ -633,8 +703,16 @@ mod tests {
                 "t",
                 "--add"
             ])
-            .is_err()
-        );
+            .unwrap()
+            .command,
+            Command::Tap {
+                command: TapCommand::Sign {
+                    delegation: Some(_),
+                    add: true,
+                    ..
+                }
+            }
+        ));
     }
 
     #[test]
