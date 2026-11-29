@@ -139,6 +139,11 @@ pub enum Command {
         #[command(subcommand)]
         command: BundleCommand,
     },
+    /// Save environments under a name, and switch between them
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
     /// Run packages in the background (systemd on Linux, launchd on macOS)
     Services {
         #[command(subcommand)]
@@ -352,6 +357,36 @@ pub enum BundleCommand {
         #[arg(short, long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProfileCommand {
+    /// The saved profiles, and the one in use
+    List,
+    /// Save the environment as it is under a name
+    #[command(arg_required_else_help = true)]
+    Save { name: String },
+    /// Make a profile the environment: install its packages at their versions and
+    /// remove the others; without a name, the Ferrofile.toml of the project
+    Use {
+        name: Option<String>,
+        /// Keep the installed packages the profile does not have
+        #[arg(long)]
+        keep: bool,
+        /// Show what would be done, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Compare the environment with a profile (exit code 1 when they differ)
+    Diff { name: Option<String> },
+    /// Print a profile (a bundle)
+    Show { name: Option<String> },
+    /// Forget a saved profile (the installed packages stay)
+    #[command(arg_required_else_help = true)]
+    Remove { name: String },
 }
 
 #[derive(Debug, Subcommand)]

@@ -61,6 +61,11 @@ impl Paths {
         self.packages().join(name).join(version)
     }
 
+    /// Saved environments: `profiles/<name>.toml` (bundles), and `profiles/active`.
+    pub fn profiles(&self) -> PathBuf {
+        self.root.join("profiles")
+    }
+
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }

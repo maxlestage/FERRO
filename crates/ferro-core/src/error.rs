@@ -20,6 +20,10 @@ pub enum Error {
     Download(#[from] ferro_downloader::DownloadError),
     #[error(transparent)]
     Cache(#[from] ferro_cache::CacheError),
+    #[error("no profile named `{0}`: `ferro profile list` shows them")]
+    UnknownProfile(String),
+    #[error("no Ferrofile.toml in {0} or any directory above: name a profile")]
+    NoProjectProfile(String),
     #[error("{name} {version} does not support {platform} (it supports {supported})")]
     Unsupported {
         name: String,
