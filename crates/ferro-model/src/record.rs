@@ -139,6 +139,56 @@ pub struct Tap {
     pub source: String,
     pub added_at: i64,
     pub updated_at: i64,
+    /// The public key its signatures must verify with (`ed25519:…`); `None` for an
+    /// unsigned registry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The highest version of its signed manifest seen so far: an older one is
+    /// refused (a rollback).
+    #[serde(default)]
+    pub signed_version: u64,
+}
+
+/// Seconds since the Unix epoch at 00:00 UTC of a `YYYY-MM-DD` date.
+pub fn parse_date(text: &str) -> Option<i64> {
+    let mut parts = text.trim().splitn(3, '-');
+    let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
+    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return None;
+    }
+    let (year, month, day): (i64, i64, i64) =
+        (year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month[(month - 1) as usize] {
+        return None;
+    }
+    // Days from civil (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146_097 + doe - 719_468) * 86_400)
+}
+
+/// `2026-11-28` for seconds since the Unix epoch.
+pub fn format_date(seconds: i64) -> String {
+    format_timestamp(seconds)[..10].to_owned()
 }
 
 /// `2026-11-28 20:05:00 UTC` for seconds since the Unix epoch.
@@ -173,5 +223,25 @@ mod tests {
         assert_eq!(format_timestamp(951_782_400), "2000-02-29 00:00:00 UTC");
         assert_eq!(format_timestamp(1_795_896_300), "2026-11-28 20:05:00 UTC");
         assert_eq!(format_timestamp(-1), "1969-12-31 23:59:59 UTC");
+        assert_eq!(format_date(1_795_896_300), "2026-11-28");
+        for (text, seconds) in [
+            ("1970-01-01", 0),
+            ("2000-02-29", 951_782_400),
+            ("2026-11-28", 1_795_824_000),
+        ] {
+            assert_eq!(parse_date(text), Some(seconds), "{text}");
+            assert_eq!(format_date(seconds), text);
+        }
+        for bad in [
+            "",
+            "2026-13-01",
+            "2026-02-29",
+            "2026-1-01",
+            "26-01-01",
+            "2026-01-32",
+            "x",
+        ] {
+            assert_eq!(parse_date(bad), None, "{bad}");
+        }
     }
 }

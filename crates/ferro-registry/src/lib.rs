@@ -4,9 +4,15 @@
 //! When several registries have a package of the same name, FERRO does not choose
 //! silently: the user names the registry (`community/git`).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
+use ferro_security::PublicKey;
+
+pub mod manifest;
+
+pub use manifest::{MANIFEST, SIGNATURE, TrustError, Verified};
 
 include!(concat!(env!("OUT_DIR"), "/official.rs"));
 
@@ -60,11 +66,23 @@ struct Registry {
     formulas: Vec<Formula>,
 }
 
+/// Which registries must be signed, and with which keys.
+#[derive(Clone, Debug, Default)]
+pub struct Trust {
+    /// The key of each signed registry, and the highest manifest version seen.
+    pub keys: HashMap<String, (PublicKey, u64)>,
+    /// Leave out the registries that are not signed.
+    pub require_signatures: bool,
+    /// Now, in seconds since the Unix epoch: for expiry dates.
+    pub now: i64,
+}
+
 /// Every registry FERRO knows.
 #[derive(Clone, Debug)]
 pub struct RegistrySet {
     registries: Vec<Registry>,
     warnings: Vec<String>,
+    verified: Vec<(String, Verified)>,
 }
 
 impl RegistrySet {
@@ -85,12 +103,19 @@ impl RegistrySet {
                 formulas,
             }],
             warnings,
+            verified: Vec::new(),
         }
     }
 
     /// The official registry and the local ones found under `directory`. A formula
     /// that cannot be used is left out and reported in [`warnings`](Self::warnings).
     pub fn load(directory: &Path) -> Self {
+        RegistrySet::load_trusted(directory, &Trust::default())
+    }
+
+    /// Like [`load`](Self::load), checking the signed registries: one that does not
+    /// verify is left out entirely, and the reason given in the warnings.
+    pub fn load_trusted(directory: &Path, trust: &Trust) -> Self {
         let mut set = RegistrySet::official();
         let mut names: Vec<_> = std::fs::read_dir(directory)
             .into_iter()
@@ -101,7 +126,26 @@ impl RegistrySet {
             .collect();
         names.sort();
         for name in names {
-            let (formulas, warnings) = read_registry(&directory.join(&name));
+            let path = directory.join(&name);
+            match trust.keys.get(&name) {
+                Some((key, seen)) => match manifest::verify(&path, key, *seen, trust.now) {
+                    Ok(verified) => set.verified.push((name.clone(), verified)),
+                    Err(error) => {
+                        set.warnings.push(format!(
+                            "registry `{name}` is not used: {error} (`ferro tap verify {name}`)"
+                        ));
+                        continue;
+                    }
+                },
+                None if trust.require_signatures => {
+                    set.warnings.push(format!(
+                        "registry `{name}` is not used: it is not signed, and security.require_signatures is on"
+                    ));
+                    continue;
+                }
+                None => {}
+            }
+            let (formulas, warnings) = read_registry(&path);
             set.warnings.extend(warnings);
             // A local registry named like the official one adds to it.
             match set.registries.iter_mut().find(|r| r.name == name) {
@@ -110,6 +154,11 @@ impl RegistrySet {
             }
         }
         set
+    }
+
+    /// The signed registries that verified, with what their signature says.
+    pub fn verified(&self) -> &[(String, Verified)] {
+        &self.verified
     }
 
     /// Formulas that were left out, and why.
@@ -457,6 +506,49 @@ bin = ["{name}"]
         );
         // A version only one of them has is not ambiguous.
         assert_eq!(set.find(&spec("ripgrep@99")).unwrap().registry, "community");
+    }
+
+    #[test]
+    fn signed_registries_are_used_only_while_they_verify() {
+        let dir = TempDir::new("registries");
+        write_formula(dir.path(), "signed", "tool", "1.0.0");
+        write_formula(dir.path(), "plain", "other", "1.0.0");
+        let key = ferro_security::SecretKey::generate().unwrap();
+        let now = 1_795_896_300;
+        manifest::sign(&dir.path().join("signed"), &key, 30, now).unwrap();
+        let mut trust = Trust {
+            now,
+            ..Trust::default()
+        };
+        trust.keys.insert("signed".to_owned(), (key.public(), 0));
+
+        let set = RegistrySet::load_trusted(dir.path(), &trust);
+        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
+        assert_eq!(set.verified().len(), 1);
+        assert_eq!(set.verified()[0].1.version, 1);
+        set.find(&spec("signed/tool")).unwrap();
+        set.find(&spec("plain/other")).unwrap();
+
+        // Unsigned registries are left out when signatures are required.
+        trust.require_signatures = true;
+        let set = RegistrySet::load_trusted(dir.path(), &trust);
+        assert!(set.find(&spec("other")).is_err());
+        assert!(
+            set.warnings()[0].contains("not signed"),
+            "{:?}",
+            set.warnings()
+        );
+
+        // A formula changed after the signing: the whole registry is left out.
+        write_formula(dir.path(), "signed", "tool", "1.1.0");
+        trust.require_signatures = false;
+        let set = RegistrySet::load_trusted(dir.path(), &trust);
+        assert!(set.find(&spec("tool")).is_err());
+        let warning = &set.warnings()[0];
+        assert!(
+            warning.contains("registry `signed` is not used") && warning.contains("was added"),
+            "{warning}"
+        );
     }
 
     #[test]

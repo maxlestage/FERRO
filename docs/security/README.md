@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.6 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.7 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -28,6 +28,14 @@ What FERRO 0.6 guarantees, and what it does not yet. To report a vulnerability, 
   the previous version; an archive goes through the same safe extraction as packages.
   Git never asks for a password (`GIT_TERMINAL_PROMPT=0`). A local registry is linked:
   FERRO never deletes your directory.
+- **Signed registries.** A registry added with `ferro tap add --key ed25519:…` is used
+  only while its Ed25519 signature holds: its manifest lists every formula with its
+  SHA-256, so the signature covers the formulas and, through their digests, the
+  artifacts. It is checked when the registry is added, before a refresh replaces it,
+  and every time it is read. A file changed, added or removed, an older manifest than
+  one already seen (rollback) and an expired one (frozen metadata) are refused, and
+  the whole registry is left out. `security.require_signatures` leaves out every
+  unsigned registry. Signing keys are created readable by their owner only.
 - **No root.** Everything lives under `~/.ferro`, with the permissions of the user.
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
   version back; an interrupted one is reported by `ferro doctor`.
@@ -39,12 +47,13 @@ What FERRO 0.6 guarantees, and what it does not yet. To report a vulnerability, 
 
 ## What is not there yet
 
-- **Authenticity.** A digest proves that a file is the one the formula describes, not
-  who published it. The official formulas are embedded in the `ferro` binary, so they
-  are as trustworthy as the binary; registries added with `ferro tap add` and formula
-  files are trusted as you trust their author and the HTTPS server they come from. Signed registries (in the spirit of TUF: signed metadata,
-  key rotation, protection against rollback and expired metadata) and signed
-  artifacts belong to the advanced security phase.
+- **Authenticity, beyond signed registries.** The official formulas are embedded in
+  the `ferro` binary, so they are as trustworthy as the binary. Registries added
+  without `--key` and formula files are trusted as you trust their author and the
+  HTTPS server they come from. A signed registry has one key: there are no delegated
+  roles, thresholds of several keys or key rotation inside the registry yet (to change
+  keys, add the registry again with the new one), and artifacts are not signed on
+  their own, only through the formulas that name them.
 - **Isolation.** Builds from source are **not sandboxed**: they run with your rights
   and can read and write what you can. FERRO states it before each build and in the
   build log. Isolating builds with what the system offers belongs to the advanced

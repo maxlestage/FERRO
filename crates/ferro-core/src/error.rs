@@ -53,6 +53,26 @@ pub enum Error {
         installed: String,
         wanted: String,
     },
+    #[error(transparent)]
+    Signature(#[from] ferro_security::SignatureError),
+    #[error("registry `{name}` cannot be trusted: {problem}")]
+    Untrusted {
+        name: String,
+        problem: ferro_registry::TrustError,
+    },
+    #[error("cannot sign {directory}: {problem}")]
+    Sign {
+        directory: String,
+        problem: ferro_registry::TrustError,
+    },
+    #[error(
+        "registry `{0}` is not signed, and security.require_signatures is on: add it with --key <public key>"
+    )]
+    SignatureRequired(String),
+    #[error("registry `{0}` is not signed: it was added without --key")]
+    TapNotSigned(String),
+    #[error("{0} already exists: FERRO does not overwrite a key")]
+    KeyExists(String),
     #[error("there is already a registry named `{0}`")]
     TapExists(String),
     #[error("`{0}` is a name FERRO keeps for itself: choose another one")]

@@ -14,6 +14,9 @@ workspace = true
 [dependencies]
 ferro-model.workspace = true
 ferro-formula.workspace = true
+ferro-security.workspace = true
+serde.workspace = true
+toml.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

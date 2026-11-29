@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -41,6 +41,8 @@ semver = "1"                                                          # versions
 serde = { version = "1", features = ["derive"] }                      # formulas, configuration, JSON output
 serde_json = "1"                                                      # --json
 sha2 = "0.11"                                                         # integrity of artifacts
+ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }  # signatures of registries
+getrandom = "0.4"                                                     # signing keys
 tar = "0.4"                                                           # tar archives
 thiserror = "2"                                                       # error types
 tokio = { version = "1.54", features = ["rt", "time"] }               # runs the downloads (timeouts while reading)
