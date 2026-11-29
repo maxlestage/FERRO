@@ -3,7 +3,7 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.13)
+## Crates (0.14)
 
 | Crate | Responsibility |
 |---|---|
@@ -16,6 +16,7 @@ understood, tested and replaced on its own.
 | `ferro-registry` | Finding formulas: the embedded official registry, local registries; signed manifests (`ferro tap sign`), checked when registries are read |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
+| `ferro-tui` | `ferro ui`: the interactive interface (ratatui), its state apart from the terminal |
 | `ferro-services` | Services: systemd units and launchd agents of the user, start, stop, state |
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), logs, collecting the artifacts |
 | `ferro-downloader` | HTTPS downloads: time limits, retries, resume |
@@ -26,11 +27,13 @@ understood, tested and replaced on its own.
 | `ferro-logging` | Logs, to the terminal and to `logs/ferro.log` |
 | `ferro-testkit` | Test helpers: a local HTTP server, archives built in memory |
 
-Bundles live in `ferro-core`; the last phase adds `ferro-tui` (`ferro ui`).
+Bundles, audits and trust policies live in `ferro-core`.
 
 ```mermaid
 flowchart TD
     CLI["ferro-cli"] --> CORE["ferro-core"]
+    CLI --> TUI["ferro-tui"]
+    TUI --> CORE
     CORE --> REG["ferro-registry"]
     CORE --> RES["ferro-resolver"]
     CORE --> INST["ferro-installer"]

@@ -1163,3 +1163,11 @@ fn services_are_listed_and_described() {
             .contains("stopped")
     );
 }
+
+#[test]
+fn the_interface_needs_a_terminal() {
+    let world = World::new();
+    // The tests run without one: refused, with what to do.
+    assert!(world.fails(&["ui"]).contains("needs a terminal"));
+    assert!(world.ok(&["help", "ui"]).contains("interactive interface"));
+}

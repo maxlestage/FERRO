@@ -20,6 +20,7 @@ workspace = true
 ferro-core.workspace = true
 ferro-model.workspace = true
 ferro-formula.workspace = true
+ferro-tui.workspace = true
 ferro-config.workspace = true
 ferro-logging.workspace = true
 clap.workspace = true
