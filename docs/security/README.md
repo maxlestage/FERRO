@@ -67,7 +67,12 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   prefixes) to another key (`ferro tap delegate`), which then signs them alone in a
   manifest of its own (`ferro tap sign --delegation`), with its own version and
   expiry: a delegated key that lists another package, an older delegated manifest
-  and an expired one are refused. A delegated key cannot delegate further.
+  and an expired one are refused. A delegation can have several keys and a
+  threshold, and delegate part of its packages further (four levels at most).
+- **Rotations announced by the registry.** A registry announces new keys in
+  `rotations/<n>.toml`, signed by the keys it replaces and by the new ones (`ferro tap
+  rotate`); FERRO follows the chain from the keys it trusts and records the new ones,
+  as TUF's root metadata works. A rotation the trusted keys did not sign is ignored.
 - **Trust policies.** Each registry can be denied builds from source and limited to
   the hosts its artifacts may come from (`ferro tap policy`); refused packages are
   refused before anything is downloaded. The key of a signed registry is rotated
@@ -101,9 +106,9 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, so they are as trustworthy as the binary. Registries added
   without `--key` and formula files are trusted as you trust their author and the
-  HTTPS server they come from. A rotation of a registry's keys (`ferro tap key`) is
-  decided by you, not announced by the registry; a delegation has one key, with no
-  threshold of its own, and delegations are one level deep. Artifacts are authenticated through
+  HTTPS server they come from. If enough keys of a registry are stolen together
+  (as many as its threshold), the thief can sign a rotation to keys of their own:
+  keys that sign rotations must be kept apart. Artifacts are authenticated through
   the signed manifest that carries the digest of their formula (as TUF's targets
   metadata does), not by a signature of their own.
 - **Isolation is a choice you can undo.** With `build.sandbox` set to `auto` (where

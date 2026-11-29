@@ -223,7 +223,8 @@ ferro tap key <name> <public key>... [--threshold N] | --remove
 ferro tap update [name]
 ferro tap remove <name> [--force]
 ferro tap sign <directory> --key <file> [--days 90 | --add | --delegation <name>]
-ferro tap delegate <directory> <name> --to <public key> --packages a,lib* --key <file> | --remove
+ferro tap delegate <directory> <name> --to <public key>... [--threshold N] [--under <delegation>] --packages a,lib* --key <file> | --remove
+ferro tap rotate <directory> --to <public key>... [--threshold N] --key <file> | --add --key <file>
 ```
 
 A registry is a directory laid out as `formulas/<package>/<file>.toml` (see
@@ -326,6 +327,35 @@ registry need nothing more: the delegation is checked through the registry's key
 manifest; an older delegated manifest than one already seen is refused. A package
 from a delegation records, as its provenance, the delegated key and the registry's
 keys that delegated it.
+
+A delegation can have several keys and a threshold, like a registry: `--to` several
+times, `--threshold N` (all of them by default); one key signs the delegated manifest
+(`tap sign --delegation team`), the others add their signature
+(`tap sign --delegation team --add`). A delegation can delegate some of its own
+packages further: `tap delegate … png --to … --packages 'libpng*' --under team
+--key ~/.alice.key` records `png` in the manifest of `team`, signed again with one of
+its keys (the others sign it again with `--add`). It must stay within what `team` is
+delegated, its name is unique in the registry, and delegations go four levels deep
+at most. A package belongs to the innermost delegation that covers it.
+
+### Rotations
+
+A registry announces that it changes keys; those who added it follow without doing
+anything:
+
+```sh
+ferro tap rotate ./team-registry --to ed25519:eeee… --key ~/.old.key   # signed by the old key
+ferro tap rotate ./team-registry --add --key ~/.new.key                # and by the new one
+ferro tap sign ./team-registry --key ~/.new.key                        # signed with it from now on
+```
+
+`tap rotate` writes `rotations/<n>.toml` (the new keys, with `--threshold` for
+several) signed in `rotations/<n>.sig`. When FERRO reads the registry, it applies
+the rotations in order: one is followed when enough of the keys it trusts at that
+point and enough of the keys it announces signed it, as TUF's root metadata is; then
+the manifest must be signed by the new keys, and FERRO records them in place of the
+old ones. A rotation that the trusted keys did not sign is not followed, and a gap in
+the numbers is refused. `ferro tap key` still lets you choose the keys yourself.
 
 ### Trust policies
 
