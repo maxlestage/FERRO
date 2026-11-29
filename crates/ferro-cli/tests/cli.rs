@@ -503,8 +503,15 @@ fn autoremove_cleanup_and_cache() {
 
     let info = world.ok(&["cache", "info"]);
     assert!(info.starts_with("2 artifact(s)"), "{info}");
+    // What a rollback of the removals would install again is kept, and says so.
     let list = world.ok(&["cache", "list"]);
-    assert_eq!(list.matches("unused").count(), 2, "{list}");
+    assert_eq!(list.matches("(rollback)").count(), 2, "{list}");
+    assert_eq!(list.matches("unused").count(), 0, "{list}");
+    assert!(
+        world
+            .ok(&["cleanup", "--dry-run"])
+            .contains("Nothing to clean up.")
+    );
     world.ok(&["install", "app"]);
     assert_eq!(world.ok(&["cache", "list"]).matches("unused").count(), 0);
 

@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.18.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.19.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, and audits what it installed. The whole specification is implemented; its
@@ -58,7 +58,7 @@ Installing ripgrep...
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version |
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them |
-| **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files |
+| **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files; a cache bounded in size (`cache.max_size_mb`) that keeps what reinstalling and rolling back need |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
 | **Audits** | `audit` compares every installed file with its recorded SHA-256 and tells where each package comes from |
 | **Authenticates** | Registries signed with Ed25519 (`tap sign`, `tap add --key`): tampering, rollbacks and expired signatures refused; trust policies per registry (`tap policy`: builds, hosts) |
