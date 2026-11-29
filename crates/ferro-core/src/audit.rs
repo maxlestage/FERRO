@@ -189,9 +189,10 @@ impl Ferro {
             warn(&mut audit, format!("no longer allowed: {reason}"));
         }
         if package.built {
-            audit
-                .notes
-                .push("built from source on this machine, without a sandbox".to_owned());
+            audit.notes.push(
+                "built from source on this machine (its build log tells how it was isolated)"
+                    .to_owned(),
+            );
         }
         Ok(audit)
     }
