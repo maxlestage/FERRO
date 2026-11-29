@@ -71,7 +71,14 @@ jobs:
           # Every official package, built from source where it has no binary for
           # this platform (the build logs are shown if one fails).
           packages=$(ls registry/official/formulas)
-          $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
+          # On failure: the end of the build logs and, on macOS, what the sandbox denied.
+          $ferro install --yes $packages || {
+            tail -n 60 "$FERRO_HOME"/logs/build-*.log
+            if [ "$(uname)" = Darwin ]; then
+              log show --last 15m --style compact --predicate 'eventMessage CONTAINS "deny("' | tail -n 40 || true
+            fi
+            exit 1
+          }
           # The test commands of each formula, with the installed commands.
           for formula in registry/official/formulas/*/*.toml; do
             sed -n 's/^commands = \[\(.*\)\]$/\1/p' "$formula" | tr ',' '\n' | sed 's/^ *"//; s/" *$//' |
