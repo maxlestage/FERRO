@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.4 reads it.
+format. This is schema 1, as FERRO 0.5 reads it.
 
 ```toml
 schema = 1
@@ -50,16 +50,39 @@ commands = ["rg --version"]
 | `package.categories` | no | |
 | `platform.os` | yes | `macos`, `linux` |
 | `platform.arch` | yes | `x86_64`, `aarch64` |
-| `dependencies.packages` | no | Names of the packages needed to run this one |
+| `dependencies.packages` | no | The packages needed to run this one, each with an optional version requirement (see below) |
 | `[[binary]]` | see below | A precompiled artifact for one platform |
 | `[source]`, `[build]` | see below | Where the sources are and how to build them |
 | `install.bin` | yes | The executables to put on the `PATH` |
 | `test.commands` | no | Commands that check the installation |
 
-A formula needs at least one `[[binary]]` or a `[source]`. FERRO 0.4 installs from
+A formula needs at least one `[[binary]]` or a `[source]`. FERRO 0.5 installs from
 `[[binary]]` only: `[source]` and `[build]` are read and checked, and used by the
 build engine of a later phase. `test.commands` is read too; nothing of a formula is
-executed in 0.4.
+executed in 0.5.
+
+### Dependencies
+
+Each entry of `dependencies.packages` is a package name, followed by a version
+requirement when not every version works. Requirements are written as in Cargo:
+
+```toml
+[dependencies]
+packages = [
+  "zlib",               # any version
+  "openssl >= 3",       # 3.0.0 or newer (the space is optional: "openssl>=3")
+  "pcre2 >=10, <11",    # several conditions, all of them
+  "jq 1.7",             # a bare version is a caret requirement: >=1.7.0, <2.0.0
+  "libyaml ~0.2.5",     # tilde: >=0.2.5, <0.3.0
+  "ncurses =6.5.0",     # exactly that version
+]
+```
+
+FERRO chooses, for every package, the newest version that satisfies every
+requirement on it: those of the packages being installed, those of the packages
+already installed, and the version asked for on the command line (`node@22`). An
+installed version that is good enough stays; one that is too old is replaced. When no
+choice works, nothing is installed and FERRO says who needs what.
 
 ### `[[binary]]`
 
@@ -91,7 +114,7 @@ A formula is refused, with every problem listed, when:
 - a binary is for a platform missing from `[platform]`, or two are for the same one;
 - the format of an artifact cannot be told;
 - `install.bin` is empty, names a command twice, or has a path that is absolute or contains `..`;
-- a dependency is not a valid name, is listed twice, or is the package itself.
+- a dependency is not a valid name or requirement, is listed twice, or is the package itself.
 
 ## Using your own formulas
 

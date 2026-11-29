@@ -11,7 +11,7 @@ use ferro_registry::Found;
 use ferro_security::Sha256Hex;
 use serde::Serialize;
 
-use crate::{Error, Ferro, InstallOptions, Plan, PlanStep};
+use crate::{Error, Ferro};
 
 /// A package of a registry, and its installed version if it is installed.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -124,82 +124,6 @@ impl Ferro {
             }
         }
         Ok(outdated)
-    }
-
-    /// What upgrading `names` means (every installed package when empty): the newer
-    /// versions, and the new dependencies they need first. Pinned packages are held.
-    pub fn plan_upgrade(&self, names: &[String]) -> Result<Plan, Error> {
-        let mut plan = Plan {
-            upgrade: true,
-            ..Plan::default()
-        };
-        let packages = if names.is_empty() {
-            self.db.all_installed()?
-        } else {
-            names
-                .iter()
-                .map(|name| {
-                    let name = PackageName::new(name)?;
-                    self.db.installed(name.as_str())?.ok_or_else(|| {
-                        InstallError::NotInstalled {
-                            name: name.as_str().to_owned(),
-                        }
-                        .into()
-                    })
-                })
-                .collect::<Result<Vec<_>, Error>>()?
-        };
-        for package in packages {
-            let Ok(installed) = parse_version(&package.version) else {
-                continue;
-            };
-            let newer = self
-                .newest(&package)?
-                .filter(|(_, available)| *available > installed);
-            let Some((found, _)) = newer else {
-                plan.up_to_date.push(package.name);
-                continue;
-            };
-            if let Some(pinned) = self.db.pinned(&package.name)? {
-                plan.held.push((package.name, pinned));
-                continue;
-            }
-            // The new version may need packages the old one did not.
-            for dependency in &found.formula.dependencies.packages {
-                if self.db.installed(dependency)?.is_some()
-                    || plan
-                        .steps
-                        .iter()
-                        .any(|s| &s.formula.package.name == dependency)
-                {
-                    continue;
-                }
-                let spec = PackageSpec::parse(dependency)?;
-                let needed = self
-                    .registries
-                    .find(&spec)
-                    .map_err(|_| Error::MissingDependency {
-                        name: package.name.clone(),
-                        dependency: dependency.clone(),
-                    })?;
-                let mut chain = vec![package.name.clone()];
-                self.visit(
-                    needed.formula,
-                    needed.registry,
-                    false,
-                    InstallOptions::default(),
-                    &mut plan,
-                    &mut chain,
-                )?;
-            }
-            plan.steps.push(PlanStep {
-                formula: found.formula,
-                registry: found.registry,
-                explicit: package.explicit,
-                replaces: Some(package.version),
-            });
-        }
-        Ok(plan)
     }
 
     // ----- Pins --------------------------------------------------------------------------

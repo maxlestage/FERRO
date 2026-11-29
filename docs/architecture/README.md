@@ -3,7 +3,7 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.4)
+## Crates (0.5)
 
 | Crate | Responsibility |
 |---|---|
@@ -14,6 +14,7 @@ understood, tested and replaced on its own.
 | `ferro-db` | The local state in SQLite, with schema migrations |
 | `ferro-formula` | Reading and validating formulas (FFM) |
 | `ferro-registry` | Finding formulas: the embedded official registry, local registries |
+| `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal |
 | `ferro-downloader` | HTTPS downloads: time limits, retries, resume |
 | `ferro-cache` | Verified artifacts, kept by SHA-256 |
@@ -23,13 +24,14 @@ understood, tested and replaced on its own.
 | `ferro-logging` | Logs, to the terminal and to `logs/ferro.log` |
 | `ferro-testkit` | Test helpers: a local HTTP server, archives built in memory |
 
-Later phases add `ferro-resolver` (version constraints), `ferro-build`,
+Later phases add `ferro-build`,
 `ferro-services`, `ferro-env` (bundles) and `ferro-tui`.
 
 ```mermaid
 flowchart TD
     CLI["ferro-cli"] --> CORE["ferro-core"]
     CORE --> REG["ferro-registry"]
+    CORE --> RES["ferro-resolver"]
     CORE --> INST["ferro-installer"]
     CORE --> DB["ferro-db"]
     CORE --> CONFIG["ferro-config"]
@@ -52,7 +54,7 @@ The engine is synchronous; downloads run on a small Tokio runtime inside
 
 ```mermaid
 flowchart TD
-    A["ferro install ripgrep"] --> B["Plan: formulas, dependencies first, each once"]
+    A["ferro install ripgrep"] --> B["Plan: the resolver chooses versions, dependencies first, each once"]
     B --> C["Artifact: from the cache, or downloaded"]
     C --> D["Verify the SHA-256"]
     D --> E["Extract into tmp/txn-N (staging)"]

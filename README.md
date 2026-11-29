@@ -37,7 +37,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.4.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.5.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > precompiled binaries, from its official registry and from the registries you add.
 > It is young: the catalog is small, and builds from source, signed registries,
 > services and bundles are the next phases of the
@@ -48,6 +48,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first |
+| **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version |
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them |
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files |
@@ -100,7 +101,7 @@ Every command and option: [docs/commands](docs/commands/README.md). Writing a fo
 
 | Folder | Content |
 |---|---|
-| [`crates/`](crates) | The package manager: 15 crates, one per responsibility ([architecture](docs/architecture/README.md)) |
+| [`crates/`](crates) | The package manager: 16 crates, one per responsibility ([architecture](docs/architecture/README.md)) |
 | [`registry/official/`](registry/official) | The official formulas, embedded in the binary |
 | [`docs/`](docs/README.md) | Commands, formulas, architecture, security, development |
 | [`site/`](site) | The website, written in Rust only with [Paquets](https://github.com/maxlestage/Paquets), and its interactive demo ([egui](https://github.com/emilk/egui)) |

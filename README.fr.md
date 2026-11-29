@@ -37,7 +37,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.4.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.5.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des binaires précompilés, depuis son registre officiel et depuis les
 > registres que vous ajoutez. Il est jeune : le catalogue est petit, et la
 > compilation depuis les sources, les registres signés, les services et les bundles
@@ -48,6 +48,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord |
+| **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version |
 | **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise |
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers |
@@ -100,7 +101,7 @@ formule : [docs/formulas](docs/formulas/README.md).
 
 | Dossier | Contenu |
 |---|---|
-| [`crates/`](crates) | Le gestionnaire de paquets : 15 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
+| [`crates/`](crates) | Le gestionnaire de paquets : 16 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
 | [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire |
 | [`docs/`](docs/README.md) | Commandes, formules, architecture, sécurité, développement |
 | [`site/`](site) | Le site, écrit uniquement en Rust avec [Paquets](https://github.com/maxlestage/Paquets), et sa démo interactive ([egui](https://github.com/emilk/egui)) |
