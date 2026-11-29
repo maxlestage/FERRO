@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.20.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.21.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, et audite ce qu'il a installé. Tout le
@@ -61,7 +61,7 @@ Installing ripgrep...
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers ; un cache de taille bornée (`cache.max_size_mb`) qui garde ce que réinstaller et annuler demandent |
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
 | **Audite** | `audit` compare chaque fichier installé à son SHA-256 enregistré et dit d'où vient chaque paquet |
-| **Authentifie** | Registres signés en Ed25519 (`tap sign`, `tap add --key`) : modifications, retours en arrière et signatures expirées refusés ; politiques de confiance par registre (`tap policy` : compilations, hôtes) |
+| **Authentifie** | Registres signés en Ed25519 (`tap sign`, `tap add --key`) : modifications, retours en arrière et signatures expirées refusés ; plusieurs clés et un seuil ; politiques de confiance par registre (`tap policy` : compilations, hôtes) |
 | **Extrait en sécurité** | Aucun chemin ne sort du paquet : `..`, chemins absolus, liens hostiles et fichiers spéciaux sont refusés |
 | **Est transactionnel** | Staging, validation, puis activation ; un échec annule tout et remet la version précédente |
 | **Se souvient et annule** | État local dans SQLite, historique des opérations (`history`), et `rollback` pour annuler n'importe laquelle |

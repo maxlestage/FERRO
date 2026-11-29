@@ -21,7 +21,7 @@ use std::process::Command;
 
 use ferro_archive::{Options as ExtractOptions, extract};
 use ferro_model::{ArchiveFormat, PackageName, Tap, TapKind};
-use ferro_registry::{OFFICIAL_REGISTRY, Verified, is_registry, manifest, read_registry};
+use ferro_registry::{KeySet, OFFICIAL_REGISTRY, Verified, is_registry, manifest, read_registry};
 use ferro_security::{PublicKey, SecretKey, check_url};
 use serde::Serialize;
 
@@ -129,7 +129,7 @@ impl Ferro {
         verify(
             &tap.name,
             &self.tap_dir(&tap.name),
-            &PublicKey::parse(key)?,
+            &key_set(key)?,
             tap.signed_version,
         )
     }
@@ -173,15 +173,16 @@ impl Ferro {
             .ok_or_else(|| Error::UnknownTap(name.to_owned()))
     }
 
-    /// Changes the key a registry must be signed with: the registry as it is now
-    /// must verify with the new key. `None` makes it unsigned again (refused while
-    /// signatures are required).
+    /// Changes the keys a registry must be signed with (`ed25519:…`, or
+    /// `2 of ed25519:…, ed25519:…`): the registry as it is now must verify with
+    /// them. `None` makes it unsigned again (refused while signatures are
+    /// required).
     pub fn tap_key(&mut self, name: &str, key: Option<&str>) -> Result<Tap, Error> {
         self.lock()?;
         let tap = self.signed_or_plain(name)?;
         match key {
             Some(key) => {
-                let key = PublicKey::parse(key)?;
+                let key = key_set(key)?;
                 let verified = verify(name, &self.tap_dir(name), &key, tap.signed_version)?;
                 self.db.set_tap_key(name, Some(&key.to_string()))?;
                 self.db.saw_tap_version(name, verified.version)?;
@@ -275,7 +276,7 @@ impl Ferro {
         if RESERVED.contains(&name.as_str()) {
             return Err(Error::TapReserved(name));
         }
-        let key = key.map(PublicKey::parse).transpose()?;
+        let key = key.map(key_set).transpose()?;
         if key.is_none() && self.config.security.require_signatures {
             return Err(Error::SignatureRequired(name));
         }
@@ -392,7 +393,7 @@ impl Ferro {
 
     fn refresh(&self, tap: &Tap) -> Result<usize, Error> {
         let destination = self.tap_dir(&tap.name);
-        let key = tap.key.as_deref().map(PublicKey::parse).transpose()?;
+        let key = tap.key.as_deref().map(key_set).transpose()?;
         if tap.kind != TapKind::Local {
             let staging = self.fetch(&tap.name, tap.kind, &tap.source)?;
             // A signed registry is replaced only by a newer copy that verifies.
@@ -475,7 +476,7 @@ impl Ferro {
 }
 
 /// Checks the signature of the registry `name` in `directory`.
-fn verify(name: &str, directory: &Path, key: &PublicKey, seen: u64) -> Result<Verified, Error> {
+fn verify(name: &str, directory: &Path, key: &KeySet, seen: u64) -> Result<Verified, Error> {
     manifest::verify(directory, key, seen, ferro_db::now()).map_err(|problem| Error::Untrusted {
         name: name.to_owned(),
         problem,
@@ -511,6 +512,25 @@ fn read_key(path: &Path) -> Result<SecretKey, Error> {
 /// The public key of the signing key saved in `path`.
 pub fn public_key(path: &Path) -> Result<PublicKey, Error> {
     Ok(read_key(path)?.public())
+}
+
+/// The keys a registry is trusted with, as recorded (`ed25519:…`, or
+/// `2 of ed25519:…, ed25519:…`).
+pub(crate) fn key_set(text: &str) -> Result<KeySet, Error> {
+    KeySet::parse(text).map_err(|problem| match problem {
+        ferro_registry::TrustError::Signature(error) => Error::Signature(error),
+        other => Error::Keys(other),
+    })
+}
+
+/// Adds the signature of the key saved in `key` to the registry in `directory`,
+/// signed as it is (for a registry trusted with several keys).
+pub fn cosign_registry(directory: &Path, key: &Path) -> Result<Verified, Error> {
+    let key = read_key(key)?;
+    manifest::cosign(directory, &key, ferro_db::now()).map_err(|problem| Error::Sign {
+        directory: directory.display().to_string(),
+        problem,
+    })
 }
 
 /// Signs the registry in `directory` with the key saved in `key`, for `days`.

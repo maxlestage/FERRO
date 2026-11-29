@@ -77,9 +77,14 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     directory,
                     key,
                     days,
+                    add,
                 },
         } => {
-            let signed = ferro_core::sign_registry(directory, key, *days)?;
+            let signed = if *add {
+                ferro_core::cosign_registry(directory, key)?
+            } else {
+                ferro_core::sign_registry(directory, key, *days)?
+            };
             if out.json {
                 out.json(&signed);
             } else {
@@ -360,9 +365,14 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     out.taps(&taps);
                 }
             }
-            TapCommand::Add { name, source, key } => {
+            TapCommand::Add {
+                name,
+                source,
+                key,
+                threshold,
+            } => {
                 out.step(&format!("Fetching {source}..."));
-                let info = ferro.tap_add(name, source, key.as_deref())?;
+                let info = ferro.tap_add(name, source, key_set(key, *threshold).as_deref())?;
                 if out.json {
                     out.json(&info);
                 } else {
@@ -421,8 +431,18 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     out.policy(&tap);
                 }
             }
-            TapCommand::Key { name, key, remove } => {
-                let tap = ferro.tap_key(name, if *remove { None } else { key.as_deref() })?;
+            TapCommand::Key {
+                name,
+                key,
+                threshold,
+                remove,
+            } => {
+                let keys = if *remove {
+                    None
+                } else {
+                    key_set(key, *threshold)
+                };
+                let tap = ferro.tap_key(name, keys.as_deref())?;
                 if out.json {
                     out.json(&tap);
                 } else {
@@ -800,4 +820,41 @@ fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), 
 /// `linux x86_64`, even on a system FERRO does not support.
 fn ferro_platform_description() -> String {
     format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// The keys of a registry as FERRO records them: one key, or `N of key, key…` (all
+/// of them when no threshold is given); `None` without any key.
+fn key_set(keys: &[String], threshold: Option<usize>) -> Option<String> {
+    match (keys, threshold) {
+        ([], _) => None,
+        ([key], None | Some(1)) => Some(key.clone()),
+        (keys, threshold) => Some(format!(
+            "{} of {}",
+            threshold.unwrap_or(keys.len()),
+            keys.join(", ")
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_set;
+
+    #[test]
+    fn keys_are_recorded_with_their_threshold() {
+        let keys = |list: &[&str]| list.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>();
+        assert_eq!(key_set(&[], Some(2)), None);
+        assert_eq!(
+            key_set(&keys(&["ed25519:a"]), None).as_deref(),
+            Some("ed25519:a")
+        );
+        assert_eq!(
+            key_set(&keys(&["ed25519:a", "ed25519:b"]), None).as_deref(),
+            Some("2 of ed25519:a, ed25519:b")
+        );
+        assert_eq!(
+            key_set(&keys(&["ed25519:a", "ed25519:b"]), Some(1)).as_deref(),
+            Some("1 of ed25519:a, ed25519:b")
+        );
+    }
 }

@@ -8,11 +8,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
-use ferro_security::PublicKey;
 
 pub mod manifest;
 
-pub use manifest::{MANIFEST, SIGNATURE, TrustError, Verified};
+pub use manifest::{KeySet, MANIFEST, SIGNATURE, TrustError, Verified};
 
 include!(concat!(env!("OUT_DIR"), "/official.rs"));
 
@@ -69,8 +68,8 @@ struct Registry {
 /// Which registries must be signed, and with which keys.
 #[derive(Clone, Debug, Default)]
 pub struct Trust {
-    /// The key of each signed registry, and the highest manifest version seen.
-    pub keys: HashMap<String, (PublicKey, u64)>,
+    /// The keys of each signed registry, and the highest manifest version seen.
+    pub keys: HashMap<String, (KeySet, u64)>,
     /// Leave out the registries that are not signed.
     pub require_signatures: bool,
     /// Now, in seconds since the Unix epoch: for expiry dates.
@@ -529,7 +528,9 @@ bin = ["{name}"]
             now,
             ..Trust::default()
         };
-        trust.keys.insert("signed".to_owned(), (key.public(), 0));
+        trust
+            .keys
+            .insert("signed".to_owned(), (KeySet::from(key.public()), 0));
 
         let set = RegistrySet::load_trusted(dir.path(), &trust);
         assert!(set.warnings().is_empty(), "{:?}", set.warnings());
