@@ -39,6 +39,9 @@ pub enum RollbackAction {
 pub struct Rollback {
     pub target: TransactionRecord,
     pub action: RollbackAction,
+    /// The version to restore has no binary for this machine: it is built from
+    /// source (which must be accepted, like any build).
+    pub build: bool,
 }
 
 impl Ferro {
@@ -145,7 +148,15 @@ impl Ferro {
             }
             _ => return Err(Error::NoSnapshot { id }),
         };
-        Ok(Rollback { target, action })
+        let build = match &action {
+            RollbackAction::Restore { formula, .. } => formula.binary_for(self.platform).is_none(),
+            RollbackAction::Remove { .. } => false,
+        };
+        Ok(Rollback {
+            target,
+            action,
+            build,
+        })
     }
 
     /// Undoes an operation as [`plan_rollback`](Self::plan_rollback) decided.
@@ -171,13 +182,19 @@ impl Ferro {
                 explicit,
                 ..
             } => {
+                if rollback.build && !self.config.build.enabled {
+                    return Err(Error::BuildsDisabled {
+                        name: formula.package.name.clone(),
+                    });
+                }
                 let downloader = self.downloader()?;
                 let cache = self
                     .config
                     .cache
                     .enabled
                     .then(|| ArtifactCache::new(self.paths.cache()));
-                let installer = Installer::new(&self.paths, &downloader, cache, self.platform);
+                let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
+                    .with_jobs(self.config.build.jobs as usize);
                 let request = Request {
                     formula,
                     registry,
@@ -185,6 +202,7 @@ impl Ferro {
                     force: false,
                     upgrade: true,
                     reverts: Some(id),
+                    build: rollback.build,
                 };
                 Ok(Some(installer.install(&mut self.db, request, progress)?))
             }

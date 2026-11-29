@@ -155,7 +155,15 @@ impl Ferro {
             .cache
             .enabled
             .then(|| ArtifactCache::new(self.paths.cache()));
-        let installer = Installer::new(&self.paths, &downloader, cache, self.platform);
+        if let Some(step) = plan.builds().next()
+            && !self.config.build.enabled
+        {
+            return Err(Error::BuildsDisabled {
+                name: step.formula.package.name.clone(),
+            });
+        }
+        let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
+            .with_jobs(self.config.build.jobs as usize);
         let mut installed = Vec::new();
         for step in &plan.steps {
             let request = Request {
@@ -167,6 +175,7 @@ impl Ferro {
                 // too old for what needs it).
                 upgrade: plan.upgrade || step.replaces.is_some(),
                 reverts: None,
+                build: step.build,
             };
             installed.push(installer.install(&mut self.db, request, progress)?);
         }
@@ -179,6 +188,20 @@ impl Ferro {
             timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
             retries: self.config.download.retries,
         })?)
+    }
+
+    /// The commands a build of `formula` runs, as they are shown before it runs.
+    pub fn build_steps(&self, formula: &Formula) -> Result<Vec<String>, Error> {
+        let build = formula.build.as_ref().ok_or_else(|| Error::NotBuildable {
+            name: formula.package.name.clone(),
+        })?;
+        let jobs = match self.config.build.jobs {
+            0 => ferro_build::default_jobs(),
+            jobs => jobs as usize,
+        };
+        let steps = ferro_build::steps(build, jobs)
+            .map_err(|e| Error::Install(ferro_installer::InstallError::Build(e)))?;
+        Ok(steps.iter().map(ToString::to_string).collect())
     }
 
     /// Reads the registries again (after a tap was added, removed or refreshed).

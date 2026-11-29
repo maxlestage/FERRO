@@ -55,6 +55,8 @@ pub enum InstallError {
     #[error("the formula of {name} is not usable: {problem}")]
     Formula { name: String, problem: String },
     #[error(transparent)]
+    Build(#[from] ferro_build::BuildError),
+    #[error(transparent)]
     Download(#[from] DownloadError),
     #[error(transparent)]
     Integrity(#[from] SecurityError),
@@ -89,6 +91,8 @@ pub enum Step {
     Cached,
     Verify,
     Extract,
+    /// Building from source.
+    Build,
     Install,
 }
 
@@ -122,6 +126,9 @@ pub struct Request<'a> {
     pub upgrade: bool,
     /// The operation this installation undoes (`ferro rollback`).
     pub reverts: Option<i64>,
+    /// Build it from source instead of installing a precompiled artifact. The caller
+    /// decides (and has the user accept it): the installer never builds on its own.
+    pub build: bool,
 }
 
 /// Undoes what a transaction did, in reverse order, unless it is committed.
@@ -155,6 +162,8 @@ pub struct Installer<'a> {
     /// `None`: artifacts are not kept.
     cache: Option<ArtifactCache>,
     platform: Platform,
+    /// Parallel jobs of a build.
+    jobs: usize,
 }
 
 impl<'a> Installer<'a> {
@@ -169,7 +178,16 @@ impl<'a> Installer<'a> {
             downloader,
             cache,
             platform,
+            jobs: ferro_build::default_jobs(),
         }
+    }
+
+    /// Builds with `jobs` parallel jobs (0: the processors of the machine).
+    pub fn with_jobs(mut self, jobs: usize) -> Self {
+        if jobs > 0 {
+            self.jobs = jobs;
+        }
+        self
     }
 
     /// Installs a package; every change is undone if a step fails.
@@ -207,6 +225,7 @@ impl<'a> Installer<'a> {
         // Staging and backup directories never outlive the transaction.
         let _ = fs::remove_dir_all(self.staging(transaction));
         let _ = fs::remove_dir_all(self.backup(transaction));
+        let _ = fs::remove_dir_all(self.sources(transaction));
         match &result {
             Ok(package) => {
                 db.finish(transaction, TransactionStatus::Committed, None)?;
@@ -288,51 +307,23 @@ impl<'a> Installer<'a> {
         let formula = request.formula;
         let name = formula.package.name.as_str();
         let version = formula.package.version.as_str();
-        let binary = formula
-            .binary_for(self.platform)
-            .ok_or_else(|| InstallError::NoBinary {
-                name: name.to_owned(),
-                platform: self.platform,
-            })?;
-        let formula_problem = |problem: String| InstallError::Formula {
-            name: name.to_owned(),
-            problem,
-        };
-        let digest =
-            Sha256Hex::parse(&binary.sha256).map_err(|e| formula_problem(e.to_string()))?;
-        let format = binary
-            .format()
-            .ok_or_else(|| formula_problem("the format of its artifact is unknown".to_owned()))?;
-
-        // 1. The artifact: from the cache, or downloaded and verified.
-        let artifact = self.artifact(name, &binary.url, &digest, progress)?;
-
-        // 2. Extracted into a staging directory, never in place.
-        progress.step(name, Step::Extract);
         let staging = self.staging(transaction);
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;
-        if format == ArchiveFormat::Binary {
-            // A bare executable: the file is the command.
-            let target = staging.join(&formula.install.bin[0]);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
-            }
-            fs::copy(&artifact.path, &target).map_err(|e| io_error("copy", &target, e))?;
+
+        // 1 to 2. The files of the package, in a staging directory, never in place:
+        // a precompiled artifact extracted, or a build from source.
+        let (bin_paths, source_url, digest) = if request.build {
+            self.build(request, transaction, &staging, progress)?
         } else {
-            let options = ExtractOptions {
-                strip_components: binary.strip_components,
-                ..ExtractOptions::default()
-            };
-            extract(&artifact.path, format, &staging, &options)?;
-        }
-        artifact.discard();
+            self.unpack(request, &staging, progress)?
+        };
 
         // 3. Validated: every declared command is there, inside the package.
         let root = staging
             .canonicalize()
             .map_err(|e| io_error("open", &staging, e))?;
-        for bin in &formula.install.bin {
+        for bin in &bin_paths {
             let missing = || InstallError::MissingCommand {
                 name: name.to_owned(),
                 bin: bin.clone(),
@@ -404,7 +395,7 @@ impl<'a> Installer<'a> {
                 });
             }
         }
-        for (bin, command) in formula.install.bin.iter().zip(commands) {
+        for (bin, command) in bin_paths.iter().zip(commands) {
             let link = bin_dir.join(command);
             ferro_platform::symlink(&destination.join(bin), &link)
                 .map_err(|e| io_error("link", &link, e))?;
@@ -421,7 +412,7 @@ impl<'a> Installer<'a> {
             license: formula.package.license.clone(),
             homepage: formula.package.homepage.clone(),
             registry: request.registry.to_owned(),
-            source_url: binary.url.clone(),
+            source_url,
             sha256: digest.as_str().to_owned(),
             // Reinstalling a package the user asked for keeps it "asked for".
             explicit: request.explicit || previous.is_some_and(|p| p.explicit),
@@ -450,6 +441,123 @@ impl<'a> Installer<'a> {
         db.record_installed(&package)?;
         undo.commit();
         Ok(package)
+    }
+
+    /// The precompiled artifact of the package for this platform, extracted into
+    /// `staging`. Returns the paths of the commands, the address and the digest.
+    fn unpack(
+        &self,
+        request: Request<'_>,
+        staging: &Path,
+        progress: &mut dyn Progress,
+    ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
+        let formula = request.formula;
+        let name = formula.package.name.as_str();
+        let binary = formula
+            .binary_for(self.platform)
+            .ok_or_else(|| InstallError::NoBinary {
+                name: name.to_owned(),
+                platform: self.platform,
+            })?;
+        let formula_problem = |problem: String| InstallError::Formula {
+            name: name.to_owned(),
+            problem,
+        };
+        let digest =
+            Sha256Hex::parse(&binary.sha256).map_err(|e| formula_problem(e.to_string()))?;
+        let format = binary
+            .format()
+            .ok_or_else(|| formula_problem("the format of its artifact is unknown".to_owned()))?;
+        // The artifact: from the cache, or downloaded and verified.
+        let artifact = self.artifact(name, &binary.url, &digest, progress)?;
+        progress.step(name, Step::Extract);
+        if format == ArchiveFormat::Binary {
+            // A bare executable: the file is the command.
+            let target = staging.join(&formula.install.bin[0]);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
+            }
+            fs::copy(&artifact.path, &target).map_err(|e| io_error("copy", &target, e))?;
+        } else {
+            let options = ExtractOptions {
+                strip_components: binary.strip_components,
+                ..ExtractOptions::default()
+            };
+            extract(&artifact.path, format, staging, &options)?;
+        }
+        artifact.discard();
+        Ok((formula.install.bin.clone(), binary.url.clone(), digest))
+    }
+
+    /// The package built from its sources: the source archive verified and extracted,
+    /// the build run, its artifacts copied into `staging` under their file names.
+    fn build(
+        &self,
+        request: Request<'_>,
+        transaction: i64,
+        staging: &Path,
+        progress: &mut dyn Progress,
+    ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
+        let formula = request.formula;
+        let name = formula.package.name.as_str();
+        let version = formula.package.version.as_str();
+        let formula_problem = |problem: &str| InstallError::Formula {
+            name: name.to_owned(),
+            problem: problem.to_owned(),
+        };
+        let build = formula
+            .build
+            .as_ref()
+            .ok_or_else(|| formula_problem("it has no [build]"))?;
+        let source = formula
+            .source
+            .as_ref()
+            .ok_or_else(|| formula_problem("it has no [source]"))?;
+        let url = source
+            .url
+            .as_deref()
+            .ok_or_else(|| formula_problem("source.url is missing"))?;
+        let digest = Sha256Hex::parse(source.sha256.as_deref().unwrap_or(""))
+            .map_err(|e| formula_problem(&e.to_string()))?;
+        let format = ArchiveFormat::from_url(url)
+            .ok_or_else(|| formula_problem("the format of its source archive is unknown"))?;
+        ferro_build::tool_available(build)?;
+        let steps = ferro_build::steps(build, self.jobs)?;
+
+        // The sources: verified like any artifact, extracted safely.
+        let archive = self.artifact(name, url, &digest, progress)?;
+        progress.step(name, Step::Extract);
+        let sources = self.sources(transaction);
+        let _ = fs::remove_dir_all(&sources);
+        extract(&archive.path, format, &sources, &ExtractOptions::default())?;
+        archive.discard();
+        let root = single_directory(&sources);
+
+        progress.step(name, Step::Build);
+        let options = ferro_build::Options {
+            jobs: self.jobs,
+            log: self
+                .paths
+                .logs()
+                .join(format!("build-{name}-{version}.log")),
+            label: format!("{name} {version}"),
+        };
+        tracing::info!(package = name, version, "building from source");
+        ferro_build::run(build, &root, &steps, &options)?;
+        ferro_build::collect(&root, &formula.install.artifacts, staging)?;
+        let _ = fs::remove_dir_all(&sources);
+        // A built package holds its artifacts by file name.
+        let bins = formula
+            .install
+            .bin
+            .iter()
+            .filter_map(|bin| command_name(bin).map(str::to_owned))
+            .collect();
+        Ok((bins, url.to_owned(), digest))
+    }
+
+    fn sources(&self, transaction: i64) -> PathBuf {
+        self.paths.tmp().join(format!("txn-{transaction}-sources"))
     }
 
     /// The verified artifact of a package.
@@ -575,6 +683,21 @@ impl<'a> Installer<'a> {
         let _ = fs::remove_dir(&own);
         db.forget_installed(&package.name)?;
         Ok(())
+    }
+}
+
+/// The only directory inside `directory`, if that is all it holds (source archives
+/// usually wrap everything in one); `directory` otherwise.
+fn single_directory(directory: &Path) -> PathBuf {
+    let entries: Vec<PathBuf> = fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    match entries.as_slice() {
+        [only] if only.is_dir() => only.clone(),
+        _ => directory.to_path_buf(),
     }
 }
 

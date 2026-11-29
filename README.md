@@ -37,10 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.5.** FERRO installs, verifies, records, upgrades, removes and rolls back
-> precompiled binaries, from its official registry and from the registries you add.
-> It is young: the catalog is small, and builds from source, signed registries,
-> services and bundles are the next phases of the
+> **Status: 0.6.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> packages, precompiled or built from source (Cargo, Make, CMake, Meson), from its
+> official registry and from the registries you add. It is young: the catalog is
+> small, and signed registries, isolated builds, services and bundles are the next
+> phases of the
 > [roadmap](docs/development/README.md#roadmap).
 
 ## What FERRO does
@@ -48,6 +49,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first |
+| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel; commands shown and accepted first (`--yes`), logs kept |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version |
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them |

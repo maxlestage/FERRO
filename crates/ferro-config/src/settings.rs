@@ -84,6 +84,25 @@ pub struct Ui {
     pub color: Color,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BuildSettings {
+    /// Allow building from source (`false` refuses every build: no code of a formula
+    /// ever runs).
+    pub enabled: bool,
+    /// Parallel jobs of a build; 0: the processors of the machine.
+    pub jobs: u32,
+}
+
+impl Default for BuildSettings {
+    fn default() -> Self {
+        BuildSettings {
+            enabled: true,
+            jobs: 0,
+        }
+    }
+}
+
 /// The configuration, with its defaults.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -91,6 +110,7 @@ pub struct Config {
     pub schema: u32,
     pub download: Download,
     pub cache: Cache,
+    pub build: BuildSettings,
     pub ui: Ui,
 }
 
@@ -100,6 +120,7 @@ impl Default for Config {
             schema: CONFIG_SCHEMA,
             download: Download::default(),
             cache: Cache::default(),
+            build: BuildSettings::default(),
             ui: Ui::default(),
         }
     }
@@ -107,7 +128,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 4] = [
+    pub const KEYS: [(&'static str, &'static str); 6] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -119,6 +140,14 @@ impl Config {
         (
             "cache.enabled",
             "keep verified artifacts to install them again without downloading (true or false)",
+        ),
+        (
+            "build.enabled",
+            "allow building packages from source (true or false)",
+        ),
+        (
+            "build.jobs",
+            "parallel jobs of a build, 0 for the processors of the machine (0 to 256)",
         ),
         ("ui.color", "colors in the terminal (auto, always or never)"),
     ];
@@ -176,6 +205,8 @@ impl Config {
             "download.timeout_secs" => self.download.timeout_secs.to_string(),
             "download.retries" => self.download.retries.to_string(),
             "cache.enabled" => self.cache.enabled.to_string(),
+            "build.enabled" => self.build.enabled.to_string(),
+            "build.jobs" => self.build.jobs.to_string(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
                 Color::Always => "always",
@@ -212,6 +243,17 @@ impl Config {
             }
             "cache.enabled" => {
                 self.cache.enabled = value.parse().map_err(|_| invalid("true or false"))?;
+            }
+            "build.enabled" => {
+                self.build.enabled = value.parse().map_err(|_| invalid("true or false"))?;
+            }
+            "build.jobs" => {
+                let expected = "a number from 0 to 256";
+                let jobs: u32 = value.parse().map_err(|_| invalid(expected))?;
+                if jobs > 256 {
+                    return Err(invalid(expected));
+                }
+                self.build.jobs = jobs;
             }
             "ui.color" => {
                 self.ui.color = match value {
@@ -276,6 +318,8 @@ mod tests {
             ("download.timeout_secs", "soon"),
             ("download.retries", "11"),
             ("cache.enabled", "yes"),
+            ("build.enabled", "maybe"),
+            ("build.jobs", "300"),
             ("ui.color", "blue"),
         ] {
             assert!(

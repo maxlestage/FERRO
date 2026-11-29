@@ -37,10 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.5.** FERRO instala, verifica, registra, actualiza, elimina y deshace
-> binarios precompilados, desde su registro oficial y desde los registros que añadas.
-> Es joven: el catálogo es pequeño, y la compilación desde el código fuente, los
-> registros firmados, los servicios y los bundles son las próximas fases de la
+> **Estado: 0.6.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
+> Meson), desde su registro oficial y desde los registros que añadas. Es joven: el
+> catálogo es pequeño, y los registros firmados, las compilaciones aisladas, los
+> servicios y los bundles son las próximas fases de la
 > [hoja de ruta](docs/development/README.md#roadmap).
 
 ## Lo que hace FERRO
@@ -48,6 +49,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Instala y elimina** | `install`, `uninstall`, `list`, `info`, con las dependencias instaladas primero |
+| **Compila desde el código fuente** | Cargo, Make, CMake, Meson o un comando, en paralelo; comandos mostrados y aceptados antes (`--yes`), registros guardados |
 | **Resuelve** | Requisitos de versión (`openssl >= 3`), paquetes instalados y fijados respetados, conflictos explicados |
 | **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión |
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza |

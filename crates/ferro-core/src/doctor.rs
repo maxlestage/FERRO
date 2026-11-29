@@ -178,6 +178,26 @@ impl Ferro {
             )
         });
 
+        // The tools packages may be built with.
+        let tools: Vec<String> = [
+            ("cargo", "--version"),
+            ("make", "--version"),
+            ("cmake", "--version"),
+            ("meson", "--version"),
+        ]
+        .into_iter()
+        .filter_map(|(tool, flag)| ferro_build::tool_version(tool, flag).map(|_| tool.to_owned()))
+        .collect();
+        checks.push(Check::new(
+            "build tools",
+            Status::Ok,
+            match (self.config.build.enabled, tools.is_empty()) {
+                (false, _) => "building from source is turned off".to_owned(),
+                (true, true) => "none found: only precompiled packages can be installed".to_owned(),
+                (true, false) => format!("{} (builds are not sandboxed)", tools.join(", ")),
+            },
+        ));
+
         let usage = ArtifactCache::new(self.paths.cache()).usage();
         checks.push(Check::new(
             "cache",

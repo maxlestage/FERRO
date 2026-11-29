@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.5 reads it.
+format. This is schema 1, as FERRO 0.6 reads it.
 
 ```toml
 schema = 1
@@ -56,10 +56,11 @@ commands = ["rg --version"]
 | `install.bin` | yes | The executables to put on the `PATH` |
 | `test.commands` | no | Commands that check the installation |
 
-A formula needs at least one `[[binary]]` or a `[source]`. FERRO 0.5 installs from
-`[[binary]]` only: `[source]` and `[build]` are read and checked, and used by the
-build engine of a later phase. `test.commands` is read too; nothing of a formula is
-executed in 0.5.
+A formula needs at least one `[[binary]]` or a `[source]` with a `[build]`. FERRO
+installs the binary of your platform when there is one, and builds from source
+otherwise (or with `ferro install --build-from-source`), after showing you the
+commands and asking you to accept them: see [Builds from source](#builds-from-source).
+`test.commands` is read, not run.
 
 ### Dependencies
 
@@ -103,6 +104,47 @@ Paths inside the package, after `strip_components`. The command is the file name
 `bin/rg` provides `rg`. A command belongs to one package: two packages cannot both
 provide `rg`.
 
+### Builds from source
+
+```toml
+[source]
+type = "archive"
+url = "https://example.org/tool-1.4.0.tar.gz"
+sha256 = "<the SHA-256 of the archive>"
+
+[build]
+system = "cargo"          # cargo, make, cmake, meson or custom
+# command = "./build.sh"  # for `custom` only: run with `sh -c`
+
+[install]
+artifacts = ["target/release/tool"]   # what the build produces, inside the sources
+bin = ["tool"]                        # each command is one of the artifacts
+```
+
+The archive is downloaded over HTTPS, verified against its SHA-256 and extracted
+safely, like a binary; when it holds a single directory, the build runs inside it.
+Then, with `N` parallel jobs (`build.jobs`, or the number of processors):
+
+| `system` | Commands |
+|---|---|
+| `cargo` | `cargo build --release --jobs N` |
+| `make` | `make -j N` |
+| `cmake` | `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`, then `cmake --build build --parallel N` |
+| `meson` | `meson setup build --buildtype=release`, then `meson compile -C build -j N` |
+| `custom` | `sh -c "<build.command>"` |
+
+The tool must be installed (`ferro doctor` lists the ones it finds). The build runs
+with an environment cleared down to `PATH`, `HOME`, the locale, the temporary
+directory, the compilers and toolchains (`CC`, `CXX`, `CARGO_HOME`, `RUSTUP_HOME`,
+…), plus `MAKEFLAGS=-jN` and `FERRO_BUILD=1`. Its whole output goes to
+`~/.ferro/logs/build-<name>-<version>.log`, and the end of it is shown when it fails.
+The files of `install.artifacts` are then copied into the package by file name: a
+built package holds `tool`, not `target/release/tool`. Only `archive` sources can be
+built for now.
+
+**A build runs code from the formula and from the sources with your rights, without
+a sandbox.** FERRO says so before every build and builds nothing you did not accept.
+
 ## Checks
 
 A formula is refused, with every problem listed, when:
@@ -114,7 +156,8 @@ A formula is refused, with every problem listed, when:
 - a binary is for a platform missing from `[platform]`, or two are for the same one;
 - the format of an artifact cannot be told;
 - `install.bin` is empty, names a command twice, or has a path that is absolute or contains `..`;
-- a dependency is not a valid name or requirement, is listed twice, or is the package itself.
+- a dependency is not a valid name or requirement, is listed twice, or is the package itself;
+- `[build]` has an unknown `system`, a `custom` build has no `command`, the `[source]` is missing or is not an `archive`, `install.artifacts` is empty or has a path outside the sources, or a command of `install.bin` is not one of the artifacts.
 
 ## Using your own formulas
 
