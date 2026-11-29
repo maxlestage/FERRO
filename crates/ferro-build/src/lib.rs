@@ -461,6 +461,11 @@ fn seatbelt_profile(writable: &[PathBuf], home: Option<&HomeView>, network: bool
             profile.push_str(&format!(" (subpath {})", quote(path)));
         }
         profile.push_str(")\n");
+        // The text encoding of the user, which Apple's tools read at start.
+        profile.push_str(&format!(
+            "(allow file-read* (literal {}))\n",
+            quote(&home.home.join(".CFUserTextEncoding"))
+        ));
         for file in &home.masked {
             profile.push_str(&format!("(deny file-read* (literal {}))\n", quote(file)));
         }
