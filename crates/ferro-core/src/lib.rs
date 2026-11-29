@@ -163,7 +163,9 @@ impl Ferro {
                 registry: &step.registry,
                 explicit: step.explicit,
                 force: plan.force,
-                upgrade: plan.upgrade,
+                // A version the plan decided to replace (an upgrade, or a dependency
+                // too old for what needs it).
+                upgrade: plan.upgrade || step.replaces.is_some(),
                 reverts: None,
             };
             installed.push(installer.install(&mut self.db, request, progress)?);
