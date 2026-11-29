@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.9 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.10 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
 you add, signed or not.
 
@@ -194,6 +194,8 @@ ferro tap list
 ferro tap add <name> <source> [--key <public key>]
 ferro tap info <name>
 ferro tap verify <name>
+ferro tap policy <name> [--builds allow|deny] [--hosts github.com,…|any]
+ferro tap key <name> <public key> | --remove
 ferro tap update [name]
 ferro tap remove <name> [--force]
 ferro tap sign <directory> --key <file> [--days 90]
@@ -250,6 +252,27 @@ SHA-256, a version one higher than the previous one, and an expiry date) and
 again after any change and before the expiry. Keep the key file secret, out of the
 repository: whoever has it can sign in your name. See
 [the format](../formulas/README.md#signed-registries).
+
+### Trust policies
+
+Each registry added with `ferro tap add` has a policy, shown by `ferro tap policy
+<name>` and `ferro tap info`:
+
+| Policy | Default | Effect |
+|---|---|---|
+| `--builds allow\|deny` | `allow` | `deny`: its formulas are never built from source, only precompiled binaries are installed from it |
+| `--hosts a.org,b.org` | any HTTPS host | Its artifacts (binaries, and source archives when built) must come from these hosts or their subdomains: `github.com` allows `objects.github.com`, not `evilgithub.com`. `--hosts any` lifts it |
+
+A package the policy refuses is refused when the plan is made, before anything is
+downloaded, with the reason; this holds for `install`, `upgrade` and `rollback`.
+`ferro audit` points out installed packages that the policy no longer allows. The
+host is the one of the address in the formula: a redirection it leads to (GitHub
+releases redirect to their storage) is followed as usual, over HTTPS only.
+
+`ferro tap key <name> <public key>` changes the key of a registry: the registry as it
+is on disk must verify with the new key (sign it again with the new key first), and
+its manifest version keeps going up. `--remove` makes it unsigned again, which is
+refused while `security.require_signatures` is on.
 
 ## `ferro key generate|public <file>`
 
@@ -352,7 +375,7 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.9 yet
+## Not in 0.10 yet
 
 `formula`, `services`, `bundle`, `ui` and `completions` belong to the next
 phases: see the

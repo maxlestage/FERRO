@@ -191,6 +191,29 @@ pub enum TapCommand {
     /// Check the signature of a signed registry now
     #[command(arg_required_else_help = true)]
     Verify { name: String },
+    /// Show or change the trust policy of a registry
+    #[command(arg_required_else_help = true)]
+    Policy {
+        name: String,
+        /// Whether its formulas may be built from source
+        #[arg(long, value_name = "allow|deny", value_parser = ["allow", "deny"])]
+        builds: Option<String>,
+        /// The hosts its artifacts may come from, comma-separated (their subdomains
+        /// too); `any` for any HTTPS host
+        #[arg(long, value_name = "HOSTS", value_delimiter = ',')]
+        hosts: Option<Vec<String>>,
+    },
+    /// Change the key a registry is signed with (it must verify with the new one)
+    #[command(arg_required_else_help = true)]
+    Key {
+        name: String,
+        /// The new public key (`ed25519:…`)
+        #[arg(required_unless_present = "remove", conflicts_with = "remove")]
+        key: Option<String>,
+        /// Make the registry unsigned again
+        #[arg(long)]
+        remove: bool,
+    },
     /// Sign a registry you publish (writes ferro-registry.toml and ferro-registry.sig)
     #[command(arg_required_else_help = true)]
     Sign {

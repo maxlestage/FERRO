@@ -180,6 +180,14 @@ impl Ferro {
                 _ => {}
             }
         }
+        if let Some(formula) = package
+            .formula
+            .as_deref()
+            .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+            && let Some(reason) = self.policy_refusal(registry, &formula, package.built)?
+        {
+            warn(&mut audit, format!("no longer allowed: {reason}"));
+        }
         if package.built {
             audit
                 .notes

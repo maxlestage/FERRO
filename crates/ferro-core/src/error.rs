@@ -73,6 +73,10 @@ pub enum Error {
         "registry `{0}` is not signed, and security.require_signatures is on: add it with --key <public key>"
     )]
     SignatureRequired(String),
+    #[error("{name} cannot be installed: {reason}")]
+    Policy { name: String, reason: String },
+    #[error("`{0}` is not a host name (e.g. github.com)")]
+    InvalidHost(String),
     #[error("registry `{0}` is not signed: it was added without --key")]
     TapNotSigned(String),
     #[error("{0} already exists: FERRO does not overwrite a key")]
