@@ -85,6 +85,8 @@ impl Ferro {
                 updated_at: 0,
                 key: None,
                 signed_version: 0,
+                allow_builds: true,
+                hosts: None,
             },
             formulas: official_count,
             warnings: Vec::new(),
@@ -130,6 +132,111 @@ impl Ferro {
             &PublicKey::parse(key)?,
             tap.signed_version,
         )
+    }
+
+    /// Changes the trust policy of a registry: builds from source allowed or not, and
+    /// the hosts its artifacts may come from (`Some(empty)`: any host again).
+    pub fn tap_policy(
+        &mut self,
+        name: &str,
+        allow_builds: Option<bool>,
+        hosts: Option<Vec<String>>,
+    ) -> Result<Tap, Error> {
+        self.lock()?;
+        let tap = self.signed_or_plain(name)?;
+        let allow_builds = allow_builds.unwrap_or(tap.allow_builds);
+        let hosts = match hosts {
+            None => tap.hosts.clone(),
+            Some(hosts) if hosts.is_empty() => None,
+            Some(hosts) => {
+                let mut clean = Vec::new();
+                for host in hosts {
+                    let host = host.trim().trim_start_matches("*.").to_ascii_lowercase();
+                    let valid = !host.is_empty()
+                        && host
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+                    if !valid {
+                        return Err(Error::InvalidHost(host));
+                    }
+                    if !clean.contains(&host) {
+                        clean.push(host);
+                    }
+                }
+                Some(clean)
+            }
+        };
+        self.db
+            .set_tap_policy(name, allow_builds, hosts.as_deref())?;
+        self.db
+            .tap(name)?
+            .ok_or_else(|| Error::UnknownTap(name.to_owned()))
+    }
+
+    /// Changes the key a registry must be signed with: the registry as it is now
+    /// must verify with the new key. `None` makes it unsigned again (refused while
+    /// signatures are required).
+    pub fn tap_key(&mut self, name: &str, key: Option<&str>) -> Result<Tap, Error> {
+        self.lock()?;
+        let tap = self.signed_or_plain(name)?;
+        match key {
+            Some(key) => {
+                let key = PublicKey::parse(key)?;
+                let verified = verify(name, &self.tap_dir(name), &key, tap.signed_version)?;
+                self.db.set_tap_key(name, Some(&key.to_string()))?;
+                self.db.saw_tap_version(name, verified.version)?;
+            }
+            None if self.config.security.require_signatures => {
+                return Err(Error::SignatureRequired(name.to_owned()));
+            }
+            None => self.db.set_tap_key(name, None)?,
+        }
+        self.reload_registries();
+        self.db
+            .tap(name)?
+            .ok_or_else(|| Error::UnknownTap(name.to_owned()))
+    }
+
+    fn signed_or_plain(&self, name: &str) -> Result<Tap, Error> {
+        if name == OFFICIAL_REGISTRY {
+            return Err(Error::OfficialTap);
+        }
+        self.db
+            .tap(name)?
+            .ok_or_else(|| Error::UnknownTap(name.to_owned()))
+    }
+
+    /// Whether the policy of `registry` lets `formula` be installed this way (built
+    /// from source or not); the reason when it does not.
+    pub(crate) fn policy_refusal(
+        &self,
+        registry: &str,
+        formula: &ferro_model::Formula,
+        build: bool,
+    ) -> Result<Option<String>, Error> {
+        let Some(tap) = self.db.tap(registry)? else {
+            return Ok(None);
+        };
+        if build && !tap.allow_builds {
+            return Ok(Some(format!(
+                "the policy of registry `{registry}` does not allow builds from source (`ferro tap policy {registry} --builds allow`)"
+            )));
+        }
+        let url = if build {
+            formula.source.as_ref().and_then(|s| s.url.clone())
+        } else {
+            formula.binary_for(self.platform).map(|b| b.url.clone())
+        };
+        if let (Some(allowed), Some(url)) = (&tap.hosts, url) {
+            let host = ferro_security::url_host(&url).unwrap_or_default();
+            if !ferro_model::host_allowed(&host, allowed) {
+                return Ok(Some(format!(
+                    "{url} is not on a host the policy of registry `{registry}` allows ({})",
+                    allowed.join(", ")
+                )));
+            }
+        }
+        Ok(None)
     }
 
     /// Checks the signature of a registry now (`ferro tap verify`).

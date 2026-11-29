@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.9 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.10 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -44,6 +44,10 @@ What FERRO 0.9 guarantees, and what it does not yet. To report a vulnerability, 
   one already seen (rollback) and an expired one (frozen metadata) are refused, and
   the whole registry is left out. `security.require_signatures` leaves out every
   unsigned registry. Signing keys are created readable by their owner only.
+- **Trust policies.** Each registry can be denied builds from source and limited to
+  the hosts its artifacts may come from (`ferro tap policy`); refused packages are
+  refused before anything is downloaded. The key of a signed registry is rotated
+  with `ferro tap key`, only to a key the registry verifies with.
 - **Provenance and audit.** Every installed package records where it comes from (its
   registry, the key that registry was signed with, its artifact and digest, built or
   not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,
@@ -67,10 +71,11 @@ What FERRO 0.9 guarantees, and what it does not yet. To report a vulnerability, 
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, so they are as trustworthy as the binary. Registries added
   without `--key` and formula files are trusted as you trust their author and the
-  HTTPS server they come from. A signed registry has one key: there are no delegated
-  roles, thresholds of several keys or key rotation inside the registry yet (to change
-  keys, add the registry again with the new one), and artifacts are not signed on
-  their own, only through the formulas that name them.
+  HTTPS server they come from. A signed registry has one key at a time: there are no
+  delegated roles or thresholds of several keys, and a rotation (`ferro tap key`) is
+  decided by you, not announced by the registry. Artifacts are authenticated through
+  the signed manifest that carries the digest of their formula (as TUF's targets
+  metadata does), not by a signature of their own.
 - **Isolation where the system offers none.** Without bubblewrap (or where user
   namespaces are turned off), a build runs with your rights and can read and write
   what you can: FERRO states it before each build, in the build log and in

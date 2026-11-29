@@ -28,7 +28,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -112,6 +112,12 @@ const MIGRATIONS: [&str; 6] = [
         digest  TEXT NOT NULL,
         PRIMARY KEY (package, path)
     );
+",
+    "
+    -- Trust policies of registries: builds from source allowed or not, and the
+    -- hosts their artifacts may come from (comma-separated; NULL: any).
+    ALTER TABLE taps ADD COLUMN allow_builds INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE taps ADD COLUMN hosts TEXT;
 ",
 ];
 
@@ -393,6 +399,29 @@ impl Database {
         Ok(())
     }
 
+    /// Changes the trust policy of a registry.
+    pub fn set_tap_policy(
+        &self,
+        name: &str,
+        allow_builds: bool,
+        hosts: Option<&[String]>,
+    ) -> Result<(), DbError> {
+        self.connection.execute(
+            "UPDATE taps SET allow_builds = ?1, hosts = ?2 WHERE name = ?3",
+            params![allow_builds, hosts.map(|hosts| hosts.join(",")), name],
+        )?;
+        Ok(())
+    }
+
+    /// Changes the key a registry must be signed with (`None`: unsigned).
+    pub fn set_tap_key(&self, name: &str, key: Option<&str>) -> Result<(), DbError> {
+        self.connection.execute(
+            "UPDATE taps SET key = ?1 WHERE name = ?2",
+            params![key, name],
+        )?;
+        Ok(())
+    }
+
     /// Notes the version of a signed manifest that was verified. It only goes up.
     pub fn saw_tap_version(&self, name: &str, version: u64) -> Result<(), DbError> {
         self.connection.execute(
@@ -434,7 +463,8 @@ impl Database {
         params: P,
     ) -> Result<Vec<Tap>, DbError> {
         let mut statement = self.connection.prepare(&format!(
-            "SELECT name, kind, source, added_at, updated_at, key, signed_version FROM taps {clause}"
+            "SELECT name, kind, source, added_at, updated_at, key, signed_version, allow_builds, hosts
+             FROM taps {clause}"
         ))?;
         let taps = statement
             .query_map(params, |row| {
@@ -447,6 +477,10 @@ impl Database {
                     updated_at: row.get(4)?,
                     key: row.get(5)?,
                     signed_version: row.get::<_, i64>(6)?.max(0) as u64,
+                    allow_builds: row.get(7)?,
+                    hosts: row
+                        .get::<_, Option<String>>(8)?
+                        .map(|hosts| hosts.split(',').map(str::to_owned).collect()),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -802,6 +836,18 @@ mod tests {
         db.saw_tap_version("community", 5).unwrap();
         assert_eq!(db.tap("community").unwrap().unwrap().signed_version, 5);
         assert_eq!(db.tap("mine").unwrap().unwrap().key, None);
+        // Policies and keys change.
+        let mine = db.tap("mine").unwrap().unwrap();
+        assert!(mine.allow_builds && mine.hosts.is_none());
+        let hosts = ["github.com".to_owned(), "example.org".to_owned()];
+        db.set_tap_policy("mine", false, Some(&hosts)).unwrap();
+        db.set_tap_key("mine", Some("ed25519:def")).unwrap();
+        let mine = db.tap("mine").unwrap().unwrap();
+        assert!(!mine.allow_builds);
+        assert_eq!(mine.hosts.as_deref(), Some(&hosts[..]));
+        assert_eq!(mine.key.as_deref(), Some("ed25519:def"));
+        db.set_tap_policy("mine", true, None).unwrap();
+        assert_eq!(db.tap("mine").unwrap().unwrap().hosts, None);
         db.touch_tap("community").unwrap();
         let names: Vec<String> = db.taps().unwrap().into_iter().map(|t| t.name).collect();
         assert_eq!(names, ["community", "mine"]);

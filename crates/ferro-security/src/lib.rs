@@ -181,6 +181,18 @@ pub enum UrlError {
     Credentials(String),
 }
 
+/// The host of an address, lowercase, without port or credentials.
+pub fn url_host(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => format!("[{}]", rest.split_once(']')?.0),
+        None => authority.split(':').next()?.to_owned(),
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 /// Checks that FERRO may download from `url`: HTTPS only. Plain HTTP is accepted for
 /// this machine alone (`localhost`, `127.0.0.1`, `[::1]`), where nobody is in the
 /// middle: a registry being developed, or a test.
@@ -252,6 +264,12 @@ mod tests {
         ));
         // A host that only looks local.
         assert!(check_url("http://127.0.0.1@example.org/a").is_err());
+        assert_eq!(
+            url_host("https://GitHub.com:443/a?b").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(url_host("http://[::1]:9/a").as_deref(), Some("[::1]"));
+        assert_eq!(url_host("nothing"), None);
     }
 
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";

@@ -381,6 +381,47 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     out.signed(name, &verified);
                 }
             }
+            TapCommand::Policy {
+                name,
+                builds,
+                hosts,
+            } => {
+                let tap = if builds.is_none() && hosts.is_none() {
+                    ferro.tap_info(name)?.tap
+                } else {
+                    let hosts = hosts.as_ref().map(|hosts| {
+                        if hosts.iter().any(|h| h == "any") {
+                            Vec::new()
+                        } else {
+                            hosts.clone()
+                        }
+                    });
+                    ferro.tap_policy(name, builds.as_deref().map(|b| b == "allow"), hosts)?
+                };
+                if out.json {
+                    out.json(&json!({
+                        "name": tap.name,
+                        "allow_builds": tap.allow_builds,
+                        "hosts": tap.hosts,
+                    }));
+                } else {
+                    out.policy(&tap);
+                }
+            }
+            TapCommand::Key { name, key, remove } => {
+                let tap = ferro.tap_key(name, if *remove { None } else { key.as_deref() })?;
+                if out.json {
+                    out.json(&tap);
+                } else {
+                    match &tap.key {
+                        Some(key) => out.done(&tap.name, &format!("now signed with {key}")),
+                        None => out.done(
+                            &tap.name,
+                            "is no longer signed: its signature is not checked",
+                        ),
+                    }
+                }
+            }
             TapCommand::Sign { .. } => unreachable!("handled above"),
         },
         Command::Key { .. } => unreachable!("handled above"),

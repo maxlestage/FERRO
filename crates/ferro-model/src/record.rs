@@ -165,6 +165,26 @@ pub struct Tap {
     /// refused (a rollback).
     #[serde(default)]
     pub signed_version: u64,
+    /// Its trust policy: may its formulas be built from source?
+    #[serde(default = "yes")]
+    pub allow_builds: bool,
+    /// Its trust policy: the hosts its artifacts may come from (a host and its
+    /// subdomains); `None`: any HTTPS host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Vec<String>>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Whether `host` is one of `allowed`, or a subdomain of one.
+pub fn host_allowed(host: &str, allowed: &[String]) -> bool {
+    let host = host.to_ascii_lowercase();
+    allowed.iter().any(|allowed| {
+        let allowed = allowed.to_ascii_lowercase();
+        host == allowed || host.ends_with(&format!(".{allowed}"))
+    })
 }
 
 /// Seconds since the Unix epoch at 00:00 UTC of a `YYYY-MM-DD` date.
@@ -242,6 +262,11 @@ mod tests {
         assert_eq!(format_timestamp(1_795_896_300), "2026-11-28 20:05:00 UTC");
         assert_eq!(format_timestamp(-1), "1969-12-31 23:59:59 UTC");
         assert_eq!(format_date(1_795_896_300), "2026-11-28");
+        let allowed = ["github.com".to_owned()];
+        assert!(host_allowed("github.com", &allowed));
+        assert!(host_allowed("Objects.GitHub.com", &allowed));
+        assert!(!host_allowed("evilgithub.com", &allowed));
+        assert!(!host_allowed("github.com.evil.org", &allowed));
         for (text, seconds) in [
             ("1970-01-01", 0),
             ("2000-02-29", 951_782_400),
