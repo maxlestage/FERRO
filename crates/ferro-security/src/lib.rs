@@ -123,6 +123,53 @@ pub fn verify_file(path: &Path, expected: &Sha256Hex) -> Result<(), SecurityErro
     }
 }
 
+/// A file of a directory and what it holds: `path` uses `/`, relative to the
+/// directory; `digest` is the SHA-256 of a file, or `link:<target>` for a symbolic
+/// link (never followed).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TreeEntry {
+    pub path: String,
+    pub digest: String,
+}
+
+/// Every file and link under `directory`, sorted by path.
+pub fn digest_tree(directory: &Path) -> Result<Vec<TreeEntry>, SecurityError> {
+    let io = |path: &Path| {
+        let path = path.display().to_string();
+        move |source| SecurityError::Io { path, source }
+    };
+    let mut entries = Vec::new();
+    let mut pending = vec![(String::new(), directory.to_path_buf())];
+    while let Some((prefix, path)) = pending.pop() {
+        for entry in std::fs::read_dir(&path).map_err(io(&path))? {
+            let entry = entry.map_err(io(&path))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let kind = entry.file_type().map_err(io(&entry.path()))?;
+            if kind.is_symlink() {
+                let target = std::fs::read_link(entry.path()).map_err(io(&entry.path()))?;
+                entries.push(TreeEntry {
+                    path: relative,
+                    digest: format!("link:{}", target.display()),
+                });
+            } else if kind.is_dir() {
+                pending.push((relative, entry.path()));
+            } else {
+                entries.push(TreeEntry {
+                    path: relative,
+                    digest: hash_file(&entry.path())?.to_string(),
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(entries)
+}
+
 /// Why an address is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UrlError {
@@ -233,6 +280,27 @@ mod tests {
         ] {
             assert!(Sha256Hex::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_tree_is_digested_file_by_file() {
+        let root = std::env::temp_dir().join(format!("ferro-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("bin/deep")).unwrap();
+        std::fs::write(root.join("bin/tool"), "abc").unwrap();
+        std::fs::write(root.join("bin/deep/empty"), "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("bin/tool", root.join("alias")).unwrap();
+        let tree = digest_tree(&root).unwrap();
+        let shown: Vec<(&str, &str)> = tree
+            .iter()
+            .map(|e| (e.path.as_str(), e.digest.as_str()))
+            .collect();
+        let mut expected = vec![("bin/deep/empty", EMPTY), ("bin/tool", ABC)];
+        #[cfg(unix)]
+        expected.insert(0, ("alias", "link:bin/tool"));
+        assert_eq!(shown, expected);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

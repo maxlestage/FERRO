@@ -9,6 +9,7 @@ Before proposing a change:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo deny check      # the dependencies, if cargo-deny is installed
 ```
 
 How the code is organized, the rules it follows and how to add a package to the

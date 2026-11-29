@@ -37,7 +37,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.7.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.8.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson), desde su registro oficial y desde los registros que añadas, firmados con
 > Ed25519 o no. Es joven: el catálogo es pequeño, y las compilaciones aisladas, los
@@ -55,6 +55,7 @@ Installing ripgrep...
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza |
 | **Pone orden** | `autoremove` para las dependencias sin usar, `cleanup` y `cache` para los archivos |
 | **Verifica** | Solo HTTPS, SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché |
+| **Audita** | `audit` compara cada archivo instalado con su SHA-256 registrado e indica de dónde viene cada paquete |
 | **Autentica** | Registros firmados con Ed25519 (`tap sign`, `tap add --key`): modificaciones, retrocesos y firmas caducadas rechazados |
 | **Extrae con seguridad** | Ninguna ruta sale del paquete: `..`, rutas absolutas, enlaces hostiles y archivos especiales se rechazan |
 | **Es transaccional** | Staging, validación y después activación; un fallo lo deshace todo y repone la versión anterior |

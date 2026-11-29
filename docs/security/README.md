@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.7 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.8 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -36,6 +36,15 @@ What FERRO 0.7 guarantees, and what it does not yet. To report a vulnerability, 
   one already seen (rollback) and an expired one (frozen metadata) are refused, and
   the whole registry is left out. `security.require_signatures` leaves out every
   unsigned registry. Signing keys are created readable by their owner only.
+- **Provenance and audit.** Every installed package records where it comes from (its
+  registry, the key that registry was signed with, its artifact and digest, built or
+  not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,
+  removed or added since, and packages whose registry is no longer trusted.
+- **Dependencies audited.** The CI checks the Rust dependencies with
+  [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every push: known
+  vulnerabilities (RustSec), unmaintained and yanked crates, licences (permissive
+  only, see [`deny.toml`](../../deny.toml)) and sources (crates.io only). A finding
+  stops the merge into `master`.
 - **No root.** Everything lives under `~/.ferro`, with the permissions of the user.
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
   version back; an interrupted one is reported by `ferro doctor`.
@@ -58,8 +67,9 @@ What FERRO 0.7 guarantees, and what it does not yet. To report a vulnerability, 
   and can read and write what you can. FERRO states it before each build and in the
   build log. Isolating builds with what the system offers belongs to the advanced
   security phase.
-- **Audits.** Automatic audits of the Rust dependencies and of their licenses are to
-  be added to the CI.
+- **Audit scope.** `ferro audit` compares files with what FERRO recorded in its own
+  database: someone who can change both (your user account) can hide a change. It
+  detects accidents and tampering by other programs, not a compromised account.
 
 ## The programs you install
 
