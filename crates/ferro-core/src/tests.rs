@@ -2381,3 +2381,39 @@ fn required_attestations_refuse_artifacts_without_one() {
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
     assert_eq!(ferro.audit(&[]).unwrap()[0].provenance.attestation, None);
 }
+
+#[test]
+fn a_deep_audit_finds_a_change_hidden_in_the_database_too() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let audit = &ferro.audit_deep(&[], &mut Silent).unwrap()[0];
+    assert_eq!(audit.status, Status::Ok, "{audit:?}");
+    assert!(
+        audit
+            .notes
+            .iter()
+            .any(|n| n.contains("artifact of its registry"))
+    );
+
+    // A file changed, and its digest in the database with it: the plain audit sees
+    // nothing, the deep one sees both.
+    let directory = ferro.paths().package_dir("tool", "1.0.0");
+    let mut package = ferro.db.installed("tool").unwrap().unwrap();
+    let mut files = ferro.db.files("tool").unwrap();
+    let changed = files[0].path.clone();
+    std::fs::write(directory.join(&changed), "#!/bin/sh\necho hidden\n").unwrap();
+    files[0].digest = ferro_testkit::sha256(b"#!/bin/sh\necho hidden\n");
+    package.files = files;
+    ferro.db.record_installed(&package).unwrap();
+    assert_eq!(ferro.audit(&[]).unwrap()[0].status, Status::Ok);
+    let audit = &ferro.audit_deep(&["tool".to_owned()], &mut Silent).unwrap()[0];
+    assert_eq!(audit.status, Status::Failure);
+    assert_eq!(audit.changed, [changed]);
+    assert!(
+        audit.notes[0].contains("database does not match"),
+        "{:?}",
+        audit.notes
+    );
+}

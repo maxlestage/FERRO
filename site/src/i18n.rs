@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 30],
+    pub history_list: [(&'static str, &'static str); 31],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.30 · 26 packages",
+    status: "Version 0.31 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -490,8 +490,8 @@ pub const EN: Texts = Texts {
         "An isolated build reads the programs of the system and its toolchains, nothing else: but a directory of your PATH is readable with all it holds.",
         "A registry added without a key is trusted as you trust its author and its server.",
         "If as many keys of a registry as its threshold are stolen together, the thief can announce keys of their own: keep them apart.",
-        "The audit compares files with FERRO's own database: someone who can change both can hide a change.",
-        "A service runs with your rights, without the isolation of builds.",
+        "The deep audit compares files with the registry too: but nothing run from an account taken over can be trusted, FERRO included.",
+        "A service reads what your user can, keys and credentials aside: it writes only its own directory.",
     ],
     services: Head {
         label: "Services",
@@ -556,8 +556,8 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Sixteen phases done, and the limits are next.",
-        lead: "Version 0.30: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
+        title: "Seventeen phases done, the limits lifted.",
+        lead: "Version 0.31: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
         "30 commands, text or JSON output, completions for five shells",
@@ -568,7 +568,7 @@ pub const EN: Texts = Texts {
         "Export, import, diff and sync an environment",
         "ferro ui: packages, upgrades and services",
     ],
-    roadmap_title: "What comes next",
+    roadmap_title: "The last phases",
     roadmap: [
         (
             "11 · Catalog",
@@ -602,8 +602,8 @@ pub const EN: Texts = Texts {
         ),
         (
             "17 · Limits lifted",
-            "In progress",
-            "Builds that read only what they need, attestations, delegations with several keys, deep audit.",
+            "Done",
+            "Builds that read only what they need, build attestations, delegations with several keys, deep audit, hardened services.",
         ),
     ],
     platforms: Head {
@@ -721,11 +721,15 @@ pub const EN: Texts = Texts {
             "0.30",
             "Build attestations (GitHub, npm, PyPI) verified offline, bound to the declared repository.",
         ),
+        (
+            "0.31",
+            "Deep audit against the registry, services hardened by their manager, the site's licences audited.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.30.",
+        lead: "Short answers, true to FERRO 0.31.",
     },
     faq_list: [
         (
@@ -848,7 +852,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.30 · 26 paquets",
+    status: "Version 0.31 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1104,8 +1108,8 @@ pub const FR: Texts = Texts {
         "Une compilation isolée lit les programmes du système et ses chaînes d'outils, rien d'autre : mais un dossier de votre PATH est lisible avec tout ce qu'il contient.",
         "Un registre ajouté sans clé est digne de confiance comme son auteur et son serveur.",
         "Si autant de clés d'un registre que son seuil sont volées ensemble, le voleur peut annoncer ses propres clés : gardez-les séparées.",
-        "L'audit compare les fichiers à la base de données de FERRO : qui peut modifier les deux peut masquer un changement.",
-        "Un service tourne avec vos droits, sans l'isolation des compilations.",
+        "L'audit approfondi compare aussi les fichiers au registre : mais rien de ce qui tourne sur un compte pris en main n'est fiable, FERRO compris.",
+        "Un service lit ce que votre utilisateur peut lire, clés et identifiants à part : il n'écrit que dans son propre dossier.",
     ],
     services: Head {
         label: "Services",
@@ -1173,8 +1177,8 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Seize phases réalisées, et les limites sont les suivantes.",
-        lead: "Version 0.30 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
+        title: "Dix-sept phases réalisées, les limites levées.",
+        lead: "Version 0.31 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
     },
     product_roles: [
         "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1185,7 +1189,7 @@ pub const FR: Texts = Texts {
         "Exporter, importer, comparer et synchroniser un environnement",
         "ferro ui : paquets, mises à niveau et services",
     ],
-    roadmap_title: "La suite",
+    roadmap_title: "Les dernières phases",
     roadmap: [
         (
             "11 · Catalogue",
@@ -1219,8 +1223,8 @@ pub const FR: Texts = Texts {
         ),
         (
             "17 · Limites levées",
-            "En cours",
-            "Des compilations qui ne lisent que le nécessaire, attestations, délégations à plusieurs clés, audit approfondi.",
+            "Fait",
+            "Des compilations qui ne lisent que le nécessaire, attestations de compilation, délégations à plusieurs clés, audit approfondi, services durcis.",
         ),
     ],
     platforms: Head {
@@ -1344,11 +1348,15 @@ pub const FR: Texts = Texts {
             "0.30",
             "Attestations de compilation (GitHub, npm, PyPI) vérifiées hors ligne, liées au dépôt déclaré.",
         ),
+        (
+            "0.31",
+            "Audit approfondi face au registre, services durcis par leur gestionnaire, licences du site auditées.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.30.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.31.",
     },
     faq_list: [
         (
@@ -1471,7 +1479,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.30 · 26 paquetes",
+    status: "Versión 0.31 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1727,8 +1735,8 @@ pub const ES: Texts = Texts {
         "Una compilación aislada lee los programas del sistema y sus cadenas de herramientas, nada más: pero una carpeta de tu PATH es legible con todo lo que contiene.",
         "Un registro añadido sin clave es tan fiable como su autor y su servidor.",
         "Si se roban juntas tantas claves de un registro como su umbral, el ladrón puede anunciar claves propias: guárdalas por separado.",
-        "La auditoría compara los archivos con la base de datos de FERRO: quien pueda cambiar ambos puede ocultar un cambio.",
-        "Un servicio se ejecuta con tus permisos, sin el aislamiento de las compilaciones.",
+        "La auditoría profunda también compara los archivos con el registro: pero nada que se ejecute en una cuenta tomada es fiable, FERRO incluido.",
+        "Un servicio lee lo que tu usuario puede leer, salvo claves y credenciales: solo escribe en su propia carpeta.",
     ],
     services: Head {
         label: "Servicios",
@@ -1793,8 +1801,8 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Dieciséis fases hechas, y los límites son lo siguiente.",
-        lead: "Versión 0.30: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
+        title: "Diecisiete fases hechas, los límites levantados.",
+        lead: "Versión 0.31: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
         "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1805,7 +1813,7 @@ pub const ES: Texts = Texts {
         "Exportar, importar, comparar y sincronizar un entorno",
         "ferro ui: paquetes, actualizaciones y servicios",
     ],
-    roadmap_title: "Lo que viene",
+    roadmap_title: "Las últimas fases",
     roadmap: [
         (
             "11 · Catálogo",
@@ -1839,8 +1847,8 @@ pub const ES: Texts = Texts {
         ),
         (
             "17 · Límites levantados",
-            "En curso",
-            "Compilaciones que solo leen lo necesario, atestaciones, delegaciones con varias claves, auditoría profunda.",
+            "Hecho",
+            "Compilaciones que solo leen lo necesario, atestaciones de compilación, delegaciones con varias claves, auditoría profunda, servicios reforzados.",
         ),
     ],
     platforms: Head {
@@ -1964,11 +1972,15 @@ pub const ES: Texts = Texts {
             "0.30",
             "Atestaciones de compilación (GitHub, npm, PyPI) verificadas sin conexión, ligadas al repositorio declarado.",
         ),
+        (
+            "0.31",
+            "Auditoría profunda frente al registro, servicios reforzados por su gestor, licencias del sitio auditadas.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.30.",
+        lead: "Respuestas breves, fieles a FERRO 0.31.",
     },
     faq_list: [
         (

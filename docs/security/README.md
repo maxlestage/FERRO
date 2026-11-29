@@ -103,11 +103,14 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   published, the default), `required` (no artifact without one) or `off`. What was
   verified (repository, workflow, commit, runner) is recorded with the package and
   shown by `ferro audit`.
-- **Dependencies audited.** The CI checks the Rust dependencies with
-  [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every push: known
-  vulnerabilities (RustSec), unmaintained and yanked crates, licences (permissive
-  only, see [`deny.toml`](../../deny.toml)) and sources (crates.io only). A finding
-  stops the merge into `master`.
+- **Dependencies audited.** The CI checks the Rust dependencies of FERRO and of its
+  website with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every
+  push: known vulnerabilities (RustSec), unmaintained and yanked crates, licences
+  (permissive only, see [`deny.toml`](../../deny.toml) and
+  [`site/deny.toml`](../../site/deny.toml), where the site's framework, from the
+  owner's own repositories and proprietary like FERRO, is stated with the hash of its
+  licence) and sources (crates.io only, and those repositories for the site). A
+  finding stops the merge into `master`.
 - **No root.** Everything lives under `~/.ferro`, with the permissions of the user.
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
   version back; an interrupted one is reported by `ferro doctor`.
@@ -135,9 +138,12 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   with everything in it. `sandbox-exec` is deprecated by Apple, although still
   shipped: there is no other way for a command-line tool to sandbox a process on
   macOS.
-- **Services.** A service runs with your rights, started by the service manager of
-  your user (never as root); it is not isolated like a build. Start only services
-  of packages you trust.
+- **Services.** A service runs with your user, started by its service manager (never
+  as root) with the hardening it offers (see [services](../commands/README.md#ferro-services)):
+  it can read what your user can, but for keys and credentials, and write only its
+  own directory, its log and temporary files. With `services.hardening basic`, or
+  where systemd has no namespace to give (it then says so), it can write what your
+  user can. Start only services of packages you trust.
 - **Attestations, where they cannot be checked.** An attestation says which workflow,
   in which repository and from which commit, built an artifact: not that the workflow
   or the commit can be trusted. Only Sigstore's public instance is known: attestations
@@ -150,8 +156,11 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   hour without an account: beyond that, an attestation cannot be fetched and counts
   as none (`required` refuses).
 - **Audit scope.** `ferro audit` compares files with what FERRO recorded in its own
-  database: someone who can change both (your user account) can hide a change. It
-  detects accidents and tampering by other programs, not a compromised account.
+  database; `ferro audit --deep` also with the artifact of the registry, verified
+  again, so a change hidden in the database is found too. Someone who controls your
+  user account can still change the `ferro` binary itself, or what it is shown: no
+  audit run from a compromised account can be trusted. A package built from source
+  is compared with the database only: builds are not reproduced bit for bit.
 
 ## The programs you install
 
