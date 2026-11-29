@@ -25,6 +25,9 @@ pub struct Output {
     color: bool,
     /// The package whose download is being reported, and the last tenth shown.
     downloading: Option<(String, u64)>,
+    /// Packages whose artifact was downloaded ahead: their installation does not say
+    /// again that it comes from the cache.
+    prefetched: Vec<String>,
 }
 
 impl Output {
@@ -34,6 +37,7 @@ impl Output {
             json,
             color: colors_wanted(Color::Auto),
             downloading: None,
+            prefetched: Vec::new(),
         }
     }
 
@@ -899,6 +903,7 @@ impl Progress for Output {
         self.downloading = None;
         let text = match step {
             Step::Download => format!("Downloading {package}..."),
+            Step::Cached if self.prefetched.iter().any(|p| p == package) => return,
             Step::Cached => format!("Using the cached artifact of {package}"),
             Step::Verify => format!("Verifying integrity of {package}..."),
             Step::Extract => return,
@@ -906,6 +911,21 @@ impl Progress for Output {
             Step::Install => format!("Installing {package}..."),
         };
         Output::step(self, &text);
+    }
+
+    fn prefetching(&mut self, count: usize, parallel: usize) {
+        self.downloading = None;
+        Output::step(
+            self,
+            &format!("Downloading {count} artifacts, {parallel} at a time..."),
+        );
+    }
+
+    fn prefetched(&mut self, package: &str, verified: bool) {
+        if verified {
+            self.prefetched.push(package.to_owned());
+            Output::step(self, &format!("Downloaded and verified {package}"));
+        }
     }
 
     fn downloading(&mut self, package: &str, received: u64, total: Option<u64>) {

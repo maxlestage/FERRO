@@ -26,8 +26,11 @@ Resolving packages...
   fd 10.5.2 (official)
   bat 0.27.0 (official)
   jq 1.8.2 (official)
-Downloading ripgrep...
-Verifying integrity of ripgrep...
+Downloading 4 artifacts, 4 at a time...
+Downloaded and verified ripgrep
+Downloaded and verified jq
+Downloaded and verified fd
+Downloaded and verified bat
 Installing ripgrep...
 …
 ✓ ripgrep      16.0.0 installed
@@ -37,18 +40,19 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.16.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.17.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, y audita lo que instaló. Toda la especificación
-> está realizada; su catálogo oficial tiene 26 paquetes (ver
-> la [hoja de ruta](docs/development/README.md#roadmap-from-015)).
+> está realizada; su catálogo oficial tiene 26 paquetes, y descarga varios artefactos a la vez
+> ([medido](docs/development/README.md#measurements); ver la
+> [hoja de ruta](docs/development/README.md#roadmap-from-015)).
 
 ## Lo que hace FERRO
 
 | | |
 |---|---|
-| **Instala y elimina** | `install`, `uninstall`, `list`, `info`, con las dependencias instaladas primero |
+| **Instala y elimina** | `install`, `uninstall`, `list`, `info`, con las dependencias instaladas primero y los artefactos descargados varios a la vez (`download.parallel`) |
 | **Compila desde el código fuente** | Cargo, Make, CMake, Meson o un comando, en paralelo, aislado (bubblewrap, sandbox-exec: sin red, sin escrituras fuera); comandos mostrados y aceptados antes (`--yes`) |
 | **Resuelve** | Requisitos de versión (`openssl >= 3`), paquetes instalados y fijados respetados, conflictos explicados |
 | **Reproduce** | `bundle export` escribe el entorno en `Ferrofile.toml`; `bundle import`, `diff` y `sync` lo reproducen idéntico en otra parte |

@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 16],
+    pub history_list: [(&'static str, &'static str); 17],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.16 · 26 packages",
+    status: "Version 0.17 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -503,7 +503,7 @@ pub const EN: Texts = Texts {
     performance: Head {
         label: "Cache and performance",
         title: "Designed to skip useless work.",
-        lead: "What is already there is not downloaded again, and what is downloaded is verified once more before use.",
+        lead: "What is already there is not downloaded again, and what is downloaded is verified once more before use. Measured (3 rounds, 24 official packages, 237 MB, a cloud container): 22.7 to 28.8 s one after the other, 14.5 to 17.1 s four at a time, 5.8 s from the cache.",
     },
     performance_list: [
         "Cache of verified artifacts",
@@ -514,7 +514,7 @@ pub const EN: Texts = Texts {
         "Parallel build jobs",
         "A Cargo cache reused by builds",
         "Cleanup on demand",
-        "Parallel downloads: next phase (13)",
+        "Downloads in parallel, 4 at a time by default",
     ],
     downloads: "Downloaded, verified, cached",
     bundle: Head {
@@ -556,8 +556,8 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Ten phases done, and it keeps going.",
-        lead: "Version 0.16: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages. Next: this site, performance, security, profiles.",
+        title: "Twelve phases done, and it keeps going.",
+        lead: "Version 0.17: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages and this site. Now: performance. Next: security, profiles.",
     },
     product_roles: [
         "27 commands, text or JSON output, completions for five shells",
@@ -577,13 +577,13 @@ pub const EN: Texts = Texts {
         ),
         (
             "12 · Site v2",
-            "In progress",
+            "Done",
             "This site, true to FERRO as it is: catalog, FAQ, history, limits.",
         ),
         (
             "13 · Performance",
-            "Next",
-            "Parallel downloads, a smarter cache, measured speed.",
+            "In progress",
+            "Artifacts downloaded four at a time (0.17); next, a smarter cache. Every time measured.",
         ),
         (
             "14 · Security",
@@ -664,11 +664,12 @@ pub const EN: Texts = Texts {
         ("0.14", "ferro ui, the interface in the terminal."),
         ("0.15", "The catalog grows: 11 packages."),
         ("0.16", "26 official packages."),
+        ("0.17", "Artifacts downloaded several at a time."),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.16.",
+        lead: "Short answers, true to FERRO 0.17.",
     },
     faq_list: [
         (
@@ -791,7 +792,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.16 · 26 paquets",
+    status: "Version 0.17 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1060,7 +1061,7 @@ pub const FR: Texts = Texts {
     performance: Head {
         label: "Cache et performances",
         title: "Pensé pour éviter le travail inutile.",
-        lead: "Ce qui est déjà là n'est pas retéléchargé, et ce qui est téléchargé est revérifié avant usage.",
+        lead: "Ce qui est déjà là n'est pas retéléchargé, et ce qui est téléchargé est revérifié avant usage. Mesuré (3 passes, 24 paquets officiels, 237 Mo, un conteneur cloud) : de 22,7 à 28,8 s l'un après l'autre, de 14,5 à 17,1 s quatre à la fois, 5,8 s depuis le cache.",
     },
     performance_list: [
         "Cache d'artefacts vérifiés",
@@ -1071,7 +1072,7 @@ pub const FR: Texts = Texts {
         "Compilations en parallèle",
         "Un cache Cargo réutilisé par les compilations",
         "Nettoyage à la demande",
-        "Téléchargements en parallèle : prochaine phase (13)",
+        "Téléchargements en parallèle, 4 à la fois par défaut",
     ],
     downloads: "Téléchargé, vérifié, en cache",
     bundle: Head {
@@ -1116,8 +1117,8 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Dix phases réalisées, et la suite continue.",
-        lead: "Version 0.16 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels. Ensuite : ce site, les performances, la sécurité, les profils.",
+        title: "Douze phases réalisées, et la suite continue.",
+        lead: "Version 0.17 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels et ce site. En cours : les performances. Ensuite : la sécurité, les profils.",
     },
     product_roles: [
         "27 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1137,13 +1138,13 @@ pub const FR: Texts = Texts {
         ),
         (
             "12 · Site v2",
-            "En cours",
+            "Fait",
             "Ce site, fidèle à FERRO tel qu'il est : catalogue, FAQ, historique, limites.",
         ),
         (
             "13 · Performances",
-            "Ensuite",
-            "Téléchargements en parallèle, cache plus fin, vitesse mesurée.",
+            "En cours",
+            "Artefacts téléchargés quatre à la fois (0.17) ; ensuite, un cache plus fin. Chaque temps mesuré.",
         ),
         (
             "14 · Sécurité",
@@ -1227,11 +1228,12 @@ pub const FR: Texts = Texts {
         ("0.14", "ferro ui, l'interface dans le terminal."),
         ("0.15", "Le catalogue grandit : 11 paquets."),
         ("0.16", "26 paquets officiels."),
+        ("0.17", "Artefacts téléchargés plusieurs à la fois."),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.16.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.17.",
     },
     faq_list: [
         (
@@ -1354,7 +1356,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.16 · 26 paquetes",
+    status: "Versión 0.17 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1623,7 +1625,7 @@ pub const ES: Texts = Texts {
     performance: Head {
         label: "Caché y rendimiento",
         title: "Pensado para evitar trabajo inútil.",
-        lead: "Lo que ya está no se vuelve a descargar, y lo descargado se comprueba otra vez antes de usarse.",
+        lead: "Lo que ya está no se vuelve a descargar, y lo descargado se comprueba otra vez antes de usarse. Medido (3 pasadas, 24 paquetes oficiales, 237 MB, un contenedor en la nube): de 22,7 a 28,8 s uno tras otro, de 14,5 a 17,1 s de cuatro en cuatro, 5,8 s desde la caché.",
     },
     performance_list: [
         "Caché de artefactos verificados",
@@ -1634,7 +1636,7 @@ pub const ES: Texts = Texts {
         "Compilaciones en paralelo",
         "Una caché de Cargo reutilizada por las compilaciones",
         "Limpieza bajo demanda",
-        "Descargas en paralelo: próxima fase (13)",
+        "Descargas en paralelo, 4 a la vez por defecto",
     ],
     downloads: "Descargado, verificado, en caché",
     bundle: Head {
@@ -1676,8 +1678,8 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Diez fases hechas, y sigue adelante.",
-        lead: "Versión 0.16: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales. Después: este sitio, el rendimiento, la seguridad, los perfiles.",
+        title: "Doce fases hechas, y sigue adelante.",
+        lead: "Versión 0.17: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales y este sitio. Ahora: el rendimiento. Después: la seguridad, los perfiles.",
     },
     product_roles: [
         "27 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1697,13 +1699,13 @@ pub const ES: Texts = Texts {
         ),
         (
             "12 · Sitio v2",
-            "En curso",
+            "Hecho",
             "Este sitio, fiel a FERRO tal como es: catálogo, preguntas, historial, límites.",
         ),
         (
             "13 · Rendimiento",
-            "Después",
-            "Descargas en paralelo, una caché más fina, velocidad medida.",
+            "En curso",
+            "Artefactos descargados de cuatro en cuatro (0.17); después, una caché más fina. Cada tiempo medido.",
         ),
         (
             "14 · Seguridad",
@@ -1787,11 +1789,12 @@ pub const ES: Texts = Texts {
         ("0.14", "ferro ui, la interfaz en la terminal."),
         ("0.15", "El catálogo crece: 11 paquetes."),
         ("0.16", "26 paquetes oficiales."),
+        ("0.17", "Artefactos descargados varios a la vez."),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.16.",
+        lead: "Respuestas breves, fieles a FERRO 0.17.",
     },
     faq_list: [
         (
