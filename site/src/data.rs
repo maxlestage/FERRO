@@ -27,7 +27,7 @@ pub const AUTHOR_URL: &str = "https://github.com/maxlestage";
 pub const YEAR: &str = "2026";
 
 /// The sections of the home page, in order: their anchors.
-pub const SECTIONS: [&str; 16] = [
+pub const SECTIONS: [&str; 18] = [
     "vision",
     "features",
     "commands",
@@ -44,6 +44,8 @@ pub const SECTIONS: [&str; 16] = [
     "architecture",
     "ecosystem",
     "platforms",
+    "history",
+    "faq",
 ];
 
 /// A line printed by a command.
@@ -295,6 +297,13 @@ pub const SERVICE_COMMANDS: [&str; 5] = [
     "ferro services stop web",
     "ferro services restart web",
     "ferro services info web",
+];
+
+/// How to get FERRO: built from its repository with Cargo.
+pub const GET_COMMANDS: [&str; 3] = [
+    "cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked",
+    "echo 'export PATH=\"$HOME/.ferro/bin:$PATH\"' >> ~/.profile",
+    "ferro doctor",
 ];
 
 pub const BUNDLE_COMMANDS: [&str; 3] = [
