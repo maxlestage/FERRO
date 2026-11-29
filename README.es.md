@@ -8,7 +8,7 @@ Forja tu entorno. Rápido. Fiable. Seguro. Nativo.
 
 [English](README.md) · [Français](README.fr.md) · **Español**
 
-[Sitio](https://ferro-c71e6a3f34d3.herokuapp.com/es/) · [Demo interactiva](https://ferro-c71e6a3f34d3.herokuapp.com/es/demo/) · [Documentación](docs/README.md) (en inglés)
+[Sitio](https://maxlestage.github.io/FERRO/es/) · [Demo interactiva](https://maxlestage.github.io/FERRO/es/demo/) · [Documentación](docs/README.md) (en inglés)
 
 </div>
 
@@ -77,8 +77,9 @@ echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # los comandos que i
 ferro doctor
 ```
 
-Los binarios precompilados para las cuatro plataformas los produce el
-[workflow de release](.github/workflows/release.yml) cuando se etiqueta una versión.
+Los binarios de las cuatro plataformas se construyen bajo demanda con el
+[workflow de binarios](.github/workflows/release.yml), para el propietario del
+proyecto: no se publica nada.
 
 ## Usarlo
 
@@ -126,8 +127,13 @@ ramas llamadas `wip/...`) y después se despliega el sitio.
 | Dónde | Cómo | Ajuste, una sola vez |
 |---|---|---|
 | **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exporta el sitio a archivos estáticos y los publica | ninguno |
-| **Heroku** | [`heroku.yml`](.github/workflows/heroku.yml) envía `master` a Heroku, que lo construye con el buildpack [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) | secreto `HEROKU_API_KEY` (*Settings → Secrets and variables → Actions*) |
-| **Releases** | [`release.yml`](.github/workflows/release.yml) construye `ferro` para las cuatro plataformas cuando se sube una etiqueta `v…` | ninguno |
+| **Binarios** | [`release.yml`](.github/workflows/release.yml), lanzado a mano, construye `ferro` para las cuatro plataformas y adjunta los archivos a la ejecución: ninguna etiqueta, no se publica nada | ninguno |
+
+## Licencia
+
+FERRO es **software propietario**: © 2026 Maxime Nathan Lestage, todos los derechos
+reservados. No se concede ningún derecho de uso, copia, modificación o distribución
+sin autorización escrita; ver [LICENSE](LICENSE).
 
 ## Seguridad
 

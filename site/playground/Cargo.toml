@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
+license-file = "../../LICENSE"
 description = "The interactive demo of the FERRO website: a simulated FERRO desk, drawn with egui in the browser."
 authors = ["Maxime Nathan Lestage"]
 

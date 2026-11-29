@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
+license-file = "../LICENSE"
 description = "The presentation website of FERRO, the Rust-native package manager. Written in Rust with Paquets."
 authors = ["Maxime Nathan Lestage"]
 

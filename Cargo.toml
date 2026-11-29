@@ -11,6 +11,7 @@ edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
 repository = "https://github.com/maxlestage/FERRO"
+license-file = "LICENSE"
 publish = false
 
 [workspace.dependencies]
