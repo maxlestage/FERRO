@@ -37,11 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.12.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.13.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, y audita lo que instaló. Es joven: el catálogo
-> es pequeño, y los servicios y la interfaz TUI son las próximas fases
+> es pequeño, y la interfaz TUI es la próxima fase
 > de la [hoja de ruta](docs/development/README.md#roadmap).
 
 ## Lo que hace FERRO
@@ -64,6 +64,7 @@ Installing ripgrep...
 | **Diagnostica** | `doctor` comprueba directorios, base de datos, `PATH`, paquetes y operaciones interrumpidas |
 | **Sin root** | Todo vive en `~/.ferro` |
 | **Habla JSON** | `--json` en cada comando; `completions` para bash, zsh, fish, elvish y PowerShell |
+| **Ejecuta servicios** | `services start`, `stop`, `list`: paquetes en segundo plano, mediante systemd (Linux) o launchd (macOS), para el usuario |
 | **Ayuda a escribir fórmulas** | `formula new`, `formula digest`, `formula check` |
 
 Plataformas: macOS (Apple Silicon e Intel) y Linux (x86_64 y ARM64).

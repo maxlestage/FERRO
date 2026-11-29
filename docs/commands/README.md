@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.12 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.13 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
 you add, signed or not.
 
@@ -26,6 +26,7 @@ ferro rollback                # undo the last operation
 ferro doctor                  # is the installation healthy?
 ferro audit                   # are the installed files those FERRO installed?
 ferro config list             # the settings
+ferro services start web      # run a package in the background
 ferro formula new tool        # write a formula to fill in
 ferro completions zsh         # completion of the shell
 ferro version
@@ -419,6 +420,34 @@ ferro config path
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
+## `ferro services`
+
+```sh
+ferro services list                  # packages with a service, and their state
+ferro services info <package>        # what it runs, and the file of the manager
+ferro services start <package>       # now, and at every login
+ferro services stop <package>        # no longer started
+ferro services restart <package>
+```
+
+A package whose formula has a [`[service]`](../formulas/README.md#services) can run
+in the background. FERRO does not supervise it itself: it hands it to the service
+manager of the system, for your user, never as root:
+
+| System | Manager | File written |
+|---|---|---|
+| Linux | systemd (`systemctl --user`) | `~/.config/systemd/user/ferro-<package>.service` |
+| macOS | launchd (`launchctl`, agent of the user) | `~/Library/LaunchAgents/ferro.<package>.plist` |
+
+The service runs its command through `~/.ferro/bin` (an upgrade keeps it working),
+in `~/.ferro/var/<package>`, with its output in `~/.ferro/logs/<package>.log`; it is
+restarted as the formula says (`on-failure` by default). A started service starts
+again with the new version after an upgrade, and is stopped before its package is
+uninstalled. The state is `running`, `failed` (started, not running now) or
+`stopped`. Where the manager cannot be reached (no systemd session for the user, in
+a container for example), `start` says so and writes nothing; `ferro doctor` checks
+the services. A service runs with your rights, without the isolation of builds.
+
 ## `ferro formula`
 
 ```sh
@@ -454,8 +483,8 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.12 yet
+## Not in 0.13 yet
 
-`services` and `ui` belong to the next
+`ui` belongs to the next
 phases: see the
 [roadmap](../development/README.md#roadmap).

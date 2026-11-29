@@ -9,7 +9,7 @@ mod record;
 
 pub use formula::{
     ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, PackageMeta,
-    PlatformSupport, Source, SourceKind, Test,
+    PlatformSupport, Service, Source, SourceKind, Test,
 };
 pub use name::{Dependency, NameError, PackageName, PackageSpec, VersionSpec, parse_version};
 pub use platform::{Arch, Os, Platform};

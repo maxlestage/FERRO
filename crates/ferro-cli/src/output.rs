@@ -462,6 +462,39 @@ impl Output {
         }
     }
 
+    /// `ferro services list`.
+    pub fn services(&self, services: &[ferro_core::ServiceInfo], manager: &str) {
+        if services.is_empty() {
+            self.line("No installed package has a service.");
+            return;
+        }
+        for service in services {
+            let state = match service.state.as_str() {
+                "running" => self.paint(GREEN, "running"),
+                "failed" => self.paint(RED, "failed"),
+                other => self.paint(DIM, other),
+            };
+            self.line(&format!(
+                "{:<14} {:<10} {state}",
+                service.package, service.version
+            ));
+        }
+        self.line(&self.paint(DIM, &format!("Managed by {manager}.")));
+    }
+
+    /// `ferro services info`.
+    pub fn service_info(&self, info: &ferro_core::ServiceInfo, file: &str) {
+        let row = |label: &str, value: String| self.line(&format!("{label:<14} {value}"));
+        self.line(&self.paint(BOLD, &format!("{} {}", info.package, info.version)));
+        row("State:", info.state.clone());
+        row("Command:", info.command.join(" "));
+        row("Restart:", info.restart.clone());
+        row("Log:", info.log.display().to_string());
+        row("File:", info.file.display().to_string());
+        self.line("");
+        self.line(file.trim_end());
+    }
+
     /// How the installed packages differ from a bundle.
     pub fn bundle_diff(&self, diff: &ferro_core::BundleDiff) {
         if diff.is_empty() {

@@ -14,7 +14,7 @@ use serde_json::json;
 
 use args::{
     BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
-    TapCommand,
+    ServicesCommand, TapCommand,
 };
 use output::Output;
 
@@ -440,6 +440,43 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(&mut ferro, command, out),
         Command::Formula { command } => return formula(&ferro, command, out),
+        Command::Services { command } => match command {
+            ServicesCommand::List => {
+                let services = ferro.services()?;
+                if out.json {
+                    out.json(&services);
+                } else {
+                    out.services(&services, &ferro.service_manager().to_string());
+                }
+            }
+            ServicesCommand::Info { package } => {
+                let (info, file) = ferro.service_info(package)?;
+                if out.json {
+                    out.json(&json!({ "service": info, "manager_file": file }));
+                } else {
+                    out.service_info(&info, &file);
+                }
+            }
+            ServicesCommand::Start { package } | ServicesCommand::Restart { package } => {
+                let info = ferro.service_start(package)?;
+                if out.json {
+                    out.json(&info);
+                } else {
+                    out.done(
+                        &info.package,
+                        &format!("started ({}), log in {}", info.state, info.log.display()),
+                    );
+                }
+            }
+            ServicesCommand::Stop { package } => {
+                let info = ferro.service_stop(package)?;
+                if out.json {
+                    out.json(&info);
+                } else {
+                    out.done(&info.package, "stopped");
+                }
+            }
+        },
         Command::History { limit } => {
             let history = ferro.history(*limit)?;
             if out.json {

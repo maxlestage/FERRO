@@ -1,0 +1,173 @@
+//! `ferro services`: packages that run in the background, through the service
+//! manager of the system (see `ferro-services`).
+
+use std::path::PathBuf;
+
+use ferro_model::{Formula, InstalledPackage};
+use ferro_services::{Manager, Restart, Spec, State};
+use serde::Serialize;
+
+use crate::{Error, Ferro};
+
+/// A service of an installed package.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct ServiceInfo {
+    pub package: String,
+    pub version: String,
+    /// The command, as it runs.
+    pub command: Vec<String>,
+    pub restart: String,
+    /// `running`, `failed` (started, not running now) or `stopped`.
+    pub state: String,
+    /// The file the service manager reads.
+    pub file: PathBuf,
+    pub log: PathBuf,
+}
+
+impl Ferro {
+    /// The service manager of this system (reachable or not).
+    pub fn service_manager(&self) -> Manager {
+        let home = std::env::var_os("HOME").map_or_else(|| self.paths.root.clone(), PathBuf::from);
+        Manager::for_system(&home)
+    }
+
+    fn installed_service(&self, name: &str) -> Result<(InstalledPackage, Formula), Error> {
+        let package = self.db.installed(name)?.ok_or_else(|| {
+            Error::Install(ferro_installer::InstallError::NotInstalled {
+                name: name.to_owned(),
+            })
+        })?;
+        let formula = package
+            .formula
+            .as_deref()
+            .and_then(|text| ferro_formula::parse(text, name).ok())
+            .filter(|formula| formula.service.is_some())
+            .ok_or_else(|| Error::NoService(name.to_owned()))?;
+        Ok((package, formula))
+    }
+
+    /// How the service of a package runs: its command through `~/.ferro/bin` (so
+    /// that an upgrade keeps it working), in `~/.ferro/var/<package>`.
+    fn spec(&self, package: &InstalledPackage, formula: &Formula) -> Option<Spec> {
+        let service = formula.service.as_ref()?;
+        let (program, args) = service.command.split_first()?;
+        Some(Spec {
+            package: package.name.clone(),
+            description: package.description.clone(),
+            program: self.paths.bin().join(program),
+            args: args.to_vec(),
+            restart: Restart::parse(&service.restart),
+            environment: service.environment.clone(),
+            directory: self.paths.root.join("var").join(&package.name),
+            log: self.paths.logs().join(format!("{}.log", package.name)),
+        })
+    }
+
+    fn describe_service(
+        &self,
+        manager: &Manager,
+        package: &InstalledPackage,
+        formula: &Formula,
+    ) -> Option<ServiceInfo> {
+        let spec = self.spec(package, formula)?;
+        let mut command = vec![spec.program.display().to_string()];
+        command.extend(spec.args.iter().cloned());
+        Some(ServiceInfo {
+            state: manager.state(&package.name).to_string(),
+            file: manager.file(&package.name),
+            restart: formula
+                .service
+                .as_ref()
+                .map(|s| s.restart.clone())
+                .unwrap_or_default(),
+            package: package.name.clone(),
+            version: package.version.clone(),
+            command,
+            log: spec.log,
+        })
+    }
+
+    /// The installed packages that have a service, and what each one is doing.
+    pub fn services(&self) -> Result<Vec<ServiceInfo>, Error> {
+        let manager = self.service_manager();
+        let mut services = Vec::new();
+        for package in self.db.all_installed()? {
+            let Some(formula) = package
+                .formula
+                .as_deref()
+                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+            else {
+                continue;
+            };
+            if let Some(info) = self.describe_service(&manager, &package, &formula) {
+                services.push(info);
+            }
+        }
+        Ok(services)
+    }
+
+    /// The service of a package, and the file the manager would read for it.
+    pub fn service_info(&self, name: &str) -> Result<(ServiceInfo, String), Error> {
+        let (package, formula) = self.installed_service(name)?;
+        let manager = self.service_manager();
+        let spec = self
+            .spec(&package, &formula)
+            .ok_or_else(|| Error::NoService(name.to_owned()))?;
+        let info = self
+            .describe_service(&manager, &package, &formula)
+            .ok_or_else(|| Error::NoService(name.to_owned()))?;
+        Ok((info, manager.render(&spec)))
+    }
+
+    /// Starts the service of a package (restarts it when it runs), now and at every
+    /// login, until it is stopped.
+    pub fn service_start(&self, name: &str) -> Result<ServiceInfo, Error> {
+        let (package, formula) = self.installed_service(name)?;
+        let manager = self.service_manager();
+        manager.available()?;
+        let spec = self
+            .spec(&package, &formula)
+            .ok_or_else(|| Error::NoService(name.to_owned()))?;
+        manager.start(&spec)?;
+        self.service_info(name).map(|(info, _)| info)
+    }
+
+    /// Stops the service of a package: it no longer starts at login.
+    pub fn service_stop(&self, name: &str) -> Result<ServiceInfo, Error> {
+        let (package, formula) = self.installed_service(name)?;
+        let manager = self.service_manager();
+        if manager.file(name).is_file() {
+            manager.available()?;
+            manager.stop(name)?;
+        }
+        self.describe_service(&manager, &package, &formula)
+            .ok_or_else(|| Error::NoService(name.to_owned()))
+    }
+
+    /// Before a package goes: its service, if FERRO started it, is stopped.
+    pub(crate) fn stop_service_of(&self, name: &str) -> Result<(), Error> {
+        let manager = self.service_manager();
+        if manager.file(name).is_file() {
+            manager.available()?;
+            manager.stop(name)?;
+        }
+        Ok(())
+    }
+
+    /// After a package was installed again (an upgrade): its service, if FERRO
+    /// started it, starts again with the new version.
+    pub(crate) fn refresh_service_of(&self, package: &InstalledPackage) {
+        let manager = self.service_manager();
+        if manager.state(&package.name) == State::Stopped {
+            return;
+        }
+        let refreshed = self
+            .installed_service(&package.name)
+            .ok()
+            .and_then(|(package, formula)| self.spec(&package, &formula))
+            .map(|spec| manager.start(&spec));
+        if let Some(Err(error)) = refreshed {
+            tracing::warn!(package = package.name, %error, "the service could not be restarted");
+        }
+    }
+}

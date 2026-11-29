@@ -26,6 +26,7 @@ ferro-installer.workspace = true
 ferro-resolver.workspace = true
 ferro-archive.workspace = true
 ferro-build.workspace = true
+ferro-services.workspace = true
 toml.workspace = true
 serde.workspace = true
 thiserror.workspace = true

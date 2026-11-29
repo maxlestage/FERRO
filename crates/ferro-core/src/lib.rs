@@ -9,6 +9,7 @@ mod error;
 mod maintain;
 mod plan;
 mod rollback;
+mod services;
 mod taps;
 
 use std::fs::File;
@@ -36,6 +37,7 @@ pub use ferro_registry::Verified;
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use rollback::{Rollback, RollbackAction};
+pub use services::ServiceInfo;
 pub use taps::{SignatureStatus, TapInfo, TapUpdate, generate_key, public_key, sign_registry};
 
 /// The version of FERRO.
@@ -221,7 +223,9 @@ impl Ferro {
                 build: step.build,
                 signed_by: signed_by.as_deref(),
             };
-            installed.push(installer.install(&mut self.db, request, progress)?);
+            let package = installer.install(&mut self.db, request, progress)?;
+            self.refresh_service_of(&package);
+            installed.push(package);
         }
         Ok(installed)
     }
@@ -323,6 +327,10 @@ impl Ferro {
     /// Removes an installed package.
     pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
         self.lock()?;
+        // A service FERRO started does not outlive its package.
+        if self.db.installed(name)?.is_some() {
+            self.stop_service_of(name)?;
+        }
         // Removing needs no network: the downloader is only part of the installer.
         let downloader = Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
