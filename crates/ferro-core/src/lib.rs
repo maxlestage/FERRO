@@ -3,6 +3,7 @@
 //! of the command line that drives it.
 
 mod audit;
+mod bundle;
 mod doctor;
 mod error;
 mod maintain;
@@ -22,6 +23,10 @@ use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, Tran
 use ferro_registry::{RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
+pub use bundle::{
+    BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
+    formula_digest,
+};
 pub use doctor::{Check, Status};
 pub use error::Error;
 pub use ferro_build::Isolation;

@@ -1,0 +1,398 @@
+//! Bundles: an environment written down, to be reproduced elsewhere.
+//!
+//! `ferro bundle export` writes the installed packages (exact versions, registry,
+//! asked for or dependency, pinned or not), the registries they come from (with
+//! their keys) and, for each package, the SHA-256 of its formula: a bundle installs
+//! exactly what was exported, or refuses. Formula files are embedded, since they
+//! belong to no registry.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+use ferro_model::{Formula, format_date};
+use ferro_registry::OFFICIAL_REGISTRY;
+use ferro_security::hash_reader;
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Ferro, Plan, Progress};
+
+/// The version of the bundle format.
+pub const BUNDLE_SCHEMA: u32 = 1;
+/// Where a bundle is read and written by default.
+pub const BUNDLE_FILE: &str = "Ferrofile.toml";
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bundle {
+    pub schema: u32,
+    /// The day it was exported.
+    pub created: String,
+    #[serde(default, rename = "tap", skip_serializing_if = "Vec::is_empty")]
+    pub taps: Vec<BundleTap>,
+    #[serde(default, rename = "package", skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<BundlePackage>,
+}
+
+/// A registry the packages of a bundle come from.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleTap {
+    pub name: String,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+/// A package of a bundle.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundlePackage {
+    pub name: String,
+    pub version: String,
+    pub registry: String,
+    /// Asked for, as opposed to a dependency.
+    #[serde(default = "yes")]
+    pub explicit: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// The SHA-256 of its formula, as FERRO writes it: the exact formula, for every
+    /// platform.
+    pub formula_sha256: String,
+    /// The formula itself, for a package installed from a formula file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// How an environment differs from a bundle.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct BundleDiff {
+    /// In the bundle, not installed: `(name, version)`.
+    pub missing: Vec<(String, String)>,
+    /// Installed at another version: `(name, installed, in the bundle)`.
+    pub different: Vec<(String, String, String)>,
+    /// Installed, not in the bundle: `(name, version)`.
+    pub extra: Vec<(String, String)>,
+    /// Pinned in one and not in the other: `(name, pinned in the bundle)`.
+    pub pins: Vec<(String, bool)>,
+}
+
+impl BundleDiff {
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty()
+            && self.different.is_empty()
+            && self.extra.is_empty()
+            && self.pins.is_empty()
+    }
+}
+
+/// What a sync did.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct Synced {
+    pub taps_added: Vec<String>,
+    pub installed: Vec<String>,
+    pub removed: Vec<String>,
+    pub pinned: Vec<String>,
+    pub unpinned: Vec<String>,
+}
+
+/// The SHA-256 of a formula as FERRO writes it.
+pub fn formula_digest(formula: &Formula) -> String {
+    let text = ferro_formula::to_toml(formula);
+    hash_reader(text.as_bytes()).map_or_else(|_| String::new(), |digest| digest.to_string())
+}
+
+impl Bundle {
+    pub fn parse(text: &str, origin: &str) -> Result<Bundle, Error> {
+        let bundle: Bundle = toml::from_str(text).map_err(|e| Error::Bundle {
+            origin: origin.to_owned(),
+            problem: e.message().to_owned(),
+        })?;
+        if bundle.schema != BUNDLE_SCHEMA {
+            return Err(Error::Bundle {
+                origin: origin.to_owned(),
+                problem: format!(
+                    "schema {} is not known (this FERRO reads schema {BUNDLE_SCHEMA})",
+                    bundle.schema
+                ),
+            });
+        }
+        Ok(bundle)
+    }
+
+    pub fn load(path: &Path) -> Result<Bundle, Error> {
+        let text = std::fs::read_to_string(path).map_err(|source| Error::Io {
+            action: "read",
+            path: path.display().to_string(),
+            source,
+        })?;
+        Bundle::parse(&text, &path.display().to_string())
+    }
+
+    pub fn to_toml(&self) -> String {
+        let body = toml::to_string_pretty(self).unwrap_or_default();
+        format!(
+            "# A FERRO bundle: `ferro bundle import` installs exactly these packages, `ferro bundle diff` compares.\n{body}"
+        )
+    }
+}
+
+impl Ferro {
+    /// The installed environment, as a bundle.
+    pub fn bundle_export(&self) -> Result<Bundle, Error> {
+        let pins: Vec<String> = self
+            .db
+            .pins()?
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect();
+        let mut packages = Vec::new();
+        let mut registries = Vec::new();
+        for package in self.db.all_installed()? {
+            let formula = package
+                .formula
+                .as_deref()
+                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+                .ok_or_else(|| Error::Bundle {
+                    origin: package.name.clone(),
+                    problem: "installed by FERRO 0.3 or older, its formula was not kept: install it again first".to_owned(),
+                })?;
+            if !registries.contains(&package.registry) {
+                registries.push(package.registry.clone());
+            }
+            packages.push(BundlePackage {
+                pinned: pins.contains(&package.name),
+                formula_sha256: formula_digest(&formula),
+                formula: (package.registry == "file").then(|| ferro_formula::to_toml(&formula)),
+                name: package.name,
+                version: package.version,
+                registry: package.registry,
+                explicit: package.explicit,
+            });
+        }
+        let mut taps = Vec::new();
+        for name in registries {
+            if let Some(tap) = self.db.tap(&name)? {
+                taps.push(BundleTap {
+                    name: tap.name,
+                    source: tap.source,
+                    key: tap.key,
+                });
+            }
+        }
+        Ok(Bundle {
+            schema: BUNDLE_SCHEMA,
+            created: format_date(ferro_db::now()),
+            taps,
+            packages,
+        })
+    }
+
+    /// How the installed environment differs from `bundle`.
+    pub fn bundle_diff(&self, bundle: &Bundle) -> Result<BundleDiff, Error> {
+        let mut diff = BundleDiff::default();
+        let installed: BTreeMap<String, String> = self
+            .db
+            .all_installed()?
+            .into_iter()
+            .map(|p| (p.name, p.version))
+            .collect();
+        let pins: Vec<String> = self
+            .db
+            .pins()?
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect();
+        for package in &bundle.packages {
+            match installed.get(&package.name) {
+                None => diff
+                    .missing
+                    .push((package.name.clone(), package.version.clone())),
+                Some(version) if *version != package.version => diff.different.push((
+                    package.name.clone(),
+                    version.clone(),
+                    package.version.clone(),
+                )),
+                Some(_) => {
+                    if pins.contains(&package.name) != package.pinned {
+                        diff.pins.push((package.name.clone(), package.pinned));
+                    }
+                }
+            }
+        }
+        for (name, version) in &installed {
+            if bundle.packages.iter().all(|p| p.name != *name) {
+                diff.extra.push((name.clone(), version.clone()));
+            }
+        }
+        Ok(diff)
+    }
+
+    /// The formulas a bundle names, each checked against its digest.
+    fn bundle_formulas(
+        &self,
+        bundle: &Bundle,
+    ) -> Result<HashMap<String, Vec<(String, Formula)>>, Error> {
+        let mut fixed = HashMap::new();
+        for package in &bundle.packages {
+            let changed = |problem: String| Error::BundleChanged {
+                name: package.name.clone(),
+                version: package.version.clone(),
+                problem,
+            };
+            let formula = match &package.formula {
+                Some(text) => ferro_formula::parse(text, &package.name)?,
+                None => self
+                    .registries
+                    .formulas()
+                    .find(|(registry, formula)| {
+                        *registry == package.registry
+                            && formula.package.name == package.name
+                            && formula.package.version == package.version
+                    })
+                    .map(|(_, formula)| formula.clone())
+                    .ok_or_else(|| {
+                        changed(format!(
+                            "registry `{}` has no such version (`ferro update {}`?)",
+                            package.registry, package.registry
+                        ))
+                    })?,
+            };
+            if formula_digest(&formula) != package.formula_sha256 {
+                return Err(changed(format!(
+                    "its formula in `{}` is not the one exported (another SHA-256): the environment would not be the same",
+                    package.registry
+                )));
+            }
+            fixed.insert(
+                package.name.clone(),
+                vec![(package.registry.clone(), formula)],
+            );
+        }
+        Ok(fixed)
+    }
+
+    /// Adds the registries of a bundle that are missing (one of the same name must be
+    /// the same registry); returns those added.
+    pub fn bundle_add_taps(&mut self, bundle: &Bundle) -> Result<Vec<String>, Error> {
+        let mut synced = Synced::default();
+        self.bundle_taps(bundle, &mut synced)?;
+        Ok(synced.taps_added)
+    }
+
+    fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
+        for wanted in &bundle.taps {
+            match self.db.tap(&wanted.name)? {
+                Some(tap)
+                    if tap.source == wanted.source
+                        && (wanted.key.is_none() || tap.key == wanted.key) => {}
+                Some(tap) => {
+                    return Err(Error::Bundle {
+                        origin: wanted.name.clone(),
+                        problem: format!(
+                            "a registry of this name exists with another source or key ({}): remove or rename it first",
+                            tap.source
+                        ),
+                    });
+                }
+                None if wanted.name == OFFICIAL_REGISTRY => {}
+                None => {
+                    self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
+                    synced.taps_added.push(wanted.name.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What importing `bundle` installs: its packages at their exact versions. The
+    /// registries it needs must be there (`bundle_import` adds them).
+    pub fn plan_bundle(&self, bundle: &Bundle) -> Result<Plan, Error> {
+        let fixed = self.bundle_formulas(bundle)?;
+        // Every package is asked for, dependencies included (one nothing needs any
+        // more is part of the environment too); each keeps its role below.
+        let requested: Vec<String> = bundle.packages.iter().map(|p| p.name.clone()).collect();
+        let mut plan = self.plan_fixed(fixed, &requested)?;
+        // Dependencies of the bundle are dependencies here too.
+        for step in &mut plan.steps {
+            if let Some(package) = bundle
+                .packages
+                .iter()
+                .find(|p| p.name == step.formula.package.name)
+            {
+                step.explicit = package.explicit;
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Makes the environment what `bundle` says: adds its registries, installs its
+    /// packages at their versions, pins and unpins as it does; with `prune`, removes
+    /// what it does not have. Builds from source must have been accepted by the
+    /// caller (see [`plan_bundle`](Self::plan_bundle)).
+    pub fn bundle_sync(
+        &mut self,
+        bundle: &Bundle,
+        prune: bool,
+        progress: &mut dyn Progress,
+    ) -> Result<Synced, Error> {
+        self.lock()?;
+        let mut synced = Synced::default();
+        self.bundle_taps(bundle, &mut synced)?;
+        // A pin would hold a package at another version: released first.
+        for package in &bundle.packages {
+            if let Some(pinned) = self.db.pinned(&package.name)?
+                && pinned != package.version
+            {
+                self.db.unpin(&package.name)?;
+                synced.unpinned.push(package.name.clone());
+            }
+        }
+        let plan = self.plan_bundle(bundle)?;
+        let installed = self.install(&plan, progress)?;
+        synced.installed = installed
+            .iter()
+            .map(|p| format!("{} {}", p.name, p.version))
+            .collect();
+        for package in &bundle.packages {
+            let pinned = self.db.pinned(&package.name)?.is_some();
+            if package.pinned && !pinned {
+                self.db.pin(&package.name, &package.version)?;
+                synced.pinned.push(package.name.clone());
+            } else if !package.pinned && pinned {
+                self.db.unpin(&package.name)?;
+                synced.unpinned.push(package.name.clone());
+            }
+        }
+        if prune {
+            // Those that nothing else needs first, until nothing more can go.
+            let mut extra: Vec<String> = self
+                .bundle_diff(bundle)?
+                .extra
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            while !extra.is_empty() {
+                let before = extra.len();
+                let mut left = Vec::new();
+                for name in extra {
+                    if self.db.dependents(&name)?.is_empty() {
+                        self.uninstall(&name, false)?;
+                        synced.removed.push(name);
+                    } else {
+                        left.push(name);
+                    }
+                }
+                if left.len() == before {
+                    // What is left is needed by packages of the bundle.
+                    break;
+                }
+                extra = left;
+            }
+        }
+        Ok(synced)
+    }
+}

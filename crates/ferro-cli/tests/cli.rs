@@ -964,3 +964,78 @@ fn trust_policies_and_key_rotation() {
             .contains("no longer signed")
     );
 }
+
+#[test]
+fn a_bundle_is_exported_compared_and_imported_elsewhere() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &["lib"]);
+    world.ok(&["install", "tool"]);
+    world.ok(&["pin", "tool"]);
+    let file = world.dir.path().join("Ferrofile.toml");
+    let file_arg = file.to_str().unwrap();
+    assert!(
+        world
+            .ok(&["bundle", "export", file_arg])
+            .contains("2 package(s)")
+    );
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("formula_sha256") && written.contains("pinned = true"),
+        "{written}"
+    );
+    assert_eq!(world.ok(&["bundle", "export", "-"]).trim(), written.trim());
+    assert!(
+        world
+            .ok(&["bundle", "diff", file_arg])
+            .contains("are those of the bundle")
+    );
+
+    // Another home, with the same registries.
+    let other = world.dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(world.home().join("registries"))
+        .arg(other.join("registries"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let elsewhere = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(args)
+            .env("FERRO_HOME", &other)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    let diff = elsewhere(&["bundle", "diff", file_arg]);
+    assert_eq!(diff.status.code(), Some(1));
+    assert!(
+        text(&diff.stdout).contains("+ tool"),
+        "{}",
+        text(&diff.stdout)
+    );
+    let dry = elsewhere(&["bundle", "import", file_arg, "--dry-run"]);
+    assert!(text(&dry.stdout).contains("Dry run"));
+    let imported = elsewhere(&["bundle", "import", file_arg]);
+    assert!(imported.status.success(), "{}", text(&imported.stderr));
+    assert!(
+        text(&imported.stdout).contains("matches the bundle"),
+        "{}",
+        text(&imported.stdout)
+    );
+    assert!(elsewhere(&["bundle", "diff", file_arg]).status.success());
+    assert!(text(&elsewhere(&["pins"]).stdout).contains("tool"));
+
+    // An extra package: diff says so, sync --prune removes it.
+    world.publish("extra", "1.0.0", &[]);
+    world.ok(&["install", "extra"]);
+    assert!(text(&world.ferro(&["bundle", "diff", file_arg]).stdout).contains("- extra"));
+    assert!(
+        world
+            .ok(&["bundle", "sync", file_arg, "--prune"])
+            .contains("removed (not in the bundle)")
+    );
+    assert!(!world.ok(&["list"]).contains("extra"));
+}

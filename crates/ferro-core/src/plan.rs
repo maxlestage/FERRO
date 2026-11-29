@@ -390,6 +390,40 @@ impl Ferro {
         Ok(plan)
     }
 
+    /// A plan where each package of `fixed` can only be the formula given (a bundle:
+    /// exact versions, from exact registries), for the packages `requested`.
+    pub(crate) fn plan_fixed(
+        &self,
+        fixed: HashMap<String, Vec<(String, Formula)>>,
+        requested: &[String],
+    ) -> Result<Plan, Error> {
+        let mut plan = Plan::default();
+        let mut planner = self.planner();
+        planner.fixed = fixed;
+        let mut requests = Vec::new();
+        for name in requested {
+            let req = planner.fixed.get(name).and_then(|formulas| {
+                let version = parse_version(&formulas.first()?.1.package.version).ok()?;
+                ferro_model::VersionReq::parse(&format!("={version}")).ok()
+            });
+            planner.requested.insert(name.clone());
+            requests.push(Request {
+                name: name.clone(),
+                req,
+                mode: Mode::Install,
+            });
+        }
+        let resolution = resolve(&planner, &requests, true).map_err(failure)?;
+        for decision in &resolution.decisions {
+            if decision.requested && decision.action == Action::Keep {
+                plan.already_installed
+                    .push((decision.name.clone(), decision.version.to_string()));
+            }
+        }
+        self.plan_from(&planner, &resolution, &mut plan, false)?;
+        Ok(plan)
+    }
+
     /// What upgrading `names` means (every installed package when empty): the newest
     /// versions every requirement allows, and what they need. Pinned packages are held.
     pub fn plan_upgrade(&self, names: &[String]) -> Result<Plan, Error> {
