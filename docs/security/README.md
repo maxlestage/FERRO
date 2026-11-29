@@ -41,7 +41,8 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   empty, read-only one into which these directories are mounted; on macOS the
   Seatbelt profile denies reading it, but for them (and for the metadata, not the
   content, of the directories on the way to them, which resolving a path needs, and
-  `~/.CFUserTextEncoding`, the text encoding Apple's tools read at start). The build log lists what was
+  of the build log the tools write to; and `~/.CFUserTextEncoding`, the text encoding
+  Apple's tools read at start). The build log lists what was
   readable.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
