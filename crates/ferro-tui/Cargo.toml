@@ -1,0 +1,21 @@
+[package]
+name = "ferro-tui"
+description = "FERRO: the interactive interface in the terminal (`ferro ui`)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferro-core.workspace = true
+ratatui.workspace = true
+
+[dev-dependencies]
+ferro-config.workspace = true
+ferro-testkit.workspace = true
