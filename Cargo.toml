@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -26,6 +26,7 @@ ferro-logging = { path = "crates/ferro-logging" }
 ferro-model = { path = "crates/ferro-model" }
 ferro-platform = { path = "crates/ferro-platform" }
 ferro-registry = { path = "crates/ferro-registry" }
+ferro-resolver = { path = "crates/ferro-resolver" }
 ferro-security = { path = "crates/ferro-security" }
 ferro-testkit = { path = "crates/ferro-testkit" }
 

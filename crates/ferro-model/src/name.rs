@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use semver::Version;
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -17,6 +17,10 @@ pub enum NameError {
     Invalid(String),
     #[error("`{0}` is not a version: write it like `1.2.3`, `1.2` or `1`")]
     Version(String),
+    #[error(
+        "`{0}` is not a dependency: write a name, followed by a version requirement if needed (`openssl`, `openssl >= 3`, `pcre2 >=10, <11`)"
+    )]
+    Dependency(String),
 }
 
 /// The name of a package: `ripgrep`, `python`, `c++filt`. Lowercase, so that two
@@ -120,6 +124,17 @@ impl VersionSpec {
         })
     }
 
+    /// The same versions as a requirement: `22` is `~22`, `3.13` is `~3.13`, `1.2.3`
+    /// is `=1.2.3`.
+    pub fn to_req(&self) -> VersionReq {
+        let text = match (self.minor, self.patch) {
+            (Some(minor), Some(patch)) => format!("={}.{minor}.{patch}", self.major),
+            (Some(minor), None) => format!("~{}.{minor}", self.major),
+            _ => format!("~{}", self.major),
+        };
+        VersionReq::parse(&text).unwrap_or(VersionReq::STAR)
+    }
+
     pub fn matches(&self, version: &Version) -> bool {
         self.major == version.major
             && self.minor.is_none_or(|m| m == version.minor)
@@ -137,6 +152,50 @@ impl fmt::Display for VersionSpec {
             write!(f, ".{patch}")?;
         }
         Ok(())
+    }
+}
+
+/// A dependency of a formula: a package, and the versions of it that work
+/// (`openssl`, `openssl >= 3`, `pcre2 >=10, <11`, `zlib ^1.3`). A bare version is a
+/// caret requirement, as in Cargo: `jq 1.7` accepts 1.7.0 and above, below 2.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Dependency {
+    pub name: PackageName,
+    /// `None`: any version.
+    pub req: Option<VersionReq>,
+}
+
+impl Dependency {
+    pub fn parse(text: &str) -> Result<Self, NameError> {
+        let error = || NameError::Dependency(text.to_owned());
+        let text = text.trim();
+        // The name stops at a space or at the first character of a requirement.
+        let split = text
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '=' | '^' | '~' | '*'))
+            .unwrap_or(text.len());
+        let (name, rest) = text.split_at(split);
+        let name = PackageName::new(name).map_err(|_| error())?;
+        let rest = rest.trim();
+        let req = if rest.is_empty() {
+            None
+        } else {
+            Some(VersionReq::parse(rest).map_err(|_| error())?)
+        };
+        Ok(Dependency { name, req })
+    }
+
+    /// Whether `version` satisfies the requirement.
+    pub fn accepts(&self, version: &Version) -> bool {
+        self.req.as_ref().is_none_or(|req| req.matches(version))
+    }
+}
+
+impl fmt::Display for Dependency {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.req {
+            Some(req) => write!(f, "{} {req}", self.name),
+            None => write!(f, "{}", self.name),
+        }
     }
 }
 
@@ -217,6 +276,65 @@ mod tests {
         for bad in ["", "v1", "1.2.3.4", "1..2", "latest"] {
             assert!(parse_version(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn dependencies_carry_version_requirements() {
+        let plain = Dependency::parse("openssl").unwrap();
+        assert_eq!(
+            (plain.name.as_str(), plain.req.is_none()),
+            ("openssl", true)
+        );
+        assert!(plain.accepts(&Version::new(1, 1, 1)));
+
+        let three = Dependency::parse("openssl >= 3").unwrap();
+        assert!(three.accepts(&Version::new(3, 4, 0)) && !three.accepts(&Version::new(1, 1, 1)));
+        assert_eq!(three.to_string(), "openssl >=3");
+        assert_eq!(
+            Dependency::parse("openssl>=3").unwrap(),
+            three,
+            "spaces are optional"
+        );
+
+        let range = Dependency::parse("pcre2 >=10, <11").unwrap();
+        assert!(range.accepts(&Version::new(10, 44, 0)) && !range.accepts(&Version::new(11, 0, 0)));
+        let caret = Dependency::parse("jq 1.7").unwrap();
+        assert!(caret.accepts(&Version::new(1, 8, 2)) && !caret.accepts(&Version::new(2, 0, 0)));
+        assert_eq!(
+            Dependency::parse("c++filt ~2.40").unwrap().name.as_str(),
+            "c++filt"
+        );
+
+        for bad in [
+            "",
+            ">= 3",
+            "Openssl",
+            "openssl >= three",
+            "openssl ==3",
+            "a/b",
+        ] {
+            assert!(Dependency::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn versions_asked_with_at_become_requirements() {
+        let req = |text: &str| VersionSpec::parse(text).unwrap().to_req();
+        assert!(
+            req("22").matches(&Version::new(22, 11, 0))
+                && !req("22").matches(&Version::new(23, 0, 0))
+        );
+        assert!(
+            req("3.13").matches(&Version::new(3, 13, 2))
+                && !req("3.13").matches(&Version::new(3, 14, 0))
+        );
+        assert!(
+            req("1.2.3").matches(&Version::new(1, 2, 3))
+                && !req("1.2.3").matches(&Version::new(1, 2, 4))
+        );
+        assert!(
+            req("0").matches(&Version::new(0, 9, 0)) && !req("0").matches(&Version::new(1, 0, 0))
+        );
     }
 
     #[test]

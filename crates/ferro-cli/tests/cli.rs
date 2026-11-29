@@ -665,3 +665,36 @@ fn operations_are_rolled_back() {
             .contains("no operation #99")
     );
 }
+
+#[test]
+fn version_requirements_and_conflicts() {
+    let world = World::new();
+    world.publish("shared", "1.0.0", &[]);
+    world.publish("shared", "2.0.0", &[]);
+    world.publish("old", "1.0.0", &["shared <2"]);
+    world.publish("new", "1.0.0", &["shared >=2"]);
+
+    let plan = world.ok(&["install", "old", "--dry-run"]);
+    assert!(plan.contains("shared 1.0.0 (test), dependency"), "{plan}");
+    assert!(
+        world
+            .ok(&["info", "old"])
+            .contains("Dependencies:  shared <2")
+    );
+
+    let error = world.fails(&["install", "old", "new"]);
+    assert!(
+        error.contains("no version of shared satisfies every requirement"),
+        "{error}"
+    );
+    assert!(
+        error.contains("old 1.0.0 needs <2") && error.contains("new 1.0.0 needs >=2"),
+        "{error}"
+    );
+    assert!(error.contains("available: 2.0.0, 1.0.0"), "{error}");
+    assert_eq!(world.ok(&["list"]), "", "nothing was installed");
+
+    world.ok(&["install", "old"]);
+    let error = world.fails(&["install", "new"]);
+    assert!(error.contains("old 1.0.0 (installed) needs <2"), "{error}");
+}

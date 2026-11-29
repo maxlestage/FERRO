@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.4 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.5 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -16,7 +16,7 @@ What FERRO 0.4 guarantees, and what it does not yet. To report a vulnerability, 
   written through a link, hard links, devices and named pipes are refused.
   Permissions are reduced to "executable or not" (no setuid, no world-writable
   files). The number of entries and the unpacked size are limited.
-- **No code from a formula is executed.** FERRO 0.4 installs precompiled binaries: it
+- **No code from a formula is executed.** FERRO 0.5 installs precompiled binaries: it
   copies and links files. Build and test commands are read, not run.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
