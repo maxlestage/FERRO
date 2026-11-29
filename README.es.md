@@ -88,7 +88,8 @@ ferro doctor
 El [script](scripts/install.sh) descarga el binario construido para tu máquina
 (estático en Linux: cualquier distribución), comprueba su SHA-256 y lo pone en
 `~/.ferro/bin`; vuelve a ejecutarlo para actualizar. Los binarios son los que la CI
-construyó y probó en las cuatro plataformas. Desde el código fuente, con Rust:
+construyó y probó en las cuatro plataformas. Si Heroku no responde, el script recurre al
+espejo de GitHub Pages, donde también está: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`. Desde el código fuente, con Rust:
 `cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.
 
 ## Usarlo

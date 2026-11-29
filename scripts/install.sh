@@ -7,10 +7,13 @@
 # Run it again to update. Nothing is installed outside ~/.ferro, and nothing needs
 # root. Settings (environment variables):
 #   FERRO_HOME          where FERRO lives (default: ~/.ferro)
-#   FERRO_DOWNLOAD_URL  where the binaries are (default: the address below)
+#   FERRO_DOWNLOAD_URL  where the binaries are (default: the address below, then
+#                       its mirror)
 set -eu
 
 base="${FERRO_DOWNLOAD_URL:-https://ferro-c71e6a3f34d3.herokuapp.com/dl}"
+# The same files, served as static files: used when the first address does not answer.
+mirror="https://maxlestage.github.io/FERRO/dl"
 home="${FERRO_HOME:-$HOME/.ferro}"
 
 say() { printf '%s\n' "$*"; }
@@ -48,9 +51,18 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 say "Downloading FERRO for $os $arch..."
-fetch "$base/$archive" "$work/$archive" || fail "cannot download $base/$archive"
-fetch "$base/$archive.sha256" "$work/$archive.sha256" ||
-    fail "cannot download $base/$archive.sha256"
+# The archive and its SHA-256 from the same place: the first one that answers.
+download() {
+    fetch "$1/$archive" "$work/$archive" 2>/dev/null &&
+        fetch "$1/$archive.sha256" "$work/$archive.sha256" 2>/dev/null
+}
+if ! download "$base"; then
+    if [ -n "${FERRO_DOWNLOAD_URL:-}" ] || [ "$base" = "$mirror" ]; then
+        fail "cannot download $base/$archive"
+    fi
+    say "$base does not answer: trying $mirror..."
+    download "$mirror" || fail "cannot download $archive from $base or from $mirror"
+fi
 
 expected=$(cut -d ' ' -f 1 "$work/$archive.sha256")
 actual=$(digest "$work/$archive")
