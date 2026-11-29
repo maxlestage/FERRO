@@ -329,12 +329,21 @@ fn doctor_and_config() {
         doctor.contains("✓ system") && doctor.contains("! PATH"),
         "{doctor}"
     );
+    // The PATH, and the isolation of builds where the system offers none.
+    let warnings = if ferro_core::Isolation::detect().is_ok() {
+        1
+    } else {
+        2
+    };
     assert!(
-        doctor.contains("ready to forge, with 1 warning(s)"),
+        doctor.contains(&format!("ready to forge, with {warnings} warning(s)")),
         "{doctor}"
     );
 
-    // With bin/ on the PATH, no warning is left.
+    // With bin/ on the PATH (and builds isolated or turned off), no warning is left.
+    if warnings == 2 {
+        world.ok(&["config", "set", "build.enabled", "false"]);
+    }
     let bin = world.home().join("bin");
     let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .arg("doctor")
@@ -714,8 +723,14 @@ fn builds_from_source_are_shown_and_accepted() {
     assert!(preview.status.success());
     assert!(text(&preview.stdout).contains("maker 1.0.0 (test), built from source"));
     let notice = text(&preview.stderr);
+    let isolated = ferro_core::Isolation::detect().is_ok();
+    let expected = if isolated {
+        "isolated with"
+    } else {
+        "without a sandbox"
+    };
     assert!(
-        notice.contains("without a sandbox") && notice.contains("$ make -j "),
+        notice.contains(expected) && notice.contains("$ make -j "),
         "{notice}"
     );
 
@@ -732,6 +747,27 @@ fn builds_from_source_are_shown_and_accepted() {
     assert_eq!(world.run_installed("maker"), "maker 1.0.0 built");
     assert!(world.home().join("logs/build-maker-1.0.0.log").is_file());
     assert!(world.ok(&["doctor"]).contains("build tools"));
+    let log = std::fs::read_to_string(world.home().join("logs/build-maker-1.0.0.log")).unwrap();
+    assert_eq!(log.contains("# isolated with"), isolated, "{log}");
+    assert!(world.ok(&["doctor"]).contains("build isolation"));
+
+    // Isolation turned off: said so, and built all the same.
+    world.ok(&["config", "set", "build.sandbox", "off"]);
+    let notice = text(
+        &world
+            .ferro(&["install", "maker", "--force", "--dry-run"])
+            .stderr,
+    );
+    assert!(notice.contains("without a sandbox"), "{notice}");
+    world.ok(&["config", "set", "build.sandbox", "required"]);
+    if !isolated {
+        assert!(
+            world
+                .fails(&["install", "maker", "--force", "--yes"])
+                .contains("required")
+        );
+    }
+    world.ok(&["config", "set", "build.sandbox", "auto"]);
 
     world.ok(&["config", "set", "build.enabled", "false"]);
     world.ok(&["uninstall", "maker"]);

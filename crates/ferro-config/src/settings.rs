@@ -84,6 +84,19 @@ pub struct Ui {
     pub color: Color,
 }
 
+/// Whether builds from source are isolated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sandbox {
+    /// Isolated when the system offers it; otherwise run, and said so.
+    #[default]
+    Auto,
+    /// Isolated, or not built at all.
+    Required,
+    /// Never isolated.
+    Off,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildSettings {
@@ -92,6 +105,8 @@ pub struct BuildSettings {
     pub enabled: bool,
     /// Parallel jobs of a build; 0: the processors of the machine.
     pub jobs: u32,
+    /// Isolation of builds (bubblewrap on Linux, sandbox-exec on macOS).
+    pub sandbox: Sandbox,
 }
 
 impl Default for BuildSettings {
@@ -99,6 +114,7 @@ impl Default for BuildSettings {
         BuildSettings {
             enabled: true,
             jobs: 0,
+            sandbox: Sandbox::Auto,
         }
     }
 }
@@ -138,7 +154,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 7] = [
+    pub const KEYS: [(&'static str, &'static str); 8] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -158,6 +174,10 @@ impl Config {
         (
             "build.jobs",
             "parallel jobs of a build, 0 for the processors of the machine (0 to 256)",
+        ),
+        (
+            "build.sandbox",
+            "isolate builds: auto (when the system can), required (or do not build), off",
         ),
         (
             "security.require_signatures",
@@ -221,6 +241,12 @@ impl Config {
             "cache.enabled" => self.cache.enabled.to_string(),
             "build.enabled" => self.build.enabled.to_string(),
             "build.jobs" => self.build.jobs.to_string(),
+            "build.sandbox" => match self.build.sandbox {
+                Sandbox::Auto => "auto",
+                Sandbox::Required => "required",
+                Sandbox::Off => "off",
+            }
+            .to_owned(),
             "security.require_signatures" => self.security.require_signatures.to_string(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
@@ -269,6 +295,14 @@ impl Config {
                     return Err(invalid(expected));
                 }
                 self.build.jobs = jobs;
+            }
+            "build.sandbox" => {
+                self.build.sandbox = match value {
+                    "auto" => Sandbox::Auto,
+                    "required" => Sandbox::Required,
+                    "off" => Sandbox::Off,
+                    _ => return Err(invalid("auto, required or off")),
+                };
             }
             "security.require_signatures" => {
                 self.security.require_signatures =

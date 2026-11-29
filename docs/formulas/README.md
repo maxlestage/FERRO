@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.7 reads it.
+format. This is schema 1, as FERRO 0.9 reads it.
 
 ```toml
 schema = 1
@@ -127,7 +127,7 @@ Then, with `N` parallel jobs (`build.jobs`, or the number of processors):
 
 | `system` | Commands |
 |---|---|
-| `cargo` | `cargo build --release --jobs N` |
+| `cargo` | `cargo fetch` (with network), then `cargo build --release --offline --jobs N` |
 | `make` | `make -j N` |
 | `cmake` | `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`, then `cmake --build build --parallel N` |
 | `meson` | `meson setup build --buildtype=release`, then `meson compile -C build -j N` |
@@ -135,15 +135,22 @@ Then, with `N` parallel jobs (`build.jobs`, or the number of processors):
 
 The tool must be installed (`ferro doctor` lists the ones it finds). The build runs
 with an environment cleared down to `PATH`, `HOME`, the locale, the temporary
-directory, the compilers and toolchains (`CC`, `CXX`, `CARGO_HOME`, `RUSTUP_HOME`,
-…), plus `MAKEFLAGS=-jN` and `FERRO_BUILD=1`. Its whole output goes to
+directory, the compilers and toolchains (`CC`, `CXX`, `RUSTUP_HOME`, …), plus
+`MAKEFLAGS=-jN`, `FERRO_BUILD=1`, a `TMPDIR` of its own and, for Cargo, FERRO's own
+Cargo cache as `CARGO_HOME` (`~/.ferro/build-cache/cargo`). Its whole output goes to
 `~/.ferro/logs/build-<name>-<version>.log`, and the end of it is shown when it fails.
 The files of `install.artifacts` are then copied into the package by file name: a
 built package holds `tool`, not `target/release/tool`. Only `archive` sources can be
 built for now.
 
-**A build runs code from the formula and from the sources with your rights, without
-a sandbox.** FERRO says so before every build and builds nothing you did not accept.
+**A build runs code from the formula and from the sources.** FERRO shows it before
+every build and builds nothing you did not accept. Where the system offers it, the
+build is isolated (bubblewrap on Linux, `sandbox-exec` on macOS): no network but the
+step that fetches Cargo dependencies, and writes only in its build directory; where
+it does not, the build runs with your rights, and FERRO says so (see
+[`build.sandbox`](../commands/README.md#builds-from-source)). A build that needs the
+network for anything else than Cargo dependencies fails when isolated: vendor them in
+the source archive.
 
 ## Checks
 
