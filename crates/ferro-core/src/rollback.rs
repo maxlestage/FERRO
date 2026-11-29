@@ -213,6 +213,14 @@ impl Ferro {
                     .then(|| ArtifactCache::new(self.paths.cache()));
                 let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
                     .with_jobs(self.config.build.jobs as usize)
+                    .with_readable(
+                        self.config
+                            .build
+                            .readable
+                            .iter()
+                            .map(std::path::PathBuf::from)
+                            .collect(),
+                    )
                     .with_isolation(if rollback.build {
                         self.build_isolation()?
                     } else {

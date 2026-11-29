@@ -181,7 +181,7 @@ impl Output {
         }
         match isolation {
             Some(isolation) => eprintln!(
-                "{} these packages are built from source. Their build runs these commands, isolated with {isolation}: no network (but to fetch Cargo dependencies), writes only in its build directory, does not see your home directory (but its toolchains):",
+                "{} these packages are built from source. Their build runs these commands, isolated with {isolation}: no network (but to fetch Cargo dependencies), writes only in its build directory, reads only the system and its toolchains (nothing of your home directory):",
                 self.paint(YELLOW, "note:")
             ),
             None => eprintln!(

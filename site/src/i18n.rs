@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 26],
+    pub history_list: [(&'static str, &'static str); 27],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.26 · 26 packages",
+    status: "Version 0.27 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -487,7 +487,7 @@ pub const EN: Texts = Texts {
     verified: "Integrity verified",
     limits_title: "What FERRO does not guarantee",
     limits: [
-        "An isolated build does not see your home directory, but for the toolchains it may need (~/.cargo, ~/.rustup, the directories of your PATH); it can still read the rest of the system.",
+        "An isolated build reads the programs of the system and its toolchains, nothing else: but a directory of your PATH is readable with all it holds.",
         "A registry added without a key is trusted as you trust its author and its server.",
         "A delegation has one key, without a threshold of its own, and delegations are one level deep.",
         "The audit compares files with FERRO's own database: someone who can change both can hide a change.",
@@ -557,7 +557,7 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Sixteen phases done, and the limits are next.",
-        lead: "Version 0.26: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
+        lead: "Version 0.27: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
     },
     product_roles: [
         "30 commands, text or JSON output, completions for five shells",
@@ -708,11 +708,15 @@ pub const EN: Texts = Texts {
             "0.26",
             "Installation without Cargo: one command, binaries checked by SHA-256.",
         ),
+        (
+            "0.27",
+            "Builds read only the system and their toolchains; isolation required by default.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.26.",
+        lead: "Short answers, true to FERRO 0.27.",
     },
     faq_list: [
         (
@@ -745,7 +749,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Are builds from source safe?",
-            "Their commands are shown and must be accepted; they run isolated, without network and without writing outside their directory, where the system allows it. They do not see your home directory, but for the toolchains they may need; build what you trust.",
+            "Their commands are shown and must be accepted; they run isolated, without network and without writing outside their directory, and they read only the programs of the system and their toolchains: nothing of your home directory. Where builds cannot be isolated, nothing is built unless you allow it.",
         ),
     ],
     cta_title: "Forge your environment.",
@@ -835,7 +839,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.26 · 26 paquets",
+    status: "Version 0.27 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1088,7 +1092,7 @@ pub const FR: Texts = Texts {
     verified: "Intégrité vérifiée",
     limits_title: "Ce que FERRO ne garantit pas",
     limits: [
-        "Une compilation isolée ne voit pas votre dossier personnel, sauf les chaînes d'outils dont elle peut avoir besoin (~/.cargo, ~/.rustup, les dossiers de votre PATH) ; elle peut encore lire le reste du système.",
+        "Une compilation isolée lit les programmes du système et ses chaînes d'outils, rien d'autre : mais un dossier de votre PATH est lisible avec tout ce qu'il contient.",
         "Un registre ajouté sans clé est digne de confiance comme son auteur et son serveur.",
         "Une délégation a une seule clé, sans seuil propre, et les délégations n'ont qu'un niveau.",
         "L'audit compare les fichiers à la base de données de FERRO : qui peut modifier les deux peut masquer un changement.",
@@ -1161,7 +1165,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Seize phases réalisées, et les limites sont les suivantes.",
-        lead: "Version 0.26 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
+        lead: "Version 0.27 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
     },
     product_roles: [
         "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1315,11 +1319,15 @@ pub const FR: Texts = Texts {
             "0.26",
             "Installation sans Cargo : une commande, des binaires vérifiés par SHA-256.",
         ),
+        (
+            "0.27",
+            "Les compilations ne lisent que le système et leurs chaînes d'outils ; isolation exigée par défaut.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.26.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.27.",
     },
     faq_list: [
         (
@@ -1352,7 +1360,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "Les compilations depuis les sources sont-elles sûres ?",
-            "Leurs commandes sont montrées et doivent être acceptées ; elles tournent isolées, sans réseau et sans écrire hors de leur dossier, là où le système le permet. Elles ne voient pas votre dossier personnel, sauf les chaînes d'outils dont elles peuvent avoir besoin ; compilez ce en quoi vous avez confiance.",
+            "Leurs commandes sont montrées et doivent être acceptées ; elles tournent isolées, sans réseau et sans écrire hors de leur dossier, et ne lisent que les programmes du système et leurs chaînes d'outils : rien de votre dossier personnel. Là où une compilation ne peut pas être isolée, rien n'est compilé sans votre accord.",
         ),
     ],
     cta_title: "Forgez votre environnement.",
@@ -1442,7 +1450,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.26 · 26 paquetes",
+    status: "Versión 0.27 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1695,7 +1703,7 @@ pub const ES: Texts = Texts {
     verified: "Integridad verificada",
     limits_title: "Lo que FERRO no garantiza",
     limits: [
-        "Una compilación aislada no ve tu carpeta personal, salvo las cadenas de herramientas que pueda necesitar (~/.cargo, ~/.rustup, las carpetas de tu PATH); todavía puede leer el resto del sistema.",
+        "Una compilación aislada lee los programas del sistema y sus cadenas de herramientas, nada más: pero una carpeta de tu PATH es legible con todo lo que contiene.",
         "Un registro añadido sin clave es tan fiable como su autor y su servidor.",
         "Una delegación tiene una sola clave, sin umbral propio, y las delegaciones tienen un solo nivel.",
         "La auditoría compara los archivos con la base de datos de FERRO: quien pueda cambiar ambos puede ocultar un cambio.",
@@ -1765,7 +1773,7 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Dieciséis fases hechas, y los límites son lo siguiente.",
-        lead: "Versión 0.26: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
+        lead: "Versión 0.27: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
     },
     product_roles: [
         "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1919,11 +1927,15 @@ pub const ES: Texts = Texts {
             "0.26",
             "Instalación sin Cargo: un comando, binarios comprobados por SHA-256.",
         ),
+        (
+            "0.27",
+            "Las compilaciones solo leen el sistema y sus cadenas de herramientas; aislamiento exigido por defecto.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.26.",
+        lead: "Respuestas breves, fieles a FERRO 0.27.",
     },
     faq_list: [
         (
@@ -1956,7 +1968,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿Son seguras las compilaciones desde el código fuente?",
-            "Sus comandos se muestran y deben aceptarse; se ejecutan aisladas, sin red y sin escribir fuera de su carpeta, donde el sistema lo permite. No ven tu carpeta personal, salvo las cadenas de herramientas que puedan necesitar; compila lo que te inspire confianza.",
+            "Sus comandos se muestran y deben aceptarse; se ejecutan aisladas, sin red y sin escribir fuera de su carpeta, y solo leen los programas del sistema y sus cadenas de herramientas: nada de tu carpeta personal. Donde una compilación no puede aislarse, no se compila nada sin tu permiso.",
         ),
     ],
     cta_title: "Forja tu entorno.",

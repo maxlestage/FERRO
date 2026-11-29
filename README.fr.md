@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.26.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.27.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, et audite ce qu'il a installé. Tout le
@@ -53,7 +53,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord et les paquets téléchargés et extraits plusieurs à la fois (`download.parallel`) |
-| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, dossier personnel masqué sauf les chaînes d'outils) ; commandes affichées et acceptées d'abord (`--yes`) |
+| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, toujours isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, lecture du système et des chaînes d'outils seulement : rien du dossier personnel ni du reste de la machine) ; commandes affichées et acceptées d'abord (`--yes`) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
 | **Bascule** | `profile save` et `profile use` : des environnements enregistrés sous un nom, ou le `Ferrofile.toml` d'un projet, rendus courants en une commande ; plusieurs versions d'un paquet côte à côte (`install --side-by-side`, `switch`) |
