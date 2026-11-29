@@ -24,6 +24,7 @@ use ferro_registry::{RegistrySet, Trust};
 pub use audit::{Audit, Provenance};
 pub use doctor::{Check, Status};
 pub use error::Error;
+pub use ferro_build::Isolation;
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 pub use ferro_registry::Verified;
@@ -186,8 +187,14 @@ impl Ferro {
                 name: step.formula.package.name.clone(),
             });
         }
+        let isolation = if plan.builds().next().is_some() {
+            self.build_isolation()?
+        } else {
+            None
+        };
         let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
-            .with_jobs(self.config.build.jobs as usize);
+            .with_jobs(self.config.build.jobs as usize)
+            .with_isolation(isolation);
         let mut installed = Vec::new();
         for step in &plan.steps {
             // Its provenance: the key of its registry, when that one verified.
@@ -223,6 +230,18 @@ impl Ferro {
     }
 
     /// The commands a build of `formula` runs, as they are shown before it runs.
+    /// How builds from source are isolated, as `build.sandbox` asks and the system
+    /// allows: `Ok(None)` when they run without isolation.
+    pub fn build_isolation(&self) -> Result<Option<ferro_build::Isolation>, Error> {
+        match self.config.build.sandbox {
+            ferro_config::Sandbox::Off => Ok(None),
+            ferro_config::Sandbox::Auto => Ok(ferro_build::Isolation::detect().ok()),
+            ferro_config::Sandbox::Required => ferro_build::Isolation::detect()
+                .map(Some)
+                .map_err(|reason| Error::NoIsolation { reason }),
+        }
+    }
+
     pub fn build_steps(&self, formula: &Formula) -> Result<Vec<String>, Error> {
         let build = formula.build.as_ref().ok_or_else(|| Error::NotBuildable {
             name: formula.package.name.clone(),

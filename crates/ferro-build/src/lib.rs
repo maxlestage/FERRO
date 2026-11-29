@@ -8,8 +8,13 @@
 //! - it runs in its own directory, with a reduced environment (no secrets of the
 //!   shell: only what build tools need);
 //! - everything it prints goes to a log, headed by the environment of the build
-//!   (system, tool versions, jobs);
-//! - **it is not sandboxed**: FERRO does not claim an isolation it does not have.
+//!   (system, tool versions, jobs, isolation);
+//! - it is **isolated** when the system offers a way ([`Isolation`]): bubblewrap on
+//!   Linux, `sandbox-exec` on macOS. An isolated build has no network (but the step
+//!   that fetches Cargo dependencies) and can write only in its build directory,
+//!   its temporary directory and FERRO's Cargo cache. Without one, the build runs
+//!   with the rights of the user, and FERRO says so: it does not claim an isolation
+//!   it does not have.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -111,6 +116,9 @@ impl System {
 pub struct Step {
     pub program: String,
     pub args: Vec<String>,
+    /// Needs the network (fetching dependencies): an isolated build allows it for
+    /// this step only, still writing only where the build may.
+    pub network: bool,
 }
 
 impl Step {
@@ -118,7 +126,13 @@ impl Step {
         Step {
             program: program.to_owned(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
+            network: false,
         }
+    }
+
+    fn online(mut self) -> Step {
+        self.network = true;
+        self
     }
 
     /// A command of the formula, run by the shell.
@@ -149,7 +163,15 @@ pub fn steps(build: &Build, jobs: usize) -> Result<Vec<Step>, BuildError> {
     }
     let jobs = jobs.max(1).to_string();
     Ok(match system {
-        System::Cargo => vec![Step::new("cargo", &["build", "--release", "--jobs", &jobs])],
+        // The dependencies are fetched first (no code of the package runs then), so
+        // that the build itself runs without network.
+        System::Cargo => vec![
+            Step::new("cargo", &["fetch"]).online(),
+            Step::new(
+                "cargo",
+                &["build", "--release", "--offline", "--jobs", &jobs],
+            ),
+        ],
         System::Make => vec![Step::new("make", &["-j", &jobs])],
         System::Cmake => vec![
             Step::new(
@@ -193,6 +215,133 @@ pub struct Options {
     pub log: PathBuf,
     /// Shown at the top of the log: the package being built.
     pub label: String,
+    /// Its temporary directory (`TMPDIR`), created and emptied by the build.
+    pub temp: PathBuf,
+    /// The `CARGO_HOME` of Cargo builds: FERRO's own, writable when isolated.
+    pub cargo_home: Option<PathBuf>,
+    /// How the build is isolated; `None`: it is not.
+    pub isolation: Option<Isolation>,
+}
+
+/// A way of isolating builds that this system offers.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Isolation {
+    /// Linux: [bubblewrap](https://github.com/containers/bubblewrap), with
+    /// namespaces: the whole system read-only, a private `/tmp`, no network, no
+    /// other processes.
+    Bubblewrap { version: String },
+    /// macOS: `sandbox-exec`, with a Seatbelt profile denying the network and
+    /// writes outside the build.
+    SandboxExec,
+}
+
+impl fmt::Display for Isolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Isolation::Bubblewrap { version } => write!(f, "bubblewrap {version}"),
+            Isolation::SandboxExec => f.write_str("sandbox-exec (macOS Seatbelt)"),
+        }
+    }
+}
+
+impl Isolation {
+    /// The isolation this system offers, or why there is none: the tool is missing,
+    /// or it is there and cannot isolate here (user namespaces turned off…).
+    pub fn detect() -> Result<Isolation, String> {
+        let works = |program: &str, args: &[&str]| {
+            Command::new(program)
+                .args(args)
+                .env_clear()
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        if cfg!(target_os = "macos") {
+            if !Path::new("/usr/bin/sandbox-exec").is_file() {
+                return Err("sandbox-exec is missing from /usr/bin".to_owned());
+            }
+            if !works(
+                "/usr/bin/sandbox-exec",
+                &["-p", "(version 1)(allow default)", "/usr/bin/true"],
+            ) {
+                return Err("sandbox-exec cannot apply a profile here".to_owned());
+            }
+            return Ok(Isolation::SandboxExec);
+        }
+        let Some(version) = tool_version("bwrap", "--version") else {
+            return Err("bubblewrap (bwrap) is not installed".to_owned());
+        };
+        let version = version.trim_start_matches("bubblewrap").trim().to_owned();
+        let trial = [
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--unshare-all",
+            "--die-with-parent",
+            "true",
+        ];
+        if !works("bwrap", &trial) {
+            return Err(format!(
+                "bubblewrap {version} is installed but cannot create a sandbox here (unprivileged user namespaces may be turned off)"
+            ));
+        }
+        Ok(Isolation::Bubblewrap { version })
+    }
+
+    /// The command that runs `step` in `directory`, isolated, where only `writable`
+    /// directories can be written.
+    fn command(&self, step: &Step, directory: &Path, writable: &[PathBuf]) -> Command {
+        match self {
+            Isolation::Bubblewrap { .. } => {
+                let mut command = Command::new("bwrap");
+                command.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
+                command.args(["--tmpfs", "/tmp"]);
+                for path in writable {
+                    command.arg("--bind").arg(path).arg(path);
+                }
+                command.args(["--unshare-all", "--die-with-parent", "--new-session"]);
+                if step.network {
+                    command.arg("--share-net");
+                }
+                command.arg("--chdir").arg(directory);
+                command.arg("--").arg(&step.program).args(&step.args);
+                command
+            }
+            Isolation::SandboxExec => {
+                let mut command = Command::new("/usr/bin/sandbox-exec");
+                command
+                    .arg("-p")
+                    .arg(seatbelt_profile(writable, step.network))
+                    .arg(&step.program)
+                    .args(&step.args);
+                command
+            }
+        }
+    }
+}
+
+/// The Seatbelt profile of an isolated build on macOS.
+fn seatbelt_profile(writable: &[PathBuf], network: bool) -> String {
+    let quote = |path: &Path| {
+        let text = path.display().to_string();
+        format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    };
+    let mut profile = String::from("(version 1)\n(allow default)\n");
+    if !network {
+        profile.push_str("(deny network*)\n");
+    }
+    profile.push_str("(deny file-write*)\n(allow file-write*");
+    for path in writable {
+        profile.push_str(&format!(" (subpath {})", quote(path)));
+    }
+    profile.push_str(
+        " (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\"))\n",
+    );
+    profile
 }
 
 /// The number of jobs when none is configured: the processors of the machine.
@@ -231,17 +380,78 @@ pub fn run(
         })?;
         let _ = writeln!(log, "# {tool}: {version}");
     }
-    let _ = writeln!(
-        log,
-        "# not sandboxed: the build runs with the rights of the user"
-    );
+    let _ = fs::remove_dir_all(&options.temp);
+    fs::create_dir_all(&options.temp).map_err(|e| io("create", &options.temp, e))?;
+    // What the build may write: its directory, its temporary directory, the Cargo
+    // cache. Real paths: a sandbox compares them as they are on disk.
+    let mut writable = vec![
+        directory
+            .canonicalize()
+            .map_err(|e| io("open", directory, e))?,
+        options
+            .temp
+            .canonicalize()
+            .map_err(|e| io("open", &options.temp, e))?,
+    ];
+    if let Some(home) = &options.cargo_home {
+        fs::create_dir_all(home).map_err(|e| io("create", home, e))?;
+        writable.push(home.canonicalize().map_err(|e| io("open", home, e))?);
+    }
+    if options.isolation == Some(Isolation::SandboxExec) {
+        // The private temporary and cache directories of the user (/var/folders/…),
+        // where the developer tools of macOS keep their caches.
+        if let Some(user) = std::env::temp_dir()
+            .canonicalize()
+            .ok()
+            .and_then(|t| t.parent().map(Path::to_path_buf))
+        {
+            writable.push(user);
+        }
+    }
+    match &options.isolation {
+        Some(isolation) => {
+            let _ = writeln!(
+                log,
+                "# isolated with {isolation}: no network (but steps fetching dependencies), writes only in {}",
+                writable
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        None => {
+            let _ = writeln!(
+                log,
+                "# not sandboxed: the build runs with the rights of the user"
+            );
+        }
+    }
+    let result = run_steps(directory, steps, options, &writable, &mut log);
+    let _ = fs::remove_dir_all(&options.temp);
+    result
+}
+
+fn run_steps(
+    directory: &Path,
+    steps: &[Step],
+    options: &Options,
+    writable: &[PathBuf],
+    log: &mut File,
+) -> Result<(), BuildError> {
     for step in steps {
         let _ = writeln!(log, "\n$ {step}");
         let stdout = log.try_clone().map_err(|e| io("write", &options.log, e))?;
         let stderr = log.try_clone().map_err(|e| io("write", &options.log, e))?;
-        let mut command = Command::new(&step.program);
+        let mut command = match &options.isolation {
+            Some(isolation) => isolation.command(step, &writable[0], writable),
+            None => {
+                let mut command = Command::new(&step.program);
+                command.args(&step.args);
+                command
+            }
+        };
         command
-            .args(&step.args)
             .current_dir(directory)
             .env_clear()
             .stdin(Stdio::null())
@@ -255,6 +465,10 @@ pub fn run(
         // Make and friends read these for parallel jobs.
         command.env("MAKEFLAGS", format!("-j{}", options.jobs.max(1)));
         command.env("FERRO_BUILD", "1");
+        command.env("TMPDIR", &writable[1]);
+        if let Some(home) = writable.get(2).filter(|_| options.cargo_home.is_some()) {
+            command.env("CARGO_HOME", home);
+        }
         let status = command.status().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 BuildError::MissingTool {
@@ -365,7 +579,7 @@ mod tests {
     fn each_system_has_its_usual_commands() {
         assert_eq!(
             shown(&build("cargo", None)),
-            ["cargo build --release --jobs 4"]
+            ["cargo fetch", "cargo build --release --offline --jobs 4"]
         );
         assert_eq!(shown(&build("make", None)), ["make -j 4"]);
         assert_eq!(
@@ -415,6 +629,9 @@ mod tests {
             jobs: 2,
             log: dir.path().join("logs/build.log"),
             label: "tool 1.0.0".to_owned(),
+            temp: dir.path().join("tmp"),
+            cargo_home: None,
+            isolation: None,
         };
         run(&custom, &source, &steps(&custom, 2).unwrap(), &options).unwrap();
         assert_eq!(
@@ -427,6 +644,8 @@ mod tests {
             "{log}"
         );
         assert!(log.contains("not sandboxed"), "{log}");
+        // Its temporary directory is emptied.
+        assert!(!options.temp.exists());
 
         let destination = dir.path().join("package");
         collect(
@@ -464,6 +683,9 @@ mod tests {
             jobs: 1,
             log: dir.path().join("build.log"),
             label: "broken 1.0.0".to_owned(),
+            temp: dir.path().join("tmp"),
+            cargo_home: None,
+            isolation: None,
         };
         let error = run(&failing, dir.path(), &steps(&failing, 1).unwrap(), &options).unwrap_err();
         assert!(
@@ -488,6 +710,9 @@ mod tests {
             jobs: 2,
             log: dir.path().join("build.log"),
             label: "hello 1.0.0".to_owned(),
+            temp: dir.path().join("tmp"),
+            cargo_home: None,
+            isolation: None,
         };
         run(&make, dir.path(), &steps(&make, 2).unwrap(), &options).unwrap();
         assert!(
@@ -500,12 +725,127 @@ mod tests {
     }
 
     #[test]
+    fn the_seatbelt_profile_allows_writes_only_where_the_build_may() {
+        let profile = seatbelt_profile(&[PathBuf::from("/private/tmp/b \"x\"")], false);
+        assert!(profile.contains("(deny network*)"));
+        assert!(profile.contains("(deny file-write*)"));
+        assert!(
+            profile.contains(r#"(subpath "/private/tmp/b \"x\"")"#),
+            "{profile}"
+        );
+        assert!(!seatbelt_profile(&[], true).contains("network"));
+    }
+
+    /// Where the system offers it, an isolated build cannot write outside its
+    /// directories, nor reach the network.
+    #[test]
+    fn an_isolated_build_stays_in_its_directory() {
+        let isolation = match Isolation::detect() {
+            Ok(isolation) => isolation,
+            Err(reason) => {
+                eprintln!("no isolation on this system ({reason}): test skipped");
+                return;
+            }
+        };
+        let dir = TempDir::new("build-isolated");
+        let source = dir.path().join("src");
+        fs::create_dir(&source).unwrap();
+        // Outside: the home directory (a private /tmp would take writes there).
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let outside = home.join(format!(".ferro-escape-test-{}", std::process::id()));
+        let script = format!(
+            "echo inside > inside; echo temp > \"$TMPDIR/t\" && echo tmp-ok > tmp; \
+             (echo escaped > '{0}') 2>/dev/null && echo escaped > escaped; \
+             if [ -r /proc/net/dev ]; then grep -c : /proc/net/dev > interfaces; fi; true",
+            outside.display()
+        );
+        let custom = build("custom", Some(&script));
+        let options = Options {
+            jobs: 1,
+            log: dir.path().join("build.log"),
+            label: "jail 1.0.0".to_owned(),
+            temp: dir.path().join("tmp"),
+            cargo_home: None,
+            isolation: Some(isolation.clone()),
+        };
+        run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
+        let log = fs::read_to_string(&options.log).unwrap();
+        assert!(
+            log.contains(&format!("# isolated with {isolation}")),
+            "{log}"
+        );
+        assert!(
+            source.join("inside").is_file() && source.join("tmp").is_file(),
+            "{log}"
+        );
+        let escaped = outside.exists();
+        let _ = fs::remove_file(&outside);
+        assert!(
+            !escaped && !source.join("escaped").exists(),
+            "a write escaped"
+        );
+        if let Isolation::Bubblewrap { .. } = isolation {
+            // Only the loopback interface.
+            let interfaces = fs::read_to_string(source.join("interfaces")).unwrap();
+            assert_eq!(interfaces.trim(), "1", "network interfaces: {interfaces}");
+        }
+    }
+
+    /// A real Cargo build: dependencies fetched first, then built offline (and
+    /// isolated where the system offers it).
+    #[test]
+    fn cargo_builds_a_real_crate() {
+        let cargo = build("cargo", None);
+        if tool_available(&cargo).is_err() {
+            eprintln!("cargo is not installed: test skipped");
+            return;
+        }
+        let dir = TempDir::new("build-cargo");
+        let source = dir.path().join("hello");
+        fs::create_dir_all(source.join("src")).unwrap();
+        fs::write(
+            source.join("Cargo.toml"),
+            "[package]\nname = \"hello\"\nversion = \"1.0.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("src/main.rs"),
+            "fn main() { println!(\"hello from cargo\"); }\n",
+        )
+        .unwrap();
+        let options = Options {
+            jobs: 2,
+            log: dir.path().join("build.log"),
+            label: "hello 1.0.0".to_owned(),
+            temp: dir.path().join("tmp"),
+            cargo_home: Some(dir.path().join("cargo-home")),
+            isolation: Isolation::detect().ok(),
+        };
+        run(&cargo, &source, &steps(&cargo, 2).unwrap(), &options).unwrap_or_else(|e| {
+            panic!(
+                "{e}\n{}",
+                fs::read_to_string(&options.log).unwrap_or_default()
+            )
+        });
+        let built = dir.path().join("package");
+        collect(&source, &["target/release/hello".to_owned()], &built).unwrap();
+        let output = Command::new(built.join("hello")).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "hello from cargo"
+        );
+    }
+
+    #[test]
     fn a_missing_tool_is_named() {
         let dir = TempDir::new("build-missing");
         let options = Options {
             jobs: 1,
             log: dir.path().join("build.log"),
             label: "x 1.0.0".to_owned(),
+            temp: dir.path().join("tmp"),
+            cargo_home: None,
+            isolation: None,
         };
         let step = Step::new("ferro-no-such-tool", &[]);
         let error = run(&build("custom", Some("x")), dir.path(), &[step], &options).unwrap_err();

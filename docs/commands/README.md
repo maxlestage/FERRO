@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.8 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.9 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
 you add, signed or not.
 
@@ -88,11 +88,29 @@ the commands of each build and asks:
 ```console
 $ ferro install tool
   tool 1.4.0 (community), built from source
-warning: these packages are built from source. Their build runs these commands with your rights, without a sandbox:
+note: these packages are built from source. Their build runs these commands, isolated with bubblewrap 0.9.0: no network (but to fetch Cargo dependencies), writes only in its build directory:
   tool 1.4.0:
-    $ cargo build --release --jobs 8
+    $ cargo fetch
+    $ cargo build --release --offline --jobs 8
 Build from source? [y/N]
 ```
+
+Builds are isolated where the system offers it: with
+[bubblewrap](https://github.com/containers/bubblewrap) on Linux (install the
+`bubblewrap` package), with `sandbox-exec` on macOS. An isolated build sees the
+system read-only, has no network, and writes only in its build directory, its
+temporary directory and FERRO's Cargo cache; Cargo dependencies are fetched first
+(`cargo fetch`, the only step with network, still unable to write elsewhere), then
+the build runs offline. Without a way to isolate, the notice says
+`warning: … with your rights, without a sandbox`. `build.sandbox` chooses:
+
+| `build.sandbox` | Builds |
+|---|---|
+| `auto` (default) | Isolated when the system can; otherwise run, and said so |
+| `required` | Isolated, or nothing is built |
+| `off` | Never isolated |
+
+`ferro doctor` tells which applies on this machine.
 
 Without an answer (no terminal, `--json`), nothing is built and the command fails:
 add `--yes` once you have read the commands. `--dry-run` shows them and changes
@@ -322,6 +340,7 @@ ferro config path
 | `cache.enabled` | `true` | Keep verified artifacts to install them again without downloading |
 | `build.enabled` | `true` | Allow builds from source (each one is still shown and accepted) |
 | `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |
+| `build.sandbox` | `auto` | Isolate builds: `auto` (when the system can), `required` (or do not build), `off` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
@@ -333,7 +352,7 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.8 yet
+## Not in 0.9 yet
 
 `formula`, `services`, `bundle`, `ui` and `completions` belong to the next
 phases: see the

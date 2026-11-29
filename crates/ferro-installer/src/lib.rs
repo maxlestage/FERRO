@@ -167,6 +167,8 @@ pub struct Installer<'a> {
     platform: Platform,
     /// Parallel jobs of a build.
     jobs: usize,
+    /// How builds are isolated; `None`: they are not.
+    isolation: Option<ferro_build::Isolation>,
 }
 
 impl<'a> Installer<'a> {
@@ -182,7 +184,14 @@ impl<'a> Installer<'a> {
             cache,
             platform,
             jobs: ferro_build::default_jobs(),
+            isolation: None,
         }
+    }
+
+    /// Isolates builds this way (`None`: they are not isolated).
+    pub fn with_isolation(mut self, isolation: Option<ferro_build::Isolation>) -> Self {
+        self.isolation = isolation;
+        self
     }
 
     /// Builds with `jobs` parallel jobs (0: the processors of the machine).
@@ -557,8 +566,20 @@ impl<'a> Installer<'a> {
                 .logs()
                 .join(format!("build-{name}-{version}.log")),
             label: format!("{name} {version}"),
+            temp: self
+                .paths
+                .tmp()
+                .join(format!("txn-{transaction}-build-tmp")),
+            // FERRO's own Cargo cache: dependencies fetched once, reused offline.
+            cargo_home: Some(self.paths.root.join("build-cache").join("cargo")),
+            isolation: self.isolation.clone(),
         };
-        tracing::info!(package = name, version, "building from source");
+        tracing::info!(
+            package = name,
+            version,
+            isolated = self.isolation.is_some(),
+            "building from source"
+        );
         ferro_build::run(build, &root, &steps, &options)?;
         ferro_build::collect(&root, &formula.install.artifacts, staging)?;
         let _ = fs::remove_dir_all(&sources);

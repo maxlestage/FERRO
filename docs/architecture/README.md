@@ -3,7 +3,7 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.8)
+## Crates (0.9)
 
 | Crate | Responsibility |
 |---|---|
@@ -16,7 +16,7 @@ understood, tested and replaced on its own.
 | `ferro-registry` | Finding formulas: the embedded official registry, local registries; signed manifests (`ferro tap sign`), checked when registries are read |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
-| `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, logs, collecting the artifacts |
+| `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), logs, collecting the artifacts |
 | `ferro-downloader` | HTTPS downloads: time limits, retries, resume |
 | `ferro-cache` | Verified artifacts, kept by SHA-256 |
 | `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip` |
