@@ -81,6 +81,8 @@ pub enum Error {
         version: String,
         problem: String,
     },
+    #[error("`ferro ui` needs a terminal: the other commands work without one")]
+    NoTerminal,
     #[error(transparent)]
     Service(#[from] ferro_services::ServiceError),
     #[error("{0} has no service: its formula has no [service]")]

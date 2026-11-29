@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.13 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.14 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
 you add, signed or not.
 
@@ -27,6 +27,7 @@ ferro doctor                  # is the installation healthy?
 ferro audit                   # are the installed files those FERRO installed?
 ferro config list             # the settings
 ferro services start web      # run a package in the background
+ferro ui                      # the interactive interface
 ferro formula new tool        # write a formula to fill in
 ferro completions zsh         # completion of the shell
 ferro version
@@ -448,6 +449,29 @@ uninstalled. The state is `running`, `failed` (started, not running now) or
 a container for example), `start` says so and writes nothing; `ferro doctor` checks
 the services. A service runs with your rights, without the isolation of builds.
 
+## `ferro ui`
+
+The interactive interface, in the terminal: three tabs, **Installed** (a newer
+version is marked `↑`), **Available** (every package of the registries, `✓` when
+installed) and **Services** (`●` when running).
+
+| Key | Effect |
+|---|---|
+| `←` `→`, `Tab` | Change tab |
+| `↑` `↓`, `j` `k` | Move |
+| `/` | Filter by name or description (`Enter` or `Esc` to stop typing) |
+| `i` | Install the package (Available) |
+| `u` | Upgrade it (Installed, when a newer version exists) |
+| `d` | Uninstall it (Installed) |
+| `s` | Start or stop the service (Services) |
+| `q`, `Esc`, `Ctrl-C` | Quit |
+
+Every action is asked first (`y` to confirm, any other key to cancel) and runs
+exactly as the command would: same plan, verifications, transactions and policies.
+A package that would be built from source is not built from the interface: it says
+which command shows the build and asks for it. `ferro ui` needs a terminal; the
+other commands do not.
+
 ## `ferro formula`
 
 ```sh
@@ -483,8 +507,10 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.13 yet
+## Every command of the specification
 
-`ui` belongs to the next
-phases: see the
-[roadmap](../development/README.md#roadmap).
+`install`, `uninstall`, `update`, `upgrade`, `search`, `info`, `list`, `outdated`,
+`cleanup`, `autoremove`, `cache`, `pin`, `unpin`, `pins`, `tap`, `formula`, `build`
+(as `install --build-from-source`), `services`, `bundle`, `history`, `rollback`,
+`doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit` and
+`key` besides. The [roadmap](../development/README.md#roadmap) says what comes next.
