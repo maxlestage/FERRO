@@ -210,14 +210,14 @@ the installed package it belongs to, the version a rollback would install again
 
 ```sh
 ferro tap list
-ferro tap add <name> <source> [--key <public key>]
+ferro tap add <name> <source> [--key <public key>]... [--threshold N]
 ferro tap info <name>
 ferro tap verify <name>
 ferro tap policy <name> [--builds allow|deny] [--hosts github.com,…|any]
-ferro tap key <name> <public key> | --remove
+ferro tap key <name> <public key>... [--threshold N] | --remove
 ferro tap update [name]
 ferro tap remove <name> [--force]
-ferro tap sign <directory> --key <file> [--days 90]
+ferro tap sign <directory> --key <file> [--days 90 | --add]
 ```
 
 A registry is a directory laid out as `formulas/<package>/<file>.toml` (see
@@ -253,8 +253,8 @@ before it is added, before a refresh replaces it, and each time FERRO reads it:
 | An older manifest than one already seen (a rollback, a replayed copy) | Refused; the newer copy stays |
 | The signature expired (frozen metadata) | The registry is left out until it is signed again |
 
-`ferro tap verify <name>` checks it now and shows the key, the version, the date of
-signing and the expiry. With `ferro config set security.require_signatures true`,
+`ferro tap verify <name>` checks it now and shows the keys that signed it, the
+version, the date of signing and the expiry. With `ferro config set security.require_signatures true`,
 registries without a key are not used at all, and `tap add` asks for `--key`. The
 official registry is part of the `ferro` binary: it is as trustworthy as the binary.
 
@@ -269,7 +269,34 @@ ferro tap sign ./my-registry --key ~/.ferro-signing.key --days 90
 SHA-256, a version one higher than the previous one, and an expiry date) and
 `ferro-registry.sig` (its Ed25519 signature). Commit both with the formulas, and sign
 again after any change and before the expiry. Keep the key file secret, out of the
-repository: whoever has it can sign in your name. See
+repository: whoever has it can sign in your name.
+
+### Several keys
+
+A registry can be trusted with several keys, of which a number must have signed it:
+no single key, lost or stolen, can then change what it says.
+
+```sh
+ferro tap add team https://example.org/team-registry.git \
+  --key ed25519:aaaa… --key ed25519:bbbb… --key ed25519:cccc… --threshold 2
+```
+
+Without `--threshold`, every key must have signed. Each key counts once, whatever the
+number of its signatures, and a key the registry is not trusted with does not count.
+To publish it, one maintainer signs it, the others add their signature to the same
+manifest:
+
+```sh
+ferro tap sign ./team-registry --key ~/.alice.key --days 90   # a new manifest
+ferro tap sign ./team-registry --key ~/.bob.key --add         # the same, co-signed
+```
+
+`--add` changes nothing in the manifest: it checks that the files are still those it
+lists and that it has not expired, then appends the signature to
+`ferro-registry.sig` (one signature per line); a key cannot sign twice. Signing anew
+(without `--add`) starts again with one signature. A failure says how many of the
+keys signed and how many must. The provenance of a package installed from it records
+the keys that signed it. See
 [the format](../formulas/README.md#signed-registries).
 
 ### Trust policies
@@ -288,8 +315,9 @@ downloaded, with the reason; this holds for `install`, `upgrade` and `rollback`.
 host is the one of the address in the formula: a redirection it leads to (GitHub
 releases redirect to their storage) is followed as usual, over HTTPS only.
 
-`ferro tap key <name> <public key>` changes the key of a registry: the registry as it
-is on disk must verify with the new key (sign it again with the new key first), and
+`ferro tap key <name> <public key>...` changes the keys of a registry (with
+`--threshold`, as for `tap add`): the registry as it is on disk must verify with the
+new keys (sign it again with the new key first), and
 its manifest version keeps going up. `--remove` makes it unsigned again, which is
 refused while `security.require_signatures` is on.
 

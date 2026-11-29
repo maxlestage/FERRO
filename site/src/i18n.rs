@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 20],
+    pub history_list: [(&'static str, &'static str); 21],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.20 · 26 packages",
+    status: "Version 0.21 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -489,7 +489,7 @@ pub const EN: Texts = Texts {
     limits: [
         "An isolated build does not see your home directory, but for the toolchains it may need (~/.cargo, ~/.rustup, the directories of your PATH); it can still read the rest of the system.",
         "A registry added without a key is trusted as you trust its author and its server.",
-        "A signed registry has one key at a time: no delegated roles, no thresholds of several keys.",
+        "Keys sign a whole registry: no delegated roles limited to some packages.",
         "The audit compares files with FERRO's own database: someone who can change both can hide a change.",
         "A service runs with your rights, without the isolation of builds.",
     ],
@@ -557,7 +557,7 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Thirteen phases done, and it keeps going.",
-        lead: "Version 0.20: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site and measured performance work. Now: security, then profiles.",
+        lead: "Version 0.21: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site and measured performance work. Now: security, then profiles.",
     },
     product_roles: [
         "27 commands, text or JSON output, completions for five shells",
@@ -588,7 +588,7 @@ pub const EN: Texts = Texts {
         (
             "14 · Security",
             "In progress",
-            "Builds no longer see your home directory (0.20); next, delegated keys and provenance of sources.",
+            "Builds no longer see your home directory (0.20); registries signed by several keys (0.21); next, provenance of sources.",
         ),
         (
             "15 · Profiles",
@@ -674,11 +674,15 @@ pub const EN: Texts = Texts {
             "A cache bounded in size, least recently used out first.",
         ),
         ("0.20", "Builds no longer see your home directory."),
+        (
+            "0.21",
+            "Registries trusted with several keys and a threshold.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.20.",
+        lead: "Short answers, true to FERRO 0.21.",
     },
     faq_list: [
         (
@@ -801,7 +805,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.20 · 26 paquets",
+    status: "Version 0.21 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1056,7 +1060,7 @@ pub const FR: Texts = Texts {
     limits: [
         "Une compilation isolée ne voit pas votre dossier personnel, sauf les chaînes d'outils dont elle peut avoir besoin (~/.cargo, ~/.rustup, les dossiers de votre PATH) ; elle peut encore lire le reste du système.",
         "Un registre ajouté sans clé est digne de confiance comme son auteur et son serveur.",
-        "Un registre signé a une seule clé à la fois : pas de rôles délégués, pas de seuils de plusieurs clés.",
+        "Les clés signent un registre entier : pas de rôles délégués limités à certains paquets.",
         "L'audit compare les fichiers à la base de données de FERRO : qui peut modifier les deux peut masquer un changement.",
         "Un service tourne avec vos droits, sans l'isolation des compilations.",
     ],
@@ -1127,7 +1131,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Treize phases réalisées, et la suite continue.",
-        lead: "Version 0.20 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site et un travail de performances mesuré. En cours : la sécurité, puis les profils.",
+        lead: "Version 0.21 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site et un travail de performances mesuré. En cours : la sécurité, puis les profils.",
     },
     product_roles: [
         "27 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1158,7 +1162,7 @@ pub const FR: Texts = Texts {
         (
             "14 · Sécurité",
             "En cours",
-            "Les compilations ne voient plus votre dossier personnel (0.20) ; ensuite, clés déléguées et provenance des sources.",
+            "Les compilations ne voient plus votre dossier personnel (0.20) ; registres signés par plusieurs clés (0.21) ; ensuite, provenance des sources.",
         ),
         (
             "15 · Profils",
@@ -1250,11 +1254,15 @@ pub const FR: Texts = Texts {
             "0.20",
             "Les compilations ne voient plus votre dossier personnel.",
         ),
+        (
+            "0.21",
+            "Registres de confiance à plusieurs clés, avec un seuil.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.20.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.21.",
     },
     faq_list: [
         (
@@ -1377,7 +1385,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.20 · 26 paquetes",
+    status: "Versión 0.21 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1632,7 +1640,7 @@ pub const ES: Texts = Texts {
     limits: [
         "Una compilación aislada no ve tu carpeta personal, salvo las cadenas de herramientas que pueda necesitar (~/.cargo, ~/.rustup, las carpetas de tu PATH); todavía puede leer el resto del sistema.",
         "Un registro añadido sin clave es tan fiable como su autor y su servidor.",
-        "Un registro firmado tiene una sola clave a la vez: sin roles delegados ni umbrales de varias claves.",
+        "Las claves firman un registro entero: sin roles delegados limitados a algunos paquetes.",
         "La auditoría compara los archivos con la base de datos de FERRO: quien pueda cambiar ambos puede ocultar un cambio.",
         "Un servicio se ejecuta con tus permisos, sin el aislamiento de las compilaciones.",
     ],
@@ -1700,7 +1708,7 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Trece fases hechas, y sigue adelante.",
-        lead: "Versión 0.20: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio y un trabajo de rendimiento medido. Ahora: la seguridad, luego los perfiles.",
+        lead: "Versión 0.21: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio y un trabajo de rendimiento medido. Ahora: la seguridad, luego los perfiles.",
     },
     product_roles: [
         "27 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1731,7 +1739,7 @@ pub const ES: Texts = Texts {
         (
             "14 · Seguridad",
             "En curso",
-            "Las compilaciones ya no ven tu carpeta personal (0.20); después, claves delegadas y procedencia del código fuente.",
+            "Las compilaciones ya no ven tu carpeta personal (0.20); registros firmados por varias claves (0.21); después, procedencia del código fuente.",
         ),
         (
             "15 · Perfiles",
@@ -1820,11 +1828,15 @@ pub const ES: Texts = Texts {
             "Una caché de tamaño limitado, sale primero lo menos usado.",
         ),
         ("0.20", "Las compilaciones ya no ven tu carpeta personal."),
+        (
+            "0.21",
+            "Registros de confianza con varias claves y un umbral.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.20.",
+        lead: "Respuestas breves, fieles a FERRO 0.21.",
     },
     faq_list: [
         (

@@ -64,6 +64,8 @@ pub enum Error {
         name: String,
         problem: ferro_registry::TrustError,
     },
+    #[error("{0}")]
+    Keys(ferro_registry::TrustError),
     #[error("cannot sign {directory}: {problem}")]
     Sign {
         directory: String,

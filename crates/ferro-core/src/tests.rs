@@ -1853,3 +1853,63 @@ fn the_cache_stays_under_its_limit_without_losing_what_is_needed() {
     install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
     assert_eq!(cache.entries().len(), left.len() + 1);
 }
+
+#[test]
+fn a_registry_trusted_with_several_keys_needs_enough_signatures() {
+    let world = World::new();
+    let first = world.dir.path().join("first.key");
+    let second = world.dir.path().join("second.key");
+    let (a, b) = (
+        generate_key(&first).unwrap().to_string(),
+        generate_key(&second).unwrap().to_string(),
+    );
+    let directory = world.dir.path().join("mine");
+    ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "mine",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+    sign_registry(&directory, &first, 30).unwrap();
+    let both = format!("2 of {a}, {b}");
+    let mut ferro = world.ferro();
+    // One signature of the two required: refused, nothing added.
+    let error = ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&both))
+        .unwrap_err();
+    assert!(error.to_string().contains("1 of the keys"), "{error}");
+    assert!(ferro.db.tap("mine").unwrap().is_none());
+    // Keys that cannot make a key set.
+    for bad in [format!("3 of {a}, {b}"), format!("2 of {a}, {a}")] {
+        let error = ferro
+            .tap_add("mine", directory.to_str().unwrap(), Some(&bad))
+            .unwrap_err();
+        assert!(matches!(error, Error::Keys(_)), "{error}");
+    }
+
+    // The second key co-signs: trusted, and both keys are its provenance.
+    cosign_registry(&directory, &second).unwrap();
+    let info = ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&both))
+        .unwrap();
+    assert_eq!(info.tap.key.as_deref(), Some(both.as_str()));
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let package = ferro.installed("tool").unwrap().unwrap();
+    assert_eq!(package.signed_by, Some(format!("{a}, {b}")));
+
+    // Signed anew by one key only: the registry is no longer used.
+    sign_registry(&directory, &first, 30).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    assert!(matches!(
+        ferro.tap_verify("mine"),
+        Err(Error::Untrusted { .. })
+    ));
+    // Trusting one of the two keys is enough again (a rotation).
+    let mut ferro = ferro;
+    let tap = ferro.tap_key("mine", Some(&a)).unwrap();
+    assert_eq!(tap.key.as_deref(), Some(a.as_str()));
+    assert_eq!(ferro.tap_verify("mine").unwrap().version, 2);
+}

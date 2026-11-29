@@ -213,9 +213,13 @@ pub enum TapCommand {
         /// `https://…/registry.git`, `https://…/registry.tar.gz`, or a directory
         source: String,
         /// The public key it is signed with (`ed25519:…`): it is used only while its
-        /// signature holds
+        /// signature holds. Several `--key`: it must be signed by as many of them as
+        /// `--threshold` says
         #[arg(long, value_name = "PUBLIC_KEY")]
-        key: Option<String>,
+        key: Vec<String>,
+        /// How many of the keys must have signed it (all of them by default)
+        #[arg(long, value_name = "N", requires = "key")]
+        threshold: Option<usize>,
     },
     /// Check the signature of a signed registry now
     #[command(arg_required_else_help = true)]
@@ -232,13 +236,16 @@ pub enum TapCommand {
         #[arg(long, value_name = "HOSTS", value_delimiter = ',')]
         hosts: Option<Vec<String>>,
     },
-    /// Change the key a registry is signed with (it must verify with the new one)
+    /// Change the keys a registry is signed with (it must verify with the new ones)
     #[command(arg_required_else_help = true)]
     Key {
         name: String,
-        /// The new public key (`ed25519:…`)
+        /// The new public keys (`ed25519:…`)
         #[arg(required_unless_present = "remove", conflicts_with = "remove")]
-        key: Option<String>,
+        key: Vec<String>,
+        /// How many of the keys must have signed it (all of them by default)
+        #[arg(long, value_name = "N", conflicts_with = "remove")]
+        threshold: Option<usize>,
         /// Make the registry unsigned again
         #[arg(long)]
         remove: bool,
@@ -254,6 +261,10 @@ pub enum TapCommand {
         /// How many days the signature is valid: sign again before
         #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(1..=3650))]
         days: u32,
+        /// Add this key's signature to the registry as it is signed (for a registry
+        /// trusted with several keys), instead of signing it anew
+        #[arg(long, conflicts_with = "days")]
+        add: bool,
     },
     /// Remove a registry (the packages installed from it stay)
     #[command(arg_required_else_help = true)]
@@ -429,6 +440,56 @@ mod tests {
             }
         ));
         assert!(Cli::try_parse_from(["ferro", "rollback", "--transaction", "x"]).is_err());
+    }
+
+    #[test]
+    fn registries_take_several_keys_and_co_signatures() {
+        let parsed = Cli::try_parse_from([
+            "ferro",
+            "tap",
+            "add",
+            "team",
+            "/r",
+            "--key",
+            "ed25519:a",
+            "--key",
+            "ed25519:b",
+            "--threshold",
+            "1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Command::Tap {
+                command: TapCommand::Add { ref key, threshold: Some(1), .. }
+            } if key.len() == 2
+        ));
+        // A threshold needs keys.
+        assert!(
+            Cli::try_parse_from(["ferro", "tap", "add", "t", "/r", "--threshold", "1"]).is_err()
+        );
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "tap", "key", "t", "ed25519:a", "ed25519:b"])
+                .unwrap()
+                .command,
+            Command::Tap {
+                command: TapCommand::Key { ref key, threshold: None, remove: false, .. }
+            } if key.len() == 2
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "tap", "sign", "/r", "--key", "k", "--add"])
+                .unwrap()
+                .command,
+            Command::Tap {
+                command: TapCommand::Sign { add: true, .. }
+            }
+        ));
+        assert!(
+            Cli::try_parse_from([
+                "ferro", "tap", "sign", "/r", "--key", "k", "--add", "--days", "9"
+            ])
+            .is_err()
+        );
     }
 
     #[test]
