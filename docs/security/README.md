@@ -69,6 +69,12 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   registry, the key that registry was signed with, its artifact and digest, built or
   not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,
   removed or added since, and packages whose registry is no longer trusted.
+- **Provenance of sources.** A formula declares the repository of its sources
+  (`package.repository`); FERRO tells whether each artifact comes from it, from the
+  package registry the project publishes to, or from elsewhere (`formula check`,
+  `info`, `audit`), and a registry can be made to refuse the last kind (`ferro tap
+  policy --provenance declared`). This compares addresses: it says where an artifact
+  is downloaded from, not how it was built (no build attestation is checked).
 - **Dependencies audited.** The CI checks the Rust dependencies with
   [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every push: known
   vulnerabilities (RustSec), unmaintained and yanked crates, licences (permissive

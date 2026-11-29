@@ -181,6 +181,11 @@ pub fn problems(formula: &Formula) -> Vec<String> {
     {
         problem(format!("package.homepage: {e}"));
     }
+    if let Some(repository) = &package.repository
+        && let Err(e) = check_url(repository)
+    {
+        problem(format!("package.repository: {e}"));
+    }
 
     if formula.platform.os.is_empty() || formula.platform.arch.is_empty() {
         problem("platform.os and platform.arch must each name at least one value".to_owned());

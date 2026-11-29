@@ -408,8 +408,9 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 name,
                 builds,
                 hosts,
+                provenance,
             } => {
-                let tap = if builds.is_none() && hosts.is_none() {
+                let tap = if builds.is_none() && hosts.is_none() && provenance.is_none() {
                     ferro.tap_info(name)?.tap
                 } else {
                     let hosts = hosts.as_ref().map(|hosts| {
@@ -419,13 +420,19 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                             hosts.clone()
                         }
                     });
-                    ferro.tap_policy(name, builds.as_deref().map(|b| b == "allow"), hosts)?
+                    ferro.tap_policy(
+                        name,
+                        builds.as_deref().map(|b| b == "allow"),
+                        hosts,
+                        provenance.as_deref().map(|p| p == "declared"),
+                    )?
                 };
                 if out.json {
                     out.json(&json!({
                         "name": tap.name,
                         "allow_builds": tap.allow_builds,
                         "hosts": tap.hosts,
+                        "declared_origin": tap.declared_origin,
                     }));
                 } else {
                     out.policy(&tap);
@@ -621,6 +628,18 @@ fn formula(
                 match ferro_formula::load(file) {
                     Ok(formula) => {
                         let platforms = Ferro::formula_platforms(&formula);
+                        // Where each artifact comes from, compared with its repository.
+                        let repository = formula.package.repository.as_deref();
+                        let origins: Vec<(String, ferro_model::Origin)> = formula
+                            .binaries
+                            .iter()
+                            .map(|b| b.url.clone())
+                            .chain(formula.source.as_ref().and_then(|s| s.url.clone()))
+                            .map(|url| {
+                                let origin = ferro_model::origin(&url, repository);
+                                (url, origin)
+                            })
+                            .collect();
                         if out.json {
                             reports.push(json!({
                                 "file": shown,
@@ -628,6 +647,8 @@ fn formula(
                                 "name": formula.package.name,
                                 "version": formula.package.version,
                                 "platforms": platforms.iter().map(|(p, how)| json!({ "platform": p, "how": how })).collect::<Vec<_>>(),
+                                "repository": repository,
+                                "provenance": origins.iter().map(|(url, origin)| json!({ "url": url, "origin": origin })).collect::<Vec<_>>(),
                             }));
                         } else {
                             out.done(
@@ -646,6 +667,14 @@ fn formula(
                                         _ => "nothing to install: no binary, no [build]",
                                     }
                                 ));
+                            }
+                            if repository.is_none() {
+                                out.line("    note: no package.repository: where its artifacts come from cannot be checked");
+                            }
+                            for (url, origin) in &origins {
+                                if !origin.is_declared() {
+                                    out.line(&format!("    note: {url} comes from {origin}"));
+                                }
                             }
                         }
                     }

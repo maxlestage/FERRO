@@ -28,7 +28,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 7] = [
+const MIGRATIONS: [&str; 8] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -118,6 +118,11 @@ const MIGRATIONS: [&str; 7] = [
     -- hosts their artifacts may come from (comma-separated; NULL: any).
     ALTER TABLE taps ADD COLUMN allow_builds INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE taps ADD COLUMN hosts TEXT;
+",
+    "
+    -- Trust policy: artifacts must come from the repository their formula declares
+    -- (or the package registry it publishes to).
+    ALTER TABLE taps ADD COLUMN declared_origin INTEGER NOT NULL DEFAULT 0;
 ",
 ];
 
@@ -405,10 +410,16 @@ impl Database {
         name: &str,
         allow_builds: bool,
         hosts: Option<&[String]>,
+        declared_origin: bool,
     ) -> Result<(), DbError> {
         self.connection.execute(
-            "UPDATE taps SET allow_builds = ?1, hosts = ?2 WHERE name = ?3",
-            params![allow_builds, hosts.map(|hosts| hosts.join(",")), name],
+            "UPDATE taps SET allow_builds = ?1, hosts = ?2, declared_origin = ?3 WHERE name = ?4",
+            params![
+                allow_builds,
+                hosts.map(|hosts| hosts.join(",")),
+                declared_origin,
+                name
+            ],
         )?;
         Ok(())
     }
@@ -463,7 +474,8 @@ impl Database {
         params: P,
     ) -> Result<Vec<Tap>, DbError> {
         let mut statement = self.connection.prepare(&format!(
-            "SELECT name, kind, source, added_at, updated_at, key, signed_version, allow_builds, hosts
+            "SELECT name, kind, source, added_at, updated_at, key, signed_version, allow_builds, hosts,
+                    declared_origin
              FROM taps {clause}"
         ))?;
         let taps = statement
@@ -481,6 +493,7 @@ impl Database {
                     hosts: row
                         .get::<_, Option<String>>(8)?
                         .map(|hosts| hosts.split(',').map(str::to_owned).collect()),
+                    declared_origin: row.get(9)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -840,13 +853,14 @@ mod tests {
         let mine = db.tap("mine").unwrap().unwrap();
         assert!(mine.allow_builds && mine.hosts.is_none());
         let hosts = ["github.com".to_owned(), "example.org".to_owned()];
-        db.set_tap_policy("mine", false, Some(&hosts)).unwrap();
+        db.set_tap_policy("mine", false, Some(&hosts), true)
+            .unwrap();
         db.set_tap_key("mine", Some("ed25519:def")).unwrap();
         let mine = db.tap("mine").unwrap().unwrap();
-        assert!(!mine.allow_builds);
+        assert!(!mine.allow_builds && mine.declared_origin);
         assert_eq!(mine.hosts.as_deref(), Some(&hosts[..]));
         assert_eq!(mine.key.as_deref(), Some("ed25519:def"));
-        db.set_tap_policy("mine", true, None).unwrap();
+        db.set_tap_policy("mine", true, None, false).unwrap();
         assert_eq!(db.tap("mine").unwrap().unwrap().hosts, None);
         db.touch_tap("community").unwrap();
         let names: Vec<String> = db.taps().unwrap().into_iter().map(|t| t.name).collect();

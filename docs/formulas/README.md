@@ -11,6 +11,7 @@ name = "ripgrep"
 version = "16.0.0"
 description = "Recursively search directories for a regex pattern"
 homepage = "https://github.com/BurntSushi/ripgrep"
+repository = "https://github.com/BurntSushi/ripgrep"
 license = "Unlicense OR MIT"
 categories = ["search", "cli"]
 
@@ -45,6 +46,7 @@ commands = ["rg --version"]
 | `package.version` | yes | `1.2.3`; `1.2` and `1` are read as `1.2.0` and `1.0.0` |
 | `package.description` | yes | One line |
 | `package.homepage` | no | An HTTPS address |
+| `package.repository` | no | The repository of its sources, an HTTPS address: where its artifacts are expected to come from (see below) |
 | `package.license` | no | An SPDX expression |
 | `package.maintainer` | no | |
 | `package.categories` | no | |
@@ -250,3 +252,21 @@ registry; rotating it means giving users the new public key (`ferro tap remove`,
 a fresh FERRO knows these packages without a network. Every formula there is checked
 by the tests, has a binary for the four platforms, and the CI installs and runs each
 of them on each platform. The other registries are refreshed with `ferro update`.
+
+## Provenance
+
+`package.repository` says where the project lives. FERRO compares each artifact with
+it:
+
+| The artifact comes from | Origin |
+|---|---|
+| The repository itself: the same host and the same `owner/project` path (`https://github.com/BurntSushi/ripgrep/releases/download/…`) | its repository |
+| A package registry the project publishes its sources to: `static.crates.io/crates/…`, `files.pythonhosted.org`, `registry.npmjs.org` | crates.io, PyPI, npm |
+| Anywhere else, or no repository is declared | that host, not its repository |
+
+`ferro formula check` notes the artifacts that do not come from the repository, and a
+formula without one; `ferro info` and `ferro audit` show the origin of each installed
+package. A registry whose policy is `--provenance declared` refuses those packages
+(see [trust policies](../commands/README.md#trust-policies)). Every official formula
+declares its repository, and the CI checks that its artifacts come from it or from
+crates.io; the one exception is Go, whose official downloads are on `go.dev`.

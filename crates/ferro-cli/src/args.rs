@@ -235,6 +235,11 @@ pub enum TapCommand {
         /// too); `any` for any HTTPS host
         #[arg(long, value_name = "HOSTS", value_delimiter = ',')]
         hosts: Option<Vec<String>>,
+        /// `declared`: its artifacts must come from the repository their formula
+        /// declares (or the package registry the project publishes to); `any`: from
+        /// anywhere its hosts allow
+        #[arg(long, value_name = "any|declared", value_parser = ["any", "declared"])]
+        provenance: Option<String>,
     },
     /// Change the keys a registry is signed with (it must verify with the new ones)
     #[command(arg_required_else_help = true)]

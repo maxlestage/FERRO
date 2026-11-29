@@ -417,7 +417,7 @@ impl Output {
             row(
                 "Policy:",
                 format!(
-                    "builds {}, artifacts from {}",
+                    "builds {}, artifacts from {}{}",
                     if tap.allow_builds {
                         "allowed"
                     } else {
@@ -425,7 +425,12 @@ impl Output {
                     },
                     tap.hosts
                         .as_ref()
-                        .map_or("any HTTPS host".to_owned(), |h| h.join(", "))
+                        .map_or("any HTTPS host".to_owned(), |h| h.join(", ")),
+                    if tap.declared_origin {
+                        ", their declared repository only"
+                    } else {
+                        ""
+                    }
                 ),
             );
         }
@@ -581,6 +586,15 @@ impl Output {
             match &tap.hosts {
                 Some(hosts) => format!("{} (and their subdomains)", hosts.join(", ")),
                 None => "any HTTPS host".to_owned(),
+            },
+        );
+        row(
+            "Provenance:",
+            if tap.declared_origin {
+                "artifacts from the repository their formula declares (or its package registry)"
+                    .to_owned()
+            } else {
+                "any (within the hosts above)".to_owned()
             },
         );
         row(
@@ -1063,5 +1077,8 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
     } else {
         "precompiled"
     };
-    format!("{} ({signed}), {how}", provenance.registry)
+    format!(
+        "{} ({signed}), {how}, from {}",
+        provenance.registry, provenance.origin
+    )
 }

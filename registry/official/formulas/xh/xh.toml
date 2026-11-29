@@ -5,6 +5,7 @@ name = "xh"
 version = "0.26.3"
 description = "A friendly and fast tool to send HTTP requests"
 homepage = "https://github.com/ducaale/xh"
+repository = "https://github.com/ducaale/xh"
 license = "MIT"
 categories = ["http", "cli"]
 

@@ -5,6 +5,7 @@ name = "yazi"
 version = "26.9.1"
 description = "A fast file manager in the terminal"
 homepage = "https://yazi-rs.github.io"
+repository = "https://github.com/sxyazi/yazi"
 license = "MIT"
 categories = ["files", "terminal"]
 

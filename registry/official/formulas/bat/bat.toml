@@ -5,6 +5,7 @@ name = "bat"
 version = "0.27.0"
 description = "A cat clone with syntax highlighting and Git integration"
 homepage = "https://github.com/sharkdp/bat"
+repository = "https://github.com/sharkdp/bat"
 license = "MIT OR Apache-2.0"
 categories = ["cli", "viewer"]
 

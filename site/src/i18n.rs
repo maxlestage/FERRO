@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 21],
+    pub history_list: [(&'static str, &'static str); 22],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.21 · 26 packages",
+    status: "Version 0.22 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -557,7 +557,7 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Thirteen phases done, and it keeps going.",
-        lead: "Version 0.21: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site and measured performance work. Now: security, then profiles.",
+        lead: "Version 0.22: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site and measured performance work. Now: security, then profiles.",
     },
     product_roles: [
         "27 commands, text or JSON output, completions for five shells",
@@ -588,7 +588,7 @@ pub const EN: Texts = Texts {
         (
             "14 · Security",
             "In progress",
-            "Builds no longer see your home directory (0.20); registries signed by several keys (0.21); next, provenance of sources.",
+            "Builds no longer see your home directory (0.20); registries signed by several keys (0.21); provenance of sources (0.22); next, delegated keys.",
         ),
         (
             "15 · Profiles",
@@ -678,11 +678,15 @@ pub const EN: Texts = Texts {
             "0.21",
             "Registries trusted with several keys and a threshold.",
         ),
+        (
+            "0.22",
+            "Provenance of sources, checked against the declared repository.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.21.",
+        lead: "Short answers, true to FERRO 0.22.",
     },
     faq_list: [
         (
@@ -805,7 +809,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.21 · 26 paquets",
+    status: "Version 0.22 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1131,7 +1135,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Treize phases réalisées, et la suite continue.",
-        lead: "Version 0.21 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site et un travail de performances mesuré. En cours : la sécurité, puis les profils.",
+        lead: "Version 0.22 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site et un travail de performances mesuré. En cours : la sécurité, puis les profils.",
     },
     product_roles: [
         "27 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1162,7 +1166,7 @@ pub const FR: Texts = Texts {
         (
             "14 · Sécurité",
             "En cours",
-            "Les compilations ne voient plus votre dossier personnel (0.20) ; registres signés par plusieurs clés (0.21) ; ensuite, provenance des sources.",
+            "Les compilations ne voient plus votre dossier personnel (0.20) ; registres signés par plusieurs clés (0.21) ; provenance des sources (0.22) ; ensuite, clés déléguées.",
         ),
         (
             "15 · Profils",
@@ -1258,11 +1262,12 @@ pub const FR: Texts = Texts {
             "0.21",
             "Registres de confiance à plusieurs clés, avec un seuil.",
         ),
+        ("0.22", "Provenance des sources, comparée au dépôt déclaré."),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.21.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.22.",
     },
     faq_list: [
         (
@@ -1385,7 +1390,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.21 · 26 paquetes",
+    status: "Versión 0.22 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1708,7 +1713,7 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Trece fases hechas, y sigue adelante.",
-        lead: "Versión 0.21: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio y un trabajo de rendimiento medido. Ahora: la seguridad, luego los perfiles.",
+        lead: "Versión 0.22: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio y un trabajo de rendimiento medido. Ahora: la seguridad, luego los perfiles.",
     },
     product_roles: [
         "27 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1739,7 +1744,7 @@ pub const ES: Texts = Texts {
         (
             "14 · Seguridad",
             "En curso",
-            "Las compilaciones ya no ven tu carpeta personal (0.20); registros firmados por varias claves (0.21); después, procedencia del código fuente.",
+            "Las compilaciones ya no ven tu carpeta personal (0.20); registros firmados por varias claves (0.21); procedencia del código fuente (0.22); después, claves delegadas.",
         ),
         (
             "15 · Perfiles",
@@ -1832,11 +1837,15 @@ pub const ES: Texts = Texts {
             "0.21",
             "Registros de confianza con varias claves y un umbral.",
         ),
+        (
+            "0.22",
+            "Procedencia del código fuente, comparada con el repositorio declarado.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.21.",
+        lead: "Respuestas breves, fieles a FERRO 0.22.",
     },
     faq_list: [
         (
