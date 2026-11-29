@@ -1595,3 +1595,119 @@ fn a_registry_key_is_rotated_and_removed() {
     let mut ferro = world.ferro();
     assert_eq!(ferro.tap_key("mine", None).unwrap().key, None);
 }
+
+/// A second FERRO home with the same registries as `world`.
+fn other_home(world: &World) -> Paths {
+    let paths = Paths::at(world.dir.path().join("elsewhere"));
+    let registries = paths.registries();
+    std::fs::create_dir_all(&registries).unwrap();
+    for entry in std::fs::read_dir(world.paths().registries()).unwrap() {
+        let entry = entry.unwrap();
+        let target = registries.join(entry.file_name());
+        let status = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(entry.path())
+            .arg(&target)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    paths
+}
+
+#[test]
+fn a_bundle_reproduces_an_environment_elsewhere() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &["lib"]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool", "other"], InstallOptions::default()).unwrap();
+    ferro.pin("other").unwrap();
+
+    let bundle = ferro.bundle_export().unwrap();
+    assert_eq!(bundle.packages.len(), 3);
+    let lib = bundle.packages.iter().find(|p| p.name == "lib").unwrap();
+    assert!(!lib.explicit && lib.formula.is_none() && lib.formula_sha256.len() == 64);
+    assert!(
+        bundle
+            .packages
+            .iter()
+            .find(|p| p.name == "other")
+            .unwrap()
+            .pinned
+    );
+    // Written and read back, unchanged.
+    let text = bundle.to_toml();
+    assert_eq!(Bundle::parse(&text, "test").unwrap(), bundle);
+    assert!(ferro.bundle_diff(&bundle).unwrap().is_empty());
+
+    // Elsewhere: everything comes back, with its role and its pin.
+    let mut elsewhere = Ferro::open(other_home(&world)).unwrap();
+    let diff = elsewhere.bundle_diff(&bundle).unwrap();
+    assert_eq!(diff.missing.len(), 3);
+    let synced = elsewhere.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    assert_eq!(synced.installed.len(), 3);
+    assert_eq!(synced.pinned, ["other"]);
+    assert!(elsewhere.bundle_diff(&bundle).unwrap().is_empty());
+    assert!(!elsewhere.installed("lib").unwrap().unwrap().explicit);
+    assert!(elsewhere.installed("tool").unwrap().unwrap().explicit);
+    // Again: nothing to do.
+    assert!(
+        elsewhere
+            .bundle_sync(&bundle, false, &mut Silent)
+            .unwrap()
+            .installed
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_bundle_holds_versions_and_refuses_changed_formulas() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let bundle = ferro.bundle_export().unwrap();
+    drop(ferro);
+
+    // A newer version appears and is installed; plus a package of its own.
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("extra", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    ferro.plan_upgrade(&[]).unwrap();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    install(&mut ferro, &["extra"], InstallOptions::default()).unwrap();
+    let diff = ferro.bundle_diff(&bundle).unwrap();
+    assert_eq!(
+        diff.different,
+        [("tool".to_owned(), "2.0.0".to_owned(), "1.0.0".to_owned())]
+    );
+    assert_eq!(diff.extra, [("extra".to_owned(), "1.0.0".to_owned())]);
+
+    // Synced, pruned: back to the bundle.
+    let synced = ferro.bundle_sync(&bundle, true, &mut Silent).unwrap();
+    assert_eq!(synced.removed, ["extra"]);
+    assert_eq!(version_of(&ferro, "tool").as_deref(), Some("1.0.0"));
+    assert!(ferro.bundle_diff(&bundle).unwrap().is_empty());
+
+    // A formula that is not the exported one: refused, with the reason.
+    let mut changed = bundle.clone();
+    changed.packages[0].formula_sha256 = "0".repeat(64);
+    let error = ferro.plan_bundle(&changed).unwrap_err();
+    assert!(
+        matches!(error, Error::BundleChanged { .. }) && error.to_string().contains("SHA-256"),
+        "{error}"
+    );
+    let mut gone = bundle.clone();
+    gone.packages[0].version = "9.9.9".to_owned();
+    assert!(
+        ferro
+            .plan_bundle(&gone)
+            .unwrap_err()
+            .to_string()
+            .contains("no such version")
+    );
+    assert!(Bundle::parse("schema = 2\ncreated = \"x\"\n", "t").is_err());
+}

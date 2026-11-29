@@ -128,6 +128,11 @@ pub enum Command {
         /// One registry; none refreshes them all
         tap: Option<String>,
     },
+    /// Write down the environment, and reproduce it elsewhere (Ferrofile.toml)
+    Bundle {
+        #[command(subcommand)]
+        command: BundleCommand,
+    },
     /// Create signing keys, for registries you publish
     Key {
         #[command(subcommand)]
@@ -239,6 +244,47 @@ pub enum TapCommand {
     Info { name: String },
     /// Refresh the registries (the same as `ferro update`)
     Update { name: Option<String> },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BundleCommand {
+    /// Write the installed packages, their versions and registries to a bundle
+    Export {
+        /// The bundle to write (`-`: the standard output)
+        #[arg(default_value = "Ferrofile.toml")]
+        file: std::path::PathBuf,
+    },
+    /// Install the packages of a bundle, at their versions (adds its registries)
+    #[command(alias = "install")]
+    Import {
+        #[arg(default_value = "Ferrofile.toml")]
+        file: std::path::PathBuf,
+        /// Show what would be done, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Compare the installed packages with a bundle (exit code 1 when they differ)
+    Diff {
+        #[arg(default_value = "Ferrofile.toml")]
+        file: std::path::PathBuf,
+    },
+    /// Make the installed packages those of a bundle
+    Sync {
+        #[arg(default_value = "Ferrofile.toml")]
+        file: std::path::PathBuf,
+        /// Also remove the packages the bundle does not have
+        #[arg(long)]
+        prune: bool,
+        /// Show what would be done, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

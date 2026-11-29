@@ -3,12 +3,12 @@
 FERRO is a Cargo workspace: one crate per responsibility, so that each part can be
 understood, tested and replaced on its own.
 
-## Crates (0.10)
+## Crates (0.11)
 
 | Crate | Responsibility |
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
-| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, the lock |
+| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-db` | The local state in SQLite, with schema migrations |

@@ -37,11 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.10.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.11.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, y audita lo que instaló. Es joven: el catálogo
-> es pequeño, y los bundles, los servicios y la interfaz TUI son las próximas fases
+> es pequeño, y los servicios, la interfaz TUI y una versión estable son las próximas fases
 > de la [hoja de ruta](docs/development/README.md#roadmap).
 
 ## Lo que hace FERRO
@@ -51,6 +51,7 @@ Installing ripgrep...
 | **Instala y elimina** | `install`, `uninstall`, `list`, `info`, con las dependencias instaladas primero |
 | **Compila desde el código fuente** | Cargo, Make, CMake, Meson o un comando, en paralelo, aislado (bubblewrap, sandbox-exec: sin red, sin escrituras fuera); comandos mostrados y aceptados antes (`--yes`) |
 | **Resuelve** | Requisitos de versión (`openssl >= 3`), paquetes instalados y fijados respetados, conflictos explicados |
+| **Reproduce** | `bundle export` escribe el entorno en `Ferrofile.toml`; `bundle import`, `diff` y `sync` lo reproducen idéntico en otra parte |
 | **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión |
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza |
 | **Pone orden** | `autoremove` para las dependencias sin usar, `cleanup` y `cache` para los archivos |
