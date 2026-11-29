@@ -4,7 +4,6 @@ pub const CSS: &str = r###"
 /* ----- Navigation ----- */
 .nav{position:fixed;inset:0 0 auto 0;z-index:60;transition:transform .45s var(--ease),background .3s,border-color .3s;border-bottom:1px solid transparent}
 .nav--solid{background:rgba(10,9,8,.78);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);border-bottom-color:var(--line)}
-.nav--hidden{transform:translateY(-100%)}
 .menu-open .nav{transform:none;background:transparent;border-bottom-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
 .nav__inner{display:flex;align-items:center;gap:10px;height:var(--nav);max-width:1180px;margin-inline:auto;padding-inline:var(--pad)}
 .brand{display:inline-flex;align-items:center;gap:10px;margin-right:auto;font-weight:900;letter-spacing:.14em;font-size:17px}
