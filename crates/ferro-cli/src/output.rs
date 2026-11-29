@@ -563,6 +563,61 @@ impl Output {
                 None => "not installed".to_owned(),
             },
         );
+        if let Some(installed) = &info.installed {
+            row(
+                "Provenance:",
+                provenance(&ferro_core::Provenance::of(installed)),
+            );
+        }
+    }
+
+    /// `ferro audit`: one line per package, then what is wrong.
+    pub fn audit(&self, audits: &[ferro_core::Audit]) {
+        if audits.is_empty() {
+            self.line("No package is installed.");
+            return;
+        }
+        for audit in audits {
+            let mark = match audit.status {
+                Status::Ok => self.paint(GREEN, "✓"),
+                Status::Warning => self.paint(YELLOW, "!"),
+                Status::Failure => self.paint(RED, "✗"),
+            };
+            self.line(&format!(
+                "{mark} {:<14} {:<10} {}",
+                audit.name,
+                audit.version,
+                provenance(&audit.provenance)
+            ));
+            for (label, paths) in [
+                ("changed", &audit.changed),
+                ("missing", &audit.missing),
+                ("not installed by FERRO", &audit.added),
+            ] {
+                if !paths.is_empty() {
+                    self.line(&format!("    {label}: {}", paths.join(", ")));
+                }
+            }
+            for note in &audit.notes {
+                self.line(&format!("    {note}"));
+            }
+        }
+        let failures = audits
+            .iter()
+            .filter(|a| a.status == Status::Failure)
+            .count();
+        let warnings = audits
+            .iter()
+            .filter(|a| a.status == Status::Warning)
+            .count();
+        self.line(&self.paint(
+            BOLD,
+            &match (failures, warnings) {
+                (0, 0) => format!("{} package(s) audited: all as installed.", audits.len()),
+                (0, w) => format!("{} package(s) audited, {w} with a warning.", audits.len()),
+                (f, _) => format!("{f} package(s) changed since they were installed."),
+            },
+        ));
     }
 
     pub fn history(&self, history: &[TransactionRecord]) {
@@ -821,4 +876,19 @@ pub fn info_json(info: &Info) -> serde_json::Value {
         "binary": info.binary,
         "installed": info.installed,
     })
+}
+
+/// Where a package comes from, on one line.
+fn provenance(provenance: &ferro_core::Provenance) -> String {
+    let signed = match &provenance.signed_by {
+        Some(key) => format!("signed by {}…", &key[..key.len().min(24)]),
+        None if provenance.registry == "official" => "built into ferro".to_owned(),
+        None => "unsigned".to_owned(),
+    };
+    let how = if provenance.built {
+        "built from source"
+    } else {
+        "precompiled"
+    };
+    format!("{} ({signed}), {how}", provenance.registry)
 }

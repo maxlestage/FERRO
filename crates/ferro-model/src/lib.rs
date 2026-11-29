@@ -14,7 +14,7 @@ pub use formula::{
 pub use name::{Dependency, NameError, PackageName, PackageSpec, VersionSpec, parse_version};
 pub use platform::{Arch, Os, Platform};
 pub use record::{
-    InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord, TransactionStatus,
-    format_date, format_timestamp, parse_date,
+    InstalledFile, InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord,
+    TransactionStatus, format_date, format_timestamp, parse_date,
 };
 pub use semver::{Version, VersionReq};

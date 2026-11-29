@@ -121,6 +121,7 @@ bin = [{}]
                 upgrade: false,
                 reverts: None,
                 build: false,
+                signed_by: None,
             },
             &mut Silent,
         )
@@ -176,6 +177,12 @@ fn installs_links_records_and_uninstalls_a_package() {
         directory.join("bin/tool")
     );
     assert_eq!(world.run("tool"), "tool 1.2.0");
+    // Every file is recorded with its digest; they are read on their own.
+    let files: Vec<String> = package.files.iter().map(|f| f.path.clone()).collect();
+    assert_eq!(files, ["README.md", "bin/tool"]);
+    assert_eq!(world.db.files("tool").unwrap(), package.files);
+    let mut package = package;
+    package.files = Vec::new();
     assert_eq!(world.db.installed("tool").unwrap(), Some(package));
     assert_eq!(
         world.last_status(),
@@ -401,6 +408,7 @@ fn an_upgrade_replaces_the_version_but_not_foreign_files() {
                 upgrade: true,
                 reverts: None,
                 build: false,
+                signed_by: None,
             },
             &mut Silent,
         )
@@ -515,6 +523,7 @@ fn a_platform_without_a_binary_is_reported() {
         upgrade: false,
         reverts: None,
         build: false,
+        signed_by: None,
     };
     let error = installer
         .install(&mut world.db, request, &mut Silent)
@@ -536,6 +545,7 @@ fn without_a_cache_nothing_is_kept() {
         upgrade: false,
         reverts: None,
         build: false,
+        signed_by: None,
     };
     let package = installer
         .install(&mut world.db, request, &mut Silent)
@@ -567,6 +577,7 @@ fn progress_is_reported_step_by_step() {
         upgrade: false,
         reverts: None,
         build: false,
+        signed_by: None,
     };
     let cache = || Some(ArtifactCache::new(world.paths.cache()));
     let mut first = Recorder::default();
@@ -627,6 +638,7 @@ fn build_request(formula: &Formula) -> Request<'_> {
         upgrade: false,
         reverts: None,
         build: true,
+        signed_by: None,
     }
 }
 

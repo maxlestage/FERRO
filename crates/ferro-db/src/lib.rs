@@ -8,7 +8,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ferro_model::{
-    InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord, TransactionStatus,
+    InstalledFile, InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord,
+    TransactionStatus,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -27,7 +28,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 5] = [
+const MIGRATIONS: [&str; 6] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -100,6 +101,18 @@ const MIGRATIONS: [&str; 5] = [
     ALTER TABLE taps ADD COLUMN key TEXT;
     ALTER TABLE taps ADD COLUMN signed_version INTEGER NOT NULL DEFAULT 0;
 ",
+    "
+    -- Provenance and audit: how a package was installed, and what each of its files
+    -- held then (`ferro audit`).
+    ALTER TABLE installed ADD COLUMN built INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE installed ADD COLUMN signed_by TEXT;
+    CREATE TABLE files (
+        package TEXT NOT NULL REFERENCES installed(name) ON DELETE CASCADE,
+        path    TEXT NOT NULL,
+        digest  TEXT NOT NULL,
+        PRIMARY KEY (package, path)
+    );
+",
 ];
 
 /// Seconds since the Unix epoch.
@@ -170,8 +183,9 @@ impl Database {
         transaction.execute("DELETE FROM installed WHERE name = ?1", [&package.name])?;
         transaction.execute(
             "INSERT INTO installed (name, version, description, license, homepage, registry,
-                                    source_url, sha256, explicit, installed_at, formula)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                    source_url, sha256, explicit, installed_at, formula,
+                                    built, signed_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 package.name,
                 package.version,
@@ -184,8 +198,16 @@ impl Database {
                 package.explicit,
                 package.installed_at,
                 package.formula,
+                package.built,
+                package.signed_by,
             ],
         )?;
+        for file in &package.files {
+            transaction.execute(
+                "INSERT INTO files (package, path, digest) VALUES (?1, ?2, ?3)",
+                params![package.name, file.path, file.digest],
+            )?;
+        }
         for command in &package.bins {
             transaction.execute(
                 "INSERT INTO commands (name, package) VALUES (?1, ?2)",
@@ -200,6 +222,23 @@ impl Database {
         }
         transaction.commit()?;
         Ok(())
+    }
+
+    /// What each file of an installed package held when it was installed, by path;
+    /// empty when it was installed by FERRO 0.7 or older.
+    pub fn files(&self, package: &str) -> Result<Vec<InstalledFile>, DbError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT path, digest FROM files WHERE package = ?1 ORDER BY path")?;
+        let files = statement
+            .query_map([package], |row| {
+                Ok(InstalledFile {
+                    path: row.get(0)?,
+                    digest: row.get(1)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(files)
     }
 
     /// Forgets a package; `false` when it was not recorded.
@@ -226,7 +265,7 @@ impl Database {
     ) -> Result<Vec<InstalledPackage>, DbError> {
         let mut statement = self.connection.prepare(&format!(
             "SELECT name, version, description, license, homepage, registry, source_url,
-                    sha256, explicit, installed_at, formula
+                    sha256, explicit, installed_at, formula, built, signed_by
              FROM installed {clause}"
         ))?;
         let mut packages = statement
@@ -245,6 +284,9 @@ impl Database {
                     bins: Vec::new(),
                     dependencies: Vec::new(),
                     formula: row.get(10)?,
+                    built: row.get(11)?,
+                    signed_by: row.get(12)?,
+                    files: Vec::new(),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -604,6 +646,9 @@ mod tests {
             bins: bins.iter().map(|b| (*b).to_owned()).collect(),
             dependencies: dependencies.iter().map(|d| (*d).to_owned()).collect(),
             formula: Some(format!("# formula of {name}")),
+            built: false,
+            signed_by: None,
+            files: Vec::new(),
         }
     }
 
@@ -614,10 +659,29 @@ mod tests {
         assert_eq!(db.check_integrity().unwrap(), Ok(()));
         assert!(db.all_installed().unwrap().is_empty());
 
-        let ripgrep = package("ripgrep", &["rg"], &["pcre2"]);
+        let mut ripgrep = package("ripgrep", &["rg"], &["pcre2"]);
+        ripgrep.built = true;
+        ripgrep.signed_by = Some("ed25519:abc".to_owned());
+        ripgrep.files = vec![
+            InstalledFile {
+                path: "rg".to_owned(),
+                digest: "1".repeat(64),
+            },
+            InstalledFile {
+                path: "doc/rg.1".to_owned(),
+                digest: "2".repeat(64),
+            },
+        ];
         db.record_installed(&ripgrep).unwrap();
         db.record_installed(&package("pcre2", &["pcre2grep", "pcre2test"], &[]))
             .unwrap();
+        let files = db.files("ripgrep").unwrap();
+        assert_eq!(
+            files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+            ["doc/rg.1", "rg"]
+        );
+        // Files are read on their own: listing packages stays light.
+        ripgrep.files = Vec::new();
         assert_eq!(db.installed("ripgrep").unwrap(), Some(ripgrep));
         assert_eq!(db.installed("nope").unwrap(), None);
         let names: Vec<String> = db
@@ -634,8 +698,9 @@ mod tests {
 
         assert!(db.forget_installed("ripgrep").unwrap());
         assert!(!db.forget_installed("ripgrep").unwrap());
-        // Its commands and dependencies went with it.
+        // Its commands, dependencies and files went with it.
         assert_eq!(db.command_owner("rg").unwrap(), None);
+        assert!(db.files("ripgrep").unwrap().is_empty());
         assert!(db.dependents("pcre2").unwrap().is_empty());
     }
 

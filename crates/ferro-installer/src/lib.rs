@@ -129,6 +129,9 @@ pub struct Request<'a> {
     /// Build it from source instead of installing a precompiled artifact. The caller
     /// decides (and has the user accept it): the installer never builds on its own.
     pub build: bool,
+    /// The key the registry of the formula is signed with, when it is: recorded as
+    /// the provenance of the package.
+    pub signed_by: Option<&'a str>,
 }
 
 /// Undoes what a transaction did, in reverse order, unless it is committed.
@@ -335,6 +338,16 @@ impl<'a> Installer<'a> {
             ferro_platform::make_executable(&path).map_err(|e| io_error("mark", &path, e))?;
         }
 
+        // What each file holds, for `ferro audit`: taken before the package moves into
+        // place, once nothing changes it any more.
+        let files = ferro_security::digest_tree(&staging)?
+            .into_iter()
+            .map(|entry| ferro_model::InstalledFile {
+                path: entry.path,
+                digest: entry.digest,
+            })
+            .collect();
+
         // 4. Committed: from here on, each change registers how to undo it.
         progress.step(name, Step::Install);
         let mut undo = Undo::default();
@@ -418,6 +431,9 @@ impl<'a> Installer<'a> {
             explicit: request.explicit || previous.is_some_and(|p| p.explicit),
             installed_at: now(),
             formula: Some(ferro_formula::to_toml(formula)),
+            built: request.build,
+            signed_by: request.signed_by.map(str::to_owned),
+            files,
             bins: {
                 let mut bins = commands.to_vec();
                 bins.sort();

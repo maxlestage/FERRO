@@ -5,6 +5,7 @@ cargo build                   # the workspace
 cargo test --workspace        # unit tests and the `ferro` binary end to end
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check                                   # dependencies (cargo install cargo-deny)
 cargo run -p ferro-cli -- install ripgrep     # the binary is named `ferro`
 FERRO_HOME=/tmp/ferro cargo run -p ferro-cli -- doctor
 ```
@@ -14,7 +15,8 @@ local HTTP server (`ferro-testkit`), malicious archives included.
 
 The CI runs the tests on the four supported platforms (macOS Apple Silicon and
 Intel, Linux x86_64 and ARM64), then installs and runs the official packages with
-the freshly built binary. The website (`site/`) is a separate Cargo workspace.
+the freshly built binary, and audits the dependencies with cargo-deny
+(`deny.toml`, `site/deny.toml`). The website (`site/`) is a separate Cargo workspace.
 
 ## Rules
 
@@ -45,7 +47,7 @@ on every platform.
 | 5. Resolver | Version constraints, conflicts, installation plans | **Done (0.5)**: `ferro-resolver`, version requirements in formulas, backtracking, conflicts explained, installed packages and pins respected, cycles |
 | 6. Transactions | Staging, atomic activation, history, `rollback`, cleanup | **Done (0.4)**: staging, undo on failure, history, `cleanup` (0.2), snapshots of every operation and `rollback` (0.4) |
 | 7. Build engine | Cargo, Make, CMake, Meson, parallel builds, build cache | **Done (0.6)**: `ferro-build`, Cargo, Make, CMake, Meson and custom builds, parallel jobs, verified sources kept in the cache, logs, confirmation before every build, `--build-from-source`. Not sandboxed: isolation comes with phase 8 |
-| 8. Advanced security | Signed registries and artifacts, keys, audits, isolation, provenance | Started (0.7): Ed25519 keys (`ferro key`), signed registries (`tap sign`, `tap add --key`, `tap verify`) with protection against tampering, rollbacks and expired metadata, `security.require_signatures`. Next: audits in the CI, isolated builds, provenance |
+| 8. Advanced security | Signed registries and artifacts, keys, audits, isolation, provenance | Started: Ed25519 keys (`ferro key`), signed registries (`tap sign`, `tap add --key`, `tap verify`) with protection against tampering, rollbacks and expired metadata, `security.require_signatures` (0.7); provenance of every package, digests of its files and `ferro audit`, dependencies audited in the CI with cargo-deny (0.8). Next: isolated builds |
 | 9. Environments | Bundles: export, import, diff, sync; pinning | Started: `pin`, `unpin`, `pins` (0.2) |
 | 10. Ecosystem | TUI, services, community registry, formula tools, stable release | |
 
