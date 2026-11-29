@@ -132,13 +132,16 @@ pub struct TreeEntry {
     pub digest: String,
 }
 
-/// Every file and link under `directory`, sorted by path.
+/// Every file and link under `directory`, sorted by path. The files are hashed on
+/// several threads when there are many of them (a toolchain has thousands).
 pub fn digest_tree(directory: &Path) -> Result<Vec<TreeEntry>, SecurityError> {
     let io = |path: &Path| {
         let path = path.display().to_string();
         move |source| SecurityError::Io { path, source }
     };
     let mut entries = Vec::new();
+    // The files to hash: their place in `entries`, and their path on the disk.
+    let mut files = Vec::new();
     let mut pending = vec![(String::new(), directory.to_path_buf())];
     while let Some((prefix, path)) = pending.pop() {
         for entry in std::fs::read_dir(&path).map_err(io(&path))? {
@@ -159,15 +162,61 @@ pub fn digest_tree(directory: &Path) -> Result<Vec<TreeEntry>, SecurityError> {
             } else if kind.is_dir() {
                 pending.push((relative, entry.path()));
             } else {
+                files.push((entries.len(), entry.path()));
                 entries.push(TreeEntry {
                     path: relative,
-                    digest: hash_file(&entry.path())?.to_string(),
+                    digest: String::new(),
                 });
             }
         }
     }
+    for (index, digest) in hash_files(&files)? {
+        entries[index].digest = digest.to_string();
+    }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
+}
+
+/// The digests of `files` (each with a number of the caller), on up to eight
+/// threads when there are enough of them to be worth it.
+fn hash_files(
+    files: &[(usize, std::path::PathBuf)],
+) -> Result<Vec<(usize, Sha256Hex)>, SecurityError> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8)
+        .min(files.len() / 32)
+        .max(1);
+    if threads == 1 {
+        return files
+            .iter()
+            .map(|(index, path)| Ok((*index, hash_file(path)?)))
+            .collect();
+    }
+    // Each thread takes the next file: a few large ones do not hold one thread back
+    // while the others wait.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut digests = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((index, path)) = files.get(at) else {
+                            return Ok(digests);
+                        };
+                        digests.push((*index, hash_file(path)?));
+                    }
+                })
+            })
+            .collect();
+        let mut digests = Vec::with_capacity(files.len());
+        for worker in workers {
+            digests.extend(worker.join().expect("a hashing thread panicked")?);
+        }
+        Ok(digests)
+    })
 }
 
 /// Why an address is refused.
@@ -318,6 +367,37 @@ mod tests {
         #[cfg(unix)]
         expected.insert(0, ("alias", "link:bin/tool"));
         assert_eq!(shown, expected);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_large_tree_is_digested_on_several_threads_like_on_one() {
+        let root = std::env::temp_dir().join(format!("ferro-big-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for n in 0..500 {
+            let dir = root.join(format!("d{}", n % 7));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("f{n}")), "x".repeat(n * 13)).unwrap();
+        }
+        let tree = digest_tree(&root).unwrap();
+        assert_eq!(tree.len(), 500);
+        assert!(tree.windows(2).all(|w| w[0].path < w[1].path));
+        for entry in &tree {
+            let one = hash_file(&root.join(&entry.path)).unwrap();
+            assert_eq!(entry.digest, one.to_string(), "{}", entry.path);
+        }
+        // A file that cannot be read is an error, not a missing digest.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = root.join("d3/f3");
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // root reads anything: only check when the file is really unreadable.
+            if std::fs::read(&locked).is_err() {
+                assert!(digest_tree(&root).is_err());
+            }
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
