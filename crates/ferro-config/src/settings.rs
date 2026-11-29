@@ -54,8 +54,8 @@ pub struct Download {
     pub timeout_secs: u64,
     /// How many times a failed download is tried again.
     pub retries: u32,
-    /// How many artifacts are downloaded at the same time before an installation
-    /// of several packages.
+    /// How many packages are prepared (downloaded, extracted) at the same time before
+    /// an installation of several.
     pub parallel: u32,
 }
 
@@ -169,7 +169,7 @@ impl Config {
         ),
         (
             "download.parallel",
-            "artifacts downloaded at the same time when installing several packages (1 to 16)",
+            "packages prepared at the same time (downloaded, extracted) when installing several (1 to 16)",
         ),
         (
             "cache.enabled",

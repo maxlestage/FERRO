@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 17],
+    pub history_list: [(&'static str, &'static str); 18],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.17 · 26 packages",
+    status: "Version 0.18 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -503,7 +503,7 @@ pub const EN: Texts = Texts {
     performance: Head {
         label: "Cache and performance",
         title: "Designed to skip useless work.",
-        lead: "What is already there is not downloaded again, and what is downloaded is verified once more before use. Measured (3 rounds, 24 official packages, 237 MB, a cloud container): 22.7 to 28.8 s one after the other, 14.5 to 17.1 s four at a time, 5.8 s from the cache.",
+        lead: "What is already there is not downloaded again, and what is downloaded is verified once more before use. Measured on 24 official packages (237 MB) in a cloud container: 22.7 to 28.8 s one after the other, 14.5 to 17.1 s four at a time (0.17). Side by side later: 10.7 to 13.5 s with 0.18 where 0.17 takes 12.7 to 15.9 s, and 7.2 to 7.7 s from the cache instead of 9.2 to 9.8 s.",
     },
     performance_list: [
         "Cache of verified artifacts",
@@ -514,7 +514,7 @@ pub const EN: Texts = Texts {
         "Parallel build jobs",
         "A Cargo cache reused by builds",
         "Cleanup on demand",
-        "Downloads in parallel, 4 at a time by default",
+        "Downloads and extraction in parallel, 4 at a time by default",
     ],
     downloads: "Downloaded, verified, cached",
     bundle: Head {
@@ -557,7 +557,7 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Twelve phases done, and it keeps going.",
-        lead: "Version 0.17: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages and this site. Now: performance. Next: security, profiles.",
+        lead: "Version 0.18: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages and this site. Now: performance. Next: security, profiles.",
     },
     product_roles: [
         "27 commands, text or JSON output, completions for five shells",
@@ -583,7 +583,7 @@ pub const EN: Texts = Texts {
         (
             "13 · Performance",
             "In progress",
-            "Artifacts downloaded four at a time (0.17); next, a smarter cache. Every time measured.",
+            "Downloaded four at a time (0.17), then extracted ahead on several threads (0.18). Every time measured.",
         ),
         (
             "14 · Security",
@@ -665,11 +665,15 @@ pub const EN: Texts = Texts {
         ("0.15", "The catalog grows: 11 packages."),
         ("0.16", "26 official packages."),
         ("0.17", "Artifacts downloaded several at a time."),
+        (
+            "0.18",
+            "Packages extracted ahead; faster extraction and digests.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.17.",
+        lead: "Short answers, true to FERRO 0.18.",
     },
     faq_list: [
         (
@@ -792,7 +796,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.17 · 26 paquets",
+    status: "Version 0.18 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1061,7 +1065,7 @@ pub const FR: Texts = Texts {
     performance: Head {
         label: "Cache et performances",
         title: "Pensé pour éviter le travail inutile.",
-        lead: "Ce qui est déjà là n'est pas retéléchargé, et ce qui est téléchargé est revérifié avant usage. Mesuré (3 passes, 24 paquets officiels, 237 Mo, un conteneur cloud) : de 22,7 à 28,8 s l'un après l'autre, de 14,5 à 17,1 s quatre à la fois, 5,8 s depuis le cache.",
+        lead: "Ce qui est déjà là n'est pas retéléchargé, et ce qui est téléchargé est revérifié avant usage. Mesuré sur 24 paquets officiels (237 Mo) dans un conteneur cloud : de 22,7 à 28,8 s l'un après l'autre, de 14,5 à 17,1 s quatre à la fois (0.17). Côte à côte ensuite : de 10,7 à 13,5 s avec 0.18 là où 0.17 met de 12,7 à 15,9 s, et de 7,2 à 7,7 s depuis le cache au lieu de 9,2 à 9,8 s.",
     },
     performance_list: [
         "Cache d'artefacts vérifiés",
@@ -1072,7 +1076,7 @@ pub const FR: Texts = Texts {
         "Compilations en parallèle",
         "Un cache Cargo réutilisé par les compilations",
         "Nettoyage à la demande",
-        "Téléchargements en parallèle, 4 à la fois par défaut",
+        "Téléchargement et extraction en parallèle, 4 à la fois par défaut",
     ],
     downloads: "Téléchargé, vérifié, en cache",
     bundle: Head {
@@ -1118,7 +1122,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Douze phases réalisées, et la suite continue.",
-        lead: "Version 0.17 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels et ce site. En cours : les performances. Ensuite : la sécurité, les profils.",
+        lead: "Version 0.18 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels et ce site. En cours : les performances. Ensuite : la sécurité, les profils.",
     },
     product_roles: [
         "27 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1144,7 +1148,7 @@ pub const FR: Texts = Texts {
         (
             "13 · Performances",
             "En cours",
-            "Artefacts téléchargés quatre à la fois (0.17) ; ensuite, un cache plus fin. Chaque temps mesuré.",
+            "Téléchargés quatre à la fois (0.17), puis extraits en avance sur plusieurs fils (0.18). Chaque temps mesuré.",
         ),
         (
             "14 · Sécurité",
@@ -1229,11 +1233,15 @@ pub const FR: Texts = Texts {
         ("0.15", "Le catalogue grandit : 11 paquets."),
         ("0.16", "26 paquets officiels."),
         ("0.17", "Artefacts téléchargés plusieurs à la fois."),
+        (
+            "0.18",
+            "Paquets extraits en avance ; extraction et empreintes plus rapides.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.17.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.18.",
     },
     faq_list: [
         (
@@ -1356,7 +1364,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.17 · 26 paquetes",
+    status: "Versión 0.18 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1625,7 +1633,7 @@ pub const ES: Texts = Texts {
     performance: Head {
         label: "Caché y rendimiento",
         title: "Pensado para evitar trabajo inútil.",
-        lead: "Lo que ya está no se vuelve a descargar, y lo descargado se comprueba otra vez antes de usarse. Medido (3 pasadas, 24 paquetes oficiales, 237 MB, un contenedor en la nube): de 22,7 a 28,8 s uno tras otro, de 14,5 a 17,1 s de cuatro en cuatro, 5,8 s desde la caché.",
+        lead: "Lo que ya está no se vuelve a descargar, y lo descargado se comprueba otra vez antes de usarse. Medido con 24 paquetes oficiales (237 MB) en un contenedor en la nube: de 22,7 a 28,8 s uno tras otro, de 14,5 a 17,1 s de cuatro en cuatro (0.17). Lado a lado después: de 10,7 a 13,5 s con 0.18 donde 0.17 tarda de 12,7 a 15,9 s, y de 7,2 a 7,7 s desde la caché en lugar de 9,2 a 9,8 s.",
     },
     performance_list: [
         "Caché de artefactos verificados",
@@ -1636,7 +1644,7 @@ pub const ES: Texts = Texts {
         "Compilaciones en paralelo",
         "Una caché de Cargo reutilizada por las compilaciones",
         "Limpieza bajo demanda",
-        "Descargas en paralelo, 4 a la vez por defecto",
+        "Descarga y extracción en paralelo, 4 a la vez por defecto",
     ],
     downloads: "Descargado, verificado, en caché",
     bundle: Head {
@@ -1679,7 +1687,7 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Doce fases hechas, y sigue adelante.",
-        lead: "Versión 0.17: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales y este sitio. Ahora: el rendimiento. Después: la seguridad, los perfiles.",
+        lead: "Versión 0.18: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales y este sitio. Ahora: el rendimiento. Después: la seguridad, los perfiles.",
     },
     product_roles: [
         "27 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1705,7 +1713,7 @@ pub const ES: Texts = Texts {
         (
             "13 · Rendimiento",
             "En curso",
-            "Artefactos descargados de cuatro en cuatro (0.17); después, una caché más fina. Cada tiempo medido.",
+            "Descargados de cuatro en cuatro (0.17), luego extraídos por adelantado en varios hilos (0.18). Cada tiempo medido.",
         ),
         (
             "14 · Seguridad",
@@ -1790,11 +1798,15 @@ pub const ES: Texts = Texts {
         ("0.15", "El catálogo crece: 11 paquetes."),
         ("0.16", "26 paquetes oficiales."),
         ("0.17", "Artefactos descargados varios a la vez."),
+        (
+            "0.18",
+            "Paquetes extraídos por adelantado; extracción y huellas más rápidas.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.17.",
+        lead: "Respuestas breves, fieles a FERRO 0.18.",
     },
     faq_list: [
         (

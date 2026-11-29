@@ -11,9 +11,11 @@
 //! If any step fails, what was done is undone: the staging directory is removed, the
 //! links and the previous version are put back, and the history says why.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferro_archive::{ArchiveError, Options as ExtractOptions, extract};
@@ -174,6 +176,33 @@ pub struct Installer<'a> {
     jobs: usize,
     /// How builds are isolated; `None`: they are not.
     isolation: Option<ferro_build::Isolation>,
+    /// Packages extracted ahead (see [`Installer::prefetch`]), by name.
+    prepared: Mutex<HashMap<String, Prepared>>,
+}
+
+/// The files of a precompiled package, extracted and digested ahead of its
+/// transaction, in a directory of `tmp/` of its own.
+#[derive(Debug)]
+struct Prepared {
+    version: String,
+    /// The digest of the artifact they come from.
+    digest: Sha256Hex,
+    directory: PathBuf,
+    files: Vec<ferro_model::InstalledFile>,
+}
+
+impl Drop for Installer<'_> {
+    fn drop(&mut self) {
+        // Prepared for a transaction that did not take place (an earlier one failed).
+        let prepared = self
+            .prepared
+            .get_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for (_, prepared) in prepared {
+            let _ = fs::remove_dir_all(prepared.directory);
+        }
+    }
 }
 
 impl<'a> Installer<'a> {
@@ -190,6 +219,7 @@ impl<'a> Installer<'a> {
             platform,
             jobs: ferro_build::default_jobs(),
             isolation: None,
+            prepared: Mutex::new(HashMap::new()),
         }
     }
 
@@ -330,10 +360,30 @@ impl<'a> Installer<'a> {
 
         // 1 to 2. The files of the package, in a staging directory, never in place:
         // a precompiled artifact extracted, or a build from source.
+        let started = std::time::Instant::now();
+        let mut digested = None;
         let (bin_paths, source_url, digest) = if request.build {
             self.build(request, transaction, &staging, progress)?
+        } else if let Some(prepared) = self.take_prepared(formula) {
+            // Extracted ahead: its directory becomes the staging one.
+            fs::remove_dir(&staging).map_err(|e| io_error("replace", &staging, e))?;
+            fs::rename(&prepared.directory, &staging)
+                .map_err(|e| io_error("move", &prepared.directory, e))?;
+            digested = Some(prepared.files);
+            let binary =
+                formula
+                    .binary_for(self.platform)
+                    .ok_or_else(|| InstallError::NoBinary {
+                        name: name.to_owned(),
+                        platform: self.platform,
+                    })?;
+            (
+                formula.install.bin.clone(),
+                binary.url.clone(),
+                prepared.digest,
+            )
         } else {
-            self.unpack(request, &staging, progress)?
+            self.unpack(formula, &staging, progress)?
         };
 
         // 3. Validated: every declared command is there, inside the package.
@@ -354,14 +404,15 @@ impl<'a> Installer<'a> {
 
         // What each file holds, for `ferro audit`: taken before the package moves into
         // place, once nothing changes it any more.
-        let files = ferro_security::digest_tree(&staging)?
-            .into_iter()
-            .map(|entry| ferro_model::InstalledFile {
-                path: entry.path,
-                digest: entry.digest,
-            })
-            .collect();
+        tracing::debug!(package = name, "files ready in {:?}", started.elapsed());
+        let started = std::time::Instant::now();
+        let files = match digested {
+            Some(files) => files,
+            None => installed_files(&staging)?,
+        };
 
+        tracing::debug!(package = name, "files digested in {:?}", started.elapsed());
+        let started = std::time::Instant::now();
         // 4. Committed: from here on, each change registers how to undo it.
         progress.step(name, Step::Install);
         let mut undo = Undo::default();
@@ -468,8 +519,15 @@ impl<'a> Installer<'a> {
                 dependencies
             },
         };
+        tracing::debug!(
+            package = name,
+            "moved and linked in {:?}",
+            started.elapsed()
+        );
+        let started = std::time::Instant::now();
         db.record_installed(&package)?;
         undo.commit();
+        tracing::debug!(package = name, "recorded in {:?}", started.elapsed());
         Ok(package)
     }
 
@@ -477,11 +535,10 @@ impl<'a> Installer<'a> {
     /// `staging`. Returns the paths of the commands, the address and the digest.
     fn unpack(
         &self,
-        request: Request<'_>,
+        formula: &Formula,
         staging: &Path,
         progress: &mut dyn Progress,
     ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
-        let formula = request.formula;
         let name = formula.package.name.as_str();
         let binary = formula
             .binary_for(self.platform)
@@ -499,23 +556,13 @@ impl<'a> Installer<'a> {
             .format()
             .ok_or_else(|| formula_problem("the format of its artifact is unknown".to_owned()))?;
         // The artifact: from the cache, or downloaded and verified.
+        let started = std::time::Instant::now();
         let artifact = self.artifact(name, &binary.url, &digest, progress)?;
+        tracing::debug!(package = name, "artifact ready in {:?}", started.elapsed());
         progress.step(name, Step::Extract);
-        if format == ArchiveFormat::Binary {
-            // A bare executable: the file is the command.
-            let target = staging.join(&formula.install.bin[0]);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
-            }
-            fs::copy(&artifact.path, &target).map_err(|e| io_error("copy", &target, e))?;
-        } else {
-            let options = ExtractOptions {
-                strip_components: binary.strip_components,
-                ..ExtractOptions::default()
-            };
-            extract(&artifact.path, format, staging, &options)?;
-        }
+        let placed = place_artifact(formula, binary, format, &artifact.path, staging);
         artifact.discard();
+        placed?;
         Ok((formula.install.bin.clone(), binary.url.clone(), digest))
     }
 
@@ -617,11 +664,13 @@ impl<'a> Installer<'a> {
         Some((url, Sha256Hex::parse(&digest).ok()?))
     }
 
-    /// Downloads into the cache, `parallel` at a time, the artifacts of the packages
-    /// about to be installed (a formula, and whether it is built). The installations
-    /// that follow find them there; one that failed here is downloaded again by its
-    /// installation, which reports the error. Does nothing without a cache. Returns
-    /// how many artifacts were downloaded.
+    /// Prepares ahead, `parallel` at a time, the packages about to be installed (a
+    /// formula, and whether it is built): their artifacts downloaded into the cache
+    /// and verified and, for the precompiled ones, their files extracted and
+    /// digested. Their transactions, one after the other, then only have to move,
+    /// link and record them. What failed here is done again by its transaction,
+    /// which reports the error. Does nothing without a cache, or for fewer than two
+    /// packages. Returns how many artifacts were downloaded.
     pub fn prefetch(
         &self,
         packages: &[(&Formula, bool)],
@@ -631,38 +680,56 @@ impl<'a> Installer<'a> {
         let Some(cache) = &self.cache else {
             return 0;
         };
-        let mut missing: Vec<(&str, String, Sha256Hex)> = Vec::new();
+        // Each artifact once, and whether its package is to be extracted ahead.
+        let mut work: Vec<(&Formula, String, Sha256Hex, bool)> = Vec::new();
         for (formula, build) in packages {
             let Some((url, digest)) = self.wanted(formula, *build) else {
                 continue;
             };
-            if cache.lookup(&digest).is_none() && !missing.iter().any(|(_, _, d)| *d == digest) {
-                missing.push((formula.package.name.as_str(), url, digest));
+            if !work.iter().any(|(_, _, d, _)| *d == digest) {
+                work.push((formula, url, digest, !*build));
             }
         }
-        let parallel = parallel.clamp(1, missing.len().max(1));
-        if missing.len() < 2 || parallel < 2 {
+        let parallel = parallel.clamp(1, work.len().max(1));
+        if work.len() < 2 || parallel < 2 {
             return 0;
         }
-        progress.prefetching(missing.len(), parallel);
+        let missing = work
+            .iter()
+            .filter(|(_, _, digest, _)| cache.lookup(digest).is_none())
+            .count();
+        if missing > 0 {
+            progress.prefetching(missing, parallel);
+        }
         let next = AtomicUsize::new(0);
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut fetched = 0;
         std::thread::scope(|scope| {
             for _ in 0..parallel {
                 let sender = sender.clone();
-                let (next, missing) = (&next, &missing);
+                let (next, work) = (&next, &work);
                 scope.spawn(move || {
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((name, url, digest)) = missing.get(index) else {
+                        let Some((formula, url, digest, extract)) = work.get(index) else {
                             break;
                         };
-                        let result = self.artifact(name, url, digest, &mut Silent);
-                        if let Err(error) = &result {
-                            tracing::info!(package = *name, "download ahead failed: {error}");
+                        let name = formula.package.name.as_str();
+                        let downloaded = cache.lookup(digest).is_none();
+                        match self.artifact(name, url, digest, &mut Silent) {
+                            Ok(artifact) => {
+                                if downloaded {
+                                    let _ = sender.send((name, true));
+                                }
+                                if *extract {
+                                    self.prepare(formula, digest, artifact);
+                                }
+                            }
+                            Err(error) => {
+                                tracing::info!(package = name, "download ahead failed: {error}");
+                                let _ = sender.send((name, false));
+                            }
                         }
-                        let _ = sender.send((*name, result.is_ok()));
                     }
                 });
             }
@@ -674,6 +741,71 @@ impl<'a> Installer<'a> {
             }
         });
         fetched
+    }
+
+    /// Extracts and digests the files of a precompiled package from its verified
+    /// artifact, for its transaction to take (a failure is left to it).
+    fn prepare(&self, formula: &Formula, digest: &Sha256Hex, artifact: Artifact) {
+        let name = formula.package.name.as_str();
+        let version = formula.package.version.as_str();
+        let directory = self
+            .paths
+            .tmp()
+            .join(format!("ahead-{name}-{version}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        let result = (|| {
+            let binary = formula
+                .binary_for(self.platform)
+                .ok_or(InstallError::NoBinary {
+                    name: name.to_owned(),
+                    platform: self.platform,
+                })?;
+            let format = binary.format().ok_or_else(|| InstallError::Formula {
+                name: name.to_owned(),
+                problem: "the format of its artifact is unknown".to_owned(),
+            })?;
+            place_artifact(formula, binary, format, &artifact.path, &directory)?;
+            installed_files(&directory)
+        })();
+        artifact.discard();
+        match result {
+            Ok(files) => {
+                let prepared = Prepared {
+                    version: version.to_owned(),
+                    digest: digest.clone(),
+                    directory,
+                    files,
+                };
+                if let Ok(mut all) = self.prepared.lock()
+                    && let Some(replaced) = all.insert(name.to_owned(), prepared)
+                    && !all.values().any(|p| p.directory == replaced.directory)
+                {
+                    let _ = fs::remove_dir_all(replaced.directory);
+                }
+            }
+            Err(error) => {
+                tracing::info!(package = name, "extraction ahead failed: {error}");
+                let _ = fs::remove_dir_all(&directory);
+            }
+        }
+    }
+
+    /// What was prepared for this formula, when it matches it exactly.
+    fn take_prepared(&self, formula: &Formula) -> Option<Prepared> {
+        let prepared = self
+            .prepared
+            .lock()
+            .ok()?
+            .remove(formula.package.name.as_str())?;
+        let expected = self.wanted(formula, false).map(|(_, digest)| digest);
+        if prepared.version == formula.package.version
+            && expected.as_ref() == Some(&prepared.digest)
+        {
+            Some(prepared)
+        } else {
+            let _ = fs::remove_dir_all(&prepared.directory);
+            None
+        }
     }
 
     fn artifact(
@@ -827,6 +959,43 @@ fn state(package: &InstalledPackage) -> PackageState {
 }
 
 /// An artifact ready to be extracted.
+/// The files of a precompiled package from its verified artifact, into
+/// `directory`: an archive extracted, or a bare executable copied under its command.
+fn place_artifact(
+    formula: &Formula,
+    binary: &ferro_model::Binary,
+    format: ArchiveFormat,
+    artifact: &Path,
+    directory: &Path,
+) -> Result<(), InstallError> {
+    if format == ArchiveFormat::Binary {
+        let target = directory.join(&formula.install.bin[0]);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
+        }
+        fs::copy(artifact, &target).map_err(|e| io_error("copy", &target, e))?;
+    } else {
+        let options = ExtractOptions {
+            strip_components: binary.strip_components,
+            ..ExtractOptions::default()
+        };
+        extract(artifact, format, directory, &options)?;
+    }
+    Ok(())
+}
+
+/// What each file of a package holds, for `ferro audit`.
+fn installed_files(directory: &Path) -> Result<Vec<ferro_model::InstalledFile>, InstallError> {
+    Ok(ferro_security::digest_tree(directory)?
+        .into_iter()
+        .map(|entry| ferro_model::InstalledFile {
+            path: entry.path,
+            digest: entry.digest,
+        })
+        .collect())
+}
+
+#[derive(Debug)]
 struct Artifact {
     path: PathBuf,
     /// Not kept in the cache: deleted once used.

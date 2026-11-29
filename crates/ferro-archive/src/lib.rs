@@ -10,8 +10,9 @@
 //! - permissions are reduced to "executable or not" (no setuid, no world-writable);
 //! - the number of entries and the total size are limited (decompression bombs).
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use ferro_model::ArchiveFormat;
@@ -93,6 +94,8 @@ pub fn extract(
         options: *options,
         entries: 0,
         summary: Summary::default(),
+        directories: HashSet::new(),
+        buffer: vec![0; 64 * 1024],
     };
     match format {
         ArchiveFormat::TarGz => {
@@ -119,6 +122,12 @@ struct Extractor {
     options: Options,
     entries: u64,
     summary: Summary,
+    /// Directories already checked or created, relative to the destination: real
+    /// directories, never links. An entry can neither remove nor replace one (a file
+    /// or a link cannot be written over a directory), so they need no new check.
+    directories: HashSet<PathBuf>,
+    /// For copying the data of the files.
+    buffer: Vec<u8>,
 }
 
 impl Extractor {
@@ -156,21 +165,34 @@ impl Extractor {
 
     /// The path on disk of `relative`, after checking that nothing on the way to it is
     /// a symbolic link, and creating its parent directories.
-    fn prepare(&self, relative: &Path) -> Result<PathBuf, ArchiveError> {
+    fn prepare(&mut self, relative: &Path) -> Result<PathBuf, ArchiveError> {
         let through_link = || ArchiveError::ThroughLink(relative.display().to_string());
-        let mut current = self.root.clone();
         let count = relative.components().count();
-        for (index, component) in relative.components().enumerate() {
+        let parent = relative.parent().unwrap_or(Path::new(""));
+        // Its parents were checked for an earlier entry: only the entry itself is left.
+        let known = parent.as_os_str().is_empty() || self.directories.contains(parent);
+        let (mut current, mut walked, skip) = if known {
+            (self.root.join(parent), parent.to_path_buf(), count - 1)
+        } else {
+            (self.root.clone(), PathBuf::new(), 0)
+        };
+        for (index, component) in relative.components().enumerate().skip(skip) {
             current.push(component);
+            walked.push(component);
+            let last = index + 1 == count;
             match fs::symlink_metadata(&current) {
                 // The entry itself may replace a file, never a link; its parents must
                 // be real directories.
                 Ok(meta) if meta.file_type().is_symlink() => return Err(through_link()),
-                Ok(meta) if index + 1 < count && !meta.is_dir() => return Err(through_link()),
+                Ok(meta) if !last && !meta.is_dir() => return Err(through_link()),
+                Ok(_) if !last => {
+                    self.directories.insert(walked.clone());
+                }
                 Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    if index + 1 < count {
+                    if !last {
                         fs::create_dir(&current).map_err(|e| io_error("create", &current, e))?;
+                        self.directories.insert(walked.clone());
                     }
                 }
                 Err(e) => return Err(io_error("inspect", &current, e)),
@@ -184,6 +206,7 @@ impl Extractor {
         if !path.is_dir() {
             fs::create_dir(&path).map_err(|e| io_error("create", &path, e))?;
         }
+        self.directories.insert(relative.to_path_buf());
         Ok(())
     }
 
@@ -210,12 +233,25 @@ impl Extractor {
             .map_err(|e| io_error("write", &path, e))?;
         // One byte more than what is left tells a file that is too large.
         let left = self.options.limits.max_bytes - self.summary.bytes;
-        let written = io::copy(&mut (&mut data).take(left + 1), &mut file)
-            .map_err(|e| io_error("write", &path, e))?;
-        if written > left {
-            return Err(ArchiveError::TooLarge(self.options.limits.max_bytes));
+        let mut limited = (&mut data).take(left + 1);
+        let mut written: u64 = 0;
+        loop {
+            let read = match limited.read(&mut self.buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(io_error("write", &path, e)),
+            };
+            written += read as u64;
+            if written > left {
+                return Err(ArchiveError::TooLarge(self.options.limits.max_bytes));
+            }
+            file.write_all(&self.buffer[..read])
+                .map_err(|e| io_error("write", &path, e))?;
         }
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+        // On the open file: the umask may have taken bits off the mode it was
+        // created with.
+        file.set_permissions(fs::Permissions::from_mode(mode))
             .map_err(|e| io_error("write", &path, e))?;
         self.summary.files += 1;
         self.summary.bytes += written;
@@ -536,6 +572,28 @@ mod tests {
                 matches!(result, Err(ArchiveError::ThroughLink(_))),
                 "{format:?}: {result:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_directory_already_checked_cannot_become_a_link() {
+        // `d` is known as a directory once `d/a` is written: a link or a file of the
+        // same name cannot take its place, so what follows still lands in `d`.
+        for entries in [
+            vec![
+                Entry::Dir("real/".into()),
+                Entry::file("d/a", "x"),
+                Entry::symlink("d", "real"),
+                Entry::file("d/b", "x"),
+            ],
+            vec![Entry::file("d/a", "x"), Entry::file("d", "x")],
+        ] {
+            let (dir, result) =
+                unpack(&tar_gz(&entries), ArchiveFormat::TarGz, &Options::default());
+            assert!(result.is_err(), "{result:?}");
+            let root = dir.path().join("out");
+            assert!(!root.join("real/b").exists());
+            assert!(fs::symlink_metadata(root.join("d")).unwrap().is_dir());
         }
     }
 
