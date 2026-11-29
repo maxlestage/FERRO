@@ -189,6 +189,8 @@ pub enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// The interactive interface in the terminal: packages, upgrades, services
+    Ui,
     /// Show the version of FERRO
     Version,
     /// Print the completion script of a shell (bash, zsh, fish, elvish, powershell)

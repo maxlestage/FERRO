@@ -37,12 +37,12 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.13.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.14.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
-> not, and audits what it installed. It is young: the catalog is small, and the TUI is
-> the next phase of the
-> [roadmap](docs/development/README.md#roadmap).
+> not, and audits what it installed. Every phase of the
+> [roadmap](docs/development/README.md#roadmap) is implemented; the catalog is small,
+> and grows next.
 
 ## What FERRO does
 
@@ -64,6 +64,7 @@ Installing ripgrep...
 | **Diagnoses** | `doctor` checks directories, database, `PATH`, packages and interrupted operations |
 | **Needs no root** | Everything lives in `~/.ferro` |
 | **Speaks JSON** | `--json` on every command; `completions` for bash, zsh, fish, elvish and PowerShell |
+| **Has an interface** | `ui`: installed and available packages, upgrades and services, in the terminal |
 | **Runs services** | `services start`, `stop`, `list`: packages in the background, through systemd (Linux) or launchd (macOS), for the user |
 | **Helps write formulas** | `formula new`, `formula digest`, `formula check` |
 

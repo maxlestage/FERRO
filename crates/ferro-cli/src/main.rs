@@ -440,6 +440,13 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(&mut ferro, command, out),
         Command::Formula { command } => return formula(&ferro, command, out),
+        Command::Ui => {
+            use std::io::IsTerminal;
+            if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+                return Err(ferro_core::Error::NoTerminal);
+            }
+            ferro_tui::run(&mut ferro)?;
+        }
         Command::Services { command } => match command {
             ServicesCommand::List => {
                 let services = ferro.services()?;
