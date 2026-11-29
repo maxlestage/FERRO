@@ -1086,3 +1086,88 @@ fn requirements_choose_versions_and_replace_what_is_too_old() {
     );
     assert!(error.contains("your request needs ~3"), "{error}");
 }
+
+// ----- Building from source --------------------------------------------------------------
+
+#[test]
+fn packages_without_a_binary_are_planned_and_built_from_source() {
+    let world = World::new();
+    ferro_testkit::publish_source_tool(
+        &world.server,
+        &world.paths().registries(),
+        "test",
+        "maker",
+        "1.0.0",
+    );
+    world.publish("app", "1.0.0", &["maker"]);
+    let mut ferro = world.ferro();
+    let plan = ferro
+        .plan_install(&targets(&["app"]), InstallOptions::default())
+        .unwrap();
+    let builds: Vec<(&str, bool)> = plan
+        .steps
+        .iter()
+        .map(|s| (s.formula.package.name.as_str(), s.build))
+        .collect();
+    assert_eq!(builds, [("maker", true), ("app", false)]);
+    let maker = &plan.builds().next().unwrap().formula;
+    let steps = ferro.build_steps(maker).unwrap();
+    assert_eq!(steps.len(), 1);
+    assert!(steps[0].starts_with("make -j "), "{steps:?}");
+
+    // Turned off, nothing is built (nor installed).
+    ferro.set_config("build.enabled", "false").unwrap();
+    assert!(matches!(
+        ferro.install(&plan, &mut Silent),
+        Err(Error::BuildsDisabled { .. })
+    ));
+    assert!(ferro.list().unwrap().is_empty());
+    assert!(
+        ferro
+            .doctor()
+            .iter()
+            .any(|c| c.name == "build tools" && c.detail.contains("turned off"))
+    );
+
+    ferro.set_config("build.enabled", "true").unwrap();
+    ferro.set_config("build.jobs", "2").unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    let run = std::process::Command::new(ferro.paths().bin().join("maker"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "maker 1.0.0 built"
+    );
+    let log = std::fs::read_to_string(ferro.paths().logs().join("build-maker-1.0.0.log")).unwrap();
+    assert!(log.contains("make -j 2"), "{log}");
+
+    // A built package is rolled back (and restored) like any other.
+    ferro.uninstall("app", false).unwrap();
+    ferro.uninstall("maker", false).unwrap();
+    let rollback = ferro.plan_rollback(None).unwrap();
+    assert!(rollback.build, "the restored version has no binary");
+    ferro.rollback(&rollback, &mut Silent).unwrap();
+    assert_eq!(version_of(&ferro, "maker").as_deref(), Some("1.0.0"));
+}
+
+#[test]
+fn building_from_source_can_be_asked_for() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    let options = InstallOptions {
+        build_from_source: true,
+        ..InstallOptions::default()
+    };
+    // A formula with only binaries cannot be built.
+    assert!(matches!(
+        ferro.plan_install(&targets(&["tool"]), options),
+        Err(Error::NotBuildable { .. })
+    ));
+    let plan = ferro
+        .plan_install(&targets(&["tool"]), InstallOptions::default())
+        .unwrap();
+    assert!(plan.builds().next().is_none());
+    ferro.install(&plan, &mut Silent).unwrap();
+}

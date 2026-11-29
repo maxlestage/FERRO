@@ -129,6 +129,11 @@ pub fn problems(formula: &Formula) -> Vec<String> {
         problem(
             "the formula has neither a [[binary]] nor a [source]: nothing to install".to_owned(),
         );
+    } else if formula.binaries.is_empty() && formula.build.is_none() {
+        problem(
+            "the formula has a [source] but no [build] and no [[binary]]: nothing to install"
+                .to_owned(),
+        );
     }
     let mut platforms: HashSet<Platform> = HashSet::new();
     for binary in &formula.binaries {
@@ -190,6 +195,10 @@ pub fn problems(formula: &Formula) -> Vec<String> {
         }
     }
 
+    if let Some(build) = &formula.build {
+        build_problems(formula, build, &mut problem);
+    }
+
     if formula.install.bin.is_empty() {
         problem("install.bin is empty: the package would put no command on the PATH".to_owned());
     }
@@ -206,6 +215,59 @@ pub fn problems(formula: &Formula) -> Vec<String> {
         }
     }
     problems
+}
+
+/// The build systems a formula can name.
+pub const BUILD_SYSTEMS: [&str; 5] = ["cargo", "make", "cmake", "meson", "custom"];
+
+/// What is wrong with the `[build]` of a formula.
+fn build_problems(formula: &Formula, build: &ferro_model::Build, problem: &mut impl FnMut(String)) {
+    if !BUILD_SYSTEMS.contains(&build.system.as_str()) {
+        problem(format!(
+            "build.system: `{}` is not a build system: use {}",
+            build.system,
+            BUILD_SYSTEMS.join(", ")
+        ));
+    }
+    if build.system == "custom" && build.command.as_deref().is_none_or(|c| c.trim().is_empty()) {
+        problem("build.command: a `custom` build needs a command".to_owned());
+    }
+    match &formula.source {
+        None => problem("[build] needs a [source]: where the sources are".to_owned()),
+        Some(source) if source.kind != SourceKind::Archive => problem(
+            "source.type: only `archive` sources can be built for now (a .tar.gz, .tar.xz or .zip with its sha256)"
+                .to_owned(),
+        ),
+        Some(source) => {
+            if source.url.as_deref().is_some_and(|url| ArchiveFormat::from_url(url).is_none()) {
+                problem("source.url: the archive format cannot be told from the address (.tar.gz, .tar.xz or .zip)".to_owned());
+            }
+        }
+    }
+    if formula.install.artifacts.is_empty() {
+        problem("install.artifacts is empty: a build must say which files it produces".to_owned());
+    }
+    let mut produced = HashSet::new();
+    for artifact in &formula.install.artifacts {
+        match command_name(artifact) {
+            Some(name) => {
+                produced.insert(name.to_owned());
+            }
+            None => problem(format!(
+                "install.artifacts: `{artifact}` must be a path inside the build directory (no `..`, not absolute)"
+            )),
+        }
+    }
+    // A built package holds its artifacts by file name: each command must be one.
+    for bin in &formula.install.bin {
+        if let Some(name) = command_name(bin)
+            && !produced.contains(name)
+        {
+            problem(format!(
+                "install.bin: the command `{name}` is not one of install.artifacts, so a build would not provide it"
+            ));
+        }
+    }
 }
 
 /// The command a path of `install.bin` provides (its file name), when the path is a
@@ -428,6 +490,106 @@ commands = ["rg --version"]
             t.replace_range(start..end, "");
         });
         assert!(error.contains("nothing to install"), "{error}");
+    }
+
+    /// A formula built from source: an archive of sources, a build, its artifacts.
+    fn source_formula(change: impl FnOnce(&mut String)) -> Result<Formula, FormulaError> {
+        let mut text = format!(
+            r#"schema = 1
+[package]
+name = "tool"
+version = "1.0.0"
+description = "A tool built from source"
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+[source]
+type = "archive"
+url = "https://example.org/tool-1.0.0.tar.gz"
+sha256 = "{DIGEST}"
+[build]
+system = "make"
+[install]
+artifacts = ["build/tool", "build/tool-helper"]
+bin = ["tool"]
+"#
+        );
+        change(&mut text);
+        parse(&text, "tool.toml")
+    }
+
+    #[test]
+    fn builds_are_checked() {
+        let formula = source_formula(|_| {}).unwrap();
+        assert_eq!(formula.build.unwrap().system, "make");
+        assert!(
+            source_formula(|t| *t = t.replace(
+                "system = \"make\"",
+                "system = \"custom\"\ncommand = \"./build.sh\""
+            ))
+            .is_ok()
+        );
+        for (from, to, expected) in [
+            (
+                "system = \"make\"",
+                "system = \"ninja\"",
+                "not a build system",
+            ),
+            (
+                "system = \"make\"",
+                "system = \"custom\"",
+                "needs a command",
+            ),
+            (
+                "type = \"archive\"",
+                "type = \"git\"",
+                "only `archive` sources",
+            ),
+            (
+                "tool-1.0.0.tar.gz",
+                "tool-1.0.0.bin",
+                "archive format cannot be told",
+            ),
+            (
+                "artifacts = [\"build/tool\", \"build/tool-helper\"]",
+                "artifacts = []",
+                "install.artifacts is empty",
+            ),
+            (
+                "\"build/tool-helper\"",
+                "\"../escape\"",
+                "inside the build directory",
+            ),
+            (
+                "bin = [\"tool\"]",
+                "bin = [\"other\"]",
+                "not one of install.artifacts",
+            ),
+        ] {
+            let error = source_formula(|t| {
+                assert!(t.contains(from), "{from}");
+                *t = t.replace(from, to);
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains(expected), "{from} -> {to}: {error}");
+        }
+        let error = source_formula(|t| {
+            let start = t.find("[source]").unwrap();
+            let end = t.find("[build]").unwrap();
+            t.replace_range(start..end, "");
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("[build] needs a [source]"), "{error}");
+        let error = source_formula(|t| {
+            let start = t.find("[build]").unwrap();
+            let end = t.find("[install]").unwrap();
+            t.replace_range(start..end, "");
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("no [build] and no [[binary]]"), "{error}");
     }
 
     #[test]

@@ -44,7 +44,7 @@ on every platform.
 | 4. Registry | Official registry, index, `search`, synchronization, third-party registries (`tap`) | **Done (0.3)**: embedded official registry, `search` (0.2), `tap` with Git, archive and local registries, `update` (0.3). Signed registries come with phase 8 |
 | 5. Resolver | Version constraints, conflicts, installation plans | **Done (0.5)**: `ferro-resolver`, version requirements in formulas, backtracking, conflicts explained, installed packages and pins respected, cycles |
 | 6. Transactions | Staging, atomic activation, history, `rollback`, cleanup | **Done (0.4)**: staging, undo on failure, history, `cleanup` (0.2), snapshots of every operation and `rollback` (0.4) |
-| 7. Build engine | Cargo, Make, CMake, Meson, parallel builds, build cache | |
+| 7. Build engine | Cargo, Make, CMake, Meson, parallel builds, build cache | **Done (0.6)**: `ferro-build`, Cargo, Make, CMake, Meson and custom builds, parallel jobs, verified sources kept in the cache, logs, confirmation before every build, `--build-from-source`. Not sandboxed: isolation comes with phase 8 |
 | 8. Advanced security | Signed registries and artifacts, keys, audits, isolation, provenance | |
 | 9. Environments | Bundles: export, import, diff, sync; pinning | Started: `pin`, `unpin`, `pins` (0.2) |
 | 10. Ecosystem | TUI, services, community registry, formula tools, stable release | |
