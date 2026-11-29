@@ -7,16 +7,13 @@ use ferro_downloader::Options as DownloadOptions;
 use ferro_installer::{Installer, Progress, Request};
 use ferro_model::{InstalledPackage, PackageSpec};
 
-use crate::{Error, Ferro};
+use crate::{Error, Ferro, Plan, PlanStep};
 
 impl Ferro {
-    /// Installs the version `spec` names (`node@22.11.0`) beside the active one.
-    pub fn install_side_by_side(
-        &mut self,
-        spec: &str,
-        progress: &mut dyn Progress,
-    ) -> Result<InstalledPackage, Error> {
-        self.lock()?;
+    /// Plans the installation of the version `spec` names (`node@22.11.0`) beside
+    /// the active one: one step, built from source when it has no binary for this
+    /// machine (which must be accepted, like any build).
+    pub fn plan_side_by_side(&self, spec: &str) -> Result<Plan, Error> {
         let parsed = PackageSpec::parse(spec)?;
         if parsed.version.is_none() {
             return Err(Error::NoVersion(spec.to_owned()));
@@ -25,34 +22,79 @@ impl Ferro {
         let formula = found.formula.clone();
         let registry = found.registry.to_owned();
         let name = formula.package.name.clone();
-        let version = formula.package.version.clone();
-        if formula.binary_for(self.platform).is_none() {
-            return Err(Error::SideBySideBuild { name, version });
+        let build = formula.binary_for(self.platform).is_none();
+        if build {
+            if formula.build.is_none() || formula.source.is_none() {
+                return Err(ferro_installer::InstallError::NoBinary {
+                    name,
+                    platform: self.platform,
+                }
+                .into());
+            }
+            if !self.config.build.enabled {
+                return Err(Error::BuildsDisabled { name });
+            }
         }
-        if let Some(reason) = self.policy_refusal(&registry, &formula, false)? {
+        if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
             return Err(Error::Policy { name, reason });
         }
+        Ok(Plan {
+            steps: vec![PlanStep {
+                formula,
+                registry,
+                explicit: true,
+                replaces: None,
+                build,
+            }],
+            ..Plan::default()
+        })
+    }
+
+    /// Installs the version planned by [`plan_side_by_side`](Self::plan_side_by_side)
+    /// beside the active one. A build from source must have been accepted.
+    pub fn install_side_by_side(
+        &mut self,
+        plan: &Plan,
+        progress: &mut dyn Progress,
+    ) -> Result<InstalledPackage, Error> {
+        self.lock()?;
+        let step = plan.steps.first().ok_or(Error::NothingToRollBack)?;
+        let isolation = if step.build {
+            self.build_isolation()?
+        } else {
+            None
+        };
         let downloader = self.downloader()?;
         let cache = self
             .config
             .cache
             .enabled
             .then(|| ArtifactCache::new(self.paths.cache()));
-        let installer = Installer::new(&self.paths, &downloader, cache, self.platform);
+        let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
+            .with_jobs(self.config.build.jobs as usize)
+            .with_readable(
+                self.config
+                    .build
+                    .readable
+                    .iter()
+                    .map(std::path::PathBuf::from)
+                    .collect(),
+            )
+            .with_isolation(isolation);
         let signed_by = self
             .registries
             .verified()
             .iter()
-            .find(|(n, _)| *n == registry)
+            .find(|(n, _)| *n == step.registry)
             .map(|(_, verified)| verified.key.clone());
         let request = Request {
-            formula: &formula,
-            registry: &registry,
+            formula: &step.formula,
+            registry: &step.registry,
             explicit: true,
             force: false,
             upgrade: false,
             reverts: None,
-            build: false,
+            build: step.build,
             signed_by: signed_by.as_deref(),
         };
         Ok(installer.install_side_by_side(&mut self.db, request, progress)?)

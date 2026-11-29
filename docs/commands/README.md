@@ -423,10 +423,11 @@ ferro uninstall go@1.26.3                # remove a kept version
 
 A package has one active version, whose commands have their names, and can keep
 other versions beside it, each in its own directory, with its commands named
-`<command>@<version>`: both can be used at the same time. `--side-by-side` installs a
-precompiled binary (a version that would be built from source is refused) from a
-verified registry, under the same policies as any installation, and touches neither
-the active version nor its commands. `ferro switch` exchanges them: the kept version
+`<command>@<version>`: both can be used at the same time. `--side-by-side` installs
+from a verified registry, under the same policies as any installation: the
+precompiled binary of the version, or a build from source when it has none for this
+machine (shown and accepted like any build, `-y` to accept it without being asked).
+It touches neither the active version nor its commands. `ferro switch` exchanges them: the kept version
 becomes active (its commands take the plain names, its record replaces the active
 one) and the version active until then is kept under versioned names; a pinned
 package is not switched. Each of these steps is in `ferro history`; `ferro rollback`
