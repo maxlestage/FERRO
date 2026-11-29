@@ -727,11 +727,22 @@ fn builds_from_source_are_shown_and_accepted() {
         "1.0.0",
     );
 
+    // Builds are isolated unless told otherwise: where they cannot be, nothing is
+    // built until the user accepts builds without isolation.
+    let isolated = ferro_core::Isolation::detect().is_ok();
+    if !isolated {
+        let refused = world.fails(&["install", "maker", "--yes"]);
+        assert!(
+            refused.contains("builds are isolated") && refused.contains("build.sandbox auto"),
+            "{refused}"
+        );
+        assert_eq!(world.ok(&["list"]), "");
+        world.ok(&["config", "set", "build.sandbox", "auto"]);
+    }
     let preview = world.ferro(&["install", "maker", "--dry-run"]);
     assert!(preview.status.success());
     assert!(text(&preview.stdout).contains("maker 1.0.0 (test), built from source"));
     let notice = text(&preview.stderr);
-    let isolated = ferro_core::Isolation::detect().is_ok();
     let expected = if isolated {
         "isolated with"
     } else {
@@ -772,7 +783,7 @@ fn builds_from_source_are_shown_and_accepted() {
         assert!(
             world
                 .fails(&["install", "maker", "--force", "--yes"])
-                .contains("required")
+                .contains("builds are isolated")
         );
     }
     world.ok(&["config", "set", "build.sandbox", "auto"]);

@@ -55,7 +55,7 @@ pub enum Command {
         yes: bool,
         /// Install the versions named (`node@22.11.0`) beside the active ones:
         /// their commands are `<command>@<version>`
-        #[arg(long, conflicts_with_all = ["force", "no_dependencies", "dry_run", "build_from_source"])]
+        #[arg(long, conflicts_with_all = ["force", "no_dependencies", "dry_run"])]
         side_by_side: bool,
     },
     /// Remove installed packages (`name@version`: a version kept side by side)

@@ -171,12 +171,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 5],
+    pub roadmap: [(&'static str, &'static str, &'static str); 7],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 25],
+    pub history_list: [(&'static str, &'static str); 28],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.25 · 26 packages",
+    status: "Version 0.28 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -411,7 +411,7 @@ pub const EN: Texts = Texts {
     ],
     steps: ["Resolve", "Download", "Verify", "Install"],
     get_title: "Get FERRO",
-    get_note: "It needs Rust (rustup) to build. FERRO is proprietary: no prebuilt binary is published, and no release.",
+    get_note: "No Rust, no Cargo, no root: the script downloads the binary for your machine (macOS or Linux, x86_64 or ARM64), checks its SHA-256 and puts it in ~/.ferro/bin. Run it again to update. If this address does not answer, the script falls back on its mirror, where it also is: https://maxlestage.github.io/FERRO/install.sh. FERRO is proprietary.",
     resolver: Head {
         label: "Dependencies",
         title: "An engine that resolves the whole tree.",
@@ -487,7 +487,7 @@ pub const EN: Texts = Texts {
     verified: "Integrity verified",
     limits_title: "What FERRO does not guarantee",
     limits: [
-        "An isolated build does not see your home directory, but for the toolchains it may need (~/.cargo, ~/.rustup, the directories of your PATH); it can still read the rest of the system.",
+        "An isolated build reads the programs of the system and its toolchains, nothing else: but a directory of your PATH is readable with all it holds.",
         "A registry added without a key is trusted as you trust its author and its server.",
         "A delegation has one key, without a threshold of its own, and delegations are one level deep.",
         "The audit compares files with FERRO's own database: someone who can change both can hide a change.",
@@ -556,8 +556,8 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Fifteen phases done: the roadmap is complete.",
-        lead: "Version 0.25: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, and profiles with several versions side by side.",
+        title: "Sixteen phases done, and the limits are next.",
+        lead: "Version 0.28: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
     },
     product_roles: [
         "30 commands, text or JSON output, completions for five shells",
@@ -568,7 +568,7 @@ pub const EN: Texts = Texts {
         "Export, import, diff and sync an environment",
         "ferro ui: packages, upgrades and services",
     ],
-    roadmap_title: "The roadmap, done",
+    roadmap_title: "What comes next",
     roadmap: [
         (
             "11 · Catalog",
@@ -594,6 +594,16 @@ pub const EN: Texts = Texts {
             "15 · Profiles",
             "Done",
             "Environments saved under a name or per project, several versions of a package side by side.",
+        ),
+        (
+            "16 · Installation",
+            "Done",
+            "One command, without Rust or Cargo: binaries built and tested by the CI, checked by SHA-256.",
+        ),
+        (
+            "17 · Limits lifted",
+            "In progress",
+            "Builds that read only what they need, attestations, delegations with several keys, deep audit.",
         ),
     ],
     platforms: Head {
@@ -621,7 +631,7 @@ pub const EN: Texts = Texts {
     history: Head {
         label: "History",
         title: "Sixteen versions, one feature at a time.",
-        lead: "What each version of FERRO brought. FERRO publishes no release: the versions live in its repository.",
+        lead: "What each version of FERRO brought. FERRO publishes no numbered release: its installation script always installs the latest version.",
     },
     history_list: [
         (
@@ -694,11 +704,20 @@ pub const EN: Texts = Texts {
             "0.25",
             "Several versions of a package side by side; the roadmap is complete.",
         ),
+        (
+            "0.26",
+            "Installation without Cargo: one command, binaries checked by SHA-256.",
+        ),
+        (
+            "0.27",
+            "Builds read only the system and their toolchains; isolation required by default.",
+        ),
+        ("0.28", "Versions side by side can be built from source."),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.25.",
+        lead: "Short answers, true to FERRO 0.28.",
     },
     faq_list: [
         (
@@ -731,7 +750,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Are builds from source safe?",
-            "Their commands are shown and must be accepted; they run isolated, without network and without writing outside their directory, where the system allows it. They do not see your home directory, but for the toolchains they may need; build what you trust.",
+            "Their commands are shown and must be accepted; they run isolated, without network and without writing outside their directory, and they read only the programs of the system and their toolchains: nothing of your home directory. Where builds cannot be isolated, nothing is built unless you allow it.",
         ),
     ],
     cta_title: "Forge your environment.",
@@ -778,11 +797,11 @@ pub const EN: Texts = Texts {
         },
         Legal {
             title: "Hosting",
-            text: "The site is served, as static files, by GitHub Pages (GitHub, Inc., San Francisco, United States).",
+            text: "The site and the binaries of FERRO are served by Heroku (Salesforce, Inc., San Francisco, United States); a copy of the site, as static files, is served by GitHub Pages (GitHub, Inc., San Francisco, United States).",
         },
         Legal {
             title: "Personal data",
-            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the host may process technical data such as IP addresses in its logs to deliver the pages.",
+            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the hosts may process technical data such as IP addresses in their logs to deliver the pages.",
         },
         Legal {
             title: "Offline storage",
@@ -821,7 +840,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.25 · 26 paquets",
+    status: "Version 0.28 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -998,7 +1017,7 @@ pub const FR: Texts = Texts {
     ],
     steps: ["Résoudre", "Télécharger", "Vérifier", "Installer"],
     get_title: "Obtenir FERRO",
-    get_note: "Il faut Rust (rustup) pour le compiler. FERRO est propriétaire : aucun binaire précompilé n'est publié, et aucune release.",
+    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire de votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. Si cette adresse ne répond pas, le script se replie sur son miroir, où il se trouve aussi : https://maxlestage.github.io/FERRO/install.sh. FERRO est propriétaire.",
     resolver: Head {
         label: "Dépendances",
         title: "Un moteur qui résout tout l'arbre.",
@@ -1074,7 +1093,7 @@ pub const FR: Texts = Texts {
     verified: "Intégrité vérifiée",
     limits_title: "Ce que FERRO ne garantit pas",
     limits: [
-        "Une compilation isolée ne voit pas votre dossier personnel, sauf les chaînes d'outils dont elle peut avoir besoin (~/.cargo, ~/.rustup, les dossiers de votre PATH) ; elle peut encore lire le reste du système.",
+        "Une compilation isolée lit les programmes du système et ses chaînes d'outils, rien d'autre : mais un dossier de votre PATH est lisible avec tout ce qu'il contient.",
         "Un registre ajouté sans clé est digne de confiance comme son auteur et son serveur.",
         "Une délégation a une seule clé, sans seuil propre, et les délégations n'ont qu'un niveau.",
         "L'audit compare les fichiers à la base de données de FERRO : qui peut modifier les deux peut masquer un changement.",
@@ -1146,8 +1165,8 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Quinze phases réalisées : la feuille de route est terminée.",
-        lead: "Version 0.25 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, et des profils avec plusieurs versions côte à côte.",
+        title: "Seize phases réalisées, et les limites sont les suivantes.",
+        lead: "Version 0.28 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
     },
     product_roles: [
         "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1158,7 +1177,7 @@ pub const FR: Texts = Texts {
         "Exporter, importer, comparer et synchroniser un environnement",
         "ferro ui : paquets, mises à niveau et services",
     ],
-    roadmap_title: "La feuille de route, terminée",
+    roadmap_title: "La suite",
     roadmap: [
         (
             "11 · Catalogue",
@@ -1184,6 +1203,16 @@ pub const FR: Texts = Texts {
             "15 · Profils",
             "Fait",
             "Des environnements enregistrés sous un nom ou par projet, plusieurs versions d'un paquet côte à côte.",
+        ),
+        (
+            "16 · Installation",
+            "Fait",
+            "Une commande, sans Rust ni Cargo : des binaires construits et testés par la CI, vérifiés par SHA-256.",
+        ),
+        (
+            "17 · Limites levées",
+            "En cours",
+            "Des compilations qui ne lisent que le nécessaire, attestations, délégations à plusieurs clés, audit approfondi.",
         ),
     ],
     platforms: Head {
@@ -1211,7 +1240,7 @@ pub const FR: Texts = Texts {
     history: Head {
         label: "Historique",
         title: "Seize versions, une fonctionnalité à la fois.",
-        lead: "Ce que chaque version de FERRO a apporté. FERRO ne publie pas de release : les versions vivent dans son dépôt.",
+        lead: "Ce que chaque version de FERRO a apporté. FERRO ne publie pas de release numérotée : son script d'installation installe toujours la dernière version.",
     },
     history_list: [
         (
@@ -1287,11 +1316,23 @@ pub const FR: Texts = Texts {
             "0.25",
             "Plusieurs versions d'un paquet côte à côte ; la feuille de route est terminée.",
         ),
+        (
+            "0.26",
+            "Installation sans Cargo : une commande, des binaires vérifiés par SHA-256.",
+        ),
+        (
+            "0.27",
+            "Les compilations ne lisent que le système et leurs chaînes d'outils ; isolation exigée par défaut.",
+        ),
+        (
+            "0.28",
+            "Les versions côte à côte se compilent aussi depuis les sources.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.25.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.28.",
     },
     faq_list: [
         (
@@ -1324,7 +1365,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "Les compilations depuis les sources sont-elles sûres ?",
-            "Leurs commandes sont montrées et doivent être acceptées ; elles tournent isolées, sans réseau et sans écrire hors de leur dossier, là où le système le permet. Elles ne voient pas votre dossier personnel, sauf les chaînes d'outils dont elles peuvent avoir besoin ; compilez ce en quoi vous avez confiance.",
+            "Leurs commandes sont montrées et doivent être acceptées ; elles tournent isolées, sans réseau et sans écrire hors de leur dossier, et ne lisent que les programmes du système et leurs chaînes d'outils : rien de votre dossier personnel. Là où une compilation ne peut pas être isolée, rien n'est compilé sans votre accord.",
         ),
     ],
     cta_title: "Forgez votre environnement.",
@@ -1371,11 +1412,11 @@ pub const FR: Texts = Texts {
         },
         Legal {
             title: "Hébergement",
-            text: "Le site est servi, sous forme de fichiers statiques, par GitHub Pages (GitHub, Inc., San Francisco, États-Unis).",
+            text: "Le site et les binaires de FERRO sont servis par Heroku (Salesforce, Inc., San Francisco, États-Unis) ; une copie du site, sous forme de fichiers statiques, est servie par GitHub Pages (GitHub, Inc., San Francisco, États-Unis).",
         },
         Legal {
             title: "Données personnelles",
-            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, l'hébergeur peut traiter des données techniques, telles que les adresses IP, dans ses journaux pour délivrer les pages.",
+            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, les hébergeurs peuvent traiter des données techniques, telles que les adresses IP, dans leurs journaux pour délivrer les pages.",
         },
         Legal {
             title: "Stockage hors ligne",
@@ -1414,7 +1455,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.25 · 26 paquetes",
+    status: "Versión 0.28 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1591,7 +1632,7 @@ pub const ES: Texts = Texts {
     ],
     steps: ["Resolver", "Descargar", "Verificar", "Instalar"],
     get_title: "Obtener FERRO",
-    get_note: "Necesita Rust (rustup) para compilarse. FERRO es propietario: no se publica ningún binario precompilado ni ninguna release.",
+    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. Si esta dirección no responde, el script recurre a su espejo, donde también está: https://maxlestage.github.io/FERRO/install.sh. FERRO es propietario.",
     resolver: Head {
         label: "Dependencias",
         title: "Un motor que resuelve todo el árbol.",
@@ -1667,7 +1708,7 @@ pub const ES: Texts = Texts {
     verified: "Integridad verificada",
     limits_title: "Lo que FERRO no garantiza",
     limits: [
-        "Una compilación aislada no ve tu carpeta personal, salvo las cadenas de herramientas que pueda necesitar (~/.cargo, ~/.rustup, las carpetas de tu PATH); todavía puede leer el resto del sistema.",
+        "Una compilación aislada lee los programas del sistema y sus cadenas de herramientas, nada más: pero una carpeta de tu PATH es legible con todo lo que contiene.",
         "Un registro añadido sin clave es tan fiable como su autor y su servidor.",
         "Una delegación tiene una sola clave, sin umbral propio, y las delegaciones tienen un solo nivel.",
         "La auditoría compara los archivos con la base de datos de FERRO: quien pueda cambiar ambos puede ocultar un cambio.",
@@ -1736,8 +1777,8 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Quince fases hechas: la hoja de ruta está completa.",
-        lead: "Versión 0.25: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, y perfiles con varias versiones a la vez.",
+        title: "Dieciséis fases hechas, y los límites son lo siguiente.",
+        lead: "Versión 0.28: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
     },
     product_roles: [
         "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1748,7 +1789,7 @@ pub const ES: Texts = Texts {
         "Exportar, importar, comparar y sincronizar un entorno",
         "ferro ui: paquetes, actualizaciones y servicios",
     ],
-    roadmap_title: "La hoja de ruta, completa",
+    roadmap_title: "Lo que viene",
     roadmap: [
         (
             "11 · Catálogo",
@@ -1774,6 +1815,16 @@ pub const ES: Texts = Texts {
             "15 · Perfiles",
             "Hecho",
             "Entornos guardados con un nombre o por proyecto, varias versiones de un paquete a la vez.",
+        ),
+        (
+            "16 · Instalación",
+            "Hecho",
+            "Un comando, sin Rust ni Cargo: binarios construidos y probados por la CI, comprobados por SHA-256.",
+        ),
+        (
+            "17 · Límites levantados",
+            "En curso",
+            "Compilaciones que solo leen lo necesario, atestaciones, delegaciones con varias claves, auditoría profunda.",
         ),
     ],
     platforms: Head {
@@ -1801,7 +1852,7 @@ pub const ES: Texts = Texts {
     history: Head {
         label: "Historial",
         title: "Dieciséis versiones, una función cada vez.",
-        lead: "Lo que aportó cada versión de FERRO. FERRO no publica releases: las versiones viven en su repositorio.",
+        lead: "Lo que aportó cada versión de FERRO. FERRO no publica releases numeradas: su script de instalación instala siempre la última versión.",
     },
     history_list: [
         (
@@ -1877,11 +1928,23 @@ pub const ES: Texts = Texts {
             "0.25",
             "Varias versiones de un paquete a la vez; la hoja de ruta está completa.",
         ),
+        (
+            "0.26",
+            "Instalación sin Cargo: un comando, binarios comprobados por SHA-256.",
+        ),
+        (
+            "0.27",
+            "Las compilaciones solo leen el sistema y sus cadenas de herramientas; aislamiento exigido por defecto.",
+        ),
+        (
+            "0.28",
+            "Las versiones a la vez también se compilan desde el código fuente.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.25.",
+        lead: "Respuestas breves, fieles a FERRO 0.28.",
     },
     faq_list: [
         (
@@ -1914,7 +1977,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿Son seguras las compilaciones desde el código fuente?",
-            "Sus comandos se muestran y deben aceptarse; se ejecutan aisladas, sin red y sin escribir fuera de su carpeta, donde el sistema lo permite. No ven tu carpeta personal, salvo las cadenas de herramientas que puedan necesitar; compila lo que te inspire confianza.",
+            "Sus comandos se muestran y deben aceptarse; se ejecutan aisladas, sin red y sin escribir fuera de su carpeta, y solo leen los programas del sistema y sus cadenas de herramientas: nada de tu carpeta personal. Donde una compilación no puede aislarse, no se compila nada sin tu permiso.",
         ),
     ],
     cta_title: "Forja tu entorno.",
@@ -1961,11 +2024,11 @@ pub const ES: Texts = Texts {
         },
         Legal {
             title: "Alojamiento",
-            text: "El sitio lo sirve, como archivos estáticos, GitHub Pages (GitHub, Inc., San Francisco, Estados Unidos).",
+            text: "El sitio y los binarios de FERRO los sirve Heroku (Salesforce, Inc., San Francisco, Estados Unidos); una copia del sitio, como archivos estáticos, la sirve GitHub Pages (GitHub, Inc., San Francisco, Estados Unidos).",
         },
         Legal {
             title: "Datos personales",
-            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, el alojador puede tratar datos técnicos, como las direcciones IP, en sus registros para entregar las páginas.",
+            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los alojadores pueden tratar datos técnicos, como las direcciones IP, en sus registros para entregar las páginas.",
         },
         Legal {
             title: "Almacenamiento sin conexión",

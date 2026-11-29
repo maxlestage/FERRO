@@ -13,9 +13,14 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: "The CI run whose binaries are published (by default, the last successful one on dev)"
+        required: false
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -54,6 +59,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: site
+      # The binaries of the four platforms, built and tested by the CI run that led
+      # here (the last successful one on dev when started by hand).
+      - name: Binaries of FERRO
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        working-directory: .
+        run: |
+          set -euo pipefail
+          run="${RUN_ID:-}"
+          if [ -z "$run" ]; then
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch dev --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          fi
+          mkdir -p site/dl "$RUNNER_TEMP/binaries"
+          if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern 'ferro-*' --dir "$RUNNER_TEMP/binaries"; then
+            find "$RUNNER_TEMP/binaries" -type f -exec cp {} site/dl/ \;
+            (cd site/dl && for archive in *.tar.gz; do shasum -a 256 -c "$archive.sha256"; done)
+            ls -l site/dl
+          else
+            echo "::warning::No binaries found (CI run ${run:-none}): the site is deployed without them, install.sh will not work until the next deployment."
+          fi
       # pkg/ (islands and animations) and play/ (the interactive demo, egui).
       - name: Browser bundles (WebAssembly)
         run: ./bundle.sh

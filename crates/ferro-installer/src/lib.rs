@@ -184,6 +184,8 @@ pub struct Installer<'a> {
     jobs: usize,
     /// How builds are isolated; `None`: they are not.
     isolation: Option<ferro_build::Isolation>,
+    /// Directories an isolated build may read besides the system and FERRO's tools.
+    readable: Vec<PathBuf>,
     /// Packages extracted ahead (see [`Installer::prefetch`]), by name.
     prepared: Mutex<HashMap<String, Prepared>>,
 }
@@ -227,8 +229,15 @@ impl<'a> Installer<'a> {
             platform,
             jobs: ferro_build::default_jobs(),
             isolation: None,
+            readable: Vec::new(),
             prepared: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Lets isolated builds read these directories too (`build.readable`).
+    pub fn with_readable(mut self, readable: Vec<PathBuf>) -> Self {
+        self.readable = readable;
+        self
     }
 
     /// Isolates builds this way (`None`: they are not isolated).
@@ -644,7 +653,10 @@ impl<'a> Installer<'a> {
             cargo_home: Some(self.paths.root.join("build-cache").join("cargo")),
             isolation: self.isolation.clone(),
             // Tools installed by FERRO, which a build may use.
-            readable: vec![self.paths.packages(), self.paths.bin()],
+            readable: [self.paths.packages(), self.paths.bin()]
+                .into_iter()
+                .chain(self.readable.iter().cloned())
+                .collect(),
         };
         tracing::info!(
             package = name,

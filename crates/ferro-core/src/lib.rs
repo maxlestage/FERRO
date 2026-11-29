@@ -212,7 +212,15 @@ impl Ferro {
         };
         let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
             .with_jobs(self.config.build.jobs as usize)
-            .with_isolation(isolation);
+            .with_isolation(isolation)
+            .with_readable(
+                self.config
+                    .build
+                    .readable
+                    .iter()
+                    .map(PathBuf::from)
+                    .collect(),
+            );
         // The artifacts first, several at a time: the installations then find them
         // in the cache.
         let packages: Vec<_> = plan
