@@ -38,6 +38,7 @@ pub fn init() {
     scroll_state(&root);
     counters();
     menu_events();
+    copy_buttons();
     glow();
     sparks();
     scramble();
@@ -268,6 +269,50 @@ fn close_menu() {
         open.set(false);
     }
     menu(false);
+}
+
+/// The buttons that copy a command (`data-copy`): to the clipboard, then they say
+/// so (`data-copied`) for a moment. Without a clipboard (a page not served over
+/// HTTPS), the command is selected instead, ready for a copy by hand.
+fn copy_buttons() {
+    for button in all("[data-copy]") {
+        let target = button.clone();
+        on(&button, "click", move |_: web_sys::Event| {
+            let text = target.get_attribute("data-copy").unwrap_or_default();
+            let navigator = window().navigator();
+            let copied = js_sys::Reflect::has(&navigator, &"clipboard".into()).unwrap_or(false);
+            if copied {
+                let _ = navigator.clipboard().write_text(&text);
+            } else if let Some(code) = target
+                .parent_element()
+                .and_then(|parent| parent.query_selector(".copycmd__code").ok().flatten())
+                && let Ok(Some(selection)) = window().get_selection()
+            {
+                let _ = selection.select_all_children(&code);
+                return;
+            }
+            let label = target.query_selector(".copycmd__label").ok().flatten();
+            let before = label
+                .as_ref()
+                .and_then(|l| l.text_content())
+                .unwrap_or_default();
+            if let Some(label) = &label {
+                label.set_text_content(target.get_attribute("data-copied").as_deref());
+            }
+            let _ = target.class_list().add_1("is-copied");
+            let (target, label) = (target.clone(), label);
+            let restore = wasm_bindgen::closure::Closure::once_into_js(move || {
+                let _ = target.class_list().remove_1("is-copied");
+                if let Some(label) = label {
+                    label.set_text_content(Some(&before));
+                }
+            });
+            let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(
+                restore.unchecked_ref(),
+                1800,
+            );
+        });
+    }
 }
 
 /// The menu closes when a link is followed, on Escape, and when the screen becomes

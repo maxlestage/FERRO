@@ -357,4 +357,31 @@ pub const CSS: &str = r###"
 .faq__question::after{content:"+";flex:none;color:var(--amber);font-family:var(--mono);font-size:1.3rem;line-height:1;transition:transform .3s var(--spring)}
 .faq__item[open] .faq__question::after{transform:rotate(45deg)}
 .faq__answer{padding:0 16px 16px;color:var(--muted);overflow-wrap:anywhere}
+/* ----- Installing FERRO: commands to copy, its page ----- */
+.copycmd{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 8px 8px 14px;border:1px solid rgba(255,178,63,.35);border-radius:var(--r-sm);background:var(--bg-2);font-family:var(--mono);font-size:12.5px;line-height:1.5}
+.copycmd__prompt{flex:none;color:var(--amber)}
+.copycmd__code{flex:1;min-width:0;color:var(--gold);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+.copycmd__btn{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:8px 12px;border:1px solid var(--line-2);border-radius:999px;color:var(--text);font-family:var(--sans,inherit);font-size:13px;font-weight:700;background:rgba(255,232,208,.05);transition:background .25s,border-color .25s,color .25s}
+.copycmd__btn .icon{width:15px;height:15px}
+.copycmd__btn.is-copied{background:var(--grad);border-color:transparent;color:#1a0c04}
+@media (hover:hover){.copycmd__btn:hover{border-color:var(--amber)}}
+@media (max-width:420px){.copycmd__label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
+.hero__get{display:grid;gap:8px;max-width:560px;margin-top:18px;opacity:0;animation:rise .8s var(--ease) calc(var(--t0) + 1.42s) forwards}
+.getferro .copycmd+.copycmd{margin-top:-4px}
+.getferro .btn{justify-self:start}
+.getsteps{display:grid;gap:14px}
+.getstep{display:grid;gap:10px;min-width:0}
+.getstep h2{font-size:1.2rem;letter-spacing:-.01em}
+.getstep p{color:var(--muted)}
+.getstep__num{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--grad);color:#1a0c04;font-family:var(--mono);font-weight:800}
+.ticks{display:grid;gap:10px}
+.ticks li{display:flex;gap:10px;align-items:flex-start;color:var(--muted)}
+.ticks .icon{flex:none;width:18px;height:18px;margin-top:3px;color:var(--amber)}
+.getdl{display:grid;gap:10px;margin-top:6px}
+.getdl__row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--bg-2)}
+.getdl__name{flex:1 1 160px;font-weight:700}
+.getdl__sum{color:var(--gold);font-family:var(--mono);font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
+.getpage .doc__part .copycmd{margin-top:4px}
+.doc .getdl .btn{margin-top:0}
+.doc .getdl .btn .icon{transform:none}
 "###;

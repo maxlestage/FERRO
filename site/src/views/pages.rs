@@ -4,7 +4,7 @@
 use paquets::prelude::*;
 
 use super::layout::{layout, layout_app};
-use super::{Ctx, reveal};
+use super::{Ctx, copy_command, get_commands, reveal};
 use crate::brand::icon;
 use crate::i18n::Lang;
 use crate::routes::{Page as PageKind, Route, link};
@@ -55,6 +55,129 @@ pub fn legal(ctx: &Ctx) -> Page {
             ),
     );
     layout(ctx, t.legal_title, t.legal_lead, content)
+}
+
+/// Installing FERRO: the command of this very site to copy, what it does, the
+/// binaries by hand, updating and uninstalling.
+pub fn install(ctx: &Ctx) -> Page {
+    let t = ctx.t();
+    let g = &t.get;
+    let origin = ctx.origin.trim_end_matches('/').to_owned();
+    let commands = get_commands(&origin);
+    // Step by step: the script, the PATH, a check and a first package.
+    let step_commands: [Vec<String>; 3] = [
+        vec![commands[0].clone()],
+        vec![commands[1].clone()],
+        vec![commands[2].clone(), "ferro install ripgrep".to_owned()],
+    ];
+    let steps =
+        g.steps
+            .iter()
+            .zip(step_commands)
+            .enumerate()
+            .map(|(n, ((title, text), commands))| {
+                reveal(
+                    article()
+                        .class("card getstep")
+                        .child(span().class("getstep__num").text(format!("{}", n + 1)))
+                        .child(h2().text(*title))
+                        .child(p().text(*text))
+                        .children(
+                            commands
+                                .iter()
+                                .map(|command| copy_command(command, g.copy, g.copied)),
+                        ),
+                    "up",
+                    n * 70,
+                )
+            });
+    let downloads = g
+        .platforms
+        .iter()
+        .zip(crate::data::ASSETS)
+        .map(|(name, asset)| {
+            let archive = format!("{origin}/dl/ferro-{asset}.tar.gz");
+            li().class("getdl__row")
+                .child(span().class("getdl__name").text(*name))
+                .child(
+                    a().class("btn btn--ghost btn--sm")
+                        .href(archive.clone())
+                        .attr("download", "")
+                        .child(icon("download"))
+                        .child(span().text(g.archive)),
+                )
+                .child(
+                    a().class("getdl__sum")
+                        .href(format!("{archive}.sha256"))
+                        .text("SHA-256"),
+                )
+        });
+    let elsewhere = format!(
+        "curl -fsSL {}/install.sh | sh",
+        crate::data::other_origin(&origin)
+    );
+    let content = main().class("doc getpage").child(
+        div()
+            .class("wrap wrap--narrow")
+            .child(
+                div()
+                    .class("head")
+                    .child(reveal(
+                        p().class("eyebrow")
+                            .child(icon("download"))
+                            .child(span().class("eyebrow__line").attr("aria-hidden", "true"))
+                            .text("FERRO"),
+                        "left",
+                        0,
+                    ))
+                    .child(reveal(h1().class("head__title").text(g.title), "up", 80))
+                    .child(reveal(p().class("head__lead").text(g.lead), "up", 160)),
+            )
+            .child(div().class("getsteps").children(steps))
+            .child(p().class("note").text(g.requirements))
+            .child(reveal(
+                article()
+                    .class("card doc__part")
+                    .child(h2().text(g.script_title))
+                    .child(
+                        ul().class("ticks").children(
+                            g.script
+                                .iter()
+                                .map(|line| li().child(icon("check")).child(span().text(*line))),
+                        ),
+                    ),
+                "up",
+                0,
+            ))
+            .child(reveal(
+                article()
+                    .class("card doc__part")
+                    .child(h2().text(g.platforms_title))
+                    .child(p().text(g.platforms_lead))
+                    .child(ul().class("getdl").children(downloads)),
+                "up",
+                0,
+            ))
+            .child(reveal(
+                article()
+                    .class("card doc__part")
+                    .child(h2().text(g.update_title))
+                    .child(p().text(g.update))
+                    .child(h2().text(g.uninstall_title))
+                    .child(p().text(g.uninstall))
+                    .child(p().text(g.elsewhere))
+                    .child(copy_command(&elsewhere, g.copy, g.copied)),
+                "up",
+                0,
+            ))
+            .child(
+                a().class("btn btn--ghost")
+                    .href(ctx.home(""))
+                    .child(icon("arrow"))
+                    .child(span().text(t.back_home)),
+            ),
+    );
+    layout(ctx, g.title, g.lead, content)
 }
 
 /// The interactive demo: a canvas that egui takes over, filling the screen under the
