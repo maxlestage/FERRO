@@ -26,6 +26,11 @@ pub const CSS: &str = r###"
 .nav__github{display:none;place-items:center;width:42px;height:42px;border-radius:50%;border:1px solid var(--line-2);color:var(--muted);transition:color .25s,border-color .25s,transform .35s var(--spring)}
 .nav__github .icon{width:20px;height:20px}
 @media (hover:hover){.nav__github:hover{color:var(--text);border-color:var(--amber);transform:rotate(8deg)}}
+.nav__install{min-height:40px;padding:8px 14px;font-size:13.5px;gap:7px;animation:none}
+.nav__install .icon{width:16px;height:16px}
+.nav__install::after{display:none}
+.nav__install[aria-current="page"]{box-shadow:0 0 0 2px var(--gold)}
+.menu__link--install{color:var(--gold)}
 .nav__progress{position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--grad);transform:scaleX(var(--scroll,0));transform-origin:left}
 
 .lang{position:relative;display:inline-grid;grid-template-columns:repeat(3,38px);padding:3px;border:1px solid var(--line-2);border-radius:999px;background:rgba(255,232,208,.03)}

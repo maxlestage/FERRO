@@ -301,6 +301,29 @@ pub const SERVICE_COMMANDS: [&str; 5] = [
     "ferro services info web",
 ];
 
+/// The two addresses of the site, and so of its installation script: Heroku first,
+/// GitHub Pages as its mirror.
+pub const PRIMARY_ORIGIN: &str = "https://ferro-c71e6a3f34d3.herokuapp.com";
+pub const MIRROR_ORIGIN: &str = "https://maxlestage.github.io/FERRO";
+
+/// The other address, for a page served from `origin`.
+pub fn other_origin(origin: &str) -> &'static str {
+    if origin.trim_end_matches('/') == MIRROR_ORIGIN {
+        PRIMARY_ORIGIN
+    } else {
+        MIRROR_ORIGIN
+    }
+}
+
+/// The binaries the CI builds (`dl/ferro-<asset>.tar.gz` and its `.sha256`), in the
+/// order of `Get::platforms`.
+pub const ASSETS: [&str; 4] = [
+    "macos-aarch64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-aarch64",
+];
+
 /// How to get FERRO: its binary, downloaded and checked by the installation script.
 pub const GET_COMMANDS: [&str; 3] = [
     "curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh",
