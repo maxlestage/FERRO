@@ -14,6 +14,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferro_archive::{ArchiveError, Options as ExtractOptions, extract};
 use ferro_cache::{ArtifactCache, CacheError};
@@ -101,6 +102,10 @@ pub trait Progress {
     fn step(&mut self, package: &str, step: Step);
     /// Bytes received so far, and the total when the server tells it.
     fn downloading(&mut self, package: &str, received: u64, total: Option<u64>);
+    /// `count` artifacts are about to be downloaded, `parallel` at a time.
+    fn prefetching(&mut self, _count: usize, _parallel: usize) {}
+    /// The artifact of `package` was downloaded ahead and verified (`true`), or not.
+    fn prefetched(&mut self, _package: &str, _verified: bool) {}
 }
 
 /// A [`Progress`] that shows nothing.
@@ -598,6 +603,79 @@ impl<'a> Installer<'a> {
     }
 
     /// The verified artifact of a package.
+    /// The artifact `formula` needs: its binary for this platform, or its source
+    /// archive when it is built. `None` when the formula does not say (the
+    /// installation reports why).
+    fn wanted(&self, formula: &Formula, build: bool) -> Option<(String, Sha256Hex)> {
+        let (url, digest) = if build {
+            let source = formula.source.as_ref()?;
+            (source.url.clone()?, source.sha256.clone()?)
+        } else {
+            let binary = formula.binary_for(self.platform)?;
+            (binary.url.clone(), binary.sha256.clone())
+        };
+        Some((url, Sha256Hex::parse(&digest).ok()?))
+    }
+
+    /// Downloads into the cache, `parallel` at a time, the artifacts of the packages
+    /// about to be installed (a formula, and whether it is built). The installations
+    /// that follow find them there; one that failed here is downloaded again by its
+    /// installation, which reports the error. Does nothing without a cache. Returns
+    /// how many artifacts were downloaded.
+    pub fn prefetch(
+        &self,
+        packages: &[(&Formula, bool)],
+        parallel: usize,
+        progress: &mut dyn Progress,
+    ) -> usize {
+        let Some(cache) = &self.cache else {
+            return 0;
+        };
+        let mut missing: Vec<(&str, String, Sha256Hex)> = Vec::new();
+        for (formula, build) in packages {
+            let Some((url, digest)) = self.wanted(formula, *build) else {
+                continue;
+            };
+            if cache.lookup(&digest).is_none() && !missing.iter().any(|(_, _, d)| *d == digest) {
+                missing.push((formula.package.name.as_str(), url, digest));
+            }
+        }
+        let parallel = parallel.clamp(1, missing.len().max(1));
+        if missing.len() < 2 || parallel < 2 {
+            return 0;
+        }
+        progress.prefetching(missing.len(), parallel);
+        let next = AtomicUsize::new(0);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut fetched = 0;
+        std::thread::scope(|scope| {
+            for _ in 0..parallel {
+                let sender = sender.clone();
+                let (next, missing) = (&next, &missing);
+                scope.spawn(move || {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((name, url, digest)) = missing.get(index) else {
+                            break;
+                        };
+                        let result = self.artifact(name, url, digest, &mut Silent);
+                        if let Err(error) = &result {
+                            tracing::info!(package = *name, "download ahead failed: {error}");
+                        }
+                        let _ = sender.send((*name, result.is_ok()));
+                    }
+                });
+            }
+            drop(sender);
+            // Reported here, as they end: `progress` stays on this thread.
+            for (name, verified) in receiver {
+                fetched += usize::from(verified);
+                progress.prefetched(name, verified);
+            }
+        });
+        fetched
+    }
+
     fn artifact(
         &self,
         name: &str,

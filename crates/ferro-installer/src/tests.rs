@@ -729,3 +729,99 @@ fn a_failed_build_leaves_nothing_installed() {
     );
     world.assert_clean();
 }
+
+#[test]
+fn artifacts_are_downloaded_ahead_several_at_a_time() {
+    #[derive(Default)]
+    struct Recorder(Vec<Step>, Option<(usize, usize)>, Vec<String>);
+    impl Progress for Recorder {
+        fn step(&mut self, _: &str, step: Step) {
+            self.0.push(step);
+        }
+        fn downloading(&mut self, _: &str, _: u64, _: Option<u64>) {}
+        fn prefetching(&mut self, count: usize, parallel: usize) {
+            self.1 = Some((count, parallel));
+        }
+        fn prefetched(&mut self, package: &str, verified: bool) {
+            assert!(verified, "{package}");
+            self.2.push(package.to_owned());
+        }
+    }
+    let mut world = World::new();
+    let tools: Vec<Formula> = (1..=5)
+        .map(|n| world.tool(&format!("tool{n}"), "1.0.0"))
+        .collect();
+    // The same artifact twice is downloaded once.
+    let mut packages: Vec<(&Formula, bool)> = tools.iter().map(|f| (f, false)).collect();
+    packages.push((&tools[0], false));
+
+    // One at a time, or without a cache: nothing ahead.
+    assert_eq!(world.installer().prefetch(&packages, 1, &mut Silent), 0);
+    let uncached = Installer::new(&world.paths, &world.downloader, None, LINUX);
+    assert_eq!(uncached.prefetch(&packages, 4, &mut Silent), 0);
+    assert_eq!(world.server.hits("/tool1-1.0.0.tar.gz"), 0);
+
+    let mut progress = Recorder::default();
+    assert_eq!(world.installer().prefetch(&packages, 3, &mut progress), 5);
+    assert_eq!(progress.1, Some((5, 3)));
+    assert!(progress.0.is_empty(), "{:?}", progress.0);
+    progress.2.sort();
+    assert_eq!(progress.2, ["tool1", "tool2", "tool3", "tool4", "tool5"]);
+    for n in 1..=5 {
+        assert_eq!(world.server.hits(&format!("/tool{n}-1.0.0.tar.gz")), 1);
+    }
+    world.assert_clean();
+    // Everything is in the cache now: nothing more to download.
+    assert_eq!(world.installer().prefetch(&packages, 3, &mut progress), 0);
+
+    let mut installing = Recorder::default();
+    let cache = Some(ArtifactCache::new(world.paths.cache()));
+    Installer::new(&world.paths, &world.downloader, cache, LINUX)
+        .install(
+            &mut world.db,
+            Request {
+                formula: &tools[2],
+                registry: "test",
+                explicit: true,
+                force: false,
+                upgrade: false,
+                reverts: None,
+                build: false,
+                signed_by: None,
+            },
+            &mut installing,
+        )
+        .unwrap();
+    assert_eq!(installing.0[0], Step::Cached);
+    assert_eq!(world.server.hits("/tool3-1.0.0.tar.gz"), 1);
+    assert_eq!(world.run("tool3"), "tool3 1.0.0");
+}
+
+#[test]
+fn a_failed_download_ahead_is_left_to_the_installation() {
+    let mut world = World::new();
+    let good = world.tool("good", "1.0.0");
+    let mut tampered = world.tool("tampered", "1.0.0");
+    tampered.binaries[0].sha256 = sha256(b"something else");
+    let missing = world.formula(
+        "missing",
+        "1.0.0",
+        &world.server.url("/nowhere.tar.gz"),
+        &sha256(b"missing"),
+        &["missing"],
+        "",
+    );
+    let packages = [(&good, false), (&tampered, false), (&missing, false)];
+    assert_eq!(world.installer().prefetch(&packages, 4, &mut Silent), 1);
+    // Only the verified artifact reached the cache, and nothing was left behind.
+    assert_eq!(world.installer().cache.unwrap().usage().files, 1);
+    world.assert_clean();
+    // The installation reports the error itself.
+    let error = world.install(&tampered, false).unwrap_err();
+    assert!(
+        error.to_string().contains("integrity check failed"),
+        "{error}"
+    );
+    world.install(&good, false).unwrap();
+    assert_eq!(world.server.hits("/good-1.0.0.tar.gz"), 1);
+}

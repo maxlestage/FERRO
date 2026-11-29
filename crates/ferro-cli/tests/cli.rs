@@ -140,8 +140,9 @@ fn installs_lists_describes_and_removes_packages() {
     for expected in [
         "FERRO",
         "Resolving packages...",
-        "Downloading library...",
-        "Verifying integrity of app...",
+        "Downloading 2 artifacts, 2 at a time...",
+        "Downloaded and verified library",
+        "Downloaded and verified app",
         "Installing app...",
         "2 packages installed successfully.",
     ] {

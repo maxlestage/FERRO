@@ -202,6 +202,14 @@ impl Ferro {
         let installer = Installer::new(&self.paths, &downloader, cache, self.platform)
             .with_jobs(self.config.build.jobs as usize)
             .with_isolation(isolation);
+        // The artifacts first, several at a time: the installations then find them
+        // in the cache.
+        let packages: Vec<_> = plan
+            .steps
+            .iter()
+            .map(|step| (&step.formula, step.build))
+            .collect();
+        installer.prefetch(&packages, self.config.download.parallel as usize, progress);
         let mut installed = Vec::new();
         for step in &plan.steps {
             // Its provenance: the key of its registry, when that one verified.
