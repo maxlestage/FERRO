@@ -143,7 +143,8 @@ impl ArchiveFormat {
             .next()
             .unwrap_or(url)
             .to_ascii_lowercase();
-        if path.ends_with(".tar.gz") || path.ends_with(".tgz") {
+        // A package of crates.io (`.crate`) is a tar.gz.
+        if path.ends_with(".tar.gz") || path.ends_with(".tgz") || path.ends_with(".crate") {
             Some(ArchiveFormat::TarGz)
         } else if path.ends_with(".tar.xz") || path.ends_with(".txz") {
             Some(ArchiveFormat::TarXz)
