@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.28.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.29.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, and audits what it installed. The whole specification is implemented; its
@@ -62,7 +62,7 @@ Installing ripgrep...
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files; a cache bounded in size (`cache.max_size_mb`) that keeps what reinstalling and rolling back need |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
 | **Audits** | `audit` compares every installed file with its recorded SHA-256 and tells where each package comes from |
-| **Authenticates** | Registries signed with Ed25519 (`tap sign`, `tap add --key`): tampering, rollbacks and expired signatures refused; several keys and a threshold, delegated keys; provenance of sources checked against the declared repository; trust policies per registry (`tap policy`: builds, hosts) |
+| **Authenticates** | Registries signed with Ed25519 (`tap sign`, `tap add --key`): tampering, rollbacks and expired signatures refused; several keys and a threshold, delegated keys (themselves with several keys, delegating further), key rotations announced by the registry; provenance of sources checked against the declared repository; trust policies per registry (`tap policy`: builds, hosts) |
 | **Extracts safely** | No path leaves the package: `..`, absolute paths, hostile links and special files are refused |
 | **Is transactional** | Staging, validation, then activation; a failure undoes everything and puts the previous version back |
 | **Remembers and undoes** | Local state in SQLite, a history of operations (`history`), and `rollback` to undo any of them |

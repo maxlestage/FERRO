@@ -2022,6 +2022,7 @@ fn delegated_packages_are_trusted_through_the_root_keys() {
         "team",
         Some(&team_public.to_string()),
         &["lib*".to_owned()],
+        None,
         30,
     )
     .unwrap();

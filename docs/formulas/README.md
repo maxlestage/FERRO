@@ -262,13 +262,29 @@ key = "ed25519:…"
 packages = ["lib*", "tool"]   # names, or prefixes ending with *
 ```
 
-The root manifest then lists no file of those packages: they are listed by
+`key` is one key or several and a threshold (`"2 of ed25519:…, ed25519:…"`). The root
+manifest then lists no file of those packages: they are listed by
 `delegations/team.toml`, a manifest of the same form (with its own version and
-expiry, and no delegation of its own), signed by the delegated key in
-`delegations/team.sig`. A delegated manifest that lists a file of another package, a
-signature by another key, an older version than one already seen and an expired one
-are refused, and the whole registry with them. Without a delegated manifest, its
+expiry), signed by enough of the delegated keys in `delegations/team.sig` (one
+signature per line). It may declare `[[delegation]]` of its own, within its packages,
+listed in `delegations/<name>.toml` too, four levels deep at most. A delegated
+manifest that lists a file of a package it is not delegated (or that it delegates
+further), too few signatures, an older version than one already seen and an expired
+one are refused, and the whole registry with them. Without a delegated manifest, its
 packages can have no file in the registry.
+
+### Rotations
+
+```toml
+# rotations/1.toml, signed in rotations/1.sig by the keys it replaces and by those it announces
+schema = 1
+number = 1
+keys = "ed25519:…"           # or "2 of ed25519:…, ed25519:…"
+signed_at = "2026-11-29"
+```
+
+Rotations are numbered from 1 without a gap and applied in order; see
+[`ferro tap rotate`](../commands/README.md#rotations).
 
 ## The official registry
 
