@@ -47,6 +47,7 @@ pub fn render(ctx: &Ctx) -> Page {
     match ctx.route.page {
         PageKind::Home => home::home(ctx),
         PageKind::Install => pages::install(ctx),
+        PageKind::Guide => pages::guide(ctx),
         PageKind::Demo => pages::demo(ctx),
         PageKind::Legal => pages::legal(ctx),
         PageKind::NotFound => pages::not_found(ctx),
@@ -119,7 +120,7 @@ pub fn copy_command(command: &str, copy: &'static str, copied: &'static str) -> 
                 .attr("aria-hidden", "true")
                 .text("$"),
         )
-        .child(code().class("copycmd__code").text(command.to_owned()))
+        .child(command_code(command))
         .child(
             button()
                 .class("copycmd__btn")
@@ -130,6 +131,24 @@ pub fn copy_command(command: &str, copy: &'static str, copied: &'static str) -> 
                 .child(icon("copy"))
                 .child(span().class("copycmd__label").text(copy)),
         )
+}
+
+/// A command, its words each kept on one line (an option is not cut after its `-`),
+/// but for long ones (addresses), which may break anywhere; the lines break at the
+/// spaces between them.
+fn command_code(command: &str) -> Element {
+    let mut code = code().class("copycmd__code");
+    for (n, word) in command.split(' ').enumerate() {
+        if n > 0 {
+            code = code.text(" ");
+        }
+        code = if word.chars().count() <= 24 {
+            code.child(span().class("w").text(word.to_owned()))
+        } else {
+            code.child(span().text(word.to_owned()))
+        };
+    }
+    code
 }
 
 /// The commands that install FERRO from the site the page is on (its own channel):
