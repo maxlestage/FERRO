@@ -20,6 +20,8 @@ pub struct InstallOptions {
     pub force: bool,
     /// Install the packages asked for without their dependencies.
     pub no_dependencies: bool,
+    /// Build the packages asked for from source, even when they have a binary.
+    pub build_from_source: bool,
 }
 
 /// One package to install.
@@ -31,6 +33,8 @@ pub struct PlanStep {
     pub explicit: bool,
     /// The installed version it replaces.
     pub replaces: Option<String>,
+    /// Built from source (no binary for this platform, or asked for).
+    pub build: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -48,6 +52,18 @@ pub struct Plan {
     pub held: Vec<(String, String)>,
     /// Upgrades: packages that are already at their newest version.
     pub up_to_date: Vec<String>,
+}
+
+impl Plan {
+    /// The steps that build from source: what must be accepted before installing.
+    pub fn builds(&self) -> impl Iterator<Item = &PlanStep> {
+        self.steps.iter().filter(|step| step.build)
+    }
+}
+
+/// Whether a formula can be built from source.
+pub(crate) fn buildable(formula: &Formula) -> bool {
+    formula.build.is_some() && formula.source.is_some()
 }
 
 /// The registries, formula files and installed packages, as the resolver sees them.
@@ -138,7 +154,9 @@ impl Provider for Planner<'_> {
         let platform = self.ferro.platform;
         let usable: Vec<(String, Formula)> = pool
             .iter()
-            .filter(|(_, f)| f.platform.supports(platform) && f.binary_for(platform).is_some())
+            .filter(|(_, f)| {
+                f.platform.supports(platform) && (f.binary_for(platform).is_some() || buildable(f))
+            })
             .cloned()
             .collect();
         if usable.is_empty() && !installed {
@@ -249,12 +267,14 @@ impl Ferro {
         }
     }
 
-    /// Turns the resolver's decisions into a plan.
+    /// Turns the resolver's decisions into a plan. `from_source`: the packages asked
+    /// for are built from source.
     fn plan_from(
         &self,
         planner: &Planner<'_>,
         resolution: &ferro_resolver::Resolution,
         plan: &mut Plan,
+        from_source: bool,
     ) -> Result<(), Error> {
         let handed = planner.handed.borrow();
         for decision in &resolution.decisions {
@@ -263,7 +283,15 @@ impl Ferro {
             };
             let (registry, formula) = handed[key].clone();
             let installed = self.db.installed(&decision.name)?;
+            let build = formula.binary_for(self.platform).is_none()
+                || (from_source && decision.requested && buildable(&formula));
+            if from_source && decision.requested && !buildable(&formula) {
+                return Err(Error::NotBuildable {
+                    name: decision.name.clone(),
+                });
+            }
             plan.steps.push(PlanStep {
+                build,
                 formula,
                 registry,
                 explicit: decision.requested || installed.as_ref().is_some_and(|p| p.explicit),
@@ -334,7 +362,7 @@ impl Ferro {
                     .push((decision.name.clone(), decision.version.to_string()));
             }
         }
-        self.plan_from(&planner, &resolution, &mut plan)?;
+        self.plan_from(&planner, &resolution, &mut plan, options.build_from_source)?;
         if options.no_dependencies {
             // Never silent: what will be missing is said.
             for step in &plan.steps {
@@ -403,7 +431,7 @@ impl Ferro {
                 }
             }
         }
-        self.plan_from(&planner, &resolution, &mut plan)?;
+        self.plan_from(&planner, &resolution, &mut plan, false)?;
         Ok(plan)
     }
 }

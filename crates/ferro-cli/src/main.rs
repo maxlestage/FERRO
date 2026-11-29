@@ -63,6 +63,8 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             force,
             no_dependencies,
             dry_run,
+            build_from_source,
+            yes,
         } => {
             let targets = packages
                 .iter()
@@ -71,11 +73,13 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             let options = InstallOptions {
                 force: *force,
                 no_dependencies: *no_dependencies,
+                build_from_source: *build_from_source,
             };
             out.banner();
             out.step("Resolving packages...");
             let plan = ferro.plan_install(&targets, options)?;
             out.plan(&plan, *dry_run);
+            confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {
                     out.json(&output::plan_json(&plan, &[]));
@@ -140,12 +144,16 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
         }
         Command::Upgrade {
-            packages, dry_run, ..
+            packages,
+            dry_run,
+            yes,
+            ..
         } => {
             out.banner();
             out.step("Looking for newer versions...");
             let plan = ferro.plan_upgrade(packages)?;
             out.plan(&plan, *dry_run);
+            confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {
                     out.json(&output::plan_json(&plan, &[]));
@@ -259,9 +267,21 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         Command::Rollback {
             transaction,
             dry_run,
+            yes,
         } => {
             let rollback = ferro.plan_rollback(*transaction)?;
             out.rollback_plan(&rollback, *dry_run);
+            if rollback.build
+                && let ferro_core::RollbackAction::Restore { formula, .. } = &rollback.action
+            {
+                let steps = ferro.build_steps(formula)?;
+                out.build_notice(&[(
+                    formula.package.name.clone(),
+                    formula.package.version.clone(),
+                    steps,
+                )]);
+                accept(*yes || *dry_run, out)?;
+            }
             if *dry_run {
                 if out.json {
                     out.json(&output::rollback_json(&rollback, None, true));
@@ -365,6 +385,40 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         },
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Shows what the builds of a plan will run, and has the user accept it: `--yes`, or
+/// an answer on a terminal. Without either, nothing is built.
+fn confirm_builds(
+    ferro: &Ferro,
+    plan: &ferro_core::Plan,
+    accepted: bool,
+    out: &mut Output,
+) -> Result<(), ferro_core::Error> {
+    let builds: Vec<(String, String, Vec<String>)> = plan
+        .builds()
+        .map(|step| {
+            let package = &step.formula.package;
+            Ok((
+                package.name.clone(),
+                package.version.clone(),
+                ferro.build_steps(&step.formula)?,
+            ))
+        })
+        .collect::<Result<_, ferro_core::Error>>()?;
+    if builds.is_empty() {
+        return Ok(());
+    }
+    out.build_notice(&builds);
+    accept(accepted, out)
+}
+
+fn accept(accepted: bool, out: &mut Output) -> Result<(), ferro_core::Error> {
+    if accepted || out.ask("Build from source?") {
+        Ok(())
+    } else {
+        Err(ferro_core::Error::BuildNotAccepted)
+    }
 }
 
 /// `ferro update` and `ferro tap update`: fails when a registry could not be refreshed.

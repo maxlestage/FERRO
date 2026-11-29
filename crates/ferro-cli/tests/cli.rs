@@ -698,3 +698,51 @@ fn version_requirements_and_conflicts() {
     let error = world.fails(&["install", "new"]);
     assert!(error.contains("old 1.0.0 (installed) needs <2"), "{error}");
 }
+
+#[test]
+fn builds_from_source_are_shown_and_accepted() {
+    let world = World::new();
+    ferro_testkit::publish_source_tool(
+        &world.server,
+        &world.home().join("registries"),
+        "test",
+        "maker",
+        "1.0.0",
+    );
+
+    let preview = world.ferro(&["install", "maker", "--dry-run"]);
+    assert!(preview.status.success());
+    assert!(text(&preview.stdout).contains("maker 1.0.0 (test), built from source"));
+    let notice = text(&preview.stderr);
+    assert!(
+        notice.contains("without a sandbox") && notice.contains("$ make -j "),
+        "{notice}"
+    );
+
+    // No terminal to ask, no --yes: nothing is built, nothing is installed.
+    let refused = world.fails(&["install", "maker"]);
+    assert!(
+        refused.contains("not accepted") && refused.contains("--yes"),
+        "{refused}"
+    );
+    assert_eq!(world.ok(&["list"]), "");
+
+    let done = world.ok(&["install", "maker", "--yes"]);
+    assert!(done.contains("Building maker from source..."), "{done}");
+    assert_eq!(world.run_installed("maker"), "maker 1.0.0 built");
+    assert!(world.home().join("logs/build-maker-1.0.0.log").is_file());
+    assert!(world.ok(&["doctor"]).contains("build tools"));
+
+    world.ok(&["config", "set", "build.enabled", "false"]);
+    world.ok(&["uninstall", "maker"]);
+    assert!(
+        world
+            .fails(&["install", "maker", "--yes"])
+            .contains("turned off")
+    );
+    assert!(
+        world
+            .fails(&["install", "jq", "--build-from-source", "--dry-run"])
+            .contains("cannot be built")
+    );
+}

@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.5 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.6 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -16,8 +16,13 @@ What FERRO 0.5 guarantees, and what it does not yet. To report a vulnerability, 
   written through a link, hard links, devices and named pipes are refused.
   Permissions are reduced to "executable or not" (no setuid, no world-writable
   files). The number of entries and the unpacked size are limited.
-- **No code from a formula is executed.** FERRO 0.5 installs precompiled binaries: it
-  copies and links files. Build and test commands are read, not run.
+- **No code from a formula is executed without your consent.** Installing a binary
+  copies and links files. A build from source runs commands of the formula and of
+  the sources: FERRO shows each of them first, and builds only what you accepted (an
+  answer on the terminal, or `--yes`); `build.enabled = false` turns builds off.
+  Sources are verified against their SHA-256 and extracted safely like any artifact,
+  the build runs with a cleared environment, and its output is logged. Test commands
+  are read, not run.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
   the previous version; an archive goes through the same safe extraction as packages.
@@ -40,9 +45,10 @@ What FERRO 0.5 guarantees, and what it does not yet. To report a vulnerability, 
   files are trusted as you trust their author and the HTTPS server they come from. Signed registries (in the spirit of TUF: signed metadata,
   key rotation, protection against rollback and expired metadata) and signed
   artifacts belong to the advanced security phase.
-- **Isolation.** When FERRO builds from source and runs formula scripts, it will not
-  claim a sandbox it does not have: isolation depends on what the system offers, and
-  its absence will be stated.
+- **Isolation.** Builds from source are **not sandboxed**: they run with your rights
+  and can read and write what you can. FERRO states it before each build and in the
+  build log. Isolating builds with what the system offers belongs to the advanced
+  security phase.
 - **Audits.** Automatic audits of the Rust dependencies and of their licenses are to
   be added to the CI.
 

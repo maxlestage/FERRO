@@ -1,7 +1,8 @@
 # Commands
 
-FERRO 0.5 installs, verifies, records, upgrades, removes and rolls back precompiled
-binaries, from the official registry and from the registries you add.
+FERRO 0.6 installs, verifies, records, upgrades, removes and rolls back packages,
+precompiled or built from source, from the official registry and from the registries
+you add.
 
 ```sh
 ferro install ripgrep fd      # install packages
@@ -45,6 +46,8 @@ formula file (`./tool.toml`).
 | `--dry-run` | Show what would be installed, change nothing |
 | `--force` | Install again what is installed; replace files FERRO does not know in `bin/` |
 | `--no-dependencies` | Install without the dependencies; the missing ones are reported, never silent |
+| `--build-from-source` | Build the packages named from source, even when there is a binary for this platform |
+| `-y`, `--yes` | Accept the builds from source without being asked |
 
 Everything is decided before anything is downloaded. The resolver chooses a version
 of each package so that every requirement holds: the version asked for, the
@@ -72,6 +75,28 @@ Each package is then installed as one transaction: downloaded (or taken from the
 cache), verified against the SHA-256 of its formula, extracted into a staging
 directory, checked, moved into place and linked into `~/.ferro/bin`. If a step
 fails, what was done is undone and the previous version, if any, is put back.
+
+### Builds from source
+
+A package without a binary for your platform, but with a
+[`[source]` and a `[build]`](../formulas/README.md#builds-from-source), is built from
+source. The plan marks it `built from source`, and before anything runs FERRO shows
+the commands of each build and asks:
+
+```console
+$ ferro install tool
+  tool 1.4.0 (community), built from source
+warning: these packages are built from source. Their build runs these commands with your rights, without a sandbox:
+  tool 1.4.0:
+    $ cargo build --release --jobs 8
+Build from source? [y/N]
+```
+
+Without an answer (no terminal, `--json`), nothing is built and the command fails:
+add `--yes` once you have read the commands. `--dry-run` shows them and changes
+nothing. Builds can be turned off entirely with `ferro config set build.enabled
+false`. The sources are verified like any artifact; the output of the build is kept in
+`~/.ferro/logs/build-<name>-<version>.log`.
 
 ## `ferro uninstall <package>...`
 
@@ -111,6 +136,7 @@ and dependencies they need newer are upgraded with them. A pinned package is lef
 alone, and said so. Each upgrade is a transaction like an installation: if it fails,
 the previous version is put back. Unlike `install --force`, an upgrade never
 replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
+New versions built from source are shown and accepted as with `install` (`--yes`).
 
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
@@ -189,7 +215,8 @@ operation they undid, and undone operations which rollback undid them.
 
 Undoes the last operation that is not undone yet, or the one named with
 `--transaction <id>` (its number in `ferro history`). `--dry-run` shows what would
-happen.
+happen. A version that was built from source is built again, after the same
+confirmation as `install` (`--yes`).
 
 | Undone operation | What the rollback does |
 |---|---|
@@ -230,6 +257,8 @@ ferro config path
 | `download.timeout_secs` | `60` | Seconds without data before a download is given up |
 | `download.retries` | `3` | How many times a failed download is tried again |
 | `cache.enabled` | `true` | Keep verified artifacts to install them again without downloading |
+| `build.enabled` | `true` | Allow builds from source (each one is still shown and accepted) |
+| `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
 ## Environment
@@ -240,8 +269,8 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.5 yet
+## Not in 0.6 yet
 
-`formula`, `build`, `services`, `bundle`, `ui` and `completions` belong to the next
+`formula`, `services`, `bundle`, `ui` and `completions` belong to the next
 phases: see the
 [roadmap](../development/README.md#roadmap).

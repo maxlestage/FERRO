@@ -41,6 +41,12 @@ pub enum Command {
         /// Show what would be installed, and change nothing
         #[arg(long)]
         dry_run: bool,
+        /// Build the packages from source, even when they have a binary
+        #[arg(long)]
+        build_from_source: bool,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Remove installed packages
     #[command(arg_required_else_help = true)]
@@ -85,6 +91,9 @@ pub enum Command {
         /// Show what would be upgraded, and change nothing
         #[arg(long)]
         dry_run: bool,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Hold a package at its installed version (`node`, or `node@22` to check it)
     #[command(arg_required_else_help = true)]
@@ -132,6 +141,9 @@ pub enum Command {
         /// Show what would be done, and change nothing
         #[arg(long)]
         dry_run: bool,
+        /// Accept a build from source without asking
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Show the history of operations
     History {
@@ -241,7 +253,8 @@ mod tests {
                 .command,
             Command::Rollback {
                 transaction: Some(12),
-                dry_run: false
+                dry_run: false,
+                yes: false
             }
         ));
         assert!(Cli::try_parse_from(["ferro", "rollback", "--transaction", "x"]).is_err());

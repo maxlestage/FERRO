@@ -29,6 +29,16 @@ pub enum Error {
     },
     #[error("{message}")]
     Conflict { message: String },
+    #[error(
+        "nothing was installed: the builds from source were not accepted (answer `y`, or run again with --yes)"
+    )]
+    BuildNotAccepted,
+    #[error("{name} cannot be built from source: its formula has no [source] and [build]")]
+    NotBuildable { name: String },
+    #[error(
+        "building from source is turned off (`ferro config set build.enabled true` turns it on): {name} has no precompiled binary for this machine"
+    )]
+    BuildsDisabled { name: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]
     MissingDependency { name: String, dependency: String },
     #[error("these packages depend on each other in a circle: {}", chain.join(" → "))]

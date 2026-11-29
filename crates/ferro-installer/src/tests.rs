@@ -120,6 +120,7 @@ bin = [{}]
                 force,
                 upgrade: false,
                 reverts: None,
+                build: false,
             },
             &mut Silent,
         )
@@ -399,6 +400,7 @@ fn an_upgrade_replaces_the_version_but_not_foreign_files() {
                 force: false,
                 upgrade: true,
                 reverts: None,
+                build: false,
             },
             &mut Silent,
         )
@@ -512,6 +514,7 @@ fn a_platform_without_a_binary_is_reported() {
         force: false,
         upgrade: false,
         reverts: None,
+        build: false,
     };
     let error = installer
         .install(&mut world.db, request, &mut Silent)
@@ -532,6 +535,7 @@ fn without_a_cache_nothing_is_kept() {
         force: false,
         upgrade: false,
         reverts: None,
+        build: false,
     };
     let package = installer
         .install(&mut world.db, request, &mut Silent)
@@ -562,6 +566,7 @@ fn progress_is_reported_step_by_step() {
         force: true,
         upgrade: false,
         reverts: None,
+        build: false,
     };
     let cache = || Some(ArtifactCache::new(world.paths.cache()));
     let mut first = Recorder::default();
@@ -578,4 +583,137 @@ fn progress_is_reported_step_by_step() {
         .install(&mut world.db, request, &mut second)
         .unwrap();
     assert_eq!(second.0, [Step::Cached, Step::Extract, Step::Install]);
+}
+
+/// A package built from source: an archive of sources whose Makefile writes `tool`.
+fn source_package(world: &World, name: &str, makefile: &str) -> Formula {
+    let archive = tar_gz(&[
+        Entry::Dir(format!("{name}-1.0.0/")),
+        Entry::file(&format!("{name}-1.0.0/Makefile"), makefile),
+    ]);
+    let url = world
+        .server
+        .serve(&format!("/{name}-1.0.0-src.tar.gz"), archive.clone());
+    let text = format!(
+        r#"schema = 1
+[package]
+name = "{name}"
+version = "1.0.0"
+description = "Built from source"
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+[source]
+type = "archive"
+url = "{url}"
+sha256 = "{}"
+[build]
+system = "make"
+[install]
+artifacts = ["out/{name}"]
+bin = ["{name}"]
+"#,
+        sha256(&archive)
+    );
+    ferro_formula::parse(&text, name).unwrap()
+}
+
+fn build_request(formula: &Formula) -> Request<'_> {
+    Request {
+        formula,
+        registry: "test",
+        explicit: true,
+        force: false,
+        upgrade: false,
+        reverts: None,
+        build: true,
+    }
+}
+
+#[test]
+fn a_package_is_built_from_its_verified_sources() {
+    let mut world = World::new();
+    let formula = source_package(
+        &world,
+        "maker",
+        "all:\n\tmkdir -p out\n\tprintf '#!/bin/sh\\necho built from source\\n' > out/maker\n\tchmod +x out/maker\n",
+    );
+    #[derive(Default)]
+    struct Steps(Vec<Step>);
+    impl Progress for Steps {
+        fn step(&mut self, _: &str, step: Step) {
+            self.0.push(step);
+        }
+        fn downloading(&mut self, _: &str, _: u64, _: Option<u64>) {}
+    }
+    let mut steps = Steps::default();
+    let cache = ArtifactCache::new(world.paths.cache());
+    let installer =
+        Installer::new(&world.paths, &world.downloader, Some(cache), LINUX).with_jobs(2);
+    let package = installer
+        .install(&mut world.db, build_request(&formula), &mut steps)
+        .unwrap();
+    assert_eq!(
+        steps.0,
+        [
+            Step::Download,
+            Step::Verify,
+            Step::Extract,
+            Step::Build,
+            Step::Install
+        ]
+    );
+    assert_eq!(world.run("maker"), "built from source");
+    assert!(package.source_url.ends_with("-src.tar.gz"));
+    let log = fs::read_to_string(world.paths.logs().join("build-maker-1.0.0.log")).unwrap();
+    assert!(
+        log.contains("# FERRO build of maker 1.0.0") && log.contains("make -j 2"),
+        "{log}"
+    );
+    world.assert_clean();
+
+    // Without permission to build, the installer does not: there is no binary.
+    let error = world.install(&formula, true).unwrap_err();
+    assert!(matches!(error, InstallError::NoBinary { .. }), "{error}");
+}
+
+#[test]
+fn a_failed_build_leaves_nothing_installed() {
+    let mut world = World::new();
+    let formula = source_package(&world, "broken", "all:\n\techo compiling\n\texit 2\n");
+    let cache = ArtifactCache::new(world.paths.cache());
+    let installer = Installer::new(&world.paths, &world.downloader, Some(cache), LINUX);
+    let error = installer
+        .install(&mut world.db, build_request(&formula), &mut Silent)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            InstallError::Build(ferro_build::BuildError::Failed { .. })
+        ),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("build-broken-1.0.0.log"),
+        "{error}"
+    );
+    assert!(!world.paths.packages().join("broken").exists());
+    assert!(world.db.installed("broken").unwrap().is_none());
+    world.assert_clean();
+
+    // A build that does not produce what it declares is refused too.
+    let formula = source_package(&world, "empty", "all:\n\ttrue\n");
+    let cache = ArtifactCache::new(world.paths.cache());
+    let installer = Installer::new(&world.paths, &world.downloader, Some(cache), LINUX);
+    let error = installer
+        .install(&mut world.db, build_request(&formula), &mut Silent)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            InstallError::Build(ferro_build::BuildError::MissingArtifact(_))
+        ),
+        "{error}"
+    );
+    world.assert_clean();
 }
