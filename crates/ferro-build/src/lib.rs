@@ -542,6 +542,8 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
     let links = ["/var", "/etc", "/tmp"].map(Path::new);
     let mut ancestors: Vec<&Path> = vec![Path::new("/")];
     ancestors.extend(links);
+    // On the way to Xcode, wherever its application is (allowed below).
+    ancestors.push(Path::new("/Applications"));
     ancestors.extend(view.metadata.iter().map(PathBuf::as_path));
     for path in allowed.iter().chain(&view.metadata) {
         for ancestor in path.ancestors().skip(1) {
@@ -1062,6 +1064,7 @@ mod tests {
             .unwrap();
         for ancestor in [
             Path::new("/"),
+            Path::new("/Applications"),
             &home,
             &home.join("work"),
             &home.join("work/_temp"),
