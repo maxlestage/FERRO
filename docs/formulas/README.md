@@ -147,12 +147,13 @@ built package holds `tool`, not `target/release/tool`. Only `archive` sources ca
 built for now.
 
 **A build runs code from the formula and from the sources.** FERRO shows it before
-every build and builds nothing you did not accept. Where the system offers it, the
-build is isolated (bubblewrap on Linux, `sandbox-exec` on macOS): no network but the
-step that fetches Cargo dependencies, writes only in its build directory, and sees
-of the home directory only the toolchains it may need (`~/.cargo`, `~/.rustup`, the
-directories of the `PATH`): a build must not rely on other files there; where it
-does not, the build runs with your rights, and FERRO says so (see
+every build and builds nothing you did not accept. The build is isolated (bubblewrap
+on Linux, `sandbox-exec` on macOS): no network but the step that fetches Cargo
+dependencies, writes only in its build directory, and reads only the programs and
+libraries of the system and the toolchains (`~/.cargo`, `~/.rustup`, the directories
+of the `PATH`): a build must not rely on any other file of the machine, such as
+settings in `/etc` or in the home directory. Where builds cannot be isolated, nothing
+is built unless the user accepts builds with their own rights (see
 [`build.sandbox`](../commands/README.md#builds-from-source)). A build that needs the
 network for anything else than Cargo dependencies fails when isolated: vendor them in
 the source archive.

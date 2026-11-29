@@ -93,6 +93,19 @@ impl Site {
     }
 }
 
+/// The installation script (`scripts/install.sh`), and the address of the binaries
+/// it downloads by default.
+const INSTALL_SCRIPT: &str = include_str!("../../../scripts/install.sh");
+const INSTALL_ORIGIN: &str = "https://ferro-c71e6a3f34d3.herokuapp.com";
+
+/// `/install.sh`: the script, downloading from this very site (`/dl`).
+fn install_script(site: &Site, req: &Request) -> Response {
+    Response::new()
+        .header("content-type", "text/plain; charset=utf-8")
+        .header("cache-control", "no-cache")
+        .send(INSTALL_SCRIPT.replace(INSTALL_ORIGIN, &site.origin(req)))
+}
+
 /// `/`: the home page of the preferred language of the browser.
 fn root(req: &Request) -> Response {
     let lang = pick_lang(req.header("accept-language").unwrap_or(""));
@@ -219,6 +232,12 @@ pub fn app(site: Arc<Site>) -> App {
     if site.play.is_some() {
         app.static_dir("/play", "play");
     }
+    // Installation without Cargo: the script, and the binaries of the four
+    // platforms once the deployment has put them in `dl/`.
+    route(&mut app, "/install.sh", &site, install_script);
+    if Path::new("dl").is_dir() {
+        app.static_dir("/dl", "dl");
+    }
     // Installable on phones and computers, readable offline. Each language has its
     // manifest, so the installed app opens in the language it was installed from.
     app.pwa(
@@ -241,7 +260,7 @@ pub fn app(site: Arc<Site>) -> App {
     app
 }
 
-/// `cargo run`: the server, on `PORT` or 3000.
+/// `cargo run`: the server, on `PORT` (Heroku) or 3000.
 pub fn run() -> io::Result<()> {
     routes::set_base(&std::env::var("BASE_PATH").unwrap_or_default());
     // Paquets serves `pkg/` from the current directory.

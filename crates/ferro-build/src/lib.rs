@@ -12,10 +12,10 @@
 //! - it is **isolated** when the system offers a way ([`Isolation`]): bubblewrap on
 //!   Linux, `sandbox-exec` on macOS. An isolated build has no network (but the step
 //!   that fetches Cargo dependencies) and can write only in its build directory,
-//!   its temporary directory and FERRO's Cargo cache. It does not see the home
-//!   directory of the user either (SSH and signing keys, cloud credentials,
-//!   browser profiles…): only the toolchains it may need there ([`HomeView`]).
-//!   Without one, the build runs
+//!   its temporary directory and FERRO's Cargo cache. It reads only the programs
+//!   and libraries of the system and its toolchains ([`View`]): neither the home
+//!   directory of the user (SSH and signing keys, cloud credentials, browser
+//!   profiles…) nor anything else of the machine. Without one, the build runs
 //!   with the rights of the user, and FERRO says so: it does not claim an isolation
 //!   it does not have.
 
@@ -240,13 +240,95 @@ pub struct Options {
     pub readable: Vec<PathBuf>,
 }
 
-/// What an isolated build sees of the home directory: nothing but `readable` (and
-/// the directories it may write), and not even `masked` there.
+/// The programs and libraries of the system an isolated build may read, where they
+/// exist: nothing else of the machine is shown to it (no home directory, no other
+/// user, no `/var`, `/run`, `/mnt`, no other disk).
+#[cfg(not(target_os = "macos"))]
+const SYSTEM: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/opt",
+    "/nix",
+    "/gnu",
+    "/run/current-system",
+    "/sys/devices/system/cpu",
+    // Of /etc, what tools and the name resolution need: no other setting.
+    "/etc/alternatives",
+    "/etc/ssl",
+    "/etc/ca-certificates",
+    "/etc/ca-certificates.conf",
+    "/etc/pki",
+    "/etc/crypto-policies",
+    "/etc/static",
+    "/etc/resolv.conf",
+    "/etc/hosts",
+    "/etc/host.conf",
+    "/etc/gai.conf",
+    "/etc/nsswitch.conf",
+    "/etc/services",
+    "/etc/protocols",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/localtime",
+    "/etc/os-release",
+    "/etc/pkgconfig",
+];
+#[cfg(target_os = "macos")]
+const SYSTEM: &[&str] = &[
+    "/System",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/opt",
+    "/nix",
+    "/dev",
+    "/Library/Developer",
+    "/Library/Frameworks",
+    "/Library/Apple",
+    "/Library/Java",
+    "/Library/Perl",
+    "/Library/Ruby",
+    "/Library/Python",
+    "/Library/Preferences/com.apple.dt.Xcode.plist",
+    "/Library/Keychains/System.keychain",
+    "/private/etc/ssl",
+    "/private/etc/hosts",
+    "/private/etc/resolv.conf",
+    "/private/etc/passwd",
+    "/private/etc/group",
+    "/private/etc/paths",
+    "/private/etc/paths.d",
+    "/private/etc/shells",
+    "/private/etc/services",
+    "/private/etc/protocols",
+    "/private/etc/localtime",
+    "/private/var/db/xcode_select_link",
+    "/private/var/db/timezone",
+    "/private/var/db/mds",
+    "/private/var/select",
+    "/private/var/run/resolv.conf",
+];
+
+/// What an isolated build can read: the programs and libraries of the system, its
+/// toolchains, the directories it may write, and nothing else of the machine. The
+/// home directory is shown empty but for the `readable` paths inside it.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct HomeView {
-    pub home: PathBuf,
+pub struct View {
+    /// The home directory (`HOME`), when there is one.
+    pub home: Option<PathBuf>,
+    /// The system directories and files, of [`SYSTEM`], that exist here.
+    pub system: Vec<PathBuf>,
     /// The toolchains and settings a build may need: `~/.cargo`, `~/.rustup`, the
-    /// directories of the `PATH`, the certificates of the machine, FERRO's tools.
+    /// directories of the `PATH`, the certificates of the machine, FERRO's tools,
+    /// and what `build.readable` adds.
     pub readable: Vec<PathBuf>,
     /// Credentials inside readable directories (`~/.cargo/credentials.toml`).
     pub masked: Vec<PathBuf>,
@@ -255,13 +337,15 @@ pub struct HomeView {
     pub metadata: Vec<PathBuf>,
 }
 
-impl HomeView {
-    /// The view of the home directory (`HOME`) for a build that may also read
-    /// `extra`; `None` when there is no home directory to hide.
-    pub fn of_home(extra: &[PathBuf]) -> Option<HomeView> {
-        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+impl View {
+    /// The view of this machine for a build that may also read `extra`.
+    pub fn of_machine(extra: &[PathBuf]) -> View {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
-        let mut candidates = vec![home.join(".cargo"), home.join(".rustup")];
+        let mut candidates = Vec::new();
+        if let Some(home) = &home {
+            candidates.extend([home.join(".cargo"), home.join(".rustup")]);
+        }
         candidates.extend(
             [
                 "CARGO_HOME",
@@ -277,21 +361,24 @@ impl HomeView {
             candidates.extend(std::env::split_paths(&path));
         }
         candidates.extend(extra.iter().cloned());
-        HomeView::new(&home, &candidates)
+        let system: Vec<PathBuf> = SYSTEM.iter().map(PathBuf::from).collect();
+        View::new(home.as_deref(), &system, &candidates)
     }
 
-    /// The view of `home` that shows the `candidates` inside it which exist.
-    fn new(home: &Path, candidates: &[PathBuf]) -> Option<HomeView> {
-        let home = home.canonicalize().ok()?;
-        // The root as home directory: nothing to hide it from.
-        home.parent()?;
+    /// The view that shows the `system` paths and the `candidates` which exist.
+    fn new(home: Option<&Path>, system: &[PathBuf], candidates: &[PathBuf]) -> View {
+        let home = home.and_then(|h| h.canonicalize().ok());
+        let system: Vec<PathBuf> = system.iter().filter(|p| p.exists()).cloned().collect();
         let mut readable: Vec<PathBuf> = Vec::new();
         for candidate in candidates {
             let Ok(path) = candidate.canonicalize() else {
                 continue;
             };
-            // The home directory itself in the `PATH` would show all of it.
-            if path.starts_with(&home) && path != home && !readable.contains(&path) {
+            // The home directory or a directory above it (a `PATH` with `/` or
+            // `/home` in it) would show all of it.
+            let shows_home = home.as_ref().is_some_and(|home| home.starts_with(&path));
+            let known = readable.contains(&path) || system.iter().any(|s| path.starts_with(s));
+            if path.parent().is_some() && !shows_home && !known {
                 readable.push(path);
             }
         }
@@ -300,12 +387,13 @@ impl HomeView {
             .flat_map(|dir| [dir.join("credentials"), dir.join("credentials.toml")])
             .filter(|file| file.is_file())
             .collect();
-        Some(HomeView {
+        View {
             home,
+            system,
             readable,
             masked,
             metadata: Vec::new(),
-        })
+        }
     }
 }
 
@@ -378,38 +466,31 @@ impl Isolation {
         Ok(Isolation::Bubblewrap { version })
     }
 
-    /// The command that runs `step` in `directory`, isolated, where only `writable`
-    /// directories can be written and, of the home directory, only what `home`
-    /// shows can be read.
-    fn command(
-        &self,
-        step: &Step,
-        directory: &Path,
-        writable: &[PathBuf],
-        home: Option<&HomeView>,
-    ) -> Command {
+    /// The command that runs `step` in `directory`, isolated: only `writable`
+    /// directories can be written, and only what `view` shows can be read.
+    fn command(&self, step: &Step, directory: &Path, writable: &[PathBuf], view: &View) -> Command {
         match self {
             Isolation::Bubblewrap { .. } => {
+                // An empty root, then what the build may see of the machine.
                 let mut command = Command::new("bwrap");
-                command.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
-                command.args(["--tmpfs", "/tmp"]);
-                if let Some(home) = home {
-                    // An empty home directory, then what the build may read of it.
-                    command.arg("--tmpfs").arg(&home.home);
-                    for path in &home.readable {
-                        command.arg("--ro-bind").arg(path).arg(path);
-                    }
+                for path in &view.system {
+                    command.arg("--ro-bind").arg(path).arg(path);
+                }
+                command.args(["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]);
+                if let Some(home) = &view.home {
+                    command.arg("--dir").arg(home);
+                }
+                for path in &view.readable {
+                    command.arg("--ro-bind").arg(path).arg(path);
                 }
                 for path in writable {
                     command.arg("--bind").arg(path).arg(path);
                 }
-                if let Some(home) = home {
-                    for file in &home.masked {
-                        command.arg("--ro-bind").arg("/dev/null").arg(file);
-                    }
-                    // Its mount points in place, the empty home becomes read-only.
-                    command.arg("--remount-ro").arg(&home.home);
+                for file in &view.masked {
+                    command.arg("--ro-bind").arg("/dev/null").arg(file);
                 }
+                // Everything in place, the root itself becomes read-only.
+                command.args(["--remount-ro", "/"]);
                 command.args(["--unshare-all", "--die-with-parent", "--new-session"]);
                 if step.network {
                     command.arg("--share-net");
@@ -422,7 +503,7 @@ impl Isolation {
                 let mut command = Command::new("/usr/bin/sandbox-exec");
                 command
                     .arg("-p")
-                    .arg(seatbelt_profile(writable, home, step.network))
+                    .arg(seatbelt_profile(writable, view, step.network))
                     .arg(&step.program)
                     .args(&step.args);
                 command
@@ -432,8 +513,8 @@ impl Isolation {
 }
 
 /// The Seatbelt profile of an isolated build on macOS (the last matching rule
-/// decides).
-fn seatbelt_profile(writable: &[PathBuf], home: Option<&HomeView>, network: bool) -> String {
+/// decides): nothing is read but what `view` shows and what the build may write.
+fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String {
     let quote = |path: &Path| {
         let text = path.display().to_string();
         format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
@@ -442,38 +523,53 @@ fn seatbelt_profile(writable: &[PathBuf], home: Option<&HomeView>, network: bool
     if !network {
         profile.push_str("(deny network*)\n");
     }
-    if let Some(home) = home {
-        let root = quote(&home.home);
-        profile.push_str(&format!("(deny file-read* (subpath {root}))\n"));
-        // Resolving a path inside (`realpath`) looks at each directory on the way:
-        // their metadata only, not what they hold.
-        let mut ancestors: Vec<&Path> = vec![&home.home];
-        ancestors.extend(home.metadata.iter().map(PathBuf::as_path));
-        for path in home.readable.iter().chain(writable).chain(&home.metadata) {
-            for ancestor in path.ancestors().skip(1) {
-                if ancestor.starts_with(&home.home) && !ancestors.contains(&ancestor) {
-                    ancestors.push(ancestor);
-                }
+    profile.push_str("(deny file-read* (subpath \"/\"))\n");
+    // A directory is read with what it holds; a file is read alone.
+    let mut allowed: Vec<PathBuf> = view
+        .system
+        .iter()
+        .chain(&view.readable)
+        .chain(writable)
+        .cloned()
+        .collect();
+    if let Some(home) = &view.home {
+        // The text encoding of the user, which Apple's tools read at start.
+        allowed.push(home.join(".CFUserTextEncoding"));
+    }
+    // Resolving a path (`realpath`) looks at each directory on the way: their
+    // metadata only, not what they hold. The same for the log the tools write to.
+    // `/var`, `/etc` and `/tmp` are links into `/private`: followed, never listed.
+    let links = ["/var", "/etc", "/tmp"].map(Path::new);
+    let mut ancestors: Vec<&Path> = vec![Path::new("/")];
+    ancestors.extend(links);
+    // On the way to Xcode, wherever its application is (allowed below).
+    ancestors.push(Path::new("/Applications"));
+    ancestors.extend(view.metadata.iter().map(PathBuf::as_path));
+    for path in allowed.iter().chain(&view.metadata) {
+        for ancestor in path.ancestors().skip(1) {
+            if !ancestors.contains(&ancestor) {
+                ancestors.push(ancestor);
             }
         }
-        profile.push_str("(allow file-read-metadata");
-        for ancestor in ancestors {
-            profile.push_str(&format!(" (literal {})", quote(ancestor)));
-        }
-        profile.push_str(")\n");
-        profile.push_str("(allow file-read*");
-        for path in home.readable.iter().chain(writable) {
-            profile.push_str(&format!(" (subpath {})", quote(path)));
-        }
-        profile.push_str(")\n");
-        // The text encoding of the user, which Apple's tools read at start.
-        profile.push_str(&format!(
-            "(allow file-read* (literal {}))\n",
-            quote(&home.home.join(".CFUserTextEncoding"))
-        ));
-        for file in &home.masked {
-            profile.push_str(&format!("(deny file-read* (literal {}))\n", quote(file)));
-        }
+    }
+    profile.push_str("(allow file-read-metadata");
+    for ancestor in ancestors {
+        profile.push_str(&format!(" (literal {})", quote(ancestor)));
+    }
+    profile.push_str(")\n");
+    // The root lists its entries (`/usr`, `/bin`…), nothing more.
+    profile.push_str("(allow file-read* (literal \"/\")");
+    for link in links {
+        profile.push_str(&format!(" (literal {})", quote(link)));
+    }
+    for path in &allowed {
+        let rule = if path.is_dir() { "subpath" } else { "literal" };
+        profile.push_str(&format!(" ({rule} {})", quote(path)));
+    }
+    // Xcode, wherever its application is.
+    profile.push_str(" (regex #\"^/Applications/Xcode[^/]*\\.app(/|$)\"))\n");
+    for file in &view.masked {
+        profile.push_str(&format!("(deny file-read* (literal {}))\n", quote(file)));
     }
     profile.push_str("(deny file-write*)\n(allow file-write*");
     for path in writable {
@@ -549,14 +645,8 @@ pub fn run(
             writable.push(user);
         }
     }
-    let home = options
-        .isolation
-        .as_ref()
-        .and_then(|_| HomeView::of_home(&options.readable))
-        .map(|mut home| {
-            home.metadata.extend(options.log.canonicalize().ok());
-            home
-        });
+    let mut view = View::of_machine(&options.readable);
+    view.metadata.extend(options.log.canonicalize().ok());
     let shown = |paths: &[PathBuf]| {
         paths
             .iter()
@@ -571,14 +661,12 @@ pub fn run(
                 "# isolated with {isolation}: no network (but steps fetching dependencies), writes only in {}",
                 shown(&writable)
             );
-            if let Some(home) = &home {
-                let _ = writeln!(
-                    log,
-                    "# {} hidden, but for: {}",
-                    home.home.display(),
-                    shown(&home.readable)
-                );
-            }
+            let _ = writeln!(
+                log,
+                "# reads only the system ({}), and: {}",
+                shown(&view.system),
+                shown(&view.readable)
+            );
         }
         None => {
             let _ = writeln!(
@@ -587,14 +675,7 @@ pub fn run(
             );
         }
     }
-    let result = run_steps(
-        directory,
-        steps,
-        options,
-        &writable,
-        home.as_ref(),
-        &mut log,
-    );
+    let result = run_steps(directory, steps, options, &writable, &view, &mut log);
     let _ = fs::remove_dir_all(&options.temp);
     result
 }
@@ -604,7 +685,7 @@ fn run_steps(
     steps: &[Step],
     options: &Options,
     writable: &[PathBuf],
-    home: Option<&HomeView>,
+    view: &View,
     log: &mut File,
 ) -> Result<(), BuildError> {
     for step in steps {
@@ -612,7 +693,7 @@ fn run_steps(
         let stdout = log.try_clone().map_err(|e| io("write", &options.log, e))?;
         let stderr = log.try_clone().map_err(|e| io("write", &options.log, e))?;
         let mut command = match &options.isolation {
-            Some(isolation) => isolation.command(step, &writable[0], writable, home),
+            Some(isolation) => isolation.command(step, &writable[0], writable, view),
             None => {
                 let mut command = Command::new(&step.program);
                 command.args(&step.args);
@@ -896,78 +977,106 @@ mod tests {
     }
 
     #[test]
-    fn the_home_directory_shows_only_toolchains_and_hides_credentials() {
-        let dir = TempDir::new("build-home");
+    fn the_view_shows_the_system_and_toolchains_and_hides_credentials() {
+        let dir = TempDir::new("build-view");
         let home = dir.path().join("home");
         for sub in [".cargo/bin", ".rustup", ".ssh", ".local/bin"] {
             fs::create_dir_all(home.join(sub)).unwrap();
         }
         fs::write(home.join(".cargo/credentials.toml"), "token").unwrap();
-        let outside = dir.path().join("elsewhere");
-        fs::create_dir(&outside).unwrap();
-        let view = HomeView::new(
-            &home,
+        let (system, sdk, tool) = (
+            dir.path().join("usr"),
+            dir.path().join("sdk"),
+            dir.path().join("usr/local/bin"),
+        );
+        fs::create_dir_all(&tool).unwrap();
+        fs::create_dir(&sdk).unwrap();
+        let view = View::new(
+            Some(&home),
+            &[system.clone(), dir.path().join("not-on-this-machine")],
             &[
                 home.join(".cargo"),
                 home.join(".rustup"),
                 home.join(".local/bin"),
                 home.join(".local/bin"),
+                // Would show the whole home directory, or everything.
                 home.clone(),
+                dir.path().to_path_buf(),
+                PathBuf::from("/"),
                 home.join("missing"),
-                outside.clone(),
+                // Already shown with the system.
+                tool,
+                sdk.clone(),
             ],
-        )
-        .unwrap();
-        let home = home.canonicalize().unwrap();
-        assert_eq!(view.home, home);
+        );
+        let canonical = |p: &Path| p.canonicalize().unwrap();
+        let home = canonical(&home);
+        assert_eq!(view.home.as_deref(), Some(home.as_path()));
+        assert_eq!(
+            view.system,
+            std::slice::from_ref(&system),
+            "only what exists"
+        );
         assert_eq!(
             view.readable,
             [
                 home.join(".cargo"),
                 home.join(".rustup"),
-                home.join(".local/bin")
+                home.join(".local/bin"),
+                canonical(&sdk),
             ],
-            "neither the home itself, nor what is missing or outside, each once"
+            "each once: neither the home, nor above it, nor what is missing or known"
         );
         assert_eq!(view.masked, [home.join(".cargo/credentials.toml")]);
-        assert!(HomeView::new(Path::new("/"), &[]).is_none());
 
-        let profile = seatbelt_profile(&[outside], Some(&view), false);
+        let work = home.join("work/_temp/ferro");
+        fs::create_dir_all(&work).unwrap();
+        let log = home.join("logs/build.log");
+        let mut view = view;
+        view.metadata.push(log.clone());
+        let profile = seatbelt_profile(std::slice::from_ref(&work), &view, false);
         let quoted = |p: &Path| format!("\"{}\"", p.display());
-        let deny = profile.find(&format!("(deny file-read* (subpath {}))", quoted(&home)));
+        // The last matching rule decides: everything hidden, then what is shown,
+        // then the credentials masked again.
+        let deny = profile.find("(deny file-read* (subpath \"/\"))");
         let allow = profile.find(&format!("(subpath {})", quoted(&home.join(".rustup"))));
         let mask = profile.find(&format!(
             "(deny file-read* (literal {}))",
             quoted(&home.join(".cargo/credentials.toml"))
         ));
-        // The last matching rule decides: hidden, then shown, then masked again.
         assert!(deny < allow && allow < mask && deny.is_some(), "{profile}");
+        for shown in [&system, &canonical(&sdk), &work] {
+            assert!(
+                profile.contains(&format!("(subpath {})", quoted(shown))),
+                "{profile}"
+            );
+        }
         assert!(!profile.contains(".ssh"), "{profile}");
-        // The directories on the way to what is readable: their metadata only.
-        let work = home.join("work/_temp/ferro");
-        fs::create_dir_all(&work).unwrap();
-        let profile = seatbelt_profile(std::slice::from_ref(&work), Some(&view), false);
+        assert!(
+            !profile.contains(&format!("(subpath {})", quoted(&home))),
+            "the home directory itself is never shown: {profile}"
+        );
+        // The directories on the way to what is readable, and the log the tools
+        // write to: their metadata only.
         let metadata = profile
             .lines()
             .find(|l| l.starts_with("(allow file-read-metadata"))
             .unwrap();
-        for ancestor in [home.clone(), home.join("work"), home.join("work/_temp")] {
-            assert!(metadata.contains(&quoted(&ancestor)), "{metadata}");
+        for ancestor in [
+            Path::new("/"),
+            Path::new("/Applications"),
+            &home,
+            &home.join("work"),
+            &home.join("work/_temp"),
+            &home.join("logs"),
+            &log,
+        ] {
+            assert!(
+                metadata.contains(&format!("(literal {})", quoted(ancestor))),
+                "{metadata}"
+            );
         }
         assert!(!metadata.contains(&quoted(&work)), "{metadata}");
-        // The log of the build: its metadata, and the directories on the way to it.
-        let log = home.join("logs/build.log");
-        let mut with_log = view.clone();
-        with_log.metadata.push(log.clone());
-        let profile = seatbelt_profile(&[], Some(&with_log), false);
-        let metadata = profile
-            .lines()
-            .find(|l| l.starts_with("(allow file-read-metadata"))
-            .unwrap();
-        assert!(
-            metadata.contains(&quoted(&log)) && metadata.contains(&quoted(&home.join("logs"))),
-            "{metadata}"
-        );
         assert!(
             !profile.contains(&format!("(subpath {})", quoted(&log))),
             "{profile}"
@@ -976,14 +1085,15 @@ mod tests {
 
     #[test]
     fn the_seatbelt_profile_allows_writes_only_where_the_build_may() {
-        let profile = seatbelt_profile(&[PathBuf::from("/private/tmp/b \"x\"")], None, false);
+        let view = View::new(None, &[], &[]);
+        let profile = seatbelt_profile(&[PathBuf::from("/private/tmp/b \"x\"")], &view, false);
         assert!(profile.contains("(deny network*)"));
         assert!(profile.contains("(deny file-write*)"));
         assert!(
-            profile.contains(r#"(subpath "/private/tmp/b \"x\"")"#),
+            profile.contains(r#"(literal "/private/tmp/b \"x\"")"#),
             "{profile}"
         );
-        assert!(!seatbelt_profile(&[], None, true).contains("network"));
+        assert!(!seatbelt_profile(&[], &view, true).contains("network"));
     }
 
     /// Where the system offers it, an isolated build cannot write outside its
@@ -1003,16 +1113,27 @@ mod tests {
         // Outside: the home directory (a private /tmp would take writes there).
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let outside = home.join(format!(".ferro-escape-test-{}", std::process::id()));
-        // A secret of the user, in the home directory.
+        // A secret of the user, in the home directory, and a file elsewhere on the
+        // machine, outside the system directories.
         let secret = home.join(format!(".ferro-secret-test-{}", std::process::id()));
         fs::write(&secret, "secret").unwrap();
+        let elsewhere = PathBuf::from(if cfg!(target_os = "macos") {
+            "/private/tmp"
+        } else {
+            "/var/tmp"
+        })
+        .join(format!("ferro-elsewhere-test-{}", std::process::id()));
+        fs::write(&elsewhere, "elsewhere").unwrap();
         let script = format!(
             "echo inside > inside; echo temp > \"$TMPDIR/t\" && echo tmp-ok > tmp; \
              (echo escaped > '{0}') 2>/dev/null && echo escaped > escaped; \
              cat '{1}' > leaked 2>/dev/null || rm -f leaked; \
+             cat '{2}' > leaked-elsewhere 2>/dev/null || rm -f leaked-elsewhere; \
+             command -v sh > tools; \
              if [ -r /proc/net/dev ]; then grep -c : /proc/net/dev > interfaces; fi; true",
             outside.display(),
-            secret.display()
+            secret.display(),
+            elsewhere.display()
         );
         let custom = build("custom", Some(&script));
         let options = Options {
@@ -1037,11 +1158,18 @@ mod tests {
         let escaped = outside.exists();
         let _ = fs::remove_file(&outside);
         let _ = fs::remove_file(&secret);
+        let _ = fs::remove_file(&elsewhere);
         assert!(
             !source.join("leaked").exists(),
             "the build read a file of the home directory"
         );
-        assert!(log.contains("hidden, but for:"), "{log}");
+        assert!(
+            !source.join("leaked-elsewhere").exists(),
+            "the build read a file outside the system directories"
+        );
+        // The tools of the system are there.
+        assert!(source.join("tools").is_file(), "{log}");
+        assert!(log.contains("# reads only the system ("), "{log}");
         assert!(
             !escaped && !source.join("escaped").exists(),
             "a write escaped"

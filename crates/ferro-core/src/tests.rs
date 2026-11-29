@@ -41,6 +41,19 @@ impl World {
     }
 }
 
+/// Builds are isolated unless told otherwise: on a machine that cannot isolate
+/// them, the tests that build accept builds without isolation, as a user would.
+fn accept_builds_here(ferro: &mut Ferro) {
+    if ferro_build::Isolation::detect().is_err() {
+        // Refused first, with the way out.
+        assert!(matches!(
+            ferro.build_isolation(),
+            Err(Error::NoIsolation { .. })
+        ));
+        ferro.set_config("build.sandbox", "auto").unwrap();
+    }
+}
+
 fn targets(names: &[&str]) -> Vec<Target> {
     names.iter().map(|n| Target::parse(n).unwrap()).collect()
 }
@@ -1135,6 +1148,7 @@ fn packages_without_a_binary_are_planned_and_built_from_source() {
     );
     world.publish("app", "1.0.0", &["maker"]);
     let mut ferro = world.ferro();
+    accept_builds_here(&mut ferro);
     let plan = ferro
         .plan_install(&targets(&["app"]), InstallOptions::default())
         .unwrap();
@@ -1491,6 +1505,7 @@ fn trust_policies_limit_builds_and_hosts() {
     );
     ferro_testkit::publish_source_tool(&world.server, world.dir.path(), "mine", "maker", "1.0.0");
     let mut ferro = world.ferro();
+    accept_builds_here(&mut ferro);
     ferro
         .tap_add("mine", directory.to_str().unwrap(), None)
         .unwrap();
@@ -2148,12 +2163,12 @@ fn versions_side_by_side_are_installed_switched_and_removed() {
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
     assert_eq!(ferro.installed("tool").unwrap().unwrap().version, "2.0.0");
     assert!(matches!(
-        ferro.install_side_by_side("tool", &mut Silent),
+        ferro.plan_side_by_side("tool"),
         Err(Error::NoVersion(_))
     ));
-    let kept = ferro
-        .install_side_by_side("tool@1.0.0", &mut Silent)
-        .unwrap();
+    let plan = ferro.plan_side_by_side("tool@1.0.0").unwrap();
+    assert!(!plan.steps[0].build);
+    let kept = ferro.install_side_by_side(&plan, &mut Silent).unwrap();
     assert_eq!(kept.bins, ["tool@1.0.0"]);
     let (active, others) = ferro.versions("tool").unwrap();
     assert_eq!(active.unwrap().version, "2.0.0");
@@ -2213,4 +2228,41 @@ fn versions_side_by_side_are_installed_switched_and_removed() {
     ferro.remove_kept("tool", "2.0.0").unwrap();
     assert!(ferro.versions("tool").unwrap().1.is_empty());
     ferro.uninstall("tool", false).unwrap();
+}
+
+#[test]
+fn a_version_side_by_side_can_be_built_from_source() {
+    let world = World::new();
+    for version in ["1.0.0", "2.0.0"] {
+        ferro_testkit::publish_source_tool(
+            &world.server,
+            &world.paths().registries(),
+            "test",
+            "maker",
+            version,
+        );
+    }
+    let mut ferro = world.ferro();
+    accept_builds_here(&mut ferro);
+    install(&mut ferro, &["maker"], InstallOptions::default()).unwrap();
+    let plan = ferro.plan_side_by_side("maker@1.0.0").unwrap();
+    assert!(plan.steps[0].build, "no binary: built from source");
+    let kept = ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+    assert!(kept.built);
+    assert_eq!(kept.bins, ["maker@1.0.0"]);
+    let run = |command: &str| {
+        let output = std::process::Command::new(world.paths().bin().join(command))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    assert_eq!(run("maker"), "maker 2.0.0 built");
+    assert_eq!(run("maker@1.0.0"), "maker 1.0.0 built");
+    // Builds turned off: refused when planned.
+    ferro.set_config("build.enabled", "false").unwrap();
+    ferro.remove_kept("maker", "1.0.0").unwrap();
+    assert!(matches!(
+        ferro.plan_side_by_side("maker@1.0.0"),
+        Err(Error::BuildsDisabled { .. })
+    ));
 }

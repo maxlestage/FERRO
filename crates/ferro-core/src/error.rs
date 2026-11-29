@@ -27,10 +27,6 @@ pub enum Error {
     KeptVersions { name: String, versions: Vec<String> },
     #[error("`{0}` names no version: say which one, `{0}@<version>`")]
     NoVersion(String),
-    #[error(
-        "{name} {version} cannot be kept side by side: it has no precompiled binary for this machine"
-    )]
-    SideBySideBuild { name: String, version: String },
     #[error("operation #{id} ({action}) cannot be undone: it changed versions kept side by side")]
     NotUndoable { id: i64, action: String },
     #[error("no profile named `{0}`: `ferro profile list` shows them")]
@@ -57,7 +53,7 @@ pub enum Error {
     )]
     BuildsDisabled { name: String },
     #[error(
-        "nothing was built: build.sandbox is `required` and builds cannot be isolated here: {reason}"
+        "nothing was built: builds are isolated, and cannot be here: {reason}. To build without isolation, with your rights: `ferro config set build.sandbox auto`"
     )]
     NoIsolation { reason: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]

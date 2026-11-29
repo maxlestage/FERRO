@@ -117,6 +117,16 @@ The specification is done. The phases that followed it, all done in 0.25:
 | 14. Security, further | Builds that cannot read sensitive files where the system allows it, delegated keys and several signatures, provenance of sources | **Done (0.23)**: isolated builds no longer see the home directory, but for the toolchains they may need, Cargo credentials hidden even there (0.20); registries trusted with several keys and a threshold, co-signatures (`tap sign --add`) (0.21); provenance of sources: `package.repository`, the origin of each artifact, `tap policy --provenance declared`, every official formula checked by the CI (0.22); delegated keys: packages handed over to another key that signs them alone, with rollback protection (`tap delegate`, `tap sign --delegation`) (0.23) |
 | 15. Profiles | Environments per project, machine or use, on top of bundles; several versions of a package side by side | **Done (0.25)**: `ferro profile save`, `use`, `list`, `diff`, `show`, `remove`, and the `Ferrofile.toml` of a project (0.24); several versions of a package side by side: `install --side-by-side`, `versions`, `switch`, `uninstall <name>@<version>` (0.25) |
 
+## Roadmap from 0.26
+
+Decided by the owner of the project after 0.25: an installation without Cargo, Heroku
+first, and the limits FERRO still states lifted wherever the system allows it.
+
+| Phase | Content | State |
+|---|---|---|
+| 16. Installation without Cargo | `curl … /install.sh \| sh`: the binaries of the four platforms (static on Linux) built and tested by the CI, packaged with their SHA-256, served by Heroku first (`/install.sh`, `/dl`) and mirrored on GitHub Pages; no tag, no numbered release | **Done (0.26)** |
+| 17. Limits lifted | One limit of [Security](../security/README.md) at a time: (a) isolated builds read only what they need (system directories, toolchains; nothing else of the machine), on Linux and macOS, and isolation is required unless turned off; (b) versions side by side can be built from source; (c) delegations with several keys and a threshold, and delegations of delegations; key rotation announced by the registry itself; (d) build attestations of artifacts verified where projects publish them; (e) a deep audit that compares installed files with the registry, not only with the local database; services started with the hardening the service manager offers; (f) the licences of the site's dependencies audited like FERRO's. What cannot be lifted is said plainly | **In progress**: (a) builds start from an empty root (Linux) or a profile denying every read (macOS) and see only the system and their toolchains; `build.sandbox` is `required` by default; `build.readable` (0.27); (b) versions side by side built from source when they have no binary (0.28) |
+
 ## Measurements
 
 Measured with [`scripts/bench-install.sh`](../../scripts/bench-install.sh), which anyone

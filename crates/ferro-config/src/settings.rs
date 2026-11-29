@@ -99,9 +99,9 @@ pub struct Ui {
 #[serde(rename_all = "lowercase")]
 pub enum Sandbox {
     /// Isolated when the system offers it; otherwise run, and said so.
-    #[default]
     Auto,
     /// Isolated, or not built at all.
+    #[default]
     Required,
     /// Never isolated.
     Off,
@@ -117,6 +117,9 @@ pub struct BuildSettings {
     pub jobs: u32,
     /// Isolation of builds (bubblewrap on Linux, sandbox-exec on macOS).
     pub sandbox: Sandbox,
+    /// Directories an isolated build may read besides the system and its
+    /// toolchains (an SDK, a package prefix outside the usual places).
+    pub readable: Vec<String>,
 }
 
 impl Default for BuildSettings {
@@ -124,7 +127,8 @@ impl Default for BuildSettings {
         BuildSettings {
             enabled: true,
             jobs: 0,
-            sandbox: Sandbox::Auto,
+            sandbox: Sandbox::Required,
+            readable: Vec::new(),
         }
     }
 }
@@ -164,7 +168,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 10] = [
+    pub const KEYS: [(&'static str, &'static str); 11] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -195,7 +199,11 @@ impl Config {
         ),
         (
             "build.sandbox",
-            "isolate builds: auto (when the system can), required (or do not build), off",
+            "isolate builds: required (or do not build), auto (when the system can), off",
+        ),
+        (
+            "build.readable",
+            "directories an isolated build may read besides the system and its toolchains (absolute paths, separated by `:`)",
         ),
         (
             "security.require_signatures",
@@ -267,6 +275,7 @@ impl Config {
                 Sandbox::Off => "off",
             }
             .to_owned(),
+            "build.readable" => self.build.readable.join(":"),
             "security.require_signatures" => self.security.require_signatures.to_string(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
@@ -339,6 +348,23 @@ impl Config {
                     "off" => Sandbox::Off,
                     _ => return Err(invalid("auto, required or off")),
                 };
+            }
+            "build.readable" => {
+                let paths: Vec<String> = value
+                    .split(':')
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if paths
+                    .iter()
+                    .any(|path| !path.starts_with('/') || path == "/")
+                {
+                    return Err(invalid(
+                        "absolute paths of directories, separated by `:` (not `/`)",
+                    ));
+                }
+                self.build.readable = paths;
             }
             "security.require_signatures" => {
                 self.security.require_signatures =

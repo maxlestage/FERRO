@@ -8,7 +8,7 @@ Forge your environment. Fast. Reliable. Secure. Native.
 
 **English** · [Français](README.fr.md) · [Español](README.es.md)
 
-[Website](https://maxlestage.github.io/FERRO/) · [Interactive demo](https://maxlestage.github.io/FERRO/en/demo/) · [Documentation](docs/README.md)
+[Website](https://ferro-c71e6a3f34d3.herokuapp.com/) · [Interactive demo](https://ferro-c71e6a3f34d3.herokuapp.com/en/demo/) · [Mirror](https://maxlestage.github.io/FERRO/) · [Documentation](docs/README.md)
 
 </div>
 
@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.25.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.28.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, and audits what it installed. The whole specification is implemented; its
@@ -53,7 +53,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first and packages downloaded and extracted several at a time (`download.parallel`) |
-| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, isolated (bubblewrap, sandbox-exec: no network, no writes outside, your home directory hidden but for toolchains); commands shown and accepted first (`--yes`) |
+| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, always isolated (bubblewrap, sandbox-exec: no network, no writes outside, reads only the system and its toolchains: nothing of your home directory or of the rest of the machine); commands shown and accepted first (`--yes`) |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Switches** | `profile save` and `profile use`: environments saved under a name, or the `Ferrofile.toml` of a project, made current in one command; several versions of a package side by side (`install --side-by-side`, `switch`) |
@@ -77,17 +77,21 @@ Platforms: macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
 
 ## Install FERRO
 
-With Rust installed:
+No Rust, no Cargo, no root:
 
 ```sh
-cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked
-echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # the commands FERRO installs
+curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh
+echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # ferro, and the commands it installs
 ferro doctor
 ```
 
-Binaries for the four platforms are built on demand by the
-[binaries workflow](.github/workflows/release.yml), for the owner of the project:
-nothing is published.
+The [script](scripts/install.sh) downloads the binary built for your machine (static
+on Linux: any distribution), checks its SHA-256 and puts it in `~/.ferro/bin`; run it
+again to update. The binaries are those the CI built and tested on the four platforms.
+If Heroku does not answer, the script falls back on the GitHub Pages mirror, where it
+also is: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`.
+From source instead, with Rust:
+`cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.
 
 ## Use it
 
@@ -134,8 +138,9 @@ branches named `wip/...`), then the website is deployed.
 
 | Where | How | Setup, once |
 |---|---|---|
-| **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them | none |
-| **Binaries** | [`release.yml`](.github/workflows/release.yml), started by hand, builds `ferro` for the four platforms and attaches the archives to the run: no tag, nothing published | none |
+| **Heroku** (first) | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` and the binaries to Heroku, which builds the site with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack and serves `/install.sh` and `/dl` | secret `HEROKU_API_KEY` |
+| **GitHub Pages** (mirror) | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them with the same script and binaries | none |
+| **Binaries** | [`ci.yml`](.github/workflows/ci.yml) builds `ferro` on the four platforms (static on Linux), tests it by installing the official packages, and packages it with its SHA-256; the deployments publish those very files. No tag, no numbered release | none |
 
 ## License
 
