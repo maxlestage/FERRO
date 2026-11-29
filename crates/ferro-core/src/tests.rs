@@ -2138,3 +2138,79 @@ fn a_project_profile_is_the_nearest_ferrofile() {
     ferro.set_active_profile(&profile).unwrap();
     assert_eq!(ferro.active_profile(), Some(profile));
 }
+
+#[test]
+fn versions_side_by_side_are_installed_switched_and_removed() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    assert_eq!(ferro.installed("tool").unwrap().unwrap().version, "2.0.0");
+    assert!(matches!(
+        ferro.install_side_by_side("tool", &mut Silent),
+        Err(Error::NoVersion(_))
+    ));
+    let kept = ferro
+        .install_side_by_side("tool@1.0.0", &mut Silent)
+        .unwrap();
+    assert_eq!(kept.bins, ["tool@1.0.0"]);
+    let (active, others) = ferro.versions("tool").unwrap();
+    assert_eq!(active.unwrap().version, "2.0.0");
+    assert_eq!(others.len(), 1);
+    // The kept version's artifact stays in the cache; doctor sees both.
+    let labels: Vec<_> = ferro
+        .cache_entries()
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| e.package)
+        .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    let packages = ferro
+        .doctor()
+        .into_iter()
+        .find(|c| c.name == "packages")
+        .unwrap();
+    assert!(
+        packages.detail.contains("1 version(s) kept"),
+        "{}",
+        packages.detail
+    );
+
+    // The package cannot be uninstalled while a version is kept beside it.
+    assert!(matches!(
+        ferro.uninstall("tool", false),
+        Err(Error::KeptVersions { .. })
+    ));
+    // Pinned: no switch.
+    ferro.pin("tool").unwrap();
+    assert!(matches!(
+        ferro.switch("tool", "1.0.0"),
+        Err(Error::Pinned { .. })
+    ));
+    ferro.unpin("tool").unwrap();
+    let (active, now_kept) = ferro.switch("tool", "1.0.0").unwrap();
+    assert_eq!(
+        (active.version.as_str(), now_kept.version.as_str()),
+        ("1.0.0", "2.0.0")
+    );
+    // A bundle holds the active version only.
+    let bundle = ferro.bundle_export().unwrap();
+    assert_eq!(bundle.packages[0].version, "1.0.0");
+
+    // Rollback skips what changed kept versions, and refuses to undo it by number.
+    let switch_id = ferro.history(1).unwrap()[0].id;
+    assert!(matches!(
+        ferro.plan_rollback(Some(switch_id)),
+        Err(Error::NotUndoable { .. })
+    ));
+    // The last operation it can undo is the installation of 2.0.0, no longer active.
+    assert!(matches!(
+        ferro.plan_rollback(None),
+        Err(Error::ChangedSince { id: 1, .. })
+    ));
+
+    ferro.remove_kept("tool", "2.0.0").unwrap();
+    assert!(ferro.versions("tool").unwrap().1.is_empty());
+    ferro.uninstall("tool", false).unwrap();
+}

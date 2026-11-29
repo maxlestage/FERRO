@@ -82,10 +82,18 @@ impl Ferro {
                     r.status == TransactionStatus::Committed
                         && r.reverted_by.is_none()
                         && r.reverts.is_none()
+                        // Versions kept side by side are undone by their own commands.
+                        && matches!(r.action.as_str(), "install" | "uninstall")
                 })
                 .ok_or(Error::NothingToRollBack)?,
         };
         let id = target.id;
+        if !matches!(target.action.as_str(), "install" | "uninstall") {
+            return Err(Error::NotUndoable {
+                id,
+                action: target.action.clone(),
+            });
+        }
         let snapshot = self.db.snapshot(id)?.ok_or(Error::NoSnapshot { id })?;
         let installed = self.db.installed(&target.package)?;
         let changed = |now: String| Error::ChangedSince {

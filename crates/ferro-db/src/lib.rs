@@ -25,10 +25,12 @@ pub enum DbError {
     Newer { found: u32, known: u32 },
     #[error("database error: {0}")]
     Sql(#[from] rusqlite::Error),
+    #[error("the database holds something it cannot read: {0}")]
+    Corrupt(String),
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 9] = [
+const MIGRATIONS: [&str; 10] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -132,6 +134,18 @@ const MIGRATIONS: [&str; 9] = [
         name    TEXT NOT NULL,
         version INTEGER NOT NULL,
         PRIMARY KEY (tap, name)
+    );
+",
+    "
+    -- Other versions of installed packages, kept side by side with the active one:
+    -- the record of each (JSON), its formula and the digests of its files.
+    CREATE TABLE kept_versions (
+        name    TEXT NOT NULL,
+        version TEXT NOT NULL,
+        record  TEXT NOT NULL,
+        formula TEXT,
+        files   TEXT NOT NULL,
+        PRIMARY KEY (name, version)
     );
 ",
 ];
@@ -260,6 +274,80 @@ impl Database {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(files)
+    }
+
+    /// Records a version kept side by side with the active one (replacing a record
+    /// of the same version).
+    pub fn record_kept(&self, package: &InstalledPackage) -> Result<(), DbError> {
+        let record = serde_json::to_string(package).map_err(|e| DbError::Corrupt(e.to_string()))?;
+        let files =
+            serde_json::to_string(&package.files).map_err(|e| DbError::Corrupt(e.to_string()))?;
+        self.connection.execute(
+            "INSERT OR REPLACE INTO kept_versions (name, version, record, formula, files)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                package.name,
+                package.version,
+                record,
+                package.formula,
+                files
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The versions of `name` kept side by side, oldest version first (as text).
+    pub fn kept_versions(&self, name: &str) -> Result<Vec<InstalledPackage>, DbError> {
+        self.select_kept("WHERE name = ?1 ORDER BY version", [name])
+    }
+
+    /// Every version kept side by side.
+    pub fn all_kept(&self) -> Result<Vec<InstalledPackage>, DbError> {
+        self.select_kept("ORDER BY name, version", [])
+    }
+
+    /// A version of `name` kept side by side.
+    pub fn kept(&self, name: &str, version: &str) -> Result<Option<InstalledPackage>, DbError> {
+        Ok(self
+            .select_kept("WHERE name = ?1 AND version = ?2", [name, version])?
+            .pop())
+    }
+
+    /// Forgets a kept version; `false` when it was not recorded.
+    pub fn forget_kept(&self, name: &str, version: &str) -> Result<bool, DbError> {
+        Ok(self.connection.execute(
+            "DELETE FROM kept_versions WHERE name = ?1 AND version = ?2",
+            [name, version],
+        )? > 0)
+    }
+
+    fn select_kept<P: rusqlite::Params>(
+        &self,
+        clause: &str,
+        params: P,
+    ) -> Result<Vec<InstalledPackage>, DbError> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT record, formula, files FROM kept_versions {clause}"
+        ))?;
+        let rows = statement
+            .query_map(params, |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(record, formula, files)| {
+                let mut package: InstalledPackage = serde_json::from_str(&record)
+                    .map_err(|e| DbError::Corrupt(format!("a kept version: {e}")))?;
+                package.formula = formula;
+                package.files = serde_json::from_str(&files)
+                    .map_err(|e| DbError::Corrupt(format!("a kept version: {e}")))?;
+                Ok(package)
+            })
+            .collect()
     }
 
     /// Forgets a package; `false` when it was not recorded.
@@ -889,6 +977,23 @@ mod tests {
             (tap.key.as_deref(), tap.signed_version),
             (Some("ed25519:abc"), 3)
         );
+        // Versions kept side by side, with their files and formula.
+        let mut kept = package("ripgrep", &["rg"], &[]);
+        kept.version = "14.1.0".to_owned();
+        kept.bins = vec!["rg@14.1.0".to_owned()];
+        kept.formula = Some("schema = 1".to_owned());
+        kept.files = vec![InstalledFile {
+            path: "rg".to_owned(),
+            digest: "abc".to_owned(),
+        }];
+        db.record_kept(&kept).unwrap();
+        db.record_kept(&kept).unwrap();
+        assert_eq!(db.kept("ripgrep", "14.1.0").unwrap(), Some(kept.clone()));
+        assert_eq!(db.kept_versions("ripgrep").unwrap(), [kept.clone()]);
+        assert_eq!(db.all_kept().unwrap().len(), 1);
+        assert!(db.forget_kept("ripgrep", "14.1.0").unwrap());
+        assert!(!db.forget_kept("ripgrep", "14.1.0").unwrap());
+        assert!(db.kept_versions("ripgrep").unwrap().is_empty());
         // The versions of delegated manifests only go up, per registry.
         db.saw_delegation_version("community", "team", 3).unwrap();
         db.saw_delegation_version("community", "team", 1).unwrap();

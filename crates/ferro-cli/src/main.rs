@@ -138,11 +138,35 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         Command::Version | Command::Completions { .. } => unreachable!("handled above"),
         Command::Install {
             packages,
+            side_by_side: true,
+            ..
+        } => {
+            out.banner();
+            let mut kept = Vec::new();
+            for spec in packages {
+                let package = ferro.install_side_by_side(spec, out)?;
+                out.done(
+                    &package.name,
+                    &format!(
+                        "{} installed side by side: {}",
+                        package.version,
+                        package.bins.join(", ")
+                    ),
+                );
+                kept.push(package);
+            }
+            if out.json {
+                out.json(&json!({ "kept": kept }));
+            }
+        }
+        Command::Install {
+            packages,
             force,
             no_dependencies,
             dry_run,
             build_from_source,
             yes,
+            ..
         } => {
             let targets = packages
                 .iter()
@@ -173,10 +197,21 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         }
         Command::Uninstall { packages, force } => {
             let mut removed = Vec::new();
-            for name in packages {
+            for target in packages {
+                let (name, version) = match target.split_once('@') {
+                    Some((name, version)) => (name, Some(version)),
+                    None => (target.as_str(), None),
+                };
                 // Named like a package: a typo is told apart from "not installed".
                 let name = ferro_model::PackageName::new(name)?;
-                let package = ferro.uninstall(name.as_str(), *force)?;
+                let active = ferro.installed(name.as_str())?;
+                let package = match version {
+                    // A version kept side by side, not the active one.
+                    Some(version) if active.as_ref().is_none_or(|a| a.version != version) => {
+                        ferro.remove_kept(name.as_str(), version)?
+                    }
+                    _ => ferro.uninstall(name.as_str(), *force)?,
+                };
                 out.done(&package.name, &format!("{} uninstalled", package.version));
                 removed.push(package);
             }
@@ -489,6 +524,45 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(&mut ferro, command, out),
         Command::Profile { command } => return profile(&mut ferro, command, out),
+        Command::Versions { package } => {
+            let (active, kept) = ferro.versions(package)?;
+            if out.json {
+                out.json(&json!({ "active": active, "kept": kept }));
+            } else if active.is_none() && kept.is_empty() {
+                out.line(&format!("{package} is not installed"));
+            } else {
+                if let Some(active) = &active {
+                    out.line(&format!(
+                        "* {:<12} active: {}",
+                        active.version,
+                        active.bins.join(", ")
+                    ));
+                }
+                for version in &kept {
+                    out.line(&format!(
+                        "  {:<12} kept: {}",
+                        version.version,
+                        version.bins.join(", ")
+                    ));
+                }
+            }
+        }
+        Command::Switch { package, version } => {
+            let (active, kept) = ferro.switch(package, version)?;
+            if out.json {
+                out.json(&json!({ "active": active, "kept": kept }));
+            } else {
+                out.done(
+                    &active.name,
+                    &format!(
+                        "{} is active; {} is kept as {}",
+                        active.version,
+                        kept.version,
+                        kept.bins.join(", ")
+                    ),
+                );
+            }
+        }
         Command::Formula { command } => return formula(&ferro, command, out),
         Command::Ui => {
             use std::io::IsTerminal;

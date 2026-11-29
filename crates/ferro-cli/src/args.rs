@@ -53,8 +53,12 @@ pub enum Command {
         /// Accept the builds from source without asking
         #[arg(short, long)]
         yes: bool,
+        /// Install the versions named (`node@22.11.0`) beside the active ones:
+        /// their commands are `<command>@<version>`
+        #[arg(long, conflicts_with_all = ["force", "no_dependencies", "dry_run", "build_from_source"])]
+        side_by_side: bool,
     },
-    /// Remove installed packages
+    /// Remove installed packages (`name@version`: a version kept side by side)
     #[command(arg_required_else_help = true)]
     Uninstall {
         #[arg(required = true)]
@@ -139,6 +143,12 @@ pub enum Command {
         #[command(subcommand)]
         command: BundleCommand,
     },
+    /// The active version of a package, and the versions kept beside it
+    #[command(arg_required_else_help = true)]
+    Versions { package: String },
+    /// Make a version kept side by side the active one
+    #[command(arg_required_else_help = true)]
+    Switch { package: String, version: String },
     /// Save environments under a name, and switch between them
     Profile {
         #[command(subcommand)]
