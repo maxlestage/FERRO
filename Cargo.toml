@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 ferro-archive = { path = "crates/ferro-archive" }
 ferro-build = { path = "crates/ferro-build" }
+ferro-services = { path = "crates/ferro-services" }
 ferro-cache = { path = "crates/ferro-cache" }
 ferro-config = { path = "crates/ferro-config" }
 ferro-core = { path = "crates/ferro-core" }

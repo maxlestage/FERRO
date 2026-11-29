@@ -292,6 +292,39 @@ pub fn problems(formula: &Formula) -> Vec<String> {
             Some(_) => {}
         }
     }
+    if let Some(service) = &formula.service {
+        match service.command.first() {
+            None => problem("service.command is empty: what does the service run?".to_owned()),
+            Some(program) if !commands.contains(program.as_str()) => problem(format!(
+                "service.command: `{program}` is not one of the commands of install.bin"
+            )),
+            Some(_) => {}
+        }
+        if !ferro_model::Service::RESTARTS.contains(&service.restart.as_str()) {
+            problem(format!(
+                "service.restart: `{}` is not one of on-failure, always, never",
+                service.restart
+            ));
+        }
+        for name in service.environment.keys() {
+            let valid = !name.is_empty()
+                && !name.starts_with(|c: char| c.is_ascii_digit())
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid {
+                problem(format!(
+                    "service.environment: `{name}` is not a variable name"
+                ));
+            }
+        }
+        if service
+            .command
+            .iter()
+            .chain(service.environment.values())
+            .any(|text| text.contains(['\n', '\r', '\0']))
+        {
+            problem("service: a command or a value holds a line break".to_owned());
+        }
+    }
     problems
 }
 
@@ -436,6 +469,32 @@ commands = ["rg --version"]
         assert_eq!(
             (formula.package.name.as_str(), formula.binaries.len()),
             ("tool", 4)
+        );
+    }
+
+    #[test]
+    fn services_are_checked() {
+        let base = template("srv", "1.0.0")
+            .replace("REPLACE: one line saying what srv does", "A server")
+            .replace("REPLACE_WITH_VERIFIED_HASH", &"a".repeat(64));
+        let good = format!(
+            "{base}\n[service]\ncommand = [\"srv\", \"--port\", \"8080\"]\nenvironment = {{ SRV_MODE = \"prod\" }}\n"
+        );
+        let formula = parse(&good, "srv.toml").unwrap();
+        let service = formula.service.unwrap();
+        assert_eq!(
+            (service.command.len(), service.restart.as_str()),
+            (3, "on-failure")
+        );
+        let bad = format!(
+            "{base}\n[service]\ncommand = [\"other\"]\nrestart = \"sometimes\"\nenvironment = {{ \"1X\" = \"a\" }}\n"
+        );
+        let shown = parse(&bad, "srv.toml").unwrap_err().to_string();
+        assert!(
+            shown.contains("not one of the commands")
+                && shown.contains("sometimes")
+                && shown.contains("1X"),
+            "{shown}"
         );
     }
 

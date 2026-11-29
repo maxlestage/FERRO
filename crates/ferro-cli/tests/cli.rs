@@ -1122,3 +1122,44 @@ fn formulas_are_written_checked_and_digested() {
     assert_eq!(json[0]["valid"], true);
     assert_eq!(json[0]["platforms"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn services_are_listed_and_described() {
+    let world = World::new();
+    assert!(
+        world
+            .ok(&["services", "list"])
+            .contains("No installed package has a service")
+    );
+    let formula = world.publish("served", "1.0.0", &[]);
+    let text = std::fs::read_to_string(&formula).unwrap();
+    std::fs::write(
+        &formula,
+        format!("{text}\n[service]\ncommand = [\"served\", \"--port\", \"9000\"]\n"),
+    )
+    .unwrap();
+    world.ok(&["install", "served"]);
+    let list = world.ok(&["services", "list"]);
+    assert!(
+        list.contains("served") && list.contains("stopped") && list.contains("Managed by"),
+        "{list}"
+    );
+    let info = world.ok(&["services", "info", "served"]);
+    assert!(
+        info.contains("--port 9000") && info.contains("Restart:") && info.contains("on-failure"),
+        "{info}"
+    );
+    let json = world.json(&["services", "list"]);
+    assert_eq!(json[0]["package"], "served");
+    assert!(
+        world
+            .fails(&["services", "info", "nothing"])
+            .contains("nothing")
+    );
+    // Stopping what was never started is not an error.
+    assert!(
+        world
+            .ok(&["services", "stop", "served"])
+            .contains("stopped")
+    );
+}

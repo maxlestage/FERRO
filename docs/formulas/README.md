@@ -1,7 +1,7 @@
 # Formulas (FFM)
 
 A package is described by a formula: a TOML file in the *Ferro Formula Manifest*
-format. This is schema 1, as FERRO 0.12 reads it.
+format. This is schema 1, as FERRO 0.13 reads it.
 
 ```toml
 schema = 1
@@ -55,6 +55,7 @@ commands = ["rg --version"]
 | `[source]`, `[build]` | see below | Where the sources are and how to build them |
 | `install.bin` | yes | The executables to put on the `PATH` |
 | `test.commands` | no | Commands that check the installation |
+| `[service]` | no | How the package runs in the background (see below) |
 
 A formula needs at least one `[[binary]]` or a `[source]` with a `[build]`. FERRO
 installs the binary of your platform when there is one, and builds from source
@@ -152,6 +153,18 @@ it does not, the build runs with your rights, and FERRO says so (see
 network for anything else than Cargo dependencies fails when isolated: vendor them in
 the source archive.
 
+### Services
+
+```toml
+[service]
+command = ["web", "--port", "8080"]   # a command of install.bin, then its arguments
+restart = "on-failure"                # on-failure (default), always or never
+environment = { WEB_MODE = "production" }
+```
+
+`ferro services start <package>` hands it to systemd (Linux) or launchd (macOS) for
+the user: see [`ferro services`](../commands/README.md#ferro-services).
+
 ## Checks
 
 A formula is refused, with every problem listed, when:
@@ -164,6 +177,9 @@ A formula is refused, with every problem listed, when:
 - the format of an artifact cannot be told;
 - `install.bin` is empty, names a command twice, or has a path that is absolute or contains `..`;
 - a dependency is not a valid name or requirement, is listed twice, or is the package itself;
+- `service.command` is empty or does not start with a command of `install.bin`,
+  `service.restart` is not `on-failure`, `always` or `never`, an environment variable
+  has an invalid name, or a value holds a line break;
 - `[build]` has an unknown `system`, a `custom` build has no `command`, the `[source]` is missing or is not an `archive`, `install.artifacts` is empty or has a path outside the sources, or a command of `install.bin` is not one of the artifacts.
 
 ## Writing a formula

@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.10 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today
@@ -83,6 +83,9 @@ What FERRO 0.10 guarantees, and what it does not yet. To report a vulnerability,
   included) and runs with your user; isolation limits what it can change and reach,
   not what it can read. `sandbox-exec` is deprecated by Apple, although still
   shipped.
+- **Services.** A service runs with your rights, started by the service manager of
+  your user (never as root); it is not isolated like a build. Start only services
+  of packages you trust.
 - **Audit scope.** `ferro audit` compares files with what FERRO recorded in its own
   database: someone who can change both (your user account) can hide a change. It
   detects accidents and tampering by other programs, not a compromised account.

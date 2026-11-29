@@ -1711,3 +1711,62 @@ fn a_bundle_holds_versions_and_refuses_changed_formulas() {
     );
     assert!(Bundle::parse("schema = 2\ncreated = \"x\"\n", "t").is_err());
 }
+
+#[test]
+fn a_package_service_is_described_started_and_stopped() {
+    let world = World::new();
+    let formula = world.publish("daemon", "1.0.0", &[]);
+    let text = std::fs::read_to_string(&formula).unwrap();
+    std::fs::write(
+        &formula,
+        format!("{text}\n[service]\ncommand = [\"daemon\", \"--serve\"]\nrestart = \"always\"\nenvironment = {{ DAEMON_MODE = \"test\" }}\n"),
+    )
+    .unwrap();
+    world.publish("plain", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["daemon", "plain"], InstallOptions::default()).unwrap();
+
+    let services = ferro.services().unwrap();
+    assert_eq!(services.len(), 1);
+    let service = &services[0];
+    assert_eq!(
+        (service.package.as_str(), service.state.as_str()),
+        ("daemon", "stopped")
+    );
+    assert_eq!(
+        service.command[0],
+        ferro.paths().bin().join("daemon").display().to_string()
+    );
+    assert_eq!(service.command[1], "--serve");
+    let (_, unit) = ferro.service_info("daemon").unwrap();
+    assert!(
+        unit.contains("DAEMON_MODE") && unit.contains("--serve"),
+        "{unit}"
+    );
+    assert!(matches!(
+        ferro.service_info("plain"),
+        Err(Error::NoService(_))
+    ));
+    assert!(ferro.service_info("nothing").is_err());
+
+    // Started for real where the system has a service manager for the user.
+    match ferro.service_manager().available() {
+        Ok(()) => {
+            let started = ferro.service_start("daemon").unwrap();
+            assert_ne!(started.state, "stopped");
+            assert!(started.file.is_file());
+            assert_eq!(ferro.service_stop("daemon").unwrap().state, "stopped");
+            assert!(!started.file.exists());
+        }
+        Err(reason) => {
+            let error = ferro.service_start("daemon").unwrap_err();
+            assert!(
+                error.to_string().contains("no service manager"),
+                "{error}: {reason}"
+            );
+            // Nothing was written.
+            assert!(!ferro.service_manager().file("daemon").exists());
+        }
+    }
+    ferro.uninstall("daemon", false).unwrap();
+}
