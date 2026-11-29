@@ -1,0 +1,47 @@
+schema = 1
+
+[package]
+name = "ruff"
+version = "0.17.6"
+description = "An extremely fast Python linter and code formatter"
+homepage = "https://docs.astral.sh/ruff"
+license = "MIT"
+categories = ["python", "lint"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-apple-darwin.tar.gz"
+sha256 = "72a886253072cd1bb6a5978a33a5a7add848ee315a8b0f1589f164a11c26328d"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-apple-darwin.tar.gz"
+sha256 = "5e554db9c2663e1b84911446cab0a9fd4aa6d9a14dc751a4869d2f92209dcb70"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "3c8d5a4264558df8b1587ce32409b658069b6a1ef5bfe4d279431eb1db62a183"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-unknown-linux-musl.tar.gz"
+sha256 = "dc96feed20df78c9498106cd2483e710a4db8b00b13a75954b2a37bc9f61e65c"
+strip_components = 1
+
+[install]
+bin = ["ruff"]
+
+[test]
+commands = ["ruff --version"]

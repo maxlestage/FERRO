@@ -1,0 +1,29 @@
+schema = 1
+
+[package]
+name = "tokei"
+version = "15.0.0"
+description = "Counts the lines of code of a project, quickly"
+homepage = "https://github.com/XAMPPRocky/tokei"
+license = "MIT OR Apache-2.0"
+categories = ["code", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# No precompiled binary is published: built from source on every platform.
+[source]
+type = "archive"
+url = "https://static.crates.io/crates/tokei/tokei-15.0.0.crate"
+sha256 = "cee2d8d958bbbe166867f95c85eb95ce0c67cdf6377ef8cd3186ce843c3f752c"
+
+[build]
+system = "cargo"
+
+[install]
+artifacts = ["target/release/tokei"]
+bin = ["tokei"]
+
+[test]
+commands = ["tokei --version"]
