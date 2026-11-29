@@ -79,7 +79,7 @@ pub struct Command {
 use Kind::{Brand, Dim, Ok, Step, Sum, Text};
 
 /// The eighteen commands of the explorer, in the order of the reference table. The
-/// sessions are written as FERRO prints them (`ferro` 0.25, official catalog).
+/// sessions are written as FERRO prints them (`ferro` 0.26, official catalog).
 pub const COMMANDS: [Command; 18] = [
     Command {
         name: "install",
@@ -301,9 +301,9 @@ pub const SERVICE_COMMANDS: [&str; 5] = [
     "ferro services info web",
 ];
 
-/// How to get FERRO: built from its repository with Cargo.
+/// How to get FERRO: its binary, downloaded and checked by the installation script.
 pub const GET_COMMANDS: [&str; 3] = [
-    "cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked",
+    "curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh",
     "echo 'export PATH=\"$HOME/.ferro/bin:$PATH\"' >> ~/.profile",
     "ferro doctor",
 ];

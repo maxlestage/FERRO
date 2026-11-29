@@ -8,7 +8,7 @@ Forja tu entorno. Rápido. Fiable. Seguro. Nativo.
 
 [English](README.md) · [Français](README.fr.md) · **Español**
 
-[Sitio](https://maxlestage.github.io/FERRO/es/) · [Demo interactiva](https://maxlestage.github.io/FERRO/es/demo/) · [Documentación](docs/README.md) (en inglés)
+[Sitio](https://ferro-c71e6a3f34d3.herokuapp.com/es/) · [Demo interactiva](https://ferro-c71e6a3f34d3.herokuapp.com/es/demo/) · [Espejo](https://maxlestage.github.io/FERRO/es/) · [Documentación](docs/README.md) (en inglés)
 
 </div>
 
@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.25.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.26.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, y audita lo que instaló. Toda la especificación
@@ -77,17 +77,19 @@ Plataformas: macOS (Apple Silicon e Intel) y Linux (x86_64 y ARM64).
 
 ## Instalar FERRO
 
-Con Rust instalado:
+Sin Rust, sin Cargo, sin root:
 
 ```sh
-cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked
-echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # los comandos que instala FERRO
+curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh
+echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # ferro, y los comandos que instala
 ferro doctor
 ```
 
-Los binarios de las cuatro plataformas se construyen bajo demanda con el
-[workflow de binarios](.github/workflows/release.yml), para el propietario del
-proyecto: no se publica nada.
+El [script](scripts/install.sh) descarga el binario construido para tu máquina
+(estático en Linux: cualquier distribución), comprueba su SHA-256 y lo pone en
+`~/.ferro/bin`; vuelve a ejecutarlo para actualizar. Los binarios son los que la CI
+construyó y probó en las cuatro plataformas. Desde el código fuente, con Rust:
+`cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.
 
 ## Usarlo
 
@@ -134,8 +136,9 @@ ramas llamadas `wip/...`) y después se despliega el sitio.
 
 | Dónde | Cómo | Ajuste, una sola vez |
 |---|---|---|
-| **GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) exporta el sitio a archivos estáticos y los publica | ninguno |
-| **Binarios** | [`release.yml`](.github/workflows/release.yml), lanzado a mano, construye `ferro` para las cuatro plataformas y adjunta los archivos a la ejecución: ninguna etiqueta, no se publica nada | ninguno |
+| **Heroku** (primero) | [`heroku.yml`](.github/workflows/heroku.yml) envía `master` y los binarios a Heroku, que compila el sitio con el buildpack [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) y sirve `/install.sh` y `/dl` | secreto `HEROKU_API_KEY` |
+| **GitHub Pages** (espejo) | [`pages.yml`](.github/workflows/pages.yml) exporta el sitio a archivos estáticos y los publica con el mismo script y los mismos binarios | ninguno |
+| **Binarios** | [`ci.yml`](.github/workflows/ci.yml) construye `ferro` en las cuatro plataformas (estático en Linux), lo prueba instalando los paquetes oficiales y lo empaqueta con su SHA-256; los despliegues publican esos mismos archivos. Ninguna etiqueta, ninguna release numerada | ninguno |
 
 ## Licencia
 

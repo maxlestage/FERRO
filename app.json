@@ -1,0 +1,19 @@
+{
+  "name": "FERRO",
+  "description": "The presentation website of FERRO, the Rust-native package manager. Written in Rust only, with Paquets.",
+  "repository": "https://github.com/maxlestage/FERRO",
+  "keywords": [
+    "rust",
+    "package-manager",
+    "cli",
+    "wasm",
+    "paquets"
+  ],
+  "stack": "heroku-26",
+  "buildpacks": [
+    {
+      "url": "emk/rust"
+    }
+  ],
+  "success_url": "/"
+}
