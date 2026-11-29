@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.19.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.20.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, and audits what it installed. The whole specification is implemented; its
@@ -53,7 +53,7 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first and packages downloaded and extracted several at a time (`download.parallel`) |
-| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, isolated (bubblewrap, sandbox-exec: no network, no writes outside); commands shown and accepted first (`--yes`) |
+| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, isolated (bubblewrap, sandbox-exec: no network, no writes outside, your home directory hidden but for toolchains); commands shown and accepted first (`--yes`) |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version |

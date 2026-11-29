@@ -12,7 +12,10 @@
 //! - it is **isolated** when the system offers a way ([`Isolation`]): bubblewrap on
 //!   Linux, `sandbox-exec` on macOS. An isolated build has no network (but the step
 //!   that fetches Cargo dependencies) and can write only in its build directory,
-//!   its temporary directory and FERRO's Cargo cache. Without one, the build runs
+//!   its temporary directory and FERRO's Cargo cache. It does not see the home
+//!   directory of the user either (SSH and signing keys, cloud credentials,
+//!   browser profiles…): only the toolchains it may need there ([`HomeView`]).
+//!   Without one, the build runs
 //!   with the rights of the user, and FERRO says so: it does not claim an isolation
 //!   it does not have.
 
@@ -232,6 +235,74 @@ pub struct Options {
     pub cargo_home: Option<PathBuf>,
     /// How the build is isolated; `None`: it is not.
     pub isolation: Option<Isolation>,
+    /// Directories an isolated build may read even inside the home directory
+    /// (FERRO's packages and commands, which a build may use as tools).
+    pub readable: Vec<PathBuf>,
+}
+
+/// What an isolated build sees of the home directory: nothing but `readable` (and
+/// the directories it may write), and not even `masked` there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct HomeView {
+    pub home: PathBuf,
+    /// The toolchains and settings a build may need: `~/.cargo`, `~/.rustup`, the
+    /// directories of the `PATH`, the certificates of the machine, FERRO's tools.
+    pub readable: Vec<PathBuf>,
+    /// Credentials inside readable directories (`~/.cargo/credentials.toml`).
+    pub masked: Vec<PathBuf>,
+}
+
+impl HomeView {
+    /// The view of the home directory (`HOME`) for a build that may also read
+    /// `extra`; `None` when there is no home directory to hide.
+    pub fn of_home(extra: &[PathBuf]) -> Option<HomeView> {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let mut candidates = vec![home.join(".cargo"), home.join(".rustup")];
+        candidates.extend(
+            [
+                "CARGO_HOME",
+                "RUSTUP_HOME",
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+                "CARGO_HTTP_CAINFO",
+            ]
+            .into_iter()
+            .filter_map(var),
+        );
+        if let Some(path) = std::env::var_os("PATH") {
+            candidates.extend(std::env::split_paths(&path));
+        }
+        candidates.extend(extra.iter().cloned());
+        HomeView::new(&home, &candidates)
+    }
+
+    /// The view of `home` that shows the `candidates` inside it which exist.
+    fn new(home: &Path, candidates: &[PathBuf]) -> Option<HomeView> {
+        let home = home.canonicalize().ok()?;
+        // The root as home directory: nothing to hide it from.
+        home.parent()?;
+        let mut readable: Vec<PathBuf> = Vec::new();
+        for candidate in candidates {
+            let Ok(path) = candidate.canonicalize() else {
+                continue;
+            };
+            // The home directory itself in the `PATH` would show all of it.
+            if path.starts_with(&home) && path != home && !readable.contains(&path) {
+                readable.push(path);
+            }
+        }
+        let masked = readable
+            .iter()
+            .flat_map(|dir| [dir.join("credentials"), dir.join("credentials.toml")])
+            .filter(|file| file.is_file())
+            .collect();
+        Some(HomeView {
+            home,
+            readable,
+            masked,
+        })
+    }
 }
 
 /// A way of isolating builds that this system offers.
@@ -304,15 +375,36 @@ impl Isolation {
     }
 
     /// The command that runs `step` in `directory`, isolated, where only `writable`
-    /// directories can be written.
-    fn command(&self, step: &Step, directory: &Path, writable: &[PathBuf]) -> Command {
+    /// directories can be written and, of the home directory, only what `home`
+    /// shows can be read.
+    fn command(
+        &self,
+        step: &Step,
+        directory: &Path,
+        writable: &[PathBuf],
+        home: Option<&HomeView>,
+    ) -> Command {
         match self {
             Isolation::Bubblewrap { .. } => {
                 let mut command = Command::new("bwrap");
                 command.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
                 command.args(["--tmpfs", "/tmp"]);
+                if let Some(home) = home {
+                    // An empty home directory, then what the build may read of it.
+                    command.arg("--tmpfs").arg(&home.home);
+                    for path in &home.readable {
+                        command.arg("--ro-bind").arg(path).arg(path);
+                    }
+                }
                 for path in writable {
                     command.arg("--bind").arg(path).arg(path);
+                }
+                if let Some(home) = home {
+                    for file in &home.masked {
+                        command.arg("--ro-bind").arg("/dev/null").arg(file);
+                    }
+                    // Its mount points in place, the empty home becomes read-only.
+                    command.arg("--remount-ro").arg(&home.home);
                 }
                 command.args(["--unshare-all", "--die-with-parent", "--new-session"]);
                 if step.network {
@@ -326,7 +418,7 @@ impl Isolation {
                 let mut command = Command::new("/usr/bin/sandbox-exec");
                 command
                     .arg("-p")
-                    .arg(seatbelt_profile(writable, step.network))
+                    .arg(seatbelt_profile(writable, home, step.network))
                     .arg(&step.program)
                     .args(&step.args);
                 command
@@ -335,8 +427,9 @@ impl Isolation {
     }
 }
 
-/// The Seatbelt profile of an isolated build on macOS.
-fn seatbelt_profile(writable: &[PathBuf], network: bool) -> String {
+/// The Seatbelt profile of an isolated build on macOS (the last matching rule
+/// decides).
+fn seatbelt_profile(writable: &[PathBuf], home: Option<&HomeView>, network: bool) -> String {
     let quote = |path: &Path| {
         let text = path.display().to_string();
         format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
@@ -344,6 +437,19 @@ fn seatbelt_profile(writable: &[PathBuf], network: bool) -> String {
     let mut profile = String::from("(version 1)\n(allow default)\n");
     if !network {
         profile.push_str("(deny network*)\n");
+    }
+    if let Some(home) = home {
+        let root = quote(&home.home);
+        profile.push_str(&format!("(deny file-read* (subpath {root}))\n"));
+        profile.push_str(&format!("(allow file-read-metadata (literal {root}))\n"));
+        profile.push_str("(allow file-read*");
+        for path in home.readable.iter().chain(writable) {
+            profile.push_str(&format!(" (subpath {})", quote(path)));
+        }
+        profile.push_str(")\n");
+        for file in &home.masked {
+            profile.push_str(&format!("(deny file-read* (literal {}))\n", quote(file)));
+        }
     }
     profile.push_str("(deny file-write*)\n(allow file-write*");
     for path in writable {
@@ -419,17 +525,32 @@ pub fn run(
             writable.push(user);
         }
     }
+    let home = options
+        .isolation
+        .as_ref()
+        .and_then(|_| HomeView::of_home(&options.readable));
+    let shown = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     match &options.isolation {
         Some(isolation) => {
             let _ = writeln!(
                 log,
                 "# isolated with {isolation}: no network (but steps fetching dependencies), writes only in {}",
-                writable
-                    .iter()
-                    .map(|p| p.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                shown(&writable)
             );
+            if let Some(home) = &home {
+                let _ = writeln!(
+                    log,
+                    "# {} hidden, but for: {}",
+                    home.home.display(),
+                    shown(&home.readable)
+                );
+            }
         }
         None => {
             let _ = writeln!(
@@ -438,7 +559,14 @@ pub fn run(
             );
         }
     }
-    let result = run_steps(directory, steps, options, &writable, &mut log);
+    let result = run_steps(
+        directory,
+        steps,
+        options,
+        &writable,
+        home.as_ref(),
+        &mut log,
+    );
     let _ = fs::remove_dir_all(&options.temp);
     result
 }
@@ -448,6 +576,7 @@ fn run_steps(
     steps: &[Step],
     options: &Options,
     writable: &[PathBuf],
+    home: Option<&HomeView>,
     log: &mut File,
 ) -> Result<(), BuildError> {
     for step in steps {
@@ -455,7 +584,7 @@ fn run_steps(
         let stdout = log.try_clone().map_err(|e| io("write", &options.log, e))?;
         let stderr = log.try_clone().map_err(|e| io("write", &options.log, e))?;
         let mut command = match &options.isolation {
-            Some(isolation) => isolation.command(step, &writable[0], writable),
+            Some(isolation) => isolation.command(step, &writable[0], writable, home),
             None => {
                 let mut command = Command::new(&step.program);
                 command.args(&step.args);
@@ -643,6 +772,7 @@ mod tests {
             temp: dir.path().join("tmp"),
             cargo_home: None,
             isolation: None,
+            readable: Vec::new(),
         };
         run(&custom, &source, &steps(&custom, 2).unwrap(), &options).unwrap();
         assert_eq!(
@@ -697,6 +827,7 @@ mod tests {
             temp: dir.path().join("tmp"),
             cargo_home: None,
             isolation: None,
+            readable: Vec::new(),
         };
         let error = run(&failing, dir.path(), &steps(&failing, 1).unwrap(), &options).unwrap_err();
         assert!(
@@ -724,6 +855,7 @@ mod tests {
             temp: dir.path().join("tmp"),
             cargo_home: None,
             isolation: None,
+            readable: Vec::new(),
         };
         run(&make, dir.path(), &steps(&make, 2).unwrap(), &options).unwrap();
         assert!(
@@ -736,15 +868,65 @@ mod tests {
     }
 
     #[test]
+    fn the_home_directory_shows_only_toolchains_and_hides_credentials() {
+        let dir = TempDir::new("build-home");
+        let home = dir.path().join("home");
+        for sub in [".cargo/bin", ".rustup", ".ssh", ".local/bin"] {
+            fs::create_dir_all(home.join(sub)).unwrap();
+        }
+        fs::write(home.join(".cargo/credentials.toml"), "token").unwrap();
+        let outside = dir.path().join("elsewhere");
+        fs::create_dir(&outside).unwrap();
+        let view = HomeView::new(
+            &home,
+            &[
+                home.join(".cargo"),
+                home.join(".rustup"),
+                home.join(".local/bin"),
+                home.join(".local/bin"),
+                home.clone(),
+                home.join("missing"),
+                outside.clone(),
+            ],
+        )
+        .unwrap();
+        let home = home.canonicalize().unwrap();
+        assert_eq!(view.home, home);
+        assert_eq!(
+            view.readable,
+            [
+                home.join(".cargo"),
+                home.join(".rustup"),
+                home.join(".local/bin")
+            ],
+            "neither the home itself, nor what is missing or outside, each once"
+        );
+        assert_eq!(view.masked, [home.join(".cargo/credentials.toml")]);
+        assert!(HomeView::new(Path::new("/"), &[]).is_none());
+
+        let profile = seatbelt_profile(&[outside], Some(&view), false);
+        let quoted = |p: &Path| format!("\"{}\"", p.display());
+        let deny = profile.find(&format!("(deny file-read* (subpath {}))", quoted(&home)));
+        let allow = profile.find(&format!("(subpath {})", quoted(&home.join(".rustup"))));
+        let mask = profile.find(&format!(
+            "(deny file-read* (literal {}))",
+            quoted(&home.join(".cargo/credentials.toml"))
+        ));
+        // The last matching rule decides: hidden, then shown, then masked again.
+        assert!(deny < allow && allow < mask && deny.is_some(), "{profile}");
+        assert!(!profile.contains(".ssh"), "{profile}");
+    }
+
+    #[test]
     fn the_seatbelt_profile_allows_writes_only_where_the_build_may() {
-        let profile = seatbelt_profile(&[PathBuf::from("/private/tmp/b \"x\"")], false);
+        let profile = seatbelt_profile(&[PathBuf::from("/private/tmp/b \"x\"")], None, false);
         assert!(profile.contains("(deny network*)"));
         assert!(profile.contains("(deny file-write*)"));
         assert!(
             profile.contains(r#"(subpath "/private/tmp/b \"x\"")"#),
             "{profile}"
         );
-        assert!(!seatbelt_profile(&[], true).contains("network"));
+        assert!(!seatbelt_profile(&[], None, true).contains("network"));
     }
 
     /// Where the system offers it, an isolated build cannot write outside its
@@ -764,11 +946,16 @@ mod tests {
         // Outside: the home directory (a private /tmp would take writes there).
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let outside = home.join(format!(".ferro-escape-test-{}", std::process::id()));
+        // A secret of the user, in the home directory.
+        let secret = home.join(format!(".ferro-secret-test-{}", std::process::id()));
+        fs::write(&secret, "secret").unwrap();
         let script = format!(
             "echo inside > inside; echo temp > \"$TMPDIR/t\" && echo tmp-ok > tmp; \
              (echo escaped > '{0}') 2>/dev/null && echo escaped > escaped; \
+             cat '{1}' > leaked 2>/dev/null || rm -f leaked; \
              if [ -r /proc/net/dev ]; then grep -c : /proc/net/dev > interfaces; fi; true",
-            outside.display()
+            outside.display(),
+            secret.display()
         );
         let custom = build("custom", Some(&script));
         let options = Options {
@@ -778,6 +965,7 @@ mod tests {
             temp: dir.path().join("tmp"),
             cargo_home: None,
             isolation: Some(isolation.clone()),
+            readable: Vec::new(),
         };
         run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
         let log = fs::read_to_string(&options.log).unwrap();
@@ -791,6 +979,12 @@ mod tests {
         );
         let escaped = outside.exists();
         let _ = fs::remove_file(&outside);
+        let _ = fs::remove_file(&secret);
+        assert!(
+            !source.join("leaked").exists(),
+            "the build read a file of the home directory"
+        );
+        assert!(log.contains("hidden, but for:"), "{log}");
         assert!(
             !escaped && !source.join("escaped").exists(),
             "a write escaped"
@@ -831,6 +1025,7 @@ mod tests {
             temp: dir.path().join("tmp"),
             cargo_home: Some(dir.path().join("cargo-home")),
             isolation: Isolation::detect().ok(),
+            readable: Vec::new(),
         };
         run(&cargo, &source, &steps(&cargo, 2).unwrap(), &options).unwrap_or_else(|e| {
             panic!(
@@ -857,6 +1052,7 @@ mod tests {
             temp: dir.path().join("tmp"),
             cargo_home: None,
             isolation: None,
+            readable: Vec::new(),
         };
         let step = Step::new("ferro-no-such-tool", &[]);
         let error = run(&build("custom", Some("x")), dir.path(), &[step], &options).unwrap_err();
