@@ -37,12 +37,12 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.11.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.12.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, et audite ce qu'il a installé. Il est
-> jeune : le catalogue est petit, et les services, l'interface TUI et une version
-> stable sont les prochaines phases de la [feuille de route](docs/development/README.md#roadmap).
+> jeune : le catalogue est petit, et les services et l'interface TUI sont les
+> prochaines phases de la [feuille de route](docs/development/README.md#roadmap).
 
 ## Ce que fait FERRO
 
@@ -63,7 +63,8 @@ Installing ripgrep...
 | **Se souvient et annule** | État local dans SQLite, historique des opérations (`history`), et `rollback` pour annuler n'importe laquelle |
 | **Diagnostique** | `doctor` contrôle les répertoires, la base, le `PATH`, les paquets et les opérations interrompues |
 | **Sans root** | Tout vit dans `~/.ferro` |
-| **Parle JSON** | `--json` sur chaque commande |
+| **Parle JSON** | `--json` sur chaque commande ; `completions` pour bash, zsh, fish, elvish et PowerShell |
+| **Aide à écrire des formules** | `formula new`, `formula digest`, `formula check` |
 
 Plateformes : macOS (Apple Silicon et Intel) et Linux (x86_64 et ARM64).
 

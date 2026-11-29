@@ -12,7 +12,10 @@ use ferro_core::{Ferro, InstallOptions, Status, Target};
 use ferro_logging::Verbosity;
 use serde_json::json;
 
-use args::{BundleCommand, CacheCommand, Cli, Command, ConfigCommand, KeyCommand, TapCommand};
+use args::{
+    BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
+    TapCommand,
+};
 use output::Output;
 
 fn main() -> ExitCode {
@@ -29,6 +32,16 @@ fn main() -> ExitCode {
 
 fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     // `ferro version` answers even when the installation cannot be opened.
+    // Completions need no installation either: they describe the command line.
+    if let Command::Completions { shell } = &cli.command {
+        use clap::CommandFactory;
+        let mut command = Cli::command();
+        let mut script = Vec::new();
+        clap_complete::generate(*shell, &mut command, "ferro", &mut script);
+        // A closed pipe (`| head`) is not an error.
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), &script);
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Command::Version = cli.command {
         let platform = ferro_platform_description();
         if out.json {
@@ -95,7 +108,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     }
 
     match &cli.command {
-        Command::Version => unreachable!("handled above"),
+        Command::Version | Command::Completions { .. } => unreachable!("handled above"),
         Command::Install {
             packages,
             force,
@@ -426,6 +439,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         },
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(&mut ferro, command, out),
+        Command::Formula { command } => return formula(&ferro, command, out),
         Command::History { limit } => {
             let history = ferro.history(*limit)?;
             if out.json {
@@ -526,6 +540,112 @@ fn accept(accepted: bool, out: &mut Output) -> Result<(), ferro_core::Error> {
     } else {
         Err(ferro_core::Error::BuildNotAccepted)
     }
+}
+
+/// `ferro formula …`
+fn formula(
+    ferro: &Ferro,
+    command: &FormulaCommand,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    match command {
+        FormulaCommand::Check { files } => {
+            let mut failed = 0;
+            let mut reports = Vec::new();
+            for file in files {
+                let shown = file.display().to_string();
+                match ferro_formula::load(file) {
+                    Ok(formula) => {
+                        let platforms = Ferro::formula_platforms(&formula);
+                        if out.json {
+                            reports.push(json!({
+                                "file": shown,
+                                "valid": true,
+                                "name": formula.package.name,
+                                "version": formula.package.version,
+                                "platforms": platforms.iter().map(|(p, how)| json!({ "platform": p, "how": how })).collect::<Vec<_>>(),
+                            }));
+                        } else {
+                            out.done(
+                                &shown,
+                                &format!(
+                                    "{} {} is valid",
+                                    formula.package.name, formula.package.version
+                                ),
+                            );
+                            for (platform, how) in &platforms {
+                                out.line(&format!(
+                                    "    {platform:<15} {}",
+                                    match *how {
+                                        "binary" => "precompiled binary",
+                                        "build" => "built from source",
+                                        _ => "nothing to install: no binary, no [build]",
+                                    }
+                                ));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        failed += 1;
+                        if out.json {
+                            reports.push(json!({ "file": shown, "valid": false, "error": error.to_string() }));
+                        } else {
+                            out.failed(&error.to_string());
+                        }
+                    }
+                }
+            }
+            if out.json {
+                out.json(&reports);
+            }
+            if failed > 0 {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        FormulaCommand::New {
+            name,
+            version,
+            output,
+        } => {
+            let name = ferro_model::PackageName::new(name)?;
+            let version = ferro_model::parse_version(version)?;
+            let path = output
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from(format!("{}.toml", name.as_str())));
+            let io = |source| ferro_core::Error::Io {
+                action: "write",
+                path: path.display().to_string(),
+                source,
+            };
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(io)?;
+            std::io::Write::write_all(
+                &mut file,
+                ferro_formula::template(name.as_str(), &version.to_string()).as_bytes(),
+            )
+            .map_err(io)?;
+            if out.json {
+                out.json(&json!({ "file": path }));
+            } else {
+                out.done(
+                    &path.display().to_string(),
+                    "written: fill in what is marked REPLACE, then `ferro formula check`",
+                );
+            }
+        }
+        FormulaCommand::Digest { source } => {
+            let (digest, size) = ferro.artifact_digest(source)?;
+            if out.json {
+                out.json(&json!({ "source": source, "sha256": digest, "bytes": size }));
+            } else {
+                out.line(&digest);
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `ferro bundle …`
