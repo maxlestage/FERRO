@@ -233,6 +233,15 @@ pub fn matches(package: &Package, query: &str) -> bool {
         || package.commands.iter().any(|c| c.contains(&query))
 }
 
+/// The description of a package in the language of `t`: its translation, or the
+/// formula's own.
+pub fn description(t: &crate::i18n::Texts, package: &Package) -> &'static str {
+    t.catalog_descriptions
+        .iter()
+        .find(|(name, _)| *name == package.name)
+        .map_or(package.description, |(_, text)| text)
+}
+
 /// The name of a platform of a formula (`macos x86_64`), as people say it.
 fn platform_name(platform: &str) -> &'static str {
     match platform {
@@ -251,31 +260,48 @@ pub fn catalog(props: &str) -> Node {
     let query = use_state(String::new());
     let shown = move || {
         let query = query.get();
-        CATALOG.iter().filter(|p| matches(p, &query)).count()
+        let lower = query.trim().to_lowercase();
+        CATALOG
+            .iter()
+            .filter(|p| matches(p, &query) || description(t, p).to_lowercase().contains(&lower))
+            .count()
     };
     let cards = CATALOG.iter().map(move |package| {
         let built: Vec<&str> = package.built.iter().map(|p| platform_name(p)).collect();
         let mut card = li()
             .class("pkg")
-            .class_if("is-hidden", move || !matches(package, &query.get()))
+            .class_if("is-hidden", move || {
+                let query = query.get();
+                !(matches(package, &query)
+                    || description(t, package)
+                        .to_lowercase()
+                        .contains(&query.trim().to_lowercase()))
+            })
             .child(
                 div()
                     .class("pkg__head")
                     .child(h3().class("pkg__name").text(package.name))
                     .child(span().class("pkg__version").text(package.version)),
             )
-            .child(p().class("pkg__text").text(package.description))
+            .child(p().class("pkg__text").text(description(t, package)))
             .child(
                 p().class("pkg__meta")
                     .child(code().text(format!("ferro install {}", package.name))),
             )
-            .child(p().class("pkg__meta pkg__meta--dim").text(format!(
-                "{} {} · {} {}",
-                t.catalog_commands,
-                package.commands.join(", "),
-                t.catalog_license,
-                package.license
-            )));
+            .child(
+                p().class("pkg__meta pkg__meta--dim")
+                    .child(span().class("pkg__fact").text(format!(
+                        "{} {}",
+                        t.catalog_commands,
+                        package.commands.join(", ")
+                    )))
+                    .text(" · ")
+                    .child(
+                        span()
+                            .class("pkg__fact")
+                            .text(format!("{} {}", t.catalog_license, package.license)),
+                    ),
+            );
         if !built.is_empty() {
             card = card.child(p().class("pkg__built").text(format!(
                 "{} {}",
@@ -380,6 +406,25 @@ mod tests {
             assert!(command.run.starts_with("ferro "), "{}", command.name);
             assert!(command.run.contains(command.name), "{}", command.name);
             assert!(!command.out.is_empty(), "{}", command.name);
+        }
+    }
+
+    #[test]
+    fn every_package_is_described_in_every_language() {
+        for lang in crate::i18n::Lang::ALL {
+            let t = lang.texts();
+            if t.catalog_descriptions.is_empty() {
+                continue;
+            }
+            for package in &CATALOG {
+                assert_ne!(
+                    description(t, package),
+                    package.description,
+                    "{} in {}",
+                    package.name,
+                    lang.code()
+                );
+            }
         }
     }
 

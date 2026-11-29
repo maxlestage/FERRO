@@ -34,7 +34,8 @@ pub const CSS: &str = r###"
 .catalog{display:grid;gap:16px;min-width:0}
 .catalog__bar{display:grid;gap:10px}
 .catalog__search{width:100%;min-width:0;min-height:48px;padding:12px 16px;border:1px solid var(--line-2);border-radius:14px;background:rgba(255,232,208,.04);color:var(--text);font:inherit;font-size:16px;transition:border-color .2s,box-shadow .3s}
-.catalog__search::placeholder{color:var(--dim)}
+.catalog__search::placeholder{color:var(--dim);text-overflow:ellipsis}
+.catalog__search{text-overflow:ellipsis}
 .catalog__search:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 3px rgba(255,178,63,.18)}
 .catalog__count{color:var(--muted);font-family:var(--mono);font-size:13px}
 .catalog__list{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0;padding:0;list-style:none}
@@ -396,4 +397,5 @@ pub const CSS: &str = r###"
 .doc .guide__get{margin-top:16px}
 .doc a.btn.guide__get .icon{transform:none}
 @media (min-width:760px){.guide__toc ol{grid-template-columns:1fr 1fr;column-gap:28px}}
+.pkg__fact{white-space:nowrap}
 "###;

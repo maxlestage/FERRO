@@ -661,8 +661,8 @@ fn security(ctx: &Ctx) -> Element {
                                 .child(span().class("vault__algo").text("sha256"))
                                 .child(
                                     code()
-                                        .attr("data-scramble", "9f2c41d07ab35e68c1b0")
-                                        .text("9f2c41d07ab35e68c1b0"),
+                                        .attr("data-scramble", "9f2c41d0…68c1b0e3")
+                                        .text("9f2c41d0…68c1b0e3"),
                                 ),
                         )
                         .child(
