@@ -73,6 +73,14 @@ pub enum Error {
         "registry `{0}` is not signed, and security.require_signatures is on: add it with --key <public key>"
     )]
     SignatureRequired(String),
+    #[error("bundle {origin}: {problem}")]
+    Bundle { origin: String, problem: String },
+    #[error("{name} {version} of the bundle cannot be reproduced: {problem}")]
+    BundleChanged {
+        name: String,
+        version: String,
+        problem: String,
+    },
     #[error("{name} cannot be installed: {reason}")]
     Policy { name: String, reason: String },
     #[error("`{0}` is not a host name (e.g. github.com)")]

@@ -37,11 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.10.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.11.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
-> not, and audits what it installed. It is young: the catalog is small, and bundles,
-> services and the TUI are the next phases of the
+> not, and audits what it installed. It is young: the catalog is small, and services,
+> the TUI and a stable release are the next phases of the
 > [roadmap](docs/development/README.md#roadmap).
 
 ## What FERRO does
@@ -51,6 +51,7 @@ Installing ripgrep...
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first |
 | **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, isolated (bubblewrap, sandbox-exec: no network, no writes outside); commands shown and accepted first (`--yes`) |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
+| **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version |
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them |
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files |

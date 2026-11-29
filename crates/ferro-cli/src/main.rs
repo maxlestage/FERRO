@@ -12,7 +12,7 @@ use ferro_core::{Ferro, InstallOptions, Status, Target};
 use ferro_logging::Verbosity;
 use serde_json::json;
 
-use args::{CacheCommand, Cli, Command, ConfigCommand, KeyCommand, TapCommand};
+use args::{BundleCommand, CacheCommand, Cli, Command, ConfigCommand, KeyCommand, TapCommand};
 use output::Output;
 
 fn main() -> ExitCode {
@@ -425,6 +425,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             TapCommand::Sign { .. } => unreachable!("handled above"),
         },
         Command::Key { .. } => unreachable!("handled above"),
+        Command::Bundle { command } => return bundle(&mut ferro, command, out),
         Command::History { limit } => {
             let history = ferro.history(*limit)?;
             if out.json {
@@ -525,6 +526,86 @@ fn accept(accepted: bool, out: &mut Output) -> Result<(), ferro_core::Error> {
     } else {
         Err(ferro_core::Error::BuildNotAccepted)
     }
+}
+
+/// `ferro bundle …`
+fn bundle(
+    ferro: &mut Ferro,
+    command: &BundleCommand,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    match command {
+        BundleCommand::Export { file } => {
+            let bundle = ferro.bundle_export()?;
+            let text = bundle.to_toml();
+            if file.as_os_str() == "-" {
+                print!("{text}");
+            } else {
+                std::fs::write(file, &text).map_err(|source| ferro_core::Error::Io {
+                    action: "write",
+                    path: file.display().to_string(),
+                    source,
+                })?;
+                if out.json {
+                    out.json(&json!({ "file": file, "packages": bundle.packages.len(), "taps": bundle.taps.len() }));
+                } else {
+                    out.done(
+                        &file.display().to_string(),
+                        &format!(
+                            "written: {} package(s), {} registr(y/ies)",
+                            bundle.packages.len(),
+                            bundle.taps.len()
+                        ),
+                    );
+                }
+            }
+        }
+        BundleCommand::Diff { file } => {
+            let bundle = ferro_core::Bundle::load(file)?;
+            let diff = ferro.bundle_diff(&bundle)?;
+            if out.json {
+                out.json(&diff);
+            } else {
+                out.bundle_diff(&diff);
+            }
+            if !diff.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        BundleCommand::Import { file, dry_run, yes }
+        | BundleCommand::Sync {
+            file, dry_run, yes, ..
+        } => {
+            let prune = matches!(command, BundleCommand::Sync { prune: true, .. });
+            let bundle = ferro_core::Bundle::load(file)?;
+            out.banner();
+            let diff = ferro.bundle_diff(&bundle)?;
+            if *dry_run {
+                if out.json {
+                    out.json(&diff);
+                } else {
+                    out.bundle_diff(&diff);
+                    out.line("Dry run: nothing was changed.");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let added = ferro.bundle_add_taps(&bundle)?;
+            for tap in &added {
+                out.done(tap, "registry added");
+            }
+            let plan = ferro.plan_bundle(&bundle)?;
+            out.plan(&plan, false);
+            confirm_builds(ferro, &plan, *yes, out)?;
+            let mut synced = ferro.bundle_sync(&bundle, prune, out)?;
+            synced.taps_added = added;
+            if out.json {
+                out.json(&synced);
+            } else {
+                out.synced(&synced);
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `ferro update` and `ferro tap update`: fails when a registry could not be refreshed.

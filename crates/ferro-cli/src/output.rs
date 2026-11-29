@@ -457,6 +457,71 @@ impl Output {
         }
     }
 
+    /// How the installed packages differ from a bundle.
+    pub fn bundle_diff(&self, diff: &ferro_core::BundleDiff) {
+        if diff.is_empty() {
+            self.line("The installed packages are those of the bundle.");
+            return;
+        }
+        for (name, version) in &diff.missing {
+            self.line(&format!(
+                "{} {name:<14} {version:<10} missing",
+                self.paint(GREEN, "+")
+            ));
+        }
+        for (name, installed, wanted) in &diff.different {
+            self.line(&format!(
+                "{} {name:<14} {installed} → {wanted}",
+                self.paint(YELLOW, "~")
+            ));
+        }
+        for (name, version) in &diff.extra {
+            self.line(&format!(
+                "{} {name:<14} {version:<10} not in the bundle",
+                self.paint(RED, "-")
+            ));
+        }
+        for (name, pinned) in &diff.pins {
+            self.line(&format!(
+                "{} {name:<14} {}",
+                self.paint(YELLOW, "~"),
+                if *pinned {
+                    "pinned in the bundle"
+                } else {
+                    "not pinned in the bundle"
+                }
+            ));
+        }
+    }
+
+    /// What `ferro bundle import` or `sync` did.
+    pub fn synced(&self, synced: &ferro_core::Synced) {
+        for package in &synced.installed {
+            self.done(package, "installed");
+        }
+        for name in &synced.removed {
+            self.done(name, "removed (not in the bundle)");
+        }
+        for name in &synced.pinned {
+            self.done(name, "pinned");
+        }
+        for name in &synced.unpinned {
+            self.done(name, "unpinned");
+        }
+        self.line(&self.paint(
+            BOLD,
+            &if synced.installed.is_empty() && synced.removed.is_empty() {
+                "Nothing to install: the environment already matches the bundle.".to_owned()
+            } else {
+                format!(
+                    "{} package(s) installed, {} removed: the environment matches the bundle.",
+                    synced.installed.len(),
+                    synced.removed.len()
+                )
+            },
+        ));
+    }
+
     /// The trust policy of a registry.
     pub fn policy(&self, tap: &ferro_model::Tap) {
         let row = |label: &str, value: String| self.line(&format!("{label:<14} {value}"));
