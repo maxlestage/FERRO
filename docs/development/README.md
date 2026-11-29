@@ -50,19 +50,42 @@ commands and audits the installation.
 | Package | Version | Licence | Linux x86_64 / arm64 | macOS Intel / Apple Silicon |
 |---|---|---|---|---|
 | bat | 0.27.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| bottom (`btm`) | 0.15.0 | MIT | binary / binary | binary / binary |
 | delta | 0.23.0 | MIT | binary / binary | **built** / binary |
+| deno | 2.9.8 | MIT | binary / binary | binary / binary |
+| dust | 1.2.8 | Apache-2.0 | binary / binary | binary / binary |
 | eza | 0.23.5 | EUPL-1.2 | binary / binary | **built** / **built** |
 | fd | 10.5.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | fzf | 0.75.0 | MIT | binary / binary | binary / binary |
+| go (`go`, `gofmt`) | 1.27.4 | BSD-3-Clause | binary / binary | binary / binary |
 | hyperfine | 2.0.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | jq | 1.8.2 | MIT | binary / binary | binary / binary |
 | just | 1.59.0 | CC0-1.0 | binary / binary | binary / binary |
-| ripgrep | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
+| lazygit | 0.66.3 | MIT | binary / binary | binary / binary |
+| procs | 0.14.12 | MIT | binary / binary | binary / binary |
+| ripgrep (`rg`) | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
+| ruff | 0.17.6 | MIT | binary / binary | binary / binary |
 | starship | 1.27.0 | ISC | binary / binary | binary / binary |
+| tealdeer (`tldr`) | 1.9.1 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| tokei | 15.0.0 | MIT OR Apache-2.0 | **built** / **built** | **built** / **built** |
+| tree | 2.3.2 | GPL-2.0-or-later | **built** / **built** | **built** / **built** |
+| uv (`uv`, `uvx`) | 0.13.10 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| watchexec | 2.8.0 | Apache-2.0 | binary / binary | binary / binary |
+| xh | 0.26.3 | MIT | binary / binary | binary / binary |
+| yazi (`yazi`, `ya`) | 26.9.1 | MIT | binary / binary | binary / binary |
+| zellij | 0.46.1 | MIT | binary / binary | binary / binary |
 | zoxide | 0.10.0 | MIT | binary / binary | binary / binary |
 
-"Built": the project publishes no binary for that platform; FERRO builds it from the
-crates.io package, isolated, after showing the build and having it accepted.
+"Built": the project publishes no binary for that platform; FERRO builds it from
+source (the crates.io package of a Rust tool, the source archive of tree), isolated,
+after showing the build and having it accepted. Every digest was computed from the
+published file and compared with what the project publishes: a checksums file
+(fzf, just, lazygit, watchexec), a `.sha256` per file (starship, tealdeer, ruff, uv,
+deno), the digest of the executable inside (zellij), the digests GitHub shows for
+each file (dust, procs, bottom, yazi) or the table of go.dev (Go). On Linux, the
+binaries are static, except deno (both architectures) and delta and eza on arm64,
+which are linked against the GNU C library: the projects publish no static build
+of them.
 
 ## Roadmap
 
@@ -88,7 +111,7 @@ The specification is done. What comes next, in this order:
 
 | Phase | Content | State |
 |---|---|---|
-| 11. Catalog | 15 to 20 essential tools first, then a second wave; each one checked (licence, binaries, platforms, dependencies, reproducibility) and installed by the CI on the four platforms | Started (0.15): fzf, eza, zoxide, delta, hyperfine, just, starship (11 packages). Next wave: tree, dust, procs, bottom, tokei, tealdeer, watchexec, zellij, lazygit, xh, yazi, ruff, deno, uv, go |
+| 11. Catalog | 15 to 20 essential tools first, then a second wave; each one checked (licence, binaries, platforms, dependencies, reproducibility) and installed by the CI on the four platforms | **Done (0.16)**: first wave fzf, eza, zoxide, delta, hyperfine, just, starship (0.15); second wave tree, dust, procs, bottom, tokei, tealdeer, watchexec, zellij, lazygit, xh, yazi, ruff, deno, uv, go (0.16): 26 packages |
 | 12. Site v2 | The website shows FERRO as it is: installation, features, the catalog with a search, a terminal demonstration, architecture, security (guarantees and limits), measured benchmarks, documentation, roadmap, FAQ, and what each version brought (without releases) | |
 | 13. Performance | Parallel downloads, a smarter cache, faster resolution and installation, measured | |
 | 14. Security, further | Builds that cannot read sensitive files where the system allows it, delegated keys and several signatures, provenance of sources | |

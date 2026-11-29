@@ -431,7 +431,7 @@ bin = ["{name}"]
         let set = RegistrySet::official();
         assert!(set.warnings().is_empty(), "{:?}", set.warnings());
         assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
-        assert!(OFFICIAL.len() >= 11);
+        assert!(OFFICIAL.len() >= 26);
         for (_, formula) in set.formulas() {
             let name = &formula.package.name;
             let buildable = formula.build.is_some() && formula.source.is_some();

@@ -265,6 +265,14 @@ impl Extractor {
             let mut entry = entry.map_err(corrupt)?;
             let raw = entry.path().map_err(corrupt)?.into_owned();
             let kind = entry.header().entry_type();
+            // Metadata of the archive itself, not a file: `git archive` writes a
+            // global PAX header (`pax_global_header`, the commit id).
+            if matches!(
+                kind,
+                tar::EntryType::XGlobalHeader | tar::EntryType::XHeader
+            ) {
+                continue;
+            }
             let unsupported = |kind| ArchiveError::UnsupportedEntry {
                 entry: raw.display().to_string(),
                 kind,
@@ -393,6 +401,40 @@ mod tests {
                     .contains("echo tool")
             );
         }
+    }
+
+    /// Archives made by `git archive` (GitHub, GitLab) start with a global PAX
+    /// header: metadata, skipped; the files are extracted.
+    #[test]
+    fn a_global_pax_header_is_metadata() {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut global = tar::Header::new_ustar();
+        let comment = b"52 comment=0123456789abcdef0123456789abcdef01234567\n";
+        global.set_path("pax_global_header").unwrap();
+        global.set_entry_type(tar::EntryType::XGlobalHeader);
+        global.set_size(comment.len() as u64);
+        global.set_cksum();
+        builder.append(&global, &comment[..]).unwrap();
+        let mut file = tar::Header::new_ustar();
+        file.set_path("tool-1.0/README").unwrap();
+        file.set_size(4);
+        file.set_mode(0o644);
+        file.set_cksum();
+        builder.append(&file, &b"read"[..]).unwrap();
+        let tar = builder.into_inner().unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, &tar).unwrap();
+        let (dir, result) = unpack(
+            &gz.finish().unwrap(),
+            ArchiveFormat::TarGz,
+            &Options::default(),
+        );
+        assert_eq!(result.unwrap().files, 1);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("out/tool-1.0/README")).unwrap(),
+            "read"
+        );
+        assert!(!dir.path().join("out/pax_global_header").exists());
     }
 
     #[test]
