@@ -141,6 +141,8 @@ pub struct Texts {
     pub install: Head,
     pub sources: [(&'static str, &'static str); 5],
     pub steps: [&'static str; 4],
+    pub get_title: &'static str,
+    pub get_note: &'static str,
     pub resolver: Head,
     pub resolver_list: [&'static str; 8],
     pub resolver_aria: &'static str,
@@ -152,6 +154,8 @@ pub struct Texts {
     pub security: Head,
     pub security_list: [&'static str; 11],
     pub verified: &'static str,
+    pub limits_title: &'static str,
+    pub limits: [&'static str; 5],
     pub services: Head,
     /// Running, stopped.
     pub service_states: [&'static str; 2],
@@ -165,8 +169,17 @@ pub struct Texts {
     pub module_roles: [&'static str; 14],
     pub ecosystem: Head,
     pub product_roles: [&'static str; 7],
+    pub roadmap_title: &'static str,
+    /// Phase, state, what it is.
+    pub roadmap: [(&'static str, &'static str, &'static str); 5],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
+    pub history: Head,
+    /// Version, what it brought.
+    pub history_list: [(&'static str, &'static str); 16],
+    pub faq: Head,
+    /// Question, answer.
+    pub faq_list: [(&'static str, &'static str); 8],
 
     // ----- Call to action -----
     pub cta_title: &'static str,
@@ -397,6 +410,8 @@ pub const EN: Texts = Texts {
         ),
     ],
     steps: ["Resolve", "Download", "Verify", "Install"],
+    get_title: "Get FERRO",
+    get_note: "It needs Rust (rustup) to build. FERRO is proprietary: no prebuilt binary is published, and no release.",
     resolver: Head {
         label: "Dependencies",
         title: "An engine that resolves the whole tree.",
@@ -470,6 +485,14 @@ pub const EN: Texts = Texts {
         "Trust policies per registry",
     ],
     verified: "Integrity verified",
+    limits_title: "What FERRO does not guarantee",
+    limits: [
+        "An isolated build can still read your files: isolation limits what it changes and reaches, not what it reads.",
+        "A registry added without a key is trusted as you trust its author and its server.",
+        "A signed registry has one key at a time: no delegated roles, no thresholds of several keys.",
+        "The audit compares files with FERRO's own database: someone who can change both can hide a change.",
+        "A service runs with your rights, without the isolation of builds.",
+    ],
     services: Head {
         label: "Services",
         title: "Your services, one command away.",
@@ -545,6 +568,34 @@ pub const EN: Texts = Texts {
         "Export, import, diff and sync an environment",
         "ferro ui: packages, upgrades and services",
     ],
+    roadmap_title: "What comes next",
+    roadmap: [
+        (
+            "11 · Catalog",
+            "Done",
+            "26 official packages, each verified and installed by the CI on four platforms.",
+        ),
+        (
+            "12 · Site v2",
+            "In progress",
+            "This site, true to FERRO as it is: catalog, FAQ, history, limits.",
+        ),
+        (
+            "13 · Performance",
+            "Next",
+            "Parallel downloads, a smarter cache, measured speed.",
+        ),
+        (
+            "14 · Security",
+            "Next",
+            "Builds that cannot read sensitive files, delegated keys, provenance of sources.",
+        ),
+        (
+            "15 · Profiles",
+            "Next",
+            "Environments per project or machine; several versions side by side.",
+        ),
+    ],
     platforms: Head {
         label: "Platforms",
         title: "macOS and Linux first.",
@@ -565,6 +616,92 @@ pub const EN: Texts = Texts {
             "Windows",
             "Not planned",
             "FERRO is made for macOS and Linux.",
+        ),
+    ],
+    history: Head {
+        label: "History",
+        title: "Sixteen versions, one feature at a time.",
+        lead: "What each version of FERRO brought. FERRO publishes no release: the versions live in its repository.",
+    },
+    history_list: [
+        (
+            "0.1",
+            "Install, uninstall, list, info; SHA-256, safe extraction, transactions, SQLite, doctor.",
+        ),
+        (
+            "0.2",
+            "search, outdated, upgrade, pin, autoremove, cleanup, cache.",
+        ),
+        (
+            "0.3",
+            "Registries: tap with Git, archives and directories; update.",
+        ),
+        ("0.4", "A snapshot of every operation, and rollback."),
+        (
+            "0.5",
+            "The resolver: version requirements, conflicts explained.",
+        ),
+        (
+            "0.6",
+            "Builds from source: Cargo, Make, CMake, Meson, shown and accepted.",
+        ),
+        ("0.7", "Registries signed with Ed25519; keys."),
+        (
+            "0.8",
+            "Provenance, ferro audit, dependencies audited in the CI.",
+        ),
+        (
+            "0.9",
+            "Isolated builds: bubblewrap on Linux, sandbox-exec on macOS.",
+        ),
+        ("0.10", "Trust policies per registry; key rotation."),
+        ("0.11", "Bundles: export, import, diff, sync."),
+        (
+            "0.12",
+            "Completions for five shells; formula new, check, digest.",
+        ),
+        ("0.13", "Services, through systemd and launchd."),
+        ("0.14", "ferro ui, the interface in the terminal."),
+        ("0.15", "The catalog grows: 11 packages."),
+        ("0.16", "26 official packages."),
+    ],
+    faq: Head {
+        label: "FAQ",
+        title: "Questions people ask.",
+        lead: "Short answers, true to FERRO 0.16.",
+    },
+    faq_list: [
+        (
+            "Is FERRO free software?",
+            "No. FERRO is proprietary: all rights reserved. No right to use, copy, modify or distribute it is granted without the written permission of its author.",
+        ),
+        (
+            "Does FERRO replace Homebrew?",
+            "FERRO is an independent project, not affiliated with Homebrew. It lives in its own directory, ~/.ferro, and can sit next to any other package manager.",
+        ),
+        (
+            "Which systems does it run on?",
+            "macOS and Linux, on Intel (x86_64) and ARM (Apple Silicon, ARM64). Windows is not planned.",
+        ),
+        (
+            "Does it need root?",
+            "Never. Everything lives in ~/.ferro, with your rights; services run for your user.",
+        ),
+        (
+            "How do I know I got the right file?",
+            "Every artifact has a SHA-256 in its formula, downloads are HTTPS only, and a registry can be signed with Ed25519: a changed file, an old copy or an expired signature is refused.",
+        ),
+        (
+            "What if an installation fails halfway?",
+            "Every installation is a transaction: on failure, what was done is undone and the previous version is put back. Any operation can be undone later with ferro rollback.",
+        ),
+        (
+            "Can I add my own packages?",
+            "Yes: ferro formula new writes a formula to fill in, ferro formula check checks it, and a directory, a Git repository or an archive of formulas becomes a registry with ferro tap add; ferro tap sign signs it.",
+        ),
+        (
+            "Are builds from source safe?",
+            "Their commands are shown and must be accepted; they run isolated, without network and without writing outside their directory, where the system allows it. They can still read your files: build what you trust.",
         ),
     ],
     cta_title: "Forge your environment.",
@@ -830,6 +967,8 @@ pub const FR: Texts = Texts {
         ("Registres", "Git, archive ou dossier local, signés ou non."),
     ],
     steps: ["Résoudre", "Télécharger", "Vérifier", "Installer"],
+    get_title: "Obtenir FERRO",
+    get_note: "Il faut Rust (rustup) pour le compiler. FERRO est propriétaire : aucun binaire précompilé n'est publié, et aucune release.",
     resolver: Head {
         label: "Dépendances",
         title: "Un moteur qui résout tout l'arbre.",
@@ -903,6 +1042,14 @@ pub const FR: Texts = Texts {
         "Politiques de confiance par registre",
     ],
     verified: "Intégrité vérifiée",
+    limits_title: "Ce que FERRO ne garantit pas",
+    limits: [
+        "Une compilation isolée peut encore lire vos fichiers : l'isolation limite ce qu'elle modifie et joint, pas ce qu'elle lit.",
+        "Un registre ajouté sans clé est digne de confiance comme son auteur et son serveur.",
+        "Un registre signé a une seule clé à la fois : pas de rôles délégués, pas de seuils de plusieurs clés.",
+        "L'audit compare les fichiers à la base de données de FERRO : qui peut modifier les deux peut masquer un changement.",
+        "Un service tourne avec vos droits, sans l'isolation des compilations.",
+    ],
     services: Head {
         label: "Services",
         title: "Vos services, à une commande près.",
@@ -981,6 +1128,34 @@ pub const FR: Texts = Texts {
         "Exporter, importer, comparer et synchroniser un environnement",
         "ferro ui : paquets, mises à niveau et services",
     ],
+    roadmap_title: "La suite",
+    roadmap: [
+        (
+            "11 · Catalogue",
+            "Fait",
+            "26 paquets officiels, chacun vérifié et installé par la CI sur quatre plateformes.",
+        ),
+        (
+            "12 · Site v2",
+            "En cours",
+            "Ce site, fidèle à FERRO tel qu'il est : catalogue, FAQ, historique, limites.",
+        ),
+        (
+            "13 · Performances",
+            "Ensuite",
+            "Téléchargements en parallèle, cache plus fin, vitesse mesurée.",
+        ),
+        (
+            "14 · Sécurité",
+            "Ensuite",
+            "Des compilations qui ne lisent pas les fichiers sensibles, clés déléguées, provenance des sources.",
+        ),
+        (
+            "15 · Profils",
+            "Ensuite",
+            "Des environnements par projet ou par machine ; plusieurs versions côte à côte.",
+        ),
+    ],
     platforms: Head {
         label: "Plateformes",
         title: "macOS et Linux d'abord.",
@@ -1001,6 +1176,95 @@ pub const FR: Texts = Texts {
             "Windows",
             "Non prévu",
             "FERRO est fait pour macOS et Linux.",
+        ),
+    ],
+    history: Head {
+        label: "Historique",
+        title: "Seize versions, une fonctionnalité à la fois.",
+        lead: "Ce que chaque version de FERRO a apporté. FERRO ne publie pas de release : les versions vivent dans son dépôt.",
+    },
+    history_list: [
+        (
+            "0.1",
+            "Installer, désinstaller, lister, informer ; SHA-256, extraction sûre, transactions, SQLite, doctor.",
+        ),
+        (
+            "0.2",
+            "search, outdated, upgrade, pin, autoremove, cleanup, cache.",
+        ),
+        (
+            "0.3",
+            "Registres : tap avec Git, archives et dossiers ; update.",
+        ),
+        ("0.4", "Un instantané de chaque opération, et rollback."),
+        (
+            "0.5",
+            "Le résolveur : contraintes de version, conflits expliqués.",
+        ),
+        (
+            "0.6",
+            "Compilation depuis les sources : Cargo, Make, CMake, Meson, montrée et acceptée.",
+        ),
+        ("0.7", "Registres signés en Ed25519 ; clés."),
+        (
+            "0.8",
+            "Provenance, ferro audit, dépendances auditées par la CI.",
+        ),
+        (
+            "0.9",
+            "Compilations isolées : bubblewrap sous Linux, sandbox-exec sous macOS.",
+        ),
+        (
+            "0.10",
+            "Politiques de confiance par registre ; changement de clé.",
+        ),
+        ("0.11", "Bundles : export, import, diff, sync."),
+        (
+            "0.12",
+            "Complétion pour cinq shells ; formula new, check, digest.",
+        ),
+        ("0.13", "Services, via systemd et launchd."),
+        ("0.14", "ferro ui, l'interface dans le terminal."),
+        ("0.15", "Le catalogue grandit : 11 paquets."),
+        ("0.16", "26 paquets officiels."),
+    ],
+    faq: Head {
+        label: "FAQ",
+        title: "Les questions qu'on se pose.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.16.",
+    },
+    faq_list: [
+        (
+            "FERRO est-il un logiciel libre ?",
+            "Non. FERRO est propriétaire : tous droits réservés. Aucun droit d'utilisation, de copie, de modification ou de distribution n'est accordé sans l'autorisation écrite de son auteur.",
+        ),
+        (
+            "FERRO remplace-t-il Homebrew ?",
+            "FERRO est un projet indépendant, sans lien avec Homebrew. Il vit dans son propre dossier, ~/.ferro, et peut cohabiter avec n'importe quel autre gestionnaire de paquets.",
+        ),
+        (
+            "Sur quels systèmes fonctionne-t-il ?",
+            "macOS et Linux, sur Intel (x86_64) et ARM (Apple Silicon, ARM64). Windows n'est pas prévu.",
+        ),
+        (
+            "Faut-il les droits root ?",
+            "Jamais. Tout vit dans ~/.ferro, avec vos droits ; les services tournent pour votre utilisateur.",
+        ),
+        (
+            "Comment savoir que j'ai le bon fichier ?",
+            "Chaque artefact a un SHA-256 dans sa formule, les téléchargements se font en HTTPS uniquement, et un registre peut être signé en Ed25519 : un fichier modifié, une ancienne copie ou une signature expirée sont refusés.",
+        ),
+        (
+            "Et si une installation échoue en cours de route ?",
+            "Chaque installation est une transaction : en cas d'échec, ce qui a été fait est défait et la version précédente remise en place. Toute opération peut être annulée plus tard avec ferro rollback.",
+        ),
+        (
+            "Puis-je ajouter mes propres paquets ?",
+            "Oui : ferro formula new écrit une formule à compléter, ferro formula check la vérifie, et un dossier, un dépôt Git ou une archive de formules devient un registre avec ferro tap add ; ferro tap sign le signe.",
+        ),
+        (
+            "Les compilations depuis les sources sont-elles sûres ?",
+            "Leurs commandes sont montrées et doivent être acceptées ; elles tournent isolées, sans réseau et sans écrire hors de leur dossier, là où le système le permet. Elles peuvent encore lire vos fichiers : compilez ce en quoi vous avez confiance.",
         ),
     ],
     cta_title: "Forgez votre environnement.",
@@ -1266,6 +1530,8 @@ pub const ES: Texts = Texts {
         ("Registros", "Git, archivo o carpeta local, firmados o no."),
     ],
     steps: ["Resolver", "Descargar", "Verificar", "Instalar"],
+    get_title: "Obtener FERRO",
+    get_note: "Necesita Rust (rustup) para compilarse. FERRO es propietario: no se publica ningún binario precompilado ni ninguna release.",
     resolver: Head {
         label: "Dependencias",
         title: "Un motor que resuelve todo el árbol.",
@@ -1339,6 +1605,14 @@ pub const ES: Texts = Texts {
         "Políticas de confianza por registro",
     ],
     verified: "Integridad verificada",
+    limits_title: "Lo que FERRO no garantiza",
+    limits: [
+        "Una compilación aislada todavía puede leer tus archivos: el aislamiento limita lo que cambia y alcanza, no lo que lee.",
+        "Un registro añadido sin clave es tan fiable como su autor y su servidor.",
+        "Un registro firmado tiene una sola clave a la vez: sin roles delegados ni umbrales de varias claves.",
+        "La auditoría compara los archivos con la base de datos de FERRO: quien pueda cambiar ambos puede ocultar un cambio.",
+        "Un servicio se ejecuta con tus permisos, sin el aislamiento de las compilaciones.",
+    ],
     services: Head {
         label: "Servicios",
         title: "Tus servicios, a un comando de distancia.",
@@ -1414,6 +1688,34 @@ pub const ES: Texts = Texts {
         "Exportar, importar, comparar y sincronizar un entorno",
         "ferro ui: paquetes, actualizaciones y servicios",
     ],
+    roadmap_title: "Lo que viene",
+    roadmap: [
+        (
+            "11 · Catálogo",
+            "Hecho",
+            "26 paquetes oficiales, cada uno verificado e instalado por la CI en cuatro plataformas.",
+        ),
+        (
+            "12 · Sitio v2",
+            "En curso",
+            "Este sitio, fiel a FERRO tal como es: catálogo, preguntas, historial, límites.",
+        ),
+        (
+            "13 · Rendimiento",
+            "Después",
+            "Descargas en paralelo, una caché más fina, velocidad medida.",
+        ),
+        (
+            "14 · Seguridad",
+            "Después",
+            "Compilaciones que no leen archivos sensibles, claves delegadas, procedencia del código fuente.",
+        ),
+        (
+            "15 · Perfiles",
+            "Después",
+            "Entornos por proyecto o por máquina; varias versiones a la vez.",
+        ),
+    ],
     platforms: Head {
         label: "Plataformas",
         title: "macOS y Linux primero.",
@@ -1434,6 +1736,95 @@ pub const ES: Texts = Texts {
             "Windows",
             "No previsto",
             "FERRO está hecho para macOS y Linux.",
+        ),
+    ],
+    history: Head {
+        label: "Historial",
+        title: "Dieciséis versiones, una función cada vez.",
+        lead: "Lo que aportó cada versión de FERRO. FERRO no publica releases: las versiones viven en su repositorio.",
+    },
+    history_list: [
+        (
+            "0.1",
+            "Instalar, desinstalar, listar, informar; SHA-256, extracción segura, transacciones, SQLite, doctor.",
+        ),
+        (
+            "0.2",
+            "search, outdated, upgrade, pin, autoremove, cleanup, cache.",
+        ),
+        (
+            "0.3",
+            "Registros: tap con Git, archivos y carpetas; update.",
+        ),
+        ("0.4", "Una instantánea de cada operación, y rollback."),
+        (
+            "0.5",
+            "El resolutor: requisitos de versión, conflictos explicados.",
+        ),
+        (
+            "0.6",
+            "Compilación desde el código fuente: Cargo, Make, CMake, Meson, mostrada y aceptada.",
+        ),
+        ("0.7", "Registros firmados con Ed25519; claves."),
+        (
+            "0.8",
+            "Procedencia, ferro audit, dependencias auditadas en la CI.",
+        ),
+        (
+            "0.9",
+            "Compilaciones aisladas: bubblewrap en Linux, sandbox-exec en macOS.",
+        ),
+        (
+            "0.10",
+            "Políticas de confianza por registro; cambio de clave.",
+        ),
+        ("0.11", "Bundles: export, import, diff, sync."),
+        (
+            "0.12",
+            "Autocompletado para cinco shells; formula new, check, digest.",
+        ),
+        ("0.13", "Servicios, mediante systemd y launchd."),
+        ("0.14", "ferro ui, la interfaz en la terminal."),
+        ("0.15", "El catálogo crece: 11 paquetes."),
+        ("0.16", "26 paquetes oficiales."),
+    ],
+    faq: Head {
+        label: "Preguntas",
+        title: "Lo que la gente pregunta.",
+        lead: "Respuestas breves, fieles a FERRO 0.16.",
+    },
+    faq_list: [
+        (
+            "¿FERRO es software libre?",
+            "No. FERRO es propietario: todos los derechos reservados. No se concede ningún derecho de uso, copia, modificación o distribución sin la autorización escrita de su autor.",
+        ),
+        (
+            "¿FERRO sustituye a Homebrew?",
+            "FERRO es un proyecto independiente, sin relación con Homebrew. Vive en su propia carpeta, ~/.ferro, y puede convivir con cualquier otro gestor de paquetes.",
+        ),
+        (
+            "¿En qué sistemas funciona?",
+            "macOS y Linux, en Intel (x86_64) y ARM (Apple Silicon, ARM64). Windows no está previsto.",
+        ),
+        (
+            "¿Necesita root?",
+            "Nunca. Todo vive en ~/.ferro, con tus permisos; los servicios se ejecutan para tu usuario.",
+        ),
+        (
+            "¿Cómo sé que tengo el archivo correcto?",
+            "Cada artefacto tiene un SHA-256 en su fórmula, las descargas son solo por HTTPS y un registro puede firmarse con Ed25519: un archivo modificado, una copia antigua o una firma caducada se rechazan.",
+        ),
+        (
+            "¿Y si una instalación falla a medias?",
+            "Cada instalación es una transacción: si falla, se deshace lo hecho y se restaura la versión anterior. Cualquier operación puede deshacerse después con ferro rollback.",
+        ),
+        (
+            "¿Puedo añadir mis propios paquetes?",
+            "Sí: ferro formula new escribe una fórmula para completar, ferro formula check la comprueba, y una carpeta, un repositorio Git o un archivo de fórmulas se convierte en registro con ferro tap add; ferro tap sign lo firma.",
+        ),
+        (
+            "¿Son seguras las compilaciones desde el código fuente?",
+            "Sus comandos se muestran y deben aceptarse; se ejecutan aisladas, sin red y sin escribir fuera de su carpeta, donde el sistema lo permite. Todavía pueden leer tus archivos: compila lo que te inspire confianza.",
         ),
     ],
     cta_title: "Forja tu entorno.",
