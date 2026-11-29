@@ -13,8 +13,8 @@ const NAV: [&str; 5] = [
     "features",
     "commands",
     "security",
+    "catalog",
     "architecture",
-    "ecosystem",
 ];
 
 fn external(link: Element) -> Element {

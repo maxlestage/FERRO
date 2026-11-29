@@ -1,6 +1,23 @@
 //! What the site says that does not depend on the language: the commands and their
 //! sample sessions, the modules of the engine, the links.
 
+/// A package of the official catalog of FERRO (see `build.rs`).
+#[derive(Clone, Copy, Debug)]
+pub struct Package {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub description: &'static str,
+    pub license: &'static str,
+    pub homepage: &'static str,
+    pub categories: &'static [&'static str],
+    /// The commands it puts on the PATH.
+    pub commands: &'static [&'static str],
+    /// The platforms (`macos x86_64`…) where it is built from source.
+    pub built: &'static [&'static str],
+}
+
+include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
+
 /// The repository of the project.
 pub const REPO: &str = "https://github.com/maxlestage/FERRO";
 pub const ISSUES: &str = "https://github.com/maxlestage/FERRO/issues";
@@ -10,10 +27,11 @@ pub const AUTHOR_URL: &str = "https://github.com/maxlestage";
 pub const YEAR: &str = "2026";
 
 /// The sections of the home page, in order: their anchors.
-pub const SECTIONS: [&str; 15] = [
+pub const SECTIONS: [&str; 16] = [
     "vision",
     "features",
     "commands",
+    "catalog",
     "demo",
     "install",
     "resolver",
@@ -58,29 +76,29 @@ pub struct Command {
 
 use Kind::{Brand, Dim, Ok, Step, Sum, Text};
 
-/// The eighteen commands, in the order of the reference table.
+/// The eighteen commands of the explorer, in the order of the reference table. The
+/// sessions are written as FERRO prints them (`ferro` 0.16, official catalog).
 pub const COMMANDS: [Command; 18] = [
     Command {
         name: "install",
-        run: "ferro install git ripgrep fd",
+        run: "ferro install ripgrep fd bat",
         out: &[
             Line(Brand, "FERRO"),
             Line(Step, "Resolving packages..."),
-            Line(Step, "Downloading packages..."),
+            Line(Step, "Downloading ripgrep..."),
             Line(Step, "Verifying integrity..."),
             Line(Step, "Installing packages..."),
-            Line(Ok, "git       installed"),
-            Line(Ok, "ripgrep   installed"),
-            Line(Ok, "fd        installed"),
+            Line(Ok, "ripgrep   16.0.0 installed"),
+            Line(Ok, "fd        10.5.2 installed"),
+            Line(Ok, "bat       0.27.0 installed"),
             Line(Sum, "3 packages installed successfully."),
         ],
     },
     Command {
         name: "uninstall",
-        run: "ferro uninstall wget",
+        run: "ferro uninstall fd",
         out: &[
-            Line(Step, "Removing wget..."),
-            Line(Ok, "wget      uninstalled"),
+            Line(Ok, "fd        10.5.2 uninstalled"),
             Line(Sum, "1 package removed."),
         ],
     },
@@ -88,53 +106,55 @@ pub const COMMANDS: [Command; 18] = [
         name: "update",
         run: "ferro update",
         out: &[
-            Line(Step, "Syncing repositories..."),
-            Line(Ok, "official    up to date"),
-            Line(Ok, "community   index refreshed"),
-            Line(Sum, "Repositories are up to date."),
+            Line(Step, "Refreshing the registries..."),
+            Line(Ok, "community    28 formula(s), signature verified"),
         ],
     },
     Command {
         name: "upgrade",
         run: "ferro upgrade",
         out: &[
-            Line(Step, "Checking installed packages..."),
-            Line(Step, "Downloading packages..."),
-            Line(Step, "Verifying integrity..."),
-            Line(Ok, "git   upgraded"),
-            Line(Ok, "fd    upgraded"),
-            Line(Sum, "2 packages upgraded."),
+            Line(Step, "Looking for newer versions..."),
+            Line(Text, "  jq 1.8.2 (official), replaces 1.8.1"),
+            Line(Step, "Verifying integrity of jq..."),
+            Line(Ok, "jq        1.8.1 → 1.8.2"),
+            Line(Sum, "1 package upgraded."),
         ],
     },
     Command {
         name: "search",
         run: "ferro search python",
         out: &[
-            Line(Step, "Searching the catalog..."),
-            Line(Text, "python      The Python language"),
-            Line(Text, "pyenv       Python version manager"),
-            Line(Text, "pipx        Run Python apps in isolation"),
-            Line(Dim, "3 results"),
+            Line(
+                Text,
+                "ruff    0.17.6    An extremely fast Python linter and code formatter",
+            ),
+            Line(
+                Text,
+                "uv      0.13.10   An extremely fast Python package and project manager",
+            ),
+            Line(Dim, "2 packages"),
         ],
     },
     Command {
         name: "info",
         run: "ferro info ripgrep",
         out: &[
-            Line(Sum, "ripgrep"),
-            Line(Text, "Search directories for a regex pattern"),
-            Line(Dim, "License       Unlicense OR MIT"),
-            Line(Dim, "Depends on    pcre2"),
-            Line(Dim, "Platforms     macOS, Linux"),
+            Line(Sum, "ripgrep 16.0.0"),
+            Line(Text, "Recursively search directories for a regex pattern"),
+            Line(Dim, "License:       Unlicense OR MIT"),
+            Line(Dim, "Registry:      official"),
+            Line(Dim, "Platforms:     macos, linux · x86_64, aarch64"),
+            Line(Dim, "Commands:      rg"),
         ],
     },
     Command {
         name: "list",
         run: "ferro list",
         out: &[
-            Line(Text, "fd"),
-            Line(Text, "git"),
-            Line(Text, "ripgrep"),
+            Line(Text, "bat       0.27.0"),
+            Line(Text, "fzf       0.75.0"),
+            Line(Text, "ripgrep   16.0.0"),
             Line(Dim, "3 packages installed"),
         ],
     },
@@ -142,20 +162,20 @@ pub const COMMANDS: [Command; 18] = [
         name: "outdated",
         run: "ferro outdated",
         out: &[
-            Line(Step, "Comparing versions..."),
-            Line(Text, "git    a newer version is available"),
-            Line(Text, "node   a newer version is available"),
-            Line(Dim, "Run `ferro upgrade` to update them."),
+            Line(Text, "jq        1.8.1 → 1.8.2"),
+            Line(Dim, "Run `ferro upgrade` to upgrade them."),
         ],
     },
     Command {
         name: "doctor",
         run: "ferro doctor",
         out: &[
-            Line(Step, "Checking your system..."),
-            Line(Ok, "PATH is configured"),
-            Line(Ok, "Cache is healthy"),
-            Line(Ok, "No broken links"),
+            Line(Ok, "database       intact, schema 7"),
+            Line(Ok, "packages       3 installed, every command in place"),
+            Line(
+                Ok,
+                "build isolation bubblewrap: no network, writes only in the build directory",
+            ),
             Line(Sum, "Your system is ready to forge."),
         ],
     },
@@ -163,97 +183,96 @@ pub const COMMANDS: [Command; 18] = [
         name: "cleanup",
         run: "ferro cleanup",
         out: &[
-            Line(Step, "Looking for old files..."),
-            Line(Ok, "Old versions removed"),
-            Line(Ok, "Stale downloads removed"),
-            Line(Sum, "Disk space reclaimed."),
+            Line(Ok, "2 leftover(s) of interrupted operations removed"),
+            Line(Ok, "3 cached artifact(s) removed"),
+            Line(Sum, "18.3 MB freed."),
         ],
     },
     Command {
         name: "autoremove",
         run: "ferro autoremove",
         out: &[
-            Line(Step, "Looking for unused dependencies..."),
-            Line(Ok, "2 unused dependencies removed"),
+            Line(Ok, "oniguruma 6.9.10 uninstalled"),
+            Line(Sum, "1 package removed."),
         ],
     },
     Command {
         name: "pin",
-        run: "ferro pin node",
+        run: "ferro pin jq",
         out: &[
-            Line(Ok, "node pinned to its current version"),
-            Line(Dim, "It will be skipped by `ferro upgrade`."),
+            Line(Ok, "jq        pinned at 1.8.2"),
+            Line(Dim, "`ferro upgrade` leaves it alone."),
         ],
     },
     Command {
         name: "unpin",
-        run: "ferro unpin node",
-        out: &[
-            Line(Ok, "node unpinned"),
-            Line(Dim, "It will follow upgrades again."),
-        ],
+        run: "ferro unpin jq",
+        out: &[Line(Ok, "jq        unpinned")],
     },
     Command {
         name: "services",
-        run: "ferro services start postgresql",
+        run: "ferro services start web",
         out: &[
-            Line(Step, "Starting postgresql..."),
-            Line(Ok, "postgresql   started"),
+            Line(
+                Ok,
+                "web       started (running), log in ~/.ferro/logs/web.log",
+            ),
+            Line(Dim, "systemd (user) on Linux, launchd on macOS"),
         ],
     },
     Command {
         name: "tap",
-        run: "ferro tap add https://github.com/example/ferro-repo",
+        run: "ferro tap add community https://example.org/registry.git --key ed25519:…",
         out: &[
-            Line(Step, "Fetching the repository..."),
-            Line(Step, "Verifying metadata..."),
-            Line(Ok, "example/ferro-repo   tapped"),
+            Line(Step, "Fetching https://example.org/registry.git..."),
+            Line(Ok, "community    added, 28 formula(s), signed (version 4)"),
         ],
     },
     Command {
         name: "config",
-        run: "ferro config",
+        run: "ferro config list",
         out: &[
-            Line(Text, "Shows and edits the settings of FERRO:"),
-            Line(Dim, "cache, repositories, cleanup, downloads."),
+            Line(Text, "download.retries               3"),
+            Line(Text, "build.sandbox                  auto"),
+            Line(Text, "security.require_signatures    false"),
         ],
     },
     Command {
         name: "history",
         run: "ferro history",
         out: &[
-            Line(Text, "#3   install git ripgrep fd"),
-            Line(Text, "#2   tap community"),
-            Line(Text, "#1   update"),
-            Line(Dim, "3 operations"),
+            Line(Text, "#3   install   bat 0.27.0       done"),
+            Line(Text, "#2   install   fd 10.5.2        done"),
+            Line(Text, "#1   install   ripgrep 16.0.0   done"),
         ],
     },
     Command {
         name: "rollback",
         run: "ferro rollback",
         out: &[
-            Line(Step, "Rolling back operation #3..."),
-            Line(Ok, "Previous state restored"),
+            Line(Text, "Undoing #3: install bat 0.27.0"),
+            Line(Ok, "bat       0.27.0 uninstalled"),
+            Line(Sum, "Operation #3 undone."),
         ],
     },
 ];
 
 /// The modules of the engine, in the order of the architecture table.
 pub const MODULES: [&str; 14] = [
-    "CLI",
-    "Core",
-    "Resolver",
-    "Installer",
-    "Downloader",
-    "Registry",
-    "Formula Engine",
-    "Build Engine",
-    "Cache",
-    "Security",
-    "Services",
-    "Config",
-    "Database",
-    "Platform",
+    "ferro-cli",
+    "ferro-core",
+    "ferro-resolver",
+    "ferro-installer",
+    "ferro-downloader",
+    "ferro-registry",
+    "ferro-formula",
+    "ferro-build",
+    "ferro-cache",
+    "ferro-security",
+    "ferro-services",
+    "ferro-config",
+    "ferro-db",
+    "ferro-platform",
 ];
 
 /// The products of the ecosystem.
@@ -263,50 +282,59 @@ pub const PRODUCTS: [&str; 7] = [
 
 /// The commands of the repositories section.
 pub const TAP_COMMANDS: [&str; 4] = [
-    "ferro tap community",
-    "ferro tap add https://github.com/example/ferro-repo",
-    "ferro tap list",
-    "ferro tap remove community",
+    "ferro tap add community https://example.org/registry.git --key ed25519:…",
+    "ferro tap verify community",
+    "ferro tap policy community --builds deny",
+    "ferro tap sign ./my-registry --key signing.key",
 ];
 
 /// The commands of the services section.
 pub const SERVICE_COMMANDS: [&str; 5] = [
     "ferro services list",
-    "ferro services start postgresql",
-    "ferro services stop postgresql",
-    "ferro services restart redis",
-    "ferro services status nginx",
+    "ferro services start web",
+    "ferro services stop web",
+    "ferro services restart web",
+    "ferro services info web",
 ];
 
 pub const BUNDLE_COMMANDS: [&str; 3] = [
     "ferro bundle export",
     "ferro bundle import",
-    "ferro bundle sync",
+    "ferro bundle sync --prune",
 ];
 
-/// An illustrative formula, in TOML: `(key, value)` lines, sections with an empty value.
-pub const FORMULA: [(&str, &str); 21] = [
-    ("[formula]", ""),
+/// The formula of ripgrep, as in the official registry (one `[[binary]]` shown of
+/// four): `(key, value)` lines, sections with an empty value.
+pub const FORMULA: [(&str, &str); 20] = [
+    ("schema", "1"),
+    ("[package]", ""),
     ("name", "\"ripgrep\""),
-    ("version", "\"14.1.1\""),
-    ("description", "\"Search directories for a regex pattern\""),
-    ("homepage", "\"https://example.com/ripgrep\""),
+    ("version", "\"16.0.0\""),
+    (
+        "description",
+        "\"Recursively search directories for a regex pattern\"",
+    ),
+    ("homepage", "\"https://github.com/BurntSushi/ripgrep\""),
     ("license", "\"Unlicense OR MIT\""),
-    ("[source]", ""),
-    ("url", "\"https://example.com/ripgrep-14.1.1.tar.gz\""),
-    ("sha256", "\"…\""),
-    ("[dependencies]", ""),
-    ("build", "[\"rust\"]"),
-    ("runtime", "[\"pcre2\"]"),
-    ("[build]", ""),
-    ("run", "[\"cargo build --release\"]"),
-    ("[install]", ""),
-    ("bin", "[\"target/release/rg\"]"),
-    ("[test]", ""),
-    ("run", "[\"rg --version\"]"),
-    ("[platforms]", ""),
+    ("[platform]", ""),
     ("os", "[\"macos\", \"linux\"]"),
-    ("arch", "[\"arm64\", \"x86_64\"]"),
+    ("arch", "[\"x86_64\", \"aarch64\"]"),
+    ("[[binary]]", ""),
+    ("os", "\"linux\""),
+    ("arch", "\"x86_64\""),
+    (
+        "url",
+        "\"https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz\"",
+    ),
+    (
+        "sha256",
+        "\"54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0\"",
+    ),
+    ("strip_components", "1"),
+    ("[install]", ""),
+    ("bin", "[\"rg\"]"),
+    ("[test]", ""),
+    ("commands", "[\"rg --version\"]"),
 ];
 
 /// What this site is built with: the other projects of the author, and egui for the

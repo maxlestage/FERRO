@@ -30,6 +30,29 @@ pub const CSS: &str = r###"
 .feature.is-lit .feature__icon{transform:rotate(-8deg) scale(1.1);background:var(--grad);color:#1a0c04}
 @media (hover:hover){.feature:hover .feature__icon{transform:rotate(-8deg) scale(1.1);background:var(--grad);color:#1a0c04}}
 
+/* ----- Catalog ----- */
+.catalog{display:grid;gap:16px;min-width:0}
+.catalog__bar{display:grid;gap:10px}
+.catalog__search{width:100%;min-width:0;min-height:48px;padding:12px 16px;border:1px solid var(--line-2);border-radius:14px;background:rgba(255,232,208,.04);color:var(--text);font:inherit;font-size:16px;transition:border-color .2s,box-shadow .3s}
+.catalog__search::placeholder{color:var(--dim)}
+.catalog__search:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 3px rgba(255,178,63,.18)}
+.catalog__count{color:var(--muted);font-family:var(--mono);font-size:13px}
+.catalog__list{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0;padding:0;list-style:none}
+.pkg{display:grid;gap:8px;align-content:start;min-width:0;padding:16px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);overflow-wrap:anywhere;transition:border-color .25s,transform .35s var(--spring)}
+@media (hover:hover){.pkg:hover{border-color:var(--amber);transform:translateY(-2px)}}
+.pkg.is-hidden,.catalog__empty.is-hidden{display:none}
+.pkg__head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.pkg__name{font-size:1.1rem}
+.pkg__version{color:var(--amber);font-family:var(--mono);font-size:13px}
+.pkg__text{color:var(--muted);font-size:.95rem}
+.pkg__meta{font-size:13px;min-width:0}
+.pkg__meta code{display:inline-block;max-width:100%;padding:2px 8px;border-radius:8px;background:rgba(255,232,208,.06);font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
+.pkg__meta--dim{color:var(--dim);font-family:var(--mono)}
+.pkg__built{color:var(--amber);font-size:12.5px}
+.catalog__empty{color:var(--muted)}
+@media (min-width:640px){.catalog__bar{grid-template-columns:minmax(0,1fr) auto;align-items:center}.catalog__list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:1024px){.catalog__list{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
 /* ----- Commands ----- */
 .explorer{display:grid;gap:20px}
 .explorer__list{display:flex;flex-wrap:wrap;gap:8px}
