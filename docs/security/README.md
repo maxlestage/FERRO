@@ -57,6 +57,10 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   one already seen (rollback) and an expired one (frozen metadata) are refused, and
   the whole registry is left out. `security.require_signatures` leaves out every
   unsigned registry. Signing keys are created readable by their owner only.
+- **Several keys and a threshold.** A registry can be trusted with several keys, of
+  which a number must have signed its manifest (`ferro tap add --key … --key …
+  --threshold 2`; maintainers co-sign with `ferro tap sign --add`): one key lost or
+  stolen is not enough to change it. Each key counts once.
 - **Trust policies.** Each registry can be denied builds from source and limited to
   the hosts its artifacts may come from (`ferro tap policy`); refused packages are
   refused before anything is downloaded. The key of a signed registry is rotated
@@ -84,9 +88,9 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, so they are as trustworthy as the binary. Registries added
   without `--key` and formula files are trusted as you trust their author and the
-  HTTPS server they come from. A signed registry has one key at a time: there are no
-  delegated roles or thresholds of several keys, and a rotation (`ferro tap key`) is
-  decided by you, not announced by the registry. Artifacts are authenticated through
+  HTTPS server they come from. Keys sign the whole registry: there are no delegated
+  roles limited to some packages, and a rotation (`ferro tap key`) is decided by you,
+  not announced by the registry. Artifacts are authenticated through
   the signed manifest that carries the digest of their formula (as TUF's targets
   metadata does), not by a signature of their own.
 - **Isolation where the system offers none.** Without bubblewrap (or where user
