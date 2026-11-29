@@ -23,9 +23,6 @@ pub const CSS: &str = r###"
 .nav__link--demo.is-active{background:var(--grad);border-color:transparent;color:#1a0c04}
 @media (hover:hover){.nav__link--demo:hover{background:rgba(255,178,63,.18);color:var(--gold)}}
 .site--app .nav{background:rgba(10,9,8,.92);border-bottom-color:var(--line)}
-.nav__github{display:none;place-items:center;width:42px;height:42px;border-radius:50%;border:1px solid var(--line-2);color:var(--muted);transition:color .25s,border-color .25s,transform .35s var(--spring)}
-.nav__github .icon{width:20px;height:20px}
-@media (hover:hover){.nav__github:hover{color:var(--text);border-color:var(--amber);transform:rotate(8deg)}}
 .nav__install{min-height:40px;padding:8px 14px;font-size:13.5px;gap:7px;animation:none}
 .nav__install .icon{width:16px;height:16px}
 .nav__install::after{display:none}
@@ -84,7 +81,6 @@ pub const CSS: &str = r###"
 @keyframes loader-out{0%{opacity:1;visibility:visible}100%{opacity:0;visibility:hidden;transform:translate3d(0,-4%,0)}}
 
 @media (min-width:480px){.lang--nav{display:inline-grid}}
-@media (min-width:640px){.nav__github{display:grid}}
 @media (min-width:1100px){
 .nav__links{display:flex;align-items:center;gap:2px;margin-right:12px}
 .burger{display:none}

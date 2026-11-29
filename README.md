@@ -78,7 +78,7 @@ Platforms: macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
 
 ## Install FERRO
 
-No Rust, no Cargo, no root (step by step, with the binaries by hand: the
+No Rust, no Cargo, no root (then the [usage guide](https://ferro-c71e6a3f34d3.herokuapp.com/en/guide/); step by step, with the binaries by hand: the
 [Install page](https://ferro-c71e6a3f34d3.herokuapp.com/en/install/), also on its
 [mirror](https://maxlestage.github.io/FERRO/en/install/)):
 

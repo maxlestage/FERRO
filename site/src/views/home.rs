@@ -6,15 +6,11 @@ use super::layout::layout;
 use super::{
     Ctx, checklist, command_list, copy_command, get_commands, head, reveal, section, split,
 };
-use crate::brand::{github, icon, wordmark};
+use crate::brand::{icon, wordmark};
 use crate::data::{
-    BUNDLE_COMMANDS, COMMANDS, FORMULA, MODULES, PRODUCTS, REPO, SERVICE_COMMANDS, TAP_COMMANDS,
+    BUNDLE_COMMANDS, COMMANDS, FORMULA, MODULES, PRODUCTS, SERVICE_COMMANDS, TAP_COMMANDS,
 };
 use crate::routes::{Page as PageKind, Route};
-
-fn external(link: Element) -> Element {
-    link.attr("target", "_blank").attr("rel", "noopener")
-}
 
 fn wrap() -> Element {
     div().class("wrap")
@@ -100,9 +96,10 @@ fn hero(ctx: &Ctx) -> Element {
                                         .child(span().text(t.demo_cta)),
                                 )
                                 .child(
-                                    external(a().class("btn btn--ghost").href(REPO))
-                                        .child(github())
-                                        .child(span().text(t.cta_github)),
+                                    a().class("btn btn--ghost")
+                                        .href(Route::new(ctx.lang(), PageKind::Guide).href())
+                                        .child(icon("book"))
+                                        .child(span().text(t.guide.nav)),
                                 ),
                         )
                         .child(
@@ -938,8 +935,8 @@ fn roadmap(ctx: &Ctx) -> Element {
                         .map(|(n, (phase, state, text))| {
                             reveal(
                                 li().class("roadmap__item")
-                                    .class_if("is-done", move || n <= 7)
-                                    .class_if("is-now", move || n == 8)
+                                    .class_if("is-done", move || n <= 8)
+                                    .class_if("is-now", move || n == 9)
                                     .child(
                                         p().class("roadmap__head")
                                             .child(span().class("roadmap__phase").text(*phase))
@@ -1055,10 +1052,17 @@ fn call(ctx: &Ctx) -> Element {
                 .child(
                     reveal(div().class("call__actions"), "up", 240)
                         .child(
-                            external(a().class("btn btn--fire btn--lg").href(REPO))
+                            a().class("btn btn--fire btn--lg")
+                                .href(Route::new(ctx.lang(), PageKind::Install).href())
                                 .attr("data-sparks", "")
-                                .child(github())
-                                .child(span().text(t.cta_follow)),
+                                .child(icon("download"))
+                                .child(span().text(t.get.cta)),
+                        )
+                        .child(
+                            a().class("btn btn--ghost btn--lg")
+                                .href(Route::new(ctx.lang(), PageKind::Guide).href())
+                                .child(icon("book"))
+                                .child(span().text(t.guide.nav)),
                         )
                         .child(
                             a().class("btn btn--ghost btn--lg")
