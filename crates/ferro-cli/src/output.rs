@@ -404,6 +404,22 @@ impl Output {
         row("Kind:", tap.kind.as_str().to_owned());
         row("Source:", tap.source.clone());
         row("Formulas:", info.formulas.to_string());
+        if tap.kind != ferro_model::TapKind::Embedded {
+            row(
+                "Policy:",
+                format!(
+                    "builds {}, artifacts from {}",
+                    if tap.allow_builds {
+                        "allowed"
+                    } else {
+                        "denied"
+                    },
+                    tap.hosts
+                        .as_ref()
+                        .map_or("any HTTPS host".to_owned(), |h| h.join(", "))
+                ),
+            );
+        }
         match &info.signature {
             Some(SignatureStatus::Valid(verified)) => row(
                 "Signature:",
@@ -439,6 +455,34 @@ impl Output {
         for warning in &info.warnings {
             row("Unusable:", warning.replace('\n', " "));
         }
+    }
+
+    /// The trust policy of a registry.
+    pub fn policy(&self, tap: &ferro_model::Tap) {
+        let row = |label: &str, value: String| self.line(&format!("{label:<14} {value}"));
+        self.line(&self.paint(BOLD, &tap.name));
+        row(
+            "Builds:",
+            if tap.allow_builds {
+                "allowed (each one shown and accepted)".to_owned()
+            } else {
+                "denied: precompiled packages only".to_owned()
+            },
+        );
+        row(
+            "Hosts:",
+            match &tap.hosts {
+                Some(hosts) => format!("{} (and their subdomains)", hosts.join(", ")),
+                None => "any HTTPS host".to_owned(),
+            },
+        );
+        row(
+            "Signature:",
+            match &tap.key {
+                Some(key) => format!("required, {key}"),
+                None => "none".to_owned(),
+            },
+        );
     }
 
     /// A registry that was signed, or whose signature holds.
