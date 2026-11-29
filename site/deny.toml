@@ -1,0 +1,22 @@
+# What the dependencies of the website may be: `cargo deny check advisories bans
+# sources`, run by the CI. The site is built on the Paquets framework (Active,
+# Memoire), taken from its Git repositories: licences are not checked here, they are
+# for the owner of those repositories to set.
+
+[graph]
+all-features = true
+
+[advisories]
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-org = { github = ["maxlestage"] }

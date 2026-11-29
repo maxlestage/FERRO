@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.7 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.8 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
 you add, signed or not.
 
@@ -22,6 +22,7 @@ ferro update                  # refresh the registries
 ferro history                 # what was done
 ferro rollback                # undo the last operation
 ferro doctor                  # is the installation healthy?
+ferro audit                   # are the installed files those FERRO installed?
 ferro config list             # the settings
 ferro version
 ```
@@ -113,7 +114,9 @@ needs and which ones were installed as dependencies.
 ## `ferro info <package>`
 
 The description, license, registry, platforms, dependencies, commands, the artifact
-for this machine with its SHA-256, and whether it is installed.
+for this machine with its SHA-256, and whether it is installed. For an installed
+package, its provenance: the registry, whether it was signed (and with which key),
+precompiled or built from source.
 
 ## `ferro search [query]`
 
@@ -275,6 +278,26 @@ first), when the package is pinned at another version, when another package need
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
 
+## `ferro audit [package]...`
+
+Checks the installed packages named, or all of them. At installation FERRO records
+the SHA-256 of every file of a package (and the target of every link); the audit
+compares the files on disk with it, and reports:
+
+| Finding | Status |
+|---|---|
+| A file changed, missing, or not installed by FERRO | failure (exit code `1`); `ferro install --force <package>` puts the files back |
+| A package installed by FERRO 0.7 or older (no digests recorded) | warning: reinstall it with `--force` to make it auditable |
+| Its registry removed, no longer verifying, or trusted with another key than it was signed with | warning |
+| Installed from an unsigned registry while `security.require_signatures` is on | warning |
+| Installed from a formula file | warning: nobody vouches for it but you |
+| Built from source | noted |
+
+Each line shows the provenance of the package: `community (signed by ed25519:…),
+precompiled`. `--json` gives the files and the provenance in full. A package
+restored by `ferro rollback` is recorded without a signing key: it comes from the
+formula FERRO kept, not from a registry.
+
 ## `ferro doctor`
 
 Checks the system, the directories, the configuration, the database, the `PATH`, the
@@ -310,7 +333,7 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.7 yet
+## Not in 0.8 yet
 
 `formula`, `services`, `bundle`, `ui` and `completions` belong to the next
 phases: see the

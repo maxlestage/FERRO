@@ -203,6 +203,7 @@ impl Ferro {
                     upgrade: true,
                     reverts: Some(id),
                     build: rollback.build,
+                    signed_by: None,
                 };
                 Ok(Some(installer.install(&mut self.db, request, progress)?))
             }

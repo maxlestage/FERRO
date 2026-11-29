@@ -1336,3 +1336,109 @@ fn signatures_can_be_required() {
     let error = ferro.tap_verify("test").unwrap_err();
     assert!(matches!(error, Error::UnknownTap(_)), "{error}");
 }
+
+#[test]
+fn an_audit_finds_changed_files_and_tells_the_provenance() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool", "other"], InstallOptions::default()).unwrap();
+
+    let audits = ferro.audit(&[]).unwrap();
+    assert_eq!(audits.len(), 2);
+    for audit in &audits {
+        assert_eq!(audit.status, Status::Ok, "{audit:?}");
+        assert_eq!(audit.provenance.registry, "test");
+        assert_eq!(audit.provenance.signed_by, None);
+        assert!(!audit.provenance.built);
+    }
+    assert!(!ferro.db.files("tool").unwrap().is_empty());
+
+    // A file changed, one added, one removed.
+    let directory = ferro.paths().package_dir("tool", "1.0.0");
+    let files = ferro.db.files("tool").unwrap();
+    let first = directory.join(&files[0].path);
+    std::fs::write(&first, "#!/bin/sh\necho tampered\n").unwrap();
+    std::fs::write(directory.join("planted"), "x").unwrap();
+    let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
+    assert_eq!(audit.status, Status::Failure);
+    assert_eq!(audit.changed, [files[0].path.clone()]);
+    assert_eq!(audit.added, ["planted"]);
+    std::fs::remove_dir_all(&directory).unwrap();
+    let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
+    assert_eq!(audit.missing.len(), files.len());
+
+    // Installed again: as it was.
+    install(
+        &mut ferro,
+        &["tool"],
+        InstallOptions {
+            force: true,
+            ..InstallOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        ferro.audit(&["tool".to_owned()]).unwrap()[0].status,
+        Status::Ok
+    );
+    assert!(ferro.audit(&["nothing".to_owned()]).is_err());
+
+    // Unsigned registries are pointed out once signatures are required.
+    ferro
+        .set_config("security.require_signatures", "true")
+        .unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    let audit = &ferro.audit(&["other".to_owned()]).unwrap()[0];
+    assert_eq!(audit.status, Status::Warning);
+    assert!(audit.notes[0].contains("not signed"), "{:?}", audit.notes);
+    // Its registry gone: said so.
+    std::fs::remove_dir_all(ferro.paths().registries().join("test")).unwrap();
+    let audit = &ferro.audit(&["other".to_owned()]).unwrap()[0];
+    assert!(audit.notes[0].contains("removed"), "{:?}", audit.notes);
+}
+
+#[test]
+fn a_package_from_a_signed_registry_records_its_key() {
+    let world = World::new();
+    let key_file = world.dir.path().join("signing.key");
+    let public = generate_key(&key_file).unwrap().to_string();
+    let directory = world.dir.path().join("mine");
+    ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "mine",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+    sign_registry(&directory, &key_file, 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&public))
+        .unwrap();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let package = ferro.installed("tool").unwrap().unwrap();
+    assert_eq!(package.signed_by.as_deref(), Some(public.as_str()));
+    let audit = &ferro.audit(&[]).unwrap()[0];
+    assert_eq!(
+        (audit.status, audit.provenance.signed_by.as_deref()),
+        (Status::Ok, Some(public.as_str()))
+    );
+
+    // The registry changed: the package is fine, its registry is not.
+    let formula = directory.join("formulas/tool/tool-1.0.0.toml");
+    let text = std::fs::read_to_string(&formula).unwrap();
+    std::fs::write(&formula, format!("{text}\n# changed\n")).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    let audit = &ferro.audit(&[]).unwrap()[0];
+    assert_eq!(audit.status, Status::Warning);
+    assert!(
+        audit.notes[0].contains("no longer verifies"),
+        "{:?}",
+        audit.notes
+    );
+}

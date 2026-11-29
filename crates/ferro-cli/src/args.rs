@@ -158,6 +158,11 @@ pub enum Command {
     },
     /// Check that the installation is healthy
     Doctor,
+    /// Check that installed packages are what was installed, and where they come from
+    Audit {
+        /// The packages to audit; none audits them all
+        packages: Vec<String>,
+    },
     /// Read and change the settings
     Config {
         #[command(subcommand)]

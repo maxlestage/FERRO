@@ -388,6 +388,18 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 out.history(&history);
             }
         }
+        Command::Audit { packages } => {
+            let audits = ferro.audit(packages)?;
+            let broken = audits.iter().any(|a| a.status == Status::Failure);
+            if out.json {
+                out.json(&audits);
+            } else {
+                out.audit(&audits);
+            }
+            if broken {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::Doctor => {
             let checks = ferro.doctor();
             let broken = checks.iter().any(|c| c.status == Status::Failure);
