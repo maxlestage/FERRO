@@ -419,10 +419,14 @@ fn upgrades_replace_older_versions_and_respect_pins() {
         force: true,
         ..InstallOptions::default()
     };
-    assert!(matches!(
-        ferro.plan_install(&targets(&["library"]), force),
-        Err(Error::Pinned { .. })
-    ));
+    // Installing it again keeps the pinned version; another version is refused.
+    let again = ferro.plan_install(&targets(&["library"]), force).unwrap();
+    assert_eq!(again.steps[0].formula.package.version, "1.0.0");
+    let error = ferro
+        .plan_install(&targets(&["library@1.1"]), force)
+        .unwrap_err();
+    assert!(matches!(error, Error::Conflict { .. }), "{error}");
+    assert!(error.to_string().contains("pinned at 1.0.0"), "{error}");
 
     let plan = ferro.plan_upgrade(&[]).unwrap();
     assert_eq!(names(&plan), [("extra", false), ("app", true)]);
@@ -1012,4 +1016,73 @@ fn what_cannot_be_undone_is_refused() {
     ));
     ferro.unpin("tool").unwrap();
     assert!(ferro.plan_rollback(None).is_ok());
+}
+
+// ----- Version requirements --------------------------------------------------------------
+
+#[test]
+fn requirements_choose_versions_and_replace_what_is_too_old() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("library", "2.0.0", &[]);
+    world.publish("library", "3.0.0", &[]);
+    world.publish("app", "1.0.0", &["library >=2, <3"]);
+    let mut ferro = world.ferro();
+
+    // The newest version that satisfies the requirement, not the newest.
+    let plan = ferro
+        .plan_install(&targets(&["app"]), InstallOptions::default())
+        .unwrap();
+    let chosen: Vec<String> = plan
+        .steps
+        .iter()
+        .map(|s| format!("{} {}", s.formula.package.name, s.formula.package.version))
+        .collect();
+    assert_eq!(chosen, ["library 2.0.0", "app 1.0.0"]);
+
+    // An installed version that is too old is replaced, and stays asked for.
+    install(&mut ferro, &["library@1"], InstallOptions::default()).unwrap();
+    let plan = ferro
+        .plan_install(&targets(&["app"]), InstallOptions::default())
+        .unwrap();
+    assert_eq!(plan.steps[0].replaces.as_deref(), Some("1.0.0"));
+    assert!(plan.steps[0].explicit);
+    ferro.install(&plan, &mut Silent).unwrap();
+    assert_eq!(version_of(&ferro, "library").as_deref(), Some("2.0.0"));
+    assert_eq!(
+        ferro.list().unwrap()[0].dependencies,
+        ["library"],
+        "names only in the record"
+    );
+
+    // An upgrade stays within what app needs.
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    assert!(plan.steps.is_empty(), "{plan:?}");
+    assert_eq!(plan.up_to_date, ["app", "library"]);
+    assert_eq!(
+        ferro.outdated().unwrap()[0].available,
+        "3.0.0",
+        "outdated shows what exists"
+    );
+
+    // Asking for what app refuses is a conflict that names who needs what.
+    let error = ferro
+        .plan_install(
+            &targets(&["library@3"]),
+            InstallOptions {
+                force: true,
+                ..InstallOptions::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no version of library satisfies every requirement"),
+        "{error}"
+    );
+    assert!(
+        error.contains("app 1.0.0 (installed) needs >=2, <3"),
+        "{error}"
+    );
+    assert!(error.contains("your request needs ~3"), "{error}");
 }

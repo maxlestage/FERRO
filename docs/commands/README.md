@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.4 installs, verifies, records, upgrades, removes and rolls back precompiled
+FERRO 0.5 installs, verifies, records, upgrades, removes and rolls back precompiled
 binaries, from the official registry and from the registries you add.
 
 ```sh
@@ -46,9 +46,27 @@ formula file (`./tool.toml`).
 | `--force` | Install again what is installed; replace files FERRO does not know in `bin/` |
 | `--no-dependencies` | Install without the dependencies; the missing ones are reported, never silent |
 
-The dependencies of a package are installed first, each once. Everything is decided
-before anything is downloaded: an unknown package, a platform without a binary or a
-circle of dependencies stops the command before any change.
+Everything is decided before anything is downloaded. The resolver chooses a version
+of each package so that every requirement holds: the version asked for, the
+[requirements of the formulas](../formulas/README.md#dependencies) being installed,
+and those of the packages already installed. It keeps an installed version that is
+good enough, replaces one that is too old, and takes older versions when the newest
+do not fit. Dependencies are installed first, each once.
+
+An unknown package, a platform without a binary, a circle of dependencies, or
+requirements that cannot all hold stop the command before any change. A conflict
+says who needs what:
+
+```console
+$ ferro install old new
+error: no version of shared satisfies every requirement:
+  - old 1.0.0 needs <2
+  - new 1.0.0 needs >=2
+  available: 2.0.0, 1.0.0
+```
+
+With `--force`, a pinned package is installed again at its pinned version; asking for
+another version of it is a conflict.
 
 Each package is then installed as one transaction: downloaded (or taken from the
 cache), verified against the SHA-256 of its formula, extracted into a staging
@@ -86,8 +104,10 @@ is one. Packages installed from a formula file are not compared.
 
 ## `ferro upgrade [package]...`
 
-Upgrades the packages named, or every installed package (also `--all`). New
-dependencies of the new versions are installed first. A pinned package is left
+Upgrades the packages named, or every installed package (also `--all`), to the
+newest versions every requirement allows: a package that another one needs in an
+older version stays there. New dependencies of the new versions are installed first,
+and dependencies they need newer are upgraded with them. A pinned package is left
 alone, and said so. Each upgrade is a transaction like an installation: if it fails,
 the previous version is put back. Unlike `install --force`, an upgrade never
 replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
@@ -220,7 +240,7 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.4 yet
+## Not in 0.5 yet
 
 `formula`, `build`, `services`, `bundle`, `ui` and `completions` belong to the next
 phases: see the

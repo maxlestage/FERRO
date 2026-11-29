@@ -433,7 +433,16 @@ impl<'a> Installer<'a> {
                 bins
             },
             dependencies: {
-                let mut dependencies = formula.dependencies.packages.clone();
+                // Names only: the requirements live in the formula.
+                let mut dependencies: Vec<String> = formula
+                    .dependencies
+                    .packages
+                    .iter()
+                    .map(|d| {
+                        ferro_model::Dependency::parse(d)
+                            .map_or_else(|_| d.clone(), |d| d.name.as_str().to_owned())
+                    })
+                    .collect();
                 dependencies.sort();
                 dependencies
             },

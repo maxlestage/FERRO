@@ -11,10 +11,10 @@ pub use formula::{
     ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, PackageMeta,
     PlatformSupport, Source, SourceKind, Test,
 };
-pub use name::{NameError, PackageName, PackageSpec, VersionSpec, parse_version};
+pub use name::{Dependency, NameError, PackageName, PackageSpec, VersionSpec, parse_version};
 pub use platform::{Arch, Os, Platform};
 pub use record::{
     InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord, TransactionStatus,
     format_timestamp,
 };
-pub use semver::Version;
+pub use semver::{Version, VersionReq};

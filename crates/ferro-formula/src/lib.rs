@@ -8,7 +8,8 @@ use std::collections::HashSet;
 use std::path::{Component, Path};
 
 use ferro_model::{
-    ArchiveFormat, FORMULA_SCHEMA, Formula, PackageName, Platform, SourceKind, parse_version,
+    ArchiveFormat, Dependency, FORMULA_SCHEMA, Formula, PackageName, Platform, SourceKind,
+    parse_version,
 };
 use ferro_security::{Sha256Hex, check_url};
 
@@ -109,14 +110,15 @@ pub fn problems(formula: &Formula) -> Vec<String> {
 
     let mut seen = HashSet::new();
     for dependency in &formula.dependencies.packages {
-        match PackageName::new(dependency) {
+        match Dependency::parse(dependency) {
             Err(e) => problem(format!("dependencies.packages: {e}")),
-            Ok(_) if dependency == &package.name => {
+            Ok(parsed) if parsed.name.as_str() == package.name => {
                 problem("dependencies.packages: a package cannot depend on itself".to_owned());
             }
-            Ok(_) if !seen.insert(dependency) => {
+            Ok(parsed) if !seen.insert(parsed.name.clone()) => {
                 problem(format!(
-                    "dependencies.packages: `{dependency}` is listed twice"
+                    "dependencies.packages: `{}` is listed twice",
+                    parsed.name
                 ));
             }
             Ok(_) => {}
@@ -342,6 +344,21 @@ commands = ["rg --version"]
                 "packages = [\"pcre2\"]",
                 "packages = [\"../x\"]",
                 "dependencies.packages",
+            ),
+            (
+                "packages = [\"pcre2\"]",
+                "packages = [\"pcre2\", \"pcre2 >= 10\"]",
+                "listed twice",
+            ),
+            (
+                "packages = [\"pcre2\"]",
+                "packages = [\"pcre2 >= ten\"]",
+                "not a dependency",
+            ),
+            (
+                "packages = [\"pcre2\"]",
+                "packages = [\"ripgrep >= 1\"]",
+                "depend on itself",
             ),
             ("https://example.org", "http://example.org", "not secure"),
             (

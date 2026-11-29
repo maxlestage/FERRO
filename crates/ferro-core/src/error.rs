@@ -27,6 +27,8 @@ pub enum Error {
         platform: ferro_model::Platform,
         supported: String,
     },
+    #[error("{message}")]
+    Conflict { message: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]
     MissingDependency { name: String, dependency: String },
     #[error("these packages depend on each other in a circle: {}", chain.join(" → "))]

@@ -1,11 +1,16 @@
-//! What an installation will do, decided before anything is downloaded: the packages
-//! asked for and their dependencies, each once, dependencies first.
+//! What an installation or an upgrade will do, decided before anything is downloaded.
 //!
-//! This is the simple resolution of FERRO 0.1: a dependency is a package name, and the
-//! newest formula of that name satisfies it. Version constraints and conflicts belong
-//! to the resolver of a later phase.
+//! The registries, the formula files and the installed packages are presented to the
+//! resolver (`ferro-resolver`), which chooses a version of each package so that every
+//! requirement holds (`openssl >= 3`…), keeps what is installed when it is good
+//! enough, and refuses conflicts and circles of dependencies with their reasons.
 
-use ferro_model::{Formula, PackageSpec};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use ferro_model::{Dependency, Formula, PackageName, PackageSpec, parse_version};
+use ferro_registry::RegistryError;
+use ferro_resolver::{Action, Candidate, Failure, Installed, Mode, Provider, Request, resolve};
 
 use crate::{Error, Ferro, Target};
 
@@ -30,7 +35,7 @@ pub struct PlanStep {
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Plan {
-    /// In the order they are installed.
+    /// In the order they are installed: dependencies first.
     pub steps: Vec<PlanStep>,
     /// Asked for but already there: `(name, version)`.
     pub already_installed: Vec<(String, String)>,
@@ -45,123 +50,360 @@ pub struct Plan {
     pub up_to_date: Vec<String>,
 }
 
+/// The registries, formula files and installed packages, as the resolver sees them.
+struct Planner<'a> {
+    ferro: &'a Ferro,
+    /// Names whose formulas are fixed: a formula file, or a registry the user named.
+    fixed: HashMap<String, Vec<(String, Formula)>>,
+    requested: HashSet<String>,
+    /// The formulas handed to the resolver; a candidate's key is its index here.
+    handed: RefCell<Vec<(String, Formula)>>,
+}
+
+impl Planner<'_> {
+    /// The formulas of `name` the resolver may choose from, with their registry.
+    fn pool(&self, name: &str) -> Result<Vec<(String, Formula)>, Error> {
+        if let Some(fixed) = self.fixed.get(name) {
+            return Ok(fixed.clone());
+        }
+        let all: Vec<(String, Formula)> = self
+            .ferro
+            .registries
+            .formulas()
+            .filter(|(_, formula)| formula.package.name == name)
+            .map(|(registry, formula)| (registry.to_owned(), formula.clone()))
+            .collect();
+        // An installed package stays with its registry.
+        if let Some(installed) = self.ferro.db.installed(name)? {
+            let same: Vec<_> = all
+                .iter()
+                .filter(|(registry, _)| *registry == installed.registry)
+                .cloned()
+                .collect();
+            if !same.is_empty() {
+                return Ok(same);
+            }
+        }
+        let mut registries: Vec<String> = all.iter().map(|(r, _)| r.clone()).collect();
+        registries.sort();
+        registries.dedup();
+        if registries.len() > 1 {
+            return Err(RegistryError::Ambiguous {
+                name: name.to_owned(),
+                registries,
+            }
+            .into());
+        }
+        Ok(all)
+    }
+
+    /// The package that needs `name`, among the formulas handed out.
+    fn needed_by(&self, name: &str) -> String {
+        self.handed
+            .borrow()
+            .iter()
+            .find(|(_, formula)| {
+                formula
+                    .dependencies
+                    .packages
+                    .iter()
+                    .filter_map(|d| Dependency::parse(d).ok())
+                    .any(|d| d.name.as_str() == name)
+            })
+            .map_or_else(|| "a package".to_owned(), |(_, f)| f.package.name.clone())
+    }
+}
+
+impl Provider for Planner<'_> {
+    type Error = Error;
+
+    fn candidates(&self, name: &str) -> Result<Vec<Candidate>, Error> {
+        let pool = self.pool(name)?;
+        let installed = self.ferro.db.installed(name)?.is_some();
+        if pool.is_empty() {
+            if installed {
+                // Installed from a formula file, or a registry that is gone.
+                return Ok(Vec::new());
+            }
+            if self.requested.contains(name) {
+                // The registry says why, with suggestions.
+                let spec = PackageSpec::parse(name)?;
+                self.ferro.registries.find(&spec)?;
+            }
+            return Err(Error::MissingDependency {
+                name: self.needed_by(name),
+                dependency: name.to_owned(),
+            });
+        }
+        let platform = self.ferro.platform;
+        let usable: Vec<(String, Formula)> = pool
+            .iter()
+            .filter(|(_, f)| f.platform.supports(platform) && f.binary_for(platform).is_some())
+            .cloned()
+            .collect();
+        if usable.is_empty() && !installed {
+            let newest = pool
+                .iter()
+                .max_by_key(|(_, f)| parse_version(&f.package.version).ok())
+                .map(|(_, f)| f)
+                .expect("a formula");
+            if !newest.platform.supports(platform) {
+                let supported = newest
+                    .platform
+                    .os
+                    .iter()
+                    .map(ToString::to_string)
+                    .chain(newest.platform.arch.iter().map(ToString::to_string))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(Error::Unsupported {
+                    name: name.to_owned(),
+                    version: newest.package.version.clone(),
+                    platform,
+                    supported,
+                });
+            }
+            return Err(ferro_installer::InstallError::NoBinary {
+                name: name.to_owned(),
+                platform,
+            }
+            .into());
+        }
+        let mut handed = self.handed.borrow_mut();
+        Ok(usable
+            .into_iter()
+            .filter_map(|(registry, formula)| {
+                let version = parse_version(&formula.package.version).ok()?;
+                let dependencies = formula
+                    .dependencies
+                    .packages
+                    .iter()
+                    .filter_map(|d| Dependency::parse(d).ok())
+                    .collect();
+                handed.push((registry, formula));
+                Some(Candidate {
+                    version,
+                    dependencies,
+                    key: handed.len() - 1,
+                })
+            })
+            .collect())
+    }
+
+    fn installed(&self, name: &str) -> Option<Installed> {
+        let package = self.ferro.db.installed(name).ok()??;
+        let version = parse_version(&package.version).ok()?;
+        // The requirements of its formula, when FERRO kept it; its names otherwise.
+        let dependencies = package
+            .formula
+            .as_deref()
+            .and_then(|text| ferro_formula::parse(text, name).ok())
+            .map(|formula| {
+                formula
+                    .dependencies
+                    .packages
+                    .iter()
+                    .filter_map(|d| Dependency::parse(d).ok())
+                    .collect()
+            })
+            .unwrap_or_else(|| {
+                package
+                    .dependencies
+                    .iter()
+                    .filter_map(|d| Dependency::parse(d).ok())
+                    .collect()
+            });
+        Some(Installed {
+            version,
+            pinned: self.ferro.db.pinned(name).ok().flatten().is_some(),
+            dependencies,
+        })
+    }
+
+    fn installed_names(&self) -> Vec<String> {
+        self.ferro
+            .db
+            .all_installed()
+            .map(|packages| packages.into_iter().map(|p| p.name).collect())
+            .unwrap_or_default()
+    }
+}
+
+fn failure(failure: Failure<Error>) -> Error {
+    match failure {
+        Failure::Provider(error) => error,
+        Failure::Cycle(chain) => Error::Cycle { chain },
+        conflict @ Failure::Conflict { .. } => Error::Conflict {
+            message: conflict.to_string(),
+        },
+    }
+}
+
 impl Ferro {
+    fn planner(&self) -> Planner<'_> {
+        Planner {
+            ferro: self,
+            fixed: HashMap::new(),
+            requested: HashSet::new(),
+            handed: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Turns the resolver's decisions into a plan.
+    fn plan_from(
+        &self,
+        planner: &Planner<'_>,
+        resolution: &ferro_resolver::Resolution,
+        plan: &mut Plan,
+    ) -> Result<(), Error> {
+        let handed = planner.handed.borrow();
+        for decision in &resolution.decisions {
+            let Some(key) = decision.key else {
+                continue;
+            };
+            let (registry, formula) = handed[key].clone();
+            let installed = self.db.installed(&decision.name)?;
+            plan.steps.push(PlanStep {
+                formula,
+                registry,
+                explicit: decision.requested || installed.as_ref().is_some_and(|p| p.explicit),
+                replaces: match &decision.action {
+                    Action::Replace { from } => Some(from.to_string()),
+                    _ => None,
+                },
+            });
+        }
+        Ok(())
+    }
+
     /// Decides what installing `targets` means. Fails before anything is downloaded
-    /// when a package is unknown, does not support this machine, or has no binary.
+    /// when a package is unknown, does not support this machine, has no binary, or
+    /// when the requirements cannot all hold.
     pub fn plan_install(&self, targets: &[Target], options: InstallOptions) -> Result<Plan, Error> {
         let mut plan = Plan {
             force: options.force,
             ..Plan::default()
         };
+        let mut planner = self.planner();
+        let mut requests = Vec::new();
+        let mode = if options.force {
+            Mode::Reinstall
+        } else {
+            Mode::Install
+        };
         for target in targets {
-            let (formula, registry) = self.resolve(target)?;
-            let mut chain = Vec::new();
-            self.visit(formula, registry, true, options, &mut plan, &mut chain)?;
+            let (name, req) = match target {
+                Target::Package(spec) => {
+                    if spec.registry.is_some() {
+                        // The registry the user named, and only it.
+                        let found = self.registries.find(spec)?;
+                        let formulas = self
+                            .registries
+                            .formulas()
+                            .filter(|(registry, formula)| {
+                                *registry == found.registry
+                                    && formula.package.name == spec.name.as_str()
+                            })
+                            .map(|(registry, formula)| (registry.to_owned(), formula.clone()))
+                            .collect();
+                        planner
+                            .fixed
+                            .insert(spec.name.as_str().to_owned(), formulas);
+                    }
+                    (
+                        spec.name.as_str().to_owned(),
+                        spec.version.map(|v| v.to_req()),
+                    )
+                }
+                Target::File(path) => {
+                    let formula = ferro_formula::load(path)?;
+                    let name = formula.package.name.clone();
+                    planner
+                        .fixed
+                        .insert(name.clone(), vec![("file".to_owned(), formula)]);
+                    (name, None)
+                }
+            };
+            planner.requested.insert(name.clone());
+            requests.push(Request { name, req, mode });
+        }
+        let resolution = resolve(&planner, &requests, !options.no_dependencies).map_err(failure)?;
+        for decision in &resolution.decisions {
+            if decision.requested && decision.action == Action::Keep {
+                plan.already_installed
+                    .push((decision.name.clone(), decision.version.to_string()));
+            }
+        }
+        self.plan_from(&planner, &resolution, &mut plan)?;
+        if options.no_dependencies {
+            // Never silent: what will be missing is said.
+            for step in &plan.steps {
+                for dependency in &step.formula.dependencies.packages {
+                    let Ok(dependency) = Dependency::parse(dependency) else {
+                        continue;
+                    };
+                    let name = dependency.name.as_str().to_owned();
+                    let planned = plan.steps.iter().any(|s| s.formula.package.name == name);
+                    if !planned
+                        && self.db.installed(&name)?.is_none()
+                        && !plan.missing_dependencies.contains(&name)
+                    {
+                        plan.missing_dependencies.push(name);
+                    }
+                }
+            }
         }
         Ok(plan)
     }
 
-    pub(crate) fn visit(
-        &self,
-        formula: Formula,
-        registry: String,
-        explicit: bool,
-        options: InstallOptions,
-        plan: &mut Plan,
-        chain: &mut Vec<String>,
-    ) -> Result<(), Error> {
-        let name = formula.package.name.clone();
-        if chain.contains(&name) {
-            let mut cycle = chain.clone();
-            cycle.push(name);
-            return Err(Error::Cycle { chain: cycle });
-        }
-        if let Some(step) = plan
-            .steps
-            .iter_mut()
-            .find(|s| s.formula.package.name == name)
-        {
-            // Asked for and needed by another: asked for.
-            step.explicit |= explicit;
-            return Ok(());
-        }
-        let installed = self.db.installed(&name)?;
-        // Installing another version of a pinned package is refused.
-        if installed.is_some()
-            && explicit
-            && options.force
-            && let Some(pinned) = self.db.pinned(&name)?
-            && pinned != formula.package.version
-        {
-            return Err(Error::Pinned {
-                name,
-                version: pinned,
-            });
-        }
-        if let Some(installed) = &installed
-            && !(explicit && options.force)
-        {
-            if explicit {
-                plan.already_installed
-                    .push((name, installed.version.clone()));
-            }
-            return Ok(());
-        }
-        if !formula.platform.supports(self.platform) {
-            let supported = formula
-                .platform
-                .os
+    /// What upgrading `names` means (every installed package when empty): the newest
+    /// versions every requirement allows, and what they need. Pinned packages are held.
+    pub fn plan_upgrade(&self, names: &[String]) -> Result<Plan, Error> {
+        let mut plan = Plan {
+            upgrade: true,
+            ..Plan::default()
+        };
+        let packages = if names.is_empty() {
+            self.db.all_installed()?
+        } else {
+            names
                 .iter()
-                .map(|os| os.to_string())
-                .chain(formula.platform.arch.iter().map(|arch| arch.to_string()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(Error::Unsupported {
-                name,
-                version: formula.package.version.clone(),
-                platform: self.platform,
-                supported,
-            });
-        }
-        if formula.binary_for(self.platform).is_none() {
-            return Err(ferro_installer::InstallError::NoBinary {
-                name,
-                platform: self.platform,
-            }
-            .into());
-        }
-
-        chain.push(name.clone());
-        for dependency in &formula.dependencies.packages {
-            if options.no_dependencies {
-                if self.db.installed(dependency)?.is_none()
-                    && !plan.missing_dependencies.contains(dependency)
-                {
-                    plan.missing_dependencies.push(dependency.clone());
+                .map(|name| {
+                    let name = PackageName::new(name)?;
+                    self.db.installed(name.as_str())?.ok_or_else(|| {
+                        ferro_installer::InstallError::NotInstalled {
+                            name: name.as_str().to_owned(),
+                        }
+                        .into()
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()?
+        };
+        let mut planner = self.planner();
+        let requests: Vec<Request> = packages
+            .iter()
+            .map(|package| {
+                planner.requested.insert(package.name.clone());
+                Request {
+                    name: package.name.clone(),
+                    req: None,
+                    mode: Mode::Upgrade,
                 }
-                continue;
+            })
+            .collect();
+        let resolution = resolve(&planner, &requests, true).map_err(failure)?;
+        let outdated: Vec<String> = self.outdated()?.into_iter().map(|o| o.name).collect();
+        for decision in &resolution.decisions {
+            if decision.requested && decision.action == Action::Keep {
+                match self.db.pinned(&decision.name)? {
+                    Some(pinned) if outdated.contains(&decision.name) => {
+                        plan.held.push((decision.name.clone(), pinned));
+                    }
+                    _ => plan.up_to_date.push(decision.name.clone()),
+                }
             }
-            if self.db.installed(dependency)?.is_some() {
-                continue;
-            }
-            let spec = PackageSpec::parse(dependency)?;
-            let found = self.registries.find(&spec).map_err(|error| match error {
-                ferro_registry::RegistryError::NotFound { .. } => Error::MissingDependency {
-                    name: name.clone(),
-                    dependency: dependency.clone(),
-                },
-                other => other.into(),
-            })?;
-            self.visit(found.formula, found.registry, false, options, plan, chain)?;
         }
-        chain.pop();
-
-        plan.steps.push(PlanStep {
-            formula,
-            registry,
-            explicit,
-            replaces: installed.map(|p| p.version),
-        });
-        Ok(())
+        self.plan_from(&planner, &resolution, &mut plan)?;
+        Ok(plan)
     }
 }
