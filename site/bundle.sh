@@ -2,7 +2,8 @@
 # Builds the two browser bundles of the site (WebAssembly):
 #   pkg/   the islands and the animations of the pages (ferro-site);
 #   play/  the interactive demo, drawn with egui (ferro-playground).
-# Used by the CI and by the GitHub Pages workflow; works by hand too: ./bundle.sh
+# Used by the CI, by the GitHub Pages workflow and by Heroku (../heroku-build.sh);
+# works by hand too: ./bundle.sh
 set -euo pipefail
 
 cd "$(dirname "$0")"

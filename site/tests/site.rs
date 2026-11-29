@@ -210,6 +210,27 @@ async fn unknown_addresses_are_not_found_in_their_language() {
 }
 
 #[tokio::test]
+async fn the_installation_script_downloads_from_the_site_itself() {
+    let client = client().await;
+    let script = client
+        .get("/install.sh")
+        .header("host", "example.com")
+        .await
+        .text();
+    assert!(script.starts_with("#!/bin/sh"), "{script}");
+    // The binaries of the site that serves the script, checked before use.
+    assert!(script.contains(r#"base="${FERRO_DOWNLOAD_URL:-http://example.com/dl}""#));
+    assert!(!script.contains("herokuapp.com"));
+    assert!(script.contains("expected SHA-256"));
+    // The home page gives the command, in every language.
+    for lang in Lang::ALL {
+        let html = client.get(&format!("/{}/", lang.code())).await.text();
+        assert!(html.contains("/install.sh | sh"), "{}", lang.code());
+        assert!(!html.contains("cargo install"), "{}", lang.code());
+    }
+}
+
+#[tokio::test]
 async fn search_engines_get_a_sitemap() {
     let client = client().await;
     let xml = client

@@ -107,11 +107,11 @@ pub async fn export(out: &Path, base_path: &str, site_url: Option<String>) -> io
     for image in &art::IMAGES {
         write(image.path, image.bytes())?;
     }
-    for file in ["/sitemap.xml", "/robots.txt"] {
+    for file in ["/sitemap.xml", "/robots.txt", "/install.sh"] {
         let body = get(file.to_owned(), 200).await?;
         write(file, body.as_bytes())?;
     }
-    for folder in ["pkg", "play"] {
+    for folder in ["pkg", "play", "dl"] {
         let root = dir.join(folder);
         for file in files(&root) {
             let relative = file.strip_prefix(&root).map_err(io::Error::other)?;
