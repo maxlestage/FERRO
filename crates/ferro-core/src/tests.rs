@@ -372,7 +372,15 @@ fn search_finds_packages_and_tells_which_are_installed() {
             )
         })
         .collect();
-    assert_eq!(found, [("grepper", Some("1.0.0")), ("ripgrep", None)]);
+    // Names first, then descriptions (delta: "… for git, diff and grep output").
+    assert_eq!(
+        found,
+        [
+            ("grepper", Some("1.0.0")),
+            ("ripgrep", None),
+            ("delta", None)
+        ]
+    );
     assert!(ferro.search("zzz", None).unwrap().is_empty());
 }
 

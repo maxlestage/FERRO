@@ -68,18 +68,27 @@ jobs:
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           ferro=./target/release/ferro
           $ferro version
-          $ferro install ripgrep fd bat jq
-          "$FERRO_HOME/bin/rg" --version
-          "$FERRO_HOME/bin/fd" --version
-          "$FERRO_HOME/bin/bat" --version
-          "$FERRO_HOME/bin/jq" --version
+          # Every official package, built from source where it has no binary for
+          # this platform (the build logs are shown if one fails).
+          packages=$(ls registry/official/formulas)
+          $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
+          # The test commands of each formula, with the installed commands.
+          for formula in registry/official/formulas/*/*.toml; do
+            sed -n 's/^commands = \[\(.*\)\]$/\1/p' "$formula" | tr ',' '\n' | sed 's/^ *"//; s/" *$//' |
+              while read -r command; do
+                echo "\$ $command"
+                output=$(PATH="$FERRO_HOME/bin:$PATH" sh -c "$command")
+                echo "$output" | head -n 2
+              done
+          done
+          $ferro audit
           PATH="$FERRO_HOME/bin:$PATH" $ferro doctor
           $ferro search grep
           $ferro outdated
           $ferro pin jq && $ferro upgrade --dry-run && $ferro unpin jq
           $ferro tap add mine "$PWD/registry/official" && $ferro update && $ferro tap list
           $ferro tap remove mine --force
-          $ferro uninstall ripgrep fd bat jq
+          $ferro uninstall $packages
           $ferro rollback && "$FERRO_HOME/bin/jq" --version && $ferro uninstall jq
           $ferro history --limit 5
           $ferro cleanup --all
