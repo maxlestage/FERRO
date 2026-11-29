@@ -38,7 +38,9 @@ pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use rollback::{Rollback, RollbackAction};
 pub use services::ServiceInfo;
-pub use taps::{SignatureStatus, TapInfo, TapUpdate, generate_key, public_key, sign_registry};
+pub use taps::{
+    SignatureStatus, TapInfo, TapUpdate, cosign_registry, generate_key, public_key, sign_registry,
+};
 
 /// The version of FERRO.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -93,8 +95,8 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
     };
     for tap in db.taps()? {
         if let Some(key) = &tap.key {
-            let key = ferro_security::PublicKey::parse(key)?;
-            trust.keys.insert(tap.name, (key, tap.signed_version));
+            let keys = taps::key_set(key)?;
+            trust.keys.insert(tap.name, (keys, tap.signed_version));
         }
     }
     let registries = RegistrySet::load_trusted(&paths.registries(), &trust);

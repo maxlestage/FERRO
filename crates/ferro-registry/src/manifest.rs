@@ -4,7 +4,13 @@
 //!
 //! - `ferro-registry.toml`, the manifest: every file under `formulas/` with its
 //!   SHA-256, a version that goes up at every signing, and an expiry date;
-//! - `ferro-registry.sig`, the Ed25519 signature of the manifest, exactly as written.
+//! - `ferro-registry.sig`, the Ed25519 signatures of the manifest, exactly as
+//!   written: one per line, one for each key that signed it (`ferro tap sign`, then
+//!   `ferro tap sign --add` for each other key).
+//!
+//! A registry is trusted with a [`KeySet`]: one key, or several keys and how many of
+//! them must have signed (`2 of …`): no single key, lost or stolen, can then change
+//! what the registry says.
 //!
 //! The signature makes the formulas authentic, and through their digests the
 //! artifacts they name. A registry added with a key (`ferro tap add --key`) is used
@@ -13,6 +19,7 @@
 //! metadata) makes FERRO refuse the whole registry.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +43,12 @@ pub enum TrustError {
     Unsigned,
     #[error("{SIGNATURE}: {0}")]
     Signature(#[from] SignatureError),
+    #[error("{valid} of the keys it is trusted with signed it, {needed} must")]
+    NotEnoughSignatures { valid: usize, needed: usize },
+    #[error("not a key set: {0}")]
+    KeySet(String),
+    #[error("{0} already signed this manifest")]
+    AlreadySigned(String),
     #[error("{MANIFEST} is not valid: {0}")]
     Invalid(String),
     #[error("its signature expired on {0}: the registry must be signed again")]
@@ -78,10 +91,85 @@ struct ManifestFile {
     sha256: String,
 }
 
+/// The keys a registry is trusted with, and how many of them must have signed it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct KeySet {
+    keys: Vec<PublicKey>,
+    threshold: usize,
+}
+
+impl KeySet {
+    /// `keys`, of which `threshold` must have signed: at least one, at most all of
+    /// them, each key once.
+    pub fn new(keys: Vec<PublicKey>, threshold: usize) -> Result<KeySet, TrustError> {
+        if keys.is_empty() {
+            return Err(TrustError::KeySet("no key".to_owned()));
+        }
+        if keys.iter().enumerate().any(|(i, k)| keys[..i].contains(k)) {
+            return Err(TrustError::KeySet("a key is given twice".to_owned()));
+        }
+        if threshold == 0 || threshold > keys.len() {
+            return Err(TrustError::KeySet(format!(
+                "{threshold} signature(s) cannot be required of {} key(s)",
+                keys.len()
+            )));
+        }
+        Ok(KeySet { keys, threshold })
+    }
+
+    /// `ed25519:…`, or `2 of ed25519:…, ed25519:…` (as [`fmt::Display`] writes it).
+    pub fn parse(text: &str) -> Result<KeySet, TrustError> {
+        let text = text.trim();
+        let (threshold, list) = match text.split_once(" of ") {
+            Some((count, list)) => (
+                count
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| TrustError::KeySet(format!("`{count}` is not a number")))?,
+                list,
+            ),
+            None => (1, text),
+        };
+        let keys = list
+            .split(',')
+            .map(|key| PublicKey::parse(key.trim()))
+            .collect::<Result<Vec<_>, _>>()?;
+        KeySet::new(keys, threshold)
+    }
+
+    pub fn keys(&self) -> &[PublicKey] {
+        &self.keys
+    }
+
+    pub fn threshold(&self) -> usize {
+        self.threshold
+    }
+}
+
+impl From<PublicKey> for KeySet {
+    fn from(key: PublicKey) -> KeySet {
+        KeySet {
+            keys: vec![key],
+            threshold: 1,
+        }
+    }
+}
+
+impl fmt::Display for KeySet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let keys: Vec<String> = self.keys.iter().map(ToString::to_string).collect();
+        if self.keys.len() == 1 {
+            f.write_str(&keys[0])
+        } else {
+            write!(f, "{} of {}", self.threshold, keys.join(", "))
+        }
+    }
+}
+
 /// A registry whose signature holds.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Verified {
-    /// The key it is signed with.
+    /// The keys that signed it, of those it is trusted with (comma-separated).
     pub key: String,
     pub version: u64,
     pub signed_at: String,
@@ -128,28 +216,106 @@ pub fn sign(
     let signature = key.sign(CONTEXT, text.as_bytes());
     write(&directory.join(MANIFEST), &text)?;
     write(&directory.join(SIGNATURE), &format!("{signature}\n"))?;
-    Ok(verified(key.public(), &manifest))
+    Ok(verified(&[key.public()], &manifest))
 }
 
-/// Checks the registry in `directory`: signed with `key`, not expired at `now`, a
-/// version of at least `seen`, and every file under `formulas/` as it was signed.
+/// Adds the signature of `key` to the registry in `directory`, as it was signed
+/// (the manifest is not changed): for registries trusted with several keys. The
+/// files must still be those of the manifest, and the manifest not expired at `now`.
+pub fn cosign(directory: &Path, key: &SecretKey, now: i64) -> Result<Verified, TrustError> {
+    if !crate::is_registry(directory) {
+        return Err(TrustError::NotARegistry(directory.display().to_string()));
+    }
+    let (text, signatures) = read_signed(directory)?;
+    let public = key.public();
+    if signatures
+        .iter()
+        .any(|signature| public.verify(CONTEXT, &text, signature).is_ok())
+    {
+        return Err(TrustError::AlreadySigned(public.to_string()));
+    }
+    // What is signed must be what is there: the manifest checked as a reader would.
+    let manifest = check_manifest(directory, &text, 0, now)?;
+    let mut lines = fs::read_to_string(directory.join(SIGNATURE)).unwrap_or_default();
+    if !lines.is_empty() && !lines.ends_with('\n') {
+        lines.push('\n');
+    }
+    lines.push_str(&format!("{}\n", key.sign(CONTEXT, &text)));
+    write(&directory.join(SIGNATURE), &lines)?;
+    Ok(verified(&[public], &manifest))
+}
+
+/// The manifest, as bytes, and the signatures next to it.
+fn read_signed(directory: &Path) -> Result<(Vec<u8>, Vec<Signature>), TrustError> {
+    let read = |name: &str| fs::read(directory.join(name)).map_err(|_| TrustError::Unsigned);
+    let (text, signatures) = (read(MANIFEST)?, read(SIGNATURE)?);
+    let signatures = String::from_utf8_lossy(&signatures)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(Signature::parse)
+        .collect::<Result<Vec<_>, _>>()?;
+    if signatures.is_empty() {
+        return Err(TrustError::Unsigned);
+    }
+    Ok((text, signatures))
+}
+
+/// Checks the registry in `directory`: signed by enough of `keys`, not expired at
+/// `now`, a version of at least `seen`, and every file under `formulas/` as it was
+/// signed.
 pub fn verify(
     directory: &Path,
-    key: &PublicKey,
+    keys: &KeySet,
     seen: u64,
     now: i64,
 ) -> Result<Verified, TrustError> {
     if !crate::is_registry(directory) {
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
-    let read = |name: &str| fs::read(directory.join(name)).map_err(|_| TrustError::Unsigned);
-    let (text, signature) = (read(MANIFEST)?, read(SIGNATURE)?);
-    let signature = Signature::parse(&String::from_utf8_lossy(&signature))?;
-    // Nothing of the manifest is believed before its signature holds.
-    key.verify(CONTEXT, &text, &signature)?;
-    let text = String::from_utf8(text).map_err(|_| TrustError::Invalid("not UTF-8".to_owned()))?;
+    let (text, signatures) = read_signed(directory)?;
+    // Nothing of the manifest is believed before its signatures hold: each key
+    // counts once, whatever the number of its signatures.
+    let mut signers = Vec::new();
+    let mut problem = SignatureError::Mismatch;
+    for key in keys.keys() {
+        let mut signed = false;
+        for signature in &signatures {
+            match key.verify(CONTEXT, &text, signature) {
+                Ok(()) => signed = true,
+                Err(error) => problem = error,
+            }
+        }
+        if signed {
+            signers.push(*key);
+        }
+    }
+    if signers.len() < keys.threshold() {
+        return Err(if keys.keys().len() == 1 {
+            TrustError::Signature(problem)
+        } else {
+            TrustError::NotEnoughSignatures {
+                valid: signers.len(),
+                needed: keys.threshold(),
+            }
+        });
+    }
+    let manifest = check_manifest(directory, &text, seen, now)?;
+    Ok(verified(&signers, &manifest))
+}
+
+/// The manifest `text` of the registry in `directory`, once checked: its schema,
+/// its expiry at `now`, a version of at least `seen`, and the files it lists.
+fn check_manifest(
+    directory: &Path,
+    text: &[u8],
+    seen: u64,
+    now: i64,
+) -> Result<Manifest, TrustError> {
+    let text =
+        std::str::from_utf8(text).map_err(|_| TrustError::Invalid("not UTF-8".to_owned()))?;
     let manifest: Manifest =
-        toml::from_str(&text).map_err(|e| TrustError::Invalid(e.message().to_owned()))?;
+        toml::from_str(text).map_err(|e| TrustError::Invalid(e.message().to_owned()))?;
     if manifest.schema != SCHEMA {
         return Err(TrustError::Invalid(format!(
             "schema {} is not known (this FERRO reads schema {SCHEMA})",
@@ -199,12 +365,16 @@ pub fn verify(
     if let Some(missing) = listed.keys().find(|path| !names.contains(*path)) {
         return Err(TrustError::Missing((*missing).to_owned()));
     }
-    Ok(verified(*key, &manifest))
+    Ok(manifest)
 }
 
-fn verified(key: PublicKey, manifest: &Manifest) -> Verified {
+fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
     Verified {
-        key: key.to_string(),
+        key: signers
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
         version: manifest.version,
         signed_at: manifest.signed_at.clone(),
         expires: manifest.expires.clone(),
@@ -290,15 +460,18 @@ mod tests {
             (signed.signed_at.as_str(), signed.expires.as_str()),
             ("2026-11-28", "2026-12-28")
         );
-        assert_eq!(verify(&directory, &public, 0, NOW).unwrap(), signed);
+        assert_eq!(
+            verify(&directory, &KeySet::from(public), 0, NOW).unwrap(),
+            signed
+        );
         // Files outside formulas/ are not covered.
         fs::write(directory.join("README.md"), "changed").unwrap();
-        verify(&directory, &public, 1, NOW).unwrap();
+        verify(&directory, &KeySet::from(public), 1, NOW).unwrap();
 
         let file = directory.join("formulas/tool/tool-1.0.0.toml");
         fs::write(&file, "evil").unwrap();
         assert_eq!(
-            verify(&directory, &public, 0, NOW),
+            verify(&directory, &KeySet::from(public), 0, NOW),
             Err(TrustError::Changed(
                 "formulas/tool/tool-1.0.0.toml".to_owned()
             ))
@@ -306,19 +479,19 @@ mod tests {
         fs::write(&file, "one").unwrap();
         fs::write(directory.join("formulas/tool/tool-3.0.0.toml"), "three").unwrap();
         assert!(matches!(
-            verify(&directory, &public, 0, NOW),
+            verify(&directory, &KeySet::from(public), 0, NOW),
             Err(TrustError::Unlisted(_))
         ));
         fs::remove_file(directory.join("formulas/tool/tool-3.0.0.toml")).unwrap();
         fs::remove_file(directory.join("formulas/tool/tool-2.0.0.toml")).unwrap();
         assert!(matches!(
-            verify(&directory, &public, 0, NOW),
+            verify(&directory, &KeySet::from(public), 0, NOW),
             Err(TrustError::Missing(_))
         ));
 
         // Signing again covers the change, with the next version.
         assert_eq!(sign(&directory, &key, 30, NOW).unwrap().version, 2);
-        verify(&directory, &public, 2, NOW).unwrap();
+        verify(&directory, &KeySet::from(public), 2, NOW).unwrap();
         fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -329,16 +502,16 @@ mod tests {
         sign(&directory, &key, 30, NOW).unwrap();
         let other = SecretKey::generate().unwrap().public();
         assert!(matches!(
-            verify(&directory, &other, 0, NOW),
+            verify(&directory, &KeySet::from(other), 0, NOW),
             Err(TrustError::Signature(SignatureError::Mismatch))
         ));
         // Too late, or older than what was seen.
         assert!(matches!(
-            verify(&directory, &public, 0, NOW + 30 * DAY),
+            verify(&directory, &KeySet::from(public), 0, NOW + 30 * DAY),
             Err(TrustError::Expired(_))
         ));
         assert_eq!(
-            verify(&directory, &public, 4, NOW),
+            verify(&directory, &KeySet::from(public), 4, NOW),
             Err(TrustError::Rollback { found: 1, seen: 4 })
         );
         // A manifest edited by hand (here: a later expiry) breaks the signature.
@@ -346,15 +519,104 @@ mod tests {
         let text = fs::read_to_string(&manifest).unwrap();
         fs::write(&manifest, text.replace("2026-12-28", "2099-12-28")).unwrap();
         assert!(matches!(
-            verify(&directory, &public, 0, NOW),
+            verify(&directory, &KeySet::from(public), 0, NOW),
             Err(TrustError::Signature(_))
         ));
         fs::remove_file(&manifest).unwrap();
         assert_eq!(
-            verify(&directory, &public, 0, NOW),
+            verify(&directory, &KeySet::from(public), 0, NOW),
             Err(TrustError::Unsigned)
         );
         fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn several_keys_must_sign_as_many_times_as_required() {
+        let (directory, first) = registry();
+        let (second, third) = (
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+        );
+        let two_of_three =
+            KeySet::new(vec![first.public(), second.public(), third.public()], 2).unwrap();
+        sign(&directory, &first, 30, NOW).unwrap();
+        // One signature of two.
+        assert_eq!(
+            verify(&directory, &two_of_three, 0, NOW),
+            Err(TrustError::NotEnoughSignatures {
+                valid: 1,
+                needed: 2
+            })
+        );
+        // The same key again counts once, and cannot sign twice.
+        let again = fs::read_to_string(directory.join(SIGNATURE)).unwrap();
+        fs::write(directory.join(SIGNATURE), format!("{again}{again}")).unwrap();
+        assert!(matches!(
+            verify(&directory, &two_of_three, 0, NOW),
+            Err(TrustError::NotEnoughSignatures { valid: 1, .. })
+        ));
+        fs::write(directory.join(SIGNATURE), &again).unwrap();
+        assert!(matches!(
+            cosign(&directory, &first, NOW),
+            Err(TrustError::AlreadySigned(_))
+        ));
+        // A key the registry is not trusted with does not count either.
+        let stranger = SecretKey::generate().unwrap();
+        cosign(&directory, &stranger, NOW).unwrap();
+        assert!(verify(&directory, &two_of_three, 0, NOW).is_err());
+        // A second trusted key: enough, and the manifest is the same.
+        let manifest = fs::read_to_string(directory.join(MANIFEST)).unwrap();
+        cosign(&directory, &third, NOW).unwrap();
+        assert_eq!(
+            fs::read_to_string(directory.join(MANIFEST)).unwrap(),
+            manifest
+        );
+        let verified = verify(&directory, &two_of_three, 0, NOW).unwrap();
+        assert_eq!(verified.version, 1);
+        assert_eq!(
+            verified.key,
+            format!("{}, {}", first.public(), third.public())
+        );
+        // Each key alone is a key set of its own.
+        verify(&directory, &KeySet::from(third.public()), 0, NOW).unwrap();
+
+        // A co-signature checks the files first: nothing changed may be signed.
+        fs::write(directory.join("formulas/tool/tool-1.0.0.toml"), "evil").unwrap();
+        assert!(matches!(
+            cosign(&directory, &second, NOW),
+            Err(TrustError::Changed(_))
+        ));
+        fs::write(directory.join("formulas/tool/tool-1.0.0.toml"), "one").unwrap();
+        // Signing anew starts again: only the signer's signature.
+        sign(&directory, &second, 30, NOW).unwrap();
+        assert!(matches!(
+            verify(&directory, &two_of_three, 0, NOW),
+            Err(TrustError::NotEnoughSignatures { valid: 1, .. })
+        ));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn key_sets_are_read_and_written() {
+        let keys: Vec<PublicKey> = (0..3)
+            .map(|_| SecretKey::generate().unwrap().public())
+            .collect();
+        let set = KeySet::new(keys.clone(), 2).unwrap();
+        let text = set.to_string();
+        assert!(text.starts_with("2 of ed25519:"), "{text}");
+        assert_eq!(KeySet::parse(&text).unwrap(), set);
+        let one = KeySet::from(keys[0]);
+        assert_eq!(one.to_string(), keys[0].to_string());
+        assert_eq!(KeySet::parse(&keys[0].to_string()).unwrap(), one);
+        for bad in [
+            format!("0 of {}", keys[0]),
+            format!("2 of {}", keys[0]),
+            format!("2 of {}, {}", keys[0], keys[0]),
+            format!("x of {}", keys[0]),
+            "ed25519:nope".to_owned(),
+        ] {
+            assert!(KeySet::parse(&bad).is_err(), "{bad}");
+        }
     }
 
     #[cfg(unix)]
