@@ -2063,3 +2063,78 @@ fn delegated_packages_are_trusted_through_the_root_keys() {
     let error = ferro.tap_verify("mine").unwrap_err().to_string();
     assert!(error.contains("older than version 2"), "{error}");
 }
+
+#[test]
+fn profiles_are_saved_made_current_and_removed() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    world.publish("lint", "1.0.0", &[]);
+    world.publish("db", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    assert!(ferro.profiles().unwrap().is_empty());
+    assert_eq!(ferro.active_profile(), None);
+
+    // Two environments: work (app and lint), then home (db).
+    install(&mut ferro, &["app", "lint"], InstallOptions::default()).unwrap();
+    let (file, work) = ferro.profile_save("work").unwrap();
+    assert!(file.ends_with("profiles/work.toml"));
+    assert_eq!(work.packages.len(), 2);
+    let work_ref = ProfileRef::Named("work".to_owned());
+    ferro
+        .bundle_sync(&ferro.profile(&work_ref).unwrap(), true, &mut Silent)
+        .unwrap();
+    ferro.uninstall("app", false).unwrap();
+    ferro.uninstall("lint", false).unwrap();
+    install(&mut ferro, &["db"], InstallOptions::default()).unwrap();
+    ferro.profile_save("home").unwrap();
+    assert!(matches!(
+        ferro.profile_save("Bad Name"),
+        Err(Error::Name(_))
+    ));
+
+    // Back to work: its packages installed, db removed (pruned).
+    let bundle = ferro.profile(&work_ref).unwrap();
+    let synced = ferro.bundle_sync(&bundle, true, &mut Silent).unwrap();
+    assert_eq!(synced.removed, ["db"]);
+    ferro.set_active_profile(&work_ref).unwrap();
+    let names: Vec<_> = ferro.list().unwrap().into_iter().map(|p| p.name).collect();
+    assert_eq!(names, ["app", "lint"]);
+    assert!(ferro.bundle_diff(&bundle).unwrap().is_empty());
+    let profiles = ferro.profiles().unwrap();
+    let listed: Vec<_> = profiles
+        .iter()
+        .map(|p| (p.name.as_str(), p.packages, p.active))
+        .collect();
+    assert_eq!(listed, [("home", 1, false), ("work", 2, true)]);
+    assert_eq!(ferro.active_profile(), Some(work_ref.clone()));
+
+    // Unknown, then removed (the active one is forgotten with it).
+    assert!(matches!(
+        ferro.profile(&ProfileRef::Named("nope".to_owned())),
+        Err(Error::UnknownProfile(_))
+    ));
+    ferro.profile_remove("work").unwrap();
+    assert_eq!(ferro.active_profile(), None);
+    assert_eq!(ferro.profiles().unwrap().len(), 1);
+    // The packages stay.
+    assert_eq!(ferro.list().unwrap().len(), 2);
+}
+
+#[test]
+fn a_project_profile_is_the_nearest_ferrofile() {
+    let world = World::new();
+    let project = world.dir.path().join("project");
+    let deep = project.join("src/module");
+    std::fs::create_dir_all(&deep).unwrap();
+    assert!(matches!(
+        project_profile(&deep),
+        Err(Error::NoProjectProfile(_))
+    ));
+    std::fs::write(project.join(BUNDLE_FILE), "schema = 1\n").unwrap();
+    let found = project_profile(&deep).unwrap();
+    assert_eq!(found, project.canonicalize().unwrap().join(BUNDLE_FILE));
+    let ferro = world.ferro();
+    let profile = ProfileRef::Project(found.clone());
+    ferro.set_active_profile(&profile).unwrap();
+    assert_eq!(ferro.active_profile(), Some(profile));
+}

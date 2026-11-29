@@ -8,6 +8,7 @@ mod doctor;
 mod error;
 mod maintain;
 mod plan;
+mod profiles;
 mod rollback;
 mod services;
 mod taps;
@@ -36,6 +37,7 @@ pub use ferro_installer::{Progress, Silent, Step};
 pub use ferro_registry::Verified;
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
+pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use rollback::{Rollback, RollbackAction};
 pub use services::ServiceInfo;
 pub use taps::{

@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.23.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.24.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, et audite ce qu'il a installé. Tout le
@@ -56,6 +56,7 @@ Installing ripgrep...
 | **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, dossier personnel masqué sauf les chaînes d'outils) ; commandes affichées et acceptées d'abord (`--yes`) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
+| **Bascule** | `profile save` et `profile use` : des environnements enregistrés sous un nom, ou le `Ferrofile.toml` d'un projet, rendus courants en une commande |
 | **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version |
 | **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise |
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers ; un cache de taille bornée (`cache.max_size_mb`) qui garde ce que réinstaller et annuler demandent |
