@@ -538,7 +538,10 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
     }
     // Resolving a path (`realpath`) looks at each directory on the way: their
     // metadata only, not what they hold. The same for the log the tools write to.
+    // `/var`, `/etc` and `/tmp` are links into `/private`: followed, never listed.
+    let links = ["/var", "/etc", "/tmp"].map(Path::new);
     let mut ancestors: Vec<&Path> = vec![Path::new("/")];
+    ancestors.extend(links);
     ancestors.extend(view.metadata.iter().map(PathBuf::as_path));
     for path in allowed.iter().chain(&view.metadata) {
         for ancestor in path.ancestors().skip(1) {
@@ -554,6 +557,9 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
     profile.push_str(")\n");
     // The root lists its entries (`/usr`, `/bin`…), nothing more.
     profile.push_str("(allow file-read* (literal \"/\")");
+    for link in links {
+        profile.push_str(&format!(" (literal {})", quote(link)));
+    }
     for path in &allowed {
         let rule = if path.is_dir() { "subpath" } else { "literal" };
         profile.push_str(&format!(" ({rule} {})", quote(path)));

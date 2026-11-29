@@ -135,15 +135,15 @@ jobs:
           name: ${{ env.ASSET }}
           path: dl/
           if-no-files-found: error
-      # After a failure on macOS: what the sandbox of builds refused to each program,
-      # most frequent first (system agents left out).
+      # After a failure on macOS: what the sandbox of builds refused to the programs
+      # of a build (shells, compilers, linkers, build tools), most frequent first.
       - name: What the sandbox refused (macOS)
         if: failure() && runner.os == 'macOS'
         run: |
           log show --last 30m --style compact --predicate 'eventMessage CONTAINS "deny(1) file-"' |
             sed -n -E 's/.*Sandbox: ([^(]+)\([0-9]+\) deny\(1\) (.*)/\1 \2/p' |
-            grep -v -E '^(AuthenticationServicesAgent|PasswordBreachAgent|dasd|mobileassetd|mds|mdworker|suggestd|siriknowledged) ' |
-            sort | uniq -c | sort -rn | head -n 100 || true
+            grep -E '^(sh|bash|zsh|dash|make|gmake|cc|c\+\+|gcc|g\+\+|clang|clang\+\+|ld|ar|as|ranlib|strip|libtool|lipo|nm|otool|dsymutil|codesign|xcrun|xcode-select|xcodebuild|cargo|rustc|rustdoc|build_script_build|build-script-build|git|cmake|ninja|meson|python[0-9.]*|perl|ruby|pkg-config|install|cp|mv|rm|ln|mkdir|sed|awk|grep|cat|tar|env|uname|sw_vers|hello|maker|tree|tokei|eza|delta|sandbox-exec) ' |
+            sort | uniq -c | sort -rn | head -n 150 || true
 
   site:
     name: Website (fmt, clippy, tests, WebAssembly, static export)
