@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 27],
+    pub history_list: [(&'static str, &'static str); 28],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.27 · 26 packages",
+    status: "Version 0.28 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -557,7 +557,7 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Sixteen phases done, and the limits are next.",
-        lead: "Version 0.27: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
+        lead: "Version 0.28: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
     },
     product_roles: [
         "30 commands, text or JSON output, completions for five shells",
@@ -712,11 +712,12 @@ pub const EN: Texts = Texts {
             "0.27",
             "Builds read only the system and their toolchains; isolation required by default.",
         ),
+        ("0.28", "Versions side by side can be built from source."),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.27.",
+        lead: "Short answers, true to FERRO 0.28.",
     },
     faq_list: [
         (
@@ -839,7 +840,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.27 · 26 paquets",
+    status: "Version 0.28 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1165,7 +1166,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Seize phases réalisées, et les limites sont les suivantes.",
-        lead: "Version 0.27 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
+        lead: "Version 0.28 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
     },
     product_roles: [
         "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1323,11 +1324,15 @@ pub const FR: Texts = Texts {
             "0.27",
             "Les compilations ne lisent que le système et leurs chaînes d'outils ; isolation exigée par défaut.",
         ),
+        (
+            "0.28",
+            "Les versions côte à côte se compilent aussi depuis les sources.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.27.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.28.",
     },
     faq_list: [
         (
@@ -1450,7 +1455,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.27 · 26 paquetes",
+    status: "Versión 0.28 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1773,7 +1778,7 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Dieciséis fases hechas, y los límites son lo siguiente.",
-        lead: "Versión 0.27: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
+        lead: "Versión 0.28: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
     },
     product_roles: [
         "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1931,11 +1936,15 @@ pub const ES: Texts = Texts {
             "0.27",
             "Las compilaciones solo leen el sistema y sus cadenas de herramientas; aislamiento exigido por defecto.",
         ),
+        (
+            "0.28",
+            "Las versiones a la vez también se compilan desde el código fuente.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.27.",
+        lead: "Respuestas breves, fieles a FERRO 0.28.",
     },
     faq_list: [
         (

@@ -138,13 +138,17 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         Command::Version | Command::Completions { .. } => unreachable!("handled above"),
         Command::Install {
             packages,
+            yes,
             side_by_side: true,
             ..
         } => {
             out.banner();
             let mut kept = Vec::new();
             for spec in packages {
-                let package = ferro.install_side_by_side(spec, out)?;
+                let plan = ferro.plan_side_by_side(spec)?;
+                out.plan(&plan, false);
+                confirm_builds(&ferro, &plan, *yes, out)?;
+                let package = ferro.install_side_by_side(&plan, out)?;
                 out.done(
                     &package.name,
                     &format!(

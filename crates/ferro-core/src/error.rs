@@ -27,10 +27,6 @@ pub enum Error {
     KeptVersions { name: String, versions: Vec<String> },
     #[error("`{0}` names no version: say which one, `{0}@<version>`")]
     NoVersion(String),
-    #[error(
-        "{name} {version} cannot be kept side by side: it has no precompiled binary for this machine"
-    )]
-    SideBySideBuild { name: String, version: String },
     #[error("operation #{id} ({action}) cannot be undone: it changed versions kept side by side")]
     NotUndoable { id: i64, action: String },
     #[error("no profile named `{0}`: `ferro profile list` shows them")]
