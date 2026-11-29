@@ -25,7 +25,7 @@ async fn client() -> TestClient {
 async fn every_page_renders_in_every_language() {
     let client = client().await;
     let routes = Route::all();
-    assert_eq!(routes.len(), 9);
+    assert_eq!(routes.len(), 12);
     for route in routes {
         let path = route.path();
         let res = client.get(&path).header("host", "example.com").await;
@@ -227,6 +227,87 @@ async fn the_installation_script_downloads_from_the_site_itself() {
         let html = client.get(&format!("/{}/", lang.code())).await.text();
         assert!(html.contains("/install.sh | sh"), "{}", lang.code());
         assert!(!html.contains("cargo install"), "{}", lang.code());
+    }
+}
+
+#[tokio::test]
+async fn installing_ferro_is_obvious_and_uses_the_site_itself() {
+    let client = client().await;
+    for lang in Lang::ALL {
+        let code = lang.code();
+        let t = lang.texts();
+        let install = Route::new(lang, Page::Install).path();
+        // Every page: the button of the navigation, and the menu of small screens.
+        for path in [
+            format!("/{code}/"),
+            format!("/{code}/demo/"),
+            install.clone(),
+        ] {
+            let html = client.get(&path).header("host", "example.com").await.text();
+            assert!(
+                html.contains(&format!(
+                    r#"class="btn btn--fire btn--sm nav__install" href="{install}""#
+                )),
+                "{path}"
+            );
+            assert!(html.contains("menu__link--install"), "{path}");
+        }
+        // The first screen: the main button, and the command of this very site,
+        // ready to copy.
+        let home = client
+            .get(&format!("/{code}/"))
+            .header("host", "example.com")
+            .await
+            .text();
+        let start = home
+            .find(r#"<section class="hero""#)
+            .expect("the first screen");
+        let end = home
+            .find(r#"class="hero__scroll""#)
+            .expect("the end of the first screen");
+        let hero = &home[start..end];
+        assert!(
+            hero.contains(&format!(r#"class="btn btn--fire" href="{install}""#)),
+            "{code}"
+        );
+        assert!(hero.contains(t.get.cta), "{code}");
+        assert!(
+            hero.contains(r#"data-copy="curl -fsSL http://example.com/install.sh | sh""#),
+            "{code}"
+        );
+        // Its page: the three steps from this site, the binaries of this site, and
+        // the other address of the same script.
+        let page = client
+            .get(&install)
+            .header("host", "example.com")
+            .await
+            .text();
+        assert!(page.contains(&format!(">{}</h1>", t.get.title)), "{code}");
+        assert!(
+            page.contains("curl -fsSL http://example.com/install.sh | sh"),
+            "{code}"
+        );
+        for asset in [
+            "macos-aarch64",
+            "macos-x86_64",
+            "linux-x86_64",
+            "linux-aarch64",
+        ] {
+            let archive = format!("http://example.com/dl/ferro-{asset}.tar.gz");
+            assert!(
+                page.contains(&format!(r#"href="{archive}""#)),
+                "{code} {asset}"
+            );
+            assert!(
+                page.contains(&format!(r#"href="{archive}.sha256""#)),
+                "{code} {asset}"
+            );
+        }
+        assert!(
+            page.contains("curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh"),
+            "{code}"
+        );
+        assert!(!page.contains("cargo install"), "{code}");
     }
 }
 

@@ -3,11 +3,12 @@
 use paquets::prelude::*;
 
 use super::layout::layout;
-use super::{Ctx, checklist, command_list, head, reveal, section, split};
+use super::{
+    Ctx, checklist, command_list, copy_command, get_commands, head, reveal, section, split,
+};
 use crate::brand::{github, icon, wordmark};
 use crate::data::{
-    BUNDLE_COMMANDS, COMMANDS, FORMULA, GET_COMMANDS, MODULES, PRODUCTS, REPO, SERVICE_COMMANDS,
-    TAP_COMMANDS,
+    BUNDLE_COMMANDS, COMMANDS, FORMULA, MODULES, PRODUCTS, REPO, SERVICE_COMMANDS, TAP_COMMANDS,
 };
 use crate::routes::{Page as PageKind, Route};
 
@@ -68,11 +69,27 @@ fn hero(ctx: &Ctx) -> Element {
                         .child(p().class("hero__lead").text(t.hero_lead))
                         .child(
                             div()
+                                .class("hero__get")
+                                .child(copy_command(
+                                    &get_commands(ctx.origin.trim_end_matches('/'))[0],
+                                    t.get.copy,
+                                    t.get.copied,
+                                ))
+                                .child(p().class("note").text(t.get.hero_note)),
+                        )
+                        .child(
+                            div()
                                 .class("hero__actions")
                                 .child(
                                     a().class("btn btn--fire")
-                                        .href("#vision")
+                                        .href(Route::new(ctx.lang(), PageKind::Install).href())
                                         .attr("data-sparks", "")
+                                        .child(icon("download"))
+                                        .child(span().text(t.get.cta)),
+                                )
+                                .child(
+                                    a().class("btn btn--ghost")
+                                        .href("#vision")
                                         .child(span().text(t.cta_explore))
                                         .child(icon("arrow")),
                                 )
@@ -416,8 +433,18 @@ fn install(ctx: &Ctx) -> Element {
                 div()
                     .class("getferro")
                     .child(h3().text(t.get_title))
-                    .child(command_list(&GET_COMMANDS))
-                    .child(p().class("note").text(t.get_note)),
+                    .children(
+                        get_commands(ctx.origin.trim_end_matches('/'))
+                            .iter()
+                            .map(|command| copy_command(command, t.get.copy, t.get.copied)),
+                    )
+                    .child(p().class("note").text(t.get_note))
+                    .child(
+                        a().class("btn btn--fire")
+                            .href(Route::new(ctx.lang(), PageKind::Install).href())
+                            .child(icon("download"))
+                            .child(span().text(t.get.cta)),
+                    ),
                 "up",
                 0,
             )),
@@ -911,8 +938,8 @@ fn roadmap(ctx: &Ctx) -> Element {
                         .map(|(n, (phase, state, text))| {
                             reveal(
                                 li().class("roadmap__item")
-                                    .class_if("is-done", move || n <= 6)
-                                    .class_if("is-now", move || n == 7)
+                                    .class_if("is-done", move || n <= 7)
+                                    .class_if("is-now", move || n == 8)
                                     .child(
                                         p().class("roadmap__head")
                                             .child(span().class("roadmap__phase").text(*phase))

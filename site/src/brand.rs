@@ -103,6 +103,7 @@ fn icon_path(name: &str) -> &'static str {
         "play" => "M7 4.5v15l12-7.5z",
         "up" => "M12 19V5M6 11l6-6 6 6",
         "check" => "M5 12.5l4.5 4.5L19 7.5",
+        "copy" => "M9 9h10v10H9zM5 15V5h10",
         "zap" => "M13 2L4 14h7l-1 8 9-12h-7l1-8z",
         "sure" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l3 3 5-6",
         "lock" => "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",

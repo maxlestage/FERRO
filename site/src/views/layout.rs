@@ -92,6 +92,19 @@ fn navbar(ctx: &Ctx) -> Element {
                             }
                         }),
                 )
+                .child({
+                    // Always there, on every screen: the way to install FERRO.
+                    let link = a()
+                        .class("btn btn--fire btn--sm nav__install")
+                        .href(Route::new(ctx.lang(), PageKind::Install).href())
+                        .child(icon("download"))
+                        .child(span().text(t.get.nav));
+                    if ctx.route.page == PageKind::Install {
+                        link.attr("aria-current", "page")
+                    } else {
+                        link
+                    }
+                })
                 .child(lang_switch(ctx, "lang--nav"))
                 .child(
                     external(a().class("nav__github").href(REPO))
@@ -106,11 +119,16 @@ fn navbar(ctx: &Ctx) -> Element {
 /// The full-screen menu of small screens.
 fn menu(ctx: &Ctx) -> Element {
     let t = ctx.t();
-    let mut links: Vec<Element> = NAV
-        .iter()
-        .zip(t.nav)
-        .map(|(id, text)| a().href(ctx.home(id)).text(text))
-        .collect();
+    let mut links: Vec<Element> = vec![
+        a().href(Route::new(ctx.lang(), PageKind::Install).href())
+            .class("menu__link--install")
+            .text(t.get.cta),
+    ];
+    links.extend(
+        NAV.iter()
+            .zip(t.nav)
+            .map(|(id, text)| a().href(ctx.home(id)).text(text)),
+    );
     links.push(
         a().href(Route::new(ctx.lang(), PageKind::Demo).href())
             .text(t.nav_demo),

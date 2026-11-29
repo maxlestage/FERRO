@@ -83,6 +83,37 @@ pub struct Legal {
     pub text: &'static str,
 }
 
+/// Installing FERRO, from the site itself: its buttons and its page.
+#[derive(Debug)]
+pub struct Get {
+    /// The button of the navigation.
+    pub nav: &'static str,
+    /// The main button.
+    pub cta: &'static str,
+    /// Under the command of the first screen.
+    pub hero_note: &'static str,
+    pub copy: &'static str,
+    pub copied: &'static str,
+    pub title: &'static str,
+    pub lead: &'static str,
+    /// Three steps: run the script, the `PATH`, check.
+    pub steps: [(&'static str, &'static str); 3],
+    pub script_title: &'static str,
+    pub script: [&'static str; 4],
+    pub platforms_title: &'static str,
+    pub platforms_lead: &'static str,
+    /// In the order macOS Apple Silicon, macOS Intel, Linux x86_64, Linux ARM64.
+    pub platforms: [&'static str; 4],
+    pub archive: &'static str,
+    pub update_title: &'static str,
+    pub update: &'static str,
+    pub uninstall_title: &'static str,
+    pub uninstall: &'static str,
+    /// Before the other address of the same script.
+    pub elsewhere: &'static str,
+    pub requirements: &'static str,
+}
+
 pub struct Texts {
     // ----- Page -----
     pub meta_title: &'static str,
@@ -143,6 +174,8 @@ pub struct Texts {
     pub steps: [&'static str; 4],
     pub get_title: &'static str,
     pub get_note: &'static str,
+    /// Installing FERRO: the buttons, the commands to copy, and its page.
+    pub get: Get,
     pub resolver: Head,
     pub resolver_list: [&'static str; 8],
     pub resolver_aria: &'static str,
@@ -171,7 +204,7 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 7],
+    pub roadmap: [(&'static str, &'static str, &'static str); 8],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
@@ -411,7 +444,52 @@ pub const EN: Texts = Texts {
     ],
     steps: ["Resolve", "Download", "Verify", "Install"],
     get_title: "Get FERRO",
-    get_note: "No Rust, no Cargo, no root: the script downloads the binary for your machine (macOS or Linux, x86_64 or ARM64), checks its SHA-256 and puts it in ~/.ferro/bin. Run it again to update. If this address does not answer, the script falls back on its mirror, where it also is: https://maxlestage.github.io/FERRO/install.sh. FERRO is proprietary.",
+    get_note: "No Rust, no Cargo, no root: the script downloads the binary for your machine (macOS or Linux, x86_64 or ARM64), checks its SHA-256 and puts it in ~/.ferro/bin. Run it again to update. FERRO is proprietary.",
+    get: Get {
+        nav: "Install",
+        cta: "Install FERRO",
+        hero_note: "One command, from this site · macOS and Linux, x86_64 and ARM64 · no Rust, no Cargo, no root",
+        copy: "Copy",
+        copied: "Copied",
+        title: "Install FERRO",
+        lead: "One command in a terminal: the script comes from this site, downloads the binary for your machine from it, checks it and puts it in your home directory.",
+        steps: [
+            (
+                "Run the installation script",
+                "In a terminal, on macOS or Linux. The address is the one of this site: FERRO installs itself through its own channel.",
+            ),
+            (
+                "Put ferro on your PATH",
+                "Once, in ~/.profile (or ~/.bashrc, ~/.zshrc), then open a new terminal.",
+            ),
+            (
+                "Check, and install a first package",
+                "ferro doctor checks the installation; then ferro install ripgrep, for example.",
+            ),
+        ],
+        script_title: "What the script does",
+        script: [
+            "It finds your system (macOS or Linux) and your processor (x86_64 or ARM64).",
+            "It downloads the binary of FERRO for them from this site (/dl).",
+            "It checks its SHA-256, and that it runs on your machine; otherwise it stops and changes nothing.",
+            "It puts it in ~/.ferro/bin: nothing elsewhere, no root, no sudo.",
+        ],
+        platforms_title: "Or by hand",
+        platforms_lead: "The same binaries, built and tested by the CI: download the one of your machine, check it with shasum -a 256 -c, extract it and put ferro in a directory of your PATH.",
+        platforms: [
+            "macOS · Apple Silicon",
+            "macOS · Intel",
+            "Linux · x86_64",
+            "Linux · ARM64",
+        ],
+        archive: "Archive",
+        update_title: "Update",
+        update: "Run the script again: it replaces the binary, your packages and settings stay. ferro version says which one you have.",
+        uninstall_title: "Uninstall",
+        uninstall: "Stop the services you started (ferro services list), then remove ~/.ferro, with everything FERRO installed, and the PATH line.",
+        elsewhere: "If this address does not answer, the same script is also at:",
+        requirements: "Needs curl, tar and a terminal. FERRO is proprietary software.",
+    },
     resolver: Head {
         label: "Dependencies",
         title: "An engine that resolves the whole tree.",
@@ -556,7 +634,7 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Seventeen phases done, the limits lifted.",
+        title: "Eighteen phases done, the limits lifted.",
         lead: "Version 0.31: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
@@ -604,6 +682,11 @@ pub const EN: Texts = Texts {
             "17 · Limits lifted",
             "Done",
             "Builds that read only what they need, build attestations, delegations with several keys, deep audit, hardened services.",
+        ),
+        (
+            "18 · Install, in plain sight",
+            "Done",
+            "An Install button on every page, the command of the site itself ready to copy, a page of its own.",
         ),
     ],
     platforms: Head {
@@ -1029,7 +1112,52 @@ pub const FR: Texts = Texts {
     ],
     steps: ["Résoudre", "Télécharger", "Vérifier", "Installer"],
     get_title: "Obtenir FERRO",
-    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire de votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. Si cette adresse ne répond pas, le script se replie sur son miroir, où il se trouve aussi : https://maxlestage.github.io/FERRO/install.sh. FERRO est propriétaire.",
+    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire de votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. FERRO est propriétaire.",
+    get: Get {
+        nav: "Installer",
+        cta: "Installer FERRO",
+        hero_note: "Une commande, depuis ce site · macOS et Linux, x86_64 et ARM64 · ni Rust, ni Cargo, ni root",
+        copy: "Copier",
+        copied: "Copié",
+        title: "Installer FERRO",
+        lead: "Une commande dans un terminal : le script vient de ce site, y télécharge le binaire de votre machine, le vérifie et le place dans votre dossier personnel.",
+        steps: [
+            (
+                "Lancez le script d'installation",
+                "Dans un terminal, sous macOS ou Linux. L'adresse est celle de ce site : FERRO s'installe par son propre canal.",
+            ),
+            (
+                "Mettez ferro dans votre PATH",
+                "Une fois, dans ~/.profile (ou ~/.bashrc, ~/.zshrc), puis ouvrez un nouveau terminal.",
+            ),
+            (
+                "Vérifiez, et installez un premier paquet",
+                "ferro doctor vérifie l'installation ; ensuite ferro install ripgrep, par exemple.",
+            ),
+        ],
+        script_title: "Ce que fait le script",
+        script: [
+            "Il repère votre système (macOS ou Linux) et votre processeur (x86_64 ou ARM64).",
+            "Il télécharge le binaire de FERRO correspondant depuis ce site (/dl).",
+            "Il vérifie son SHA-256, et qu'il tourne sur votre machine ; sinon il s'arrête sans rien changer.",
+            "Il le place dans ~/.ferro/bin : rien ailleurs, ni root, ni sudo.",
+        ],
+        platforms_title: "Ou à la main",
+        platforms_lead: "Les mêmes binaires, construits et testés par la CI : téléchargez celui de votre machine, vérifiez-le avec shasum -a 256 -c, extrayez-le et placez ferro dans un dossier de votre PATH.",
+        platforms: [
+            "macOS · Apple Silicon",
+            "macOS · Intel",
+            "Linux · x86_64",
+            "Linux · ARM64",
+        ],
+        archive: "Archive",
+        update_title: "Mettre à jour",
+        update: "Relancez le script : il remplace le binaire, vos paquets et réglages restent. ferro version indique celui que vous avez.",
+        uninstall_title: "Désinstaller",
+        uninstall: "Arrêtez les services que vous avez lancés (ferro services list), puis supprimez ~/.ferro, avec tout ce que FERRO a installé, et la ligne du PATH.",
+        elsewhere: "Si cette adresse ne répond pas, le même script se trouve aussi à :",
+        requirements: "Il faut curl, tar et un terminal. FERRO est un logiciel propriétaire.",
+    },
     resolver: Head {
         label: "Dépendances",
         title: "Un moteur qui résout tout l'arbre.",
@@ -1177,7 +1305,7 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Dix-sept phases réalisées, les limites levées.",
+        title: "Dix-huit phases réalisées, les limites levées.",
         lead: "Version 0.31 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
     },
     product_roles: [
@@ -1225,6 +1353,11 @@ pub const FR: Texts = Texts {
             "17 · Limites levées",
             "Fait",
             "Des compilations qui ne lisent que le nécessaire, attestations de compilation, délégations à plusieurs clés, audit approfondi, services durcis.",
+        ),
+        (
+            "18 · Installer, en évidence",
+            "Fait",
+            "Un bouton Installer sur chaque page, la commande du site lui-même prête à copier, une page dédiée.",
         ),
     ],
     platforms: Head {
@@ -1656,7 +1789,52 @@ pub const ES: Texts = Texts {
     ],
     steps: ["Resolver", "Descargar", "Verificar", "Instalar"],
     get_title: "Obtener FERRO",
-    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. Si esta dirección no responde, el script recurre a su espejo, donde también está: https://maxlestage.github.io/FERRO/install.sh. FERRO es propietario.",
+    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. FERRO es propietario.",
+    get: Get {
+        nav: "Instalar",
+        cta: "Instalar FERRO",
+        hero_note: "Un comando, desde este sitio · macOS y Linux, x86_64 y ARM64 · sin Rust, sin Cargo, sin root",
+        copy: "Copiar",
+        copied: "Copiado",
+        title: "Instalar FERRO",
+        lead: "Un comando en una terminal: el script viene de este sitio, descarga de él el binario de tu máquina, lo comprueba y lo pone en tu carpeta personal.",
+        steps: [
+            (
+                "Ejecuta el script de instalación",
+                "En una terminal, en macOS o Linux. La dirección es la de este sitio: FERRO se instala por su propio canal.",
+            ),
+            (
+                "Pon ferro en tu PATH",
+                "Una vez, en ~/.profile (o ~/.bashrc, ~/.zshrc), y abre una terminal nueva.",
+            ),
+            (
+                "Comprueba, e instala un primer paquete",
+                "ferro doctor comprueba la instalación; después ferro install ripgrep, por ejemplo.",
+            ),
+        ],
+        script_title: "Lo que hace el script",
+        script: [
+            "Detecta tu sistema (macOS o Linux) y tu procesador (x86_64 o ARM64).",
+            "Descarga el binario de FERRO correspondiente desde este sitio (/dl).",
+            "Comprueba su SHA-256, y que funciona en tu máquina; si no, se detiene sin cambiar nada.",
+            "Lo pone en ~/.ferro/bin: nada en otro lugar, sin root, sin sudo.",
+        ],
+        platforms_title: "O a mano",
+        platforms_lead: "Los mismos binarios, construidos y probados por la CI: descarga el de tu máquina, compruébalo con shasum -a 256 -c, extráelo y pon ferro en una carpeta de tu PATH.",
+        platforms: [
+            "macOS · Apple Silicon",
+            "macOS · Intel",
+            "Linux · x86_64",
+            "Linux · ARM64",
+        ],
+        archive: "Archivo",
+        update_title: "Actualizar",
+        update: "Vuelve a ejecutar el script: reemplaza el binario, tus paquetes y ajustes se quedan. ferro version dice cuál tienes.",
+        uninstall_title: "Desinstalar",
+        uninstall: "Detén los servicios que iniciaste (ferro services list) y borra ~/.ferro, con todo lo que FERRO instaló, y la línea del PATH.",
+        elsewhere: "Si esta dirección no responde, el mismo script también está en:",
+        requirements: "Hace falta curl, tar y una terminal. FERRO es software propietario.",
+    },
     resolver: Head {
         label: "Dependencias",
         title: "Un motor que resuelve todo el árbol.",
@@ -1801,7 +1979,7 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Diecisiete fases hechas, los límites levantados.",
+        title: "Dieciocho fases hechas, los límites levantados.",
         lead: "Versión 0.31: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
@@ -1849,6 +2027,11 @@ pub const ES: Texts = Texts {
             "17 · Límites levantados",
             "Hecho",
             "Compilaciones que solo leen lo necesario, atestaciones de compilación, delegaciones con varias claves, auditoría profunda, servicios reforzados.",
+        ),
+        (
+            "18 · Instalar, a la vista",
+            "Hecho",
+            "Un botón Instalar en cada página, el comando del propio sitio listo para copiar, una página propia.",
         ),
     ],
     platforms: Head {

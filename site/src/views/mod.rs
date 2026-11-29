@@ -46,6 +46,7 @@ impl Ctx {
 pub fn render(ctx: &Ctx) -> Page {
     match ctx.route.page {
         PageKind::Home => home::home(ctx),
+        PageKind::Install => pages::install(ctx),
         PageKind::Demo => pages::demo(ctx),
         PageKind::Legal => pages::legal(ctx),
         PageKind::NotFound => pages::not_found(ctx),
@@ -107,6 +108,40 @@ pub fn checklist(items: &[&'static str], class: &'static str) -> Element {
 }
 
 /// A list of shell commands, as in a terminal.
+/// A command to copy: the command, and a button that copies it (the page's script;
+/// without it, the command can still be selected in one go).
+pub fn copy_command(command: &str, copy: &'static str, copied: &'static str) -> Element {
+    div()
+        .class("copycmd")
+        .child(
+            span()
+                .class("copycmd__prompt")
+                .attr("aria-hidden", "true")
+                .text("$"),
+        )
+        .child(code().class("copycmd__code").text(command.to_owned()))
+        .child(
+            button()
+                .class("copycmd__btn")
+                .attr("type", "button")
+                .attr("data-copy", command.to_owned())
+                .attr("data-copied", copied)
+                .attr("aria-label", format!("{copy}: {command}"))
+                .child(icon("copy"))
+                .child(span().class("copycmd__label").text(copy)),
+        )
+}
+
+/// The commands that install FERRO from the site the page is on (its own channel):
+/// the script, then the `PATH`, then a check.
+pub fn get_commands(origin: &str) -> [String; 3] {
+    [
+        format!("curl -fsSL {origin}/install.sh | sh"),
+        crate::data::GET_COMMANDS[1].to_owned(),
+        crate::data::GET_COMMANDS[2].to_owned(),
+    ]
+}
+
 pub fn command_list(commands: &[&'static str]) -> Element {
     ul().class("cli")
         .children(commands.iter().enumerate().map(|(i, command)| {
