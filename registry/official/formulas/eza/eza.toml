@@ -5,6 +5,7 @@ name = "eza"
 version = "0.23.5"
 description = "A modern replacement for ls"
 homepage = "https://github.com/eza-community/eza"
+repository = "https://github.com/eza-community/eza"
 license = "EUPL-1.2"
 categories = ["files", "cli"]
 

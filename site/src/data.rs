@@ -79,7 +79,7 @@ pub struct Command {
 use Kind::{Brand, Dim, Ok, Step, Sum, Text};
 
 /// The eighteen commands of the explorer, in the order of the reference table. The
-/// sessions are written as FERRO prints them (`ferro` 0.21, official catalog).
+/// sessions are written as FERRO prints them (`ferro` 0.22, official catalog).
 pub const COMMANDS: [Command; 18] = [
     Command {
         name: "install",
@@ -316,7 +316,7 @@ pub const BUNDLE_COMMANDS: [&str; 3] = [
 
 /// The formula of ripgrep, as in the official registry (one `[[binary]]` shown of
 /// four): `(key, value)` lines, sections with an empty value.
-pub const FORMULA: [(&str, &str); 20] = [
+pub const FORMULA: [(&str, &str); 21] = [
     ("schema", "1"),
     ("[package]", ""),
     ("name", "\"ripgrep\""),
@@ -326,6 +326,7 @@ pub const FORMULA: [(&str, &str); 20] = [
         "\"Recursively search directories for a regex pattern\"",
     ),
     ("homepage", "\"https://github.com/BurntSushi/ripgrep\""),
+    ("repository", "\"https://github.com/BurntSushi/ripgrep\""),
     ("license", "\"Unlicense OR MIT\""),
     ("[platform]", ""),
     ("os", "[\"macos\", \"linux\"]"),

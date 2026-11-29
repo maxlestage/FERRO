@@ -5,6 +5,7 @@ name = "go"
 version = "1.27.4"
 description = "The Go programming language: compiler and tools"
 homepage = "https://go.dev"
+repository = "https://go.googlesource.com/go"
 license = "BSD-3-Clause"
 categories = ["go", "compiler"]
 

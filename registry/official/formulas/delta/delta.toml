@@ -5,6 +5,7 @@ name = "delta"
 version = "0.23.0"
 description = "A syntax-highlighting pager for git, diff and grep output"
 homepage = "https://github.com/dandavison/delta"
+repository = "https://github.com/dandavison/delta"
 license = "MIT"
 categories = ["git", "cli"]
 

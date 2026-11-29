@@ -65,6 +65,10 @@ pub struct PackageMeta {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub homepage: Option<String>,
+    /// The repository of its sources (`https://github.com/owner/project`): where
+    /// its artifacts are expected to come from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,5 +229,129 @@ impl Formula {
     /// The artifact for `platform`, when the formula has one.
     pub fn binary_for(&self, platform: Platform) -> Option<&Binary> {
         self.binaries.iter().find(|b| b.platform() == platform)
+    }
+}
+
+/// Where an artifact comes from, compared with the repository its formula declares.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case", tag = "from", content = "name")]
+pub enum Origin {
+    /// From the repository itself (its releases, its archives).
+    Repository,
+    /// From a package registry where the project publishes its sources
+    /// (`crates.io`, `PyPI`, `npm`).
+    Registry(String),
+    /// From another host than the declared repository (or none is declared).
+    Elsewhere(String),
+}
+
+impl Origin {
+    /// Whether it comes from where the formula says the project lives.
+    pub fn is_declared(&self) -> bool {
+        !matches!(self, Origin::Elsewhere(_))
+    }
+}
+
+impl std::fmt::Display for Origin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Origin::Repository => f.write_str("its repository"),
+            Origin::Registry(name) => write!(f, "{name}"),
+            Origin::Elsewhere(host) => write!(f, "{host}, not its repository"),
+        }
+    }
+}
+
+/// The host (lowercase) and the path of an HTTPS address.
+fn host_and_path(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host
+        .rsplit('@')
+        .next()?
+        .split(':')
+        .next()?
+        .to_ascii_lowercase();
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    Some((host, format!("/{path}")))
+}
+
+/// Where the artifact at `url` comes from, for a formula whose repository is
+/// `repository`.
+pub fn origin(url: &str, repository: Option<&str>) -> Origin {
+    let Some((host, path)) = host_and_path(url) else {
+        return Origin::Elsewhere(url.to_owned());
+    };
+    if let Some((repo_host, repo_path)) = repository.and_then(host_and_path) {
+        let repo_path = repo_path.trim_end_matches('/').trim_end_matches(".git");
+        if host == repo_host && repo_path.len() > 1 && path.starts_with(&format!("{repo_path}/")) {
+            return Origin::Repository;
+        }
+    }
+    let registry = match host.as_str() {
+        "static.crates.io" if path.starts_with("/crates/") => Some("crates.io"),
+        "crates.io" if path.starts_with("/api/v1/crates/") => Some("crates.io"),
+        "files.pythonhosted.org" => Some("PyPI"),
+        "registry.npmjs.org" => Some("npm"),
+        _ => None,
+    };
+    match registry {
+        Some(name) => Origin::Registry(name.to_owned()),
+        None => Origin::Elsewhere(host),
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn artifacts_are_from_the_repository_a_registry_or_elsewhere() {
+        let rg = Some("https://github.com/BurntSushi/ripgrep");
+        let release = "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/rg.tar.gz";
+        assert_eq!(origin(release, rg), Origin::Repository);
+        assert_eq!(
+            origin(release, Some("https://github.com/BurntSushi/ripgrep.git/")),
+            Origin::Repository
+        );
+        // Another project of the same host, or a name that only starts the same.
+        assert_eq!(
+            origin(
+                "https://github.com/evil/ripgrep/releases/download/x/rg.tar.gz",
+                rg
+            ),
+            Origin::Elsewhere("github.com".to_owned())
+        );
+        assert_eq!(
+            origin("https://github.com/BurntSushi/ripgrep-evil/x.tar.gz", rg),
+            Origin::Elsewhere("github.com".to_owned())
+        );
+        assert_eq!(
+            origin("https://GitHub.com/BurntSushi/ripgrep/archive/x.tar.gz", rg),
+            Origin::Repository
+        );
+        // No repository declared: never from it.
+        assert_eq!(
+            origin(release, None),
+            Origin::Elsewhere("github.com".to_owned())
+        );
+        assert_eq!(
+            origin("https://github.com/x.tar.gz", Some("https://github.com/")),
+            Origin::Elsewhere("github.com".to_owned())
+        );
+        let crate_url = "https://static.crates.io/crates/tokei/tokei-15.0.0.crate";
+        assert_eq!(
+            origin(crate_url, None),
+            Origin::Registry("crates.io".to_owned())
+        );
+        assert!(origin(crate_url, None).is_declared());
+        let go = origin(
+            "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
+            Some("https://go.googlesource.com/go"),
+        );
+        assert_eq!(go, Origin::Elsewhere("go.dev".to_owned()));
+        assert_eq!(go.to_string(), "go.dev, not its repository");
+        assert!(!go.is_declared());
+        assert_eq!(Origin::Repository.to_string(), "its repository");
     }
 }

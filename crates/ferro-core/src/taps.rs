@@ -87,6 +87,7 @@ impl Ferro {
                 signed_version: 0,
                 allow_builds: true,
                 hosts: None,
+                declared_origin: false,
             },
             formulas: official_count,
             warnings: Vec::new(),
@@ -134,17 +135,20 @@ impl Ferro {
         )
     }
 
-    /// Changes the trust policy of a registry: builds from source allowed or not, and
-    /// the hosts its artifacts may come from (`Some(empty)`: any host again).
+    /// Changes the trust policy of a registry: builds from source allowed or not, the
+    /// hosts its artifacts may come from (`Some(empty)`: any host again), and whether
+    /// they must come from the repository their formula declares.
     pub fn tap_policy(
         &mut self,
         name: &str,
         allow_builds: Option<bool>,
         hosts: Option<Vec<String>>,
+        declared_origin: Option<bool>,
     ) -> Result<Tap, Error> {
         self.lock()?;
         let tap = self.signed_or_plain(name)?;
         let allow_builds = allow_builds.unwrap_or(tap.allow_builds);
+        let declared_origin = declared_origin.unwrap_or(tap.declared_origin);
         let hosts = match hosts {
             None => tap.hosts.clone(),
             Some(hosts) if hosts.is_empty() => None,
@@ -167,7 +171,7 @@ impl Ferro {
             }
         };
         self.db
-            .set_tap_policy(name, allow_builds, hosts.as_deref())?;
+            .set_tap_policy(name, allow_builds, hosts.as_deref(), declared_origin)?;
         self.db
             .tap(name)?
             .ok_or_else(|| Error::UnknownTap(name.to_owned()))
@@ -228,6 +232,21 @@ impl Ferro {
         } else {
             formula.binary_for(self.platform).map(|b| b.url.clone())
         };
+        let repository = formula.package.repository.as_deref();
+        if let Some(url) = &url
+            && tap.declared_origin
+        {
+            let origin = ferro_model::origin(url, repository);
+            if !origin.is_declared() {
+                let declared = repository.map_or_else(
+                    || "its formula declares no repository".to_owned(),
+                    |repository| format!("its repository is {repository}"),
+                );
+                return Ok(Some(format!(
+                    "{url} comes from {origin} ({declared}), and the policy of registry `{registry}` requires its artifacts to come from there (`ferro tap policy {registry} --provenance any`)"
+                )));
+            }
+        }
         if let (Some(allowed), Some(url)) = (&tap.hosts, url) {
             let host = ferro_security::url_host(&url).unwrap_or_default();
             if !ferro_model::host_allowed(&host, allowed) {

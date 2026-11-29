@@ -8,8 +8,8 @@ mod platform;
 mod record;
 
 pub use formula::{
-    ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, PackageMeta,
-    PlatformSupport, Service, Source, SourceKind, Test,
+    ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, Origin,
+    PackageMeta, PlatformSupport, Service, Source, SourceKind, Test, origin,
 };
 pub use name::{Dependency, NameError, PackageName, PackageSpec, VersionSpec, parse_version};
 pub use platform::{Arch, Os, Platform};

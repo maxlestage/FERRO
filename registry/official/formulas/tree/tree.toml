@@ -5,6 +5,7 @@ name = "tree"
 version = "2.3.2"
 description = "Lists the contents of directories as a tree"
 homepage = "https://oldmanprogrammer.net/source.php?dir=projects/tree"
+repository = "https://gitlab.com/OldManProgrammer/unix-tree"
 license = "GPL-2.0-or-later"
 categories = ["files", "cli"]
 
