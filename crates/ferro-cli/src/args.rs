@@ -139,6 +139,11 @@ pub enum Command {
         #[command(subcommand)]
         command: BundleCommand,
     },
+    /// Run packages in the background (systemd on Linux, launchd on macOS)
+    Services {
+        #[command(subcommand)]
+        command: ServicesCommand,
+    },
     /// Write and check formulas
     Formula {
         #[command(subcommand)]
@@ -302,6 +307,24 @@ pub enum BundleCommand {
         #[arg(short, long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ServicesCommand {
+    /// The installed packages that have a service, and what each one is doing
+    List,
+    /// What the service of a package runs, and the file of the service manager
+    #[command(arg_required_else_help = true)]
+    Info { package: String },
+    /// Start a service, now and at every login
+    #[command(arg_required_else_help = true)]
+    Start { package: String },
+    /// Stop a service: it no longer starts at login
+    #[command(arg_required_else_help = true)]
+    Stop { package: String },
+    /// Start a service again
+    #[command(arg_required_else_help = true)]
+    Restart { package: String },
 }
 
 #[derive(Debug, Subcommand)]
