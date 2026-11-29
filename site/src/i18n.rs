@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 18],
+    pub history_list: [(&'static str, &'static str); 19],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.18 · 26 packages",
+    status: "Version 0.19 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -513,7 +513,7 @@ pub const EN: Texts = Texts {
         "Official index built into the binary",
         "Parallel build jobs",
         "A Cargo cache reused by builds",
-        "Cleanup on demand",
+        "A cache bounded in size (cache.max_size_mb)",
         "Downloads and extraction in parallel, 4 at a time by default",
     ],
     downloads: "Downloaded, verified, cached",
@@ -556,8 +556,8 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Twelve phases done, and it keeps going.",
-        lead: "Version 0.18: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages and this site. Now: performance. Next: security, profiles.",
+        title: "Thirteen phases done, and it keeps going.",
+        lead: "Version 0.19: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site and measured performance work. Next: security, then profiles.",
     },
     product_roles: [
         "27 commands, text or JSON output, completions for five shells",
@@ -582,12 +582,12 @@ pub const EN: Texts = Texts {
         ),
         (
             "13 · Performance",
-            "In progress",
-            "Downloaded four at a time (0.17), then extracted ahead on several threads (0.18). Every time measured.",
+            "Done",
+            "Downloaded four at a time, extracted ahead on several threads, a cache bounded in size. Every time measured.",
         ),
         (
             "14 · Security",
-            "Next",
+            "Up next",
             "Builds that cannot read sensitive files, delegated keys, provenance of sources.",
         ),
         (
@@ -669,11 +669,15 @@ pub const EN: Texts = Texts {
             "0.18",
             "Packages extracted ahead; faster extraction and digests.",
         ),
+        (
+            "0.19",
+            "A cache bounded in size, least recently used out first.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.18.",
+        lead: "Short answers, true to FERRO 0.19.",
     },
     faq_list: [
         (
@@ -796,7 +800,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.18 · 26 paquets",
+    status: "Version 0.19 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1075,7 +1079,7 @@ pub const FR: Texts = Texts {
         "Index officiel intégré au binaire",
         "Compilations en parallèle",
         "Un cache Cargo réutilisé par les compilations",
-        "Nettoyage à la demande",
+        "Un cache de taille bornée (cache.max_size_mb)",
         "Téléchargement et extraction en parallèle, 4 à la fois par défaut",
     ],
     downloads: "Téléchargé, vérifié, en cache",
@@ -1121,8 +1125,8 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Douze phases réalisées, et la suite continue.",
-        lead: "Version 0.18 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels et ce site. En cours : les performances. Ensuite : la sécurité, les profils.",
+        title: "Treize phases réalisées, et la suite continue.",
+        lead: "Version 0.19 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site et un travail de performances mesuré. Ensuite : la sécurité, puis les profils.",
     },
     product_roles: [
         "27 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1147,12 +1151,12 @@ pub const FR: Texts = Texts {
         ),
         (
             "13 · Performances",
-            "En cours",
-            "Téléchargés quatre à la fois (0.17), puis extraits en avance sur plusieurs fils (0.18). Chaque temps mesuré.",
+            "Fait",
+            "Téléchargés quatre à la fois, extraits en avance sur plusieurs fils, un cache de taille bornée. Chaque temps mesuré.",
         ),
         (
             "14 · Sécurité",
-            "Ensuite",
+            "À suivre",
             "Des compilations qui ne lisent pas les fichiers sensibles, clés déléguées, provenance des sources.",
         ),
         (
@@ -1237,11 +1241,15 @@ pub const FR: Texts = Texts {
             "0.18",
             "Paquets extraits en avance ; extraction et empreintes plus rapides.",
         ),
+        (
+            "0.19",
+            "Un cache de taille bornée, le moins récemment utilisé part d'abord.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.18.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.19.",
     },
     faq_list: [
         (
@@ -1364,7 +1372,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.18 · 26 paquetes",
+    status: "Versión 0.19 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1643,7 +1651,7 @@ pub const ES: Texts = Texts {
         "Índice oficial integrado en el binario",
         "Compilaciones en paralelo",
         "Una caché de Cargo reutilizada por las compilaciones",
-        "Limpieza bajo demanda",
+        "Una caché de tamaño limitado (cache.max_size_mb)",
         "Descarga y extracción en paralelo, 4 a la vez por defecto",
     ],
     downloads: "Descargado, verificado, en caché",
@@ -1686,8 +1694,8 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Doce fases hechas, y sigue adelante.",
-        lead: "Versión 0.18: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales y este sitio. Ahora: el rendimiento. Después: la seguridad, los perfiles.",
+        title: "Trece fases hechas, y sigue adelante.",
+        lead: "Versión 0.19: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio y un trabajo de rendimiento medido. Después: la seguridad, luego los perfiles.",
     },
     product_roles: [
         "27 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1712,12 +1720,12 @@ pub const ES: Texts = Texts {
         ),
         (
             "13 · Rendimiento",
-            "En curso",
-            "Descargados de cuatro en cuatro (0.17), luego extraídos por adelantado en varios hilos (0.18). Cada tiempo medido.",
+            "Hecho",
+            "Descargados de cuatro en cuatro, extraídos por adelantado en varios hilos, una caché de tamaño limitado. Cada tiempo medido.",
         ),
         (
             "14 · Seguridad",
-            "Después",
+            "A continuación",
             "Compilaciones que no leen archivos sensibles, claves delegadas, procedencia del código fuente.",
         ),
         (
@@ -1802,11 +1810,15 @@ pub const ES: Texts = Texts {
             "0.18",
             "Paquetes extraídos por adelantado; extracción y huellas más rápidas.",
         ),
+        (
+            "0.19",
+            "Una caché de tamaño limitado, sale primero lo menos usado.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.18.",
+        lead: "Respuestas breves, fieles a FERRO 0.19.",
     },
     faq_list: [
         (
