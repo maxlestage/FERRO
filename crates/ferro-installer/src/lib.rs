@@ -147,6 +147,9 @@ pub struct Request<'a> {
     /// The key the registry of the formula is signed with, when it is: recorded as
     /// the provenance of the package.
     pub signed_by: Option<&'a str>,
+    /// The build attestation of its artifact, verified by the caller (JSON):
+    /// recorded as the provenance of the package.
+    pub attestation: Option<&'a str>,
 }
 
 /// Undoes what a transaction did, in reverse order, unless it is committed.
@@ -521,6 +524,7 @@ impl<'a> Installer<'a> {
             formula: Some(ferro_formula::to_toml(formula)),
             built: request.build,
             signed_by: request.signed_by.map(str::to_owned),
+            attestation: request.attestation.map(str::to_owned),
             files,
             bins: {
                 let mut bins = commands.to_vec();

@@ -122,6 +122,7 @@ bin = [{}]
                 reverts: None,
                 build: false,
                 signed_by: None,
+                attestation: None,
             },
             &mut Silent,
         )
@@ -415,6 +416,7 @@ fn an_upgrade_replaces_the_version_but_not_foreign_files() {
                 reverts: None,
                 build: false,
                 signed_by: None,
+                attestation: None,
             },
             &mut Silent,
         )
@@ -530,6 +532,7 @@ fn a_platform_without_a_binary_is_reported() {
         reverts: None,
         build: false,
         signed_by: None,
+        attestation: None,
     };
     let error = installer
         .install(&mut world.db, request, &mut Silent)
@@ -552,6 +555,7 @@ fn without_a_cache_nothing_is_kept() {
         reverts: None,
         build: false,
         signed_by: None,
+        attestation: None,
     };
     let package = installer
         .install(&mut world.db, request, &mut Silent)
@@ -584,6 +588,7 @@ fn progress_is_reported_step_by_step() {
         reverts: None,
         build: false,
         signed_by: None,
+        attestation: None,
     };
     let cache = || Some(ArtifactCache::new(world.paths.cache()));
     let mut first = Recorder::default();
@@ -645,6 +650,7 @@ fn build_request(formula: &Formula) -> Request<'_> {
         reverts: None,
         build: true,
         signed_by: None,
+        attestation: None,
     }
 }
 
@@ -803,6 +809,7 @@ fn artifacts_are_downloaded_ahead_several_at_a_time() {
                     reverts: None,
                     build: false,
                     signed_by: None,
+                    attestation: None,
                 },
                 &mut installing,
             )
@@ -874,6 +881,7 @@ fn a_failed_download_ahead_is_left_to_the_installation() {
         reverts: None,
         build: false,
         signed_by: None,
+        attestation: None,
     };
     let error = installer
         .install(&mut world.db, request(&tampered), &mut Silent)
@@ -919,6 +927,7 @@ fn what_was_prepared_for_another_version_is_not_used() {
                 reverts: None,
                 build: false,
                 signed_by: None,
+                attestation: None,
             },
             &mut Silent,
         )
@@ -943,6 +952,7 @@ fn versions_are_kept_side_by_side_and_switched() {
         reverts: None,
         build: false,
         signed_by: None,
+        attestation: None,
     };
     // Nothing active: nothing to keep a version beside.
     let error = Installer::new(&world.paths, &world.downloader, None, LINUX)

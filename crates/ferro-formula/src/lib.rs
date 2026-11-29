@@ -231,6 +231,9 @@ pub fn problems(formula: &Formula) -> Vec<String> {
         if let Err(e) = check_url(&binary.url) {
             problem(format!("{label}: {e}"));
         }
+        if let Some(Err(e)) = binary.attestation.as_deref().map(check_url) {
+            problem(format!("{label}: attestation: {e}"));
+        }
         if let Err(e) = Sha256Hex::parse(&binary.sha256) {
             problem(format!("{label}: {e}"));
         }
@@ -265,6 +268,9 @@ pub fn problems(formula: &Formula) -> Vec<String> {
                 }
             },
             SourceKind::Cargo | SourceKind::Local => {}
+        }
+        if let Some(Err(e)) = source.attestation.as_deref().map(check_url) {
+            problem(format!("source.attestation: {e}"));
         }
         if matches!(source.kind, SourceKind::Archive | SourceKind::Binary) {
             match &source.sha256 {
