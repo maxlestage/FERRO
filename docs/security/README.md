@@ -39,7 +39,8 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   and FERRO's packages and commands; even there, Cargo's `credentials` and
   `credentials.toml` are hidden. On Linux the home directory is replaced by an
   empty, read-only one into which these directories are mounted; on macOS the
-  Seatbelt profile denies reading it, but for them. The build log lists what was
+  Seatbelt profile denies reading it, but for them (and for the metadata, not the
+  content, of the directories on the way to them, which resolving a path needs). The build log lists what was
   readable.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace

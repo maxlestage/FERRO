@@ -441,7 +441,21 @@ fn seatbelt_profile(writable: &[PathBuf], home: Option<&HomeView>, network: bool
     if let Some(home) = home {
         let root = quote(&home.home);
         profile.push_str(&format!("(deny file-read* (subpath {root}))\n"));
-        profile.push_str(&format!("(allow file-read-metadata (literal {root}))\n"));
+        // Resolving a path inside (`realpath`) looks at each directory on the way:
+        // their metadata only, not what they hold.
+        let mut ancestors: Vec<&Path> = vec![&home.home];
+        for path in home.readable.iter().chain(writable) {
+            for ancestor in path.ancestors().skip(1) {
+                if ancestor.starts_with(&home.home) && !ancestors.contains(&ancestor) {
+                    ancestors.push(ancestor);
+                }
+            }
+        }
+        profile.push_str("(allow file-read-metadata");
+        for ancestor in ancestors {
+            profile.push_str(&format!(" (literal {})", quote(ancestor)));
+        }
+        profile.push_str(")\n");
         profile.push_str("(allow file-read*");
         for path in home.readable.iter().chain(writable) {
             profile.push_str(&format!(" (subpath {})", quote(path)));
@@ -915,6 +929,18 @@ mod tests {
         // The last matching rule decides: hidden, then shown, then masked again.
         assert!(deny < allow && allow < mask && deny.is_some(), "{profile}");
         assert!(!profile.contains(".ssh"), "{profile}");
+        // The directories on the way to what is readable: their metadata only.
+        let work = home.join("work/_temp/ferro");
+        fs::create_dir_all(&work).unwrap();
+        let profile = seatbelt_profile(std::slice::from_ref(&work), Some(&view), false);
+        let metadata = profile
+            .lines()
+            .find(|l| l.starts_with("(allow file-read-metadata"))
+            .unwrap();
+        for ancestor in [home.clone(), home.join("work"), home.join("work/_temp")] {
+            assert!(metadata.contains(&quoted(&ancestor)), "{metadata}");
+        }
+        assert!(!metadata.contains(&quoted(&work)), "{metadata}");
     }
 
     #[test]
