@@ -42,8 +42,8 @@ pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use rollback::{Rollback, RollbackAction};
 pub use services::ServiceInfo;
 pub use taps::{
-    SignatureStatus, TapInfo, TapUpdate, cosign_registry, delegate_registry, generate_key,
-    public_key, sign_delegation, sign_registry,
+    SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
+    delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
 };
 
 /// The version of FERRO.
@@ -108,6 +108,10 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
     let registries = RegistrySet::load_trusted(&paths.registries(), &trust);
     for (name, verified) in registries.verified() {
         db.saw_tap_version(name, verified.version)?;
+        // The keys announced by the registry's rotations, from now on.
+        if db.tap(name)?.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
+            db.set_tap_key(name, Some(&verified.trusted))?;
+        }
         for delegation in &verified.delegations {
             db.saw_delegation_version(name, &delegation.name, delegation.version)?;
         }

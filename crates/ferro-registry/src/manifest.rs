@@ -87,12 +87,13 @@ struct Manifest {
     delegations: Vec<Delegation>,
 }
 
-/// Packages whose formulas another key signs, in `delegations/<name>.toml`.
+/// Packages whose formulas other keys sign, in `delegations/<name>.toml`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Delegation {
     pub name: String,
-    /// The delegated key (`ed25519:…`).
+    /// The delegated keys: one key (`ed25519:…`), or several and how many must
+    /// sign (`2 of ed25519:…, ed25519:…`), as [`KeySet`] writes them.
     pub key: String,
     /// Package names, or prefixes ending with `*` (`lib*`).
     pub packages: Vec<String>,
@@ -109,7 +110,19 @@ impl Delegation {
             })
     }
 
-    fn check(&self) -> Result<PublicKey, TrustError> {
+    /// Whether every package `pattern` (a name or a prefix ending with `*`) names
+    /// is covered by this delegation: a delegation of a delegation stays inside it.
+    fn contains(&self, pattern: &str) -> bool {
+        match pattern.strip_suffix('*') {
+            None => self.covers(pattern),
+            Some(prefix) => self.packages.iter().any(|own| {
+                own.strip_suffix('*')
+                    .is_some_and(|own_prefix| prefix.starts_with(own_prefix))
+            }),
+        }
+    }
+
+    fn check(&self) -> Result<KeySet, TrustError> {
         let valid_name = !self.name.is_empty()
             && self.name.len() <= 64
             && self
@@ -141,8 +154,28 @@ impl Delegation {
                 )));
             }
         }
-        Ok(PublicKey::parse(&self.key)?)
+        KeySet::parse(&self.key)
     }
+}
+
+/// How deep delegations of delegations may go.
+const DELEGATION_DEPTH: usize = 4;
+
+/// Key rotations announced by a registry: `rotations/<n>.toml`, each signed by
+/// the keys it replaces and by the keys it announces (`rotations/<n>.sig`).
+pub const ROTATIONS: &str = "rotations";
+/// What a rotation signature is for.
+const ROTATION_CONTEXT: &str = "ferro registry rotation v1";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rotation {
+    schema: u32,
+    /// 1, 2, 3…: applied in this order.
+    number: u64,
+    /// The keys the registry is signed with from now on, as [`KeySet`] writes them.
+    keys: String,
+    signed_at: String,
 }
 
 /// The directory of the delegated manifests, at the root of a registry.
@@ -250,23 +283,31 @@ pub struct Verified {
     pub expires: String,
     /// The files it covers, delegated ones included.
     pub files: usize,
-    /// Its delegations, each with the version of its manifest (0: none yet).
+    /// Its delegations (those of delegations after their parent), each with the
+    /// version of its manifest (0: none yet).
     pub delegations: Vec<VerifiedDelegation>,
+    /// The keys the registry is trusted with once the rotations it announces are
+    /// followed: to be recorded when they differ from those it was checked with.
+    pub trusted: String,
 }
 
 /// A delegation of a registry whose signature holds.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct VerifiedDelegation {
     pub name: String,
+    /// The delegated keys, as [`KeySet`] writes them.
     pub key: String,
     pub packages: Vec<String>,
     pub version: u64,
+    /// The delegation it is a delegation of; `None`: of the registry's keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 impl Verified {
-    /// The delegation a package belongs to, if any.
+    /// The delegation a package belongs to, the innermost one, if any.
     pub fn delegation_of(&self, package: &str) -> Option<&VerifiedDelegation> {
-        self.delegations.iter().find(|d| {
+        self.delegations.iter().rev().find(|d| {
             Delegation {
                 name: d.name.clone(),
                 key: d.key.clone(),
@@ -292,18 +333,30 @@ pub fn sign(
 }
 
 /// Delegates the packages matching `packages` (names, or prefixes ending with
-/// `*`) to the key `to` under `name`, and signs the root manifest with `key`.
-/// Empty `packages` removes the delegation.
+/// `*`) to the keys `to` under `name`. With `parent`, it is a delegation of that
+/// delegation, whose manifest is signed again with `key` (one of its keys); without
+/// it, the root manifest is signed with `key`. Empty `packages` removes it.
+#[allow(clippy::too_many_arguments)]
 pub fn delegate(
     directory: &Path,
     key: &SecretKey,
     name: &str,
-    to: &PublicKey,
+    to: &KeySet,
     packages: Vec<String>,
+    parent: Option<&str>,
     days: u32,
     now: i64,
 ) -> Result<Verified, TrustError> {
-    let mut delegations = previous_manifest(directory)?.map_or_else(Vec::new, |m| m.delegations);
+    let mut delegations = match parent {
+        None => previous_manifest(directory)?.map_or_else(Vec::new, |m| m.delegations),
+        Some(parent) => delegated_manifest(directory, parent)?
+            .ok_or_else(|| {
+                TrustError::Invalid(format!(
+                    "delegation `{parent}` has no manifest yet: `ferro tap sign --delegation {parent}` first"
+                ))
+            })?
+            .delegations,
+    };
     delegations.retain(|d| d.name != name);
     if !packages.is_empty() {
         let delegation = Delegation {
@@ -312,6 +365,19 @@ pub fn delegate(
             packages,
         };
         delegation.check()?;
+        if let Some(parent) = parent {
+            let (outer, _) = find_delegation(directory, parent)?;
+            if let Some(pattern) = delegation.packages.iter().find(|p| !outer.contains(p)) {
+                return Err(TrustError::Invalid(format!(
+                    "`{pattern}` is not among the packages delegated to `{parent}`"
+                )));
+            }
+        }
+        if find_delegation(directory, name).is_ok_and(|(_, at)| at.as_deref() != parent) {
+            return Err(TrustError::Invalid(format!(
+                "a delegation named `{name}` exists elsewhere in the registry"
+            )));
+        }
         for other in &delegations {
             if let Some(pattern) = delegation
                 .packages
@@ -326,11 +392,14 @@ pub fn delegate(
         }
         delegations.push(delegation);
     }
-    sign_root(directory, key, days, now, delegations)
+    match parent {
+        None => sign_root(directory, key, days, now, delegations),
+        Some(parent) => write_delegation(directory, key, parent, days, now, Some(delegations)),
+    }
 }
 
-/// Signs, with the delegated `key`, the manifest of the delegation `name`: the
-/// formulas of the packages it covers.
+/// Signs, with `key` (one of its keys), the manifest of the delegation `name`: the
+/// formulas of the packages it covers but does not delegate further.
 pub fn sign_delegation(
     directory: &Path,
     key: &SecretKey,
@@ -338,57 +407,315 @@ pub fn sign_delegation(
     days: u32,
     now: i64,
 ) -> Result<Verified, TrustError> {
+    write_delegation(directory, key, name, days, now, None)
+}
+
+/// Adds the signature of `key` (one of its keys) to the manifest of the
+/// delegation `name`, as it is: for delegations with several keys.
+pub fn cosign_delegation(
+    directory: &Path,
+    key: &SecretKey,
+    name: &str,
+    now: i64,
+) -> Result<Verified, TrustError> {
     if !crate::is_registry(directory) {
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
-    let root = previous_manifest(directory)?.ok_or(TrustError::Unsigned)?;
-    let delegation = root
-        .delegations
+    let (delegation, parent) = find_delegation(directory, name)?;
+    let keys = delegation.check()?;
+    let public = key.public();
+    if !keys.keys().contains(&public) {
+        return Err(TrustError::Invalid(format!(
+            "{public} is not one of the keys of delegation `{name}`"
+        )));
+    }
+    let (manifest_file, signature_file) = delegation_files(name);
+    let (text, signatures) = read_signed(directory, &manifest_file, &signature_file)?;
+    let context = delegation_context(name);
+    if signatures
         .iter()
-        .find(|d| d.name == name)
-        .ok_or_else(|| {
-            TrustError::Invalid(format!("the registry delegates nothing to `{name}`"))
-        })?;
-    if delegation.check()? != key.public() {
+        .any(|signature| public.verify(&context, &text, signature).is_ok())
+    {
+        return Err(TrustError::AlreadySigned(public.to_string()));
+    }
+    let manifest = check_header(&text, 0, now)?;
+    let mut listed = listing(&manifest)?;
+    let outside = |package: &str| {
+        !delegation.covers(package) || manifest.delegations.iter().any(|d| d.covers(package))
+    };
+    compare(directory, &mut listed, &outside)?;
+    append_signature(&directory.join(&signature_file), &key.sign(&context, &text))?;
+    let mut verified = verified(&[public], &manifest);
+    verified.delegations = vec![VerifiedDelegation {
+        name: name.to_owned(),
+        key: delegation.key.clone(),
+        packages: delegation.packages.clone(),
+        version: manifest.version,
+        parent,
+    }];
+    Ok(verified)
+}
+
+/// Writes and signs the manifest of the delegation `name` with `key`; with
+/// `delegations`, its own delegations become those (else they are kept).
+fn write_delegation(
+    directory: &Path,
+    key: &SecretKey,
+    name: &str,
+    days: u32,
+    now: i64,
+    delegations: Option<Vec<Delegation>>,
+) -> Result<Verified, TrustError> {
+    if !crate::is_registry(directory) {
+        return Err(TrustError::NotARegistry(directory.display().to_string()));
+    }
+    let (delegation, parent) = find_delegation(directory, name)?;
+    if !delegation.check()?.keys().contains(&key.public()) {
         return Err(TrustError::Invalid(format!(
             "delegation `{name}` is to {}, not to this key",
             delegation.key
         )));
     }
-    let folder = directory.join(DELEGATIONS);
-    let file = folder.join(format!("{name}.toml"));
-    let previous = fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| toml::from_str::<Manifest>(&text).ok())
-        .map_or(0, |m| m.version);
-    let files = digests(directory, |package| delegation.covers(package))?;
+    let previous = delegated_manifest(directory, name)?;
+    let version = previous.as_ref().map_or(0, |m| m.version);
+    let delegations =
+        delegations.unwrap_or_else(|| previous.map_or_else(Vec::new, |m| m.delegations));
+    let files = digests(directory, |package| {
+        delegation.covers(package) && !delegations.iter().any(|d| d.covers(package))
+    })?;
     let manifest = Manifest {
         schema: SCHEMA,
-        version: previous + 1,
+        version: version + 1,
         signed_at: format_date(now),
         expires: format_date(now + i64::from(days.max(1)) * 86_400),
         files,
-        delegations: Vec::new(),
+        delegations,
     };
     let body = toml::to_string(&manifest).map_err(|e| TrustError::Invalid(e.to_string()))?;
     let text = format!(
-        "# Written by `ferro tap sign --delegation {name}`: the formulas this key signs.\n{body}"
+        "# Written by `ferro tap sign --delegation {name}`: the formulas these keys sign.\n{body}"
     );
+    let (manifest_file, signature_file) = delegation_files(name);
+    let folder = directory.join(DELEGATIONS);
     fs::create_dir_all(&folder).map_err(|e| io("create", &folder, e))?;
-    write(&file, &text)?;
+    write(&directory.join(manifest_file), &text)?;
     let signature = key.sign(&delegation_context(name), text.as_bytes());
-    write(
-        &folder.join(format!("{name}.sig")),
-        &format!("{signature}\n"),
-    )?;
+    write(&directory.join(signature_file), &format!("{signature}\n"))?;
     let mut verified = verified(&[key.public()], &manifest);
     verified.delegations = vec![VerifiedDelegation {
         name: name.to_owned(),
         key: delegation.key.clone(),
         packages: delegation.packages.clone(),
         version: manifest.version,
+        parent,
     }];
     Ok(verified)
+}
+
+/// The manifest and signature files of a delegation, from the registry's root.
+fn delegation_files(name: &str) -> (String, String) {
+    (
+        format!("{DELEGATIONS}/{name}.toml"),
+        format!("{DELEGATIONS}/{name}.sig"),
+    )
+}
+
+/// The manifest of a delegation as it is, unverified (to sign the next one).
+fn delegated_manifest(directory: &Path, name: &str) -> Result<Option<Manifest>, TrustError> {
+    match fs::read_to_string(directory.join(delegation_files(name).0)) {
+        Ok(text) => toml::from_str(&text)
+            .map(Some)
+            .map_err(|e| TrustError::Invalid(format!("delegation `{name}`: {}", e.message()))),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The delegation named `name`, wherever it is declared (unverified), and the
+/// delegation it is a delegation of (`None`: of the registry's keys).
+fn find_delegation(
+    directory: &Path,
+    name: &str,
+) -> Result<(Delegation, Option<String>), TrustError> {
+    let root = previous_manifest(directory)?.ok_or(TrustError::Unsigned)?;
+    let mut pending: Vec<(Delegation, Option<String>, usize)> =
+        root.delegations.into_iter().map(|d| (d, None, 1)).collect();
+    while let Some((delegation, parent, depth)) = pending.pop() {
+        if delegation.name == name {
+            return Ok((delegation, parent));
+        }
+        if depth < DELEGATION_DEPTH
+            && let Some(manifest) = delegated_manifest(directory, &delegation.name)?
+        {
+            pending.extend(
+                manifest
+                    .delegations
+                    .into_iter()
+                    .map(|d| (d, Some(delegation.name.clone()), depth + 1)),
+            );
+        }
+    }
+    Err(TrustError::Invalid(format!(
+        "the registry delegates nothing to `{name}`"
+    )))
+}
+
+/// Adds a signature line to a signature file.
+fn append_signature(file: &Path, signature: &Signature) -> Result<(), TrustError> {
+    let mut lines = fs::read_to_string(file).unwrap_or_default();
+    if !lines.is_empty() && !lines.ends_with('\n') {
+        lines.push('\n');
+    }
+    lines.push_str(&format!("{signature}\n"));
+    write(file, &lines)
+}
+
+/// The keys of `keys` that signed `text` for `context`, each once.
+fn signers_of(
+    keys: &KeySet,
+    context: &str,
+    text: &[u8],
+    signatures: &[Signature],
+) -> (Vec<PublicKey>, SignatureError) {
+    let mut signers = Vec::new();
+    let mut problem = SignatureError::Mismatch;
+    for key in keys.keys() {
+        let mut signed = false;
+        for signature in signatures {
+            match key.verify(context, text, signature) {
+                Ok(()) => signed = true,
+                Err(error) => problem = error,
+            }
+        }
+        if signed {
+            signers.push(*key);
+        }
+    }
+    (signers, problem)
+}
+
+/// Announces that the registry in `directory` is signed with `to` from now on:
+/// writes the next rotation, signed with `key`, one of the keys it replaces. The
+/// keys it announces must sign it too (`cosign_rotation`) before clients follow it.
+pub fn rotate(directory: &Path, key: &SecretKey, to: &KeySet, now: i64) -> Result<u64, TrustError> {
+    if !crate::is_registry(directory) {
+        return Err(TrustError::NotARegistry(directory.display().to_string()));
+    }
+    let number = rotation_numbers(directory)?.last().copied().unwrap_or(0) + 1;
+    let rotation = Rotation {
+        schema: SCHEMA,
+        number,
+        keys: to.to_string(),
+        signed_at: format_date(now),
+    };
+    let body = toml::to_string(&rotation).map_err(|e| TrustError::Invalid(e.to_string()))?;
+    let text = format!(
+        "# Written by `ferro tap rotate`: signed by the keys it replaces and those it announces.\n{body}"
+    );
+    let folder = directory.join(ROTATIONS);
+    fs::create_dir_all(&folder).map_err(|e| io("create", &folder, e))?;
+    write(&folder.join(format!("{number}.toml")), &text)?;
+    let signature = key.sign(ROTATION_CONTEXT, text.as_bytes());
+    write(
+        &folder.join(format!("{number}.sig")),
+        &format!("{signature}\n"),
+    )?;
+    Ok(number)
+}
+
+/// Adds the signature of `key` to the last rotation of the registry.
+pub fn cosign_rotation(directory: &Path, key: &SecretKey) -> Result<u64, TrustError> {
+    let number = rotation_numbers(directory)?
+        .last()
+        .copied()
+        .ok_or_else(|| TrustError::Invalid("the registry announces no rotation".to_owned()))?;
+    let (manifest_file, signature_file) = rotation_files(number);
+    let (text, signatures) = read_signed(directory, &manifest_file, &signature_file)?;
+    let public = key.public();
+    if signatures
+        .iter()
+        .any(|signature| public.verify(ROTATION_CONTEXT, &text, signature).is_ok())
+    {
+        return Err(TrustError::AlreadySigned(public.to_string()));
+    }
+    append_signature(
+        &directory.join(signature_file),
+        &key.sign(ROTATION_CONTEXT, &text),
+    )?;
+    Ok(number)
+}
+
+fn rotation_files(number: u64) -> (String, String) {
+    (
+        format!("{ROTATIONS}/{number}.toml"),
+        format!("{ROTATIONS}/{number}.sig"),
+    )
+}
+
+/// The numbers of the rotations the registry holds, in order, without a gap.
+fn rotation_numbers(directory: &Path) -> Result<Vec<u64>, TrustError> {
+    let mut numbers: Vec<u64> = fs::read_dir(directory.join(ROTATIONS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()?
+                .strip_suffix(".toml")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    numbers.sort_unstable();
+    if numbers.iter().enumerate().any(|(i, n)| *n != i as u64 + 1) {
+        return Err(TrustError::Invalid(format!(
+            "the rotations of {ROTATIONS}/ are not numbered 1, 2, 3… without a gap"
+        )));
+    }
+    Ok(numbers)
+}
+
+/// The keys the registry is signed with, from `trusted`, once its rotations are
+/// followed: a rotation is applied when enough of the keys trusted at that point
+/// and enough of the keys it announces signed it. One already applied (its keys
+/// are those trusted) is passed; one signed by neither is refused.
+fn follow_rotations(directory: &Path, trusted: &KeySet) -> Result<KeySet, TrustError> {
+    let mut keys = trusted.clone();
+    for number in rotation_numbers(directory)? {
+        let (manifest_file, signature_file) = rotation_files(number);
+        let in_rotation =
+            |error: TrustError| TrustError::Invalid(format!("rotation {number}: {error}"));
+        let (text, signatures) =
+            read_signed(directory, &manifest_file, &signature_file).map_err(in_rotation)?;
+        let body = std::str::from_utf8(&text)
+            .map_err(|_| in_rotation(TrustError::Invalid("not UTF-8".to_owned())))?;
+        let rotation: Rotation = toml::from_str(body)
+            .map_err(|e| in_rotation(TrustError::Invalid(e.message().to_owned())))?;
+        if rotation.schema != SCHEMA || rotation.number != number {
+            return Err(in_rotation(TrustError::Invalid(
+                "its schema or its number is not the expected one".to_owned(),
+            )));
+        }
+        let next = KeySet::parse(&rotation.keys).map_err(in_rotation)?;
+        let by_new = signers_of(&next, ROTATION_CONTEXT, &text, &signatures)
+            .0
+            .len();
+        if by_new < next.threshold() {
+            return Err(in_rotation(TrustError::NotEnoughSignatures {
+                valid: by_new,
+                needed: next.threshold(),
+            }));
+        }
+        let by_trusted = signers_of(&keys, ROTATION_CONTEXT, &text, &signatures)
+            .0
+            .len();
+        if by_trusted >= keys.threshold() || next == keys {
+            keys = next;
+        }
+        // Otherwise a rotation of keys this client never trusted: the next ones may
+        // still lead to the keys it trusts, or the manifest's check fails.
+    }
+    Ok(keys)
 }
 
 /// The root manifest as it is, unverified (to sign the next one).
@@ -480,12 +807,7 @@ pub fn cosign(directory: &Path, key: &SecretKey, now: i64) -> Result<Verified, T
     }
     let delegated = |package: &str| manifest.delegations.iter().any(|d| d.covers(package));
     compare(directory, &mut listed, &delegated)?;
-    let mut lines = fs::read_to_string(directory.join(SIGNATURE)).unwrap_or_default();
-    if !lines.is_empty() && !lines.ends_with('\n') {
-        lines.push('\n');
-    }
-    lines.push_str(&format!("{}\n", key.sign(CONTEXT, &text)));
-    write(&directory.join(SIGNATURE), &lines)?;
+    append_signature(&directory.join(SIGNATURE), &key.sign(CONTEXT, &text))?;
     Ok(verified(&[public], &manifest))
 }
 
@@ -533,23 +855,12 @@ pub fn verify_with(
     if !crate::is_registry(directory) {
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
+    // The keys announced by the registry's rotations, from those trusted.
+    let keys = follow_rotations(directory, keys)?;
     let (text, signatures) = read_signed(directory, MANIFEST, SIGNATURE)?;
     // Nothing of the manifest is believed before its signatures hold: each key
     // counts once, whatever the number of its signatures.
-    let mut signers = Vec::new();
-    let mut problem = SignatureError::Mismatch;
-    for key in keys.keys() {
-        let mut signed = false;
-        for signature in &signatures {
-            match key.verify(CONTEXT, &text, signature) {
-                Ok(()) => signed = true,
-                Err(error) => problem = error,
-            }
-        }
-        if signed {
-            signers.push(*key);
-        }
-    }
+    let (signers, problem) = signers_of(&keys, CONTEXT, &text, &signatures);
     if signers.len() < keys.threshold() {
         return Err(if keys.keys().len() == 1 {
             TrustError::Signature(problem)
@@ -562,101 +873,158 @@ pub fn verify_with(
     }
     let manifest = check_header(&text, seen, now)?;
     let mut listed = listing(&manifest)?;
-    // The root lists no file of a delegated package: that is the delegated key's.
     let mut delegations = Vec::new();
-    for delegation in &manifest.delegations {
-        let key = delegation.check()?;
-        if delegations
-            .iter()
-            .any(|d: &VerifiedDelegation| d.name == delegation.name)
-        {
-            return Err(TrustError::Invalid(format!(
-                "delegation `{}` is declared twice",
-                delegation.name
-            )));
-        }
-        if let Some(path) = listed
-            .keys()
-            .find(|path| delegation.covers(package_of(path)))
-        {
-            return Err(TrustError::Invalid(format!(
-                "{path} is listed by the root manifest, but delegated to `{}`",
-                delegation.name
-            )));
-        }
-        let version = verify_delegation(
-            directory,
-            delegation,
-            &key,
-            seen_delegations.get(&delegation.name).copied().unwrap_or(0),
-            now,
-            &mut listed,
-        )?;
-        delegations.push(VerifiedDelegation {
-            name: delegation.name.clone(),
-            key: delegation.key.clone(),
-            packages: delegation.packages.clone(),
-            version,
-        });
-    }
+    verify_delegations(
+        directory,
+        &manifest.delegations,
+        None,
+        1,
+        seen_delegations,
+        now,
+        &mut listed,
+        &mut delegations,
+    )?;
     let files = listed.len();
     compare(directory, &mut listed, &|_| false)?;
     let mut verified = verified(&signers, &manifest);
     verified.files = files;
     verified.delegations = delegations;
+    verified.trusted = keys.to_string();
     Ok(verified)
 }
 
-/// Checks the manifest of `delegation`, signed by `key`, and adds its files to
-/// `listed`. Returns its version (0 when there is none yet: its packages then
+/// Checks the `declared` delegations of a manifest (of the registry's keys, or of
+/// the delegation `parent`) whose own files are already `listed`: each one's
+/// manifest, then its own delegations, adding their files to `listed`.
+#[allow(clippy::too_many_arguments)]
+fn verify_delegations(
+    directory: &Path,
+    declared: &[Delegation],
+    parent: Option<&Delegation>,
+    depth: usize,
+    seen: &BTreeMap<String, u64>,
+    now: i64,
+    listed: &mut BTreeMap<String, String>,
+    verified: &mut Vec<VerifiedDelegation>,
+) -> Result<(), TrustError> {
+    if !declared.is_empty() && depth > DELEGATION_DEPTH {
+        return Err(TrustError::Invalid(format!(
+            "delegations go deeper than {DELEGATION_DEPTH} levels"
+        )));
+    }
+    for delegation in declared {
+        let keys = delegation.check()?;
+        if verified.iter().any(|d| d.name == delegation.name) {
+            return Err(TrustError::Invalid(format!(
+                "delegation `{}` is declared twice",
+                delegation.name
+            )));
+        }
+        if let Some(parent) = parent
+            && let Some(pattern) = delegation.packages.iter().find(|p| !parent.contains(p))
+        {
+            return Err(TrustError::Invalid(format!(
+                "delegation `{}` delegates `{pattern}`, which is not delegated to `{}`",
+                delegation.name, parent.name
+            )));
+        }
+        // The manifest above lists no file of a delegated package.
+        if let Some(path) = listed
+            .keys()
+            .find(|path| delegation.covers(package_of(path)))
+        {
+            return Err(TrustError::Invalid(format!(
+                "{path} is listed by the manifest above, but delegated to `{}`",
+                delegation.name
+            )));
+        }
+        let manifest = verify_delegation(
+            directory,
+            delegation,
+            &keys,
+            seen.get(&delegation.name).copied().unwrap_or(0),
+            now,
+        )?;
+        let mut own = BTreeMap::new();
+        if let Some(manifest) = &manifest {
+            own = listing(manifest).map_err(|e| in_delegation(&delegation.name, e))?;
+            if let Some(path) = own.keys().find(|path| !delegation.covers(package_of(path))) {
+                return Err(in_delegation(
+                    &delegation.name,
+                    TrustError::Invalid(format!(
+                        "{path} is not a formula of a package it is delegated"
+                    )),
+                ));
+            }
+        }
+        verified.push(VerifiedDelegation {
+            name: delegation.name.clone(),
+            key: delegation.key.clone(),
+            packages: delegation.packages.clone(),
+            version: manifest.as_ref().map_or(0, |m| m.version),
+            parent: parent.map(|p| p.name.clone()),
+        });
+        let inner = manifest.map(|m| m.delegations).unwrap_or_default();
+        verify_delegations(
+            directory,
+            &inner,
+            Some(delegation),
+            depth + 1,
+            seen,
+            now,
+            &mut own,
+            verified,
+        )?;
+        for (path, digest) in own {
+            if listed.insert(path.clone(), digest).is_some() {
+                return Err(TrustError::Invalid(format!("`{path}` is listed twice")));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn in_delegation(name: &str, error: TrustError) -> TrustError {
+    TrustError::Invalid(format!("delegation `{name}`: {error}"))
+}
+
+/// The manifest of `delegation`, signed by enough of `keys`, not expired, of a
+/// version of at least `seen`; `None` when there is none yet (its packages then
 /// have no file the registry may hold).
 fn verify_delegation(
     directory: &Path,
     delegation: &Delegation,
-    key: &PublicKey,
+    keys: &KeySet,
     seen: u64,
     now: i64,
-    listed: &mut BTreeMap<String, String>,
-) -> Result<u64, TrustError> {
+) -> Result<Option<Manifest>, TrustError> {
     let name = &delegation.name;
-    let manifest_file = format!("{DELEGATIONS}/{name}.toml");
-    let signature_file = format!("{DELEGATIONS}/{name}.sig");
+    let (manifest_file, signature_file) = delegation_files(name);
     if !directory.join(&manifest_file).exists() {
         if seen > 0 {
             return Err(TrustError::Missing(manifest_file));
         }
-        return Ok(0);
+        return Ok(None);
     }
-    let in_delegation =
-        |error: TrustError| TrustError::Invalid(format!("delegation `{name}`: {error}"));
-    let (text, signatures) =
-        read_signed(directory, &manifest_file, &signature_file).map_err(in_delegation)?;
-    let context = delegation_context(name);
-    if !signatures
-        .iter()
-        .any(|signature| key.verify(&context, &text, signature).is_ok())
-    {
-        return Err(in_delegation(TrustError::Signature(
-            SignatureError::Mismatch,
-        )));
+    let (text, signatures) = read_signed(directory, &manifest_file, &signature_file)
+        .map_err(|e| in_delegation(name, e))?;
+    let (signers, problem) = signers_of(keys, &delegation_context(name), &text, &signatures);
+    if signers.len() < keys.threshold() {
+        return Err(in_delegation(
+            name,
+            if keys.keys().len() == 1 {
+                TrustError::Signature(problem)
+            } else {
+                TrustError::NotEnoughSignatures {
+                    valid: signers.len(),
+                    needed: keys.threshold(),
+                }
+            },
+        ));
     }
-    let manifest = check_header(&text, seen, now).map_err(in_delegation)?;
-    if !manifest.delegations.is_empty() {
-        return Err(in_delegation(TrustError::Invalid(
-            "a delegated manifest cannot delegate further".to_owned(),
-        )));
-    }
-    for (path, digest) in listing(&manifest).map_err(in_delegation)? {
-        if !delegation.covers(package_of(&path)) {
-            return Err(in_delegation(TrustError::Invalid(format!(
-                "{path} is not a formula of a package it is delegated"
-            ))));
-        }
-        if listed.insert(path.clone(), digest).is_some() {
-            return Err(TrustError::Invalid(format!("`{path}` is listed twice")));
-        }
-    }
-    Ok(manifest.version)
+    check_header(&text, seen, now)
+        .map(Some)
+        .map_err(|e| in_delegation(name, e))
 }
 
 /// The manifest `text` once checked: its schema, its expiry at `now`, and a
@@ -737,12 +1105,14 @@ fn compare(
 }
 
 fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
+    let key = signers
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
     Verified {
-        key: signers
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", "),
+        trusted: key.clone(),
+        key,
         version: manifest.version,
         signed_at: manifest.signed_at.clone(),
         expires: manifest.expires.clone(),
@@ -977,8 +1347,9 @@ mod tests {
             &directory,
             &root,
             "team",
-            &team.public(),
+            &KeySet::from(team.public()),
             vec!["lib*".to_owned()],
+            None,
             30,
             NOW,
         )
@@ -1052,8 +1423,9 @@ mod tests {
             &directory,
             &root,
             "team",
-            &team.public(),
+            &KeySet::from(team.public()),
             Vec::new(),
+            None,
             30,
             NOW,
         )
@@ -1066,14 +1438,24 @@ mod tests {
     #[test]
     fn delegations_are_checked() {
         let (directory, root) = registry();
-        let team = SecretKey::generate().unwrap().public();
+        let team = KeySet::from(SecretKey::generate().unwrap().public());
         for (name, packages) in [
             ("Bad Name", vec!["lib*".to_owned()]),
             ("team", vec!["a*b".to_owned()]),
             ("team", vec!["../x".to_owned()]),
         ] {
             assert!(
-                delegate(&directory, &root, name, &team, packages.clone(), 30, NOW).is_err(),
+                delegate(
+                    &directory,
+                    &root,
+                    name,
+                    &team,
+                    packages.clone(),
+                    None,
+                    30,
+                    NOW
+                )
+                .is_err(),
                 "{name} {packages:?}"
             );
         }
@@ -1083,6 +1465,7 @@ mod tests {
             "one",
             &team,
             vec!["lib*".to_owned()],
+            None,
             30,
             NOW,
         )
@@ -1095,6 +1478,7 @@ mod tests {
                 "two",
                 &team,
                 vec!["lib*".to_owned()],
+                None,
                 30,
                 NOW
             )
@@ -1107,6 +1491,158 @@ mod tests {
         };
         assert!(delegation.covers("libz") && delegation.covers("lib") && delegation.covers("tool"));
         assert!(!delegation.covers("tools") && !delegation.covers("zlib"));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn delegations_have_key_sets_and_delegations_of_their_own() {
+        let (directory, root) = registry();
+        for (package, text) in [("libz", "z"), ("libpng", "png"), ("libpng-extra", "x")] {
+            fs::create_dir_all(directory.join(format!("formulas/{package}"))).unwrap();
+            fs::write(
+                directory.join(format!("formulas/{package}/{package}.toml")),
+                text,
+            )
+            .unwrap();
+        }
+        let (alice, bob, carol, png) = (
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+        );
+        let team = KeySet::new(vec![alice.public(), bob.public(), carol.public()], 2).unwrap();
+        let keys = KeySet::from(root.public());
+        delegate(
+            &directory,
+            &root,
+            "team",
+            &team,
+            vec!["lib*".to_owned()],
+            None,
+            30,
+            NOW,
+        )
+        .unwrap();
+        // One signature of two: refused.
+        sign_delegation(&directory, &alice, "team", 30, NOW).unwrap();
+        let error = verify(&directory, &keys, 0, NOW).unwrap_err().to_string();
+        assert!(
+            error.contains("1 of the keys") && error.contains("2 must"),
+            "{error}"
+        );
+        assert!(matches!(
+            cosign_delegation(&directory, &alice, "team", NOW),
+            Err(TrustError::AlreadySigned(_))
+        ));
+        assert!(cosign_delegation(&directory, &png, "team", NOW).is_err());
+        cosign_delegation(&directory, &carol, "team", NOW).unwrap();
+        assert_eq!(verify(&directory, &keys, 0, NOW).unwrap().files, 5);
+
+        // The team delegates libpng* further, to another key, which signs alone.
+        let png_keys = KeySet::from(png.public());
+        assert!(
+            delegate(
+                &directory,
+                &alice,
+                "png",
+                &png_keys,
+                vec!["zlib".to_owned()],
+                Some("team"),
+                30,
+                NOW
+            )
+            .is_err(),
+            "outside what the team is delegated"
+        );
+        delegate(
+            &directory,
+            &alice,
+            "png",
+            &png_keys,
+            vec!["libpng*".to_owned()],
+            Some("team"),
+            30,
+            NOW,
+        )
+        .unwrap();
+        // The team manifest was signed again by alice only: carol signs it again.
+        cosign_delegation(&directory, &carol, "team", NOW).unwrap();
+        assert!(
+            verify(&directory, &keys, 0, NOW).is_err(),
+            "png has not signed yet"
+        );
+        sign_delegation(&directory, &png, "png", 30, NOW).unwrap();
+        let verified = verify(&directory, &keys, 0, NOW).unwrap();
+        assert_eq!(verified.files, 5);
+        let names: Vec<_> = verified
+            .delegations
+            .iter()
+            .map(|d| (d.name.as_str(), d.parent.as_deref()))
+            .collect();
+        assert_eq!(names, [("team", None), ("png", Some("team"))]);
+        assert_eq!(verified.delegation_of("libpng-extra").unwrap().name, "png");
+        assert_eq!(verified.delegation_of("libz").unwrap().name, "team");
+        // The png key cannot sign libz.
+        let png_manifest = directory.join("delegations/png.toml");
+        let text = fs::read_to_string(&png_manifest).unwrap();
+        fs::write(
+            &png_manifest,
+            text.replace("formulas/libpng/libpng.toml", "formulas/libz/libz.toml"),
+        )
+        .unwrap();
+        assert!(verify(&directory, &keys, 0, NOW).is_err());
+        fs::write(&png_manifest, &text).unwrap();
+        verify(&directory, &keys, 0, NOW).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn rotations_announced_by_the_registry_are_followed() {
+        let (directory, old) = registry();
+        let (new_a, new_b) = (
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+        );
+        let trusted = KeySet::from(old.public());
+        sign(&directory, &old, 30, NOW).unwrap();
+        assert_eq!(
+            verify(&directory, &trusted, 0, NOW).unwrap().trusted,
+            trusted.to_string()
+        );
+        // The registry announces two new keys, both needed.
+        let next = KeySet::new(vec![new_a.public(), new_b.public()], 2).unwrap();
+        assert_eq!(rotate(&directory, &old, &next, NOW).unwrap(), 1);
+        // Not yet signed by the new keys: refused.
+        assert!(verify(&directory, &trusted, 0, NOW).is_err());
+        cosign_rotation(&directory, &new_a).unwrap();
+        assert!(verify(&directory, &trusted, 0, NOW).is_err());
+        cosign_rotation(&directory, &new_b).unwrap();
+        // The manifest is still signed by the old key only: refused with the new keys.
+        assert!(verify(&directory, &trusted, 0, NOW).is_err());
+        sign(&directory, &new_a, 30, NOW).unwrap();
+        cosign(&directory, &new_b, NOW).unwrap();
+        let verified = verify(&directory, &trusted, 0, NOW).unwrap();
+        assert_eq!(verified.trusted, next.to_string());
+        // A client that already follows the new keys passes the rotation.
+        assert_eq!(
+            verify(&directory, &next, 0, NOW).unwrap().trusted,
+            next.to_string()
+        );
+
+        // A rotation signed by keys never trusted is not followed.
+        let (thief, thief2) = (
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+        );
+        rotate(&directory, &thief, &KeySet::from(thief2.public()), NOW).unwrap();
+        cosign_rotation(&directory, &thief2).unwrap();
+        sign(&directory, &thief2, 30, NOW).unwrap();
+        assert!(verify(&directory, &next, 0, NOW).is_err());
+        assert!(verify(&directory, &trusted, 0, NOW).is_err());
+        // A gap in the numbers is refused.
+        fs::remove_file(directory.join("rotations/1.toml")).unwrap();
+        assert!(verify(&directory, &next, 0, NOW).is_err());
         fs::remove_dir_all(&directory).unwrap();
     }
 

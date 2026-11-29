@@ -176,7 +176,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 28],
+    pub history_list: [(&'static str, &'static str); 29],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -231,7 +231,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Version 0.28 · 26 packages",
+    status: "Version 0.29 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -489,7 +489,7 @@ pub const EN: Texts = Texts {
     limits: [
         "An isolated build reads the programs of the system and its toolchains, nothing else: but a directory of your PATH is readable with all it holds.",
         "A registry added without a key is trusted as you trust its author and its server.",
-        "A delegation has one key, without a threshold of its own, and delegations are one level deep.",
+        "If as many keys of a registry as its threshold are stolen together, the thief can announce keys of their own: keep them apart.",
         "The audit compares files with FERRO's own database: someone who can change both can hide a change.",
         "A service runs with your rights, without the isolation of builds.",
     ],
@@ -557,7 +557,7 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Sixteen phases done, and the limits are next.",
-        lead: "Version 0.28: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
+        lead: "Version 0.29: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work and a further security phase, profiles, and an installation without Cargo. Now: lifting the limits it still states.",
     },
     product_roles: [
         "30 commands, text or JSON output, completions for five shells",
@@ -713,11 +713,15 @@ pub const EN: Texts = Texts {
             "Builds read only the system and their toolchains; isolation required by default.",
         ),
         ("0.28", "Versions side by side can be built from source."),
+        (
+            "0.29",
+            "Delegations with several keys, delegating further; key rotations announced by the registry.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.28.",
+        lead: "Short answers, true to FERRO 0.29.",
     },
     faq_list: [
         (
@@ -840,7 +844,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     github: "GitHub",
-    status: "Version 0.28 · 26 paquets",
+    status: "Version 0.29 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1095,7 +1099,7 @@ pub const FR: Texts = Texts {
     limits: [
         "Une compilation isolée lit les programmes du système et ses chaînes d'outils, rien d'autre : mais un dossier de votre PATH est lisible avec tout ce qu'il contient.",
         "Un registre ajouté sans clé est digne de confiance comme son auteur et son serveur.",
-        "Une délégation a une seule clé, sans seuil propre, et les délégations n'ont qu'un niveau.",
+        "Si autant de clés d'un registre que son seuil sont volées ensemble, le voleur peut annoncer ses propres clés : gardez-les séparées.",
         "L'audit compare les fichiers à la base de données de FERRO : qui peut modifier les deux peut masquer un changement.",
         "Un service tourne avec vos droits, sans l'isolation des compilations.",
     ],
@@ -1166,7 +1170,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Seize phases réalisées, et les limites sont les suivantes.",
-        lead: "Version 0.28 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
+        lead: "Version 0.29 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré et une phase de sécurité supplémentaire, des profils et une installation sans Cargo. En cours : lever les limites qu'il annonce encore.",
     },
     product_roles: [
         "30 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1328,11 +1332,15 @@ pub const FR: Texts = Texts {
             "0.28",
             "Les versions côte à côte se compilent aussi depuis les sources.",
         ),
+        (
+            "0.29",
+            "Délégations à plusieurs clés, qui délèguent plus loin ; rotation des clés annoncée par le registre.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.28.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.29.",
     },
     faq_list: [
         (
@@ -1455,7 +1463,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     github: "GitHub",
-    status: "Versión 0.28 · 26 paquetes",
+    status: "Versión 0.29 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -1710,7 +1718,7 @@ pub const ES: Texts = Texts {
     limits: [
         "Una compilación aislada lee los programas del sistema y sus cadenas de herramientas, nada más: pero una carpeta de tu PATH es legible con todo lo que contiene.",
         "Un registro añadido sin clave es tan fiable como su autor y su servidor.",
-        "Una delegación tiene una sola clave, sin umbral propio, y las delegaciones tienen un solo nivel.",
+        "Si se roban juntas tantas claves de un registro como su umbral, el ladrón puede anunciar claves propias: guárdalas por separado.",
         "La auditoría compara los archivos con la base de datos de FERRO: quien pueda cambiar ambos puede ocultar un cambio.",
         "Un servicio se ejecuta con tus permisos, sin el aislamiento de las compilaciones.",
     ],
@@ -1778,7 +1786,7 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Dieciséis fases hechas, y los límites son lo siguiente.",
-        lead: "Versión 0.28: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
+        lead: "Versión 0.29: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido y una fase de seguridad adicional, perfiles y una instalación sin Cargo. Ahora: levantar los límites que aún declara.",
     },
     product_roles: [
         "30 comandos, salida en texto o JSON, autocompletado para cinco shells",
@@ -1940,11 +1948,15 @@ pub const ES: Texts = Texts {
             "0.28",
             "Las versiones a la vez también se compilan desde el código fuente.",
         ),
+        (
+            "0.29",
+            "Delegaciones con varias claves, que delegan más allá; rotación de claves anunciada por el registro.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.28.",
+        lead: "Respuestas breves, fieles a FERRO 0.29.",
     },
     faq_list: [
         (
