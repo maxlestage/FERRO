@@ -6,7 +6,8 @@ use super::layout::layout;
 use super::{Ctx, checklist, command_list, head, reveal, section, split};
 use crate::brand::{github, icon, wordmark};
 use crate::data::{
-    BUNDLE_COMMANDS, COMMANDS, FORMULA, MODULES, PRODUCTS, REPO, SERVICE_COMMANDS, TAP_COMMANDS,
+    BUNDLE_COMMANDS, COMMANDS, FORMULA, GET_COMMANDS, MODULES, PRODUCTS, REPO, SERVICE_COMMANDS,
+    TAP_COMMANDS,
 };
 use crate::routes::{Page as PageKind, Route};
 
@@ -410,7 +411,16 @@ fn install(ctx: &Ctx) -> Element {
                             )
                         }),
                 ),
-            ),
+            )
+            .child(reveal(
+                div()
+                    .class("getferro")
+                    .child(h3().text(t.get_title))
+                    .child(command_list(&GET_COMMANDS))
+                    .child(p().class("note").text(t.get_note)),
+                "up",
+                0,
+            )),
     )
 }
 
@@ -638,7 +648,17 @@ fn security(ctx: &Ctx) -> Element {
                         ),
                 )
                 .child(checklist(&t.security_list, "")),
-        ),
+        )
+        .child(reveal(
+            div()
+                .class("limits")
+                .child(h3().text(t.limits_title))
+                .child(ul().class("limits__list").children(
+                    t.limits.iter().map(|text| li().child(icon("alert")).child(span().text(*text))),
+                )),
+            "up",
+            0,
+        )),
     )
 }
 
@@ -842,34 +862,114 @@ fn ecosystem(ctx: &Ctx) -> Element {
         "terminal", "globe", "book", "hammer", "shield", "package", "window",
     ];
     section("ecosystem", "ecosystem").child(
-        wrap().child(head(15, &t.ecosystem)).child(
-            ol().class("products").children(
-                PRODUCTS
-                    .iter()
-                    .zip(t.product_roles)
-                    .zip(icons)
-                    .enumerate()
-                    .map(|(n, ((name, role), icon_name))| {
-                        reveal(
-                            li().class("product")
-                                .child(span().class("product__icon").child(icon(icon_name)))
-                                .child(
-                                    div()
-                                        .child(
-                                            h3().child(
-                                                span().class("product__brand").text("FERRO "),
+        wrap()
+            .child(head(15, &t.ecosystem))
+            .child(roadmap(ctx))
+            .child(
+                ol().class("products").children(
+                    PRODUCTS
+                        .iter()
+                        .zip(t.product_roles)
+                        .zip(icons)
+                        .enumerate()
+                        .map(|(n, ((name, role), icon_name))| {
+                            reveal(
+                                li().class("product")
+                                    .child(span().class("product__icon").child(icon(icon_name)))
+                                    .child(
+                                        div()
+                                            .child(
+                                                h3().child(
+                                                    span().class("product__brand").text("FERRO "),
+                                                )
+                                                .text(*name),
                                             )
-                                            .text(*name),
-                                        )
-                                        .child(p().text(role)),
-                                ),
-                            "left",
-                            0,
-                        )
-                        .style(format!("--i:{n};--d:{}ms", n * 70))
-                    }),
+                                            .child(p().text(role)),
+                                    ),
+                                "left",
+                                0,
+                            )
+                            .style(format!("--i:{n};--d:{}ms", n * 70))
+                        }),
+                ),
             ),
+    )
+}
+
+/// The phases after the specification: their state.
+fn roadmap(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    div()
+        .class("roadmap")
+        .child(h3().text(t.roadmap_title))
+        .child(
+            ol().class("roadmap__list")
+                .children(
+                    t.roadmap
+                        .iter()
+                        .enumerate()
+                        .map(|(n, (phase, state, text))| {
+                            reveal(
+                                li().class("roadmap__item")
+                                    .class_if("is-done", move || n == 0)
+                                    .class_if("is-now", move || n == 1)
+                                    .child(
+                                        p().class("roadmap__head")
+                                            .child(span().class("roadmap__phase").text(*phase))
+                                            .child(span().class("roadmap__state").text(*state)),
+                                    )
+                                    .child(p().text(*text)),
+                                "up",
+                                0,
+                            )
+                            .style(format!("--i:{n};--d:{}ms", n * 70))
+                        }),
+                ),
+        )
+}
+
+// ----- History ---------------------------------------------------------------------------
+
+fn history(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    section("history", "history").child(
+        wrap().child(head(17, &t.history)).child(
+            ol().class("timeline")
+                .children(
+                    t.history_list
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .map(|(n, (version, text))| {
+                            reveal(
+                                li().class("timeline__item")
+                                    .child(span().class("timeline__version").text(*version))
+                                    .child(p().text(*text)),
+                                "left",
+                                0,
+                            )
+                            .style(format!("--i:{n};--d:{}ms", (n % 6) * 50))
+                        }),
+                ),
         ),
+    )
+}
+
+// ----- Questions -------------------------------------------------------------------------
+
+fn faq(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    section("faq", "faq").child(
+        wrap()
+            .child(head(18, &t.faq))
+            .child(div().class("faq__list").children(t.faq_list.iter().map(
+                |(question, answer)| {
+                    details()
+                        .class("faq__item")
+                        .child(summary().class("faq__question").text(*question))
+                        .child(p().class("faq__answer").text(*answer))
+                },
+            ))),
     )
 }
 
@@ -971,6 +1071,8 @@ pub fn home(ctx: &Ctx) -> Page {
         .child(architecture(ctx))
         .child(ecosystem(ctx))
         .child(platforms(ctx))
+        .child(history(ctx))
+        .child(faq(ctx))
         .child(call(ctx));
     layout(ctx, t.meta_title, t.meta_description, content).seo(Seo::new().json_ld(software))
 }
