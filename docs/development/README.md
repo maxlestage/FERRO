@@ -113,7 +113,7 @@ The specification is done. What comes next, in this order:
 |---|---|---|
 | 11. Catalog | 15 to 20 essential tools first, then a second wave; each one checked (licence, binaries, platforms, dependencies, reproducibility) and installed by the CI on the four platforms | **Done (0.16)**: first wave fzf, eza, zoxide, delta, hyperfine, just, starship (0.15); second wave tree, dust, procs, bottom, tokei, tealdeer, watchexec, zellij, lazygit, xh, yazi, ruff, deno, uv, go (0.16): 26 packages |
 | 12. Site v2 | The website shows FERRO as it is: installation, features, the catalog with a search, a terminal demonstration, architecture, security (guarantees and limits), measured benchmarks, documentation, roadmap, FAQ, and what each version brought (without releases) | **Done (0.16)**: every text true to FERRO in the three languages, demonstration sessions as `ferro` prints them, the real formula of ripgrep, a searchable catalog generated from `registry/official`, how to get FERRO, what it does not guarantee, the roadmap, the history of every version and a FAQ. Benchmarks come with phase 13, once measured |
-| 13. Performance | Parallel downloads, a smarter cache, faster resolution and installation, measured | **In progress**: artifacts downloaded several at a time into the cache before the installations, `download.parallel` (0.17); packages extracted and digested ahead on several threads, faster extraction, file digests on several threads (0.18); [measured](#measurements) |
+| 13. Performance | Parallel downloads, a smarter cache, faster resolution and installation, measured | **Done (0.19)**: artifacts downloaded several at a time into the cache before the installations, `download.parallel` (0.17); packages extracted and digested ahead on several threads, faster extraction, file digests on several threads (0.18); a cache bounded by `cache.max_size_mb`, least recently used artifacts out first, never those of installed packages or of a rollback of the last 20 operations (0.19). Resolution, measured, needed nothing |
 | 14. Security, further | Builds that cannot read sensitive files where the system allows it, delegated keys and several signatures, provenance of sources | |
 | 15. Profiles | Environments per project, machine or use, on top of bundles; several versions of a package side by side | |
 
@@ -124,6 +124,14 @@ can run again: `ferro install --yes` of the 24 official packages that have a bin
 the machine (tokei and tree, built from source, are left out: a build measures the
 compiler), 237 MB of artifacts (about 700 MB once extracted), from an empty FERRO home
 (cold cache), then, everything removed, from the cache (warm cache).
+
+### 0.19: resolution and the cache
+
+Resolution was measured before changing anything: `ferro install --dry-run` of the 26
+official packages takes 15 to 16 ms (159 ms the first time, while the disk cache is
+cold); `search`, `info` and `outdated` take 6 to 7 ms. There is nothing worth gaining
+there, so 0.19 changed nothing in it. Its cache work is about space, not speed: the
+cache no longer grows without a bound (`cache.max_size_mb`, 1024 MB by default).
 
 ### 0.18: packages prepared ahead
 

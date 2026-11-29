@@ -190,15 +190,17 @@ for, and pinned ones, stay. `--dry-run` shows the list.
 ## `ferro cleanup`
 
 Removes what interrupted operations left (staging directories, unfinished
-downloads), closes them in the history, and removes the cached artifacts no
-installed package uses. `--all` also removes the cached artifacts of installed
+downloads), closes them in the history, and removes the cached artifacts nothing
+needs: neither an installed package nor `ferro rollback` of one of the last 20
+operations (the version an installation replaced, a removed package). `--all` also removes the cached artifacts of installed
 packages (they are downloaded again if needed). `--dry-run` shows what would go and
 the space it would free.
 
 ## `ferro cache info|list|clean|clear`
 
 `info`: how many artifacts and how much space. `list`: each artifact, its size and
-the installed package it belongs to (or `unused`). `clean`: the same as
+the installed package it belongs to, the version a rollback would install again
+(`(rollback)`), or `unused`. `clean`: the same as
 `ferro cleanup`. `clear`: removes every cached artifact.
 
 ## `ferro tap`
@@ -424,6 +426,7 @@ ferro config path
 | `download.retries` | `3` | How many times a failed download is tried again |
 | `download.parallel` | `4` | Packages prepared at the same time (downloaded into the cache, extracted) before installing several (1 to 16; `1`: one after the other) |
 | `cache.enabled` | `true` | Keep verified artifacts to install them again without downloading |
+| `cache.max_size_mb` | `1024` | Above this size, after an installation, the artifacts nothing needs go, least recently used first; those of installed packages and of recent rollbacks stay. `0`: no limit |
 | `build.enabled` | `true` | Allow builds from source (each one is still shown and accepted) |
 | `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |
 | `build.sandbox` | `auto` | Isolate builds: `auto` (when the system can), `required` (or do not build), `off` |
