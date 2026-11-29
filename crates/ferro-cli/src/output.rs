@@ -113,6 +113,11 @@ impl Output {
         self.note(&format!("{} {name:<12} {detail}", self.paint(GREEN, "✓")));
     }
 
+    /// `✗ what went wrong`, on the standard output (a report, not an error of FERRO).
+    pub fn failed(&self, text: &str) {
+        self.line(&format!("{} {text}", self.paint(RED, "✗")));
+    }
+
     pub fn summary(&self, count: usize, verb: &str) {
         let noun = if count == 1 { "package" } else { "packages" };
         self.note(&self.paint(BOLD, &format!("{count} {noun} {verb}.")));

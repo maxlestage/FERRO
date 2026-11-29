@@ -37,11 +37,11 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.11.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.12.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
-> not, and audits what it installed. It is young: the catalog is small, and services,
-> the TUI and a stable release are the next phases of the
+> not, and audits what it installed. It is young: the catalog is small, and services and
+> the TUI are the next phases of the
 > [roadmap](docs/development/README.md#roadmap).
 
 ## What FERRO does
@@ -63,7 +63,8 @@ Installing ripgrep...
 | **Remembers and undoes** | Local state in SQLite, a history of operations (`history`), and `rollback` to undo any of them |
 | **Diagnoses** | `doctor` checks directories, database, `PATH`, packages and interrupted operations |
 | **Needs no root** | Everything lives in `~/.ferro` |
-| **Speaks JSON** | `--json` on every command |
+| **Speaks JSON** | `--json` on every command; `completions` for bash, zsh, fish, elvish and PowerShell |
+| **Helps write formulas** | `formula new`, `formula digest`, `formula check` |
 
 Platforms: macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
 

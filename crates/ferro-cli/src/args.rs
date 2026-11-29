@@ -24,6 +24,12 @@ pub struct Cli {
     pub command: Command,
 }
 
+/// How to install a completion script, shown by `ferro completions --help`.
+const COMPLETIONS_HELP: &str = "Install it:
+  bash   ferro completions bash > ~/.local/share/bash-completion/completions/ferro
+  zsh    ferro completions zsh > ~/.zfunc/_ferro   (with fpath+=(~/.zfunc) before compinit)
+  fish   ferro completions fish > ~/.config/fish/completions/ferro.fish";
+
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Install packages
@@ -133,6 +139,11 @@ pub enum Command {
         #[command(subcommand)]
         command: BundleCommand,
     },
+    /// Write and check formulas
+    Formula {
+        #[command(subcommand)]
+        command: FormulaCommand,
+    },
     /// Create signing keys, for registries you publish
     Key {
         #[command(subcommand)]
@@ -175,6 +186,12 @@ pub enum Command {
     },
     /// Show the version of FERRO
     Version,
+    /// Print the completion script of a shell (bash, zsh, fish, elvish, powershell)
+    #[command(arg_required_else_help = true, after_help = COMPLETIONS_HELP)]
+    Completions {
+        /// The shell
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -285,6 +302,27 @@ pub enum BundleCommand {
         #[arg(short, long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FormulaCommand {
+    /// Check formula files, and what they give on each platform
+    #[command(arg_required_else_help = true)]
+    Check { files: Vec<std::path::PathBuf> },
+    /// Write a new formula to fill in (<name>.toml)
+    #[command(arg_required_else_help = true)]
+    New {
+        name: String,
+        /// Its version
+        #[arg(long, default_value = "0.1.0")]
+        version: String,
+        /// Where to write it (default: <name>.toml)
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+    },
+    /// The SHA-256 of an artifact: a file, or an HTTPS address (downloaded)
+    #[command(arg_required_else_help = true)]
+    Digest { source: String },
 }
 
 #[derive(Debug, Subcommand)]

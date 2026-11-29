@@ -73,6 +73,79 @@ pub fn load(path: &Path) -> Result<Formula, FormulaError> {
 }
 
 /// The formula as TOML, the way it is stored with an installed package.
+/// A new formula to fill in (`ferro formula new`): every section, with what to
+/// replace marked. It is refused by the checks until it is filled in.
+pub fn template(name: &str, version: &str) -> String {
+    format!(
+        r#"# A FERRO formula (FFM, schema 1). Fill in what is marked, then check it with
+# `ferro formula check {name}.toml`. Reference: docs/formulas/README.md
+schema = 1
+
+[package]
+name = "{name}"
+version = "{version}"
+description = "REPLACE: one line saying what {name} does"
+homepage = "https://example.org/{name}"
+license = "MIT"
+categories = ["cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[dependencies]
+packages = []
+
+# One precompiled artifact per platform: `ferro formula digest <file or address>`
+# gives its SHA-256. Remove the platforms without one: a build from source is used
+# there, when [source] and [build] are filled in.
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://example.org/{name}-{version}-x86_64-linux.tar.gz"
+sha256 = "REPLACE_WITH_VERIFIED_HASH"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://example.org/{name}-{version}-aarch64-linux.tar.gz"
+sha256 = "REPLACE_WITH_VERIFIED_HASH"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://example.org/{name}-{version}-x86_64-macos.tar.gz"
+sha256 = "REPLACE_WITH_VERIFIED_HASH"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://example.org/{name}-{version}-aarch64-macos.tar.gz"
+sha256 = "REPLACE_WITH_VERIFIED_HASH"
+strip_components = 1
+
+# To build from source where there is no binary (remove if there is always one):
+# [source]
+# type = "archive"
+# url = "https://example.org/{name}-{version}.tar.gz"
+# sha256 = "REPLACE_WITH_VERIFIED_HASH"
+#
+# [build]
+# system = "cargo"   # cargo, make, cmake, meson or custom (with command = "...")
+
+[install]
+# artifacts = ["target/release/{name}"]   # with [build]: what the build produces
+bin = ["{name}"]
+
+[test]
+commands = ["{name} --version"]
+"#
+    )
+}
+
 pub fn to_toml(formula: &Formula) -> String {
     toml::to_string_pretty(formula).unwrap_or_default()
 }
@@ -97,6 +170,11 @@ pub fn problems(formula: &Formula) -> Vec<String> {
     }
     if package.description.trim().is_empty() {
         problem("package.description is empty".to_owned());
+    } else if package.description.contains("REPLACE") {
+        problem(
+            "package.description is still the one of the template: say what the package does"
+                .to_owned(),
+        );
     }
     if let Some(homepage) = &package.homepage
         && let Err(e) = check_url(homepage)
@@ -339,6 +417,26 @@ commands = ["rg --version"]
             Err(error) => error.to_string(),
             Ok(_) => panic!("the formula should be refused"),
         }
+    }
+
+    #[test]
+    fn the_template_reads_and_asks_to_be_filled_in() {
+        let error = parse(&template("tool", "1.2.0"), "tool.toml").unwrap_err();
+        let shown = error.to_string();
+        assert!(matches!(error, FormulaError::Invalid { .. }), "{shown}");
+        assert!(
+            shown.contains("REPLACE") || shown.contains("sha256"),
+            "{shown}"
+        );
+        // Filled in, it is a valid formula.
+        let filled = template("tool", "1.2.0")
+            .replace("REPLACE: one line saying what tool does", "A tool")
+            .replace("REPLACE_WITH_VERIFIED_HASH", &"a".repeat(64));
+        let formula = parse(&filled, "tool.toml").unwrap();
+        assert_eq!(
+            (formula.package.name.as_str(), formula.binaries.len()),
+            ("tool", 4)
+        );
     }
 
     #[test]

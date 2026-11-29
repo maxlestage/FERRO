@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -34,6 +34,7 @@ ferro-testkit = { path = "crates/ferro-testkit" }
 
 # Every dependency has a reason, written next to it.
 clap = { version = "4.6", features = ["derive"] }                    # the command line
+clap_complete = "4.6"                                                 # shell completions
 flate2 = "1.1"                                                        # .tar.gz archives
 liblzma = "0.4"                                                       # .tar.xz archives (maintained successor of xz2)
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] } # HTTPS downloads
