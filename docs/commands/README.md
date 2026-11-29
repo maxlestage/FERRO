@@ -1,6 +1,6 @@
 # Commands
 
-FERRO 0.10 installs, verifies, records, upgrades, removes and rolls back packages,
+FERRO 0.11 installs, verifies, records, upgrades, removes and rolls back packages,
 precompiled or built from source, from the official registry and from the registries
 you add, signed or not.
 
@@ -19,6 +19,8 @@ ferro cache info              # the cache of downloaded artifacts
 ferro tap add community https://example.org/registry.git   # add a registry
 ferro tap add community https://example.org/registry.git --key ed25519:…   # a signed one
 ferro update                  # refresh the registries
+ferro bundle export           # write the environment to Ferrofile.toml
+ferro bundle import           # reproduce it, elsewhere
 ferro history                 # what was done
 ferro rollback                # undo the last operation
 ferro doctor                  # is the installation healthy?
@@ -288,6 +290,54 @@ cannot be refreshed keeps its previous formulas, and the command fails after
 refreshing the others. It then says how many packages can be upgraded. The official
 registry comes with `ferro` itself: it is updated by updating FERRO.
 
+## `ferro bundle`
+
+```sh
+ferro bundle export [file]            # Ferrofile.toml by default; `-` prints it
+ferro bundle diff [file]              # exit code 1 when the environment differs
+ferro bundle import [file] [--dry-run] [--yes]
+ferro bundle sync [file] [--prune] [--dry-run] [--yes]
+```
+
+A bundle writes an environment down, to reproduce it on another machine, in a CI or
+after a reinstallation. `export` writes every installed package with its exact
+version, its registry, whether it was asked for or is a dependency, and whether it
+is pinned; the registries they come from, with their source and key; and for each
+package the SHA-256 of its formula:
+
+```toml
+# A FERRO bundle: `ferro bundle import` installs exactly these packages, `ferro bundle diff` compares.
+schema = 1
+created = "2026-11-29"
+
+[[tap]]
+name = "community"
+source = "https://github.com/example/ferro-registry.git"
+key = "ed25519:…"
+
+[[package]]
+name = "ripgrep"
+version = "16.0.0"
+registry = "official"
+explicit = true
+pinned = true
+formula_sha256 = "…"
+```
+
+`import` adds the registries that are missing (one of the same name must have the
+same source and key), then installs every package at its exact version, from its
+registry, dependencies keeping their role, pins applied. The formula found must be
+the one exported: another SHA-256 (the registry changed that version), or a version
+the registry no longer has, refuses the import before anything is installed, so a
+bundle reproduces the same environment or nothing. Formulas installed from a file
+are embedded in the bundle. As every install, builds from source are shown and must
+be accepted (`--yes`), and the policies of the registries apply.
+
+`diff` lists what is missing (`+`), at another version (`~`), not in the bundle
+(`-`), and pinned differently. `sync` is `import` that also changes versions to those
+of the bundle (a newer installed version goes back to the exported one) and, with
+`--prune`, removes the packages the bundle does not have.
+
 ## `ferro history`
 
 The last operations, most recent first (`--limit <n>`, 20 by default): number,
@@ -375,8 +425,8 @@ ferro config path
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
-## Not in 0.10 yet
+## Not in 0.11 yet
 
-`formula`, `services`, `bundle`, `ui` and `completions` belong to the next
+`formula`, `services`, `ui` and `completions` belong to the next
 phases: see the
 [roadmap](../development/README.md#roadmap).
