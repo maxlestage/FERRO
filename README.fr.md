@@ -26,8 +26,11 @@ Resolving packages...
   fd 10.5.2 (official)
   bat 0.27.0 (official)
   jq 1.8.2 (official)
-Downloading ripgrep...
-Verifying integrity of ripgrep...
+Downloading 4 artifacts, 4 at a time...
+Downloaded and verified ripgrep
+Downloaded and verified jq
+Downloaded and verified fd
+Downloaded and verified bat
 Installing ripgrep...
 …
 ✓ ripgrep      16.0.0 installed
@@ -37,18 +40,19 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.16.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.17.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, et audite ce qu'il a installé. Tout le
-> cahier des charges est réalisé ; son catalogue officiel compte 26 paquets (voir la
-> [feuille de route](docs/development/README.md#roadmap-from-015)).
+> cahier des charges est réalisé ; son catalogue officiel compte 26 paquets, et il
+> télécharge plusieurs artefacts à la fois ([mesuré](docs/development/README.md#measurements) ;
+> voir la [feuille de route](docs/development/README.md#roadmap-from-015)).
 
 ## Ce que fait FERRO
 
 | | |
 |---|---|
-| **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord |
+| **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord et les artefacts téléchargés plusieurs à la fois (`download.parallel`) |
 | **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs) ; commandes affichées et acceptées d'abord (`--yes`) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
