@@ -411,7 +411,7 @@ pub const EN: Texts = Texts {
     ],
     steps: ["Resolve", "Download", "Verify", "Install"],
     get_title: "Get FERRO",
-    get_note: "No Rust, no Cargo, no root: the script downloads the binary for your machine (macOS or Linux, x86_64 or ARM64), checks its SHA-256 and puts it in ~/.ferro/bin. Run it again to update. FERRO is proprietary.",
+    get_note: "No Rust, no Cargo, no root: the script downloads the binary for your machine (macOS or Linux, x86_64 or ARM64), checks its SHA-256 and puts it in ~/.ferro/bin. Run it again to update. If this address does not answer, the script falls back on its mirror, where it also is: https://maxlestage.github.io/FERRO/install.sh. FERRO is proprietary.",
     resolver: Head {
         label: "Dependencies",
         title: "An engine that resolves the whole tree.",
@@ -1017,7 +1017,7 @@ pub const FR: Texts = Texts {
     ],
     steps: ["Résoudre", "Télécharger", "Vérifier", "Installer"],
     get_title: "Obtenir FERRO",
-    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire de votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. FERRO est propriétaire.",
+    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire de votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. Si cette adresse ne répond pas, le script se replie sur son miroir, où il se trouve aussi : https://maxlestage.github.io/FERRO/install.sh. FERRO est propriétaire.",
     resolver: Head {
         label: "Dépendances",
         title: "Un moteur qui résout tout l'arbre.",
@@ -1632,7 +1632,7 @@ pub const ES: Texts = Texts {
     ],
     steps: ["Resolver", "Descargar", "Verificar", "Instalar"],
     get_title: "Obtener FERRO",
-    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. FERRO es propietario.",
+    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. Si esta dirección no responde, el script recurre a su espejo, donde también está: https://maxlestage.github.io/FERRO/install.sh. FERRO es propietario.",
     resolver: Head {
         label: "Dependencias",
         title: "Un motor que resuelve todo el árbol.",
