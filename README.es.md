@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.22.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.23.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, y audita lo que instaló. Toda la especificación
@@ -61,7 +61,7 @@ Installing ripgrep...
 | **Pone orden** | `autoremove` para las dependencias sin usar, `cleanup` y `cache` para los archivos; una caché de tamaño limitado (`cache.max_size_mb`) que guarda lo que reinstalar y deshacer necesitan |
 | **Verifica** | Solo HTTPS, SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché |
 | **Audita** | `audit` compara cada archivo instalado con su SHA-256 registrado e indica de dónde viene cada paquete |
-| **Autentica** | Registros firmados con Ed25519 (`tap sign`, `tap add --key`): modificaciones, retrocesos y firmas caducadas rechazados; varias claves y un umbral; procedencia del código fuente comparada con el repositorio declarado; políticas de confianza por registro (`tap policy`: compilaciones, hosts) |
+| **Autentica** | Registros firmados con Ed25519 (`tap sign`, `tap add --key`): modificaciones, retrocesos y firmas caducadas rechazados; varias claves y un umbral, claves delegadas; procedencia del código fuente comparada con el repositorio declarado; políticas de confianza por registro (`tap policy`: compilaciones, hosts) |
 | **Extrae con seguridad** | Ninguna ruta sale del paquete: `..`, rutas absolutas, enlaces hostiles y archivos especiales se rechazan |
 | **Es transaccional** | Staging, validación y después activación; un fallo lo deshace todo y repone la versión anterior |
 | **Recuerda y deshace** | Estado local en SQLite, historial de operaciones (`history`), y `rollback` para deshacer cualquiera |

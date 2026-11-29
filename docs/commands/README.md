@@ -217,7 +217,8 @@ ferro tap policy <name> [--builds allow|deny] [--hosts github.com,…|any]
 ferro tap key <name> <public key>... [--threshold N] | --remove
 ferro tap update [name]
 ferro tap remove <name> [--force]
-ferro tap sign <directory> --key <file> [--days 90 | --add]
+ferro tap sign <directory> --key <file> [--days 90 | --add | --delegation <name>]
+ferro tap delegate <directory> <name> --to <public key> --packages a,lib* --key <file> | --remove
 ```
 
 A registry is a directory laid out as `formulas/<package>/<file>.toml` (see
@@ -298,6 +299,28 @@ lists and that it has not expired, then appends the signature to
 keys signed and how many must. The provenance of a package installed from it records
 the keys that signed it. See
 [the format](../formulas/README.md#signed-registries).
+
+### Delegations
+
+The keys of a registry can hand some of its packages over to another key: that key
+then signs those packages, alone, and nothing else.
+
+```sh
+ferro tap delegate ./team-registry team --to ed25519:dddd… --packages 'lib*,tool' \
+  --key ~/.alice.key                                   # signs the registry
+ferro tap sign ./team-registry --key ~/.team.key --delegation team
+```
+
+`tap delegate` records the delegation in the registry's manifest and signs it with
+the registry's key (version one higher); `--remove` gives the packages back to the
+registry's keys. `tap sign --delegation` writes `delegations/<name>.toml` (the
+formulas of the delegated packages, with their SHA-256) and its signature: the team
+signs again after each change, without the registry's keys. Those who added the
+registry need nothing more: the delegation is checked through the registry's keys.
+`ferro tap verify` and `ferro tap info` show each delegation and the version of its
+manifest; an older delegated manifest than one already seen is refused. A package
+from a delegation records, as its provenance, the delegated key and the registry's
+keys that delegated it.
 
 ### Trust policies
 

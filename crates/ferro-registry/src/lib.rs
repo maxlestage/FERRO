@@ -11,7 +11,9 @@ use ferro_model::{Formula, PackageSpec, Version, parse_version};
 
 pub mod manifest;
 
-pub use manifest::{KeySet, MANIFEST, SIGNATURE, TrustError, Verified};
+pub use manifest::{
+    DELEGATIONS, Delegation, KeySet, MANIFEST, SIGNATURE, TrustError, Verified, VerifiedDelegation,
+};
 
 include!(concat!(env!("OUT_DIR"), "/official.rs"));
 
@@ -70,6 +72,8 @@ struct Registry {
 pub struct Trust {
     /// The keys of each signed registry, and the highest manifest version seen.
     pub keys: HashMap<String, (KeySet, u64)>,
+    /// The highest version seen of each delegated manifest, by registry.
+    pub delegations: HashMap<String, std::collections::BTreeMap<String, u64>>,
     /// Leave out the registries that are not signed.
     pub require_signatures: bool,
     /// Now, in seconds since the Unix epoch: for expiry dates.
@@ -127,7 +131,13 @@ impl RegistrySet {
         for name in names {
             let path = directory.join(&name);
             match trust.keys.get(&name) {
-                Some((key, seen)) => match manifest::verify(&path, key, *seen, trust.now) {
+                Some((key, seen)) => match manifest::verify_with(
+                    &path,
+                    key,
+                    *seen,
+                    trust.delegations.get(&name).unwrap_or(&Default::default()),
+                    trust.now,
+                ) {
                     Ok(verified) => set.verified.push((name.clone(), verified)),
                     Err(error) => {
                         set.warnings.push(format!(

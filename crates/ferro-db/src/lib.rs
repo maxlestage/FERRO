@@ -28,7 +28,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 8] = [
+const MIGRATIONS: [&str; 9] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -123,6 +123,16 @@ const MIGRATIONS: [&str; 8] = [
     -- Trust policy: artifacts must come from the repository their formula declares
     -- (or the package registry it publishes to).
     ALTER TABLE taps ADD COLUMN declared_origin INTEGER NOT NULL DEFAULT 0;
+",
+    "
+    -- The highest version seen of each delegated manifest of a signed registry: an
+    -- older one is refused (a rollback).
+    CREATE TABLE tap_delegations (
+        tap     TEXT NOT NULL,
+        name    TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (tap, name)
+    );
 ",
 ];
 
@@ -442,8 +452,44 @@ impl Database {
         Ok(())
     }
 
+    /// The highest version seen of each delegated manifest of registry `tap`.
+    pub fn delegation_versions(
+        &self,
+        tap: &str,
+    ) -> Result<std::collections::BTreeMap<String, u64>, DbError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT name, version FROM tap_delegations WHERE tap = ?1")?;
+        let rows = statement
+            .query_map([tap], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.max(0) as u64,
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Records the version of a delegated manifest seen; it only goes up.
+    pub fn saw_delegation_version(
+        &self,
+        tap: &str,
+        name: &str,
+        version: u64,
+    ) -> Result<(), DbError> {
+        self.connection.execute(
+            "INSERT INTO tap_delegations (tap, name, version) VALUES (?1, ?2, ?3)
+             ON CONFLICT (tap, name) DO UPDATE SET version = MAX(version, excluded.version)",
+            params![tap, name, version as i64],
+        )?;
+        Ok(())
+    }
+
     /// Forgets a registry; `false` when it was not recorded.
     pub fn remove_tap(&self, name: &str) -> Result<bool, DbError> {
+        self.connection
+            .execute("DELETE FROM tap_delegations WHERE tap = ?1", [name])?;
         Ok(self
             .connection
             .execute("DELETE FROM taps WHERE name = ?1", [name])?
@@ -843,6 +889,13 @@ mod tests {
             (tap.key.as_deref(), tap.signed_version),
             (Some("ed25519:abc"), 3)
         );
+        // The versions of delegated manifests only go up, per registry.
+        db.saw_delegation_version("community", "team", 3).unwrap();
+        db.saw_delegation_version("community", "team", 1).unwrap();
+        db.saw_delegation_version("community", "other", 2).unwrap();
+        let seen = db.delegation_versions("community").unwrap();
+        assert_eq!((seen["team"], seen["other"], seen.len()), (3, 2, 2));
+        assert!(db.delegation_versions("mine").unwrap().is_empty());
         // The version seen only goes up.
         db.saw_tap_version("community", 2).unwrap();
         assert_eq!(db.tap("community").unwrap().unwrap().signed_version, 3);
