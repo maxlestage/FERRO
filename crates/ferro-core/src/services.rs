@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use ferro_model::{Formula, InstalledPackage};
-use ferro_services::{Manager, Restart, Spec, State};
+use ferro_services::{Hardening, Manager, Restart, Spec, State};
 use serde::Serialize;
 
 use crate::{Error, Ferro};
@@ -22,7 +22,25 @@ pub struct ServiceInfo {
     /// The file the service manager reads.
     pub file: PathBuf,
     pub log: PathBuf,
+    /// How its manager confines it (`full` or `basic`), once started; `None`
+    /// when it is not, or was started by a FERRO older than 0.31.
+    pub hardening: Option<String>,
 }
+
+/// What a service never sees, in the home directory: keys and credentials.
+const SECRETS: [&str; 11] = [
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".config/gcloud",
+    ".config/gh",
+    ".kube",
+    ".docker/config.json",
+    ".netrc",
+    ".cargo/credentials.toml",
+    "Library/Keychains",
+];
 
 impl Ferro {
     /// The service manager of this system (reachable or not).
@@ -51,6 +69,7 @@ impl Ferro {
     fn spec(&self, package: &InstalledPackage, formula: &Formula) -> Option<Spec> {
         let service = formula.service.as_ref()?;
         let (program, args) = service.command.split_first()?;
+        let home = std::env::var_os("HOME").map_or_else(|| self.paths.root.clone(), PathBuf::from);
         Some(Spec {
             package: package.name.clone(),
             description: package.description.clone(),
@@ -60,6 +79,12 @@ impl Ferro {
             environment: service.environment.clone(),
             directory: self.paths.root.join("var").join(&package.name),
             log: self.paths.logs().join(format!("{}.log", package.name)),
+            hardening: match self.config.services.hardening {
+                ferro_config::ServiceHardening::Full => Hardening::Full,
+                ferro_config::ServiceHardening::Basic => Hardening::Basic,
+            },
+            secrets: SECRETS.iter().map(|path| home.join(path)).collect(),
+            home,
         })
     }
 
@@ -84,6 +109,7 @@ impl Ferro {
             version: package.version.clone(),
             command,
             log: spec.log,
+            hardening: manager.hardening(&package.name).map(|h| h.to_string()),
         })
     }
 
@@ -128,7 +154,13 @@ impl Ferro {
         let spec = self
             .spec(&package, &formula)
             .ok_or_else(|| Error::NoService(name.to_owned()))?;
-        manager.start(&spec)?;
+        let hardening = manager.start(&spec)?;
+        if hardening != spec.hardening {
+            tracing::warn!(
+                package = name,
+                "this system gives services no namespace: started with the {hardening} hardening only"
+            );
+        }
         self.service_info(name).map(|(info, _)| info)
     }
 

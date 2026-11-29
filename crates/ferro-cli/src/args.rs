@@ -198,6 +198,10 @@ pub enum Command {
     Audit {
         /// The packages to audit; none audits them all
         packages: Vec<String>,
+        /// Also compare with the artifact of their registry, verified again (from
+        /// the cache, or downloaded): finds a change hidden in FERRO's database too
+        #[arg(long)]
+        deep: bool,
     },
     /// Read and change the settings
     Config {

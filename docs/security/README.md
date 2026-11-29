@@ -86,12 +86,31 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   package registry the project publishes to, or from elsewhere (`formula check`,
   `info`, `audit`), and a registry can be made to refuse the last kind (`ferro tap
   policy --provenance declared`). This compares addresses: it says where an artifact
-  is downloaded from, not how it was built (no build attestation is checked).
-- **Dependencies audited.** The CI checks the Rust dependencies with
-  [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every push: known
-  vulnerabilities (RustSec), unmaintained and yanked crates, licences (permissive
-  only, see [`deny.toml`](../../deny.toml)) and sources (crates.io only). A finding
-  stops the merge into `master`.
+  is downloaded from; build attestations, below, say how it was built.
+- **Build attestations.** Projects that build their releases in a CI publish
+  attestations signed through [Sigstore](https://www.sigstore.dev): GitHub
+  (`actions/attest`), npm (`--provenance`), PyPI (PEP 740). FERRO finds them on its
+  own for artifacts downloaded from GitHub releases, npm and PyPI, or where a formula
+  names them (`attestation = "…"`, such as a `.sigstore.json` file), and verifies them
+  entirely offline, with Sigstore's roots of trust shipped in the binary: the
+  certificate of the signer was issued by Sigstore's authority (Fulcio) for signing
+  code; the signature is that certificate's; the transparency log (Rekor) signed the
+  promise of the entry, which dates it while the certificate was valid, and its proof
+  of inclusion up to a checkpoint signed by the log holds; the entry is about this
+  very signature; the statement names the artifact's digest. The repository the
+  certificate names must be the one its formula declares. A false attestation stops
+  the installation whatever the setting; `security.attestations` is `check` (where
+  published, the default), `required` (no artifact without one) or `off`. What was
+  verified (repository, workflow, commit, runner) is recorded with the package and
+  shown by `ferro audit`.
+- **Dependencies audited.** The CI checks the Rust dependencies of FERRO and of its
+  website with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every
+  push: known vulnerabilities (RustSec), unmaintained and yanked crates, licences
+  (permissive only, see [`deny.toml`](../../deny.toml) and
+  [`site/deny.toml`](../../site/deny.toml), where the site's framework, from the
+  owner's own repositories and proprietary like FERRO, is stated with the hash of its
+  licence) and sources (crates.io only, and those repositories for the site). A
+  finding stops the merge into `master`.
 - **No root.** Everything lives under `~/.ferro`, with the permissions of the user.
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
   version back; an interrupted one is reported by `ferro doctor`.
@@ -119,12 +138,30 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   with everything in it. `sandbox-exec` is deprecated by Apple, although still
   shipped: there is no other way for a command-line tool to sandbox a process on
   macOS.
-- **Services.** A service runs with your rights, started by the service manager of
-  your user (never as root); it is not isolated like a build. Start only services
-  of packages you trust.
+- **Services.** A service runs with your user, started by its service manager (never
+  as root) with the hardening it offers (see [services](../commands/README.md#ferro-services)):
+  it can read what your user can, but for keys and credentials, and write only its
+  own directory, its log and temporary files. With `services.hardening basic`, or
+  where systemd has no namespace to give (it then says so), it can write what your
+  user can. Start only services of packages you trust.
+- **Attestations, where they cannot be checked.** An attestation says which workflow,
+  in which repository and from which commit, built an artifact: not that the workflow
+  or the commit can be trusted. Only Sigstore's public instance is known: attestations
+  issued by another authority (GitHub's own instance, which signs private
+  repositories and the attestations GitHub makes of releases), signed with a publisher's key (npm's
+  publication attestations), or dated by a timestamp authority instead of the log's
+  promise (Rekor v2) are not verified, nor are the certificate transparency
+  timestamps (SCT) of certificates; they count as no attestation, and
+  `security.attestations required` refuses them. The roots of trust are those shipped
+  with FERRO: a new root of Sigstore needs a new FERRO. GitHub answers 60 requests an
+  hour without an account: beyond that, an attestation cannot be fetched and counts
+  as none (`required` refuses).
 - **Audit scope.** `ferro audit` compares files with what FERRO recorded in its own
-  database: someone who can change both (your user account) can hide a change. It
-  detects accidents and tampering by other programs, not a compromised account.
+  database; `ferro audit --deep` also with the artifact of the registry, verified
+  again, so a change hidden in the database is found too. Someone who controls your
+  user account can still change the `ferro` binary itself, or what it is shown: no
+  audit run from a compromised account can be trusted. A package built from source
+  is compared with the database only: builds are not reproduced bit for bit.
 
 ## The programs you install
 
