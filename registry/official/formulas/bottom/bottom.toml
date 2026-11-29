@@ -1,0 +1,43 @@
+schema = 1
+
+[package]
+name = "bottom"
+version = "0.15.0"
+description = "A graphical process and system monitor in the terminal"
+homepage = "https://github.com/ClementTsang/bottom"
+license = "MIT"
+categories = ["system", "monitor"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/ClementTsang/bottom/releases/download/0.15.0/bottom_aarch64-apple-darwin.tar.gz"
+sha256 = "6d83c9eba811dd139392fa5b04baa75225c6aa120dad36a070e636660db023fd"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/ClementTsang/bottom/releases/download/0.15.0/bottom_x86_64-apple-darwin.tar.gz"
+sha256 = "6a7f5e32fc2c272256ad5c77aa8aaede02e1e86cf3ba4715acb894d3d6d5b361"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/ClementTsang/bottom/releases/download/0.15.0/bottom_x86_64-unknown-linux-musl.tar.gz"
+sha256 = "c66d6a0148102f107800919cd0ff6cce8767ae998f3c954b72e37a7f769e3ae2"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/ClementTsang/bottom/releases/download/0.15.0/bottom_aarch64-unknown-linux-musl.tar.gz"
+sha256 = "78e03e96d02e946be1f94066cd78f1adc3bb8c0db5f53fdf24d70a3ab351e05c"
+
+[install]
+bin = ["btm"]
+
+[test]
+commands = ["btm --version"]
