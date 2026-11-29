@@ -24,6 +24,7 @@ ferro-db.workspace = true
 ferro-installer.workspace = true
 ferro-resolver.workspace = true
 ferro-archive.workspace = true
+ferro-build.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

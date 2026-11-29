@@ -109,3 +109,32 @@ pub fn publish_tool(
     .expect("a formula file");
     file
 }
+
+/// Publishes a tool that is built from source: an archive whose Makefile writes
+/// `out/<name>` (a script printing `<name> <version> built`), and its formula, without
+/// any precompiled binary. Returns the path of the formula.
+pub fn publish_source_tool(
+    server: &TestServer,
+    registries: &std::path::Path,
+    registry: &str,
+    name: &str,
+    version: &str,
+) -> std::path::PathBuf {
+    let makefile = format!(
+        "all:\n\tmkdir -p out\n\tprintf '#!/bin/sh\\necho {name} {version} built\\n' > out/{name}\n\tchmod +x out/{name}\n"
+    );
+    let archive = tar_gz(&[
+        Entry::Dir(format!("{name}-{version}/")),
+        Entry::file(&format!("{name}-{version}/Makefile"), &makefile),
+    ]);
+    let url = server.serve(&format!("/{name}-{version}-src.tar.gz"), archive.clone());
+    let text = format!(
+        "schema = 1\n\n[package]\nname = \"{name}\"\nversion = \"{version}\"\ndescription = \"The {name} tool, built from source\"\nlicense = \"MIT\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n\n[source]\ntype = \"archive\"\nurl = \"{url}\"\nsha256 = \"{}\"\n\n[build]\nsystem = \"make\"\n\n[install]\nartifacts = [\"out/{name}\"]\nbin = [\"{name}\"]\n",
+        sha256(&archive)
+    );
+    let directory = registries.join(registry).join("formulas").join(name);
+    std::fs::create_dir_all(&directory).expect("a registry directory");
+    let file = directory.join(format!("{name}-{version}.toml"));
+    std::fs::write(&file, text).expect("a formula file");
+    file
+}

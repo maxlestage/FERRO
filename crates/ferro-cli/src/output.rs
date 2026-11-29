@@ -135,6 +135,9 @@ impl Output {
             if let Some(old) = &step.replaces {
                 line.push_str(&format!(", replaces {old}"));
             }
+            if step.build {
+                line.push_str(", built from source");
+            }
             self.note(&line);
         }
         if !plan.missing_dependencies.is_empty() && !self.json {
@@ -160,6 +163,41 @@ impl Output {
                 ),
             ));
         }
+    }
+
+    /// What builds from source will run: shown before anything runs.
+    pub fn build_notice(&self, builds: &[(String, String, Vec<String>)]) {
+        if self.json {
+            return;
+        }
+        eprintln!(
+            "{} these packages are built from source. Their build runs these commands with your rights, without a sandbox:",
+            self.paint(YELLOW, "warning:")
+        );
+        for (name, version, steps) in builds {
+            eprintln!("  {name} {version}:");
+            for step in steps {
+                eprintln!("    $ {step}");
+            }
+        }
+    }
+
+    /// A yes/no question on the terminal; `false` when there is no terminal to ask.
+    pub fn ask(&self, question: &str) -> bool {
+        use std::io::BufRead;
+        if self.json || !std::io::stdin().is_terminal() {
+            return false;
+        }
+        eprint!("{question} [y/N] ");
+        let _ = std::io::stderr().flush();
+        let mut answer = String::new();
+        if std::io::stdin().lock().read_line(&mut answer).is_err() {
+            return false;
+        }
+        matches!(
+            answer.trim().to_lowercase().as_str(),
+            "y" | "yes" | "o" | "oui" | "s" | "si" | "sí"
+        )
     }
 
     pub fn upgraded(&self, upgraded: &[InstalledPackage], plan: &Plan) {
@@ -605,6 +643,7 @@ impl Progress for Output {
             Step::Cached => format!("Using the cached artifact of {package}"),
             Step::Verify => format!("Verifying integrity of {package}..."),
             Step::Extract => return,
+            Step::Build => format!("Building {package} from source..."),
             Step::Install => format!("Installing {package}..."),
         };
         Output::step(self, &text);
@@ -706,6 +745,7 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
             "registry": step.registry,
             "explicit": step.explicit,
             "replaces": step.replaces,
+            "build": step.build,
         })).collect::<Vec<_>>(),
         "already_installed": plan.already_installed.iter().map(|(name, version)| json!({
             "name": name,
