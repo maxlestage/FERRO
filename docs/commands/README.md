@@ -308,6 +308,7 @@ Each registry added with `ferro tap add` has a policy, shown by `ferro tap polic
 |---|---|---|
 | `--builds allow\|deny` | `allow` | `deny`: its formulas are never built from source, only precompiled binaries are installed from it |
 | `--hosts a.org,b.org` | any HTTPS host | Its artifacts (binaries, and source archives when built) must come from these hosts or their subdomains: `github.com` allows `objects.github.com`, not `evilgithub.com`. `--hosts any` lifts it |
+| `--provenance any\|declared` | `any` | `declared`: its artifacts must come from the repository their formula declares (`package.repository`), or from the package registry the project publishes to (crates.io, PyPI, npm); a formula without a repository is refused. See [provenance](../formulas/README.md#provenance) |
 
 A package the policy refuses is refused when the plan is made, before anything is
 downloaded, with the reason; this holds for `install`, `upgrade` and `rollback`.
@@ -430,7 +431,8 @@ compares the files on disk with it, and reports:
 | Built from source | noted |
 
 Each line shows the provenance of the package: `community (signed by ed25519:…),
-precompiled`. `--json` gives the files and the provenance in full. A package
+precompiled, from its repository` (or `from crates.io`, or `from go.dev, not its
+repository`: see [provenance](../formulas/README.md#provenance)). `--json` gives the files and the provenance in full. A package
 restored by `ferro rollback` is recorded without a signing key: it comes from the
 formula FERRO kept, not from a registry.
 

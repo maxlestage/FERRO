@@ -5,6 +5,7 @@ name = "procs"
 version = "0.14.12"
 description = "A modern replacement for ps"
 homepage = "https://github.com/dalance/procs"
+repository = "https://github.com/dalance/procs"
 license = "MIT"
 categories = ["system", "cli"]
 

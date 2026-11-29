@@ -1495,12 +1495,12 @@ fn trust_policies_limit_builds_and_hosts() {
         .tap_add("mine", directory.to_str().unwrap(), None)
         .unwrap();
     assert!(matches!(
-        ferro.tap_policy("official", Some(false), None),
+        ferro.tap_policy("official", Some(false), None, None),
         Err(Error::OfficialTap)
     ));
 
     // No builds from this registry: refused before anything happens.
-    let tap = ferro.tap_policy("mine", Some(false), None).unwrap();
+    let tap = ferro.tap_policy("mine", Some(false), None, None).unwrap();
     assert!(!tap.allow_builds);
     let error = ferro
         .plan_install(&targets(&["maker"]), InstallOptions::default())
@@ -1515,7 +1515,12 @@ fn trust_policies_limit_builds_and_hosts() {
 
     // Artifacts from other hosts only: refused; this one allowed (and its subdomains).
     ferro
-        .tap_policy("mine", Some(true), Some(vec!["example.org".to_owned()]))
+        .tap_policy(
+            "mine",
+            Some(true),
+            Some(vec!["example.org".to_owned()]),
+            None,
+        )
         .unwrap();
     let error = ferro
         .plan_install(&targets(&["tool"]), InstallOptions::default())
@@ -1526,6 +1531,7 @@ fn trust_policies_limit_builds_and_hosts() {
             "mine",
             None,
             Some(vec!["*.example.org".to_owned(), "127.0.0.1".to_owned()]),
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -1534,13 +1540,13 @@ fn trust_policies_limit_builds_and_hosts() {
     );
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
     assert!(matches!(
-        ferro.tap_policy("mine", None, Some(vec!["not a host".to_owned()])),
+        ferro.tap_policy("mine", None, Some(vec!["not a host".to_owned()]), None),
         Err(Error::InvalidHost(_))
     ));
 
     // A stricter policy afterwards: the audit says so.
     ferro
-        .tap_policy("mine", None, Some(vec!["example.org".to_owned()]))
+        .tap_policy("mine", None, Some(vec!["example.org".to_owned()]), None)
         .unwrap();
     let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
     assert_eq!(audit.status, Status::Warning);
@@ -1552,7 +1558,7 @@ fn trust_policies_limit_builds_and_hosts() {
     // Any host again.
     assert_eq!(
         ferro
-            .tap_policy("mine", None, Some(Vec::new()))
+            .tap_policy("mine", None, Some(Vec::new()), None)
             .unwrap()
             .hosts,
         None
@@ -1912,4 +1918,72 @@ fn a_registry_trusted_with_several_keys_needs_enough_signatures() {
     let tap = ferro.tap_key("mine", Some(&a)).unwrap();
     assert_eq!(tap.key.as_deref(), Some(a.as_str()));
     assert_eq!(ferro.tap_verify("mine").unwrap().version, 2);
+}
+
+#[test]
+fn a_policy_can_require_artifacts_from_the_declared_repository() {
+    let world = World::new();
+    let directory = world.dir.path().join("mine");
+    let formula = ferro_testkit::publish_tool(
+        &world.server,
+        world.dir.path(),
+        "mine",
+        "tool",
+        "1.0.0",
+        &[],
+    );
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), None)
+        .unwrap();
+    let tap = ferro.tap_policy("mine", None, None, Some(true)).unwrap();
+    assert!(tap.declared_origin && tap.allow_builds);
+    // No repository declared: refused before anything is downloaded.
+    let error = ferro
+        .plan_install(&targets(&["tool"]), InstallOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("declares no repository"), "{error}");
+    // A repository the artifact does not come from.
+    let text = std::fs::read_to_string(&formula).unwrap();
+    let elsewhere = text.replace(
+        "homepage = ",
+        "repository = \"https://github.com/example/tool\"\nhomepage = ",
+    );
+    std::fs::write(&formula, &elsewhere).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    let error = ferro
+        .plan_install(&targets(&["tool"]), InstallOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("not its repository") && error.contains("github.com/example/tool"),
+        "{error}"
+    );
+    // The repository the artifact comes from (the test server): allowed, and
+    // recorded in its provenance.
+    let url = world.server.url("/tool");
+    std::fs::write(
+        &formula,
+        text.replace(
+            "homepage = ",
+            &format!("repository = \"{url}\"\nhomepage = "),
+        ),
+    )
+    .unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    // The test server is plain HTTP: the origin compares HTTPS addresses only, so
+    // the policy is lifted to install, and the provenance still says where from.
+    let error = ferro
+        .plan_install(&targets(&["tool"]), InstallOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not its repository"), "{error}");
+    ferro.tap_policy("mine", None, None, Some(false)).unwrap();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
+    assert_eq!(audit.provenance.repository.as_deref(), Some(url.as_str()));
+    assert!(!audit.provenance.origin.is_declared());
 }

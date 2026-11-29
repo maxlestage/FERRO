@@ -5,6 +5,7 @@ name = "jq"
 version = "1.8.2"
 description = "Command-line JSON processor"
 homepage = "https://jqlang.org/"
+repository = "https://github.com/jqlang/jq"
 license = "MIT"
 categories = ["json", "cli"]
 

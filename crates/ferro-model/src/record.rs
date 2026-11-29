@@ -172,6 +172,10 @@ pub struct Tap {
     /// subdomains); `None`: any HTTPS host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosts: Option<Vec<String>>,
+    /// Its trust policy: its artifacts must come from the repository their formula
+    /// declares, or the package registry the project publishes to.
+    #[serde(default)]
+    pub declared_origin: bool,
 }
 
 fn yes() -> bool {

@@ -5,6 +5,7 @@ name = "dust"
 version = "1.2.8"
 description = "A more intuitive version of du, to see what takes space"
 homepage = "https://github.com/bootandy/dust"
+repository = "https://github.com/bootandy/dust"
 license = "Apache-2.0"
 categories = ["files", "disk"]
 

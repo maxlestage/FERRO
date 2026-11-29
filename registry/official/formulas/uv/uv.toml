@@ -5,6 +5,7 @@ name = "uv"
 version = "0.13.10"
 description = "An extremely fast Python package and project manager"
 homepage = "https://docs.astral.sh/uv"
+repository = "https://github.com/astral-sh/uv"
 license = "MIT OR Apache-2.0"
 categories = ["python", "packages"]
 

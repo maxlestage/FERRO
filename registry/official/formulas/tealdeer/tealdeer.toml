@@ -5,6 +5,7 @@ name = "tealdeer"
 version = "1.9.1"
 description = "Simplified, community-driven man pages (tldr)"
 homepage = "https://github.com/tealdeer-rs/tealdeer"
+repository = "https://github.com/tealdeer-rs/tealdeer"
 license = "MIT OR Apache-2.0"
 categories = ["docs", "cli"]
 

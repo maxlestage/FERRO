@@ -5,6 +5,7 @@ name = "starship"
 version = "1.27.0"
 description = "The minimal, fast and customizable prompt for any shell"
 homepage = "https://starship.rs"
+repository = "https://github.com/starship/starship"
 license = "ISC"
 categories = ["shell", "prompt"]
 
