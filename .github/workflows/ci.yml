@@ -3,6 +3,9 @@
 # - ferro: the package manager (the Cargo workspace in crates/), on the four
 #   platforms it supports: format, clippy, tests, then a real installation of
 #   the official packages with the freshly built binary;
+# - audit: the dependencies of FERRO and of the site, with cargo-deny: known
+#   vulnerabilities (RustSec), unmaintained or yanked crates, licences
+#   (permissive only, FERRO) and sources, as set in deny.toml and site/deny.toml;
 # - site: the website (a Paquets app: pages rendered in Rust, WebAssembly islands
 #   and animations) and its interactive demo (egui): format, clippy (server and
 #   browser), tests, the browser bundles and the static export;
@@ -99,9 +102,30 @@ jobs:
       - name: Static export
         run: BASE_PATH="/${{ github.event.repository.name }}" cargo run --locked --release -- export dist
 
+  audit:
+    runs-on: ubuntu-latest
+    name: Dependency audit (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # FERRO: vulnerabilities, licences and sources.
+          - { name: FERRO, manifest: Cargo.toml, config: deny.toml, checks: "" }
+          # The site: its framework comes from Git without a licence field, which
+          # is for its owner to set: vulnerabilities and sources only.
+          - { name: site, manifest: site/Cargo.toml, config: site/deny.toml, checks: advisories bans sources }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: ${{ matrix.manifest }}
+          command: check
+          arguments: --all-features --config ${{ matrix.config }}
+          command-arguments: ${{ matrix.checks }}
+
   merge:
     name: Merge into master
-    needs: [ferro, site]
+    needs: [ferro, site, audit]
     if: >-
       github.event_name == 'push' && github.ref_name != 'master' &&
       !startsWith(github.ref_name, 'wip/')

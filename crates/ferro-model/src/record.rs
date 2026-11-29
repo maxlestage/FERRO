@@ -26,6 +26,24 @@ pub struct InstalledPackage {
     /// rollback. `None` for packages installed by FERRO 0.3 or older.
     #[serde(skip)]
     pub formula: Option<String>,
+    /// Built from source, rather than a precompiled artifact.
+    #[serde(default)]
+    pub built: bool,
+    /// The key the registry of its formula was signed with, when it was signed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_by: Option<String>,
+    /// What each of its files held when it was installed (`ferro audit`); empty for
+    /// packages installed by FERRO 0.7 or older. Read with `Database::files`.
+    #[serde(skip)]
+    pub files: Vec<InstalledFile>,
+}
+
+/// A file of an installed package, as it was installed: its path inside the
+/// package, and its SHA-256 (or `link:<target>` for a link).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct InstalledFile {
+    pub path: String,
+    pub digest: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

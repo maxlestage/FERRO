@@ -836,3 +836,31 @@ fn registries_are_signed_and_verified() {
             .contains("require_signatures")
     );
 }
+
+#[test]
+fn audit_checks_installed_files() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    assert!(world.ok(&["audit"]).contains("No package is installed"));
+    world.ok(&["install", "tool"]);
+    let audit = world.ok(&["audit"]);
+    assert!(
+        audit.contains("✓ tool") && audit.contains("test (unsigned), precompiled"),
+        "{audit}"
+    );
+    assert!(world.ok(&["info", "tool"]).contains("Provenance:"));
+    let report = world.json(&["audit", "tool"]);
+    assert_eq!(report[0]["status"], "ok");
+    assert_eq!(report[0]["provenance"]["registry"], "test");
+
+    let package = world.home().join("packages/tool/1.0.0");
+    std::fs::write(package.join("planted"), "x").unwrap();
+    let output = world.ferro(&["audit"]);
+    assert_eq!(output.status.code(), Some(1));
+    let printed = text(&output.stdout);
+    assert!(
+        printed.contains("not installed by FERRO: planted"),
+        "{printed}"
+    );
+    assert!(world.fails(&["audit", "nothing"]).contains("nothing"));
+}

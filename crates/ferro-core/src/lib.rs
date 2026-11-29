@@ -2,6 +2,7 @@
 //! (install, uninstall, list, info, doctor, history, configuration), and knows nothing
 //! of the command line that drives it.
 
+mod audit;
 mod doctor;
 mod error;
 mod maintain;
@@ -20,6 +21,7 @@ use ferro_installer::{Installer, Request};
 use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, TransactionRecord};
 use ferro_registry::{RegistrySet, Trust};
 
+pub use audit::{Audit, Provenance};
 pub use doctor::{Check, Status};
 pub use error::Error;
 pub use ferro_cache::Usage;
@@ -188,6 +190,13 @@ impl Ferro {
             .with_jobs(self.config.build.jobs as usize);
         let mut installed = Vec::new();
         for step in &plan.steps {
+            // Its provenance: the key of its registry, when that one verified.
+            let signed_by = self
+                .registries
+                .verified()
+                .iter()
+                .find(|(name, _)| *name == step.registry)
+                .map(|(_, verified)| verified.key.clone());
             let request = Request {
                 formula: &step.formula,
                 registry: &step.registry,
@@ -198,6 +207,7 @@ impl Ferro {
                 upgrade: plan.upgrade || step.replaces.is_some(),
                 reverts: None,
                 build: step.build,
+                signed_by: signed_by.as_deref(),
             };
             installed.push(installer.install(&mut self.db, request, progress)?);
         }
