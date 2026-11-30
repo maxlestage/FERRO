@@ -8,20 +8,103 @@ use ferro_platform::PlatformError;
 /// The layout under the root directory.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Paths {
+    /// The environment in use: the base itself, or an isolated profile of it.
     pub root: PathBuf,
+    /// Where FERRO lives (`~/.ferro`): its profiles, and the cache they share.
+    pub base: PathBuf,
+    /// The isolated profile in use; `None`: the default environment.
+    pub profile: Option<String>,
 }
 
+/// The name of the default environment, when profiles are listed.
+pub const DEFAULT_PROFILE: &str = "default";
+
 impl Paths {
-    /// `FERRO_HOME` when it is set, `~/.ferro` otherwise.
+    /// `FERRO_HOME` when it is set, `~/.ferro` otherwise; inside it, the isolated
+    /// profile `FERRO_PROFILE` names, or the one in use (`ferro profile switch`).
     pub fn resolve() -> Result<Paths, PlatformError> {
-        match std::env::var_os("FERRO_HOME").filter(|v| !v.is_empty()) {
-            Some(root) => Ok(Paths::at(PathBuf::from(root))),
-            None => Ok(Paths::at(ferro_platform::home_dir()?.join(".ferro"))),
+        Paths::resolve_in(None)
+    }
+
+    /// Like [`resolve`](Self::resolve), in the profile `explicit` when it is given
+    /// (`ferro --profile <name>`): that one, whether it exists or not (the caller
+    /// checks).
+    pub fn resolve_in(explicit: Option<&str>) -> Result<Paths, PlatformError> {
+        let base = match std::env::var_os("FERRO_HOME").filter(|v| !v.is_empty()) {
+            Some(root) => PathBuf::from(root),
+            None => ferro_platform::home_dir()?.join(".ferro"),
+        };
+        if let Some(name) = explicit {
+            return Ok(if name == DEFAULT_PROFILE {
+                Paths::at(base)
+            } else {
+                Paths::profile(&base, name)
+            });
         }
+        let named = std::env::var("FERRO_PROFILE")
+            .ok()
+            .filter(|v| !v.is_empty());
+        let profile = named.or_else(|| {
+            std::fs::read_to_string(base.join("state").join("profile"))
+                .ok()
+                .map(|text| text.trim().to_owned())
+                .filter(|name| !name.is_empty())
+        });
+        Ok(match profile {
+            Some(name) if name != DEFAULT_PROFILE && base.join("envs").join(&name).is_dir() => {
+                Paths::profile(&base, &name)
+            }
+            _ => Paths::at(base),
+        })
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Paths {
-        Paths { root: root.into() }
+        let root = root.into();
+        Paths {
+            base: root.clone(),
+            root,
+            profile: None,
+        }
+    }
+
+    /// The isolated profile `name` of the base `base`.
+    pub fn profile(base: &Path, name: &str) -> Paths {
+        Paths {
+            root: base.join("envs").join(name),
+            base: base.to_path_buf(),
+            profile: Some(name.to_owned()),
+        }
+    }
+
+    /// The isolated profiles: `envs/<name>/`, each a whole environment.
+    pub fn envs(&self) -> PathBuf {
+        self.base.join("envs")
+    }
+
+    /// Records the profile in use, for the next commands, and points `active` at it
+    /// (`~/.ferro/active/bin` on the PATH follows the profile in use).
+    pub fn use_profile(&self, name: Option<&str>) -> io::Result<()> {
+        let state = self.base.join("state");
+        create_private(&state)?;
+        let file = state.join("profile");
+        match name {
+            Some(name) => std::fs::write(&file, format!("{name}\n"))?,
+            None => {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+        let link = self.base.join("active");
+        let _ = std::fs::remove_file(&link);
+        let target = match name {
+            Some(name) => PathBuf::from("envs").join(name),
+            None => PathBuf::from("."),
+        };
+        std::os::unix::fs::symlink(target, &link)
+    }
+
+    /// `~/.ferro/active/bin`: the commands of the profile in use, whichever it is.
+    pub fn active_bin(&self) -> PathBuf {
+        self.base.join("active").join("bin")
     }
 
     /// The commands of the installed packages: the directory to put on the PATH.
@@ -29,9 +112,10 @@ impl Paths {
         self.root.join("bin")
     }
 
-    /// Verified artifacts, kept to avoid downloading them again.
+    /// Verified artifacts, kept to avoid downloading them again: shared by the
+    /// profiles (an artifact is known by its SHA-256).
     pub fn cache(&self) -> PathBuf {
-        self.root.join("cache")
+        self.base.join("cache")
     }
 
     /// Downloads in progress.

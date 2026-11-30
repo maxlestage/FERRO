@@ -77,6 +77,15 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   the hosts its artifacts may come from (`ferro tap policy`); refused packages are
   refused before anything is downloaded. The key of a signed registry is rotated
   with `ferro tap key`, only to a key the registry verifies with.
+- **Policies.** `ferro policy` writes the rules of an environment in a file: allowed
+  and denied registries, packages and versions, pre-releases, signed registries and
+  build attestations required, processors and systems, builds from source, services
+  and their hardening. Every installation, upgrade, restoration and rollback is
+  checked against it first; `ferro audit` and `ferro doctor` report what installed
+  packages break it. A policy cannot weaken FERRO: the SHA-256 is always checked.
+- **Isolated profiles.** `ferro profile create` gives an environment its own
+  packages, settings, registries, policy and services, in its own directory; only
+  the cache of verified artifacts is shared.
 - **Provenance and audit.** Every installed package records where it comes from (its
   registry, the key that registry was signed with, its artifact and digest, built or
   not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,

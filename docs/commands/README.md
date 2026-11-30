@@ -21,7 +21,10 @@ ferro tap add community https://example.org/registry.git --key ed25519:…   # a
 ferro update                  # refresh the registries
 ferro bundle export           # write the environment to Ferrofile.toml
 ferro bundle import           # reproduce it, elsewhere
+ferro profile create research  # an isolated environment: its own packages, settings, registries, services
+ferro profile switch research  # use it from now on (`ferro --profile research …` for one command)
 ferro profile save work       # save the environment under a name, then `profile use work`
+ferro policy apply team.toml  # the rules of this environment: registries, packages, versions…
 ferro history                 # what was done
 ferro rollback                # undo the last operation
 ferro rollback git            # … the last operation of git
@@ -51,6 +54,7 @@ Options accepted by every command:
 | `--json` | Print the result as JSON (errors too, on standard error) |
 | `-q`, `--quiet` | Only the result and the errors |
 | `-v`, `--verbose` | What FERRO does, step by step |
+| `--profile <name>` | Run in that isolated profile (`default`: the default environment), without switching to it |
 | `--explain` | `install`, `upgrade` and `uninstall` only: what would happen, step by step and why, and nothing is done (see [`--explain`](#--explain)) |
 
 Exit codes: `0` success, `1` failure, `2` wrong usage.
@@ -221,6 +225,47 @@ does not ask; `--dry-run` only counts):
 
 Packages you asked for, versions kept side by side and files FERRO did not create are
 never touched. `--json` gives the plan and the space freed.
+
+## `ferro policy show | test [--file f] | apply <file> [--force] | clear`
+
+The rules of the environment in use (a machine, an isolated profile, or a team that
+hands the same file around), in its `policy.toml`. They are checked before anything
+is installed, upgraded, restored, rolled back or built, again by `ferro audit`,
+`ferro doctor` and `ferro policy test`, and before a service starts:
+
+```toml
+[security]
+require_signed_registry = true   # nothing from an unsigned registry or a formula file
+require_attestation = false      # true: a verified build attestation for every artifact
+require_checksum = true          # FERRO always checks the SHA-256: false is refused
+
+[registries]
+allow = ["official", "company"]  # empty: any; deny = […] works too
+
+[packages]
+allow = ["git", "ripgrep", "lib*"]   # `*` at the end: names that start so
+deny = ["example-malicious-package"]
+
+[versions]
+allow_prerelease = false
+deny = ["openssl <3", "node@21"]
+
+[platforms]
+arch = ["aarch64"]               # this machine must be one of them
+os = ["macos"]
+
+[builds]
+allow = false
+
+[services]
+allow = true
+hardening = "full"               # services cannot start with less
+```
+
+`test` checks a policy (this one, or `--file`) and lists the installed packages that
+break it (exit code `1`). `apply` checks the file and refuses it while installed
+packages break it, unless `--force` (they stay, and `ferro audit` reports them).
+`clear` goes back to the default rules. A refusal always says which rule refused.
 
 ## `ferro snapshot`
 
@@ -516,7 +561,29 @@ leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). 
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only.
 
-## `ferro profile`
+## `ferro profile` (isolated profiles)
+
+```sh
+ferro profile create research --description "Experiments"
+ferro profile switch research    # from now on (`default`: the default environment)
+ferro profile current
+ferro profile list               # * the one in use, then the saved environments
+ferro profile delete research    # with everything it installed, its services stopped
+ferro --profile production list  # one command in another profile, without switching
+```
+
+An isolated profile is a whole environment of its own, in `~/.ferro/envs/<name>/`:
+its packages and their versions, its settings (`config.toml`, security included),
+its registries, its policy, its history and snapshots, its services (named
+`<profile>-<package>` for the service manager, so two profiles can run the same
+package). Only the cache of verified artifacts is shared: an artifact is known by its
+SHA-256. The default environment is `~/.ferro` itself. The profile in use is
+remembered; `~/.ferro/active` points at it, so that `~/.ferro/active/bin` on the
+`PATH` (instead of `~/.ferro/bin`) gives the commands of whichever profile is in use,
+and `ferro doctor` accepts either. The profile in use and the default environment
+cannot be deleted. `FERRO_PROFILE` does what `--profile` does.
+
+## `ferro profile` (saved environments)
 
 ```sh
 ferro profile save work          # the environment as it is, under a name
