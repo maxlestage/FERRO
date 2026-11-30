@@ -333,7 +333,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Automatic dependencies",
-            "Dependencies are resolved and installed first; the ones nothing needs any more can be removed.",
+            "Dependencies are resolved and installed first; the ones nothing needs anymore can be removed.",
         ),
         (
             "Global or single updates",
@@ -378,13 +378,13 @@ pub const EN: Texts = Texts {
     ],
     commands: Head {
         label: "Commands",
-        title: "Eighteen commands, one vocabulary.",
+        title: "Eighteen essential commands, one vocabulary.",
         lead: "A simple, readable and modern command line. Pick a command to see it at work.",
     },
     command_list: [
         "Install software",
         "Remove software",
-        "Update the repositories and the packages",
+        "Refresh the registries",
         "Upgrade the installed software",
         "Search for software",
         "Show the information of a package",
@@ -393,15 +393,15 @@ pub const EN: Texts = Texts {
         "Diagnose problems",
         "Clean up old files",
         "Remove the unused dependencies",
-        "Lock a version",
-        "Unlock a version",
+        "Pin a version",
+        "Unpin a version",
         "Manage services",
-        "Add or manage repositories",
+        "Add or manage registries",
         "Configure FERRO",
         "Show the history of operations",
         "Return to a previous state when possible",
     ],
-    commands_aria: "Commands of FERRO",
+    commands_aria: "FERRO commands",
     catalog: Head {
         label: "Catalog",
         title: "26 packages, verified on four platforms.",
@@ -420,7 +420,7 @@ pub const EN: Texts = Texts {
         lead: "A simulated FERRO, right in your browser: browse a catalog, install packages, start services, and see the command behind every action.",
     },
     demo_points: [
-        "A graphical desk drawn with egui, in Rust and WebAssembly",
+        "A graphical interface drawn with egui, in Rust and WebAssembly",
         "Every action shows its ferro command",
         "Nothing is installed: it is a simulation",
     ],
@@ -431,7 +431,7 @@ pub const EN: Texts = Texts {
     install: Head {
         label: "Smart installation",
         title: "One command, several ways to install.",
-        lead: "FERRO prefers prebuilt binaries when they are available and verified, to speed installations up, and compiles from source when it has to.",
+        lead: "FERRO prefers prebuilt binaries when they are available and verified, to speed up installations, and compiles from source when it has to.",
     },
     sources: [
         (
@@ -465,11 +465,11 @@ pub const EN: Texts = Texts {
         copy: "Copy",
         copied: "Copied",
         title: "Install FERRO",
-        lead: "One command in a terminal: the script comes from this site, downloads the binary for your machine from it, checks it and puts it in your home directory.",
+        lead: "One command in a terminal: the script comes from this site, downloads the binary for your machine from the same place, checks it and puts it in your home directory.",
         steps: [
             (
                 "Run the installation script",
-                "In a terminal, on macOS or Linux. The address is the one of this site: FERRO installs itself through its own channel.",
+                "In a terminal, on macOS or Linux. The address is this site's own: FERRO installs itself through its own channel.",
             ),
             (
                 "Put ferro on your PATH",
@@ -483,12 +483,12 @@ pub const EN: Texts = Texts {
         script_title: "What the script does",
         script: [
             "It finds your system (macOS or Linux) and your processor (x86_64 or ARM64).",
-            "It downloads the binary of FERRO for them from this site (/dl).",
+            "It downloads the matching FERRO binary from this site (/dl).",
             "It checks its SHA-256, and that it runs on your machine; otherwise it stops and changes nothing.",
             "It puts it in ~/.ferro/bin: nothing elsewhere, no root, no sudo.",
         ],
         platforms_title: "Or by hand",
-        platforms_lead: "The same binaries, built and tested by the CI: download the one of your machine, check it with shasum -a 256 -c, extract it and put ferro in a directory of your PATH.",
+        platforms_lead: "The same binaries, built and tested by the CI: download the one for your machine, check it with shasum -a 256 -c, extract it and put ferro in a directory on your PATH.",
         platforms: [
             "macOS · Apple Silicon",
             "macOS · Intel",
@@ -497,7 +497,7 @@ pub const EN: Texts = Texts {
         ],
         archive: "Archive",
         update_title: "Update",
-        update: "Run the script again: it replaces the binary, your packages and settings stay. ferro version says which one you have.",
+        update: "Run the script again: it replaces the binary; your packages and settings stay. ferro version says which one you have.",
         uninstall_title: "Uninstall",
         uninstall: "Stop the services you started (ferro services list), then remove ~/.ferro, with everything FERRO installed, and the PATH line.",
         elsewhere: "If this address does not answer, the same script is also at:",
@@ -515,7 +515,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Find a package",
-                "ferro search looks through every registry: the names first, then the categories, then the descriptions; without words, it lists every package. ferro info gives the description, the licence, the platforms, the dependencies and the artifact for your machine with its SHA-256.",
+                "ferro search looks through every registry: the names first, then the categories, then the descriptions; without words, it lists every package. ferro info gives the description, the license, the platforms, the dependencies and the artifact for your machine with its SHA-256.",
             ),
             (
                 "Install",
@@ -523,7 +523,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Remove",
-                "ferro uninstall removes the links, the files and the record of a package; a package that another one needs is kept unless you add --force. ferro autoremove then removes the dependencies nothing needs any more; --dry-run shows them first.",
+                "ferro uninstall removes the links, the files and the record of a package; a package that another one needs is kept unless you add --force. ferro autoremove then removes the dependencies nothing needs anymore; --dry-run shows them first.",
             ),
             (
                 "Stay up to date",
@@ -531,23 +531,23 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Build from source",
-                "When a package has no binary for your machine, or with --build-from-source, FERRO builds it: it shows the commands and asks first (--yes accepts). The build runs isolated, without network but to fetch its Cargo dependencies, writes only in its own directory and reads only the system and its toolchains. Where the system cannot isolate it, nothing is built unless you allow it (build.sandbox).",
+                "When a package has no binary for your machine, or with --build-from-source, FERRO builds it: it shows the commands and asks first (--yes accepts). The build runs isolated, without network access except to fetch its Cargo dependencies, writes only to its own directory and reads only the system and its toolchains. Where the system cannot isolate it, nothing is built unless you allow it (build.sandbox).",
             ),
             (
                 "Several versions at once",
-                "A package has one active version and can keep others beside it, with their commands named <command>@<version>. --side-by-side installs one without touching the active one; ferro versions lists them, ferro switch exchanges them, ferro uninstall <name>@<version> removes a kept one.",
+                "A package has one active version and can keep others beside it, with their commands named <command>@<version>. --side-by-side installs one without touching the active one; ferro versions lists them, ferro switch changes which one is active, ferro uninstall <name>@<version> removes a kept one.",
             ),
             (
                 "A version per directory",
-                "ferro use go@1.26 chooses the version of a package for the directory you are in and those under it: it writes it to the ferro.toml of the directory (to commit with the project) and installs it if it is not installed. Add the shell hook once (ferro activate, one line in the file of your shell) and the commands follow as you change directory, with nothing between the shell and the command. ferro use --global chooses the version used everywhere else, ferro install installs what a project just cloned asks for, ferro current shows the versions in use here, and ferro exec runs a command with them where there is no hook (a script, a CI job).",
+                "ferro use go@1.26 chooses the version of a package for the directory you are in and those under it: it writes it to the ferro.toml of the directory (to commit with the project) and installs it if it is not installed. Add the shell hook once (ferro activate, one line in your shell's startup file) and the commands follow as you change directory, with nothing between the shell and the command. ferro use --global chooses the version used everywhere else, in a freshly cloned project, ferro install installs what it asks for, ferro current shows the versions in use here, and ferro exec runs a command with them where there is no hook (a script, a CI job).",
             ),
             (
                 "History and undo",
-                "Every operation is recorded. ferro history lists them; ferro rollback undoes the last one (an installation is removed, an upgrade goes back to the previous version, a removal is installed again), --transaction undoes a precise one, and --dry-run shows it first.",
+                "Every operation is recorded. ferro history lists them; ferro rollback undoes the last one (an installation is removed, an upgrade goes back to the previous version, a removal is installed again), --transaction undoes a specific one, and --dry-run shows it first.",
             ),
             (
                 "Reproduce an environment",
-                "ferro bundle export writes your packages, their exact versions, their registries and pins to Ferrofile.toml; ferro bundle import reproduces exactly that on another machine or in a CI, or nothing; diff compares, sync --prune aligns. A profile is a bundle under a name: ferro profile save, then ferro profile use; without a name, use takes the Ferrofile.toml of the project you are in.",
+                "ferro bundle export writes your packages, their exact versions, their registries and pins to Ferrofile.toml; ferro bundle import reproduces exactly that on another machine or in CI, or changes nothing; diff compares, sync --prune aligns. A saved environment is a bundle under a name: ferro profile save, then ferro profile use; without a name, use takes the Ferrofile.toml of the project you are in.",
             ),
             (
                 "Snapshots and recovery",
@@ -559,27 +559,27 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Policies",
-                "ferro policy apply team.toml writes the rules of an environment or a team: registries and packages allowed or denied, versions and pre-releases, signed registries and attestations required, processors and systems, builds, services and their hardening. They are checked before every installation, upgrade, restoration and rollback; ferro policy test lists the installed packages that break one, and a refusal always says which rule refused.",
+                "ferro policy apply team.toml writes the rules of an environment or a team: registries and packages allowed or denied, versions and pre-releases, signed registries and build attestations required, processors and systems, builds, services and their hardening. They are checked before every installation, upgrade, restoration and rollback; ferro policy test lists the installed packages that break one, and a refusal always says which rule refused.",
             ),
             (
                 "Other registries",
-                "A registry is a directory of formulas: a Git repository, an archive or a folder of your machine. ferro tap add adds one; with --key, FERRO accepts it only signed by that key, and refuses an older or expired version. ferro tap policy can deny it builds from source or limit the hosts of its artifacts. Two registries with the same package: choose with registry/package.",
+                "A registry is a directory of formulas: a Git repository, an archive or a folder on your machine. ferro tap add adds one; with --key, FERRO accepts it only if signed by that key, and refuses an older or expired version. ferro tap policy can forbid builds from source for it or limit the hosts of its artifacts. Two registries with the same package: choose with registry/package.",
             ),
             (
                 "Services",
-                "A package whose formula has a service can run in the background, handed to the service manager of your user (systemd or launchd, never as root): ferro services start runs it now and at every login, stop forgets it. It is confined by the manager: it reads what your user can, keys and credentials aside, and writes only its own directory and its log.",
+                "A package whose formula has a service can run in the background, handed to the service manager of your user (systemd or launchd, never as root): ferro services start runs it now and at every login, stop stops it and unregisters it. It is confined by the manager: it reads what your user can, keys and credentials aside, and writes only to its own directory and its log.",
             ),
             (
                 "Check",
-                "ferro doctor checks the system, the directories, the database, the PATH, the registries and the installed packages. ferro audit compares the installed files with what was installed; --deep also with the artifact of their registry, checked again. ferro info shows where a package comes from: its registry, its signing key and, when its project publishes one, its verified build attestation.",
+                "ferro doctor checks the system, the directories, the database, the PATH, the registries and the installed packages. ferro audit compares the installed files with what was recorded at installation; --deep also with the artifact of their registry, checked again. ferro info shows where a package comes from: its registry, its signing key and, when its project publishes one, its verified build attestation.",
             ),
             (
                 "Prove and quarantine",
-                "ferro verify proves the state of every package: each file against its SHA-256, the missing and unexpected ones, commands, dependencies, trust, with what was expected and what was found; --deep compares with the artifact of the registry and verifies the attestation again. ferro quarantine keeps a package that changed from running: its commands off the PATH, its files no longer executable, its service stopped, an incident report written; inspect looks first, restore puts it back, installing it again ends it.",
+                "ferro verify proves the state of every package: each file against its SHA-256, the missing and unexpected ones, commands, dependencies, trust, with what was expected and what was found; --deep compares with the artifact of the registry and verifies the attestation again. ferro quarantine keeps a changed package from running: its commands off the PATH, its files no longer executable, its service stopped, an incident report written; inspect looks first, restore puts it back, installing it again ends it.",
             ),
             (
                 "Understand and repair",
-                "ferro why says why a package is installed: asked for or a dependency, the chain that brought it, what needs it and what its removal would break; --tree draws what it needs, --reverse what needs it. --explain describes an installation, an upgrade or a removal before it runs, with the reason of each step, and does nothing. ferro doctor --fix applies the corrections the diagnosis proposes, after showing them, and never removes a file FERRO did not install.",
+                "ferro why says why a package is installed: asked for or a dependency, the chain that brought it, what needs it and what its removal would break; --tree draws what it needs, --reverse what needs it. --explain describes an installation, an upgrade or a removal before it runs, with the reason for each step, and does nothing. ferro doctor --fix applies the corrections the diagnosis proposes, after showing them, and never removes a file FERRO did not install.",
             ),
             (
                 "Settings",
@@ -587,7 +587,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "In the terminal",
-                "ferro ui is an interactive interface: installed packages, available ones and services, with a filter, install, upgrade, uninstall and services in a few keys. ferro completions writes the completion of bash, zsh, fish, elvish or PowerShell. Every command takes --json for scripts, -q to say less and -v to say what it does.",
+                "ferro ui is an interactive interface: installed packages, available ones and services, with a filter, install, upgrade, uninstall and services in a few keys. ferro completions writes the completion script for bash, zsh, fish, elvish or PowerShell. Every command takes --json for scripts, -q to say less and -v to say what it does.",
             ),
             (
                 "Write a formula",
@@ -595,7 +595,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Clean up",
-                "ferro cleanup removes what interrupted operations left and the cached artifacts nothing needs any more (neither an installed package nor a recent rollback); --dry-run shows what would go and the space freed. ferro cache info tells the size of the cache. To update FERRO itself, run its installation script again.",
+                "ferro cleanup removes what interrupted operations left and the cached artifacts nothing needs anymore (neither an installed package nor a recent rollback); --dry-run shows what would go and the space freed. ferro cache info tells the size of the cache. To update FERRO itself, run its installation script again.",
             ),
         ],
         more: "Every command, every option and every format, in detail: ferro help, and ferro help <command>.",
@@ -619,7 +619,7 @@ pub const EN: Texts = Texts {
     formula: Head {
         label: "Formulas",
         title: "A recipe for every package.",
-        lead: "Each package is described by a Formula. Write your own and distribute your software through public or private repositories.",
+        lead: "Each package is described by a formula. Write your own and distribute your software through public or private registries.",
     },
     formula_fields: [
         "Name",
@@ -637,11 +637,11 @@ pub const EN: Texts = Texts {
         "Service",
         "Tests",
     ],
-    formula_note: "The real formula of ripgrep, as in the official registry (one binary shown of four).",
+    formula_note: "The real formula of ripgrep, as in the official registry (one of its four binaries shown).",
     taps: Head {
-        label: "Repositories",
+        label: "Registries",
         title: "Tap into any source of packages.",
-        lead: "An extensible system of repositories, synchronized into a fast local index.",
+        lead: "An extensible system of registries, synchronized into a fast local index.",
     },
     tap_list: [
         "Official registry, built into ferro",
@@ -650,7 +650,7 @@ pub const EN: Texts = Texts {
         "Local directories",
         "Git repositories and archives",
         "Ed25519 signatures, checked on every read",
-        "Protection against rollbacks and expired signatures",
+        "Protection against rollback attacks and expired signatures",
         "Trust policy: builds, hosts",
         "Key rotation",
     ],
@@ -675,10 +675,10 @@ pub const EN: Texts = Texts {
     verified: "Integrity verified",
     limits_title: "What FERRO does not guarantee",
     limits: [
-        "An isolated build reads the programs of the system and its toolchains, nothing else: but a directory of your PATH is readable with all it holds.",
+        "An isolated build reads the programs of the system and its toolchains, nothing else. But a directory on your PATH is readable, with everything in it.",
         "A registry added without a key is trusted as you trust its author and its server.",
         "If as many keys of a registry as its threshold are stolen together, the thief can announce keys of their own: keep them apart.",
-        "The deep audit compares files with the registry too: but nothing run from an account taken over can be trusted, FERRO included.",
+        "The deep audit also compares files with the registry. But nothing run from a compromised account can be trusted, FERRO included.",
         "A service reads what your user can, keys and credentials aside: it writes only its own directory.",
     ],
     services: Head {
@@ -691,7 +691,7 @@ pub const EN: Texts = Texts {
     performance: Head {
         label: "Cache and performance",
         title: "Designed to skip useless work.",
-        lead: "What is already there is not downloaded again, and what is downloaded is verified once more before use. Measured on 24 official packages (237 MB) in a cloud container: 22.7 to 28.8 s one after the other, 14.5 to 17.1 s four at a time (0.17). Side by side later: 10.7 to 13.5 s with 0.18 where 0.17 takes 12.7 to 15.9 s, and 7.2 to 7.7 s from the cache instead of 9.2 to 9.8 s.",
+        lead: "What is already there is not downloaded again, and what is downloaded is verified once more before use. Measured on 24 official packages (237 MB) in a cloud container: 22.7 to 28.8 s one after the other, 14.5 to 17.1 s four at a time (0.17). In a later side-by-side run: 10.7 to 13.5 s with 0.18 where 0.17 takes 12.7 to 15.9 s, and 7.2 to 7.7 s from the cache instead of 9.2 to 9.8 s.",
     },
     performance_list: [
         "Cache of verified artifacts",
@@ -724,7 +724,7 @@ pub const EN: Texts = Texts {
     architecture: Head {
         label: "Architecture",
         title: "100% Rust, crate by crate.",
-        lead: "20 crates, each with one job: the binary, the engine, the resolver, the installer, the build engine, security, services, the interface in the terminal…",
+        lead: "21 crates, each with one job: the binary, the engine, the resolver, the installer, the build engine, security, services, the interface in the terminal…",
     },
     module_roles: [
         "Command line: arguments, output, JSON",
@@ -771,7 +771,7 @@ pub const EN: Texts = Texts {
         (
             "13 · Performance",
             "Done",
-            "Downloaded four at a time, extracted ahead on several threads, a cache bounded in size. Every time measured.",
+            "Downloaded four at a time, extracted ahead on several threads, a cache bounded in size. Every gain measured.",
         ),
         (
             "14 · Security",
@@ -796,7 +796,7 @@ pub const EN: Texts = Texts {
         (
             "18 · Install, in plain sight",
             "Done",
-            "An Install button on every page, the command of the site itself ready to copy, a page of its own.",
+            "An Install button on every page, the site's own install command ready to copy, a page of its own.",
         ),
         (
             "19 · Usage guide",
@@ -819,7 +819,7 @@ pub const EN: Texts = Texts {
             "verify proves the state of every package, expected and found; quarantine keeps a changed package from running.",
         ),
         (
-            "25 · 27",
+            "25 and 27 · Profiles and policies",
             "Done",
             "Isolated profiles, each a whole environment; policies in a file, checked before every operation.",
         ),
@@ -853,8 +853,8 @@ pub const EN: Texts = Texts {
     ],
     history: Head {
         label: "History",
-        title: "Sixteen versions, one feature at a time.",
-        lead: "What each version of FERRO brought. FERRO publishes no numbered release: its installation script always installs the latest version.",
+        title: "One version after another, one feature at a time.",
+        lead: "What each version of FERRO brought. FERRO publishes no numbered releases: its installation script always installs the latest version.",
     },
     history_list: [
         (
@@ -881,7 +881,7 @@ pub const EN: Texts = Texts {
         ("0.7", "Registries signed with Ed25519; keys."),
         (
             "0.8",
-            "Provenance, ferro audit, dependencies audited in the CI.",
+            "Provenance, ferro audit, dependencies audited in CI.",
         ),
         (
             "0.9",
@@ -921,11 +921,11 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.24",
-            "Profiles: environments saved under a name or per project.",
+            "Saved environments: under a name or per project.",
         ),
         (
             "0.25",
-            "Several versions of a package side by side; the roadmap is complete.",
+            "Several versions of a package side by side; the original roadmap is complete.",
         ),
         (
             "0.26",
@@ -946,11 +946,11 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.31",
-            "Deep audit against the registry, services hardened by their manager, the site's licences audited.",
+            "Deep audit against the registry, services hardened by their manager, the site's licenses audited.",
         ),
         (
             "0.32",
-            "FERRO explains itself: doctor looks around it and fixes, why, --explain.",
+            "FERRO explains itself: doctor looks around it and proposes fixes, why, --explain.",
         ),
         (
             "0.33",
@@ -1005,7 +1005,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Are builds from source safe?",
-            "Their commands are shown and must be accepted; they run isolated, without network and without writing outside their directory, and they read only the programs of the system and their toolchains: nothing of your home directory. Where builds cannot be isolated, nothing is built unless you allow it.",
+            "Their commands are shown and must be accepted; they run isolated, without network and without writing outside their directory, and they read only the programs of the system and their toolchains: nothing from your home directory. Where builds cannot be isolated, nothing is built unless you allow it.",
         ),
     ],
     cta_title: "Forge your environment.",
@@ -1062,12 +1062,12 @@ pub const EN: Texts = Texts {
         },
         Legal {
             title: "State of the project",
-            text: "FERRO is in development. This site presents the vision and the planned features of the project; they may change before they are released.",
+            text: "FERRO is in development. This site describes FERRO as it is today; its features may change in later versions.",
         },
     ],
     back_home: "Back to the home page",
 
-    nf_title: "This page was not forged yet.",
+    nf_title: "This page has not been forged yet.",
     nf_text: "The address you followed does not exist, or no longer exists.",
     pick_language: "Choose your language",
 };
