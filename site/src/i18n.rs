@@ -280,7 +280,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.37 · 93 packages",
+    status: "Version 0.37 · 92 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -407,7 +407,7 @@ pub const EN: Texts = Texts {
     commands_aria: "FERRO commands",
     catalog: Head {
         label: "Catalog",
-        title: "93 packages, verified on four platforms.",
+        title: "92 packages, verified on four platforms.",
         lead: "The official catalog, built into ferro: every artifact checked against its SHA-256, every package installed and run by the CI on macOS and Linux, Intel and ARM.",
     },
     catalog_search: "Search packages…",
@@ -760,12 +760,12 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Twenty-seven phases done: FERRO explains, recovers, proves, isolates, governs, follows your directories and updates itself, signed.",
-        lead: "Version 0.37: the whole specification is implemented, from the installer to the interface in the terminal, with 93 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Twenty-eight phases done: FERRO explains, recovers, proves, isolates, governs, follows your directories and updates itself, signed.",
+        lead: "Version 0.37: the whole specification is implemented, from the installer to the interface in the terminal, with 92 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
         "43 commands, text or JSON output, completions for five shells",
-        "93 official packages, community registries, signed or not",
+        "92 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
         "SHA-256, Ed25519, audit, trust policies",
@@ -777,7 +777,7 @@ pub const EN: Texts = Texts {
         (
             "11 · Catalog",
             "Done",
-            "93 official packages, each verified and installed by the CI on four platforms, brought to their latest release every week.",
+            "92 official packages, each verified and installed by the CI on four platforms, brought to their latest release every week.",
         ),
         (
             "12 · Site v2",
@@ -827,7 +827,7 @@ pub const EN: Texts = Texts {
         (
             "21 · Catalog",
             "Done",
-            "93 packages, each installed and run on four platforms, brought to their latest release every week by the CI.",
+            "92 packages, each installed and run on four platforms, brought to their latest release every week by the CI.",
         ),
         (
             "23 · Intelligence",
@@ -856,8 +856,8 @@ pub const EN: Texts = Texts {
         ),
         (
             "22 · Second mirror",
-            "In progress",
-            "A Cloudflare mirror in front of Heroku, for an address that answers even when Heroku sleeps.",
+            "Done",
+            "The script and the signed binaries also on Cloudflare R2: installing and updating work even when Heroku and GitHub Pages do not answer.",
         ),
     ],
     platforms: Head {
@@ -998,7 +998,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.37",
-            "Binaries of FERRO signed by its CI and ferro self update; 93 packages, kept up to date every week by the CI (ferro formula bump).",
+            "Binaries of FERRO signed by its CI and ferro self update; 92 packages, kept up to date every week by the CI (ferro formula bump).",
         ),
     ],
     faq: Head {
@@ -1120,7 +1120,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.37 · 93 paquets",
+    status: "Version 0.37 · 92 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif en Rust",
@@ -1247,7 +1247,7 @@ pub const FR: Texts = Texts {
     commands_aria: "Commandes de FERRO",
     catalog: Head {
         label: "Catalogue",
-        title: "93 paquets, vérifiés sur quatre plateformes.",
+        title: "92 paquets, vérifiés sur quatre plateformes.",
         lead: "Le catalogue officiel, intégré à ferro : chaque artefact vérifié par son SHA-256, chaque paquet installé et exécuté par la CI sur macOS et Linux, Intel et ARM.",
     },
     catalog_search: "Chercher un paquet…",
@@ -1368,10 +1368,6 @@ pub const FR: Texts = Texts {
         ),
         ("gum", "Un outil pour des scripts shell élégants"),
         ("hexyl", "Un visualiseur hexadécimal en ligne de commande"),
-        (
-            "hurl",
-            "Exécute et teste des requêtes HTTP écrites en texte brut",
-        ),
         (
             "hyperfine",
             "Un outil de mesure de performances en ligne de commande",
@@ -1904,12 +1900,12 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Vingt-sept phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre, suit vos dossiers et se met à jour, signé.",
-        lead: "Version 0.37 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 93 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
+        title: "Vingt-huit phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre, suit vos dossiers et se met à jour, signé.",
+        lead: "Version 0.37 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 92 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
     },
     product_roles: [
         "43 commandes, sortie texte ou JSON, complétion pour cinq shells",
-        "93 paquets officiels, registres communautaires, signés ou non",
+        "92 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
         "SHA-256, Ed25519, audit, politiques de confiance",
@@ -1921,7 +1917,7 @@ pub const FR: Texts = Texts {
         (
             "11 · Catalogue",
             "Fait",
-            "93 paquets officiels, chacun vérifié et installé par la CI sur quatre plateformes, amené chaque semaine à sa dernière version.",
+            "92 paquets officiels, chacun vérifié et installé par la CI sur quatre plateformes, amené chaque semaine à sa dernière version.",
         ),
         (
             "12 · Site v2",
@@ -1971,7 +1967,7 @@ pub const FR: Texts = Texts {
         (
             "21 · Catalogue",
             "Fait",
-            "93 paquets, chacun installé et exécuté sur quatre plateformes, amenés chaque semaine à leur dernière version par la CI.",
+            "92 paquets, chacun installé et exécuté sur quatre plateformes, amenés chaque semaine à leur dernière version par la CI.",
         ),
         (
             "23 · Intelligence",
@@ -2000,8 +1996,8 @@ pub const FR: Texts = Texts {
         ),
         (
             "22 · Second miroir",
-            "En cours",
-            "Un miroir Cloudflare devant Heroku, pour une adresse qui répond même quand Heroku dort.",
+            "Fait",
+            "Le script et les binaires signés aussi sur Cloudflare R2 : installer et mettre à jour marchent même quand Heroku et GitHub Pages ne répondent pas.",
         ),
     ],
     platforms: Head {
@@ -2151,7 +2147,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.37",
-            "Des binaires de FERRO signés par sa CI et ferro self update ; 93 paquets, tenus à jour chaque semaine par la CI (ferro formula bump).",
+            "Des binaires de FERRO signés par sa CI et ferro self update ; 92 paquets, tenus à jour chaque semaine par la CI (ferro formula bump).",
         ),
     ],
     faq: Head {
@@ -2278,7 +2274,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.37 · 93 paquetes",
+    status: "Versión 0.37 · 92 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2405,7 +2401,7 @@ pub const ES: Texts = Texts {
     commands_aria: "Comandos de FERRO",
     catalog: Head {
         label: "Catálogo",
-        title: "93 paquetes, verificados en cuatro plataformas.",
+        title: "92 paquetes, verificados en cuatro plataformas.",
         lead: "El catálogo oficial, integrado en ferro: cada artefacto comprobado con su SHA-256, cada paquete instalado y ejecutado por la CI en macOS y Linux, Intel y ARM.",
     },
     catalog_search: "Buscar un paquete…",
@@ -2517,10 +2513,6 @@ pub const ES: Texts = Texts {
         ),
         ("gum", "Una herramienta para scripts de shell vistosos"),
         ("hexyl", "Un visor hexadecimal para la línea de comandos"),
-        (
-            "hurl",
-            "Ejecuta y prueba peticiones HTTP escritas en texto plano",
-        ),
         (
             "hyperfine",
             "Una herramienta de medición de rendimiento en la línea de comandos",
@@ -3050,12 +3042,12 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Veintisiete fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna, sigue tus directorios y se actualiza, firmado.",
-        lead: "Versión 0.37: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 93 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Veintiocho fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna, sigue tus directorios y se actualiza, firmado.",
+        lead: "Versión 0.37: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 92 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
         "43 comandos, salida en texto o JSON, autocompletado para cinco shells",
-        "93 paquetes oficiales, registros comunitarios, firmados o no",
+        "92 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
         "SHA-256, Ed25519, auditoría, políticas de confianza",
@@ -3067,7 +3059,7 @@ pub const ES: Texts = Texts {
         (
             "11 · Catálogo",
             "Hecho",
-            "93 paquetes oficiales, cada uno verificado e instalado por la CI en cuatro plataformas, llevado cada semana a su última versión.",
+            "92 paquetes oficiales, cada uno verificado e instalado por la CI en cuatro plataformas, llevado cada semana a su última versión.",
         ),
         (
             "12 · Sitio v2",
@@ -3117,7 +3109,7 @@ pub const ES: Texts = Texts {
         (
             "21 · Catálogo",
             "Hecho",
-            "93 paquetes, cada uno instalado y ejecutado en cuatro plataformas, llevados cada semana a su última versión por la CI.",
+            "92 paquetes, cada uno instalado y ejecutado en cuatro plataformas, llevados cada semana a su última versión por la CI.",
         ),
         (
             "23 · Inteligencia",
@@ -3146,8 +3138,8 @@ pub const ES: Texts = Texts {
         ),
         (
             "22 · Segundo espejo",
-            "En curso",
-            "Un espejo de Cloudflare delante de Heroku, para una dirección que responde incluso cuando Heroku duerme.",
+            "Hecho",
+            "El script y los binarios firmados también en Cloudflare R2: instalar y actualizar funcionan aunque Heroku y GitHub Pages no respondan.",
         ),
     ],
     platforms: Head {
@@ -3294,7 +3286,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.37",
-            "Binarios de FERRO firmados por su CI y ferro self update; 93 paquetes, mantenidos al día cada semana por la CI (ferro formula bump).",
+            "Binarios de FERRO firmados por su CI y ferro self update; 92 paquetes, mantenidos al día cada semana por la CI (ferro formula bump).",
         ),
     ],
     faq: Head {

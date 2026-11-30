@@ -45,7 +45,7 @@ Installing ripgrep...
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
 > installed. The whole specification is implemented; its
-> official catalog has 93 packages, kept up to date by the CI, and it prepares several packages at a time
+> official catalog has 92 packages, kept up to date by the CI, and it prepares several packages at a time
 > ([measured](docs/development/README.md#measurements); see the
 > [roadmap](docs/development/README.md#roadmap-from-015)).
 
@@ -97,8 +97,8 @@ The [script](scripts/install.sh) downloads the binary built for your machine (st
 on Linux: any distribution), checks its SHA-256 and puts it in `~/.ferro/bin`. Then
 `ferro self update` updates FERRO, once it has checked that FERRO's CI signed the new
 binary (Sigstore). The binaries are those the CI built and tested on the four platforms.
-If Heroku does not answer, the script falls back on the GitHub Pages mirror, where it
-also is: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`.
+If Heroku does not answer, the script falls back on the GitHub Pages mirror, then on a
+second mirror on Cloudflare R2; the script also is on GitHub Pages: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`.
 From source instead, with Rust:
 `cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.
 
@@ -151,6 +151,7 @@ automatically**, then the website is deployed.
 |---|---|---|
 | **Heroku** (first) | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` and the binaries to Heroku, which builds the site with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack and serves `/install.sh` and `/dl` | secret `HEROKU_API_KEY` |
 | **GitHub Pages** (mirror) | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them with the same script and binaries | none |
+| **Cloudflare R2** (second mirror) | [`pages.yml`](.github/workflows/pages.yml) copies the installation script and the binaries to an R2 bucket served at `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` with [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
 | **Binaries** | [`ci.yml`](.github/workflows/ci.yml) builds `ferro` on the four platforms (static on Linux), tests it by installing the official packages, and packages it with its SHA-256; the deployments publish those very files. No tag, no numbered release | none |
 
 ## License

@@ -8,12 +8,13 @@
 # root. Settings (environment variables):
 #   FERRO_HOME          where FERRO lives (default: ~/.ferro)
 #   FERRO_DOWNLOAD_URL  where the binaries are (default: the address below, then
-#                       its mirror)
+#                       its mirrors)
 set -eu
 
 base="${FERRO_DOWNLOAD_URL:-https://ferro-c71e6a3f34d3.herokuapp.com/dl}"
-# The same files, served as static files: used when the first address does not answer.
-mirror="https://maxlestage.github.io/FERRO/dl"
+# The same files, served as static files: used, in this order, when the first address
+# does not answer (GitHub Pages, then Cloudflare R2).
+mirrors="https://maxlestage.github.io/FERRO/dl https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/dl"
 home="${FERRO_HOME:-$HOME/.ferro}"
 
 say() { printf '%s\n' "$*"; }
@@ -57,11 +58,16 @@ download() {
         fetch "$1/$archive.sha256" "$work/$archive.sha256" 2>/dev/null
 }
 if ! download "$base"; then
-    if [ -n "${FERRO_DOWNLOAD_URL:-}" ] || [ "$base" = "$mirror" ]; then
+    if [ -n "${FERRO_DOWNLOAD_URL:-}" ]; then
         fail "cannot download $base/$archive"
     fi
-    say "$base does not answer: trying $mirror..."
-    download "$mirror" || fail "cannot download $archive from $base or from $mirror"
+    found=""
+    for mirror in $mirrors; do
+        say "$base does not answer: trying $mirror..."
+        if download "$mirror"; then found=$mirror; break; fi
+        base=$mirror
+    done
+    [ -n "$found" ] || fail "cannot download $archive from Heroku or its mirrors"
 fi
 
 expected=$(cut -d ' ' -f 1 "$work/$archive.sha256")

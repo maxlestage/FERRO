@@ -20,10 +20,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Ferro};
 
-/// Where the binaries of FERRO are published, in order: Heroku, then its mirrors.
-pub const PUBLISHED_AT: [&str; 2] = [
+/// Where the binaries of FERRO are published, in order: Heroku, then its mirrors
+/// (GitHub Pages, Cloudflare R2).
+pub const PUBLISHED_AT: [&str; 3] = [
     "https://ferro-c71e6a3f34d3.herokuapp.com/dl",
     "https://maxlestage.github.io/FERRO/dl",
+    "https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/dl",
 ];
 
 /// Who may sign a binary of FERRO: its CI, in its repository.
