@@ -1070,7 +1070,7 @@ pub const EN: Texts = Texts {
 };
 
 pub const FR: Texts = Texts {
-    meta_title: "FERRO — Le gestionnaire de paquets natif Rust",
+    meta_title: "FERRO — Le gestionnaire de paquets natif en Rust",
     meta_description: "FERRO est un gestionnaire de paquets moderne pour macOS et Linux, entièrement écrit en Rust : installations rapides, résolution intelligente des dépendances, environnements reproductibles et sécurité dès la conception.",
     skip: "Aller au contenu",
     brand_aria: "FERRO, accueil",
@@ -1088,7 +1088,7 @@ pub const FR: Texts = Texts {
     status: "Version 0.36 · 26 paquets",
     loader: "La forge chauffe",
 
-    hero_eyebrow: "Le gestionnaire de paquets natif Rust",
+    hero_eyebrow: "Le gestionnaire de paquets natif en Rust",
     tagline: "Forgez votre environnement.",
     motto: ["Rapide.", "Fiable.", "Sécurisé.", "Natif."],
     hero_lead: "Installez, mettez à jour et gérez vos outils, applications, bibliothèques et services directement depuis le terminal. Un moteur natif, 100 % Rust, pour macOS et Linux.",
@@ -1103,7 +1103,7 @@ pub const FR: Texts = Texts {
         title: "Un gestionnaire de paquets pensé pour les développeurs.",
         lead: "FERRO est un gestionnaire de paquets moderne, entièrement développé en Rust, qui simplifie l'installation, la gestion, la mise à jour et la suppression de logiciels sur macOS et Linux.",
     },
-    vision_more: "Inspiré par les fonctionnalités et la simplicité de Homebrew, FERRO va plus loin là où ça compte : chaque opération est une transaction qu'on peut annuler, les registres sont signés, les compilations depuis les sources sont isolées, et un environnement entier peut être écrit puis reproduit ailleurs. Chaque développeur obtient ses outils en quelques secondes, sans gérer à la main téléchargements, chemins, versions, dépendances ou compilations.",
+    vision_more: "Inspiré par les fonctionnalités et la simplicité de Homebrew, FERRO va plus loin là où ça compte : chaque opération est une transaction qu'on peut annuler, les registres sont signés, les compilations depuis les sources sont isolées, et un environnement entier peut être décrit dans un fichier puis reproduit ailleurs. Chaque développeur obtient ses outils en quelques secondes, sans gérer à la main téléchargements, chemins, versions, dépendances ou compilations.",
     pillars: [
         (
             "Rapide",
@@ -1145,7 +1145,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "Mises à jour globales ou ciblées",
-            "Tout mettre à niveau d'un coup ou un paquet à la fois, après avoir vu ce qui est en retard.",
+            "Mettez tout à niveau d'un coup ou un paquet à la fois, après avoir vu ce qui n'est plus à jour.",
         ),
         (
             "Recherche dans le catalogue",
@@ -1157,7 +1157,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "Binaires ou sources",
-            "Des binaires précompilés vérifiés quand ils existent, sinon une compilation isolée depuis les sources, montrée avant de tourner.",
+            "Des binaires précompilés vérifiés quand ils existent, sinon une compilation isolée depuis les sources, montrée avant d'être lancée.",
         ),
         (
             "Gestion des services",
@@ -1186,13 +1186,13 @@ pub const FR: Texts = Texts {
     ],
     commands: Head {
         label: "Commandes",
-        title: "Dix-huit commandes, un seul vocabulaire.",
+        title: "Dix-huit commandes essentielles, un seul vocabulaire.",
         lead: "Une ligne de commande simple, lisible et moderne. Choisissez une commande pour la voir à l'œuvre.",
     },
     command_list: [
         "Installer un logiciel",
         "Supprimer un logiciel",
-        "Mettre à jour les dépôts et les paquets",
+        "Mettre à jour les registres",
         "Mettre à niveau les logiciels installés",
         "Rechercher un logiciel",
         "Afficher les informations d'un paquet",
@@ -1201,10 +1201,10 @@ pub const FR: Texts = Texts {
         "Diagnostiquer les problèmes",
         "Nettoyer les anciens fichiers",
         "Supprimer les dépendances inutilisées",
-        "Bloquer une version",
-        "Retirer le verrouillage d'une version",
+        "Épingler une version",
+        "Libérer une version",
         "Gérer les services",
-        "Ajouter ou gérer des dépôts",
+        "Ajouter ou gérer des registres",
         "Configurer FERRO",
         "Afficher l'historique des opérations",
         "Revenir à un état précédent si possible",
@@ -1239,13 +1239,16 @@ pub const FR: Texts = Texts {
         ),
         ("eza", "Un remplaçant moderne de ls"),
         ("fd", "Une alternative simple, rapide et agréable à find"),
-        ("fzf", "Un sélecteur flou en ligne de commande"),
+        (
+            "fzf",
+            "Un sélecteur à recherche approximative en ligne de commande",
+        ),
         ("go", "Le langage Go : compilateur et outils"),
         (
             "hyperfine",
             "Un outil de mesure de performances en ligne de commande",
         ),
-        ("jq", "Un processeur JSON en ligne de commande"),
+        ("jq", "Un outil de traitement JSON en ligne de commande"),
         (
             "just",
             "Une façon pratique d'enregistrer et de lancer les commandes d'un projet",
@@ -1256,7 +1259,10 @@ pub const FR: Texts = Texts {
             "ripgrep",
             "Cherche récursivement un motif (regex) dans des dossiers",
         ),
-        ("ruff", "Un linter et formateur Python extrêmement rapide"),
+        (
+            "ruff",
+            "Un analyseur de code et formateur Python extrêmement rapide",
+        ),
         (
             "starship",
             "L'invite minimale, rapide et personnalisable pour tous les shells",
@@ -1327,17 +1333,17 @@ pub const FR: Texts = Texts {
         ),
         (
             "Archives",
-            "tar.gz, tar.xz, zip, paquets crates.io et exécutables bruts.",
+            "tar.gz, tar.xz, zip, paquets de crates.io et exécutables bruts.",
         ),
         (
             "Fichiers de formule",
-            "Installez directement depuis un fichier .toml à vous.",
+            "Installez directement depuis votre propre fichier .toml.",
         ),
         ("Registres", "Git, archive ou dossier local, signés ou non."),
     ],
     steps: ["Résoudre", "Télécharger", "Vérifier", "Installer"],
     get_title: "Obtenir FERRO",
-    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire de votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. FERRO est propriétaire.",
+    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire adapté à votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. FERRO est un logiciel propriétaire.",
     get: Get {
         nav: "Installer",
         cta: "Installer FERRO",
@@ -1345,7 +1351,7 @@ pub const FR: Texts = Texts {
         copy: "Copier",
         copied: "Copié",
         title: "Installer FERRO",
-        lead: "Une commande dans un terminal : le script vient de ce site, y télécharge le binaire de votre machine, le vérifie et le place dans votre dossier personnel.",
+        lead: "Une commande dans un terminal : le script vient de ce site, y télécharge le binaire adapté à votre machine, le vérifie et le place dans votre dossier personnel.",
         steps: [
             (
                 "Lancez le script d'installation",
@@ -1364,11 +1370,11 @@ pub const FR: Texts = Texts {
         script: [
             "Il repère votre système (macOS ou Linux) et votre processeur (x86_64 ou ARM64).",
             "Il télécharge le binaire de FERRO correspondant depuis ce site (/dl).",
-            "Il vérifie son SHA-256, et qu'il tourne sur votre machine ; sinon il s'arrête sans rien changer.",
+            "Il vérifie son SHA-256 et s'assure qu'il fonctionne sur votre machine ; sinon il s'arrête sans rien changer.",
             "Il le place dans ~/.ferro/bin : rien ailleurs, ni root, ni sudo.",
         ],
         platforms_title: "Ou à la main",
-        platforms_lead: "Les mêmes binaires, construits et testés par la CI : téléchargez celui de votre machine, vérifiez-le avec shasum -a 256 -c, extrayez-le et placez ferro dans un dossier de votre PATH.",
+        platforms_lead: "Les mêmes binaires, construits et testés par la CI : téléchargez celui qui correspond à votre machine, vérifiez-le avec shasum -a 256 -c, extrayez-le et placez ferro dans un dossier de votre PATH.",
         platforms: [
             "macOS · Apple Silicon",
             "macOS · Intel",
@@ -1377,7 +1383,7 @@ pub const FR: Texts = Texts {
         ],
         archive: "Archive",
         update_title: "Mettre à jour",
-        update: "Relancez le script : il remplace le binaire, vos paquets et réglages restent. ferro version indique celui que vous avez.",
+        update: "Relancez le script : il remplace le binaire ; vos paquets et réglages sont conservés. ferro version indique la version installée.",
         uninstall_title: "Désinstaller",
         uninstall: "Arrêtez les services que vous avez lancés (ferro services list), puis supprimez ~/.ferro, avec tout ce que FERRO a installé, et la ligne du PATH.",
         elsewhere: "Si cette adresse ne répond pas, le même script se trouve aussi à :",
@@ -1395,7 +1401,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Trouver un paquet",
-                "ferro search parcourt tous les registres : les noms d'abord, puis les catégories, puis les descriptions ; sans mots, il liste tous les paquets. ferro info donne la description, la licence, les plateformes, les dépendances et l'artefact de votre machine avec son SHA-256.",
+                "ferro search parcourt tous les registres : les noms d'abord, puis les catégories, puis les descriptions ; sans mot-clé, il liste tous les paquets. ferro info donne la description, la licence, les plateformes, les dépendances et l'artefact destiné à votre machine avec son SHA-256.",
             ),
             (
                 "Installer",
@@ -1407,7 +1413,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Rester à jour",
-                "ferro update rafraîchit les registres que vous avez ajoutés (l'officiel vient avec FERRO lui-même). ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro pin fige un paquet à sa version, ferro unpin le libère.",
+                "ferro update rafraîchit les registres que vous avez ajoutés (l'officiel vient avec FERRO lui-même). ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
             ),
             (
                 "Compiler depuis les sources",
@@ -1415,19 +1421,19 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Plusieurs versions à la fois",
-                "Un paquet a une version active et peut en garder d'autres à côté, avec leurs commandes nommées <commande>@<version>. --side-by-side en installe une sans toucher l'active ; ferro versions les liste, ferro switch les échange, ferro uninstall <nom>@<version> en retire une gardée.",
+                "Un paquet a une version active et peut en garder d'autres à côté, avec leurs commandes nommées <commande>@<version>. --side-by-side en installe une sans toucher l'active ; ferro versions les liste, ferro switch change la version active, ferro uninstall <nom>@<version> en retire une gardée.",
             ),
             (
                 "Une version par dossier",
-                "ferro use go@1.26 choisit la version d'un paquet pour le dossier où vous êtes et ceux qu'il contient : il l'écrit dans le ferro.toml du dossier (à versionner avec le projet) et l'installe si elle ne l'est pas. Ajoutez le hook du shell une fois (ferro activate, une ligne dans le fichier de votre shell) et les commandes suivent quand vous changez de dossier, sans rien entre le shell et la commande. ferro use --global choisit la version utilisée partout ailleurs, ferro install installe ce que demande un projet tout juste cloné, ferro current montre les versions utilisées ici, et ferro exec lance une commande avec elles là où il n'y a pas de hook (un script, une CI).",
+                "ferro use go@1.26 choisit la version d'un paquet pour le dossier où vous êtes et ceux qu'il contient : il l'écrit dans le ferro.toml du dossier (à versionner avec le projet) et l'installe si elle ne l'est pas. Ajoutez le hook du shell une fois (ferro activate, une ligne dans le fichier de démarrage de votre shell) et les commandes suivent quand vous changez de dossier, sans rien entre le shell et la commande. ferro use --global choisit la version utilisée partout ailleurs, ferro install installe ce que demande un projet tout juste cloné, ferro current montre les versions utilisées ici, et ferro exec lance une commande avec elles là où il n'y a pas de hook (un script, une CI).",
             ),
             (
-                "Historique et retour arrière",
-                "Chaque opération est enregistrée. ferro history les liste ; ferro rollback annule la dernière (une installation est retirée, une mise à niveau revient à la version précédente, une suppression est réinstallée), --transaction en annule une précise, et --dry-run la montre d'abord.",
+                "Historique et retour en arrière",
+                "Chaque opération est enregistrée. ferro history les liste ; ferro rollback annule la dernière (une installation est retirée, une mise à niveau revient à la version précédente, un paquet supprimé est réinstallé), --transaction en annule une précise, et --dry-run la montre d'abord.",
             ),
             (
                 "Reproduire un environnement",
-                "ferro bundle export écrit vos paquets, leurs versions exactes, leurs registres et leurs épinglages dans Ferrofile.toml ; ferro bundle import reproduit exactement cela sur une autre machine ou dans une CI, ou rien ; diff compare, sync --prune aligne. Un profil est un bundle nommé : ferro profile save, puis ferro profile use ; sans nom, use prend le Ferrofile.toml du projet où vous êtes.",
+                "ferro bundle export écrit vos paquets, leurs versions exactes, leurs registres et leurs épinglages dans Ferrofile.toml ; ferro bundle import reproduit exactement cela sur une autre machine ou dans une CI, ou ne change rien ; diff compare, sync --prune aligne. Un environnement enregistré est un bundle nommé : ferro profile save, puis ferro profile use ; sans nom, use prend le Ferrofile.toml du projet où vous êtes.",
             ),
             (
                 "Instantanés et récupération",
@@ -1435,23 +1441,23 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Profils isolés",
-                "ferro profile create research crée un environnement complet à part : ses paquets et versions, ses réglages, registres, politique et services ; seul le cache des archives vérifiées est partagé. ferro profile switch research l'utilise désormais, ferro --profile production lance une commande dans un autre profil ; mettez ~/.ferro/active/bin dans votre PATH pour suivre le profil en cours. ferro profile list les montre, delete en supprime un avec tout ce qu'il a installé.",
+                "ferro profile create research crée un environnement complet à part : ses paquets et versions, ses réglages, registres, politique et services ; seul le cache des artefacts vérifiés est partagé. ferro profile switch research l'utilise désormais, ferro --profile production lance une commande dans un autre profil ; mettez ~/.ferro/active/bin dans votre PATH pour suivre le profil en cours. ferro profile list les montre, delete en supprime un avec tout ce qu'il a installé.",
             ),
             (
                 "Politiques",
-                "ferro policy apply equipe.toml écrit les règles d'un environnement ou d'une équipe : registres et paquets autorisés ou interdits, versions et préversions, registres signés et attestations exigés, processeurs et systèmes, compilations, services et leur durcissement. Elles sont vérifiées avant chaque installation, mise à niveau, restauration et retour arrière ; ferro policy test liste les paquets installés qui en enfreignent une, et un refus dit toujours quelle règle a refusé.",
+                "ferro policy apply equipe.toml écrit les règles d'un environnement ou d'une équipe : registres et paquets autorisés ou interdits, versions et préversions, registres signés et attestations de compilation exigés, processeurs et systèmes, compilations, services et leur durcissement. Elles sont vérifiées avant chaque installation, mise à niveau, restauration et retour en arrière ; ferro policy test liste les paquets installés qui en enfreignent une, et un refus dit toujours quelle règle a refusé.",
             ),
             (
                 "D'autres registres",
-                "Un registre est un dossier de formules : un dépôt Git, une archive ou un dossier de votre machine. ferro tap add en ajoute un ; avec --key, FERRO ne l'accepte que signé par cette clé, et refuse une version plus ancienne ou expirée. ferro tap policy peut lui interdire les compilations ou limiter les hôtes de ses artefacts. Deux registres ont le même paquet : choisissez avec registre/paquet.",
+                "Un registre est un dossier de formules : un dépôt Git, une archive ou un dossier de votre machine. ferro tap add en ajoute un ; avec --key, FERRO ne l'accepte que signé par cette clé, et refuse une version plus ancienne ou expirée. ferro tap policy peut lui interdire les compilations depuis les sources ou limiter les hôtes de ses artefacts. Si deux registres ont le même paquet, choisissez avec registre/paquet.",
             ),
             (
                 "Services",
-                "Un paquet dont la formule a un service peut tourner en arrière-plan, confié au gestionnaire de services de votre utilisateur (systemd ou launchd, jamais en root) : ferro services start le lance maintenant et à chaque connexion, stop l'oublie. Il est confiné par le gestionnaire : il lit ce que votre utilisateur peut lire, clés et identifiants à part, et n'écrit que dans son dossier et son journal.",
+                "Un paquet dont la formule a un service peut tourner en arrière-plan, confié au gestionnaire de services de votre utilisateur (systemd ou launchd, jamais en root) : ferro services start le lance maintenant et à chaque connexion, stop l'arrête et le désinscrit. Il est confiné par le gestionnaire : il lit ce que votre utilisateur peut lire, clés et identifiants à part, et n'écrit que dans son dossier et son journal.",
             ),
             (
                 "Vérifier",
-                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été installé ; --deep aussi à l'artefact de leur registre, revérifié. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée.",
+                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été enregistré lors de l'installation ; --deep aussi à l'artefact de leur registre, revérifié. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée.",
             ),
             (
                 "Prouver et mettre en quarantaine",
@@ -1463,19 +1469,19 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Réglages",
-                "ferro config list montre chaque réglage et sa valeur ; ferro config set en change un, ferro config reset les remet tous. Parmi eux : download.parallel (paquets préparés à la fois), cache.max_size_mb, build.sandbox, security.require_signatures, security.attestations (check, required ou off), services.hardening.",
+                "ferro config list montre chaque réglage et sa valeur ; ferro config set en change un, ferro config reset les réinitialise tous. Parmi eux : download.parallel (paquets préparés à la fois), cache.max_size_mb, build.sandbox, security.require_signatures, security.attestations (check, required ou off), services.hardening.",
             ),
             (
                 "Dans le terminal",
-                "ferro ui est une interface interactive : paquets installés, disponibles et services, avec un filtre, installer, mettre à niveau, désinstaller et les services en quelques touches. ferro completions écrit la complétion de bash, zsh, fish, elvish ou PowerShell. Chaque commande accepte --json pour les scripts, -q pour en dire moins et -v pour dire ce qu'elle fait.",
+                "ferro ui est une interface interactive : paquets installés, disponibles et services, avec un filtre, installer, mettre à niveau, désinstaller et les services en quelques touches. ferro completions écrit le script de complétion pour bash, zsh, fish, elvish ou PowerShell. Chaque commande accepte --json pour les scripts, -q pour en dire moins et -v pour dire ce qu'elle fait.",
             ),
             (
                 "Écrire une formule",
-                "Une formule est un fichier TOML qui décrit un paquet : ses versions, ses binaires par plateforme avec leur SHA-256, ou comment le compiler. ferro formula new en écrit une à remplir, ferro formula digest donne le SHA-256 d'un artefact, ferro formula check la valide, et ferro install ./tool.toml installe depuis elle.",
+                "Une formule est un fichier TOML qui décrit un paquet : ses versions, ses binaires par plateforme avec leur SHA-256, ou comment le compiler. ferro formula new en écrit une à remplir, ferro formula digest donne le SHA-256 d'un artefact, ferro formula check la valide, et ferro install ./tool.toml installe le paquet qu'elle décrit.",
             ),
             (
                 "Faire le ménage",
-                "ferro cleanup retire ce que des opérations interrompues ont laissé et les artefacts en cache dont plus rien n'a besoin (ni un paquet installé, ni un retour arrière récent) ; --dry-run montre ce qui partirait et la place libérée. ferro cache info donne la taille du cache. Pour mettre FERRO lui-même à jour, relancez son script d'installation.",
+                "ferro cleanup retire ce que des opérations interrompues ont laissé et les artefacts en cache dont plus rien n'a besoin (ni un paquet installé, ni un retour en arrière récent) ; --dry-run montre ce qui partirait et la place libérée. ferro cache info donne la taille du cache. Pour mettre FERRO lui-même à jour, relancez son script d'installation.",
             ),
         ],
         more: "Chaque commande, chaque option et chaque format, en détail : ferro help, et ferro help <commande>.",
@@ -1499,7 +1505,7 @@ pub const FR: Texts = Texts {
     formula: Head {
         label: "Formules",
         title: "Une recette pour chaque paquet.",
-        lead: "Chaque paquet est décrit par une Formula. Écrivez les vôtres et distribuez vos logiciels via des dépôts publics ou privés.",
+        lead: "Chaque paquet est décrit par une formule. Écrivez les vôtres et distribuez vos logiciels via des registres publics ou privés.",
     },
     formula_fields: [
         "Nom",
@@ -1517,11 +1523,11 @@ pub const FR: Texts = Texts {
         "Service",
         "Tests",
     ],
-    formula_note: "La vraie formule de ripgrep, telle que dans le registre officiel (un binaire montré sur quatre).",
+    formula_note: "La vraie formule de ripgrep, telle qu'elle figure dans le registre officiel (un binaire montré sur quatre).",
     taps: Head {
-        label: "Dépôts",
+        label: "Registres",
         title: "Branchez-vous sur n'importe quelle source de paquets.",
-        lead: "Un système de dépôts extensible, synchronisé dans un index local rapide.",
+        lead: "Un système de registres extensible, synchronisé dans un index local rapide.",
     },
     tap_list: [
         "Registre officiel, intégré à ferro",
@@ -1530,9 +1536,9 @@ pub const FR: Texts = Texts {
         "Dossiers locaux",
         "Dépôts Git et archives",
         "Signatures Ed25519, vérifiées à chaque lecture",
-        "Protection contre les retours en arrière et les signatures expirées",
+        "Protection contre le retour à d'anciennes versions et les signatures expirées",
         "Politique de confiance : compilations, hôtes",
-        "Changement de clé",
+        "Rotation des clés",
     ],
     security: Head {
         label: "Sécurité",
@@ -1545,7 +1551,7 @@ pub const FR: Texts = Texts {
         "Protection contre les archives malveillantes",
         "HTTPS uniquement, pas d'identifiants dans les adresses",
         "Pas de setuid, pas de fichiers modifiables par tous",
-        "Commandes de compilation montrées et acceptées avant de tourner",
+        "Commandes de compilation montrées et acceptées avant d'être exécutées",
         "Compilations isolées : ni réseau, ni écriture ailleurs (bubblewrap, sandbox-exec)",
         "Audit des fichiers installés (ferro audit)",
         "Historique de chaque opération",
@@ -1556,14 +1562,14 @@ pub const FR: Texts = Texts {
     limits_title: "Ce que FERRO ne garantit pas",
     limits: [
         "Une compilation isolée lit les programmes du système et ses chaînes d'outils, rien d'autre : mais un dossier de votre PATH est lisible avec tout ce qu'il contient.",
-        "Un registre ajouté sans clé est digne de confiance comme son auteur et son serveur.",
-        "Si autant de clés d'un registre que son seuil sont volées ensemble, le voleur peut annoncer ses propres clés : gardez-les séparées.",
-        "L'audit approfondi compare aussi les fichiers au registre : mais rien de ce qui tourne sur un compte pris en main n'est fiable, FERRO compris.",
+        "Un registre ajouté sans clé ne mérite que la confiance que vous accordez à son auteur et à son serveur.",
+        "Si l'on vole ensemble autant de clés d'un registre que l'exige son seuil, le voleur peut annoncer ses propres clés : gardez-les séparées.",
+        "L'audit approfondi compare aussi les fichiers au registre : mais rien de ce qui tourne sur un compte compromis n'est fiable, FERRO compris.",
         "Un service lit ce que votre utilisateur peut lire, clés et identifiants à part : il n'écrit que dans son propre dossier.",
     ],
     services: Head {
         label: "Services",
-        title: "Vos services, à une commande près.",
+        title: "Vos services, en une seule commande.",
         lead: "Un gestionnaire simple pour démarrer, arrêter et surveiller des services.",
     },
     service_states: ["en marche", "arrêté"],
@@ -1576,7 +1582,7 @@ pub const FR: Texts = Texts {
     performance_list: [
         "Cache d'artefacts vérifiés",
         "Réutilisation après un nouveau contrôle SHA-256",
-        "Téléchargements reprenables",
+        "Téléchargements avec reprise",
         "Nouvelles tentatives avec délai maximal",
         "Index officiel intégré au binaire",
         "Compilations en parallèle",
@@ -1607,7 +1613,7 @@ pub const FR: Texts = Texts {
     architecture: Head {
         label: "Architecture",
         title: "100 % Rust, crate par crate.",
-        lead: "20 crates, chacune avec un seul rôle : le binaire, le moteur, le résolveur, l'installateur, le moteur de compilation, la sécurité, les services, l'interface dans le terminal…",
+        lead: "21 crates, chacune avec un seul rôle : le binaire, le moteur, le résolveur, l'installateur, le moteur de compilation, la sécurité, les services, l'interface dans le terminal…",
     },
     module_roles: [
         "Ligne de commande : arguments, affichage, JSON",
@@ -1628,7 +1634,7 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Vingt-cinq phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre et suit vos dossiers.",
-        lead: "Version 0.36 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
+        lead: "Version 0.36 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
     },
     product_roles: [
         "42 commandes, sortie texte ou JSON, complétion pour cinq shells",
@@ -1654,7 +1660,7 @@ pub const FR: Texts = Texts {
         (
             "13 · Performances",
             "Fait",
-            "Téléchargés quatre à la fois, extraits en avance sur plusieurs fils, un cache de taille bornée. Chaque temps mesuré.",
+            "Paquets téléchargés quatre à la fois, extraits à l'avance sur plusieurs fils, un cache de taille bornée. Chaque gain mesuré.",
         ),
         (
             "14 · Sécurité",
@@ -1679,7 +1685,7 @@ pub const FR: Texts = Texts {
         (
             "18 · Installer, en évidence",
             "Fait",
-            "Un bouton Installer sur chaque page, la commande du site lui-même prête à copier, une page dédiée.",
+            "Un bouton Installer sur chaque page, la commande d'installation du site prête à copier, une page dédiée.",
         ),
         (
             "19 · Guide d'utilisation",
@@ -1694,7 +1700,7 @@ pub const FR: Texts = Texts {
         (
             "24 · Récupération",
             "Fait",
-            "Instantanés de tout l'environnement, retour arrière par paquet ou par commande, nettoyage qui compte avant que rien ne parte.",
+            "Instantanés de tout l'environnement, retour en arrière par paquet ou par commande, nettoyage qui compte avant que rien ne parte.",
         ),
         (
             "26 · Intégrité",
@@ -1702,7 +1708,7 @@ pub const FR: Texts = Texts {
             "verify prouve l'état de chaque paquet, attendu et trouvé ; la quarantaine empêche un paquet modifié de s'exécuter.",
         ),
         (
-            "25 · 27",
+            "25 et 27 · Profils et politiques",
             "Fait",
             "Profils isolés, chacun un environnement complet ; politiques dans un fichier, vérifiées avant chaque opération.",
         ),
@@ -1736,13 +1742,13 @@ pub const FR: Texts = Texts {
     ],
     history: Head {
         label: "Historique",
-        title: "Seize versions, une fonctionnalité à la fois.",
-        lead: "Ce que chaque version de FERRO a apporté. FERRO ne publie pas de release numérotée : son script d'installation installe toujours la dernière version.",
+        title: "Une version après l'autre, une fonctionnalité à la fois.",
+        lead: "Ce que chaque version de FERRO a apporté. FERRO ne publie pas de publication numérotée : son script d'installation installe toujours la dernière version.",
     },
     history_list: [
         (
             "0.1",
-            "Installer, désinstaller, lister, informer ; SHA-256, extraction sûre, transactions, SQLite, doctor.",
+            "Installer, désinstaller, lister, afficher les informations ; SHA-256, extraction sûre, transactions, SQLite, doctor.",
         ),
         (
             "0.2",
@@ -1772,7 +1778,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.10",
-            "Politiques de confiance par registre ; changement de clé.",
+            "Politiques de confiance par registre ; rotation des clés.",
         ),
         ("0.11", "Bundles : export, import, diff, sync."),
         (
@@ -1786,7 +1792,7 @@ pub const FR: Texts = Texts {
         ("0.17", "Artefacts téléchargés plusieurs à la fois."),
         (
             "0.18",
-            "Paquets extraits en avance ; extraction et empreintes plus rapides.",
+            "Paquets extraits à l'avance ; extraction et empreintes plus rapides.",
         ),
         (
             "0.19",
@@ -1839,11 +1845,11 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.32",
-            "FERRO s'explique : doctor regarde autour de lui et répare, why, --explain.",
+            "FERRO s'explique : doctor regarde autour de lui et propose des corrections, why, --explain.",
         ),
         (
             "0.33",
-            "Instantanés de tout l'environnement, retour arrière par paquet ou par commande, nettoyage qui compte d'abord.",
+            "Instantanés de tout l'environnement, retour en arrière par paquet ou par commande, nettoyage qui compte d'abord.",
         ),
         (
             "0.34",
@@ -1866,7 +1872,7 @@ pub const FR: Texts = Texts {
     faq_list: [
         (
             "FERRO est-il un logiciel libre ?",
-            "Non. FERRO est propriétaire : tous droits réservés. Aucun droit d'utilisation, de copie, de modification ou de distribution n'est accordé sans l'autorisation écrite de son auteur.",
+            "Non. FERRO est un logiciel propriétaire : tous droits réservés. Aucun droit d'utilisation, de copie, de modification ou de distribution n'est accordé sans l'autorisation écrite de son auteur.",
         ),
         (
             "FERRO remplace-t-il Homebrew ?",
@@ -2000,7 +2006,7 @@ pub const ES: Texts = Texts {
         title: "Un gestor de paquetes pensado para desarrolladores.",
         lead: "FERRO es un gestor de paquetes moderno, desarrollado íntegramente en Rust, que simplifica la instalación, la gestión, la actualización y la eliminación de software en macOS y Linux.",
     },
-    vision_more: "Inspirado en las funciones y la sencillez de Homebrew, FERRO va más allá donde importa: cada operación es una transacción que se puede deshacer, los registros están firmados, las compilaciones desde el código fuente están aisladas y un entorno entero se puede escribir y reproducir en otra parte. Cualquier desarrollador obtiene sus herramientas en segundos, sin gestionar a mano descargas, rutas, versiones, dependencias ni compilaciones.",
+    vision_more: "Inspirado en las funciones y la sencillez de Homebrew, FERRO va más allá donde importa: cada operación es una transacción que se puede deshacer, los registros están firmados, las compilaciones desde el código fuente están aisladas y un entorno entero se puede describir en un archivo y reproducir en otra parte. Cualquier desarrollador obtiene sus herramientas en segundos, sin gestionar a mano descargas, rutas, versiones, dependencias ni compilaciones.",
     pillars: [
         (
             "Rápido",
@@ -2074,7 +2080,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "Registros",
-            "Registros oficial, comunitarios, privados o locales, firmados con Ed25519, cada uno con su política de confianza.",
+            "Registro oficial y registros comunitarios, privados o locales, firmados con Ed25519, cada uno con su política de confianza.",
         ),
         (
             "Auditoría",
@@ -2083,15 +2089,15 @@ pub const ES: Texts = Texts {
     ],
     commands: Head {
         label: "Comandos",
-        title: "Dieciocho comandos, un solo vocabulario.",
+        title: "Dieciocho comandos esenciales, un solo vocabulario.",
         lead: "Una línea de comandos sencilla, legible y moderna. Elige un comando para verlo en acción.",
     },
     command_list: [
-        "Instalar un software",
-        "Eliminar un software",
-        "Actualizar los repositorios y los paquetes",
+        "Instalar un programa",
+        "Eliminar un programa",
+        "Actualizar los registros y los paquetes",
         "Actualizar el software instalado",
-        "Buscar un software",
+        "Buscar un programa",
         "Mostrar la información de un paquete",
         "Listar los paquetes instalados",
         "Identificar las versiones obsoletas",
@@ -2101,7 +2107,7 @@ pub const ES: Texts = Texts {
         "Fijar una versión",
         "Liberar una versión",
         "Gestionar los servicios",
-        "Añadir o gestionar repositorios",
+        "Añadir o gestionar registros",
         "Configurar FERRO",
         "Mostrar el historial de operaciones",
         "Volver a un estado anterior si es posible",
@@ -2155,11 +2161,11 @@ pub const ES: Texts = Texts {
         ),
         (
             "ruff",
-            "Un linter y formateador de Python extremadamente rápido",
+            "Un analizador de código (linter) y formateador de Python extremadamente rápido",
         ),
         (
             "starship",
-            "El prompt mínimo, rápido y personalizable para cualquier shell",
+            "El indicador de línea de comandos (prompt) mínimo, rápido y personalizable para cualquier shell",
         ),
         (
             "tealdeer",
@@ -2200,11 +2206,11 @@ pub const ES: Texts = Texts {
     demo: Head {
         label: "Demo interactiva",
         title: "Prueba FERRO sin instalar nada.",
-        lead: "Un FERRO simulado, directamente en tu navegador: recorre un catálogo, instala paquetes, inicia servicios y mira el comando detrás de cada gesto.",
+        lead: "Un FERRO simulado, directamente en tu navegador: recorre un catálogo, instala paquetes, inicia servicios y mira el comando detrás de cada acción.",
     },
     demo_points: [
         "Una interfaz gráfica dibujada con egui, en Rust y WebAssembly",
-        "Cada gesto muestra su comando ferro",
+        "Cada acción muestra su comando ferro",
         "No se instala nada: es una simulación",
     ],
     demo_cta: "Abrir la demo",
@@ -2226,18 +2232,21 @@ pub const ES: Texts = Texts {
             "Cargo, Make, CMake o Meson, aislada, tras mostrar los comandos.",
         ),
         (
-            "Archivos",
+            "Archivos comprimidos",
             "tar.gz, tar.xz, zip, paquetes de crates.io y ejecutables sueltos.",
         ),
         (
             "Archivos de fórmula",
             "Instala directamente desde un archivo .toml propio.",
         ),
-        ("Registros", "Git, archivo o carpeta local, firmados o no."),
+        (
+            "Registros",
+            "Git, archivo comprimido o carpeta local, firmados o no.",
+        ),
     ],
     steps: ["Resolver", "Descargar", "Verificar", "Instalar"],
     get_title: "Obtener FERRO",
-    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. FERRO es propietario.",
+    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. FERRO es software propietario.",
     get: Get {
         nav: "Instalar",
         cta: "Instalar FERRO",
@@ -2245,7 +2254,7 @@ pub const ES: Texts = Texts {
         copy: "Copiar",
         copied: "Copiado",
         title: "Instalar FERRO",
-        lead: "Un comando en una terminal: el script viene de este sitio, descarga de él el binario de tu máquina, lo comprueba y lo pone en tu carpeta personal.",
+        lead: "Un comando en una terminal: el script viene de este sitio, descarga desde él el binario de tu máquina, lo comprueba y lo pone en tu carpeta personal.",
         steps: [
             (
                 "Ejecuta el script de instalación",
@@ -2277,11 +2286,11 @@ pub const ES: Texts = Texts {
         ],
         archive: "Archivo",
         update_title: "Actualizar",
-        update: "Vuelve a ejecutar el script: reemplaza el binario, tus paquetes y ajustes se quedan. ferro version dice cuál tienes.",
+        update: "Vuelve a ejecutar el script: reemplaza el binario y conserva tus paquetes y ajustes. ferro version dice cuál tienes.",
         uninstall_title: "Desinstalar",
         uninstall: "Detén los servicios que iniciaste (ferro services list) y borra ~/.ferro, con todo lo que FERRO instaló, y la línea del PATH.",
         elsewhere: "Si esta dirección no responde, el mismo script también está en:",
-        requirements: "Hace falta curl, tar y una terminal. FERRO es software propietario.",
+        requirements: "Hacen falta curl, tar y una terminal. FERRO es software propietario.",
     },
     guide: Guide {
         nav: "Guía",
@@ -2299,19 +2308,19 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Instalar",
-                "Nombra uno o varios paquetes: sus dependencias se instalan primero, cada una una vez, y cada artefacto se comprueba por SHA-256 antes de poner nada en su sitio. Se puede pedir una versión (deno@2 es cualquier 2.x.y), un registro (community/tool) o un archivo de fórmula. --dry-run muestra el plan sin cambiar nada. Si una instalación falla, no queda nada.",
+                "Nombra uno o varios paquetes: sus dependencias se instalan primero, cada una solo una vez, y cada artefacto se comprueba por SHA-256 antes de poner nada en su sitio. Se puede pedir una versión (deno@2 es cualquier 2.x.y), un registro (community/tool) o un archivo de fórmula. --dry-run muestra el plan sin cambiar nada. Si una instalación falla, no queda nada.",
             ),
             (
                 "Eliminar",
-                "ferro uninstall quita los enlaces, los archivos y el registro de un paquete; un paquete que otro necesita se conserva, salvo con --force. ferro autoremove quita después las dependencias que ya nada necesita; --dry-run las muestra antes.",
+                "ferro uninstall quita los enlaces, los archivos y la entrada en la base de datos de un paquete; un paquete que otro necesita se conserva, salvo con --force. ferro autoremove quita después las dependencias que ya nada necesita; --dry-run las muestra antes.",
             ),
             (
                 "Mantenerse al día",
-                "ferro update refresca los registros que añadiste (el oficial viene con FERRO mismo). ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
+                "ferro update refresca los registros que añadiste (el oficial viene con el propio FERRO). ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
             ),
             (
                 "Compilar desde el código fuente",
-                "Cuando un paquete no tiene binario para tu máquina, o con --build-from-source, FERRO lo compila: muestra los comandos y pregunta antes (--yes acepta). La compilación está aislada, sin red salvo para sus dependencias Cargo, solo escribe en su propia carpeta y solo lee el sistema y sus cadenas de herramientas. Donde el sistema no puede aislarla, no se compila nada sin tu permiso (build.sandbox).",
+                "Cuando un paquete no tiene binario para tu máquina, o con --build-from-source, FERRO lo compila: muestra los comandos y pregunta antes (--yes acepta). La compilación está aislada, sin red salvo para descargar sus dependencias de Cargo, solo escribe en su propia carpeta y solo lee el sistema y sus cadenas de herramientas. Donde el sistema no puede aislarla, no se compila nada sin tu permiso (build.sandbox).",
             ),
             (
                 "Varias versiones a la vez",
@@ -2319,7 +2328,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Una versión por directorio",
-                "ferro use go@1.26 elige la versión de un paquete para el directorio donde estás y los que contiene: la escribe en el ferro.toml del directorio (para versionarlo con el proyecto) y la instala si no lo está. Añade el hook del shell una vez (ferro activate, una línea en el archivo de tu shell) y los comandos siguen al cambiar de directorio, sin nada entre el shell y el comando. ferro use --global elige la versión usada en todas las demás partes, ferro install instala lo que pide un proyecto recién clonado, ferro current muestra las versiones en uso aquí, y ferro exec ejecuta un comando con ellas donde no hay hook (un script, una CI).",
+                "ferro use go@1.26 elige la versión de un paquete para el directorio donde estás y los que contiene: la escribe en el ferro.toml del directorio (para versionarlo con el proyecto) y la instala si no lo está. Añade el hook del shell una vez (ferro activate, una línea en el archivo de tu shell) y los comandos siguen al cambiar de directorio, sin nada entre el shell y el comando. ferro use --global elige la versión usada en todas las demás partes, ferro install instala lo que pide un proyecto recién clonado, ferro current muestra las versiones en uso aquí, y ferro exec ejecuta un comando con ellas donde no hay hook (un script, un trabajo de CI).",
             ),
             (
                 "Historial y deshacer",
@@ -2327,11 +2336,11 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Reproducir un entorno",
-                "ferro bundle export escribe tus paquetes, sus versiones exactas, sus registros y sus fijaciones en Ferrofile.toml; ferro bundle import reproduce exactamente eso en otra máquina o en una CI, o nada; diff compara, sync --prune alinea. Un perfil es un bundle con nombre: ferro profile save y luego ferro profile use; sin nombre, use toma el Ferrofile.toml del proyecto en el que estás.",
+                "ferro bundle export escribe tus paquetes, sus versiones exactas, sus registros y sus paquetes fijados en Ferrofile.toml; ferro bundle import reproduce exactamente eso en otra máquina o en una CI, o nada; diff compara, sync --prune alinea. Un entorno guardado es un bundle con nombre: ferro profile save y luego ferro profile use; sin nombre, use toma el Ferrofile.toml del proyecto en el que estás.",
             ),
             (
                 "Instantáneas y recuperación",
-                "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, fijaciones, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean cuenta lo que puede irse antes de que nada se vaya, y luego pregunta.",
+                "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, paquetes fijados, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean calcula lo que se puede borrar antes de borrar nada, y luego pregunta.",
             ),
             (
                 "Perfiles aislados",
@@ -2339,15 +2348,15 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Políticas",
-                "ferro policy apply equipo.toml escribe las reglas de un entorno o de un equipo: registros y paquetes permitidos o prohibidos, versiones y prerreleases, registros firmados y atestaciones exigidos, procesadores y sistemas, compilaciones, servicios y su refuerzo. Se comprueban antes de cada instalación, actualización, restauración y deshacer; ferro policy test lista los paquetes instalados que rompen alguna, y un rechazo siempre dice qué regla lo rechazó.",
+                "ferro policy apply equipo.toml escribe las reglas de un entorno o de un equipo: registros y paquetes permitidos o prohibidos, versiones, incluidas las preliminares, registros firmados y atestaciones exigidos, procesadores y sistemas, compilaciones, servicios y su refuerzo. Se comprueban antes de cada instalación, actualización, restauración o vuelta atrás; ferro policy test lista los paquetes instalados que incumplen alguna, y un rechazo siempre dice qué regla lo rechazó.",
             ),
             (
                 "Otros registros",
-                "Un registro es una carpeta de fórmulas: un repositorio Git, un archivo comprimido o una carpeta de tu máquina. ferro tap add añade uno; con --key, FERRO solo lo acepta firmado por esa clave, y rechaza una versión más antigua o caducada. ferro tap policy puede prohibirle las compilaciones o limitar los hosts de sus artefactos. Si dos registros tienen el mismo paquete, elige con registro/paquete.",
+                "Un registro es una carpeta de fórmulas: un repositorio Git, un archivo comprimido o una carpeta de tu máquina. ferro tap add añade uno; con --key, FERRO solo lo acepta firmado por esa clave, y rechaza una versión más antigua o caducada. ferro tap policy puede prohibirle compilar desde el código fuente o limitar los servidores de sus artefactos. Si dos registros tienen el mismo paquete, elige con registro/paquete.",
             ),
             (
                 "Servicios",
-                "Un paquete cuya fórmula tiene un servicio puede ejecutarse en segundo plano, confiado al gestor de servicios de tu usuario (systemd o launchd, nunca como root): ferro services start lo inicia ahora y en cada inicio de sesión, stop lo olvida. El gestor lo confina: lee lo que tu usuario puede leer, salvo claves y credenciales, y solo escribe en su carpeta y su registro.",
+                "Un paquete cuya fórmula tiene un servicio puede ejecutarse en segundo plano, confiado al gestor de servicios de tu usuario (systemd o launchd, nunca como root): ferro services start lo inicia ahora y en cada inicio de sesión, stop lo detiene y lo da de baja. El gestor lo confina: lee lo que tu usuario puede leer, salvo claves y credenciales, y solo escribe en su carpeta y en su archivo de registro.",
             ),
             (
                 "Comprobar",
@@ -2355,7 +2364,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Demostrar y poner en cuarentena",
-                "ferro verify demuestra el estado de cada paquete: cada archivo frente a su SHA-256, los que faltan o sobran, comandos, dependencias, confianza, con lo esperado y lo encontrado; --deep compara con el artefacto del registro y vuelve a verificar la atestación. ferro quarantine impide que un paquete modificado se ejecute: sus comandos fuera del PATH, sus archivos no ejecutables, su servicio detenido, un informe del incidente escrito; inspect mira primero, restore lo devuelve todo, reinstalarlo lo termina.",
+                "ferro verify demuestra el estado de cada paquete: cada archivo frente a su SHA-256, los que faltan o sobran, comandos, dependencias, confianza, con lo esperado y lo encontrado; --deep compara con el artefacto del registro y vuelve a verificar la atestación. ferro quarantine impide que un paquete modificado se ejecute: sus comandos fuera del PATH, sus archivos no ejecutables, su servicio detenido, un informe del incidente escrito; inspect mira primero, restore lo devuelve todo, reinstalarlo pone fin a la cuarentena.",
             ),
             (
                 "Entender y reparar",
@@ -2399,13 +2408,13 @@ pub const ES: Texts = Texts {
     formula: Head {
         label: "Fórmulas",
         title: "Una receta para cada paquete.",
-        lead: "Cada paquete se describe con una Formula. Escribe las tuyas y distribuye tu software mediante repositorios públicos o privados.",
+        lead: "Cada paquete se describe con una fórmula. Escribe las tuyas y distribuye tu software mediante registros públicos o privados.",
     },
     formula_fields: [
         "Nombre",
         "Versión",
         "Descripción",
-        "Sitio",
+        "Sitio web",
         "Licencia",
         "Plataformas",
         "Binarios por plataforma",
@@ -2419,19 +2428,19 @@ pub const ES: Texts = Texts {
     ],
     formula_note: "La fórmula real de ripgrep, tal como está en el registro oficial (un binario mostrado de cuatro).",
     taps: Head {
-        label: "Repositorios",
+        label: "Registros",
         title: "Conéctate a cualquier fuente de paquetes.",
-        lead: "Un sistema de repositorios extensible, sincronizado en un índice local rápido.",
+        lead: "Un sistema de registros extensible, sincronizado en un índice local rápido.",
     },
     tap_list: [
         "Registro oficial, integrado en ferro",
         "Registros comunitarios",
         "Registros privados",
         "Carpetas locales",
-        "Repositorios Git y archivos",
+        "Repositorios Git y archivos comprimidos",
         "Firmas Ed25519, comprobadas en cada lectura",
         "Protección contra retrocesos y firmas caducadas",
-        "Política de confianza: compilaciones, hosts",
+        "Política de confianza: compilaciones, servidores",
         "Cambio de clave",
     ],
     security: Head {
@@ -2442,7 +2451,7 @@ pub const ES: Texts = Texts {
     security_list: [
         "SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché",
         "Registros firmados con Ed25519",
-        "Protección contra archivos maliciosos",
+        "Protección contra archivos comprimidos maliciosos",
         "Solo HTTPS, sin credenciales en las direcciones",
         "Sin setuid, sin archivos modificables por todos",
         "Comandos de compilación mostrados y aceptados antes de ejecutarse",
@@ -2458,7 +2467,7 @@ pub const ES: Texts = Texts {
         "Una compilación aislada lee los programas del sistema y sus cadenas de herramientas, nada más: pero una carpeta de tu PATH es legible con todo lo que contiene.",
         "Un registro añadido sin clave es tan fiable como su autor y su servidor.",
         "Si se roban juntas tantas claves de un registro como su umbral, el ladrón puede anunciar claves propias: guárdalas por separado.",
-        "La auditoría profunda también compara los archivos con el registro: pero nada que se ejecute en una cuenta tomada es fiable, FERRO incluido.",
+        "La auditoría profunda también compara los archivos con el registro: pero nada que se ejecute en una cuenta comprometida es fiable, FERRO incluido.",
         "Un servicio lee lo que tu usuario puede leer, salvo claves y credenciales: solo escribe en su propia carpeta.",
     ],
     services: Head {
@@ -2467,15 +2476,15 @@ pub const ES: Texts = Texts {
         lead: "Un gestor sencillo para iniciar, detener y vigilar servicios.",
     },
     service_states: ["en marcha", "detenido"],
-    services_note: "En macOS FERRO escribe un agente de launchd, en Linux una unidad de systemd, solo para tu usuario: el servicio arranca al iniciar sesión, se reinicia como dice la fórmula y escribe su registro en ~/.ferro/logs.",
+    services_note: "En macOS FERRO escribe un agente de launchd, en Linux una unidad de systemd, solo para tu usuario: el servicio arranca al iniciar sesión, se reinicia como dice la fórmula y escribe su archivo de registro en ~/.ferro/logs.",
     performance: Head {
         label: "Caché y rendimiento",
         title: "Pensado para evitar trabajo inútil.",
-        lead: "Lo que ya está no se vuelve a descargar, y lo descargado se comprueba otra vez antes de usarse. Medido con 24 paquetes oficiales (237 MB) en un contenedor en la nube: de 22,7 a 28,8 s uno tras otro, de 14,5 a 17,1 s de cuatro en cuatro (0.17). Lado a lado después: de 10,7 a 13,5 s con 0.18 donde 0.17 tarda de 12,7 a 15,9 s, y de 7,2 a 7,7 s desde la caché en lugar de 9,2 a 9,8 s.",
+        lead: "Lo que ya está no se vuelve a descargar, y lo descargado se comprueba otra vez antes de usarse. Medido con 24 paquetes oficiales (237 MB) en un contenedor en la nube: de 22,7 a 28,8 s uno tras otro, de 14,5 a 17,1 s de cuatro en cuatro (0.17). En una comparación posterior: de 10,7 a 13,5 s con 0.18 donde 0.17 tarda de 12,7 a 15,9 s, y de 7,2 a 7,7 s desde la caché en lugar de 9,2 a 9,8 s.",
     },
     performance_list: [
         "Caché de artefactos verificados",
-        "Reutilización tras un nuevo control SHA-256",
+        "Reutilización tras una nueva comprobación SHA-256",
         "Descargas reanudables",
         "Reintentos con tiempo límite",
         "Índice oficial integrado en el binario",
@@ -2504,7 +2513,7 @@ pub const ES: Texts = Texts {
     architecture: Head {
         label: "Arquitectura",
         title: "100 % Rust, crate a crate.",
-        lead: "20 crates, cada una con una sola función: el binario, el motor, el resolutor, el instalador, el motor de compilación, la seguridad, los servicios, la interfaz en la terminal…",
+        lead: "21 crates, cada uno con una sola función: el binario, el motor, el resolutor, el instalador, el motor de compilación, la seguridad, los servicios, la interfaz en la terminal…",
     },
     module_roles: [
         "Línea de comandos: argumentos, salida, JSON",
@@ -2512,7 +2521,7 @@ pub const ES: Texts = Texts {
         "Elección de versiones: requisitos, conflictos",
         "Instalación y eliminación transaccionales",
         "Descargas HTTPS: tiempos, reintentos, reanudación",
-        "Encontrar fórmulas: registros oficial y añadidos",
+        "Encontrar fórmulas: registro oficial y registros añadidos",
         "Leer y comprobar fórmulas",
         "Compilaciones desde el código fuente, aisladas",
         "Artefactos verificados, guardados por SHA-256",
@@ -2551,7 +2560,7 @@ pub const ES: Texts = Texts {
         (
             "13 · Rendimiento",
             "Hecho",
-            "Descargados de cuatro en cuatro, extraídos por adelantado en varios hilos, una caché de tamaño limitado. Cada tiempo medido.",
+            "Descargas de cuatro en cuatro, extracción anticipada en varios hilos, una caché de tamaño limitado. Cada tiempo medido.",
         ),
         (
             "14 · Seguridad",
@@ -2559,7 +2568,7 @@ pub const ES: Texts = Texts {
             "Las compilaciones ya no ven tu carpeta personal, registros firmados por varias claves, procedencia del código fuente, claves delegadas.",
         ),
         (
-            "15 · Perfiles",
+            "15 · Entornos guardados",
             "Hecho",
             "Entornos guardados con un nombre o por proyecto, varias versiones de un paquete a la vez.",
         ),
@@ -2591,7 +2600,7 @@ pub const ES: Texts = Texts {
         (
             "24 · Recuperación",
             "Hecho",
-            "Instantáneas de todo el entorno, deshacer por paquete o por comando, limpieza que cuenta antes de que nada se vaya.",
+            "Instantáneas de todo el entorno, deshacer por paquete o por comando, limpieza que calcula lo que se borrará antes de borrar nada.",
         ),
         (
             "26 · Integridad",
@@ -2599,7 +2608,7 @@ pub const ES: Texts = Texts {
             "verify demuestra el estado de cada paquete, esperado y encontrado; la cuarentena impide que uno modificado se ejecute.",
         ),
         (
-            "25 · 27",
+            "25 y 27 · Perfiles y políticas",
             "Hecho",
             "Perfiles aislados, cada uno un entorno completo; políticas en un archivo, comprobadas antes de cada operación.",
         ),
@@ -2633,13 +2642,13 @@ pub const ES: Texts = Texts {
     ],
     history: Head {
         label: "Historial",
-        title: "Dieciséis versiones, una función cada vez.",
-        lead: "Lo que aportó cada versión de FERRO. FERRO no publica releases numeradas: su script de instalación instala siempre la última versión.",
+        title: "Una versión tras otra, una función cada vez.",
+        lead: "Lo que aportó cada versión de FERRO. FERRO no publica lanzamientos numerados: su script de instalación instala siempre la última versión.",
     },
     history_list: [
         (
             "0.1",
-            "Instalar, desinstalar, listar, informar; SHA-256, extracción segura, transacciones, SQLite, doctor.",
+            "Instalar, desinstalar, listar, mostrar información; SHA-256, extracción segura, transacciones, SQLite, doctor.",
         ),
         (
             "0.2",
@@ -2647,7 +2656,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.3",
-            "Registros: tap con Git, archivos y carpetas; update.",
+            "Registros: tap con Git, archivos comprimidos y carpetas; update.",
         ),
         ("0.4", "Una instantánea de cada operación, y rollback."),
         (
@@ -2683,7 +2692,7 @@ pub const ES: Texts = Texts {
         ("0.17", "Artefactos descargados varios a la vez."),
         (
             "0.18",
-            "Paquetes extraídos por adelantado; extracción y huellas más rápidas.",
+            "Paquetes extraídos por adelantado; extracción y cálculo de huellas más rápidos.",
         ),
         (
             "0.19",
@@ -2700,15 +2709,12 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.23",
-            "Claves delegadas: paquetes firmados por otra clave, sola.",
+            "Claves delegadas: paquetes firmados por otra clave, por sí sola.",
         ),
-        (
-            "0.24",
-            "Perfiles: entornos guardados con un nombre o por proyecto.",
-        ),
+        ("0.24", "Entornos guardados, con un nombre o por proyecto."),
         (
             "0.25",
-            "Varias versiones de un paquete a la vez; la hoja de ruta está completa.",
+            "Varias versiones de un paquete a la vez; la hoja de ruta de entonces está completa.",
         ),
         (
             "0.26",
@@ -2740,7 +2746,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.33",
-            "Instantáneas de todo el entorno, deshacer por paquete o por comando, limpieza que cuenta primero.",
+            "Instantáneas de todo el entorno, deshacer por paquete o por comando, limpieza que calcula primero.",
         ),
         (
             "0.34",
@@ -2763,7 +2769,7 @@ pub const ES: Texts = Texts {
     faq_list: [
         (
             "¿FERRO es software libre?",
-            "No. FERRO es propietario: todos los derechos reservados. No se concede ningún derecho de uso, copia, modificación o distribución sin la autorización escrita de su autor.",
+            "No. FERRO es software propietario: todos los derechos reservados. No se concede ningún derecho de uso, copia, modificación o distribución sin la autorización escrita de su autor.",
         ),
         (
             "¿FERRO sustituye a Homebrew?",
@@ -2787,7 +2793,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿Puedo añadir mis propios paquetes?",
-            "Sí: ferro formula new escribe una fórmula para completar, ferro formula check la comprueba, y una carpeta, un repositorio Git o un archivo de fórmulas se convierte en registro con ferro tap add; ferro tap sign lo firma.",
+            "Sí: ferro formula new escribe una fórmula para completar, ferro formula check la comprueba, y una carpeta, un repositorio Git o un archivo comprimido de fórmulas se convierte en registro con ferro tap add; ferro tap sign lo firma.",
         ),
         (
             "¿Son seguras las compilaciones desde el código fuente?",
@@ -2832,7 +2838,7 @@ pub const ES: Texts = Texts {
     legal_lead: "Quién publica este sitio, dónde se aloja y qué ocurre con tus datos: no se recoge nada.",
     legal: [
         Legal {
-            title: "Editor",
+            title: "Titular del sitio",
             text: "Este sitio lo publica Maxime Nathan Lestage, autor del proyecto FERRO.",
         },
         Legal {
@@ -2841,7 +2847,7 @@ pub const ES: Texts = Texts {
         },
         Legal {
             title: "Datos personales",
-            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los alojadores pueden tratar datos técnicos, como las direcciones IP, en sus registros para entregar las páginas.",
+            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los proveedores de alojamiento pueden tratar datos técnicos, como las direcciones IP, en sus registros de acceso para entregar las páginas.",
         },
         Legal {
             title: "Almacenamiento sin conexión",
