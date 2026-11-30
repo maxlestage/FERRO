@@ -29,7 +29,10 @@ path = "src/main.rs"
 toml = "1.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-paquets = { git = "https://github.com/maxlestage/Paquets", default-features = false, features = ["compress"] }
+# Nuage DB: the downloads of FERRO are counted in the application `ferro` of the Nuage DB
+# server (`NUAGE_URL`, `NUAGE_TOKEN`), in memory without them.
+paquets = { git = "https://github.com/maxlestage/Paquets", default-features = false, features = ["compress", "nuage"] }
+serde_json = "1"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
 # The icons of the installable app and the social image, drawn from the logo.
 resvg = { version = "0.50", default-features = false }
