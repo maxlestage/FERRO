@@ -261,7 +261,11 @@ impl Ferro {
                     )
                 });
             }
-            if self.service_manager().file(name).is_file() {
+            if self
+                .service_manager()
+                .file(&self.service_name(name))
+                .is_file()
+            {
                 actions.push("its service is stopped and forgotten first".to_owned());
             }
             let files = self.db.files(name).map(|f| f.len()).unwrap_or(0);

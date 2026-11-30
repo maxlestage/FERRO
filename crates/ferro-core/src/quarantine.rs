@@ -77,7 +77,10 @@ impl Ferro {
         let directory = self.paths.package_dir(&package.name, &package.version);
 
         // Its service first: it would keep running.
-        let service_stopped = self.service_manager().file(name).is_file();
+        let service_stopped = self
+            .service_manager()
+            .file(&self.service_name(name))
+            .is_file();
         if service_stopped {
             self.stop_service_of(name)?;
         }

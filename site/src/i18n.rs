@@ -122,7 +122,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 19],
+    pub sections: [(&'static str, &'static str); 21],
     pub more: &'static str,
 }
 
@@ -224,7 +224,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 34],
+    pub history_list: [(&'static str, &'static str); 35],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -277,7 +277,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.34 · 26 packages",
+    status: "Version 0.35 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -550,6 +550,14 @@ pub const EN: Texts = Texts {
                 "ferro snapshot create writes the whole environment down: packages at their versions, registries and keys, pins, running services, the machine. ferro snapshot restore brings it back exactly, or changes nothing, and starts its services again; --file restores one taken on another machine, export writes it as TOML or JSON. ferro rollback <package> undoes the last operation of a package, ferro rollback --all every operation of the last command. ferro clean counts what can go before anything goes, then asks.",
             ),
             (
+                "Isolated profiles",
+                "ferro profile create research makes a whole environment of its own: its packages and versions, settings, registries, policy and services; only the cache of verified artifacts is shared. ferro profile switch research uses it from now on, ferro --profile production runs one command in another profile; put ~/.ferro/active/bin on your PATH to follow the profile in use. ferro profile list shows them, delete removes one with everything it installed.",
+            ),
+            (
+                "Policies",
+                "ferro policy apply team.toml writes the rules of an environment or a team: registries and packages allowed or denied, versions and pre-releases, signed registries and attestations required, processors and systems, builds, services and their hardening. They are checked before every installation, upgrade, restoration and rollback; ferro policy test lists the installed packages that break one, and a refusal always says which rule refused.",
+            ),
+            (
                 "Other registries",
                 "A registry is a directory of formulas: a Git repository, an archive or a folder of your machine. ferro tap add adds one; with --key, FERRO accepts it only signed by that key, and refuses an older or expired version. ferro tap policy can deny it builds from source or limit the hosts of its artifacts. Two registries with the same package: choose with registry/package.",
             ),
@@ -732,11 +740,11 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Twenty-two phases done: FERRO explains, recovers and proves.",
-        lead: "Version 0.34: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Twenty-four phases done: FERRO explains, recovers, proves, isolates and governs.",
+        lead: "Version 0.35: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
-        "35 commands, text or JSON output, completions for five shells",
+        "36 commands, text or JSON output, completions for five shells",
         "26 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -808,8 +816,8 @@ pub const EN: Texts = Texts {
         ),
         (
             "25 · 27",
-            "Next",
-            "Isolated profiles, governance (policies).",
+            "Done",
+            "Isolated profiles, each a whole environment; policies in a file, checked before every operation.",
         ),
     ],
     platforms: Head {
@@ -943,11 +951,15 @@ pub const EN: Texts = Texts {
             "0.34",
             "verify proves the state of every package; quarantine keeps a changed one from running.",
         ),
+        (
+            "0.35",
+            "Isolated profiles, each a whole environment; policies in a file, checked before every operation.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.34.",
+        lead: "Short answers, true to FERRO 0.35.",
     },
     faq_list: [
         (
@@ -1063,7 +1075,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.34 · 26 paquets",
+    status: "Version 0.35 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1408,6 +1420,14 @@ pub const FR: Texts = Texts {
                 "ferro snapshot create note tout l'environnement : paquets à leur version, registres et clés, épinglages, services actifs, machine. ferro snapshot restore le rétablit exactement, ou ne change rien, et relance ses services ; --file en restaure un pris sur une autre machine, export l'écrit en TOML ou en JSON. ferro rollback <paquet> annule la dernière opération d'un paquet, ferro rollback --all toutes celles de la dernière commande. ferro clean compte ce qui peut partir avant que rien ne parte, puis demande.",
             ),
             (
+                "Profils isolés",
+                "ferro profile create research crée un environnement complet à part : ses paquets et versions, ses réglages, registres, politique et services ; seul le cache des archives vérifiées est partagé. ferro profile switch research l'utilise désormais, ferro --profile production lance une commande dans un autre profil ; mettez ~/.ferro/active/bin dans votre PATH pour suivre le profil en cours. ferro profile list les montre, delete en supprime un avec tout ce qu'il a installé.",
+            ),
+            (
+                "Politiques",
+                "ferro policy apply equipe.toml écrit les règles d'un environnement ou d'une équipe : registres et paquets autorisés ou interdits, versions et préversions, registres signés et attestations exigés, processeurs et systèmes, compilations, services et leur durcissement. Elles sont vérifiées avant chaque installation, mise à niveau, restauration et retour arrière ; ferro policy test liste les paquets installés qui en enfreignent une, et un refus dit toujours quelle règle a refusé.",
+            ),
+            (
                 "D'autres registres",
                 "Un registre est un dossier de formules : un dépôt Git, une archive ou un dossier de votre machine. ferro tap add en ajoute un ; avec --key, FERRO ne l'accepte que signé par cette clé, et refuse une version plus ancienne ou expirée. ferro tap policy peut lui interdire les compilations ou limiter les hôtes de ses artefacts. Deux registres ont le même paquet : choisissez avec registre/paquet.",
             ),
@@ -1593,11 +1613,11 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Vingt-deux phases réalisées : FERRO explique, se rétablit et prouve.",
-        lead: "Version 0.34 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
+        title: "Vingt-quatre phases réalisées : FERRO explique, se rétablit, prouve, isole et encadre.",
+        lead: "Version 0.35 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
     },
     product_roles: [
-        "35 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "36 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "26 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -1669,8 +1689,8 @@ pub const FR: Texts = Texts {
         ),
         (
             "25 · 27",
-            "À venir",
-            "Profils isolés, gouvernance (politiques).",
+            "Fait",
+            "Profils isolés, chacun un environnement complet ; politiques dans un fichier, vérifiées avant chaque opération.",
         ),
     ],
     platforms: Head {
@@ -1810,11 +1830,15 @@ pub const FR: Texts = Texts {
             "0.34",
             "verify prouve l'état de chaque paquet ; la quarantaine empêche un paquet modifié de s'exécuter.",
         ),
+        (
+            "0.35",
+            "Profils isolés, chacun un environnement complet ; politiques dans un fichier, vérifiées avant chaque opération.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.34.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.35.",
     },
     faq_list: [
         (
@@ -1935,7 +1959,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.34 · 26 paquetes",
+    status: "Versión 0.35 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2283,6 +2307,14 @@ pub const ES: Texts = Texts {
                 "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, fijaciones, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean cuenta lo que puede irse antes de que nada se vaya, y luego pregunta.",
             ),
             (
+                "Perfiles aislados",
+                "ferro profile create research crea un entorno completo aparte: sus paquetes y versiones, ajustes, registros, política y servicios; solo se comparte la caché de artefactos verificados. ferro profile switch research lo usa a partir de ahora, ferro --profile production ejecuta un comando en otro perfil; pon ~/.ferro/active/bin en tu PATH para seguir el perfil en uso. ferro profile list los muestra, delete borra uno con todo lo que instaló.",
+            ),
+            (
+                "Políticas",
+                "ferro policy apply equipo.toml escribe las reglas de un entorno o de un equipo: registros y paquetes permitidos o prohibidos, versiones y prerreleases, registros firmados y atestaciones exigidos, procesadores y sistemas, compilaciones, servicios y su refuerzo. Se comprueban antes de cada instalación, actualización, restauración y deshacer; ferro policy test lista los paquetes instalados que rompen alguna, y un rechazo siempre dice qué regla lo rechazó.",
+            ),
+            (
                 "Otros registros",
                 "Un registro es una carpeta de fórmulas: un repositorio Git, un archivo comprimido o una carpeta de tu máquina. ferro tap add añade uno; con --key, FERRO solo lo acepta firmado por esa clave, y rechaza una versión más antigua o caducada. ferro tap policy puede prohibirle las compilaciones o limitar los hosts de sus artefactos. Si dos registros tienen el mismo paquete, elige con registro/paquete.",
             ),
@@ -2465,11 +2497,11 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Veintidós fases hechas: FERRO explica, se recupera y demuestra.",
-        lead: "Versión 0.34: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Veinticuatro fases hechas: FERRO explica, se recupera, demuestra, aísla y gobierna.",
+        lead: "Versión 0.35: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
-        "35 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "36 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "26 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -2541,8 +2573,8 @@ pub const ES: Texts = Texts {
         ),
         (
             "25 · 27",
-            "Próximamente",
-            "Perfiles aislados, gobernanza (políticas).",
+            "Hecho",
+            "Perfiles aislados, cada uno un entorno completo; políticas en un archivo, comprobadas antes de cada operación.",
         ),
     ],
     platforms: Head {
@@ -2682,11 +2714,15 @@ pub const ES: Texts = Texts {
             "0.34",
             "verify demuestra el estado de cada paquete; la cuarentena impide que uno modificado se ejecute.",
         ),
+        (
+            "0.35",
+            "Perfiles aislados, cada uno un entorno completo; políticas en un archivo, comprobadas antes de cada operación.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.34.",
+        lead: "Respuestas breves, fieles a FERRO 0.35.",
     },
     faq_list: [
         (

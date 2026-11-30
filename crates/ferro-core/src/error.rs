@@ -39,6 +39,14 @@ pub enum Error {
         "there is already a snapshot named `{0}`: choose another name, or `ferro snapshot remove {0}` first"
     )]
     SnapshotExists(String),
+    #[error(
+        "there is no isolated profile named `{0}`: `ferro profile list` shows them, `ferro profile create {0}` creates it"
+    )]
+    UnknownEnvironment(String),
+    #[error("there is already a profile named `{0}`")]
+    ProfileExists(String),
+    #[error("`{0}` is in use, or is the default environment: switch to another profile first")]
+    ProfileInUse(String),
     #[error("no profile named `{0}`: `ferro profile list` shows them")]
     UnknownProfile(String),
     #[error("no Ferrofile.toml in {0} or any directory above: name a profile")]
@@ -120,6 +128,10 @@ pub enum Error {
     Service(#[from] ferro_services::ServiceError),
     #[error("{0} has no service: its formula has no [service]")]
     NoService(String),
+    #[error("the policy {origin} cannot be used: {problem}")]
+    PolicyFile { origin: String, problem: String },
+    #[error("{0}")]
+    ServiceRefused(String),
     #[error("{name} cannot be installed: {reason}")]
     Policy { name: String, reason: String },
     #[error("`{0}` is not a host name (e.g. github.com)")]
