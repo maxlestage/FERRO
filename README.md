@@ -155,6 +155,7 @@ automatically**, then the website is deployed.
 | **Heroku** (first) | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` and the binaries to Heroku, which builds the site with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack and serves `/install.sh` and `/dl` | secret `HEROKU_API_KEY` |
 | **GitHub Pages** (mirror) | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them with the same script and binaries | none |
 | **Cloudflare R2** (second mirror) | [`pages.yml`](.github/workflows/pages.yml) copies the installation script and the binaries to an R2 bucket served at `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` with [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| **Nuage DB** (downloads) | the site counts each archive of FERRO it serves (archive, installation script or `self update`, time; no address) in the application `ferro` of a Nuage DB server; `/api/downloads` gives the totals | Heroku config vars `NUAGE_URL`, `NUAGE_TOKEN` |
 | **Binaries** | [`ci.yml`](.github/workflows/ci.yml) builds `ferro` on the four platforms (static on Linux), tests it by installing the official packages, and packages it with its SHA-256; the deployments publish those very files. No tag, no numbered release | none |
 
 ## License

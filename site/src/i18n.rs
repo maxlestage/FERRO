@@ -1106,7 +1106,7 @@ pub const EN: Texts = Texts {
         },
         Legal {
             title: "Personal data",
-            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the hosts may process technical data such as IP addresses in their logs to deliver the pages.",
+            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the hosts may process technical data such as IP addresses in their logs to deliver the pages. Each download of FERRO from this site is counted: which archive, whether by the installation script or by ferro self update, and when; no address and no identifier is kept.",
         },
         Legal {
             title: "Offline storage",
@@ -2284,7 +2284,7 @@ pub const FR: Texts = Texts {
         },
         Legal {
             title: "Données personnelles",
-            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, les hébergeurs peuvent traiter des données techniques, telles que les adresses IP, dans leurs journaux pour délivrer les pages.",
+            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, les hébergeurs peuvent traiter des données techniques, telles que les adresses IP, dans leurs journaux pour délivrer les pages. Chaque téléchargement de FERRO depuis ce site est compté : quelle archive, par le script d'installation ou par ferro self update, et quand ; aucune adresse ni aucun identifiant n'est gardé.",
         },
         Legal {
             title: "Stockage hors ligne",
@@ -3447,7 +3447,7 @@ pub const ES: Texts = Texts {
         },
         Legal {
             title: "Datos personales",
-            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los proveedores de alojamiento pueden tratar datos técnicos, como las direcciones IP, en sus registros de acceso para entregar las páginas.",
+            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los proveedores de alojamiento pueden tratar datos técnicos, como las direcciones IP, en sus registros de acceso para entregar las páginas. Cada descarga de FERRO desde este sitio se cuenta: qué archivo, si por el script de instalación o por ferro self update, y cuándo; no se guarda ninguna dirección ni ningún identificador.",
         },
         Legal {
             title: "Almacenamiento sin conexión",

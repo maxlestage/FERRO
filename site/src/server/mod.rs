@@ -4,6 +4,7 @@
 //! (egui) from `play/`.
 
 pub mod art;
+pub mod downloads;
 pub mod export;
 
 use std::io;
@@ -214,6 +215,10 @@ pub fn app(site: Arc<Site>) -> App {
     let mut app = App::new();
     // Brotli or gzip: the pages carry their own stylesheet.
     app.middleware(middleware::compress());
+    // The downloads of FERRO, counted in Nuage DB (`/api/downloads`).
+    app.middleware(downloads::count);
+    app.model::<downloads::Download>();
+    app.get("/api/downloads", downloads::totals);
     app.get("/", |req: Request| async move { root(&req) });
     route(&mut app, "/sitemap.xml", &site, sitemap);
     route(&mut app, "/robots.txt", &site, robots);
