@@ -204,6 +204,8 @@ New versions built from source are shown and accepted as with `install` (`--yes`
 An upgrade does not take away a version a directory still asks for in its
 `ferro.toml`: the new version becomes the active one, and the one it would have
 replaced stays beside it (see [versions per directory](#versions-per-directory)).
+Like every change of versions kept side by side, such an upgrade is left out by
+`ferro rollback`: `ferro switch <package> <version>` goes back.
 
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
