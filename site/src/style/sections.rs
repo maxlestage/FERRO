@@ -398,4 +398,22 @@ pub const CSS: &str = r###"
 .doc a.btn.guide__get .icon{transform:none}
 @media (min-width:760px){.guide__toc ol{grid-template-columns:1fr 1fr;column-gap:28px}}
 .pkg__fact{white-space:nowrap}
+/* ----- Versions per directory ----- */
+.versions__windows{display:grid;gap:14px;min-width:0}
+.versions__body{padding:14px;font-family:var(--mono);font-size:12px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
+.vline{display:block}
+.js [data-reveal=lines] .vline{opacity:0;transform:translate3d(-8px,0,0);transition:opacity .45s var(--ease) var(--d),transform .45s var(--ease) var(--d)}
+.js [data-reveal=lines].in .vline{opacity:1;transform:none}
+.vline__dir{color:var(--steel)}
+.vline__prompt{color:var(--fire);font-weight:700}
+.vline__cmd{color:var(--text)}
+.vline--ok{color:var(--text)}
+.vline__tick{margin-right:.6em;color:var(--ok);font-weight:700}
+.vline--out{color:var(--muted)}
+.vline__version{padding:1px 6px;border-radius:6px;background:rgba(255,138,31,.14);color:var(--gold);font-weight:700}
+.js [data-reveal=lines].in .vline__version{animation:glow 3s ease-in-out calc(var(--d) + .4s) 2}
+.versions__file .code__body{padding-bottom:16px}
+.versions__side{display:grid;gap:18px;align-content:start;min-width:0}
+.versions__note{color:var(--muted);font-size:.95rem}
+@media (min-width:900px){.versions__body{font-size:13px;padding:18px}}
 "###;

@@ -225,6 +225,7 @@ fn footer(ctx: &Ctx) -> Element {
         section_link("services", t.services.label),
         section_link("performance", t.performance.label),
         section_link("bundle", t.bundle.label),
+        section_link("versions", t.versions.label),
         section_link("architecture", t.architecture.label),
         section_link("ecosystem", t.ecosystem.label),
         section_link("platforms", t.platforms.label),

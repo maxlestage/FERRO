@@ -23,7 +23,7 @@ pub const AUTHOR: &str = "Maxime Nathan Lestage";
 pub const YEAR: &str = "2026";
 
 /// The sections of the home page, in order: their anchors.
-pub const SECTIONS: [&str; 18] = [
+pub const SECTIONS: [&str; 19] = [
     "vision",
     "features",
     "commands",
@@ -37,6 +37,7 @@ pub const SECTIONS: [&str; 18] = [
     "services",
     "performance",
     "bundle",
+    "versions",
     "architecture",
     "ecosystem",
     "platforms",
@@ -548,6 +549,58 @@ pub const GET_COMMANDS: [&str; 3] = [
     "curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh",
     "echo 'export PATH=\"$HOME/.ferro/bin:$PATH\"' >> ~/.profile",
     "ferro doctor",
+];
+
+/// Versions per directory: the commands shown beside the session.
+pub const VERSION_COMMANDS: [&str; 5] = [
+    "ferro use go@1.26",
+    "ferro use --global go",
+    "eval \"$(ferro activate zsh)\"",
+    "ferro current",
+    "ferro exec -- go build",
+];
+
+/// The `ferro.toml` of the session: `(key, value)` lines, a section with an empty
+/// value.
+pub const PROJECT_FILE: [(&str, &str); 3] = [
+    ("[tools]", ""),
+    ("go", "\"1.26\""),
+    ("ripgrep", "\"latest\""),
+];
+
+/// What a line of the session is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shell {
+    /// A command typed in a directory.
+    Typed(&'static str),
+    /// What FERRO answers.
+    Done,
+    /// What the command prints, its version brought out.
+    Version(&'static str),
+}
+
+/// A shell with the hook (zsh: it follows as soon as the directory changes), moving
+/// between a project and the rest of the machine, as `ferro` 0.36 and `go version`
+/// print it.
+pub const VERSION_SESSION: [(Shell, &str); 9] = [
+    (Shell::Typed("~/code/api"), "ferro use go@1.26"),
+    (Shell::Done, "✓ go 1.26.3 is used in ~/code/api"),
+    (Shell::Typed("~/code/api"), "go version"),
+    (
+        Shell::Version("go1.26.3"),
+        "go version go1.26.3 linux/amd64",
+    ),
+    (Shell::Typed("~/code/api"), "cd ~"),
+    (Shell::Typed("~"), "go version"),
+    (
+        Shell::Version("go1.27.4"),
+        "go version go1.27.4 linux/amd64",
+    ),
+    (Shell::Typed("~"), "cd code/api && go version"),
+    (
+        Shell::Version("go1.26.3"),
+        "go version go1.26.3 linux/amd64",
+    ),
 ];
 
 pub const BUNDLE_COMMANDS: [&str; 3] = [
