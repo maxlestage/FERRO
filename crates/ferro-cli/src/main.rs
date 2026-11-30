@@ -14,7 +14,8 @@ use serde_json::json;
 
 use args::{
     BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
-    ProfileCommand, ServicesCommand, SnapshotCommand, SnapshotFormat, TapCommand,
+    ProfileCommand, QuarantineCommand, ServicesCommand, SnapshotCommand, SnapshotFormat,
+    TapCommand,
 };
 use output::Output;
 
@@ -567,6 +568,110 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
         }
         Command::Snapshot { command } => return snapshot(&mut ferro, command, out),
+        Command::Verify {
+            packages,
+            package,
+            deep,
+        } => {
+            let names: Vec<String> = packages.iter().chain(package).cloned().collect();
+            let report = ferro.verify(&names, *deep, out)?;
+            if out.json {
+                out.json(&report);
+            } else {
+                out.verify(&report);
+            }
+            if !report.intact() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Quarantine {
+            command,
+            package,
+            reason,
+        } => match (command, package) {
+            (Some(QuarantineCommand::Inspect { package }), _) => {
+                let report = ferro.quarantine_inspect(package, out)?;
+                if out.json {
+                    out.json(&report);
+                } else {
+                    out.verify(&report);
+                }
+            }
+            (Some(QuarantineCommand::Restore { package }), _) => {
+                let restored = ferro.quarantine_restore(package)?;
+                let check = ferro.verify(std::slice::from_ref(package), false, out)?;
+                if out.json {
+                    out.json(&json!({ "restored": restored, "verification": check }));
+                } else {
+                    out.done(
+                        &restored.name,
+                        &format!(
+                            "out of quarantine: {} command(s) and {} file(s) back",
+                            restored.commands.len(),
+                            restored.files
+                        ),
+                    );
+                    if !check.intact() {
+                        out.line(&format!(
+                            "warning: its files are still not what was installed: `ferro install --force {}` installs it again",
+                            restored.name
+                        ));
+                    }
+                }
+            }
+            (Some(QuarantineCommand::List), _) => {
+                let list = ferro.quarantined()?;
+                if out.json {
+                    out.json(&list);
+                } else if list.is_empty() {
+                    out.line("No package is in quarantine.");
+                } else {
+                    for q in &list {
+                        out.line(&format!(
+                            "{:<14} {:<10} since {}: {}",
+                            q.name,
+                            q.version,
+                            ferro_model::format_date(q.at),
+                            q.reason
+                        ));
+                    }
+                }
+            }
+            (None, Some(package)) => {
+                let report = ferro.verify(std::slice::from_ref(package), false, out)?;
+                let reason = reason.clone().unwrap_or_else(|| {
+                    let issues: usize = report.packages.iter().map(|p| p.issues.len()).sum();
+                    if issues == 0 {
+                        "asked by the user".to_owned()
+                    } else {
+                        format!("{issues} difference(s) with what was installed")
+                    }
+                });
+                let quarantine = ferro.quarantine(package, &reason, &report)?;
+                if out.json {
+                    out.json(&quarantine);
+                } else {
+                    out.done(
+                        &quarantine.name,
+                        &format!(
+                            "in quarantine: {} command(s) off the PATH, {} file(s) no longer executable{}",
+                            quarantine.commands.len(),
+                            quarantine.files,
+                            if quarantine.service_stopped { ", its service stopped" } else { "" }
+                        ),
+                    );
+                    if let Some(file) = &quarantine.report_file {
+                        out.line(&format!("Incident report: {}", file.display()));
+                    }
+                    out.line("A copy run by its full path, or given back its permission, is not stopped.");
+                }
+            }
+            (None, None) => {
+                return Err(ferro_core::Error::NotQuarantined(
+                    "(no package named)".to_owned(),
+                ));
+            }
+        },
         Command::Clean { dry_run, deep, yes } => {
             let plan = ferro.plan_clean(*deep)?;
             if out.json && *dry_run {

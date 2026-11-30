@@ -383,7 +383,9 @@ impl Ferro {
                 broken.push(package.name.clone());
                 continue;
             }
-            for command in &package.bins {
+            // In quarantine, its commands are off the PATH on purpose.
+            let quarantined = self.db.quarantine(&package.name).ok().flatten().is_some();
+            for command in package.bins.iter().filter(|_| !quarantined) {
                 let link = self.paths.bin().join(command);
                 let target = std::fs::read_link(&link).ok();
                 let healthy = target.as_ref().is_some_and(|t| is_inside(t, &directory))

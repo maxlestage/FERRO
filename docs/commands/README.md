@@ -34,6 +34,8 @@ ferro why openssl             # why it is installed, what needs it, what its rem
 ferro install git --explain   # what would happen, step by step and why; nothing is done
 ferro audit                   # are the installed files those FERRO installed?
 ferro audit --deep            # … and those of the artifact of their registry?
+ferro verify                  # the report: what was expected, what was found
+ferro quarantine tool         # keep a package that changed from running
 ferro config list             # the settings
 ferro services start web      # run a package in the background
 ferro ui                      # the interactive interface
@@ -599,6 +601,58 @@ attestation of its artifact was verified at installation, `attested: built by
 <workflow> at <commit>` (see [build attestations](../formulas/README.md#build-attestations)). `--json` gives the files and the provenance in full. A package
 restored by `ferro rollback` is recorded without a signing key: it comes from the
 formula FERRO kept, not from a registry.
+
+## `ferro verify [package]... [--package <name>] [--deep]`
+
+The proof of what is installed and of its state, for every package or those named:
+
+| Checked | Without `--deep` | With `--deep` |
+|---|---|---|
+| Every file | against the SHA-256 recorded at installation | also against the artifact of its registry, verified again (from the cache, or downloaded), so a change hidden in FERRO's database is found |
+| Files missing, files not installed by FERRO | ✓ | ✓ |
+| Its commands on the `PATH` lead into it | ✓ | ✓ |
+| Its dependencies are installed | ✓ | ✓ |
+| Its registry still trusted with the keys it was signed with, its policy | ✓ | ✓ |
+| Its build attestation | as recorded | verified again, and compared with the one recorded (repository, commit) |
+
+```
+FERRO VERIFY
+26 packages checked
+24 verified
+1 modified
+1 missing file
+
+✗ example 1.2.0 (14 files)
+  modified: bin/example
+    expected: 9f2c41d0…
+    actual:   47e7b913…
+  missing: share/example/config
+Action: review recommended
+```
+
+Each package is `verified`, `modified` (exit code `1`) or `attention` (intact, but its
+trust or a quarantine deserves a look). `--json` gives every expected and actual
+digest.
+
+## `ferro quarantine <package> [--reason …]`, `inspect`, `restore`, `list`
+
+```sh
+ferro quarantine inspect tool     # a deep verification and the provenance, changing nothing
+ferro quarantine tool             # keep it from running
+ferro quarantine list
+ferro quarantine restore tool     # its commands and permissions back
+ferro install --force tool        # or: installed again from its registry, which ends it
+```
+
+A package that is no longer what was installed is kept from running until it is
+looked at, with what FERRO can do with the rights of the user: its commands are taken
+off the `PATH`, the execute permission is taken away from its files, its service is
+stopped. An incident report (the verification, what was changed, why) is written in
+`~/.ferro/quarantine/` and kept in the database; `ferro doctor` and `ferro verify`
+show the packages in quarantine. It is a guard, not a prison: a copy of the program
+run by its full path, or given its permission back by the user, still runs.
+`restore` puts the commands and permissions back and says if the files still differ;
+installing the package again replaces its files and ends the quarantine.
 
 ## `ferro doctor [--fix [--yes]]`
 

@@ -156,6 +156,10 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   with FERRO: a new root of Sigstore needs a new FERRO. GitHub answers 60 requests an
   hour without an account: beyond that, an attestation cannot be fetched and counts
   as none (`required` refuses).
+- **Quarantine.** `ferro quarantine` keeps a package from running with the means a
+  user has: its commands off the `PATH`, its files no longer executable, its service
+  stopped. It cannot stop a copy run by its full path or a user who gives the
+  permission back: FERRO has no root and does not pretend to block more.
 - **Audit scope.** `ferro audit` compares files with what FERRO recorded in its own
   database; `ferro audit --deep` also with the artifact of the registry, verified
   again, so a change hidden in the database is found too. Someone who controls your
