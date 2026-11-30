@@ -8,10 +8,12 @@ mod bundle;
 mod clean;
 mod diagnose;
 mod doctor;
+mod envs;
 mod error;
 mod explain;
 mod maintain;
 mod plan;
+mod policy;
 mod profiles;
 mod quarantine;
 mod rollback;
@@ -41,6 +43,7 @@ pub use bundle::{
 pub use clean::{CleanItem, CleanPlan};
 pub use diagnose::Fix;
 pub use doctor::{Check, Status};
+pub use envs::EnvironmentInfo;
 pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
 pub use ferro_build::Isolation;
@@ -49,6 +52,7 @@ pub use ferro_installer::{Progress, Silent, Step};
 pub use ferro_registry::Verified;
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
+pub use policy::{Policy, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use rollback::{Rollback, RollbackAction};
@@ -102,6 +106,8 @@ pub struct Ferro {
     platform: Platform,
     /// Held while this FERRO changes the installation.
     lock: Option<File>,
+    /// The rules of the environment (`policy.toml`).
+    policy: policy::Policy,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
@@ -146,6 +152,7 @@ impl Ferro {
         let config = Config::load(&paths.config_file())?;
         let db = Database::open(&paths.db_file())?;
         let registries = load_registries(&paths, &config, &db)?;
+        let policy = policy::Policy::load(&paths.root.join("policy.toml"))?;
         Ok(Ferro {
             paths,
             config,
@@ -153,6 +160,7 @@ impl Ferro {
             registries,
             platform,
             lock: None,
+            policy,
         })
     }
 

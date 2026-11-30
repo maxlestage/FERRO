@@ -7,7 +7,7 @@
 mod paths;
 mod settings;
 
-pub use paths::Paths;
+pub use paths::{DEFAULT_PROFILE, Paths};
 pub use settings::{
     Attestations, BuildSettings, CONFIG_SCHEMA, Color, Config, ConfigError, Sandbox,
     SecuritySettings, ServiceHardening, ServicesSettings, SnapshotsSettings,

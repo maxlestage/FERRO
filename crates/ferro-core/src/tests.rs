@@ -2802,3 +2802,167 @@ fn a_package_in_quarantine_cannot_run_until_restored_or_reinstalled() {
         Err(Error::NotQuarantined(_))
     ));
 }
+
+// ----- Isolation: profiles as separate environments -----------------------------------------
+
+#[test]
+fn isolated_profiles_keep_their_packages_apart_and_share_the_cache() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut default = world.ferro();
+    install(&mut default, &["tool"], InstallOptions::default()).unwrap();
+    let root = default
+        .environment_create("research", "experiments")
+        .unwrap();
+    assert!(root.ends_with("envs/research"));
+    assert!(matches!(
+        default.environment_create("research", ""),
+        Err(Error::ProfileExists(_))
+    ));
+    assert!(matches!(
+        default.environment_create("default", ""),
+        Err(Error::ProfileExists(_))
+    ));
+
+    // The profile: its own registries (copied here as a user would add them), its
+    // own packages; the artifacts of the cache are shared.
+    let base = world.paths().root.clone();
+    let paths = ferro_config::Paths::profile(&base, "research");
+    copy_dir(&world.paths().registries(), &paths.registries());
+    let mut research = Ferro::open(paths.clone()).unwrap();
+    install(&mut research, &["other"], InstallOptions::default()).unwrap();
+    assert_eq!(research.paths().cache(), default.paths().cache());
+    let names = |ferro: &Ferro| -> Vec<String> {
+        ferro
+            .db
+            .all_installed()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    };
+    assert_eq!(names(&default), ["tool"]);
+    assert_eq!(names(&research), ["other"]);
+    assert!(research.paths().bin().join("other").exists());
+    assert!(!default.paths().bin().join("other").exists());
+    // Their services do not share names.
+    assert_eq!(research.service_name("web"), "research-web");
+    assert_eq!(default.service_name("web"), "web");
+
+    let environments = default.environments().unwrap();
+    let listed: Vec<(&str, bool, usize)> = environments
+        .iter()
+        .map(|e| (e.name.as_str(), e.active, e.packages))
+        .collect();
+    assert_eq!(listed, [("default", true, 1), ("research", false, 1)]);
+    assert_eq!(environments[1].description, "experiments");
+
+    // Switching is remembered, and `active` follows.
+    default.environment_switch("research").unwrap();
+    assert_eq!(
+        std::fs::read_link(base.join("active")).unwrap(),
+        Path::new("envs/research")
+    );
+    assert!(matches!(
+        default.environment_switch("nope"),
+        Err(Error::UnknownEnvironment(_))
+    ));
+    assert!(matches!(
+        research.environment_delete("research"),
+        Err(Error::ProfileInUse(_))
+    ));
+    default.environment_switch("default").unwrap();
+    assert_eq!(
+        std::fs::read_link(base.join("active")).unwrap(),
+        Path::new(".")
+    );
+    drop(research);
+    default.environment_delete("research").unwrap();
+    assert!(!paths.root.exists());
+    assert_eq!(names(&default), ["tool"]);
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+// ----- Governance: policies -------------------------------------------------------------------
+
+#[test]
+fn a_policy_refuses_what_it_does_not_allow_and_tells_what_breaks_it() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    world.publish("beta", "2.0.0-rc.1", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    assert!(ferro.policy().is_default());
+
+    let policy = Policy::parse(
+        "[packages]\ndeny = [\"tool\"]\n[versions]\nallow_prerelease = false\ndeny = [\"other <2\"]\n",
+        "test",
+    )
+    .unwrap();
+    let violations = ferro.policy_violations(Some(&policy)).unwrap();
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].package, "tool");
+    ferro.policy_apply(&policy).unwrap();
+    assert!(ferro.policy_file().is_file());
+
+    let refused =
+        |ferro: &mut Ferro, name: &str| match install(ferro, &[name], InstallOptions::default()) {
+            Err(Error::Policy { reason, .. }) => reason,
+            other => panic!("{name}: {other:?}"),
+        };
+    assert!(refused(&mut ferro, "other").contains("denied by the policy (`other <2`)"));
+    assert!(refused(&mut ferro, "beta").contains("pre-release"));
+    // The audit and doctor say what is installed against it.
+    let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
+    assert!(
+        audit
+            .notes
+            .iter()
+            .any(|n| n.contains("denied by the policy")),
+        "{:?}",
+        audit.notes
+    );
+    assert!(
+        ferro
+            .doctor()
+            .iter()
+            .any(|c| c.name == "policy" && c.status == Status::Warning)
+    );
+
+    // Unsigned registries, other machines.
+    let strict = Policy::parse("[security]\nrequire_signed_registry = true\n", "test").unwrap();
+    ferro.policy_apply(&strict).unwrap();
+    assert!(refused(&mut ferro, "other").contains("requires signed registries"));
+    let elsewhere = if ferro.platform.to_string().ends_with("aarch64") {
+        "x86_64"
+    } else {
+        "aarch64"
+    };
+    let other_machine =
+        Policy::parse(&format!("[platforms]\narch = [\"{elsewhere}\"]\n"), "test").unwrap();
+    ferro.policy_apply(&other_machine).unwrap();
+    assert!(refused(&mut ferro, "other").contains("allows only the processors"));
+
+    // A policy that would weaken FERRO, or says nonsense, is refused.
+    assert!(matches!(
+        Policy::parse("[security]\nrequire_checksum = false\n", "test"),
+        Err(Error::PolicyFile { .. })
+    ));
+    assert!(Policy::parse("[platforms]\narch = [\"sparc\"]\n", "test").is_err());
+    assert!(Policy::parse("[nope]\n", "test").is_err());
+    ferro.policy_clear().unwrap();
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+}
