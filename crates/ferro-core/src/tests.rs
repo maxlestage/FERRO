@@ -3200,3 +3200,86 @@ fn self_update_refuses_a_download_that_is_not_the_one_published() {
     assert!(error.contains("published SHA-256"), "{error}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "in use");
 }
+
+// ----- ferro formula bump ---------------------------------------------------------
+
+#[test]
+fn a_formula_is_brought_to_the_latest_release() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let new_archive = ferro_testkit::tool_archive("tool", "2.0.0");
+    let mut formula = String::from(
+        "schema = 1\n\n[package]\nname = \"tool\"\nversion = \"1.0.0\"\ndescription = \"A tool\"\nhomepage = \"https://example.org\"\nrepository = \"https://github.com/someone/tool\"\nlicense = \"MIT\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n",
+    );
+    for (os, arch) in [
+        ("macos", "aarch64"),
+        ("macos", "x86_64"),
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+    ] {
+        let url = world.server.url(&format!(
+            "/someone/tool/releases/download/v1.0.0/tool-1.0.0-{os}-{arch}.tar.gz"
+        ));
+        world.server.serve(
+            &format!("/someone/tool/releases/download/v2.0.0/tool-2.0.0-{os}-{arch}.tar.gz"),
+            new_archive.clone(),
+        );
+        formula.push_str(&format!(
+            "\n[[binary]]\nos = \"{os}\"\narch = \"{arch}\"\nurl = \"{url}\"\nsha256 = \"{}\"\nstrip_components = 1\n",
+            "0".repeat(64)
+        ));
+    }
+    formula.push_str("\n[install]\nbin = [\"bin/tool\"]\n");
+    let file = world.dir.path().join("tool.toml");
+    std::fs::write(&file, &formula).unwrap();
+    let github = world.server.url("");
+    world
+        .server
+        .serve("/someone/tool/releases/tag/v2.0.0", "release page");
+    world.server.redirect(
+        "/someone/tool/releases/latest",
+        &world.server.url("/someone/tool/releases/tag/v2.0.0"),
+    );
+
+    let check = ferro.formula_bump(&file, None, true, &github).unwrap();
+    assert_eq!(
+        (check.status, check.to.as_deref()),
+        ("available", Some("2.0.0"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        formula,
+        "--check writes nothing"
+    );
+
+    let bump = ferro.formula_bump(&file, None, false, &github).unwrap();
+    assert_eq!((bump.status, bump.artifacts), ("updated", 4));
+    let bumped = ferro_formula::load(&file).unwrap();
+    assert_eq!(bumped.package.version, "2.0.0");
+    let digest = ferro_testkit::sha256(&new_archive);
+    for binary in &bumped.binaries {
+        assert!(binary.url.contains("/v2.0.0/tool-2.0.0-"), "{}", binary.url);
+        assert_eq!(binary.sha256, digest);
+    }
+    assert_eq!(
+        ferro
+            .formula_bump(&file, None, false, &github)
+            .unwrap()
+            .status,
+        "current"
+    );
+
+    // A release whose artifacts are missing leaves the formula as it was.
+    world
+        .server
+        .serve("/someone/tool/releases/tag/v3.0.0", "release page");
+    world.server.redirect(
+        "/someone/tool/releases/latest",
+        &world.server.url("/someone/tool/releases/tag/v3.0.0"),
+    );
+    let before = std::fs::read_to_string(&file).unwrap();
+    let skipped = ferro.formula_bump(&file, None, false, &github).unwrap();
+    assert_eq!(skipped.status, "skipped");
+    assert!(skipped.reason.unwrap().contains("404"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+}

@@ -40,12 +40,12 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.36.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.37.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
 > los proyectos las publican, y audita lo que instaló. Toda la especificación
-> está realizada; su catálogo oficial tiene 26 paquetes, y prepara varios paquetes a la vez
+> está realizada; su catálogo oficial tiene 93 paquetes, mantenidos al día por la CI, y prepara varios paquetes a la vez
 > ([medido](docs/development/README.md#measurements); ver la
 > [hoja de ruta](docs/development/README.md#roadmap-from-015)).
 
@@ -95,7 +95,9 @@ ferro doctor
 
 El [script](scripts/install.sh) descarga el binario construido para tu máquina
 (estático en Linux: cualquier distribución), comprueba su SHA-256 y lo pone en
-`~/.ferro/bin`; vuelve a ejecutarlo para actualizar. Los binarios son los que la CI
+`~/.ferro/bin`. Después,
+`ferro self update` actualiza FERRO, tras comprobar que la CI de FERRO firmó el nuevo
+binario (Sigstore). Los binarios son los que la CI
 construyó y probó en las cuatro plataformas. Si Heroku no responde, el script recurre al
 espejo de GitHub Pages, donde también está: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`. Desde el código fuente, con Rust:
 `cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.

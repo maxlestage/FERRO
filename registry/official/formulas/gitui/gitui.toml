@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "gitui"
+version = "0.28.1"
+description = "A blazing fast terminal UI for Git"
+homepage = "https://github.com/gitui-org/gitui"
+repository = "https://github.com/gitui-org/gitui"
+license = "MIT"
+categories = ["git", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/gitui-org/gitui/releases/download/v0.28.1/gitui-mac.tar.gz"
+sha256 = "3b519a593383841289361bacf579d4a222169aa7ebbdeae6cc449d488d8bb967"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/gitui-org/gitui/releases/download/v0.28.1/gitui-mac-x86.tar.gz"
+sha256 = "27e2f558ca7ebbc7b5fc4c1f61285355d2ea4735610e906579e5b3c8736e7685"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/gitui-org/gitui/releases/download/v0.28.1/gitui-linux-x86_64.tar.gz"
+sha256 = "f6149b9ae203397158b0c89c13cfde718e7121d3d3cd2ebc597f93d6628d9b5b"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/gitui-org/gitui/releases/download/v0.28.1/gitui-linux-aarch64.tar.gz"
+sha256 = "2a640da05b73e9152a7bf92bfd7c23acd9d60438f4f2cabb62357014a5fd7c28"
+
+[install]
+bin = ["gitui"]
+
+[test]
+commands = ["gitui --version"]

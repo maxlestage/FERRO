@@ -222,12 +222,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 14],
+    pub roadmap: [(&'static str, &'static str, &'static str); 17],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 36],
+    pub history_list: [(&'static str, &'static str); 37],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -280,7 +280,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.36 · 26 packages",
+    status: "Version 0.37 · 93 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -407,7 +407,7 @@ pub const EN: Texts = Texts {
     commands_aria: "FERRO commands",
     catalog: Head {
         label: "Catalog",
-        title: "26 packages, verified on four platforms.",
+        title: "93 packages, verified on four platforms.",
         lead: "The official catalog, built into ferro: every artifact checked against its SHA-256, every package installed and run by the CI on macOS and Linux, Intel and ARM.",
     },
     catalog_search: "Search packages…",
@@ -460,7 +460,7 @@ pub const EN: Texts = Texts {
     ],
     steps: ["Resolve", "Download", "Verify", "Install"],
     get_title: "Get FERRO",
-    get_note: "No Rust, no Cargo, no root: the script downloads the binary for your machine (macOS or Linux, x86_64 or ARM64), checks its SHA-256 and puts it in ~/.ferro/bin. Run it again to update. FERRO is proprietary.",
+    get_note: "No Rust, no Cargo, no root: the script downloads the binary for your machine (macOS or Linux, x86_64 or ARM64), checks its SHA-256 and puts it in ~/.ferro/bin. Then ferro self update updates FERRO, signed by its CI. FERRO is proprietary software.",
     get: Get {
         nav: "Install",
         cta: "Install FERRO",
@@ -500,7 +500,7 @@ pub const EN: Texts = Texts {
         ],
         archive: "Archive",
         update_title: "Update",
-        update: "Run the script again: it replaces the binary; your packages and settings stay. ferro version says which one you have.",
+        update: "ferro self update installs the newest FERRO once it has checked its SHA-256 and that FERRO's CI signed it; the previous binary is kept. Running the script again also works. Your packages and settings stay; ferro version says which one you have.",
         uninstall_title: "Uninstall",
         uninstall: "Stop the services you started (ferro services list), then remove ~/.ferro, with everything FERRO installed, and the PATH line.",
         elsewhere: "If this address does not answer, the same script is also at:",
@@ -760,12 +760,12 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Twenty-five phases done: FERRO explains, recovers, proves, isolates, governs and follows your directories.",
-        lead: "Version 0.36: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Twenty-seven phases done: FERRO explains, recovers, proves, isolates, governs, follows your directories and updates itself, signed.",
+        lead: "Version 0.37: the whole specification is implemented, from the installer to the interface in the terminal, with 93 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
-        "42 commands, text or JSON output, completions for five shells",
-        "26 official packages, community registries, signed or not",
+        "43 commands, text or JSON output, completions for five shells",
+        "93 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
         "SHA-256, Ed25519, audit, trust policies",
@@ -777,7 +777,7 @@ pub const EN: Texts = Texts {
         (
             "11 · Catalog",
             "Done",
-            "26 official packages, each verified and installed by the CI on four platforms.",
+            "93 official packages, each verified and installed by the CI on four platforms, brought to their latest release every week.",
         ),
         (
             "12 · Site v2",
@@ -820,6 +820,16 @@ pub const EN: Texts = Texts {
             "Every task, step by step, with its commands to copy, in three languages.",
         ),
         (
+            "20 · FERRO, signed",
+            "Done",
+            "Every binary signed by the CI with Sigstore; ferro self update installs only what the CI of FERRO signed.",
+        ),
+        (
+            "21 · Catalog",
+            "Done",
+            "93 packages, each installed and run on four platforms, brought to their latest release every week by the CI.",
+        ),
+        (
             "23 · Intelligence",
             "Done",
             "doctor looks around FERRO and proposes fixes; why explains each package; --explain tells each step before it runs.",
@@ -843,6 +853,11 @@ pub const EN: Texts = Texts {
             "28 · Per directory",
             "Done",
             "ferro use chooses the version of a package for a directory; with the shell hook, the commands follow as you change directory.",
+        ),
+        (
+            "22 · Second mirror",
+            "In progress",
+            "A Cloudflare mirror in front of Heroku, for an address that answers even when Heroku sleeps.",
         ),
     ],
     platforms: Head {
@@ -981,11 +996,15 @@ pub const EN: Texts = Texts {
             "0.36",
             "Versions per directory: ferro use writes ferro.toml, the shell hook makes the commands follow, an upgrade keeps the versions in use.",
         ),
+        (
+            "0.37",
+            "Binaries of FERRO signed by its CI and ferro self update; 93 packages, kept up to date every week by the CI (ferro formula bump).",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.36.",
+        lead: "Short answers, true to FERRO 0.37.",
     },
     faq_list: [
         (
@@ -1101,7 +1120,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.36 · 26 paquets",
+    status: "Version 0.37 · 93 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif en Rust",
@@ -1228,18 +1247,52 @@ pub const FR: Texts = Texts {
     commands_aria: "Commandes de FERRO",
     catalog: Head {
         label: "Catalogue",
-        title: "26 paquets, vérifiés sur quatre plateformes.",
+        title: "93 paquets, vérifiés sur quatre plateformes.",
         lead: "Le catalogue officiel, intégré à ferro : chaque artefact vérifié par son SHA-256, chaque paquet installé et exécuté par la CI sur macOS et Linux, Intel et ARM.",
     },
     catalog_search: "Chercher un paquet…",
     catalog_descriptions: &[
         (
+            "age",
+            "Un outil de chiffrement de fichiers simple, moderne et sûr",
+        ),
+        (
+            "atuin",
+            "Un historique du shell magique, synchronisé et consultable",
+        ),
+        (
             "bat",
             "Un clone de cat avec coloration syntaxique et intégration Git",
         ),
         (
+            "biome",
+            "Un formateur et analyseur de code rapide pour JavaScript, TypeScript, JSON et CSS",
+        ),
+        (
             "bottom",
             "Un moniteur graphique des processus et du système, dans le terminal",
+        ),
+        (
+            "buf",
+            "Une boîte à outils pour analyser, formater et générer du code à partir de Protocol Buffers",
+        ),
+        (
+            "bun",
+            "Un environnement d'exécution JavaScript rapide, avec bundler, lanceur de tests et gestionnaire de paquets",
+        ),
+        ("caddy", "Un serveur web rapide avec HTTPS automatique"),
+        (
+            "chezmoi",
+            "Gère vos fichiers de configuration (dotfiles) sur plusieurs machines, en toute sécurité",
+        ),
+        ("cloudflared", "Le client de Cloudflare Tunnel"),
+        (
+            "cosign",
+            "Signe et vérifie des conteneurs et d'autres artefacts",
+        ),
+        (
+            "croc",
+            "Envoie des fichiers d'un ordinateur à un autre, facilement et en toute sécurité",
         ),
         (
             "delta",
@@ -1250,27 +1303,162 @@ pub const FR: Texts = Texts {
             "Un environnement d'exécution moderne pour JavaScript et TypeScript",
         ),
         (
+            "difftastic",
+            "Un outil de diff structurel qui comprend la syntaxe",
+        ),
+        (
+            "direnv",
+            "Charge et décharge des variables d'environnement selon le dossier courant",
+        ),
+        ("dive", "Explore les couches d'une image Docker"),
+        (
+            "dprint",
+            "Une plateforme de formatage de code configurable et extensible par greffons",
+        ),
+        (
+            "dua-cli",
+            "Visualise l'occupation du disque et supprime les données inutiles, rapidement",
+        ),
+        (
+            "duf",
+            "L'occupation et l'espace libre des disques, avec un affichage plus lisible",
+        ),
+        (
             "dust",
             "Une version plus intuitive de du, pour voir ce qui prend de la place",
         ),
         ("eza", "Un remplaçant moderne de ls"),
         ("fd", "Une alternative simple, rapide et agréable à find"),
         (
+            "fnm",
+            "Un gestionnaire de versions de Node.js, simple et rapide",
+        ),
+        (
             "fzf",
             "Un sélecteur à recherche approximative en ligne de commande",
         ),
+        (
+            "git-cliff",
+            "Un générateur de journal des modifications pour Git, très personnalisable",
+        ),
+        (
+            "gitleaks",
+            "Trouve les secrets dans les dépôts Git et les fichiers",
+        ),
+        (
+            "gitui",
+            "Une interface ultrarapide pour Git, dans le terminal",
+        ),
+        (
+            "glow",
+            "Affiche du Markdown en ligne de commande, avec style",
+        ),
         ("go", "Le langage Go : compilateur et outils"),
+        (
+            "golangci-lint",
+            "Un lanceur rapide d'analyseurs de code pour Go",
+        ),
+        (
+            "goreleaser",
+            "Compile, empaquette et publie des versions, simplement",
+        ),
+        (
+            "grype",
+            "Un détecteur de vulnérabilités pour les images de conteneurs et les systèmes de fichiers",
+        ),
+        ("gum", "Un outil pour des scripts shell élégants"),
+        ("hexyl", "Un visualiseur hexadécimal en ligne de commande"),
+        (
+            "hurl",
+            "Exécute et teste des requêtes HTTP écrites en texte brut",
+        ),
         (
             "hyperfine",
             "Un outil de mesure de performances en ligne de commande",
+        ),
+        (
+            "jaq",
+            "Un clone de jq axé sur la justesse, la rapidité et la simplicité",
+        ),
+        (
+            "jj",
+            "Un gestionnaire de versions compatible avec Git, simple et puissant",
         ),
         ("jq", "Un outil de traitement JSON en ligne de commande"),
         (
             "just",
             "Une façon pratique d'enregistrer et de lancer les commandes d'un projet",
         ),
+        (
+            "k6",
+            "Un outil de tests de charge, programmable en JavaScript",
+        ),
+        (
+            "k9s",
+            "Une interface en terminal pour gérer des clusters Kubernetes",
+        ),
+        (
+            "lazydocker",
+            "Une interface simple pour Docker et Docker Compose, dans le terminal",
+        ),
         ("lazygit", "Une interface simple pour git, dans le terminal"),
+        ("lf", "Un gestionnaire de fichiers dans le terminal"),
+        (
+            "lsd",
+            "La commande ls nouvelle génération, avec couleurs et icônes",
+        ),
+        ("mdbook", "Crée des livres à partir de fichiers Markdown"),
+        (
+            "micro",
+            "Un éditeur de texte moderne et intuitif, dans le terminal",
+        ),
+        (
+            "miller",
+            "Comme awk, sed, cut, join et sort, pour CSV, TSV et JSON",
+        ),
+        (
+            "mise",
+            "Outils de développement, variables d'environnement et tâches, en un seul outil",
+        ),
+        (
+            "moor",
+            "Un afficheur agréable à utiliser, pensé pour les humains",
+        ),
+        (
+            "neovim",
+            "Un éditeur de texte dérivé de Vim, axé sur l'extensibilité et la facilité d'utilisation",
+        ),
+        (
+            "nushell",
+            "Un nouveau type de shell, construit autour de données structurées",
+        ),
+        (
+            "oha",
+            "Un générateur de charge HTTP avec une interface dans le terminal",
+        ),
+        (
+            "opentofu",
+            "Décrit et provisionne une infrastructure cloud sous forme de code",
+        ),
+        (
+            "ouch",
+            "Compression et décompression sans douleur, dans le terminal",
+        ),
+        (
+            "ov",
+            "Un afficheur pour le terminal, riche en fonctionnalités",
+        ),
+        ("pandoc", "Un convertisseur de documents universel"),
+        (
+            "pastel",
+            "Génère, analyse, convertit et manipule des couleurs",
+        ),
         ("procs", "Un remplaçant moderne de ps"),
+        ("protoc", "Le compilateur de Protocol Buffers"),
+        (
+            "rclone",
+            "Synchronise fichiers et dossiers avec le stockage dans le cloud",
+        ),
         (
             "ripgrep",
             "Cherche récursivement un motif (regex) dans des dossiers",
@@ -1279,19 +1467,65 @@ pub const FR: Texts = Texts {
             "ruff",
             "Un analyseur de code et formateur Python extrêmement rapide",
         ),
+        ("sccache", "Un cache de compilation partagé, comme ccache"),
+        ("sd", "Une commande intuitive de recherche et remplacement"),
+        (
+            "shellcheck",
+            "Un outil d'analyse statique pour les scripts shell",
+        ),
+        ("shfmt", "Un formateur de scripts shell"),
+        ("sops", "Un outil simple et souple pour gérer des secrets"),
         (
             "starship",
             "L'invite minimale, rapide et personnalisable pour tous les shells",
         ),
         (
+            "step",
+            "Une boîte à outils pour travailler avec une infrastructure à clés publiques",
+        ),
+        ("stylua", "Un formateur de code Lua aux choix tranchés"),
+        (
+            "syft",
+            "Génère une nomenclature logicielle (SBOM) à partir d'images de conteneurs et de systèmes de fichiers",
+        ),
+        (
+            "tailspin",
+            "Un outil de coloration des fichiers de journaux",
+        ),
+        (
+            "task",
+            "Un lanceur de tâches, alternative plus simple à Make",
+        ),
+        (
             "tealdeer",
             "Des pages de manuel simplifiées, écrites par la communauté (tldr)",
+        ),
+        (
+            "television",
+            "Un sélecteur à recherche approximative rapide et personnalisable, pour le terminal",
         ),
         ("tokei", "Compte les lignes de code d'un projet, rapidement"),
         ("tree", "Affiche le contenu des dossiers sous forme d'arbre"),
         (
+            "trivy",
+            "Trouve les vulnérabilités, erreurs de configuration et secrets dans les conteneurs et le code",
+        ),
+        ("typos", "Un correcteur orthographique pour le code source"),
+        (
+            "typst",
+            "Un système de composition de documents à balisage, puissant et facile à apprendre",
+        ),
+        (
             "uv",
             "Un gestionnaire de paquets et de projets Python extrêmement rapide",
+        ),
+        (
+            "vale",
+            "Un correcteur de style pour la prose, qui comprend la syntaxe",
+        ),
+        (
+            "wasmtime",
+            "Un environnement d'exécution rapide et sûr pour WebAssembly",
         ),
         (
             "watchexec",
@@ -1306,8 +1540,16 @@ pub const FR: Texts = Texts {
             "Un gestionnaire de fichiers rapide, dans le terminal",
         ),
         (
+            "yq",
+            "Un outil portable de traitement YAML, JSON et XML en ligne de commande",
+        ),
+        (
             "zellij",
             "Un espace de travail et multiplexeur pour le terminal",
+        ),
+        (
+            "zola",
+            "Un générateur de sites statiques rapide, en un seul binaire",
         ),
         (
             "zoxide",
@@ -1359,7 +1601,7 @@ pub const FR: Texts = Texts {
     ],
     steps: ["Résoudre", "Télécharger", "Vérifier", "Installer"],
     get_title: "Obtenir FERRO",
-    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire adapté à votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Relancez-le pour mettre à jour. FERRO est un logiciel propriétaire.",
+    get_note: "Ni Rust, ni Cargo, ni root : le script télécharge le binaire adapté à votre machine (macOS ou Linux, x86_64 ou ARM64), vérifie son SHA-256 et le place dans ~/.ferro/bin. Ensuite, ferro self update met FERRO à jour, signé par sa CI. FERRO est un logiciel propriétaire.",
     get: Get {
         nav: "Installer",
         cta: "Installer FERRO",
@@ -1399,7 +1641,7 @@ pub const FR: Texts = Texts {
         ],
         archive: "Archive",
         update_title: "Mettre à jour",
-        update: "Relancez le script : il remplace le binaire ; vos paquets et réglages sont conservés. ferro version indique la version installée.",
+        update: "ferro self update installe le FERRO le plus récent après avoir vérifié son SHA-256 et que la CI de FERRO l'a signé ; l'ancien binaire est gardé. Relancer le script marche aussi. Vos paquets et réglages sont conservés ; ferro version indique la version installée.",
         uninstall_title: "Désinstaller",
         uninstall: "Arrêtez les services que vous avez lancés (ferro services list), puis supprimez ~/.ferro, avec tout ce que FERRO a installé, et la ligne du PATH.",
         elsewhere: "Si cette adresse ne répond pas, le même script se trouve aussi à :",
@@ -1662,12 +1904,12 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Vingt-cinq phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre et suit vos dossiers.",
-        lead: "Version 0.36 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
+        title: "Vingt-sept phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre, suit vos dossiers et se met à jour, signé.",
+        lead: "Version 0.37 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 93 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
     },
     product_roles: [
-        "42 commandes, sortie texte ou JSON, complétion pour cinq shells",
-        "26 paquets officiels, registres communautaires, signés ou non",
+        "43 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "93 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
         "SHA-256, Ed25519, audit, politiques de confiance",
@@ -1679,7 +1921,7 @@ pub const FR: Texts = Texts {
         (
             "11 · Catalogue",
             "Fait",
-            "26 paquets officiels, chacun vérifié et installé par la CI sur quatre plateformes.",
+            "93 paquets officiels, chacun vérifié et installé par la CI sur quatre plateformes, amené chaque semaine à sa dernière version.",
         ),
         (
             "12 · Site v2",
@@ -1722,6 +1964,16 @@ pub const FR: Texts = Texts {
             "Chaque tâche, pas à pas, avec ses commandes à copier, en trois langues.",
         ),
         (
+            "20 · FERRO signé",
+            "Fait",
+            "Chaque binaire signé par la CI avec Sigstore ; ferro self update n'installe que ce que la CI de FERRO a signé.",
+        ),
+        (
+            "21 · Catalogue",
+            "Fait",
+            "93 paquets, chacun installé et exécuté sur quatre plateformes, amenés chaque semaine à leur dernière version par la CI.",
+        ),
+        (
             "23 · Intelligence",
             "Fait",
             "doctor regarde autour de FERRO et propose des corrections ; why explique chaque paquet ; --explain dit chaque étape avant qu'elle n'ait lieu.",
@@ -1745,6 +1997,11 @@ pub const FR: Texts = Texts {
             "28 · Par dossier",
             "Fait",
             "ferro use choisit la version d'un paquet pour un dossier ; avec le hook du shell, les commandes suivent quand on change de dossier.",
+        ),
+        (
+            "22 · Second miroir",
+            "En cours",
+            "Un miroir Cloudflare devant Heroku, pour une adresse qui répond même quand Heroku dort.",
         ),
     ],
     platforms: Head {
@@ -1892,11 +2149,15 @@ pub const FR: Texts = Texts {
             "0.36",
             "Des versions par dossier : ferro use écrit ferro.toml, le hook du shell fait suivre les commandes, une mise à niveau garde les versions utilisées.",
         ),
+        (
+            "0.37",
+            "Des binaires de FERRO signés par sa CI et ferro self update ; 93 paquets, tenus à jour chaque semaine par la CI (ferro formula bump).",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.36.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.37.",
     },
     faq_list: [
         (
@@ -2017,7 +2278,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.36 · 26 paquetes",
+    status: "Versión 0.37 · 93 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2144,18 +2405,49 @@ pub const ES: Texts = Texts {
     commands_aria: "Comandos de FERRO",
     catalog: Head {
         label: "Catálogo",
-        title: "26 paquetes, verificados en cuatro plataformas.",
+        title: "93 paquetes, verificados en cuatro plataformas.",
         lead: "El catálogo oficial, integrado en ferro: cada artefacto comprobado con su SHA-256, cada paquete instalado y ejecutado por la CI en macOS y Linux, Intel y ARM.",
     },
     catalog_search: "Buscar un paquete…",
     catalog_descriptions: &[
         (
+            "age",
+            "Una herramienta de cifrado de archivos sencilla, moderna y segura",
+        ),
+        (
+            "atuin",
+            "Un historial de la shell mágico, sincronizado y con búsqueda",
+        ),
+        (
             "bat",
             "Un clon de cat con resaltado de sintaxis e integración con Git",
         ),
         (
+            "biome",
+            "Un formateador y analizador de código (linter) rápido para JavaScript, TypeScript, JSON y CSS",
+        ),
+        (
             "bottom",
             "Un monitor gráfico de procesos y del sistema, en la terminal",
+        ),
+        (
+            "buf",
+            "Un conjunto de herramientas para analizar, formatear y generar código a partir de Protocol Buffers",
+        ),
+        (
+            "bun",
+            "Un entorno de ejecución de JavaScript rápido, con empaquetador, ejecutor de pruebas y gestor de paquetes",
+        ),
+        ("caddy", "Un servidor web rápido con HTTPS automático"),
+        (
+            "chezmoi",
+            "Gestiona tus archivos de configuración (dotfiles) en varias máquinas, de forma segura",
+        ),
+        ("cloudflared", "El cliente de Cloudflare Tunnel"),
+        ("cosign", "Firma y verifica contenedores y otros artefactos"),
+        (
+            "croc",
+            "Envía archivos entre dos ordenadores, de forma fácil y segura",
         ),
         (
             "delta",
@@ -2166,24 +2458,147 @@ pub const ES: Texts = Texts {
             "Un entorno de ejecución moderno para JavaScript y TypeScript",
         ),
         (
+            "difftastic",
+            "Una herramienta de diff estructural que entiende la sintaxis",
+        ),
+        (
+            "direnv",
+            "Carga y descarga variables de entorno según la carpeta actual",
+        ),
+        ("dive", "Explora las capas de una imagen de Docker"),
+        (
+            "dprint",
+            "Una plataforma de formateo de código configurable y ampliable con plugins",
+        ),
+        (
+            "dua-cli",
+            "Muestra el uso del disco y borra los datos que sobran, rápidamente",
+        ),
+        (
+            "duf",
+            "El uso y el espacio libre de los discos, con una salida más clara",
+        ),
+        (
             "dust",
             "Una versión más intuitiva de du, para ver qué ocupa espacio",
         ),
         ("eza", "Un sustituto moderno de ls"),
         ("fd", "Una alternativa sencilla, rápida y cómoda a find"),
+        (
+            "fnm",
+            "Un gestor de versiones de Node.js, sencillo y rápido",
+        ),
         ("fzf", "Un buscador difuso para la línea de comandos"),
+        (
+            "git-cliff",
+            "Un generador de registros de cambios para Git, muy personalizable",
+        ),
+        (
+            "gitleaks",
+            "Encuentra secretos en repositorios Git y archivos",
+        ),
+        ("gitui", "Una interfaz rapidísima para Git, en la terminal"),
+        (
+            "glow",
+            "Muestra Markdown en la línea de comandos, con estilo",
+        ),
         ("go", "El lenguaje Go: compilador y herramientas"),
+        (
+            "golangci-lint",
+            "Un ejecutor rápido de analizadores de código (linters) para Go",
+        ),
+        (
+            "goreleaser",
+            "Compila, empaqueta y publica versiones, de forma sencilla",
+        ),
+        (
+            "grype",
+            "Un escáner de vulnerabilidades para imágenes de contenedores y sistemas de archivos",
+        ),
+        ("gum", "Una herramienta para scripts de shell vistosos"),
+        ("hexyl", "Un visor hexadecimal para la línea de comandos"),
+        (
+            "hurl",
+            "Ejecuta y prueba peticiones HTTP escritas en texto plano",
+        ),
         (
             "hyperfine",
             "Una herramienta de medición de rendimiento en la línea de comandos",
+        ),
+        (
+            "jaq",
+            "Un clon de jq centrado en la corrección, la velocidad y la sencillez",
+        ),
+        (
+            "jj",
+            "Un sistema de control de versiones compatible con Git, sencillo y potente",
         ),
         ("jq", "Un procesador de JSON en la línea de comandos"),
         (
             "just",
             "Una forma práctica de guardar y ejecutar los comandos de un proyecto",
         ),
+        (
+            "k6",
+            "Una herramienta de pruebas de carga, programable en JavaScript",
+        ),
+        (
+            "k9s",
+            "Una interfaz de terminal para gestionar clústeres de Kubernetes",
+        ),
+        (
+            "lazydocker",
+            "Una interfaz sencilla para Docker y Docker Compose, en la terminal",
+        ),
         ("lazygit", "Una interfaz sencilla para git, en la terminal"),
+        ("lf", "Un gestor de archivos en la terminal"),
+        (
+            "lsd",
+            "El comando ls de nueva generación, con colores e iconos",
+        ),
+        ("mdbook", "Crea libros a partir de archivos Markdown"),
+        (
+            "micro",
+            "Un editor de texto moderno e intuitivo, en la terminal",
+        ),
+        (
+            "miller",
+            "Como awk, sed, cut, join y sort, para CSV, TSV y JSON",
+        ),
+        (
+            "mise",
+            "Herramientas de desarrollo, variables de entorno y tareas, en una sola herramienta",
+        ),
+        ("moor", "Un paginador cómodo de usar, pensado para personas"),
+        (
+            "neovim",
+            "Un editor de texto basado en Vim, centrado en la extensibilidad y la facilidad de uso",
+        ),
+        (
+            "nushell",
+            "Un nuevo tipo de shell, basado en datos estructurados",
+        ),
+        (
+            "oha",
+            "Un generador de carga HTTP con interfaz en la terminal",
+        ),
+        (
+            "opentofu",
+            "Declara y aprovisiona infraestructura en la nube como código",
+        ),
+        (
+            "ouch",
+            "Compresión y descompresión sin complicaciones, en la terminal",
+        ),
+        ("ov", "Un paginador para la terminal, con muchas funciones"),
+        ("pandoc", "Un conversor universal de documentos"),
+        ("pastel", "Genera, analiza, convierte y manipula colores"),
         ("procs", "Un sustituto moderno de ps"),
+        ("protoc", "El compilador de Protocol Buffers"),
+        (
+            "rclone",
+            "Sincroniza archivos y carpetas con el almacenamiento en la nube",
+        ),
         (
             "ripgrep",
             "Busca recursivamente un patrón (regex) en carpetas",
@@ -2193,12 +2608,47 @@ pub const ES: Texts = Texts {
             "Un analizador de código (linter) y formateador de Python extremadamente rápido",
         ),
         (
+            "sccache",
+            "Una caché de compilación compartida, como ccache",
+        ),
+        ("sd", "Un comando intuitivo para buscar y reemplazar"),
+        (
+            "shellcheck",
+            "Una herramienta de análisis estático para scripts de shell",
+        ),
+        ("shfmt", "Un formateador de scripts de shell"),
+        (
+            "sops",
+            "Una herramienta sencilla y flexible para gestionar secretos",
+        ),
+        (
             "starship",
             "El indicador de línea de comandos (prompt) mínimo, rápido y personalizable para cualquier shell",
         ),
         (
+            "step",
+            "Un conjunto de herramientas para trabajar con una infraestructura de clave pública",
+        ),
+        (
+            "stylua",
+            "Un formateador de código Lua con un estilo definido",
+        ),
+        (
+            "syft",
+            "Genera una lista de materiales de software (SBOM) a partir de imágenes de contenedores y sistemas de archivos",
+        ),
+        ("tailspin", "Un resaltador de archivos de registro (logs)"),
+        (
+            "task",
+            "Un ejecutor de tareas, una alternativa más sencilla a Make",
+        ),
+        (
             "tealdeer",
             "Páginas de manual simplificadas, escritas por la comunidad (tldr)",
+        ),
+        (
+            "television",
+            "Un buscador difuso rápido y personalizable, para la terminal",
         ),
         (
             "tokei",
@@ -2209,8 +2659,25 @@ pub const ES: Texts = Texts {
             "Muestra el contenido de las carpetas en forma de árbol",
         ),
         (
+            "trivy",
+            "Encuentra vulnerabilidades, errores de configuración y secretos en contenedores y código",
+        ),
+        ("typos", "Un corrector ortográfico para el código fuente"),
+        (
+            "typst",
+            "Un sistema de composición tipográfica basado en marcado, potente y fácil de aprender",
+        ),
+        (
             "uv",
             "Un gestor de paquetes y proyectos de Python extremadamente rápido",
+        ),
+        (
+            "vale",
+            "Un corrector de estilo para textos, que entiende la sintaxis",
+        ),
+        (
+            "wasmtime",
+            "Un entorno de ejecución rápido y seguro para WebAssembly",
         ),
         ("watchexec", "Ejecuta un comando cuando cambian archivos"),
         (
@@ -2219,8 +2686,16 @@ pub const ES: Texts = Texts {
         ),
         ("yazi", "Un gestor de archivos rápido, en la terminal"),
         (
+            "yq",
+            "Un procesador portátil de YAML, JSON y XML en la línea de comandos",
+        ),
+        (
             "zellij",
             "Un espacio de trabajo y multiplexor para la terminal",
+        ),
+        (
+            "zola",
+            "Un generador de sitios estáticos rápido, en un único binario",
         ),
         (
             "zoxide",
@@ -2275,7 +2750,7 @@ pub const ES: Texts = Texts {
     ],
     steps: ["Resolver", "Descargar", "Verificar", "Instalar"],
     get_title: "Obtener FERRO",
-    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Vuelve a ejecutarlo para actualizar. FERRO es software propietario.",
+    get_note: "Sin Rust, sin Cargo, sin root: el script descarga el binario de tu máquina (macOS o Linux, x86_64 o ARM64), comprueba su SHA-256 y lo pone en ~/.ferro/bin. Después, ferro self update actualiza FERRO, firmado por su CI. FERRO es software propietario.",
     get: Get {
         nav: "Instalar",
         cta: "Instalar FERRO",
@@ -2315,7 +2790,7 @@ pub const ES: Texts = Texts {
         ],
         archive: "Archivo",
         update_title: "Actualizar",
-        update: "Vuelve a ejecutar el script: reemplaza el binario y conserva tus paquetes y ajustes. ferro version dice cuál tienes.",
+        update: "ferro self update instala el FERRO más reciente tras comprobar su SHA-256 y que la CI de FERRO lo firmó; el binario anterior se conserva. Volver a ejecutar el script también funciona. Tus paquetes y ajustes se conservan; ferro version dice cuál tienes.",
         uninstall_title: "Desinstalar",
         uninstall: "Detén los servicios que iniciaste (ferro services list) y borra ~/.ferro, con todo lo que FERRO instaló, y la línea del PATH.",
         elsewhere: "Si esta dirección no responde, el mismo script también está en:",
@@ -2575,12 +3050,12 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Veinticinco fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna y sigue tus directorios.",
-        lead: "Versión 0.36: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Veintisiete fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna, sigue tus directorios y se actualiza, firmado.",
+        lead: "Versión 0.37: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 93 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
-        "42 comandos, salida en texto o JSON, autocompletado para cinco shells",
-        "26 paquetes oficiales, registros comunitarios, firmados o no",
+        "43 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "93 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
         "SHA-256, Ed25519, auditoría, políticas de confianza",
@@ -2592,7 +3067,7 @@ pub const ES: Texts = Texts {
         (
             "11 · Catálogo",
             "Hecho",
-            "26 paquetes oficiales, cada uno verificado e instalado por la CI en cuatro plataformas.",
+            "93 paquetes oficiales, cada uno verificado e instalado por la CI en cuatro plataformas, llevado cada semana a su última versión.",
         ),
         (
             "12 · Sitio v2",
@@ -2635,6 +3110,16 @@ pub const ES: Texts = Texts {
             "Cada tarea, paso a paso, con sus comandos para copiar, en tres idiomas.",
         ),
         (
+            "20 · FERRO firmado",
+            "Hecho",
+            "Cada binario firmado por la CI con Sigstore; ferro self update solo instala lo que firmó la CI de FERRO.",
+        ),
+        (
+            "21 · Catálogo",
+            "Hecho",
+            "93 paquetes, cada uno instalado y ejecutado en cuatro plataformas, llevados cada semana a su última versión por la CI.",
+        ),
+        (
             "23 · Inteligencia",
             "Hecho",
             "doctor mira alrededor de FERRO y propone correcciones; why explica cada paquete; --explain cuenta cada paso antes de que ocurra.",
@@ -2658,6 +3143,11 @@ pub const ES: Texts = Texts {
             "28 · Por directorio",
             "Hecho",
             "ferro use elige la versión de un paquete para un directorio; con el hook del shell, los comandos siguen al cambiar de directorio.",
+        ),
+        (
+            "22 · Segundo espejo",
+            "En curso",
+            "Un espejo de Cloudflare delante de Heroku, para una dirección que responde incluso cuando Heroku duerme.",
         ),
     ],
     platforms: Head {
@@ -2802,11 +3292,15 @@ pub const ES: Texts = Texts {
             "0.36",
             "Versiones por directorio: ferro use escribe ferro.toml, el hook del shell hace que los comandos sigan, una actualización conserva las versiones en uso.",
         ),
+        (
+            "0.37",
+            "Binarios de FERRO firmados por su CI y ferro self update; 93 paquetes, mantenidos al día cada semana por la CI (ferro formula bump).",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.36.",
+        lead: "Respuestas breves, fieles a FERRO 0.37.",
     },
     faq_list: [
         (

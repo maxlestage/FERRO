@@ -966,6 +966,7 @@ other commands do not.
 ferro formula new <name> [--version 1.0.0] [-o file]   # <name>.toml by default
 ferro formula digest <file or https://…>               # the SHA-256 to write in it
 ferro formula check <file>...                          # exit code 1 if one is invalid
+ferro formula bump <file>... [--check] [--version V]   # the latest release of each
 ```
 
 `new` writes a formula with every section, marked `REPLACE` where it must be filled
@@ -975,6 +976,38 @@ file or downloaded over HTTPS (and thrown away). `check` applies every check of 
 supports, whether it installs a precompiled binary, builds from source, or has
 nothing to install. A formula still holding the placeholders of the template is
 refused.
+
+`bump` brings formulas to the latest release of their project on GitHub (the one
+`releases/latest` leads to: never a pre-release), or to `--version` for one formula.
+The new version replaces the old one in the formula and in the addresses of its
+artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
+formula is checked before it is written. When an artifact is not where the new
+version should put it (the project renamed its files), the formula is left as it
+was and the reason is shown. `--check` only says which formulas have a newer
+release. A formula whose repository is not on GitHub is left as it is. The CI runs
+it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
+the packages that changed are installed and run, then committed to `dev`, whose CI
+tests the four platforms before the new catalog reaches `master`.
+
+## `ferro self update [--check] [--force] [--yes]`
+
+FERRO replaces itself with the newest binary its CI built and signed, downloaded
+from where `install.sh` downloads it (Heroku first, then its mirror; or
+`FERRO_DOWNLOAD_URL` alone when it is set).
+
+```sh
+ferro self update --check     # ferro 0.36.0 here; 0.37.0 published at …
+ferro self update             # shows what it replaces, then asks
+```
+
+Nothing is replaced unless the archive has the SHA-256 published next to it, its
+signature (a build attestation made with Sigstore, `<archive>.sigstore.json`) is
+genuine, is about this very archive and was made by FERRO's CI
+(`.github/workflows/ci.yml` of its repository, on `dev` or `master`), verified
+offline against the roots of trust shipped in FERRO, and the binary runs here and
+says it is the version announced. The binary in use is then replaced in one step (a
+rename); the one it replaces is kept next to it as `ferro.previous`. A published
+version older than this one, or the same, is not installed unless `--force`.
 
 ## `ferro completions <shell>`
 
@@ -992,6 +1025,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | Variable | Effect |
 |---|---|
 | `FERRO_HOME` | The directory FERRO uses, instead of `~/.ferro` |
+| `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of Heroku and its mirror |
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
@@ -1000,6 +1034,6 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 `install`, `uninstall`, `update`, `upgrade`, `search`, `info`, `list`, `outdated`,
 `cleanup`, `autoremove`, `cache`, `pin`, `unpin`, `pins`, `tap`, `formula`, `build`
 (as `install --build-from-source`), `services`, `bundle`, `history`, `rollback`,
-`doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit` and
-`key` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
+`doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit`,
+`key` and `self update` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
 versions of a directory. The [roadmap](../development/README.md#roadmap) says what comes next.

@@ -745,6 +745,19 @@ pub enum FormulaCommand {
     /// The SHA-256 of an artifact: a file, or an HTTPS address (downloaded)
     #[command(arg_required_else_help = true)]
     Digest { source: String },
+    /// Bring formulas to the latest release of their project (GitHub): the new
+    /// version in their artifacts' addresses, each artifact downloaded and its
+    /// SHA-256 recomputed, the formula checked before it is written
+    #[command(arg_required_else_help = true)]
+    Bump {
+        files: Vec<std::path::PathBuf>,
+        /// This version rather than the latest release (one formula)
+        #[arg(long)]
+        version: Option<String>,
+        /// Only say which formulas have a newer release
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

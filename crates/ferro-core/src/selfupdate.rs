@@ -193,11 +193,11 @@ impl Ferro {
             let fetch = |name: &str, to: &Path| {
                 downloader
                     .download(&format!("{base}/{name}"), to, &mut |_, _| {})
-                    .map_err(|e| failed(format!("{name}: {e}")))
+                    .map_err(|e| e.to_string())
             };
-            let downloaded = fetch(&published.archive, &archive)?;
+            let downloaded = fetch(&published.archive, &archive).map_err(failed)?;
             let digest_file = work.join("sha256");
-            fetch(&format!("{}.sha256", published.archive), &digest_file)?;
+            fetch(&format!("{}.sha256", published.archive), &digest_file).map_err(failed)?;
             let bundle_file = work.join("sigstore.json");
             fetch(
                 &format!("{}.sigstore.json", published.archive),

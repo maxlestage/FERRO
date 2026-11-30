@@ -4,6 +4,7 @@
 
 mod attest;
 mod audit;
+mod bump;
 mod bundle;
 mod clean;
 mod diagnose;
@@ -38,6 +39,7 @@ use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, Tran
 use ferro_registry::{RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
+pub use bump::{Bump, tag_version};
 pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,

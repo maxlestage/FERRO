@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "ouch"
+version = "0.8.3"
+description = "Painless compression and decompression in the terminal"
+homepage = "https://github.com/ouch-org/ouch"
+repository = "https://github.com/ouch-org/ouch"
+license = "MIT"
+categories = ["archive", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/ouch-org/ouch/releases/download/0.8.3/ouch-aarch64-apple-darwin.tar.gz"
+sha256 = "969c1bd9105b5033cc9cac0a37c011d23482948d681b43f97c6f79311f3263d0"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/ouch-org/ouch/releases/download/0.8.3/ouch-x86_64-apple-darwin.tar.gz"
+sha256 = "c97188f4c09fb959ea0d3117781ae524431b62fcd8f1b8d19323550773cd438a"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/ouch-org/ouch/releases/download/0.8.3/ouch-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "eaab9b997a823f584557ac5f85205105ae577a4c4fbd23926b686469cfa19881"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/ouch-org/ouch/releases/download/0.8.3/ouch-aarch64-unknown-linux-musl.tar.gz"
+sha256 = "4619158de69e65e8d23147c3d8b46b116feb0259c8a1704df7d792394c2b5847"
+strip_components = 1
+
+[install]
+bin = ["ouch"]
+
+[test]
+commands = ["ouch --version"]

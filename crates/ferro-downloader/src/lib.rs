@@ -112,6 +112,38 @@ impl Downloader {
         self
     }
 
+    /// The address `url` leads to once its redirections are followed (a GitHub
+    /// `releases/latest` leads to the page of the latest release). Nothing is
+    /// downloaded: only the headers of the answer are read.
+    pub fn resolve(&self, url: &str) -> Result<String, DownloadError> {
+        check_url(url)?;
+        self.runtime.block_on(async {
+            let response = self.client.head(url).send().await.map_err(|e| {
+                let mut source: Option<&dyn std::error::Error> = Some(&e);
+                while let Some(error) = source {
+                    if let Some(InsecureTarget(target)) = error.downcast_ref::<InsecureTarget>() {
+                        return DownloadError::InsecureRedirect {
+                            url: url.to_owned(),
+                            target: target.clone(),
+                        };
+                    }
+                    source = error.source();
+                }
+                DownloadError::Network {
+                    url: url.to_owned(),
+                    message: describe(&e),
+                }
+            })?;
+            if !response.status().is_success() {
+                return Err(DownloadError::Status {
+                    url: url.to_owned(),
+                    status: response.status().as_u16(),
+                });
+            }
+            Ok(response.url().to_string())
+        })
+    }
+
     /// Downloads `url` to `destination`. `progress` is called with the bytes received
     /// so far and the total size when the server tells it.
     pub fn download(

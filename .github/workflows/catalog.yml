@@ -1,0 +1,69 @@
+# Keeps the official catalog up to date. Every Monday, each formula is brought to
+# the latest release of its project (`ferro formula bump`: the new version in the
+# addresses of its artifacts, each artifact downloaded and its SHA-256 recomputed;
+# a release whose artifacts are not where they were leaves its formula as it was).
+# The packages that changed are installed and run on Linux, then the result is
+# committed to dev, whose CI tests every platform before merging into master: the
+# next binaries of FERRO, and `ferro self update`, carry the new catalog.
+
+name: Catalog
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bump:
+    name: Bring the catalog up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Latest releases
+        run: |
+          cargo build --locked --release --bin ferro
+          export FERRO_HOME="$RUNNER_TEMP/ferro"
+          ./target/release/ferro formula bump registry/official/formulas/*/*.toml | tee "$RUNNER_TEMP/bump.txt"
+      - name: Install and run what changed
+        run: |
+          changed=$(git diff --name-only -- registry/official/formulas | cut -d / -f 4 | sort -u)
+          if [ -z "$changed" ]; then echo "Every formula is up to date."; exit 0; fi
+          # The official registry is part of the binary: built again with the new formulas.
+          cargo build --locked --release --bin ferro
+          export FERRO_HOME="$RUNNER_TEMP/fresh"
+          ./target/release/ferro install --yes $changed
+          for package in $changed; do
+            sed -n 's/^commands = \[\(.*\)\]$/\1/p' "registry/official/formulas/$package/$package.toml" |
+              tr ',' '\n' | sed 's/^ *"//; s/" *$//' |
+              while read -r command; do
+                echo "\$ $command"
+                PATH="$FERRO_HOME/bin:$PATH" sh -c "$command" | head -n 2
+              done
+          done
+      - name: Commit to dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- registry; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          updated=$(grep -- ' → ' "$RUNNER_TEMP/bump.txt" | grep -v available | sed 's/^[^a-z0-9]*//' || true)
+          git commit -q -a -m "Catalogue : paquets mis à jour" -m "$updated"
+          git push origin HEAD:dev
+          # A push made by a workflow starts no other workflow: the CI of dev, explicitly.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref dev

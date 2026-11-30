@@ -1417,6 +1417,42 @@ fn formula(
                 out.line(&digest);
             }
         }
+        FormulaCommand::Bump {
+            files,
+            version,
+            check,
+        } => {
+            if version.is_some() && files.len() > 1 {
+                eprintln!("error: --version is for one formula at a time");
+                return Ok(ExitCode::FAILURE);
+            }
+            let mut bumps = Vec::new();
+            for file in files {
+                let bump =
+                    ferro.formula_bump(file, version.as_deref(), *check, "https://github.com")?;
+                if !out.json {
+                    let to = bump.to.as_deref().unwrap_or("?");
+                    let text = match bump.status {
+                        "updated" => format!(
+                            "{} → {to} ({} artifact(s) downloaded, SHA-256 recomputed)",
+                            bump.from, bump.artifacts
+                        ),
+                        "available" => format!("{} → {to} available", bump.from),
+                        "current" => format!("{} is the latest release", bump.from),
+                        _ => format!(
+                            "{} left as it is: {}",
+                            bump.from,
+                            bump.reason.as_deref().unwrap_or("")
+                        ),
+                    };
+                    out.done(&bump.name, &text);
+                }
+                bumps.push(bump);
+            }
+            if out.json {
+                out.json(&bumps);
+            }
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

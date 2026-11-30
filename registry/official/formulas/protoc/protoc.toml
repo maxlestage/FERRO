@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "protoc"
+version = "36.2"
+description = "The Protocol Buffers compiler"
+homepage = "https://protobuf.dev"
+repository = "https://github.com/protocolbuffers/protobuf"
+license = "BSD-3-Clause"
+categories = ["protobuf", "compiler"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-osx-aarch_64.zip"
+sha256 = "9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-osx-x86_64.zip"
+sha256 = "228cc7add4616cc14ca5e80dee83209d44449a7aee95a914ae748fa374efb078"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip"
+sha256 = "121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-aarch_64.zip"
+sha256 = "8b8f18bd2b30346efbc698dd5a73dd7c805f3ef8380f6dfc95c768f3f1852f6a"
+
+[install]
+bin = ["bin/protoc"]
+
+[test]
+commands = ["protoc --version"]
