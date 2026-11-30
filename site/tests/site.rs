@@ -130,6 +130,20 @@ async fn the_home_page_presents_the_whole_project() {
                 command.name
             );
         }
+        // Versions per directory: the session, the file, the commands, the note.
+        for text in [t.versions.title, t.versions.lead, t.versions_note] {
+            assert!(html.contains(&escaped(text)), "{lang:?}: {text}");
+        }
+        for text in [
+            "ferro use go@1.26",
+            "go1.26.3",
+            "~/code/api/ferro.toml",
+            "ferro exec -- go build",
+        ] {
+            assert!(html.contains(text), "{lang:?}: {text}");
+        }
+        // Linked from the menu.
+        assert!(html.contains("#versions\""), "{lang:?}");
         // The two islands of the page, rendered on the server too.
         assert!(html.contains(r#"data-island="console""#), "{lang:?}");
         assert!(html.contains(r#"data-island="explorer""#), "{lang:?}");

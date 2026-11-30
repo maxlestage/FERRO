@@ -8,7 +8,8 @@ use super::{
 };
 use crate::brand::{icon, wordmark};
 use crate::data::{
-    BUNDLE_COMMANDS, COMMANDS, FORMULA, MODULES, PRODUCTS, SERVICE_COMMANDS, TAP_COMMANDS,
+    BUNDLE_COMMANDS, COMMANDS, FORMULA, MODULES, PRODUCTS, PROJECT_FILE, SERVICE_COMMANDS, Shell,
+    TAP_COMMANDS, VERSION_COMMANDS, VERSION_SESSION,
 };
 use crate::routes::{Page as PageKind, Route};
 
@@ -852,12 +853,107 @@ fn bundle(ctx: &Ctx) -> Element {
     )
 }
 
+// ----- Versions per directory ------------------------------------------------------------
+
+/// The bar of a window: its three dots and its title.
+fn window_bar(title: &'static str) -> Element {
+    div()
+        .class("window__bar")
+        .child(
+            span()
+                .class("window__dots")
+                .attr("aria-hidden", "true")
+                .child(i())
+                .child(i())
+                .child(i()),
+        )
+        .child(span().class("window__title").text(title))
+}
+
+fn versions(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    let file = PROJECT_FILE.iter().enumerate().map(|(n, (key, value))| {
+        let row = span().class("code__line").style(format!("--i:{n}"));
+        if value.is_empty() {
+            row.child(span().class("tok-section").text(*key))
+        } else {
+            row.child(span().class("tok-key").text(*key))
+                .text(" = ")
+                .child(span().class("tok-string").text(*value))
+        }
+    });
+    let session = VERSION_SESSION.iter().enumerate().map(|(n, (kind, text))| {
+        let line = span()
+            .class("vline")
+            .style(format!("--i:{n};--d:{}ms", n * 260));
+        match kind {
+            Shell::Typed(directory) => line
+                .class("vline--cmd")
+                .child(span().class("vline__dir").text(*directory))
+                .child(span().class("vline__prompt").text(" $ "))
+                .child(span().class("vline__cmd").text(*text)),
+            Shell::Done => line
+                .class("vline--ok")
+                .child(span().class("vline__tick").text("✓"))
+                .text(text.trim_start_matches("✓ ")),
+            Shell::Version(version) => {
+                let (before, after) = text.split_once(version).unwrap_or((text, ""));
+                line.class("vline--out")
+                    .text(before)
+                    .child(span().class("vline__version").text(*version))
+                    .text(after)
+            }
+        }
+    });
+    section("versions", "versions").child(
+        wrap().child(head(14, &t.versions)).child(
+            div()
+                .class("duo duo--code")
+                .child(
+                    div()
+                        .class("versions__windows")
+                        .child(
+                            reveal(div().class("window versions__term"), "up", 0)
+                                .child(window_bar("zsh"))
+                                .child(
+                                    pre()
+                                        .class("versions__body")
+                                        .attr("data-reveal", "lines")
+                                        .child(code().children(session)),
+                                ),
+                        )
+                        .child(
+                            reveal(div().class("window code versions__file"), "up", 120)
+                                .child(window_bar("~/code/api/ferro.toml"))
+                                .child(
+                                    pre()
+                                        .class("code__body")
+                                        .attr("data-reveal", "lines")
+                                        .child(code().children(file)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .class("versions__side")
+                        .child(checklist(&t.versions_list, ""))
+                        .child(command_list(&VERSION_COMMANDS))
+                        .child(reveal(
+                            p().class("versions__note").text(t.versions_note),
+                            "up",
+                            0,
+                        )),
+                ),
+        ),
+    )
+}
+
 // ----- Architecture ----------------------------------------------------------------------
 
 fn architecture(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("architecture", "architecture").child(
-        wrap().child(head(14, &t.architecture)).child(
+        wrap().child(head(15, &t.architecture)).child(
             ol().class("modules")
                 .children(MODULES.iter().zip(t.module_roles).enumerate().map(
                     |(n, (name, role))| {
@@ -887,7 +983,7 @@ fn ecosystem(ctx: &Ctx) -> Element {
     ];
     section("ecosystem", "ecosystem").child(
         wrap()
-            .child(head(15, &t.ecosystem))
+            .child(head(16, &t.ecosystem))
             .child(roadmap(ctx))
             .child(
                 ol().class("products").children(
@@ -957,7 +1053,7 @@ fn roadmap(ctx: &Ctx) -> Element {
 fn history(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("history", "history").child(
-        wrap().child(head(17, &t.history)).child(
+        wrap().child(head(18, &t.history)).child(
             ol().class("timeline")
                 .children(
                     t.history_list
@@ -985,7 +1081,7 @@ fn faq(ctx: &Ctx) -> Element {
     let t = ctx.t();
     section("faq", "faq").child(
         wrap()
-            .child(head(18, &t.faq))
+            .child(head(19, &t.faq))
             .child(div().class("faq__list").children(t.faq_list.iter().map(
                 |(question, answer)| {
                     details()
@@ -1002,7 +1098,7 @@ fn faq(ctx: &Ctx) -> Element {
 fn platforms(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let icons = ["laptop", "terminal", "window"];
-    section("platforms", "platforms").child(wrap().child(head(16, &t.platforms)).child(
+    section("platforms", "platforms").child(wrap().child(head(17, &t.platforms)).child(
         div().class("grid grid--three").children(
             t.platform_list.iter().zip(icons).enumerate().map(
                 |(n, ((name, stage, text), icon_name))| {
@@ -1099,6 +1195,7 @@ pub fn home(ctx: &Ctx) -> Page {
         .child(services(ctx))
         .child(performance(ctx))
         .child(bundle(ctx))
+        .child(versions(ctx))
         .child(architecture(ctx))
         .child(ecosystem(ctx))
         .child(platforms(ctx))
