@@ -75,6 +75,17 @@ impl WatchEvent {
     }
 }
 
+/// What FERRO records of a file: the SHA-256 of its content, or `link:<target>` for
+/// a symbolic link (as `ferro verify` reads it).
+fn digest_of(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(path).ok()?;
+        return Some(format!("link:{}", target.display()));
+    }
+    ferro_security::hash_file(path).ok().map(|d| d.to_string())
+}
+
 /// Every regular file under `directory`, relative to it.
 fn files_under(directory: &Path) -> BTreeSet<String> {
     fn walk(root: &Path, directory: &Path, found: &mut BTreeSet<String>) {
@@ -199,10 +210,10 @@ impl Ferro {
                 }
                 let changed = match now {
                     None => Some(("missing", None)),
-                    Some(_) => match ferro_security::hash_file(&file) {
-                        Ok(actual) if actual.as_str() == digest => None,
-                        Ok(actual) => Some(("modified", Some(actual.to_string()))),
-                        Err(_) => Some(("missing", None)),
+                    Some(_) => match digest_of(&file) {
+                        Some(actual) if actual == *digest => None,
+                        Some(actual) => Some(("modified", Some(actual))),
+                        None => Some(("missing", None)),
                     },
                 };
                 match changed {
