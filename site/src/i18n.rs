@@ -122,7 +122,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 17],
+    pub sections: [(&'static str, &'static str); 18],
     pub more: &'static str,
 }
 
@@ -219,12 +219,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 11],
+    pub roadmap: [(&'static str, &'static str, &'static str); 12],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 32],
+    pub history_list: [(&'static str, &'static str); 33],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -277,7 +277,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.32 · 26 packages",
+    status: "Version 0.33 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -546,6 +546,10 @@ pub const EN: Texts = Texts {
                 "ferro bundle export writes your packages, their exact versions, their registries and pins to Ferrofile.toml; ferro bundle import reproduces exactly that on another machine or in a CI, or nothing; diff compares, sync --prune aligns. A profile is a bundle under a name: ferro profile save, then ferro profile use; without a name, use takes the Ferrofile.toml of the project you are in.",
             ),
             (
+                "Snapshots and recovery",
+                "ferro snapshot create writes the whole environment down: packages at their versions, registries and keys, pins, running services, the machine. ferro snapshot restore brings it back exactly, or changes nothing, and starts its services again; --file restores one taken on another machine, export writes it as TOML or JSON. ferro rollback <package> undoes the last operation of a package, ferro rollback --all every operation of the last command. ferro clean counts what can go before anything goes, then asks.",
+            ),
+            (
                 "Other registries",
                 "A registry is a directory of formulas: a Git repository, an archive or a folder of your machine. ferro tap add adds one; with --key, FERRO accepts it only signed by that key, and refuses an older or expired version. ferro tap policy can deny it builds from source or limit the hosts of its artifacts. Two registries with the same package: choose with registry/package.",
             ),
@@ -724,11 +728,11 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Twenty phases done, and FERRO explains itself.",
-        lead: "Version 0.32: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Twenty-one phases done: FERRO explains itself and recovers.",
+        lead: "Version 0.33: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
-        "31 commands, text or JSON output, completions for five shells",
+        "33 commands, text or JSON output, completions for five shells",
         "26 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -789,9 +793,14 @@ pub const EN: Texts = Texts {
             "doctor looks around FERRO and proposes fixes; why explains each package; --explain tells each step before it runs.",
         ),
         (
-            "24 → 27",
+            "24 · Recovery",
+            "Done",
+            "Snapshots of the whole environment, rollback by package or by command, clean that counts before anything goes.",
+        ),
+        (
+            "25 → 27",
             "Next",
-            "Recovery (snapshots), isolated profiles, integrity (verify, quarantine), governance (policies).",
+            "Isolated profiles, integrity (verify, quarantine), governance (policies).",
         ),
     ],
     platforms: Head {
@@ -917,11 +926,15 @@ pub const EN: Texts = Texts {
             "0.32",
             "FERRO explains itself: doctor looks around it and fixes, why, --explain.",
         ),
+        (
+            "0.33",
+            "Snapshots of the whole environment, rollback by package or by command, clean that counts first.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.32.",
+        lead: "Short answers, true to FERRO 0.33.",
     },
     faq_list: [
         (
@@ -1037,7 +1050,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.32 · 26 paquets",
+    status: "Version 0.33 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1378,6 +1391,10 @@ pub const FR: Texts = Texts {
                 "ferro bundle export écrit vos paquets, leurs versions exactes, leurs registres et leurs épinglages dans Ferrofile.toml ; ferro bundle import reproduit exactement cela sur une autre machine ou dans une CI, ou rien ; diff compare, sync --prune aligne. Un profil est un bundle nommé : ferro profile save, puis ferro profile use ; sans nom, use prend le Ferrofile.toml du projet où vous êtes.",
             ),
             (
+                "Instantanés et récupération",
+                "ferro snapshot create note tout l'environnement : paquets à leur version, registres et clés, épinglages, services actifs, machine. ferro snapshot restore le rétablit exactement, ou ne change rien, et relance ses services ; --file en restaure un pris sur une autre machine, export l'écrit en TOML ou en JSON. ferro rollback <paquet> annule la dernière opération d'un paquet, ferro rollback --all toutes celles de la dernière commande. ferro clean compte ce qui peut partir avant que rien ne parte, puis demande.",
+            ),
+            (
                 "D'autres registres",
                 "Un registre est un dossier de formules : un dépôt Git, une archive ou un dossier de votre machine. ferro tap add en ajoute un ; avec --key, FERRO ne l'accepte que signé par cette clé, et refuse une version plus ancienne ou expirée. ferro tap policy peut lui interdire les compilations ou limiter les hôtes de ses artefacts. Deux registres ont le même paquet : choisissez avec registre/paquet.",
             ),
@@ -1559,11 +1576,11 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Vingt phases réalisées, et FERRO s'explique.",
-        lead: "Version 0.32 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
+        title: "Vingt et une phases réalisées : FERRO s'explique et se rétablit.",
+        lead: "Version 0.33 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
     },
     product_roles: [
-        "31 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "33 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "26 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -1624,9 +1641,14 @@ pub const FR: Texts = Texts {
             "doctor regarde autour de FERRO et propose des corrections ; why explique chaque paquet ; --explain dit chaque étape avant qu'elle n'ait lieu.",
         ),
         (
-            "24 → 27",
+            "24 · Récupération",
+            "Fait",
+            "Instantanés de tout l'environnement, retour arrière par paquet ou par commande, nettoyage qui compte avant que rien ne parte.",
+        ),
+        (
+            "25 → 27",
             "À venir",
-            "Récupération (instantanés), profils isolés, intégrité (verify, quarantaine), gouvernance (politiques).",
+            "Profils isolés, intégrité (verify, quarantaine), gouvernance (politiques).",
         ),
     ],
     platforms: Head {
@@ -1758,11 +1780,15 @@ pub const FR: Texts = Texts {
             "0.32",
             "FERRO s'explique : doctor regarde autour de lui et répare, why, --explain.",
         ),
+        (
+            "0.33",
+            "Instantanés de tout l'environnement, retour arrière par paquet ou par commande, nettoyage qui compte d'abord.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.32.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.33.",
     },
     faq_list: [
         (
@@ -1883,7 +1909,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.32 · 26 paquetes",
+    status: "Versión 0.33 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2227,6 +2253,10 @@ pub const ES: Texts = Texts {
                 "ferro bundle export escribe tus paquetes, sus versiones exactas, sus registros y sus fijaciones en Ferrofile.toml; ferro bundle import reproduce exactamente eso en otra máquina o en una CI, o nada; diff compara, sync --prune alinea. Un perfil es un bundle con nombre: ferro profile save y luego ferro profile use; sin nombre, use toma el Ferrofile.toml del proyecto en el que estás.",
             ),
             (
+                "Instantáneas y recuperación",
+                "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, fijaciones, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean cuenta lo que puede irse antes de que nada se vaya, y luego pregunta.",
+            ),
+            (
                 "Otros registros",
                 "Un registro es una carpeta de fórmulas: un repositorio Git, un archivo comprimido o una carpeta de tu máquina. ferro tap add añade uno; con --key, FERRO solo lo acepta firmado por esa clave, y rechaza una versión más antigua o caducada. ferro tap policy puede prohibirle las compilaciones o limitar los hosts de sus artefactos. Si dos registros tienen el mismo paquete, elige con registro/paquete.",
             ),
@@ -2405,11 +2435,11 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Veinte fases hechas, y FERRO se explica.",
-        lead: "Versión 0.32: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Veintiuna fases hechas: FERRO se explica y se recupera.",
+        lead: "Versión 0.33: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
-        "31 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "33 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "26 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -2470,9 +2500,14 @@ pub const ES: Texts = Texts {
             "doctor mira alrededor de FERRO y propone correcciones; why explica cada paquete; --explain cuenta cada paso antes de que ocurra.",
         ),
         (
-            "24 → 27",
+            "24 · Recuperación",
+            "Hecho",
+            "Instantáneas de todo el entorno, deshacer por paquete o por comando, limpieza que cuenta antes de que nada se vaya.",
+        ),
+        (
+            "25 → 27",
             "Próximamente",
-            "Recuperación (instantáneas), perfiles aislados, integridad (verify, cuarentena), gobernanza (políticas).",
+            "Perfiles aislados, integridad (verify, cuarentena), gobernanza (políticas).",
         ),
     ],
     platforms: Head {
@@ -2604,11 +2639,15 @@ pub const ES: Texts = Texts {
             "0.32",
             "FERRO se explica: doctor mira a su alrededor y repara, why, --explain.",
         ),
+        (
+            "0.33",
+            "Instantáneas de todo el entorno, deshacer por paquete o por comando, limpieza que cuenta primero.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.32.",
+        lead: "Respuestas breves, fieles a FERRO 0.33.",
     },
     faq_list: [
         (

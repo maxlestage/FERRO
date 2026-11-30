@@ -29,6 +29,12 @@ pub enum Error {
     NoVersion(String),
     #[error("operation #{id} ({action}) cannot be undone: it changed versions kept side by side")]
     NotUndoable { id: i64, action: String },
+    #[error("no snapshot named `{0}`: `ferro snapshot list` shows them")]
+    UnknownSnapshot(String),
+    #[error(
+        "there is already a snapshot named `{0}`: choose another name, or `ferro snapshot remove {0}` first"
+    )]
+    SnapshotExists(String),
     #[error("no profile named `{0}`: `ferro profile list` shows them")]
     UnknownProfile(String),
     #[error("no Ferrofile.toml in {0} or any directory above: name a profile")]
@@ -144,6 +150,8 @@ pub enum Error {
     UpdateFailed { failed: usize },
     #[error("there is nothing to roll back: no operation is left to undo")]
     NothingToRollBack,
+    #[error("there is nothing to roll back for {0}: no operation of it is left to undo")]
+    NothingToRollBackFor(String),
     #[error("there is no operation #{0} in the history (see `ferro history`)")]
     UnknownTransaction(i64),
     #[error("operation #{id} {status}: it changed nothing, there is nothing to undo")]

@@ -105,6 +105,19 @@ pub struct ServicesSettings {
     pub hardening: ServiceHardening,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SnapshotsSettings {
+    /// How many snapshots `ferro clean` keeps, the most recent (0: all).
+    pub keep: u32,
+}
+
+impl Default for SnapshotsSettings {
+    fn default() -> Self {
+        SnapshotsSettings { keep: 10 }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ui {
@@ -194,6 +207,7 @@ pub struct Config {
     pub build: BuildSettings,
     pub security: SecuritySettings,
     pub services: ServicesSettings,
+    pub snapshots: SnapshotsSettings,
     pub ui: Ui,
 }
 
@@ -206,6 +220,7 @@ impl Default for Config {
             build: BuildSettings::default(),
             security: SecuritySettings::default(),
             services: ServicesSettings::default(),
+            snapshots: SnapshotsSettings::default(),
             ui: Ui::default(),
         }
     }
@@ -213,7 +228,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 13] = [
+    pub const KEYS: [(&'static str, &'static str); 14] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -261,6 +276,10 @@ impl Config {
         (
             "services.hardening",
             "how services are confined: full (all the service manager offers) or basic",
+        ),
+        (
+            "snapshots.keep",
+            "how many snapshots `ferro clean` keeps, the most recent (0: all)",
         ),
         ("ui.color", "colors in the terminal (auto, always or never)"),
     ];
@@ -336,6 +355,7 @@ impl Config {
                 ServiceHardening::Basic => "basic",
             }
             .to_owned(),
+            "snapshots.keep" => self.snapshots.keep.to_string(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
                 Color::Always => "always",
@@ -443,6 +463,9 @@ impl Config {
                     "basic" => ServiceHardening::Basic,
                     _ => return Err(invalid("full or basic")),
                 };
+            }
+            "snapshots.keep" => {
+                self.snapshots.keep = value.parse().map_err(|_| invalid("a number (0: all)"))?;
             }
             "ui.color" => {
                 self.ui.color = match value {
