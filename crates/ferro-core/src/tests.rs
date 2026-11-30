@@ -2696,3 +2696,109 @@ fn clean_counts_before_removing_and_keeps_what_is_needed() {
     assert_eq!(left, ["three"]);
     assert!(ferro.plan_clean(false).unwrap().is_empty());
 }
+
+// ----- Integrity: verify, quarantine ---------------------------------------------------
+
+#[test]
+fn verify_says_what_was_expected_and_what_was_found() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool", "other"], InstallOptions::default()).unwrap();
+    let report = ferro.verify(&[], false, &mut Silent).unwrap();
+    assert_eq!(
+        (report.checked, report.verified, report.modified),
+        (2, 2, 0)
+    );
+    assert!(report.intact());
+
+    let directory = ferro.paths().package_dir("tool", "1.0.0");
+    let file = ferro.db.files("tool").unwrap()[0].clone();
+    std::fs::write(directory.join(&file.path), "#!/bin/sh\necho changed\n").unwrap();
+    std::fs::write(directory.join("planted"), "x").unwrap();
+    let report = ferro
+        .verify(&["tool".to_owned()], false, &mut Silent)
+        .unwrap();
+    assert!(!report.intact());
+    assert_eq!(
+        (report.checked, report.modified, report.unexpected),
+        (1, 1, 1)
+    );
+    let tool = &report.packages[0];
+    assert_eq!(tool.verdict, "modified");
+    let modified = tool.issues.iter().find(|i| i.kind == "modified").unwrap();
+    assert_eq!(modified.path, file.path);
+    assert_eq!(modified.expected.as_deref(), Some(file.digest.as_str()));
+    assert_ne!(modified.actual, modified.expected);
+
+    // A command that no longer leads into its package.
+    let link = ferro.paths().bin().join("other");
+    std::fs::remove_file(&link).unwrap();
+    let report = ferro
+        .verify(&["other".to_owned()], false, &mut Silent)
+        .unwrap();
+    assert!(
+        report.packages[0]
+            .issues
+            .iter()
+            .any(|i| i.kind == "command")
+    );
+}
+
+#[test]
+fn a_package_in_quarantine_cannot_run_until_restored_or_reinstalled() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let link = ferro.paths().bin().join("tool");
+    let target = std::fs::canonicalize(&link).unwrap();
+    let report = ferro
+        .verify(&["tool".to_owned()], false, &mut Silent)
+        .unwrap();
+
+    let quarantine = ferro.quarantine("tool", "suspicious", &report).unwrap();
+    assert_eq!(quarantine.commands, ["tool"]);
+    assert!(quarantine.files >= 1);
+    assert!(quarantine.report_file.as_ref().unwrap().is_file());
+    assert!(std::fs::symlink_metadata(&link).is_err(), "off the PATH");
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o111,
+        0
+    );
+    assert!(matches!(
+        ferro.quarantine("tool", "again", &report),
+        Err(Error::AlreadyQuarantined(_))
+    ));
+    // Intact files: noted, not modified; doctor tells it.
+    let report = ferro.verify(&[], false, &mut Silent).unwrap();
+    assert_eq!(report.packages[0].verdict, "attention");
+    assert!(report.packages[0].quarantined);
+    assert!(ferro.doctor().iter().any(|c| c.name == "quarantine"));
+
+    let restored = ferro.quarantine_restore("tool").unwrap();
+    assert_eq!(restored.commands, ["tool"]);
+    assert!(ferro_platform::is_executable(&link));
+    assert!(ferro.verify(&[], false, &mut Silent).unwrap().intact());
+
+    // Installing it again ends a quarantine.
+    let report = ferro.verify(&[], false, &mut Silent).unwrap();
+    ferro.quarantine("tool", "suspicious", &report).unwrap();
+    install(
+        &mut ferro,
+        &["tool"],
+        InstallOptions {
+            force: true,
+            ..InstallOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(ferro.quarantined().unwrap().is_empty());
+    assert!(ferro_platform::is_executable(&link));
+    assert!(matches!(
+        ferro.quarantine_restore("tool"),
+        Err(Error::NotQuarantined(_))
+    ));
+}
