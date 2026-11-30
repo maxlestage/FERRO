@@ -177,6 +177,70 @@ impl Ferro {
         })
     }
 
+    /// The last operation of `name` that can be undone, and how.
+    pub fn plan_rollback_package(&self, name: &str) -> Result<Rollback, Error> {
+        let target = self
+            .db
+            .history(u32::MAX)?
+            .into_iter()
+            .find(|r| {
+                r.package == name
+                    && r.status == TransactionStatus::Committed
+                    && r.reverted_by.is_none()
+                    && r.reverts.is_none()
+                    && matches!(r.action.as_str(), "install" | "uninstall")
+            })
+            .ok_or_else(|| Error::NothingToRollBackFor(name.to_owned()))?;
+        self.plan_rollback(Some(target.id))
+    }
+
+    /// Every operation of the last command that can still be undone (an
+    /// installation of several packages, an upgrade, a sync), most recent first,
+    /// each with how it would be undone. Operations recorded before batches existed
+    /// stand alone.
+    pub fn plan_rollback_batch(&self) -> Result<Vec<Rollback>, Error> {
+        let last = self.plan_rollback(None)?;
+        let Some(batch) = last.target.batch else {
+            return Ok(vec![last]);
+        };
+        self.db
+            .batch(batch)?
+            .into_iter()
+            .filter(|r| {
+                r.status == TransactionStatus::Committed
+                    && r.reverted_by.is_none()
+                    && r.reverts.is_none()
+                    && matches!(r.action.as_str(), "install" | "uninstall")
+            })
+            .map(|r| self.plan_rollback(Some(r.id)))
+            .collect()
+    }
+
+    /// Undoes every operation of the last command, most recent first, each planned
+    /// again just before it is undone (the earlier ones changed the state). Stops at
+    /// the first that cannot be undone; those undone stay undone, each one being its
+    /// own transaction. Returns the packages installed again.
+    pub fn rollback_batch(
+        &mut self,
+        accept_builds: bool,
+        progress: &mut dyn Progress,
+    ) -> Result<Vec<Option<InstalledPackage>>, Error> {
+        let ids: Vec<i64> = self
+            .plan_rollback_batch()?
+            .into_iter()
+            .map(|r| r.target.id)
+            .collect();
+        let mut done = Vec::new();
+        for id in ids {
+            let rollback = self.plan_rollback(Some(id))?;
+            if rollback.build && !accept_builds {
+                return Err(Error::BuildNotAccepted);
+            }
+            done.push(self.rollback(&rollback, progress)?);
+        }
+        Ok(done)
+    }
+
     /// Undoes an operation as [`plan_rollback`](Self::plan_rollback) decided.
     /// Returns the package installed again, if any.
     pub fn rollback(

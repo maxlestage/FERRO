@@ -2546,3 +2546,153 @@ fn doctor_finds_problems_around_ferro_and_fixes_them_when_asked() {
     assert!(ferro.paths().bin().join("mine").exists());
     assert!(!ferro.paths().packages().join("ghost").exists());
 }
+
+// ----- Recovery: rollback by package and by command, snapshots, clean -----------------------
+
+#[test]
+fn rollback_undoes_a_package_or_a_whole_command() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    world.publish("third", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    ferro.start_batch().unwrap();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    ferro.end_batch();
+    // One command, two packages: one batch.
+    ferro.start_batch().unwrap();
+    install(&mut ferro, &["other", "third"], InstallOptions::default()).unwrap();
+    ferro.end_batch();
+
+    let plans = ferro.plan_rollback_batch().unwrap();
+    let mut names: Vec<&str> = plans.iter().map(|r| r.target.package.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["other", "third"]);
+    ferro.start_batch().unwrap();
+    ferro.rollback_batch(false, &mut Silent).unwrap();
+    ferro.end_batch();
+    let left: Vec<String> = ferro
+        .db
+        .all_installed()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(left, ["tool"]);
+
+    // By package: the last operation of that package, whatever came after.
+    let rollback = ferro.plan_rollback_package("tool").unwrap();
+    assert_eq!(rollback.target.package, "tool");
+    ferro.rollback(&rollback, &mut Silent).unwrap();
+    assert!(ferro.db.all_installed().unwrap().is_empty());
+    assert!(matches!(
+        ferro.plan_rollback_package("tool"),
+        Err(Error::NothingToRollBackFor(_))
+    ));
+}
+
+#[test]
+fn a_snapshot_brings_the_environment_back() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["library"]);
+    world.publish("extra", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    ferro.pin("library").unwrap();
+    let (name, file, snapshot) = ferro.snapshot_create(Some("work")).unwrap();
+    assert_eq!(name, "work");
+    assert!(file.is_file());
+    assert_eq!(
+        snapshot.platform.as_deref(),
+        Some(ferro.platform.to_string().as_str())
+    );
+    assert_eq!(snapshot.ferro.as_deref(), Some(crate::VERSION));
+    assert!(matches!(
+        ferro.snapshot_create(Some("work")),
+        Err(Error::SnapshotExists(_))
+    ));
+    let (default_name, _, _) = ferro.snapshot_create(None).unwrap();
+    assert!(default_name.starts_with("snapshot-"));
+    assert_eq!(ferro.snapshots().unwrap().len(), 2);
+
+    // The environment drifts, the snapshot brings it back.
+    ferro.unpin("library").unwrap();
+    ferro.uninstall("app", false).unwrap();
+    install(&mut ferro, &["extra"], InstallOptions::default()).unwrap();
+    let (_, saved) = ferro.snapshot("work").unwrap();
+    let restored = ferro.snapshot_restore(&saved, &mut Silent).unwrap();
+    assert!(restored.warnings.is_empty(), "{:?}", restored.warnings);
+    let mut names: Vec<String> = ferro
+        .db
+        .all_installed()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["app", "library"]);
+    assert_eq!(
+        ferro.db.pinned("library").unwrap().as_deref(),
+        Some("1.0.0")
+    );
+
+    // Taken elsewhere: said so.
+    let mut elsewhere = saved.clone();
+    elsewhere.platform = Some("macos aarch64".to_owned());
+    if ferro.platform.to_string() != "macos aarch64" {
+        let restored = ferro.snapshot_restore(&elsewhere, &mut Silent).unwrap();
+        assert!(restored.warnings[0].contains("taken on macos aarch64"));
+    }
+    ferro.snapshot_remove("work").unwrap();
+    assert!(matches!(
+        ferro.snapshot("work"),
+        Err(Error::UnknownSnapshot(_))
+    ));
+}
+
+#[test]
+fn clean_counts_before_removing_and_keeps_what_is_needed() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["library"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    // app goes, its dependency stays behind; a leftover; three snapshots, one kept.
+    ferro.uninstall("app", false).unwrap();
+    std::fs::write(ferro.paths().tmp().join("txn-99"), vec![0u8; 4096]).unwrap();
+    ferro.set_config("snapshots.keep", "1").unwrap();
+    for name in ["one", "two", "three"] {
+        ferro.snapshot_create(Some(name)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+    let plan = ferro.plan_clean(false).unwrap();
+    let kinds: Vec<&str> = plan.items.iter().map(|i| i.kind).collect();
+    assert!(
+        kinds.contains(&"leftovers") && kinds.contains(&"orphans") && kinds.contains(&"snapshots"),
+        "{kinds:?}"
+    );
+    assert_eq!(
+        plan.items
+            .iter()
+            .find(|i| i.kind == "snapshots")
+            .unwrap()
+            .count,
+        2
+    );
+    assert!(plan.total() > 4096);
+    // Counting removed nothing.
+    assert!(ferro.db.installed("library").unwrap().is_some());
+
+    let freed = ferro.clean(&plan).unwrap();
+    assert!(freed >= 4096);
+    assert!(ferro.db.installed("library").unwrap().is_none());
+    let left: Vec<String> = ferro
+        .snapshots()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(left, ["three"]);
+    assert!(ferro.plan_clean(false).unwrap().is_empty());
+}

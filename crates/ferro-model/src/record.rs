@@ -97,6 +97,9 @@ pub struct TransactionRecord {
     pub reverts: Option<i64>,
     /// The rollback that undid this operation, if any.
     pub reverted_by: Option<i64>,
+    /// The operations of one command share a batch (`ferro rollback --all`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<i64>,
 }
 
 /// What a version of a package was installed from.

@@ -24,6 +24,10 @@ ferro bundle import           # reproduce it, elsewhere
 ferro profile save work       # save the environment under a name, then `profile use work`
 ferro history                 # what was done
 ferro rollback                # undo the last operation
+ferro rollback git            # … the last operation of git
+ferro rollback --all          # … every operation of the last command
+ferro snapshot create         # the whole environment, written down; `snapshot restore` brings it back
+ferro clean --dry-run         # what can go, and the space it holds
 ferro doctor                  # is the installation, and what is around it, healthy?
 ferro doctor --fix            # … and apply the corrections FERRO proposes
 ferro why openssl             # why it is installed, what needs it, what its removal breaks
@@ -199,6 +203,46 @@ package releases its pin.
 Removes the packages that were installed as dependencies and that no installed
 package needs any more, including dependencies of dependencies. Packages you asked
 for, and pinned ones, stay. `--dry-run` shows the list.
+
+## `ferro clean [--dry-run] [--deep] [--yes]`
+
+Everything that can go, counted first, then removed after one confirmation (`--yes`
+does not ask; `--dry-run` only counts):
+
+| What | Without `--deep` | With `--deep` |
+|---|---|---|
+| Leftovers of interrupted operations, unfinished downloads | ✓ | ✓ |
+| Cached artifacts | those nothing needs (neither an installed package nor a recent rollback) | all of them (downloaded again when needed) |
+| Dependencies nothing needs any more (`autoremove`) | ✓ | ✓ |
+| Snapshots beyond the `snapshots.keep` most recent | ✓ | ✓ |
+| FERRO's Cargo cache for builds, build logs | | ✓ |
+
+Packages you asked for, versions kept side by side and files FERRO did not create are
+never touched. `--json` gives the plan and the space freed.
+
+## `ferro snapshot`
+
+```sh
+ferro snapshot create [name]            # by default snapshot-<date>-<time>
+ferro snapshot list                     # the most recent first
+ferro snapshot show <name>
+ferro snapshot restore [name] [--dry-run] [--yes]   # the most recent without a name
+ferro snapshot restore --file workstation.toml      # one taken on another machine
+ferro snapshot export <name> --format toml|json [-o file]
+ferro snapshot remove <name>
+```
+
+A snapshot is the whole software environment of the machine, written down in
+`~/.ferro/snapshots/<name>.toml`: every package at its exact version, whether it was
+asked for or is a dependency, pinned, built from source; the registries they come
+from with their source and keys; the SHA-256 of each formula; the services that were
+running; the machine (`linux x86_64`) and the FERRO that took it. `restore` makes the
+environment what it says, exactly like `ferro bundle sync --prune` (registries added,
+packages installed at their versions or removed, pins set, the same formula or
+nothing), then starts its services again, and says so when it was taken on another
+machine. A snapshot is a bundle with these extras: `ferro bundle import` reads it
+too. `create` never replaces a snapshot; `ferro clean` removes those beyond
+`snapshots.keep` (10 by default), after asking.
 
 ## `ferro cleanup`
 
@@ -499,11 +543,14 @@ date, installation or removal, package, version (and the version it replaced), a
 how it ended: `done`, `failed` with the reason, or `interrupted`. Rollbacks say which
 operation they undid, and undone operations which rollback undid them.
 
-## `ferro rollback`
+## `ferro rollback [package] [--all | --transaction <id>]`
 
-Undoes the last operation that is not undone yet, or the one named with
-`--transaction <id>` (its number in `ferro history`). `--dry-run` shows what would
-happen. A version that was built from source is built again, after the same
+Undoes the last operation that is not undone yet; with a package, the last operation
+of that package (whatever came after it); with `--all`, every operation of the last
+command (an installation of several packages, an upgrade, a sync: the operations of
+one command share a batch in the history), most recent first, each one planned again
+just before it is undone; with `--transaction <id>`, that operation (its number in
+`ferro history`). `--dry-run` shows what would happen. A version that was built from source is built again, after the same
 confirmation as `install` (`--yes`).
 
 | Undone operation | What the rollback does |
@@ -626,6 +673,7 @@ ferro config path
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
+| `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
 
 ## `ferro services`
