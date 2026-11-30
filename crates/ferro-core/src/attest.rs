@@ -50,7 +50,11 @@ impl Ferro {
         build: bool,
         downloader: &Downloader,
     ) -> Result<Option<String>, Error> {
-        let mode = self.config.security.attestations;
+        let mode = if self.policy().security.require_attestation {
+            Attestations::Required
+        } else {
+            self.config.security.attestations
+        };
         if mode == Attestations::Off {
             return Ok(None);
         }

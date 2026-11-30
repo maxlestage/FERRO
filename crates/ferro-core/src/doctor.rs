@@ -81,6 +81,14 @@ impl Ferro {
         });
 
         checks.push(Check::new(
+            "profile",
+            Status::Ok,
+            match &self.paths.profile {
+                Some(name) => format!("isolated profile {name} ({})", self.paths.root.display()),
+                None => "the default environment".to_owned(),
+            },
+        ));
+        checks.push(Check::new(
             "configuration",
             Status::Ok,
             if self.paths.config_file().is_file() {
@@ -107,7 +115,9 @@ impl Ferro {
 
         // The commands are only found when bin/ is on the PATH.
         let bin = self.paths.bin();
-        checks.push(if ferro_platform::path_contains(&bin) {
+        checks.push(if ferro_platform::path_contains(&bin)
+            || ferro_platform::path_contains(&self.paths.active_bin())
+        {
             Check::new("PATH", Status::Ok, format!("{} is on your PATH", bin.display()))
         } else {
             Check::new(
@@ -115,7 +125,12 @@ impl Ferro {
                 Status::Warning,
                 format!(
                     "{0} is not on your PATH: add `export PATH=\"{0}:$PATH\"` to your shell profile",
-                    bin.display()
+                    if self.paths.profile.is_some() {
+                        self.paths.active_bin()
+                    } else {
+                        bin.clone()
+                    }
+                    .display()
                 ),
             )
         });

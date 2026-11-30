@@ -237,6 +237,10 @@ impl Ferro {
         formula: &ferro_model::Formula,
         build: bool,
     ) -> Result<Option<String>, Error> {
+        // The policy of the environment first, then that of the registry.
+        if let Some(reason) = self.policy_file_refusal(registry, formula, build) {
+            return Ok(Some(reason));
+        }
         let Some(tap) = self.db.tap(registry)? else {
             return Ok(None);
         };

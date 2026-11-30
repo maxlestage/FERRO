@@ -1013,6 +1013,10 @@ impl Output {
         }
     }
 
+    pub fn paint_bold(&self, text: &str) -> String {
+        self.paint(BOLD, text)
+    }
+
     /// What `ferro clean` would remove.
     pub fn clean_plan(&self, plan: &ferro_core::CleanPlan) {
         if plan.is_empty() {

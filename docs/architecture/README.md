@@ -95,7 +95,7 @@ possible.
 ```
 ~/.ferro/                 (FERRO_HOME changes it; no root access needed)
 ├── bin/                  links to the commands: put this on your PATH
-├── envs/<key>/           links to the commands of versions a directory asks for, when they
+├── tools/<key>/           links to the commands of versions a directory asks for, when they
 │                         are not the active ones (made when needed; the shell hook puts
 │                         one ahead of bin/)
 ├── packages/<name>/<version>/
@@ -118,7 +118,7 @@ flowchart TD
     B --> C["The links of bin/: which versions are installed, which is active"]
     C --> D{"Is the version asked for the active one?"}
     D -->|yes| E["Nothing to do: bin/ has it"]
-    D -->|no| F["envs/<key>/: links to its commands, ahead of bin/ on the PATH"]
+    D -->|no| F["tools/<key>/: links to its commands, ahead of bin/ on the PATH"]
     C -->|not installed| G["Said once: ferro install"]
 ```
 

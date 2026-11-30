@@ -43,6 +43,16 @@ const SECRETS: [&str; 11] = [
 ];
 
 impl Ferro {
+    /// The name the service of `package` has for the service manager: the package
+    /// itself in the default environment, `<profile>-<package>` in an isolated
+    /// profile (two profiles can run the same package).
+    pub(crate) fn service_name(&self, package: &str) -> String {
+        match &self.paths.profile {
+            Some(profile) => format!("{profile}-{package}"),
+            None => package.to_owned(),
+        }
+    }
+
     /// The service manager of this system (reachable or not).
     pub fn service_manager(&self) -> Manager {
         let home = std::env::var_os("HOME").map_or_else(|| self.paths.root.clone(), PathBuf::from);
@@ -71,7 +81,7 @@ impl Ferro {
         let (program, args) = service.command.split_first()?;
         let home = std::env::var_os("HOME").map_or_else(|| self.paths.root.clone(), PathBuf::from);
         Some(Spec {
-            package: package.name.clone(),
+            package: self.service_name(&package.name),
             description: package.description.clone(),
             program: self.paths.bin().join(program),
             args: args.to_vec(),
@@ -98,8 +108,8 @@ impl Ferro {
         let mut command = vec![spec.program.display().to_string()];
         command.extend(spec.args.iter().cloned());
         Some(ServiceInfo {
-            state: manager.state(&package.name).to_string(),
-            file: manager.file(&package.name),
+            state: manager.state(&self.service_name(&package.name)).to_string(),
+            file: manager.file(&self.service_name(&package.name)),
             restart: formula
                 .service
                 .as_ref()
@@ -109,7 +119,9 @@ impl Ferro {
             version: package.version.clone(),
             command,
             log: spec.log,
-            hardening: manager.hardening(&package.name).map(|h| h.to_string()),
+            hardening: manager
+                .hardening(&self.service_name(&package.name))
+                .map(|h| h.to_string()),
         })
     }
 
@@ -148,6 +160,11 @@ impl Ferro {
     /// Starts the service of a package (restarts it when it runs), now and at every
     /// login, until it is stopped.
     pub fn service_start(&self, name: &str) -> Result<ServiceInfo, Error> {
+        if let Some(reason) = self.policy_service_refusal() {
+            return Err(Error::ServiceRefused(format!(
+                "the service of {name} cannot start: {reason}"
+            )));
+        }
         let (package, formula) = self.installed_service(name)?;
         let manager = self.service_manager();
         manager.available()?;
@@ -168,9 +185,9 @@ impl Ferro {
     pub fn service_stop(&self, name: &str) -> Result<ServiceInfo, Error> {
         let (package, formula) = self.installed_service(name)?;
         let manager = self.service_manager();
-        if manager.file(name).is_file() {
+        if manager.file(&self.service_name(name)).is_file() {
             manager.available()?;
-            manager.stop(name)?;
+            manager.stop(&self.service_name(name))?;
         }
         self.describe_service(&manager, &package, &formula)
             .ok_or_else(|| Error::NoService(name.to_owned()))
@@ -179,9 +196,9 @@ impl Ferro {
     /// Before a package goes: its service, if FERRO started it, is stopped.
     pub(crate) fn stop_service_of(&self, name: &str) -> Result<(), Error> {
         let manager = self.service_manager();
-        if manager.file(name).is_file() {
+        if manager.file(&self.service_name(name)).is_file() {
             manager.available()?;
-            manager.stop(name)?;
+            manager.stop(&self.service_name(name))?;
         }
         Ok(())
     }
@@ -190,7 +207,7 @@ impl Ferro {
     /// started it, starts again with the new version.
     pub(crate) fn refresh_service_of(&self, package: &InstalledPackage) {
         let manager = self.service_manager();
-        if manager.state(&package.name) == State::Stopped {
+        if manager.state(&self.service_name(&package.name)) == State::Stopped {
             return;
         }
         let refreshed = self

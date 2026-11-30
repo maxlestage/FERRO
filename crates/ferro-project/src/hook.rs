@@ -126,7 +126,7 @@ mod tests {
             fs::read_to_string(inside_path[0].join("tool")).unwrap(),
             "1.0.0"
         );
-        assert!(inside_path[0].starts_with(paths.envs()) && inside.notes.is_empty());
+        assert!(inside_path[0].starts_with(paths.tools()) && inside.notes.is_empty());
         assert!(hook(&paths, &project, &inside_path, &state).is_empty());
         assert_eq!(known(&paths), [project.join(PROJECT_FILE)]);
 

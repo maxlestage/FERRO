@@ -206,7 +206,7 @@ impl Env {
         let Some(key) = self.key() else {
             return Ok(None);
         };
-        let envs = paths.envs();
+        let envs = paths.tools();
         let directory = envs.join(&key);
         if directory.is_dir() {
             return Ok(Some(directory));
@@ -253,15 +253,20 @@ fn sweep(envs: &Path, keep: &Path) {
 }
 
 /// `path` as a directory's versions want it: `directory` (its commands that are not
-/// the active ones) just ahead of `bin/`, which is added in front when it is not
-/// there, and no directory of another set of versions.
+/// the active ones) just ahead of the commands of the environment in use, and no
+/// directory of another set of versions. The commands of the environment are its
+/// `bin/`, or `active/bin`, which follows the profile in use; when neither is on the
+/// `PATH`, one is added in front: `active/bin` once profiles are in use, `bin/`
+/// otherwise.
 pub fn path_with(path: Vec<PathBuf>, paths: &Paths, directory: Option<&Path>) -> Vec<PathBuf> {
-    let (bin, envs) = (paths.bin(), paths.envs());
-    let mut path: Vec<PathBuf> = path.into_iter().filter(|p| !p.starts_with(&envs)).collect();
-    let at = match path.iter().position(|p| *p == bin) {
+    let (bin, active) = (paths.bin(), paths.active_bin());
+    let mut path: Vec<PathBuf> = path.into_iter().filter(|p| !paths.is_tools(p)).collect();
+    let at = match path.iter().position(|p| *p == bin || *p == active) {
         Some(at) => at,
         None => {
-            path.insert(0, bin);
+            // `active` exists once a profile was switched to; it is a link.
+            let followed = active.parent().is_some_and(|link| link.is_symlink());
+            path.insert(0, if followed { active } else { bin });
             0
         }
     };
@@ -343,7 +348,7 @@ mod tests {
         assert!(env.commands.is_empty() && env.missing().next().is_none());
         assert_eq!(env.tools[1].version.as_deref(), Some("3.0.0"));
         assert_eq!(env.directory(&paths).unwrap(), None);
-        assert!(!paths.envs().exists());
+        assert!(!paths.tools().exists());
 
         let env = Env::of(&paths, vec![tool("tool", "1"), tool("absent", "1")]);
         assert_eq!(env.tools[0].version.as_deref(), Some("1.5.0"));
@@ -374,7 +379,7 @@ mod tests {
     fn the_path_gets_the_directory_ahead_of_bin() {
         let paths = Paths::at("/home/u/.ferro");
         let list = |entries: &[&str]| entries.iter().map(PathBuf::from).collect::<Vec<_>>();
-        let env = PathBuf::from("/home/u/.ferro/envs/abc");
+        let env = PathBuf::from("/home/u/.ferro/tools/abc");
         // bin/ stays where the user put it.
         assert_eq!(
             path_with(
@@ -384,17 +389,57 @@ mod tests {
             ),
             list(&[
                 "/venv/bin",
-                "/home/u/.ferro/envs/abc",
+                "/home/u/.ferro/tools/abc",
                 "/home/u/.ferro/bin",
                 "/usr/bin"
             ])
         );
         // Another directory's versions go; without bin/, it is added in front.
         assert_eq!(
-            path_with(list(&["/home/u/.ferro/envs/old", "/usr/bin"]), &paths, None),
+            path_with(
+                list(&["/home/u/.ferro/tools/old", "/usr/bin"]),
+                &paths,
+                None
+            ),
             list(&["/home/u/.ferro/bin", "/usr/bin"])
         );
         let same = list(&["/home/u/.ferro/bin", "/usr/bin"]);
         assert_eq!(path_with(same.clone(), &paths, None), same);
+    }
+
+    #[test]
+    fn the_path_follows_the_profile_in_use() {
+        let dir = TempDir::new("env-profile");
+        let base = dir.path().join("ferro");
+        let default = Paths::at(&base);
+        default.ensure().unwrap();
+        let profile = Paths::profile(&base, "work");
+        profile.ensure().unwrap();
+        let usr = PathBuf::from("/usr/bin");
+        let directory = profile.tools().join("abc");
+
+        // `active/bin` on the PATH gives the commands of the profile in use: the
+        // versions of the directory go ahead of it, and those of the other profile go.
+        let had = vec![
+            default.tools().join("old"),
+            default.active_bin(),
+            usr.clone(),
+        ];
+        assert_eq!(
+            path_with(had, &profile, Some(&directory)),
+            [directory.clone(), profile.active_bin(), usr.clone()]
+        );
+        // Only the default `bin/` on the PATH, and a profile in use: once `active`
+        // exists, it is what is added.
+        let had = vec![default.bin(), usr.clone()];
+        assert_eq!(
+            path_with(had.clone(), &profile, None),
+            [profile.bin(), default.bin(), usr.clone()]
+        );
+        default.use_profile(Some("work")).unwrap();
+        assert_eq!(
+            path_with(had, &profile, Some(&directory)),
+            [directory, profile.active_bin(), default.bin(), usr]
+        );
     }
 }

@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.35.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.36.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
@@ -69,6 +69,7 @@ Installing ripgrep...
 | **Is transactional** | Staging, validation, then activation; a failure undoes everything and puts the previous version back |
 | **Remembers and undoes** | Local state in SQLite, a history of operations (`history`), and `rollback` to undo any of them |
 | **Diagnoses** | `doctor` checks FERRO and what is around it: `PATH` conflicts and duplicates, unknown files, missing dependencies, binaries for another machine, permissions, leftovers, disk; `doctor --fix` applies the corrections it proposes, after asking |
+| **Isolates and governs** | `profile create` and `profile switch` give separate environments, each with its own packages, settings, registries and services; `policy apply` writes the rules of an environment or a team (registries, packages, versions, attestations, platforms, builds, services), checked before every operation |
 | **Proves** | `verify` says, for every package, what was expected and what was found: each file against its SHA-256, commands, dependencies, trust, and with `--deep` the registry and the attestation verified again; `quarantine` keeps a package that changed from running until it is looked at |
 | **Recovers** | `snapshot` writes the whole environment down (packages, registries, pins, running services, machine) and `snapshot restore` brings it back, here or on another machine; `rollback <package>` and `rollback --all` undo a package or a whole command; `clean` counts what can go before anything goes |
 | **Explains** | `why` tells why a package is installed, what needs it and what its removal breaks (`--tree`, `--reverse`); `--explain` describes an installation, an upgrade or a removal step by step, with the reason of each step, before anything is done |

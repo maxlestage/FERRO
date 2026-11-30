@@ -131,10 +131,10 @@ first, and the limits FERRO still states lifted wherever the system allows it.
 | 20 to 22 (proposed) | Signed binaries of FERRO and `ferro self update`; a catalog of 80 to 100 packages kept up to date by the CI; hosting that does not stop (a second mirror) | **Proposed**, waiting for a decision |
 | 23. FERRO Intelligence | FERRO understands its state and explains its decisions | **Done (0.32)**: `ferro doctor` looks beyond FERRO (commands hidden or installed twice on the `PATH`, files it does not know, missing dependencies, binaries built for another machine, loose permissions, leftovers, disk space) and proposes corrections, applied by `doctor --fix` after asking; `ferro why` (chains, impact of a removal, `--tree`, `--reverse`); `--explain` on `install`, `upgrade` and `uninstall` |
 | 24. FERRO Recovery | Snapshots of the whole environment, rollback by package, cleaning that never breaks | **Done (0.33)**: `ferro snapshot` (packages at their versions, registries and keys, pins, built from source or not, running services, machine; restored exactly or not at all, services started again; TOML or JSON); `ferro rollback <package>` and `--all` (the operations of one command share a batch); `ferro clean`, counted before anything goes, `--deep`, `snapshots.keep` |
-| 25. FERRO Isolation | Profiles as separate environments: their own packages, settings, registries, services | Planned |
+| 25. FERRO Isolation | Profiles as separate environments: their own packages, settings, registries, services | **Done (0.35)**: `ferro profile create`, `switch`, `current`, `delete` and `--profile`: each profile a whole environment in `~/.ferro/envs/<name>/` (packages, versions, settings, registries, policy, history, services named per profile), the cache shared; `~/.ferro/active/bin` follows the profile in use |
 | 26. FERRO Integrity | `ferro verify` and quarantine of a package changed after installation | **Done (0.34)**: `ferro verify` (files against their SHA-256, missing and unexpected files, commands, dependencies, trust; `--deep`: against the registry and the attestation verified again; expected and actual digests in the report); `ferro quarantine` (commands off the PATH, execute permission taken away, service stopped, incident report; `inspect`, `restore`, `list`; ended by installing again) |
-| 27. FERRO Governance | Policies in a file: allowed registries and packages, versions, attestations, architectures | Planned |
-| 28. FERRO per directory | The version of a package chosen per directory, and commands that follow as the directory changes | **Done (0.35)**: `ferro use <package>@<version>` writes the `ferro.toml` of the directory and installs the version if needed (`--global`: the active version); `ferro install` without packages installs what the directory asks for; `ferro current`, `ferro which`, `ferro unuse`; `ferro exec` (`ferro x`) runs a command with the versions of the directory, or with those given; `ferro activate` prints the shell hook (bash, zsh, fish), which puts the commands of the versions asked for ahead of `bin/` on the `PATH` and reads files and links only; an upgrade keeps the versions directories still ask for (`ferro-project`) |
+| 27. FERRO Governance | Policies in a file: allowed registries and packages, versions, attestations, architectures | **Done (0.35)**: `ferro policy show`, `test`, `apply`, `clear`: `policy.toml` per environment (registries, packages, versions and pre-releases, signed registries, attestations, processors and systems, builds, services and their hardening), checked before every operation and by `audit`, `doctor`; a policy cannot weaken FERRO |
+| 28. FERRO per directory | The version of a package chosen per directory, and commands that follow as the directory changes | **Done (0.36)**: `ferro use <package>@<version>` writes the `ferro.toml` of the directory and installs the version if needed (`--global`: the active version); `ferro install` without packages installs what the directory asks for; `ferro current`, `ferro which`, `ferro unuse`; `ferro exec` (`ferro x`) runs a command with the versions of the directory, or with those given; `ferro activate` prints the shell hook (bash, zsh, fish), which puts the commands of the versions asked for ahead of `bin/` on the `PATH` and reads files and links only; an upgrade keeps the versions directories still ask for (`ferro-project`) |
 
 ## Measurements
 
@@ -144,28 +144,28 @@ the machine (tokei and tree, built from source, are left out: a build measures t
 compiler), 237 MB of artifacts (about 700 MB once extracted), from an empty FERRO home
 (cold cache), then, everything removed, from the cache (warm cache).
 
-### 0.35: the shell hook
+### 0.36: the shell hook
 
 Measured with [`scripts/bench-hook.sh`](../../scripts/bench-hook.sh), which anyone can
 run again and which needs no network: an installation made by hand in a temporary
 directory, 60 commands in `bin/`, `tool` 2.0.0 active and 1.0.0 kept beside it, and a
-project whose `ferro.toml` asks for `tool = "1"`. 30 November 2026, FERRO 0.35 (release
+project whose `ferro.toml` asks for `tool = "1"`. 30 November 2026, FERRO 0.36 (release
 build), Linux x86_64, 4 processors (Intel Xeon 2.1 GHz), a cloud container; 500 runs
 each, three times:
 
 | | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| A process that does nothing (`/bin/true`) | 1.24 ms | 1.26 ms | 1.34 ms |
-| The hook, outside any project | 2.03 ms | 2.04 ms | 2.07 ms |
-| The hook, in the project, nothing changed | 2.30 ms | 2.36 ms | 2.19 ms |
-| `tool` 1.0.0, found through the `PATH` the hook gives | 1.38 ms | 1.46 ms | 1.38 ms |
-| `tool` 1.0.0, through `ferro exec -- tool` | 3.96 ms | 4.34 ms | 4.39 ms |
+| A process that does nothing (`/bin/true`) | 1.27 ms | 1.20 ms | 1.32 ms |
+| The hook, outside any project | 1.86 ms | 2.07 ms | 1.99 ms |
+| The hook, in the project, nothing changed | 2.14 ms | 2.06 ms | 2.29 ms |
+| `tool` 1.0.0, found through the `PATH` the hook gives | 1.35 ms | 1.38 ms | 1.38 ms |
+| `tool` 1.0.0, through `ferro exec -- tool` | 3.85 ms | 4.19 ms | 4.59 ms |
 
 Most of the hook's time is starting a process at all, which on this container takes
-1.2 to 1.3 ms: the hook adds 0.7 to 0.8 ms to it outside a project and about 1 ms
+1.2 to 1.3 ms: the hook adds 0.6 to 0.9 ms to it outside a project and 0.9 to 1 ms
 inside one, where it reads the `ferro.toml` and the 60 links of `bin/`. It is answered
 before the command line is parsed, and opens neither the database nor a registry:
-`ferro list`, which does, takes 4.1 ms here. A command of a version the directory
+`ferro list`, which does, takes 4.4 ms here. A command of a version the directory
 chose costs what any command costs (`tool` is a shell script, hence a little more
 than `/bin/true`): the shell finds it on its `PATH`, and FERRO is not involved.
 `ferro exec`, for where there is no hook, adds one start of `ferro` to the command it

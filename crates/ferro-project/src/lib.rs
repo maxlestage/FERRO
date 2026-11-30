@@ -12,7 +12,7 @@
 //! `ferro use go@1.26` writes it. The versions themselves are installed like any
 //! other: the active one, whose commands are in `bin/`, and versions kept beside it.
 //! Where a directory asks for a version that is not the active one, its commands are
-//! linked into a directory of their own (`envs/<key>/`), which the shell hook
+//! linked into a directory of their own (`tools/<key>/`), which the shell hook
 //! (`ferro activate`) puts on the `PATH` ahead of `bin/`: nothing runs between the
 //! shell and the command.
 //!

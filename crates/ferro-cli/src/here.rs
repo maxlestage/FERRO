@@ -28,6 +28,7 @@ fn here() -> Result<PathBuf, Error> {
 /// `Ok(None)`: `command` is not one of them.
 pub fn without_installation(
     command: &Command,
+    paths: &Paths,
     out: &mut Output,
 ) -> Result<Option<ExitCode>, Error> {
     match command {
@@ -48,10 +49,9 @@ pub fn without_installation(
                 ));
             }
         }
-        Command::Current => return current(out).map(Some),
+        Command::Current => return current(paths, out).map(Some),
         Command::Which { command } => {
-            let paths = Paths::resolve()?;
-            let env = Env::of(&paths, project::tools(&here()?)?);
+            let env = Env::of(paths, project::tools(&here()?)?);
             let file = match env.commands.get(command) {
                 Some(file) => file.clone(),
                 // The active version: what the link of bin/ leads to.
@@ -88,13 +88,12 @@ pub fn without_installation(
         Command::Exec {
             packages, command, ..
         } if packages.is_empty() => {
-            let paths = Paths::resolve()?;
-            let env = Env::of(&paths, project::tools(&here()?)?);
+            let env = Env::of(paths, project::tools(&here()?)?);
             if env.missing().next().is_some() {
                 // Installed first, which takes the installation.
                 return Ok(None);
             }
-            return exec(&paths, &env, command).map(Some);
+            return exec(paths, &env, command).map(Some);
         }
         _ => return Ok(None),
     }
@@ -102,10 +101,9 @@ pub fn without_installation(
 }
 
 /// `ferro current`: fails (exit code 1) when a version asked for is not installed.
-fn current(out: &mut Output) -> Result<ExitCode, Error> {
+fn current(paths: &Paths, out: &mut Output) -> Result<ExitCode, Error> {
     let directory = here()?;
-    let paths = Paths::resolve()?;
-    let env = Env::of(&paths, project::tools(&directory)?);
+    let env = Env::of(paths, project::tools(&directory)?);
     let missing = env.missing().count();
     if out.json {
         let tools: Vec<_> = env
@@ -375,7 +373,7 @@ fn exec(paths: &Paths, env: &Env, command: &[String]) -> Result<ExitCode, Error>
     };
     let directory = env.directory(paths).map_err(|source| Error::Io {
         action: "create",
-        path: paths.envs().display().to_string(),
+        path: paths.tools().display().to_string(),
         source,
     })?;
     let path = project::path_with(shell::current_path(), paths, directory.as_deref());

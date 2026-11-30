@@ -1249,7 +1249,9 @@ fn profiles_save_and_switch_environments() {
     let world = World::new();
     world.publish("app", "1.0.0", &[]);
     world.publish("db", "1.0.0", &[]);
-    assert!(world.ok(&["profile", "list"]).contains("No profile yet"));
+    let list = world.ok(&["profile", "list"]);
+    assert!(list.contains("* default"), "{list}");
+    assert!(list.contains("`ferro profile save <name>`"), "{list}");
     world.ok(&["install", "app"]);
     assert!(
         world
