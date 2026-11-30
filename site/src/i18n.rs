@@ -919,10 +919,7 @@ pub const EN: Texts = Texts {
             "0.23",
             "Delegated keys: packages signed by another key, alone.",
         ),
-        (
-            "0.24",
-            "Saved environments: under a name or per project.",
-        ),
+        ("0.24", "Saved environments: under a name or per project."),
         (
             "0.25",
             "Several versions of a package side by side; the original roadmap is complete.",
