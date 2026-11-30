@@ -3298,7 +3298,10 @@ fn watch_reports_changes_as_they_happen() {
     std::os::unix::fs::symlink("tool", &alias).unwrap();
     let (mut watch, events) = ferro.watch_start(&[]).unwrap();
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!((events[0].kind, events[0].path.as_str()), ("unexpected", "bin/alias"));
+    assert_eq!(
+        (events[0].kind, events[0].path.as_str()),
+        ("unexpected", "bin/alias")
+    );
     assert!(ferro.watch_next(&mut watch).unwrap().is_empty());
 
     let file = world.paths().package_dir("tool", "1.0.0").join("bin/tool");
