@@ -3200,3 +3200,280 @@ fn self_update_refuses_a_download_that_is_not_the_one_published() {
     assert!(error.contains("published SHA-256"), "{error}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "in use");
 }
+
+// ----- ferro formula bump ---------------------------------------------------------
+
+#[test]
+fn a_formula_is_brought_to_the_latest_release() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let new_archive = ferro_testkit::tool_archive("tool", "2.0.0");
+    let mut formula = String::from(
+        "schema = 1\n\n[package]\nname = \"tool\"\nversion = \"1.0.0\"\ndescription = \"A tool\"\nhomepage = \"https://example.org\"\nrepository = \"https://github.com/someone/tool\"\nlicense = \"MIT\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n",
+    );
+    for (os, arch) in [
+        ("macos", "aarch64"),
+        ("macos", "x86_64"),
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+    ] {
+        let url = world.server.url(&format!(
+            "/someone/tool/releases/download/v1.0.0/tool-1.0.0-{os}-{arch}.tar.gz"
+        ));
+        world.server.serve(
+            &format!("/someone/tool/releases/download/v2.0.0/tool-2.0.0-{os}-{arch}.tar.gz"),
+            new_archive.clone(),
+        );
+        formula.push_str(&format!(
+            "\n[[binary]]\nos = \"{os}\"\narch = \"{arch}\"\nurl = \"{url}\"\nsha256 = \"{}\"\nstrip_components = 1\n",
+            "0".repeat(64)
+        ));
+    }
+    formula.push_str("\n[install]\nbin = [\"bin/tool\"]\n");
+    let file = world.dir.path().join("tool.toml");
+    std::fs::write(&file, &formula).unwrap();
+    let github = world.server.url("");
+    world
+        .server
+        .serve("/someone/tool/releases/tag/v2.0.0", "release page");
+    world.server.redirect(
+        "/someone/tool/releases/latest",
+        &world.server.url("/someone/tool/releases/tag/v2.0.0"),
+    );
+
+    let check = ferro.formula_bump(&file, None, true, &github).unwrap();
+    assert_eq!(
+        (check.status, check.to.as_deref()),
+        ("available", Some("2.0.0"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        formula,
+        "--check writes nothing"
+    );
+
+    let bump = ferro.formula_bump(&file, None, false, &github).unwrap();
+    assert_eq!((bump.status, bump.artifacts), ("updated", 4));
+    let bumped = ferro_formula::load(&file).unwrap();
+    assert_eq!(bumped.package.version, "2.0.0");
+    let digest = ferro_testkit::sha256(&new_archive);
+    for binary in &bumped.binaries {
+        assert!(binary.url.contains("/v2.0.0/tool-2.0.0-"), "{}", binary.url);
+        assert_eq!(binary.sha256, digest);
+    }
+    assert_eq!(
+        ferro
+            .formula_bump(&file, None, false, &github)
+            .unwrap()
+            .status,
+        "current"
+    );
+
+    // A release whose artifacts are missing leaves the formula as it was.
+    world
+        .server
+        .serve("/someone/tool/releases/tag/v3.0.0", "release page");
+    world.server.redirect(
+        "/someone/tool/releases/latest",
+        &world.server.url("/someone/tool/releases/tag/v3.0.0"),
+    );
+    let before = std::fs::read_to_string(&file).unwrap();
+    let skipped = ferro.formula_bump(&file, None, false, &github).unwrap();
+    assert_eq!(skipped.status, "skipped");
+    assert!(skipped.reason.unwrap().contains("404"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+}
+
+// ----- ferro watch ----------------------------------------------------------------
+
+#[test]
+fn watch_reports_changes_as_they_happen() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    // A symbolic link of the package is recorded as such, not as its target.
+    let alias = world.paths().package_dir("tool", "1.0.0").join("bin/alias");
+    std::os::unix::fs::symlink("tool", &alias).unwrap();
+    let (mut watch, events) = ferro.watch_start(&[]).unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        (events[0].kind, events[0].path.as_str()),
+        ("unexpected", "bin/alias")
+    );
+    assert!(ferro.watch_next(&mut watch).unwrap().is_empty());
+
+    let file = world.paths().package_dir("tool", "1.0.0").join("bin/tool");
+    let original = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "#!/bin/sh\necho changed\n").unwrap();
+    let events = ferro.watch_next(&mut watch).unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        (events[0].kind, events[0].path.as_str()),
+        ("modified", "bin/tool")
+    );
+    assert!(events[0].is_tampering());
+    assert!(
+        ferro.watch_next(&mut watch).unwrap().is_empty(),
+        "reported once"
+    );
+
+    std::fs::write(&file, &original).unwrap();
+    let events = ferro.watch_next(&mut watch).unwrap();
+    assert_eq!(events[0].kind, "restored");
+
+    std::fs::write(
+        world.paths().package_dir("tool", "1.0.0").join("added"),
+        "x",
+    )
+    .unwrap();
+    std::fs::remove_file(world.paths().bin().join("tool")).unwrap();
+    let kinds: Vec<&str> = ferro
+        .watch_next(&mut watch)
+        .unwrap()
+        .iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(kinds, ["unexpected", "command"]);
+
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+    ferro.uninstall("tool", true).unwrap();
+    let events = ferro.watch_next(&mut watch).unwrap();
+    let kinds: Vec<(&str, &str)> = events
+        .iter()
+        .map(|e| (e.package.as_str(), e.kind))
+        .collect();
+    assert_eq!(kinds, [("tool", "removed"), ("other", "installed")]);
+}
+
+// ----- ferro env --------------------------------------------------------------------
+
+#[test]
+fn env_says_what_ferro_gives_a_shell() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let directory = world.dir.path().join("project");
+    std::fs::create_dir_all(&directory).unwrap();
+    let shell = vec![PathBuf::from("/usr/bin")];
+    let env = ferro.environment_in(&directory, &shell).unwrap();
+    assert_eq!(env.path, [world.paths().bin(), PathBuf::from("/usr/bin")]);
+    assert_eq!(env.path_entries.len(), 1);
+    assert!(env.variables.iter().any(|v| v.name == "FERRO_HOME"));
+    let exported = env.export("sh");
+    assert!(exported.starts_with("export PATH='"), "{exported}");
+    assert!(env.export("fish").contains("set -gx PATH '"));
+    let json: serde_json::Value = serde_json::from_str(&env.export("json")).unwrap();
+    assert!(json["PATH"].as_str().unwrap().ends_with(":/usr/bin"));
+
+    // The shell lacks FERRO's directory and its variable.
+    let differences = env.compare_with_shell(&shell, &|_| None);
+    let names: Vec<&str> = differences.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["PATH", "FERRO_HOME"]);
+    // As FERRO gives it: nothing differs.
+    let home = world.paths().base.display().to_string();
+    assert!(
+        env.compare_with_shell(&env.path, &|name| (name == "FERRO_HOME")
+            .then(|| home.clone()))
+            .is_empty()
+    );
+    assert!(env.compare_with(&env).is_empty());
+}
+
+// ----- ferro conflict ---------------------------------------------------------------
+
+#[test]
+fn conflicts_are_found_and_explained() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["lib"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    let path = vec![world.paths().bin()];
+    assert!(ferro.conflicts(&[], &path).unwrap().is_empty());
+
+    // A dependency removed by force.
+    ferro.uninstall("lib", true).unwrap();
+    let conflicts = ferro.conflicts(&[], &path).unwrap();
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    assert_eq!(conflicts[0].kind, "dependency");
+    assert_eq!(conflicts[0].fix.as_deref(), Some("`ferro install lib`"));
+
+    // A program of the same name earlier on the PATH.
+    let elsewhere = world.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("app"), "").unwrap();
+    let conflicts = ferro
+        .conflicts(&[], &[elsewhere.clone(), world.paths().bin()])
+        .unwrap();
+    assert!(
+        conflicts.iter().any(|c| c.kind == "shadowed"),
+        "{conflicts:?}"
+    );
+
+    // Before installing: an unknown package.
+    let conflicts = ferro
+        .conflicts(&["nothing-like-it".to_owned()], &path)
+        .unwrap();
+    assert!(conflicts.iter().any(|c| c.kind == "plan"), "{conflicts:?}");
+}
+
+// ----- Portable bundles -------------------------------------------------------------
+
+#[test]
+fn a_portable_bundle_installs_without_a_network() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["lib"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    let file = world.dir.path().join("env.tar.gz");
+    let packed = ferro.bundle_pack(&file, false).unwrap();
+    assert_eq!((packed.packages, packed.artifacts), (2, 2));
+    assert!(crate::is_portable(&file));
+
+    // Elsewhere, without the registry, and with the server failing every download.
+    world.server.fail_first("/app-1.0.0.tar.gz", 1000);
+    world.server.fail_first("/lib-1.0.0.tar.gz", 1000);
+    let elsewhere = TempDir::new("portable");
+    let mut fresh = Ferro::open(Paths::at(elsewhere.path().join("ferro"))).unwrap();
+    let bundle = fresh.bundle_unpack(&file).unwrap();
+    assert!(bundle.taps.is_empty());
+    let plan = fresh.plan_bundle(&bundle).unwrap();
+    fresh.install(&plan, &mut Silent).unwrap();
+    let names: Vec<String> = fresh.list().unwrap().into_iter().map(|p| p.name).collect();
+    assert_eq!(names, ["app", "lib"]);
+    assert!(fresh.verify(&[], false, &mut Silent).unwrap().intact());
+
+    // A damaged artifact is refused before anything is installed.
+    let work = world.dir.path().join("damaged");
+    ferro_archive::extract(
+        &file,
+        ferro_model::ArchiveFormat::TarGz,
+        &work,
+        &Default::default(),
+    )
+    .unwrap();
+    let artifact = std::fs::read_dir(work.join("artifacts"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(&artifact, "not it").unwrap();
+    let entries: Vec<(String, PathBuf)> = ["Ferrofile.toml".to_owned()]
+        .into_iter()
+        .map(|n| (n.clone(), work.join(&n)))
+        .chain(std::iter::once((
+            format!(
+                "artifacts/{}",
+                artifact.file_name().unwrap().to_string_lossy()
+            ),
+            artifact.clone(),
+        )))
+        .collect();
+    let damaged = world.dir.path().join("damaged.tar.gz");
+    ferro_archive::create_tar_gz(&damaged, &entries).unwrap();
+    let error = fresh.bundle_unpack(&damaged).unwrap_err().to_string();
+    assert!(error.contains("does not have the SHA-256"), "{error}");
+}

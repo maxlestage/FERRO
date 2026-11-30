@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "step"
+version = "0.31.0"
+description = "A toolkit for working with a public key infrastructure"
+homepage = "https://smallstep.com/cli/"
+repository = "https://github.com/smallstep/cli"
+license = "Apache-2.0"
+categories = ["security", "certificates"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_darwin_0.31.0_arm64.tar.gz"
+sha256 = "91963c7c1ef6654dda61ff2f99cff2b8e95efce198d8c7b3532a00a8f253bf41"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_darwin_0.31.0_amd64.tar.gz"
+sha256 = "4b928a936e9d2ff3bfa6f7638003a9e46c702a27cf515169c6e5996ade8cd23e"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_linux_0.31.0_amd64.tar.gz"
+sha256 = "a7e13726efa8782f3d5459174dacf602ab3514b9431f2d42a6a75950b7685e5f"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_linux_0.31.0_arm64.tar.gz"
+sha256 = "9937964c7d47de47a511cd775bd07101b8ee9854db210abd402c69093f0a6fd4"
+strip_components = 1
+
+[install]
+bin = ["bin/step"]
+
+[test]
+commands = ["step version"]

@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "television"
+version = "0.15.9"
+description = "A fast and hackable fuzzy finder for the terminal"
+homepage = "https://alexpasmantier.github.io/television/"
+repository = "https://github.com/alexpasmantier/television"
+license = "MIT"
+categories = ["fuzzy", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/alexpasmantier/television/releases/download/0.15.9/tv-0.15.9-aarch64-apple-darwin.tar.gz"
+sha256 = "94ae7177d499f74e7544243ffe9c82371183ca11a6363f198a4b3d0e29f82732"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/alexpasmantier/television/releases/download/0.15.9/tv-0.15.9-x86_64-apple-darwin.tar.gz"
+sha256 = "0c6029ced92ddcf8218a8ce9a9d605d232898e2df021ae212d38c66f6c3abaad"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/alexpasmantier/television/releases/download/0.15.9/tv-0.15.9-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "3410e34132f4e44fd439c711f08c15b3a21f51630657cb03f248b2c7aef3e29a"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/alexpasmantier/television/releases/download/0.15.9/tv-0.15.9-aarch64-unknown-linux-gnu.tar.gz"
+sha256 = "78a246170c9d83bea0f0c4a3fa8c9bc5cee80bbe66d34946d06fdc5a17a2cd1a"
+strip_components = 1
+
+[install]
+bin = ["tv"]
+
+[test]
+commands = ["tv --version"]

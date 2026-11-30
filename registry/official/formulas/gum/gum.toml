@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "gum"
+version = "2.0.2"
+description = "A tool for glamorous shell scripts"
+homepage = "https://github.com/charmbracelet/gum"
+repository = "https://github.com/charmbracelet/gum"
+license = "MIT"
+categories = ["shell", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/charmbracelet/gum/releases/download/v2.0.2/gum_2.0.2_Darwin_arm64.tar.gz"
+sha256 = "4777a69b1170b8db23c95d5889fb32186cfda1a3ac950d339aa17e3513633890"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/charmbracelet/gum/releases/download/v2.0.2/gum_2.0.2_Darwin_x86_64.tar.gz"
+sha256 = "5374966c7c7199ea879fcaa525ddc6d447a098d3d35496e430a9a1ef38d30485"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/charmbracelet/gum/releases/download/v2.0.2/gum_2.0.2_Linux_x86_64.tar.gz"
+sha256 = "d842e06d93dbed90af48cb8dd10698db6f22e331fc40346bb37bbc753109edc2"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/charmbracelet/gum/releases/download/v2.0.2/gum_2.0.2_Linux_arm64.tar.gz"
+sha256 = "8ebf8b54ec1e8c81f2bb58b59ff9b70998186a4d11375f0cf357b80e0ccfa1d5"
+strip_components = 1
+
+[install]
+bin = ["gum"]
+
+[test]
+commands = ["gum --version"]

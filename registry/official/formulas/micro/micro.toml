@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "micro"
+version = "2.0.15"
+description = "A modern and intuitive terminal-based text editor"
+homepage = "https://micro-editor.github.io"
+repository = "https://github.com/zyedidia/micro"
+license = "MIT"
+categories = ["editor"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-macos-arm64.tar.gz"
+sha256 = "2ff285cc49f2ac3f7a6e9110e2dabd3c848b73eed56a8396d627c0af80a34624"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-osx.tar.gz"
+sha256 = "d765b9bdd6478c4f5a3cbd5a93ebe7bab2b9cec30b5350016975cf1045855cee"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-linux64-static.tar.gz"
+sha256 = "267d238eac1e26ed053d13d4d48bd421b87f9eb538b604f0b2f74a85598b6cc2"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-linux-arm64.tar.gz"
+sha256 = "5ca127857bf5500be3879f1a70b27556e737a49da04a1be5334de9e8e8781ad9"
+strip_components = 1
+
+[install]
+bin = ["micro"]
+
+[test]
+commands = ["micro -version"]

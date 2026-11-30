@@ -358,6 +358,35 @@ pub enum Command {
         #[arg(long)]
         deep: bool,
     },
+    /// Watch the installed packages: report, as it happens, a file changed, gone or
+    /// added, a command that leads elsewhere, a package installed, upgraded or
+    /// removed
+    Watch {
+        /// The packages to watch (all of them by default)
+        packages: Vec<String>,
+        /// Seconds between two looks
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]
+        interval: u64,
+        /// Look once and stop (exit code 1 when an installed file is not what was
+        /// installed)
+        #[arg(long)]
+        once: bool,
+        /// Put a package whose files change in quarantine at once
+        #[arg(long)]
+        quarantine: bool,
+    },
+    /// The environment variables FERRO gives a shell here, each with its reason;
+    /// written out for a shell, or compared
+    Env {
+        #[command(subcommand)]
+        command: Option<EnvCommand>,
+    },
+    /// Conflicts between the installed packages (commands, dependencies, pins,
+    /// registries), or with the packages given, before installing them
+    Conflict {
+        /// Packages to check before installing them
+        packages: Vec<String>,
+    },
     /// Read and change the settings
     Config {
         #[command(subcommand)]
@@ -545,6 +574,16 @@ pub enum BundleCommand {
         #[arg(default_value = "Ferrofile.toml")]
         file: std::path::PathBuf,
     },
+    /// Write a portable bundle: the bundle, every artifact and its attestation, in
+    /// one file that installs without a network (`bundle import <file>`)
+    Pack {
+        /// The file to write
+        #[arg(short, long, default_value = "ferro-bundle.tar.gz")]
+        output: std::path::PathBuf,
+        /// The artifacts of the four platforms, not only those of this machine
+        #[arg(long)]
+        all_platforms: bool,
+    },
     /// Make the installed packages those of a bundle
     Sync {
         #[arg(default_value = "Ferrofile.toml")]
@@ -710,6 +749,33 @@ pub enum ServicesCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum EnvCommand {
+    /// The variables, the directories on the PATH and the versions of a directory
+    Show {
+        /// The directory (the current one by default)
+        #[arg(long)]
+        dir: Option<std::path::PathBuf>,
+    },
+    /// Write the variables for a shell, a .env file or as JSON
+    Export {
+        #[arg(long)]
+        dir: Option<std::path::PathBuf>,
+        /// sh, bash, zsh, fish, dotenv or json
+        #[arg(long, default_value = "sh", value_parser = ["sh", "bash", "zsh", "fish", "dotenv", "json"])]
+        format: String,
+    },
+    /// Compare with the environment of this shell, or of another directory (exit
+    /// code 1 when they differ)
+    Diff {
+        #[arg(long)]
+        dir: Option<std::path::PathBuf>,
+        /// The other directory
+        #[arg(long)]
+        with: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum SelfCommand {
     /// Replace this ferro with the newest binary published (Heroku, then its
     /// mirrors), after checking its SHA-256 and that FERRO's CI signed it
@@ -745,6 +811,19 @@ pub enum FormulaCommand {
     /// The SHA-256 of an artifact: a file, or an HTTPS address (downloaded)
     #[command(arg_required_else_help = true)]
     Digest { source: String },
+    /// Bring formulas to the latest release of their project (GitHub): the new
+    /// version in their artifacts' addresses, each artifact downloaded and its
+    /// SHA-256 recomputed, the formula checked before it is written
+    #[command(arg_required_else_help = true)]
+    Bump {
+        files: Vec<std::path::PathBuf>,
+        /// This version rather than the latest release (one formula)
+        #[arg(long)]
+        version: Option<String>,
+        /// Only say which formulas have a newer release
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

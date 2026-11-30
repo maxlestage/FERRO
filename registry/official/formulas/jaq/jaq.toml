@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "jaq"
+version = "3.2.0"
+description = "A jq clone focused on correctness, speed and simplicity"
+homepage = "https://github.com/01mf02/jaq"
+repository = "https://github.com/01mf02/jaq"
+license = "MIT"
+categories = ["data", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-aarch64-apple-darwin"
+sha256 = "646dccce6fc943852310dd457640c4abf3f837b0fb12417cb1240b8f384e7cce"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-x86_64-apple-darwin"
+sha256 = "e9406739e61b4dbe0eade99fc3a1f9e6260869332696167c52c7c9b97b690559"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-x86_64-unknown-linux-musl"
+sha256 = "3ae029d4af2f7392aa48fa87670651efc960250c9421acda8933c3661945925f"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-aarch64-unknown-linux-gnu"
+sha256 = "9c2d8d8958413f4c8a6e13bcecf9ed70c719f6ba22deb36f1960ed5b8b999e60"
+format = "binary"
+
+[install]
+bin = ["jaq"]
+
+[test]
+commands = ["jaq --version"]

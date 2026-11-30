@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "moor"
+version = "2.19.8"
+description = "A nice-to-use pager for humans"
+homepage = "https://github.com/walles/moor"
+repository = "https://github.com/walles/moor"
+license = "BSD-2-Clause"
+categories = ["pager", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/walles/moor/releases/download/v2.19.8/moor-v2.19.8-darwin-arm64"
+sha256 = "ec648199b609c3f0cfe37746309905085cc4499a6075f52e3ddb25e22adb6c82"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/walles/moor/releases/download/v2.19.8/moor-v2.19.8-darwin-amd64"
+sha256 = "06bab2f7b2bab70e6015f7777eabb2b108d7e6032f3d52e48e64d8febdea8fba"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/walles/moor/releases/download/v2.19.8/moor-v2.19.8-linux-amd64"
+sha256 = "8a1869fdf13aec896ee0262f3a3838e58af156be46d988c238e08a0843e1c943"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/walles/moor/releases/download/v2.19.8/moor-v2.19.8-linux-arm64"
+sha256 = "3d077ebe7e8d89bfbdea22b93143fa7d76bb7df4ea6ceb0827922ada72127aa7"
+format = "binary"
+
+[install]
+bin = ["moor"]
+
+[test]
+commands = ["moor --version"]

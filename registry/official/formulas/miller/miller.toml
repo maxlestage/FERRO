@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "miller"
+version = "6.23.1"
+description = "Like awk, sed, cut, join and sort for CSV, TSV and JSON"
+homepage = "https://miller.readthedocs.io"
+repository = "https://github.com/johnkerl/miller"
+license = "BSD-2-Clause"
+categories = ["csv", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/johnkerl/miller/releases/download/v6.23.1/miller-6.23.1-darwin-arm64.tar.gz"
+sha256 = "3f697632f484b775f184a825f31ace6b392d3fa4cc497d6b538ac758080fe4bc"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/johnkerl/miller/releases/download/v6.23.1/miller-6.23.1-darwin-amd64.tar.gz"
+sha256 = "5d015e4daa66f4a3a27b16001ddad62d603e2bdfff7163358ec311abd0659d86"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/johnkerl/miller/releases/download/v6.23.1/miller-6.23.1-linux-amd64.tar.gz"
+sha256 = "498de90c308618aac0b4d5197c35c954f339e33d6cd574c945530a2c7054f027"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/johnkerl/miller/releases/download/v6.23.1/miller-6.23.1-linux-arm64.tar.gz"
+sha256 = "c823b11f6aae03f986d3fc458f15945cd77c706c8e0a1c687b6ac376c05259d0"
+strip_components = 1
+
+[install]
+bin = ["mlr"]
+
+[test]
+commands = ["mlr --version"]

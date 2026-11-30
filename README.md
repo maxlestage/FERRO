@@ -40,12 +40,12 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.36.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.38.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
 > installed. The whole specification is implemented; its
-> official catalog has 26 packages, and it prepares several packages at a time
+> official catalog has 92 packages, kept up to date by the CI, and it prepares several packages at a time
 > ([measured](docs/development/README.md#measurements); see the
 > [roadmap](docs/development/README.md#roadmap-from-015)).
 
@@ -59,11 +59,14 @@ Installing ripgrep...
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Follows the directory** | `ferro use go@1.26` chooses the version of a package for a directory (written to its `ferro.toml`) and installs it if needed; with the shell hook (`ferro activate`, one line), the commands follow as you change directory, with nothing between the shell and the command; `ferro exec` runs a command with them anywhere |
 | **Switches** | `profile save` and `profile use`: environments saved under a name, or the `Ferrofile.toml` of a project, made current in one command; several versions of a package side by side (`install --side-by-side`, `switch`) |
-| **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version |
+| **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version; `self update` for FERRO itself, signed by its CI |
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them |
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files; a cache bounded in size (`cache.max_size_mb`) that keeps what reinstalling and rolling back need |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
 | **Audits** | `audit` compares every installed file with its recorded SHA-256 and tells where each package comes from |
+| **Watches** | `watch` reports, as it happens, an installed file changed, gone or added, a command that leads elsewhere (`--quarantine` acts at once); `conflict` finds and explains conflicts between commands, dependencies, pins and registries, before an installation too |
+| **Explains its environment** | `env` shows the variables FERRO gives a shell and why, writes them for sh, fish, a `.env` file or JSON, and compares them with the shell or another directory |
+| **Works offline** | `bundle pack` writes a portable bundle (formulas, artifacts, attestations); `bundle import` installs it without a network |
 | **Authenticates** | Registries signed with Ed25519 (`tap sign`, `tap add --key`): tampering, rollbacks and expired signatures refused; several keys and a threshold, delegated keys (themselves with several keys, delegating further), key rotations announced by the registry; provenance of sources checked against the declared repository; trust policies per registry (`tap policy`: builds, hosts) |
 | **Extracts safely** | No path leaves the package: `..`, absolute paths, hostile links and special files are refused |
 | **Is transactional** | Staging, validation, then activation; a failure undoes everything and puts the previous version back |
@@ -94,10 +97,11 @@ ferro doctor
 ```
 
 The [script](scripts/install.sh) downloads the binary built for your machine (static
-on Linux: any distribution), checks its SHA-256 and puts it in `~/.ferro/bin`; run it
-again to update. The binaries are those the CI built and tested on the four platforms.
-If Heroku does not answer, the script falls back on the GitHub Pages mirror, where it
-also is: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`.
+on Linux: any distribution), checks its SHA-256 and puts it in `~/.ferro/bin`. Then
+`ferro self update` updates FERRO, once it has checked that FERRO's CI signed the new
+binary (Sigstore). The binaries are those the CI built and tested on the four platforms.
+If Heroku does not answer, the script falls back on the GitHub Pages mirror, then on a
+second mirror on Cloudflare R2; the script also is on GitHub Pages: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`.
 From source instead, with Rust:
 `cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.
 
@@ -150,6 +154,7 @@ automatically**, then the website is deployed.
 |---|---|---|
 | **Heroku** (first) | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` and the binaries to Heroku, which builds the site with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack and serves `/install.sh` and `/dl` | secret `HEROKU_API_KEY` |
 | **GitHub Pages** (mirror) | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them with the same script and binaries | none |
+| **Cloudflare R2** (second mirror) | [`pages.yml`](.github/workflows/pages.yml) copies the installation script and the binaries to an R2 bucket served at `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` with [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
 | **Binaries** | [`ci.yml`](.github/workflows/ci.yml) builds `ferro` on the four platforms (static on Linux), tests it by installing the official packages, and packages it with its SHA-256; the deployments publish those very files. No tag, no numbered release | none |
 
 ## License

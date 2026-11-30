@@ -552,6 +552,23 @@ be accepted (`--yes`), and the policies of the registries apply.
 of the bundle (a newer installed version goes back to the exported one) and, with
 `--prune`, removes the packages the bundle does not have.
 
+### Portable bundles, without a network
+
+```sh
+ferro bundle pack [-o ferro-bundle.tar.gz] [--all-platforms]
+ferro bundle import ferro-bundle.tar.gz   # on a machine without a network
+```
+
+`pack` writes one `.tar.gz`: the bundle with the exact formula of every package,
+the artifact of each package (those of this machine, or of the four platforms with
+`--all-platforms`) named by its SHA-256, and the build attestations FERRO verified.
+`import`, `sync` and `diff` read it like a bundle file. Each artifact is checked
+against the SHA-256 it is named by before it joins the cache (a damaged one stops
+everything before anything is installed), attestations are verified again offline,
+and the installation downloads nothing. Its registries are not added: the formulas
+travel with it. Builds from source, policies and checks apply as to any
+installation; a package built from source needs its build tools on the machine.
+
 ## Versions side by side
 
 ```sh
@@ -821,6 +838,65 @@ run by its full path, or given its permission back by the user, still runs.
 `restore` puts the commands and permissions back and says if the files still differ;
 installing the package again replaces its files and ends the quarantine.
 
+## `ferro watch [package]... [--interval 5] [--once] [--quarantine]`
+
+The installed packages kept under watch, as long as it runs (Ctrl-C stops it):
+
+```
+Watching 26 packages, every 5 s (Ctrl-C stops).
+12:57:50  jq             modified   jq (SHA-256 39ade82833ee…, installed b1c22172dd30…)
+12:57:50  ripgrep        unexpected extra.txt
+12:57:54  jq             restored   jq
+```
+
+The first look digests every file, as `ferro verify` does; the next ones digest
+again only the files whose size, time of change or permissions changed. Reported,
+once each: a file whose SHA-256 is not the one recorded at installation
+(`modified`), a file gone (`missing`), a file FERRO did not install (`unexpected`),
+a file put back as it was (`restored`), a command that no longer leads into its
+package (`command`), and packages installed, upgraded or removed meanwhile.
+`--once` looks once and stops, with exit code 1 when a file is not what was
+installed. `--quarantine` puts a package whose files change in quarantine at once
+(see below). `--json` writes one event per line.
+
+## `ferro env [show | export | diff]`
+
+The environment variables FERRO gives a shell in a directory, each with its reason:
+
+```sh
+ferro env                              # show: PATH entries, variables, versions
+ferro env export --format fish         # sh, bash, zsh, fish, dotenv or json
+ferro env diff                         # against this shell: exit code 1 when it differs
+ferro env diff --dir app --with api    # between two directories
+```
+
+FERRO sets few variables: `PATH` (the directory of the versions a directory asks
+for in its `ferro.toml`, then its own commands, `bin/` or `active/bin`), and
+`FERRO_HOME` and `FERRO_PROFILE` when they are in use. `show` also lists the
+versions the directory asks for and the variables the services of installed
+packages run with. `diff` against the shell tells a directory missing from its
+`PATH`, one that comes after directories holding commands of the same name (those
+run instead), and a variable missing or different; between two directories, the
+versions they ask for and what FERRO puts on their `PATH`.
+
+## `ferro conflict [package]...`
+
+What stands in the way, found and explained, each with what would settle it:
+
+| Kind | Meaning |
+|---|---|
+| `command` | a command claimed by two packages, or one a package to install would take from another |
+| `shadowed` | another program of the same name earlier on the `PATH` runs instead |
+| `link` | a command that leads outside its package, or is gone |
+| `dependency` | a dependency missing, or at a version its dependent does not accept |
+| `pin` | a pin that holds a package below what another needs |
+| `registry` | an installed package whose name now exists in several registries |
+| `plan`, `policy` | what would stop the installation of the packages given |
+
+Without packages, the installed ones are checked; with packages, also what
+installing them would meet, before anything is downloaded. Exit code 1 when there
+is a conflict.
+
 ## `ferro doctor [--fix [--yes]]`
 
 Checks FERRO and its environment, and says what to do about each problem. Exits with
@@ -966,6 +1042,7 @@ other commands do not.
 ferro formula new <name> [--version 1.0.0] [-o file]   # <name>.toml by default
 ferro formula digest <file or https://…>               # the SHA-256 to write in it
 ferro formula check <file>...                          # exit code 1 if one is invalid
+ferro formula bump <file>... [--check] [--version V]   # the latest release of each
 ```
 
 `new` writes a formula with every section, marked `REPLACE` where it must be filled
@@ -975,6 +1052,39 @@ file or downloaded over HTTPS (and thrown away). `check` applies every check of 
 supports, whether it installs a precompiled binary, builds from source, or has
 nothing to install. A formula still holding the placeholders of the template is
 refused.
+
+`bump` brings formulas to the latest release of their project on GitHub (the one
+`releases/latest` leads to: never a pre-release), or to `--version` for one formula.
+The new version replaces the old one in the formula and in the addresses of its
+artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
+formula is checked before it is written. When an artifact is not where the new
+version should put it (the project renamed its files), the formula is left as it
+was and the reason is shown. `--check` only says which formulas have a newer
+release. A formula whose repository is not on GitHub is left as it is. The CI runs
+it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
+the packages that changed are installed and run, then committed to `dev`, whose CI
+tests the four platforms before the new catalog reaches `master`.
+
+## `ferro self update [--check] [--force] [--yes]`
+
+FERRO replaces itself with the newest binary its CI built and signed, downloaded
+from where `install.sh` downloads it (Heroku first, then its mirrors, GitHub Pages and
+Cloudflare R2; or
+`FERRO_DOWNLOAD_URL` alone when it is set).
+
+```sh
+ferro self update --check     # ferro 0.36.0 here; 0.37.0 published at …
+ferro self update             # shows what it replaces, then asks
+```
+
+Nothing is replaced unless the archive has the SHA-256 published next to it, its
+signature (a build attestation made with Sigstore, `<archive>.sigstore.json`) is
+genuine, is about this very archive and was made by FERRO's CI
+(`.github/workflows/ci.yml` of its repository, on `dev` or `master`), verified
+offline against the roots of trust shipped in FERRO, and the binary runs here and
+says it is the version announced. The binary in use is then replaced in one step (a
+rename); the one it replaces is kept next to it as `ferro.previous`. A published
+version older than this one, or the same, is not installed unless `--force`.
 
 ## `ferro completions <shell>`
 
@@ -992,6 +1102,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | Variable | Effect |
 |---|---|
 | `FERRO_HOME` | The directory FERRO uses, instead of `~/.ferro` |
+| `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of Heroku and its mirrors |
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
@@ -1000,6 +1111,6 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 `install`, `uninstall`, `update`, `upgrade`, `search`, `info`, `list`, `outdated`,
 `cleanup`, `autoremove`, `cache`, `pin`, `unpin`, `pins`, `tap`, `formula`, `build`
 (as `install --build-from-source`), `services`, `bundle`, `history`, `rollback`,
-`doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit` and
-`key` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
+`doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit`,
+`key`, `self update`, `watch`, `env` and `conflict` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
 versions of a directory. The [roadmap](../development/README.md#roadmap) says what comes next.
