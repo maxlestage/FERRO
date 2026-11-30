@@ -20,6 +20,10 @@ pub struct Cli {
     /// Print the result as JSON
     #[arg(long, global = true)]
     pub json: bool,
+    /// Run in this isolated profile (`default`: the default environment), without
+    /// switching to it
+    #[arg(long, global = true, value_name = "NAME")]
+    pub profile: Option<String>,
     /// Explain what `install`, `upgrade` or `uninstall` would do, step by step and
     /// why, and change nothing
     #[arg(long, global = true)]
@@ -222,6 +226,12 @@ pub enum Command {
         /// Why (by default, what `ferro verify` found)
         #[arg(long)]
         reason: Option<String>,
+    },
+    /// The rules of this environment (policy.toml): registries, packages, versions,
+    /// attestations, platforms, builds, services
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
     },
     /// Snapshots of the whole environment: packages at their versions, registries,
     /// pins, running services, the machine
@@ -478,8 +488,30 @@ pub enum BundleCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ProfileCommand {
-    /// The saved profiles, and the one in use
+    /// The isolated profiles (* the one in use), then the saved environments
     List,
+    /// Create an isolated profile: its own packages, versions, settings, registries
+    /// and services
+    #[command(arg_required_else_help = true)]
+    Create {
+        name: String,
+        /// What it is for
+        #[arg(long, default_value = "")]
+        description: String,
+    },
+    /// Use an isolated profile from now on (`default`: the default environment)
+    #[command(arg_required_else_help = true)]
+    Switch { name: String },
+    /// The isolated profile in use
+    Current,
+    /// Delete an isolated profile and everything it installed (its services stopped)
+    #[command(arg_required_else_help = true)]
+    Delete {
+        name: String,
+        /// Delete without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Save the environment as it is under a name
     #[command(arg_required_else_help = true)]
     Save { name: String },
@@ -504,6 +536,29 @@ pub enum ProfileCommand {
     /// Forget a saved profile (the installed packages stay)
     #[command(arg_required_else_help = true)]
     Remove { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PolicyCommand {
+    /// The policy in force, and its file
+    Show,
+    /// Check a policy (this one, or --file) against what is installed (exit code 1
+    /// when a package breaks it)
+    Test {
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+    },
+    /// Make a policy file the policy of this environment (a machine, a profile, a team)
+    #[command(arg_required_else_help = true)]
+    Apply {
+        file: std::path::PathBuf,
+        /// Apply it even when installed packages break it (they stay, and are
+        /// reported by `ferro audit`)
+        #[arg(long)]
+        force: bool,
+    },
+    /// Remove the policy: the default rules again
+    Clear,
 }
 
 #[derive(Debug, Subcommand)]
