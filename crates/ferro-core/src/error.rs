@@ -29,6 +29,10 @@ pub enum Error {
     NoVersion(String),
     #[error("operation #{id} ({action}) cannot be undone: it changed versions kept side by side")]
     NotUndoable { id: i64, action: String },
+    #[error("{0} is already in quarantine: `ferro quarantine restore {0}` first")]
+    AlreadyQuarantined(String),
+    #[error("{0} is not in quarantine (`ferro quarantine list`)")]
+    NotQuarantined(String),
     #[error("no snapshot named `{0}`: `ferro snapshot list` shows them")]
     UnknownSnapshot(String),
     #[error(

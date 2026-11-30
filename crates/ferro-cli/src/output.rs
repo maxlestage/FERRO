@@ -946,6 +946,73 @@ impl Output {
         }
     }
 
+    /// The report of `ferro verify`.
+    pub fn verify(&self, report: &ferro_core::VerifyReport) {
+        let plural =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        self.line(&self.paint(
+            BOLD,
+            if report.deep {
+                "FERRO VERIFY (deep)"
+            } else {
+                "FERRO VERIFY"
+            },
+        ));
+        self.line(&plural(
+            report.checked,
+            "package checked",
+            "packages checked",
+        ));
+        self.line(&self.paint(GREEN, &format!("{} verified", report.verified)));
+        if report.modified > 0 {
+            self.line(&self.paint(RED, &format!("{} modified", report.modified)));
+        }
+        if report.missing > 0 {
+            self.line(&plural(report.missing, "missing file", "missing files"));
+        }
+        if report.unexpected > 0 {
+            self.line(&plural(
+                report.unexpected,
+                "unexpected file",
+                "unexpected files",
+            ));
+        }
+        for package in &report.packages {
+            if package.issues.is_empty() && package.notes.is_empty() {
+                continue;
+            }
+            self.line("");
+            let mark = match package.verdict {
+                "modified" => self.paint(RED, "✗"),
+                "attention" => self.paint(YELLOW, "!"),
+                _ => self.paint(GREEN, "✓"),
+            };
+            self.line(&format!(
+                "{mark} {} {} ({} files)",
+                package.name, package.version, package.files
+            ));
+            for issue in &package.issues {
+                self.line(&format!("  {}: {}", issue.kind, issue.path));
+                if let Some(expected) = &issue.expected {
+                    self.line(&format!("    expected: {expected}"));
+                }
+                if let Some(actual) = &issue.actual {
+                    self.line(&format!("    actual:   {actual}"));
+                }
+            }
+            for note in &package.notes {
+                self.line(&format!("  {} {note}", self.paint(DIM, "note:")));
+            }
+        }
+        if report.modified > 0 {
+            self.line("");
+            self.line(&self.paint(
+                BOLD,
+                "Action: review recommended (`ferro quarantine <package>` keeps it from running, `ferro install --force <package>` installs it again).",
+            ));
+        }
+    }
+
     /// What `ferro clean` would remove.
     pub fn clean_plan(&self, plan: &ferro_core::CleanPlan) {
         if plan.is_empty() {
