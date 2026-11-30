@@ -13,10 +13,12 @@ mod explain;
 mod maintain;
 mod plan;
 mod profiles;
+mod quarantine;
 mod rollback;
 mod services;
 mod snapshot;
 mod taps;
+mod verify;
 mod versions;
 mod why;
 
@@ -48,6 +50,7 @@ pub use ferro_registry::Verified;
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
+pub use quarantine::Quarantine;
 pub use rollback::{Rollback, RollbackAction};
 pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
@@ -55,6 +58,7 @@ pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
 };
+pub use verify::{Issue, PackageCheck, VerifyReport};
 pub use why::{Tree, Why};
 
 /// The version of FERRO.
@@ -282,6 +286,10 @@ impl Ferro {
                 attestation: attestation.as_deref(),
             };
             let package = installer.install(&mut self.db, request, progress)?;
+            // Its files replaced by those just verified: a quarantine ends.
+            if self.db.quarantine_remove(&package.name)? {
+                tracing::info!(package = package.name, "installed again: out of quarantine");
+            }
             self.refresh_service_of(&package);
             installed.push(package);
         }
@@ -416,8 +424,10 @@ impl Ferro {
         let downloader = Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
         let package = installer.uninstall(&mut self.db, name, force, None)?;
-        // A pin is about an installed package: it goes with it.
+        // A pin is about an installed package: it goes with it, and so does a
+        // quarantine.
         self.db.unpin(name)?;
+        self.db.quarantine_remove(name)?;
         Ok(package)
     }
 

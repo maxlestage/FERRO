@@ -92,6 +92,25 @@ impl Ferro {
             self.check_permissions(),
             self.check_leftovers(&installed, &kept),
         ];
+        if let Ok(quarantined) = self.db.quarantined()
+            && !quarantined.is_empty()
+        {
+            checks.push(
+                Check::new(
+                    "quarantine",
+                    Status::Warning,
+                    format!(
+                        "kept from running: {}",
+                        quarantined
+                            .iter()
+                            .map(|q| format!("{} ({})", q.name, q.reason))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+                .advising("`ferro quarantine inspect <package>`, then `ferro install --force <package>` or `ferro quarantine restore <package>`"),
+            );
+        }
         if let Some(check) = self.check_disk() {
             checks.push(check);
         }

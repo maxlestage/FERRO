@@ -198,6 +198,31 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+    /// Verify what is installed: every file against its SHA-256, commands,
+    /// dependencies, trust (--deep: against the registry, and the attestation again)
+    Verify {
+        /// The packages to verify; none verifies them all
+        packages: Vec<String>,
+        /// A package to verify (the same as naming it)
+        #[arg(long = "package", value_name = "PACKAGE")]
+        package: Vec<String>,
+        /// Also against the artifact of the registry, verified again, and the build
+        /// attestation verified again (downloads what is not cached)
+        #[arg(long)]
+        deep: bool,
+    },
+    /// Keep a package that is no longer what was installed from running, until it
+    /// is looked at: `ferro quarantine <package>`, `inspect`, `restore`, `list`
+    #[command(args_conflicts_with_subcommands = true)]
+    Quarantine {
+        #[command(subcommand)]
+        command: Option<QuarantineCommand>,
+        /// The package to put in quarantine
+        package: Option<String>,
+        /// Why (by default, what `ferro verify` found)
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Snapshots of the whole environment: packages at their versions, registries,
     /// pins, running services, the machine
     Snapshot {
@@ -479,6 +504,18 @@ pub enum ProfileCommand {
     /// Forget a saved profile (the installed packages stay)
     #[command(arg_required_else_help = true)]
     Remove { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum QuarantineCommand {
+    /// Verify a package deeply and show the report, changing nothing
+    #[command(arg_required_else_help = true)]
+    Inspect { package: String },
+    /// Take a package out of quarantine: its commands and permissions back
+    #[command(arg_required_else_help = true)]
+    Restore { package: String },
+    /// The packages in quarantine
+    List,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

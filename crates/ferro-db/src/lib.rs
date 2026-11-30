@@ -30,7 +30,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 12] = [
+const MIGRATIONS: [&str; 13] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -157,6 +157,19 @@ const MIGRATIONS: [&str; 12] = [
     -- them together.
     ALTER TABLE transactions ADD COLUMN batch INTEGER;
 ",
+    "
+    -- Packages put in quarantine (`ferro quarantine`): what was changed to stop them
+    -- from running, to put it back, and the report of the incident.
+    CREATE TABLE quarantine (
+        name    TEXT PRIMARY KEY,
+        version TEXT NOT NULL,
+        at      INTEGER NOT NULL,
+        reason  TEXT NOT NULL,
+        modes   TEXT NOT NULL,
+        links   TEXT NOT NULL,
+        report  TEXT NOT NULL
+    );
+",
 ];
 
 /// Seconds since the Unix epoch.
@@ -164,6 +177,22 @@ pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// A package in quarantine, as recorded.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct QuarantineRecord {
+    pub name: String,
+    pub version: String,
+    /// Seconds since the Unix epoch.
+    pub at: i64,
+    pub reason: String,
+    /// The modes its files had (JSON: path → mode), to put them back.
+    pub modes: String,
+    /// Its commands taken off the PATH (JSON: command → target of the link).
+    pub links: String,
+    /// The report of the incident (JSON).
+    pub report: String,
 }
 
 #[derive(Debug)]
@@ -788,6 +817,66 @@ impl Database {
     /// One operation of the history.
     pub fn transaction(&self, id: i64) -> Result<Option<TransactionRecord>, DbError> {
         Ok(self.select_transactions("WHERE id = ?1", [id])?.pop())
+    }
+
+    /// Puts a package in quarantine (replacing an earlier record of it).
+    pub fn quarantine_add(&self, record: &QuarantineRecord) -> Result<(), DbError> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO quarantine (name, version, at, reason, modes, links, report)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                record.name,
+                record.version,
+                record.at,
+                record.reason,
+                record.modes,
+                record.links,
+                record.report
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The quarantine of a package, if it is in quarantine.
+    pub fn quarantine(&self, name: &str) -> Result<Option<QuarantineRecord>, DbError> {
+        Ok(self.select_quarantine("WHERE name = ?1", [name])?.pop())
+    }
+
+    /// Every package in quarantine.
+    pub fn quarantined(&self) -> Result<Vec<QuarantineRecord>, DbError> {
+        self.select_quarantine("ORDER BY name", [])
+    }
+
+    /// Takes a package out of quarantine. Returns whether it was in.
+    pub fn quarantine_remove(&self, name: &str) -> Result<bool, DbError> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM quarantine WHERE name = ?1", [name])?
+            > 0)
+    }
+
+    fn select_quarantine<P: rusqlite::Params>(
+        &self,
+        clause: &str,
+        params: P,
+    ) -> Result<Vec<QuarantineRecord>, DbError> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT name, version, at, reason, modes, links, report FROM quarantine {clause}"
+        ))?;
+        let records = statement
+            .query_map(params, |row| {
+                Ok(QuarantineRecord {
+                    name: row.get(0)?,
+                    version: row.get(1)?,
+                    at: row.get(2)?,
+                    reason: row.get(3)?,
+                    modes: row.get(4)?,
+                    links: row.get(5)?,
+                    report: row.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records)
     }
 
     /// Starts a batch: the operations begun until [`end_batch`](Self::end_batch)
