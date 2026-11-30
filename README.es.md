@@ -142,8 +142,8 @@ cd site && ./bundle.sh && cargo run --release    # el sitio, en http://localhost
 
 Cada push lo prueba [`ci.yml`](.github/workflows/ci.yml): el gestor de paquetes en las
 cuatro plataformas, donde los paquetes oficiales se instalan y se ejecutan de verdad,
-y el sitio. Una rama en verde se **fusiona automáticamente en `master`** (salvo las
-ramas llamadas `wip/...`) y después se despliega el sitio.
+y el sitio. Cuando todo está en verde, `dev` (y solo `dev`) se **fusiona
+automáticamente en `master`** y después se despliega el sitio.
 
 | Dónde | Cómo | Ajuste, una sola vez |
 |---|---|---|

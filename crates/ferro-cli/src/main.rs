@@ -16,8 +16,8 @@ use serde_json::json;
 
 use args::{
     BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
-    PolicyCommand, ProfileCommand, QuarantineCommand, ServicesCommand, SnapshotCommand,
-    SnapshotFormat, TapCommand,
+    PolicyCommand, ProfileCommand, QuarantineCommand, SelfCommand, ServicesCommand,
+    SnapshotCommand, SnapshotFormat, TapCommand,
 };
 use output::Output;
 
@@ -984,6 +984,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
         }
         Command::Formula { command } => return formula(&ferro, command, out),
+        Command::FerroSelf { command } => return ferro_self(&ferro, command, out),
         Command::Ui => {
             use std::io::IsTerminal;
             if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -1220,6 +1221,79 @@ fn accept(accepted: bool, out: &mut Output) -> Result<(), ferro_core::Error> {
 }
 
 /// `ferro formula …`
+fn ferro_self(
+    ferro: &Ferro,
+    command: &SelfCommand,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    let SelfCommand::Update { check, force, yes } = command;
+    let found = ferro.self_check(&Ferro::self_sources())?;
+    let published = &found.published;
+    let commit = published
+        .commit
+        .as_deref()
+        .map(|c| format!(", commit {}", &c[..c.len().min(12)]))
+        .unwrap_or_default();
+    let newer = found.comparison == "newer";
+    if *check || (!newer && !*force) {
+        if out.json {
+            out.json(&found);
+        } else {
+            out.line(&format!(
+                "ferro {} here; {} published at {}{commit}",
+                found.current, published.version, published.source
+            ));
+            out.line(match found.comparison {
+                "newer" => "A newer FERRO is published: `ferro self update` installs it.",
+                "same" => "FERRO is up to date.",
+                _ => "The published FERRO is older than this one: nothing to do (--force installs it).",
+            });
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let target = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(|source| ferro_core::Error::Io {
+            action: "find",
+            path: "the ferro binary in use".to_owned(),
+            source,
+        })?;
+    if !out.json {
+        out.line(&format!(
+            "ferro {} → {} (from {}{commit}), in place of {}",
+            found.current,
+            published.version,
+            published.source,
+            target.display()
+        ));
+    }
+    if !(*yes || out.ask("Replace it?")) {
+        return Ok(ExitCode::FAILURE);
+    }
+    let updated = ferro.self_update(published, &ferro_core::Signer::default(), &target)?;
+    if out.json {
+        out.json(&updated);
+    } else {
+        out.done(
+            "ferro",
+            &format!(
+                "{} installed in {}: SHA-256 checked, signed by {} (logged {})",
+                updated.to,
+                updated.binary.display(),
+                updated.attestation,
+                ferro_model::format_date(updated.attestation.logged_at)
+            ),
+        );
+        if let Some(previous) = &updated.previous {
+            out.line(&format!(
+                "    the previous one is kept as {}",
+                previous.display()
+            ));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn formula(
     ferro: &Ferro,
     command: &FormulaCommand,

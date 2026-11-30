@@ -365,6 +365,12 @@ pub enum Command {
     },
     /// The interactive interface in the terminal: packages, upgrades, services
     Ui,
+    /// FERRO itself: update it to the binary its CI built and signed
+    #[command(name = "self")]
+    FerroSelf {
+        #[command(subcommand)]
+        command: SelfCommand,
+    },
     /// Show the version of FERRO
     Version,
     /// Print the completion script of a shell (bash, zsh, fish, elvish, powershell)
@@ -701,6 +707,23 @@ pub enum ServicesCommand {
     /// Start a service again
     #[command(arg_required_else_help = true)]
     Restart { package: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SelfCommand {
+    /// Replace this ferro with the newest binary published (Heroku, then its
+    /// mirrors), after checking its SHA-256 and that FERRO's CI signed it
+    Update {
+        /// Only say whether a newer FERRO is published
+        #[arg(long)]
+        check: bool,
+        /// Install the published binary even when it is not newer
+        #[arg(long)]
+        force: bool,
+        /// Do not ask before replacing it
+        #[arg(short, long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
