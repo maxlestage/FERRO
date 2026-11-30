@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.35.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.36.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
@@ -69,6 +69,7 @@ Installing ripgrep...
 | **Es transaccional** | Staging, validación y después activación; un fallo lo deshace todo y repone la versión anterior |
 | **Recuerda y deshace** | Estado local en SQLite, historial de operaciones (`history`), y `rollback` para deshacer cualquiera |
 | **Diagnostica** | `doctor` comprueba FERRO y su entorno: conflictos y duplicados del `PATH`, archivos desconocidos, dependencias que faltan, binarios de otra máquina, permisos, restos, disco; `doctor --fix` aplica las correcciones que propone, tras confirmar |
+| **Aísla y gobierna** | `profile create` y `profile switch` dan entornos separados, cada uno con sus paquetes, ajustes, registros y servicios; `policy apply` escribe las reglas de un entorno o de un equipo (registros, paquetes, versiones, atestaciones, plataformas, compilaciones, servicios), comprobadas antes de cada operación |
 | **Demuestra** | `verify` dice, para cada paquete, lo que se esperaba y lo que se encontró: cada archivo frente a su SHA-256, comandos, dependencias, confianza, y con `--deep` el registro y la atestación verificados de nuevo; `quarantine` impide que un paquete modificado se ejecute hasta que se examine |
 | **Recupera** | `snapshot` anota todo el entorno (paquetes, registros, fijaciones, servicios activos, máquina) y `snapshot restore` lo restablece, aquí o en otra máquina; `rollback <paquete>` y `rollback --all` deshacen un paquete o un comando entero; `clean` cuenta lo que puede irse antes de que nada se vaya |
 | **Explica** | `why` dice por qué está instalado un paquete, qué lo necesita y qué rompería quitarlo (`--tree`, `--reverse`); `--explain` describe una instalación, una actualización o una eliminación paso a paso, con la razón de cada paso, antes de hacer nada |

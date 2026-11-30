@@ -16,8 +16,8 @@ use serde_json::json;
 
 use args::{
     BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
-    ProfileCommand, QuarantineCommand, ServicesCommand, SnapshotCommand, SnapshotFormat,
-    TapCommand,
+    PolicyCommand, ProfileCommand, QuarantineCommand, ServicesCommand, SnapshotCommand,
+    SnapshotFormat, TapCommand,
 };
 use output::Output;
 
@@ -187,12 +187,16 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         _ => {}
     }
 
+    let paths = Paths::resolve_in(cli.profile.as_deref())?;
+    if let Some(name) = &cli.profile
+        && !paths.root.is_dir()
+    {
+        return Err(ferro_core::Error::UnknownEnvironment(name.clone()));
+    }
     // The versions of the directory are read from files and links alone.
-    if let Some(code) = here::without_installation(&cli.command, out)? {
+    if let Some(code) = here::without_installation(&cli.command, &paths, out)? {
         return Ok(code);
     }
-
-    let paths = Paths::resolve()?;
     // The log file exists once the directories do; before that, the terminal only.
     let verbosity = match (cli.quiet, cli.verbose) {
         (_, true) => Verbosity::Verbose,
@@ -614,6 +618,91 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
         }
         Command::Snapshot { command } => return snapshot(&mut ferro, command, out),
+        Command::Policy { command } => match command {
+            PolicyCommand::Show => {
+                let policy = ferro.policy().clone();
+                let file = ferro.policy_file();
+                if out.json {
+                    out.json(&json!({ "file": file, "exists": file.is_file(), "policy": policy }));
+                } else if !file.is_file() {
+                    out.line(&format!(
+                        "No policy: the default rules apply ({} would hold it; `ferro policy apply <file>`).",
+                        file.display()
+                    ));
+                } else {
+                    out.line(&format!("# {}", file.display()));
+                    print!("{}", policy.to_toml());
+                }
+            }
+            PolicyCommand::Test { file } => {
+                let candidate = match file {
+                    Some(file) => Some(ferro_core::Policy::load(file)?),
+                    None => None,
+                };
+                let violations = ferro.policy_violations(candidate.as_ref())?;
+                if out.json {
+                    out.json(&json!({ "valid": true, "violations": violations }));
+                } else if violations.is_empty() {
+                    out.done("policy", "valid; every installed package follows it");
+                } else {
+                    out.line(&format!(
+                        "The policy is valid; {} installed package(s) break it:",
+                        violations.len()
+                    ));
+                    for v in &violations {
+                        out.line(&format!("  {} {}: {}", v.package, v.version, v.reason));
+                    }
+                }
+                if !violations.is_empty() {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            PolicyCommand::Apply { file, force } => {
+                let policy = ferro_core::Policy::load(file)?;
+                if !file.is_file() {
+                    return Err(ferro_core::Error::Io {
+                        action: "read",
+                        path: file.display().to_string(),
+                        source: std::io::Error::from(std::io::ErrorKind::NotFound),
+                    });
+                }
+                let violations = ferro.policy_violations(Some(&policy))?;
+                if !violations.is_empty() && !force {
+                    for v in &violations {
+                        out.line(&format!("  {} {}: {}", v.package, v.version, v.reason));
+                    }
+                    return Err(ferro_core::Error::PolicyFile {
+                        origin: file.display().to_string(),
+                        problem: format!(
+                            "{} installed package(s) break it: uninstall them, or apply it with --force",
+                            violations.len()
+                        ),
+                    });
+                }
+                let written = ferro.policy_apply(&policy)?;
+                if out.json {
+                    out.json(&json!({ "applied": written, "violations": violations }));
+                } else {
+                    out.done("policy", &format!("in force: {}", written.display()));
+                    for v in &violations {
+                        out.line(&format!(
+                            "warning: {} {} breaks it: {}",
+                            v.package, v.version, v.reason
+                        ));
+                    }
+                }
+            }
+            PolicyCommand::Clear => {
+                let existed = ferro.policy_clear()?;
+                if out.json {
+                    out.json(&json!({ "cleared": existed }));
+                } else if existed {
+                    out.done("policy", "removed: the default rules apply");
+                } else {
+                    out.line("There was no policy.");
+                }
+            }
+        },
         Command::Verify {
             packages,
             package,
@@ -1460,13 +1549,92 @@ fn profile(
     out: &mut Output,
 ) -> Result<ExitCode, ferro_core::Error> {
     match command {
+        ProfileCommand::Create { name, description } => {
+            let root = ferro.environment_create(name, description)?;
+            if out.json {
+                out.json(&json!({ "created": name, "path": root }));
+            } else {
+                out.done(
+                    name,
+                    &format!(
+                        "created in {}: `ferro profile switch {name}` uses it",
+                        root.display()
+                    ),
+                );
+            }
+        }
+        ProfileCommand::Switch { name } => {
+            let root = ferro.environment_switch(name)?;
+            let active_bin = ferro.paths().active_bin();
+            if out.json {
+                out.json(&json!({ "profile": name, "path": root, "path_entry": active_bin }));
+            } else {
+                out.done(name, "is the profile in use");
+                if name != ferro_config::DEFAULT_PROFILE
+                    && !ferro_platform::path_contains(&active_bin)
+                {
+                    out.line(&format!(
+                        "Its commands are in {}: put it on your PATH (instead of {}) to follow the profile in use.",
+                        active_bin.display(),
+                        ferro.paths().base.join("bin").display()
+                    ));
+                }
+            }
+        }
+        ProfileCommand::Current => {
+            let name = ferro
+                .paths()
+                .profile
+                .clone()
+                .unwrap_or_else(|| ferro_config::DEFAULT_PROFILE.to_owned());
+            if out.json {
+                out.json(&json!({ "profile": name, "path": ferro.paths().root }));
+            } else {
+                out.line(&format!("{name} ({})", ferro.paths().root.display()));
+            }
+        }
+        ProfileCommand::Delete { name, yes } => {
+            if !(*yes
+                || out.ask(&format!(
+                    "Delete the profile {name} and everything it installed?"
+                )))
+            {
+                return Ok(ExitCode::FAILURE);
+            }
+            let root = ferro.environment_delete(name)?;
+            if out.json {
+                out.json(&json!({ "deleted": name, "path": root }));
+            } else {
+                out.done(name, "deleted, with everything it installed");
+            }
+        }
         ProfileCommand::List => {
+            let environments = ferro.environments()?;
             let profiles = ferro.profiles()?;
             let active = ferro.active_profile();
             if out.json {
-                out.json(&json!({ "profiles": profiles, "active": active }));
-            } else if profiles.is_empty() && active.is_none() {
-                out.line("No profile yet: `ferro profile save <name>` saves the environment.");
+                out.json(&json!({ "isolated": environments, "saved": profiles, "active": active }));
+                return Ok(ExitCode::SUCCESS);
+            }
+            out.line(&out.paint_bold("Isolated profiles"));
+            for env in &environments {
+                out.line(&format!(
+                    "{} {:<16} {:<9} {} package(s){}",
+                    if env.active { "*" } else { " " },
+                    env.name,
+                    if env.active { "active" } else { "inactive" },
+                    env.packages,
+                    if env.description.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", env.description)
+                    }
+                ));
+            }
+            out.line("");
+            out.line(&out.paint_bold("Saved environments (applied to the profile in use)"));
+            if profiles.is_empty() && active.is_none() {
+                out.line("  none: `ferro profile save <name>` saves the environment.");
             } else {
                 for profile in &profiles {
                     let mark = if profile.active { "*" } else { " " };

@@ -185,17 +185,17 @@ mod tests {
     #[test]
     fn the_shell_is_told_what_changed_and_nothing_else() {
         let hook = project::Hook {
-            path: Some(vec![PathBuf::from("/f/envs/k"), PathBuf::from("/usr/bin")]),
+            path: Some(vec![PathBuf::from("/f/tools/k"), PathBuf::from("/usr/bin")]),
             state: Some("abc".to_owned()),
             notes: Vec::new(),
         };
         assert_eq!(
             Shell::Zsh.commands(&hook),
-            "export PATH='/f/envs/k:/usr/bin';\nexport __FERRO_ENV='abc';\n"
+            "export PATH='/f/tools/k:/usr/bin';\nexport __FERRO_ENV='abc';\n"
         );
         assert_eq!(
             Shell::Fish.commands(&hook),
-            "set -gx PATH '/f/envs/k' '/usr/bin';\nset -gx __FERRO_ENV 'abc';\n"
+            "set -gx PATH '/f/tools/k' '/usr/bin';\nset -gx __FERRO_ENV 'abc';\n"
         );
         let left = project::Hook {
             path: None,

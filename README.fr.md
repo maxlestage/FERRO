@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.35.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.36.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
@@ -69,6 +69,7 @@ Installing ripgrep...
 | **Est transactionnel** | Staging, validation, puis activation ; un échec annule tout et remet la version précédente |
 | **Se souvient et annule** | État local dans SQLite, historique des opérations (`history`), et `rollback` pour annuler n'importe laquelle |
 | **Diagnostique** | `doctor` contrôle FERRO et son environnement : conflits et doublons du `PATH`, fichiers inconnus, dépendances manquantes, binaires d'une autre machine, permissions, restes, disque ; `doctor --fix` applique les corrections qu'il propose, après confirmation |
+| **Isole et encadre** | `profile create` et `profile switch` donnent des environnements séparés, chacun avec ses paquets, réglages, registres et services ; `policy apply` écrit les règles d'un environnement ou d'une équipe (registres, paquets, versions, attestations, plateformes, compilations, services), vérifiées avant chaque opération |
 | **Prouve** | `verify` dit, pour chaque paquet, ce qui était attendu et ce qui a été trouvé : chaque fichier face à son SHA-256, commandes, dépendances, confiance, et avec `--deep` le registre et l'attestation revérifiés ; `quarantine` empêche un paquet modifié de s'exécuter jusqu'à ce qu'on l'examine |
 | **Récupère** | `snapshot` note tout l'environnement (paquets, registres, épinglages, services actifs, machine) et `snapshot restore` le rétablit, ici ou sur une autre machine ; `rollback <paquet>` et `rollback --all` annulent un paquet ou une commande entière ; `clean` compte ce qui peut partir avant que rien ne parte |
 | **Explique** | `why` dit pourquoi un paquet est installé, ce qui en a besoin et ce que sa suppression casserait (`--tree`, `--reverse`) ; `--explain` décrit une installation, une mise à niveau ou une suppression étape par étape, avec la raison de chacune, avant que rien ne soit fait |

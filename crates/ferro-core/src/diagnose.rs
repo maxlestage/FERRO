@@ -92,6 +92,30 @@ impl Ferro {
             self.check_permissions(),
             self.check_leftovers(&installed, &kept),
         ];
+        if self.policy_file().is_file() {
+            let violations = self.policy_violations(None).unwrap_or_default();
+            checks.push(if violations.is_empty() {
+                Check::new(
+                    "policy",
+                    Status::Ok,
+                    format!("{} is followed", self.policy_file().display()),
+                )
+            } else {
+                Check::new(
+                    "policy",
+                    Status::Warning,
+                    format!(
+                        "installed packages break it: {}",
+                        violations
+                            .iter()
+                            .map(|v| format!("{} ({})", v.package, v.reason))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ),
+                )
+                .advising("uninstall them, or change the policy (`ferro policy test`)")
+            });
+        }
         if let Ok(quarantined) = self.db.quarantined()
             && !quarantined.is_empty()
         {
@@ -375,6 +399,13 @@ impl Ferro {
             }
         }
         let manager = self.service_manager();
+        let profiles: Vec<String> = std::fs::read_dir(self.paths.envs())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(directory) = manager.file("x").parent()
             && let Ok(entries) = std::fs::read_dir(directory)
         {
@@ -387,6 +418,16 @@ impl Ferro {
                         file.strip_prefix("ferro.")
                             .and_then(|f| f.strip_suffix(".plist"))
                     });
+                // Only the services of this environment: `<profile>-<package>` in a
+                // profile, never another profile's in the default one.
+                let package = match (&self.paths.profile, package) {
+                    (Some(profile), Some(p)) => p.strip_prefix(&format!("{profile}-")),
+                    (None, Some(p)) if profiles.iter().any(|q| p.starts_with(&format!("{q}-"))) => {
+                        None
+                    }
+                    (None, p) => p,
+                    (Some(_), None) => None,
+                };
                 if let Some(package) = package
                     && !names.contains(package)
                 {

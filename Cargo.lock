@@ -651,7 +651,7 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "ferro-archive"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-model",
  "ferro-testkit",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-attest"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64",
  "ecdsa",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-build"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-model",
  "ferro-testkit",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-cache"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-security",
  "ferro-testkit",
@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-cli"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-config"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-platform",
  "serde",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-core"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-archive",
  "ferro-attest",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-db"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-model",
  "rusqlite",
@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-downloader"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-security",
  "ferro-testkit",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-formula"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-model",
  "ferro-security",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-installer"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-archive",
  "ferro-build",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-logging"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-model"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "semver",
  "serde",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-platform"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-model",
  "thiserror",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-project"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-config",
  "ferro-model",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-registry"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-formula",
  "ferro-model",
@@ -858,14 +858,14 @@ dependencies = [
 
 [[package]]
 name = "ferro-resolver"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-model",
 ]
 
 [[package]]
 name = "ferro-security"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-services"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-testkit",
  "thiserror",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-testkit"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-security",
  "flate2",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-tui"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ferro-config",
  "ferro-core",
