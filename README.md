@@ -143,8 +143,8 @@ cd site && ./bundle.sh && cargo run --release    # the website, on http://localh
 
 Every push is tested by [`ci.yml`](.github/workflows/ci.yml): the package manager on
 the four platforms, where the official packages are installed and run for real, and
-the website. A green branch is **merged into `master` automatically** (except
-branches named `wip/...`), then the website is deployed.
+the website. When it is green, `dev` (and only `dev`) is **merged into `master`
+automatically**, then the website is deployed.
 
 | Where | How | Setup, once |
 |---|---|---|

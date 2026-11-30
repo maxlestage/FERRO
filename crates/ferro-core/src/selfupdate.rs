@@ -1,0 +1,425 @@
+//! `ferro self update`: FERRO replaces itself with the binary its CI built and
+//! signed. The binary is downloaded from where `install.sh` downloads it (Heroku
+//! first, then its mirrors), and nothing is replaced unless:
+//!
+//! - its SHA-256 is the one published next to it;
+//! - its build attestation (a Sigstore bundle, `<archive>.sigstore.json`) is genuine,
+//!   is about this very archive, and was made by the CI of FERRO's repository
+//!   (`.github/workflows/ci.yml`, on `dev` or `master`), verified offline against
+//!   Sigstore's roots of trust shipped in FERRO;
+//! - the binary runs here and says it is the version announced.
+//!
+//! The binary in use is then replaced in one step (a rename), and the one it
+//! replaces is kept next to it as `ferro.previous`.
+
+use std::path::{Path, PathBuf};
+
+use ferro_attest::{Attestation, Digests, TrustRoot};
+use ferro_model::Version;
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Ferro};
+
+/// Where the binaries of FERRO are published, in order: Heroku, then its mirrors.
+pub const PUBLISHED_AT: [&str; 2] = [
+    "https://ferro-c71e6a3f34d3.herokuapp.com/dl",
+    "https://maxlestage.github.io/FERRO/dl",
+];
+
+/// Who may sign a binary of FERRO: its CI, in its repository.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Signer {
+    pub repository: String,
+    /// The identity of the workflow, up to the branch (`…/ci.yml@refs/heads/`).
+    pub workflow: String,
+    /// The branches it may run on.
+    pub branches: Vec<String>,
+    pub issuer: String,
+}
+
+impl Default for Signer {
+    fn default() -> Self {
+        Signer {
+            repository: "https://github.com/maxlestage/FERRO".to_owned(),
+            workflow: "https://github.com/maxlestage/FERRO/.github/workflows/ci.yml@refs/heads/"
+                .to_owned(),
+            branches: vec!["dev".to_owned(), "master".to_owned()],
+            issuer: "https://token.actions.githubusercontent.com".to_owned(),
+        }
+    }
+}
+
+impl Signer {
+    /// Whether this verified attestation was made by this signer.
+    fn made(&self, attestation: &Attestation) -> bool {
+        attestation.from_repository(&self.repository)
+            && attestation.issuer.as_deref() == Some(self.issuer.as_str())
+            && attestation
+                .signer
+                .strip_prefix(&self.workflow)
+                .is_some_and(|branch| self.branches.iter().any(|b| b == branch))
+    }
+}
+
+/// What is published for this machine (`<archive>.json`, next to the archive).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Published {
+    pub version: String,
+    #[serde(default)]
+    pub commit: Option<String>,
+    pub sha256: String,
+    /// Where it was found (filled in by FERRO).
+    #[serde(default)]
+    pub source: String,
+    /// The archive (filled in by FERRO).
+    #[serde(default)]
+    pub archive: String,
+}
+
+/// The binary in use and the one published, compared.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct SelfCheck {
+    pub current: String,
+    pub published: Published,
+    /// `newer`, `same` or `older`.
+    pub comparison: &'static str,
+}
+
+/// What `ferro self update` did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct SelfUpdated {
+    pub from: String,
+    pub to: String,
+    pub binary: PathBuf,
+    /// The binary it replaced, kept.
+    pub previous: Option<PathBuf>,
+    pub source: String,
+    pub attestation: Attestation,
+}
+
+fn failed(problem: impl Into<String>) -> Error {
+    Error::SelfUpdate(problem.into())
+}
+
+impl Ferro {
+    /// The name of the archive of FERRO for this machine (`ferro-linux-x86_64.tar.gz`).
+    pub fn self_archive(&self) -> String {
+        format!(
+            "ferro-{}-{}.tar.gz",
+            self.platform.os.as_str(),
+            self.platform.arch.as_str()
+        )
+    }
+
+    /// Where to look for the binaries: `FERRO_DOWNLOAD_URL` alone when it is set
+    /// (as for `install.sh`), otherwise Heroku and its mirrors.
+    pub fn self_sources() -> Vec<String> {
+        match std::env::var("FERRO_DOWNLOAD_URL") {
+            Ok(base) if !base.trim().is_empty() => {
+                vec![base.trim().trim_end_matches('/').to_owned()]
+            }
+            _ => PUBLISHED_AT.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+
+    /// The binary published for this machine, from the first source that answers,
+    /// compared with this one.
+    pub fn self_check(&self, sources: &[String]) -> Result<SelfCheck, Error> {
+        let downloader = self.downloader()?;
+        let archive = self.self_archive();
+        let mut problems = Vec::new();
+        for base in sources {
+            let file = self.paths.tmp().join(format!("{archive}.json"));
+            let url = format!("{base}/{archive}.json");
+            let read = downloader
+                .download(&url, &file, &mut |_, _| {})
+                .map_err(|e| e.to_string())
+                .and_then(|_| std::fs::read_to_string(&file).map_err(|e| e.to_string()));
+            let _ = std::fs::remove_file(&file);
+            match read.and_then(|text| {
+                serde_json::from_str::<Published>(&text).map_err(|e| format!("{url}: {e}"))
+            }) {
+                Ok(mut published) => {
+                    let version = Version::parse(&published.version).map_err(|_| {
+                        failed(format!("{url}: `{}` is not a version", published.version))
+                    })?;
+                    let current =
+                        Version::parse(crate::VERSION).map_err(|_| failed("this version"))?;
+                    published.source = base.clone();
+                    published.archive = archive;
+                    return Ok(SelfCheck {
+                        current: crate::VERSION.to_owned(),
+                        comparison: match version.cmp(&current) {
+                            std::cmp::Ordering::Greater => "newer",
+                            std::cmp::Ordering::Equal => "same",
+                            std::cmp::Ordering::Less => "older",
+                        },
+                        published,
+                    });
+                }
+                Err(problem) => problems.push(format!("{base}: {problem}")),
+            }
+        }
+        Err(failed(format!(
+            "no published binary of FERRO for {} could be read ({})",
+            self.platform,
+            problems.join("; ")
+        )))
+    }
+
+    /// Downloads the published binary, verifies it (SHA-256, signature of FERRO's
+    /// CI, version) and puts it in place of `target`.
+    pub fn self_update(
+        &self,
+        published: &Published,
+        signer: &Signer,
+        target: &Path,
+    ) -> Result<SelfUpdated, Error> {
+        let downloader = self.downloader()?;
+        let work = self
+            .paths
+            .tmp()
+            .join(format!("self-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let io = |action: &'static str, path: &Path, source| Error::Io {
+            action,
+            path: path.display().to_string(),
+            source,
+        };
+        std::fs::create_dir_all(&work).map_err(|e| io("create", &work, e))?;
+        let result = (|| {
+            let base = &published.source;
+            let archive = work.join(&published.archive);
+            let fetch = |name: &str, to: &Path| {
+                downloader
+                    .download(&format!("{base}/{name}"), to, &mut |_, _| {})
+                    .map_err(|e| failed(format!("{name}: {e}")))
+            };
+            let downloaded = fetch(&published.archive, &archive)?;
+            let digest_file = work.join("sha256");
+            fetch(&format!("{}.sha256", published.archive), &digest_file)?;
+            let bundle_file = work.join("sigstore.json");
+            fetch(
+                &format!("{}.sigstore.json", published.archive),
+                &bundle_file,
+            )
+            .map_err(|e| {
+                failed(format!(
+                    "its signature could not be downloaded, nothing was replaced ({e})"
+                ))
+            })?;
+
+            // 1. The SHA-256 published with it.
+            let listed =
+                std::fs::read_to_string(&digest_file).map_err(|e| io("read", &digest_file, e))?;
+            let listed = listed
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let actual = downloaded.sha256.as_str();
+            if listed != actual || published.sha256.to_ascii_lowercase() != actual {
+                return Err(failed(format!(
+                    "the download does not have the published SHA-256 (expected {listed}, got {actual}): nothing was replaced"
+                )));
+            }
+
+            // 2. Signed by FERRO's CI, for this very archive.
+            let bytes = std::fs::read(&archive).map_err(|e| io("read", &archive, e))?;
+            let text =
+                std::fs::read_to_string(&bundle_file).map_err(|e| io("read", &bundle_file, e))?;
+            let (verified, problems) =
+                ferro_attest::verify_all(&text, &Digests::of(&bytes), &TrustRoot::sigstore())
+                    .map_err(|e| failed(format!("its signature: {e}")))?;
+            let Some(attestation) = verified.iter().find(|a| signer.made(a)).cloned() else {
+                let why = match (verified.first(), problems.first()) {
+                    (Some(other), _) => format!(
+                        "it is signed by {other}, not by the CI of {}",
+                        signer.repository
+                    ),
+                    (None, Some(problem)) => problem.to_string(),
+                    (None, None) => "the bundle holds no signature".to_owned(),
+                };
+                return Err(failed(format!(
+                    "its signature is refused: {why}: nothing was replaced"
+                )));
+            };
+
+            // 3. It runs here, and is the version announced.
+            let unpacked = work.join("unpacked");
+            ferro_archive::extract(
+                &archive,
+                ferro_model::ArchiveFormat::TarGz,
+                &unpacked,
+                &ferro_archive::Options::default(),
+            )
+            .map_err(|e| failed(format!("the archive cannot be extracted: {e}")))?;
+            let binary = unpacked.join("ferro");
+            if !binary.is_file() {
+                return Err(failed("the archive does not hold the ferro binary"));
+            }
+            check_runs(&binary, &published.version)?;
+
+            // 4. Put in place in one step; the binary it replaces kept.
+            let previous = replace_executable(&binary, target)?;
+            Ok(SelfUpdated {
+                from: crate::VERSION.to_owned(),
+                to: published.version.clone(),
+                binary: target.to_owned(),
+                previous,
+                source: base.clone(),
+                attestation,
+            })
+        })();
+        let _ = std::fs::remove_dir_all(&work);
+        result
+    }
+}
+
+/// Runs `binary version --json`: it must answer, with `version`.
+pub fn check_runs(binary: &Path, version: &str) -> Result<(), Error> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(binary, std::fs::Permissions::from_mode(0o755)).map_err(|source| {
+        Error::Io {
+            action: "change the permissions of",
+            path: binary.display().to_string(),
+            source,
+        }
+    })?;
+    let output = std::process::Command::new(binary)
+        .args(["version", "--json"])
+        .output()
+        .map_err(|e| {
+            failed(format!(
+                "the downloaded binary does not run on this machine: {e}"
+            ))
+        })?;
+    let said: Option<String> = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .ok()
+        .and_then(|v| v.get("version")?.as_str().map(str::to_owned));
+    match said {
+        Some(said) if said == version => Ok(()),
+        Some(said) => Err(failed(format!(
+            "the downloaded binary says it is {said}, not {version}: nothing was replaced"
+        ))),
+        None => Err(failed("the downloaded binary does not run on this machine")),
+    }
+}
+
+/// Puts `new` in place of `target` with a rename (a running FERRO is never half
+/// replaced), and keeps what was there as `<target>.previous`.
+pub fn replace_executable(new: &Path, target: &Path) -> Result<Option<PathBuf>, Error> {
+    let io = |action: &'static str, path: &Path, source| Error::Io {
+        action,
+        path: path.display().to_string(),
+        source,
+    };
+    let directory = target.parent().unwrap_or(Path::new("."));
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "ferro".to_owned());
+    // Copied next to the target first: a rename does not cross file systems.
+    let staged = directory.join(format!(".{name}.new"));
+    std::fs::copy(new, &staged).map_err(|e| io("write", &staged, e))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| io("change the permissions of", &staged, e))?;
+    }
+    let previous = if target.is_file() {
+        let kept = directory.join(format!("{name}.previous"));
+        let _ = std::fs::remove_file(&kept);
+        std::fs::hard_link(target, &kept)
+            .or_else(|_| std::fs::copy(target, &kept).map(|_| ()))
+            .map_err(|e| io("keep", &kept, e))?;
+        Some(kept)
+    } else {
+        None
+    };
+    std::fs::rename(&staged, target).map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        io("replace", target, e)
+    })?;
+    Ok(previous)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attestation(repository: &str, signer: &str) -> Attestation {
+        Attestation {
+            repository: Some(repository.to_owned()),
+            signer: signer.to_owned(),
+            issuer: Some("https://token.actions.githubusercontent.com".to_owned()),
+            commit: None,
+            reference: None,
+            runner: None,
+            run: None,
+            predicate: None,
+            logged_at: 0,
+            log_index: 0,
+        }
+    }
+
+    #[test]
+    fn only_the_ci_of_ferro_signs_ferro() {
+        let signer = Signer::default();
+        let ci = "https://github.com/maxlestage/FERRO/.github/workflows/ci.yml@refs/heads/";
+        assert!(signer.made(&attestation(
+            "https://github.com/maxlestage/FERRO",
+            &format!("{ci}dev")
+        )));
+        assert!(signer.made(&attestation(
+            "https://github.com/maxlestage/ferro",
+            &format!("{ci}master")
+        )));
+        // Another branch, another workflow, another repository, another issuer.
+        assert!(!signer.made(&attestation(
+            "https://github.com/maxlestage/FERRO",
+            &format!("{ci}feature")
+        )));
+        assert!(!signer.made(&attestation(
+            "https://github.com/maxlestage/FERRO",
+            "https://github.com/maxlestage/FERRO/.github/workflows/other.yml@refs/heads/dev"
+        )));
+        assert!(!signer.made(&attestation(
+            "https://github.com/someone/FERRO",
+            "https://github.com/someone/FERRO/.github/workflows/ci.yml@refs/heads/dev"
+        )));
+        let mut foreign = attestation("https://github.com/maxlestage/FERRO", &format!("{ci}dev"));
+        foreign.issuer = Some("https://accounts.example.org".to_owned());
+        assert!(!signer.made(&foreign));
+    }
+
+    #[test]
+    fn the_binary_is_replaced_in_one_step_and_the_previous_one_kept() {
+        let dir = ferro_testkit::TempDir::new("self-replace");
+        let target = dir.path().join("ferro");
+        std::fs::write(&target, "old").unwrap();
+        let new = dir.path().join("downloaded");
+        std::fs::write(&new, "new").unwrap();
+        let previous = replace_executable(&new, &target).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&previous).unwrap(), "old");
+        assert!(!dir.path().join(".ferro.new").exists());
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    #[test]
+    fn a_binary_that_is_not_the_version_announced_is_refused() {
+        let dir = ferro_testkit::TempDir::new("self-runs");
+        let binary = dir.path().join("ferro");
+        std::fs::write(&binary, "#!/bin/sh\necho '{\"version\":\"9.9.9\"}'\n").unwrap();
+        assert!(check_runs(&binary, "9.9.9").is_ok());
+        let error = check_runs(&binary, "1.0.0").unwrap_err().to_string();
+        assert!(error.contains("says it is 9.9.9"), "{error}");
+        std::fs::write(&binary, "#!/bin/sh\nexit 1\n").unwrap();
+        assert!(check_runs(&binary, "9.9.9").is_err());
+    }
+}

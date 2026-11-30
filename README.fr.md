@@ -143,8 +143,8 @@ cd site && ./bundle.sh && cargo run --release    # le site, sur http://localhost
 
 Chaque push est testé par [`ci.yml`](.github/workflows/ci.yml) : le gestionnaire de
 paquets sur les quatre plateformes, où les paquets officiels sont réellement installés
-et exécutés, et le site. Une branche verte est **fusionnée automatiquement dans
-`master`** (sauf les branches nommées `wip/...`), puis le site est déployé.
+et exécutés, et le site. Quand tout est vert, `dev` (et seulement `dev`) est
+**fusionnée automatiquement dans `master`**, puis le site est déployé.
 
 | Où | Comment | Réglage, une seule fois |
 |---|---|---|
