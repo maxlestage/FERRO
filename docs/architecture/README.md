@@ -11,6 +11,7 @@ understood, tested and replaced on its own.
 | `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
+| `ferro-project` | The versions a directory asks for: `ferro.toml` found from a directory upward, read and written; which installed version answers; the commands to put on the `PATH`; what the shell hook says. Files and links only: no database, no registry |
 | `ferro-db` | The local state in SQLite, with schema migrations |
 | `ferro-formula` | Reading and validating formulas (FFM) |
 | `ferro-registry` | Finding formulas: the embedded official registry, local registries; signed manifests (`ferro tap sign`), checked when registries are read |
@@ -40,6 +41,8 @@ flowchart TD
     CORE --> INST["ferro-installer"]
     CORE --> DB["ferro-db"]
     CORE --> CONFIG["ferro-config"]
+    CORE --> PROJECT["ferro-project"]
+    PROJECT --> CONFIG
     REG --> FORMULA["ferro-formula"]
     INST --> DOWN["ferro-downloader"]
     INST --> CACHE["ferro-cache"]
@@ -92,6 +95,9 @@ possible.
 ```
 ~/.ferro/                 (FERRO_HOME changes it; no root access needed)
 ├── bin/                  links to the commands: put this on your PATH
+├── envs/<key>/           links to the commands of versions a directory asks for, when they
+│                         are not the active ones (made when needed; the shell hook puts
+│                         one ahead of bin/)
 ├── packages/<name>/<version>/
 ├── cache/                verified artifacts, by SHA-256
 ├── downloads/            downloads in progress (*.part resume)
@@ -100,8 +106,26 @@ possible.
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
 ├── state/lock
+├── state/projects        the ferro.toml files seen in use (an upgrade keeps their versions)
 └── config.toml
 ```
+
+## The versions of a directory
+
+```mermaid
+flowchart TD
+    A["cd ~/code/api (the hook runs before the prompt)"] --> B["ferro.toml here and above: the nearest decides, per package"]
+    B --> C["The links of bin/: which versions are installed, which is active"]
+    C --> D{"Is the version asked for the active one?"}
+    D -->|yes| E["Nothing to do: bin/ has it"]
+    D -->|no| F["envs/<key>/: links to its commands, ahead of bin/ on the PATH"]
+    C -->|not installed| G["Said once: ferro install"]
+```
+
+The hook (`ferro hook-env`) is answered before the command line is even parsed, and
+opens neither the database nor a registry. The shell remembers a digest of what was
+resolved (`__FERRO_ENV`): while it is the same, the hook prints nothing. `ferro use`
+and `ferro install` go through the engine, like any installation.
 
 ## Database
 

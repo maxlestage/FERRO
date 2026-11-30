@@ -68,7 +68,7 @@ impl Output {
     }
 
     /// A hint for a person, on standard error: the output stays usable by a script.
-    fn hint(&self, text: &str) {
+    pub fn hint(&self, text: &str) {
         if !self.quiet && !self.json {
             eprintln!("{text}");
         }

@@ -177,8 +177,8 @@ fn vision(ctx: &Ctx) -> Element {
     let icons = ["zap", "sure", "lock", "cpu"];
     // Counted from FERRO itself: its commands, its crates, the official catalog.
     let numbers: [(String, &str); 5] = [
-        ("27".to_owned(), ""),
-        ("19".to_owned(), ""),
+        ("41".to_owned(), ""),
+        ("21".to_owned(), ""),
         (crate::data::CATALOG.len().to_string(), ""),
         ("100".to_owned(), "%"),
         ("0".to_owned(), ""),
