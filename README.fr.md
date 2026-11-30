@@ -157,6 +157,7 @@ et exécutés, et le site. Quand tout est vert, `dev` (et seulement `dev`) est
 | **Heroku** (en premier) | [`heroku.yml`](.github/workflows/heroku.yml) envoie `master` et les binaires à Heroku, qui compile le site avec le buildpack [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) et sert `/install.sh` et `/dl` | secret `HEROKU_API_KEY` |
 | **GitHub Pages** (miroir) | [`pages.yml`](.github/workflows/pages.yml) exporte le site en fichiers statiques et les publie avec le même script et les mêmes binaires | aucun |
 | **Cloudflare R2** (second miroir) | [`pages.yml`](.github/workflows/pages.yml) copie le script d'installation et les binaires dans un bucket R2 servi à `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` avec [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| **Nuage DB** (téléchargements) | le site compte chaque archive de FERRO qu'il sert (archive, script d'installation ou `self update`, heure ; aucune adresse) dans l'application `ferro` d'un serveur Nuage DB ; `/api/downloads` donne les totaux | variables Heroku `NUAGE_URL`, `NUAGE_TOKEN` |
 | **Binaires** | [`ci.yml`](.github/workflows/ci.yml) construit `ferro` sur les quatre plateformes (statique sous Linux), le teste en installant les paquets officiels et l'empaquette avec son SHA-256 ; les déploiements publient ces fichiers-là. Aucun tag, aucune release numérotée | aucun |
 
 ## Licence
