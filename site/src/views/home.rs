@@ -177,8 +177,8 @@ fn vision(ctx: &Ctx) -> Element {
     let icons = ["zap", "sure", "lock", "cpu"];
     // Counted from FERRO itself: its commands, its crates, the official catalog.
     let numbers: [(String, &str); 5] = [
-        ("27".to_owned(), ""),
-        ("19".to_owned(), ""),
+        ("42".to_owned(), ""),
+        ("21".to_owned(), ""),
         (crate::data::CATALOG.len().to_string(), ""),
         ("100".to_owned(), "%"),
         ("0".to_owned(), ""),
@@ -935,8 +935,8 @@ fn roadmap(ctx: &Ctx) -> Element {
                         .map(|(n, (phase, state, text))| {
                             reveal(
                                 li().class("roadmap__item")
-                                    .class_if("is-done", move || n <= 12)
-                                    .class_if("is-now", move || n == 13)
+                                    .class_if("is-done", move || n <= 13)
+                                    .class_if("is-now", move || n == 14)
                                     .child(
                                         p().class("roadmap__head")
                                             .child(span().class("roadmap__phase").text(*phase))

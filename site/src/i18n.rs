@@ -122,7 +122,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 21],
+    pub sections: [(&'static str, &'static str); 22],
     pub more: &'static str,
 }
 
@@ -219,12 +219,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 13],
+    pub roadmap: [(&'static str, &'static str, &'static str); 14],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 35],
+    pub history_list: [(&'static str, &'static str); 36],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -277,7 +277,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.35 · 26 packages",
+    status: "Version 0.36 · 26 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -538,6 +538,10 @@ pub const EN: Texts = Texts {
                 "A package has one active version and can keep others beside it, with their commands named <command>@<version>. --side-by-side installs one without touching the active one; ferro versions lists them, ferro switch exchanges them, ferro uninstall <name>@<version> removes a kept one.",
             ),
             (
+                "A version per directory",
+                "ferro use go@1.26 chooses the version of a package for the directory you are in and those under it: it writes it to the ferro.toml of the directory (to commit with the project) and installs it if it is not installed. Add the shell hook once (ferro activate, one line in the file of your shell) and the commands follow as you change directory, with nothing between the shell and the command. ferro use --global chooses the version used everywhere else, ferro install installs what a project just cloned asks for, ferro current shows the versions in use here, and ferro exec runs a command with them where there is no hook (a script, a CI job).",
+            ),
+            (
                 "History and undo",
                 "Every operation is recorded. ferro history lists them; ferro rollback undoes the last one (an installation is removed, an upgrade goes back to the previous version, a removal is installed again), --transaction undoes a precise one, and --dry-run shows it first.",
             ),
@@ -740,11 +744,11 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Twenty-four phases done: FERRO explains, recovers, proves, isolates and governs.",
-        lead: "Version 0.35: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Twenty-five phases done: FERRO explains, recovers, proves, isolates, governs and follows your directories.",
+        lead: "Version 0.36: the whole specification is implemented, from the installer to the interface in the terminal, with 26 official packages, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
-        "36 commands, text or JSON output, completions for five shells",
+        "42 commands, text or JSON output, completions for five shells",
         "26 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -818,6 +822,11 @@ pub const EN: Texts = Texts {
             "25 · 27",
             "Done",
             "Isolated profiles, each a whole environment; policies in a file, checked before every operation.",
+        ),
+        (
+            "28 · Per directory",
+            "Done",
+            "ferro use chooses the version of a package for a directory; with the shell hook, the commands follow as you change directory.",
         ),
     ],
     platforms: Head {
@@ -955,11 +964,15 @@ pub const EN: Texts = Texts {
             "0.35",
             "Isolated profiles, each a whole environment; policies in a file, checked before every operation.",
         ),
+        (
+            "0.36",
+            "Versions per directory: ferro use writes ferro.toml, the shell hook makes the commands follow, an upgrade keeps the versions in use.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.35.",
+        lead: "Short answers, true to FERRO 0.36.",
     },
     faq_list: [
         (
@@ -1075,7 +1088,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.35 · 26 paquets",
+    status: "Version 0.36 · 26 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif Rust",
@@ -1408,6 +1421,10 @@ pub const FR: Texts = Texts {
                 "Un paquet a une version active et peut en garder d'autres à côté, avec leurs commandes nommées <commande>@<version>. --side-by-side en installe une sans toucher l'active ; ferro versions les liste, ferro switch les échange, ferro uninstall <nom>@<version> en retire une gardée.",
             ),
             (
+                "Une version par dossier",
+                "ferro use go@1.26 choisit la version d'un paquet pour le dossier où vous êtes et ceux qu'il contient : il l'écrit dans le ferro.toml du dossier (à versionner avec le projet) et l'installe si elle ne l'est pas. Ajoutez le hook du shell une fois (ferro activate, une ligne dans le fichier de votre shell) et les commandes suivent quand vous changez de dossier, sans rien entre le shell et la commande. ferro use --global choisit la version utilisée partout ailleurs, ferro install installe ce que demande un projet tout juste cloné, ferro current montre les versions utilisées ici, et ferro exec lance une commande avec elles là où il n'y a pas de hook (un script, une CI).",
+            ),
+            (
                 "Historique et retour arrière",
                 "Chaque opération est enregistrée. ferro history les liste ; ferro rollback annule la dernière (une installation est retirée, une mise à niveau revient à la version précédente, une suppression est réinstallée), --transaction en annule une précise, et --dry-run la montre d'abord.",
             ),
@@ -1613,11 +1630,11 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Vingt-quatre phases réalisées : FERRO explique, se rétablit, prouve, isole et encadre.",
-        lead: "Version 0.35 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
+        title: "Vingt-cinq phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre et suit vos dossiers.",
+        lead: "Version 0.36 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 26 paquets officiels, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est dit plus bas.",
     },
     product_roles: [
-        "36 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "42 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "26 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -1691,6 +1708,11 @@ pub const FR: Texts = Texts {
             "25 · 27",
             "Fait",
             "Profils isolés, chacun un environnement complet ; politiques dans un fichier, vérifiées avant chaque opération.",
+        ),
+        (
+            "28 · Par dossier",
+            "Fait",
+            "ferro use choisit la version d'un paquet pour un dossier ; avec le hook du shell, les commandes suivent quand on change de dossier.",
         ),
     ],
     platforms: Head {
@@ -1834,11 +1856,15 @@ pub const FR: Texts = Texts {
             "0.35",
             "Profils isolés, chacun un environnement complet ; politiques dans un fichier, vérifiées avant chaque opération.",
         ),
+        (
+            "0.36",
+            "Des versions par dossier : ferro use écrit ferro.toml, le hook du shell fait suivre les commandes, une mise à niveau garde les versions utilisées.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.35.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.36.",
     },
     faq_list: [
         (
@@ -1959,7 +1985,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.35 · 26 paquetes",
+    status: "Versión 0.36 · 26 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2295,6 +2321,10 @@ pub const ES: Texts = Texts {
                 "Un paquete tiene una versión activa y puede conservar otras al lado, con sus comandos llamados <comando>@<versión>. --side-by-side instala una sin tocar la activa; ferro versions las lista, ferro switch las intercambia, ferro uninstall <nombre>@<versión> quita una conservada.",
             ),
             (
+                "Una versión por directorio",
+                "ferro use go@1.26 elige la versión de un paquete para el directorio donde estás y los que contiene: la escribe en el ferro.toml del directorio (para versionarlo con el proyecto) y la instala si no lo está. Añade el hook del shell una vez (ferro activate, una línea en el archivo de tu shell) y los comandos siguen al cambiar de directorio, sin nada entre el shell y el comando. ferro use --global elige la versión usada en todas las demás partes, ferro install instala lo que pide un proyecto recién clonado, ferro current muestra las versiones en uso aquí, y ferro exec ejecuta un comando con ellas donde no hay hook (un script, una CI).",
+            ),
+            (
                 "Historial y deshacer",
                 "Cada operación queda registrada. ferro history las lista; ferro rollback deshace la última (una instalación se quita, una actualización vuelve a la versión anterior, una eliminación se reinstala), --transaction deshace una concreta y --dry-run la muestra antes.",
             ),
@@ -2497,11 +2527,11 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Veinticuatro fases hechas: FERRO explica, se recupera, demuestra, aísla y gobierna.",
-        lead: "Versión 0.35: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Veinticinco fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna y sigue tus directorios.",
+        lead: "Versión 0.36: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 26 paquetes oficiales, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
-        "36 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "42 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "26 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -2575,6 +2605,11 @@ pub const ES: Texts = Texts {
             "25 · 27",
             "Hecho",
             "Perfiles aislados, cada uno un entorno completo; políticas en un archivo, comprobadas antes de cada operación.",
+        ),
+        (
+            "28 · Por directorio",
+            "Hecho",
+            "ferro use elige la versión de un paquete para un directorio; con el hook del shell, los comandos siguen al cambiar de directorio.",
         ),
     ],
     platforms: Head {
@@ -2718,11 +2753,15 @@ pub const ES: Texts = Texts {
             "0.35",
             "Perfiles aislados, cada uno un entorno completo; políticas en un archivo, comprobadas antes de cada operación.",
         ),
+        (
+            "0.36",
+            "Versiones por directorio: ferro use escribe ferro.toml, el hook del shell hace que los comandos sigan, una actualización conserva las versiones en uso.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.35.",
+        lead: "Respuestas breves, fieles a FERRO 0.36.",
     },
     faq_list: [
         (

@@ -49,6 +49,18 @@ pub enum Error {
     ProfileInUse(String),
     #[error("no profile named `{0}`: `ferro profile list` shows them")]
     UnknownProfile(String),
+    #[error(transparent)]
+    Project(#[from] ferro_project::ProjectError),
+    #[error(
+        "no ferro.toml in {0} or above asks for a version: name the packages to install, or `ferro use <package>@<version>` to choose the versions of this directory"
+    )]
+    NoProjectFile(String),
+    #[error(
+        "say which shell: `ferro activate bash`, `ferro activate zsh` or `ferro activate fish`"
+    )]
+    NoShell,
+    #[error("`{0}` is not a command FERRO installed (`ferro list` shows the packages)")]
+    UnknownCommand(String),
     #[error("no Ferrofile.toml in {0} or any directory above: name a profile")]
     NoProjectProfile(String),
     #[error("{name} {version} does not support {platform} (it supports {supported})")]

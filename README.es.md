@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.35.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.36.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
@@ -57,6 +57,7 @@ Installing ripgrep...
 | **Compila desde el código fuente** | Cargo, Make, CMake, Meson o un comando, en paralelo, siempre aislado (bubblewrap, sandbox-exec: sin red, sin escrituras fuera, solo lee el sistema y las cadenas de herramientas: nada de la carpeta personal ni del resto de la máquina); comandos mostrados y aceptados antes (`--yes`) |
 | **Resuelve** | Requisitos de versión (`openssl >= 3`), paquetes instalados y fijados respetados, conflictos explicados |
 | **Reproduce** | `bundle export` escribe el entorno en `Ferrofile.toml`; `bundle import`, `diff` y `sync` lo reproducen idéntico en otra parte |
+| **Sigue el directorio** | `ferro use go@1.26` elige la versión de un paquete para un directorio (escrita en su `ferro.toml`) y la instala si hace falta; con el hook del shell (`ferro activate`, una línea), los comandos siguen al cambiar de directorio, sin nada entre el shell y el comando; `ferro exec` ejecuta un comando con esas versiones, en cualquier parte |
 | **Cambia** | `profile save` y `profile use`: entornos guardados con un nombre, o el `Ferrofile.toml` de un proyecto, activados en un comando; varias versiones de un paquete a la vez (`install --side-by-side`, `switch`) |
 | **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión |
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza |
@@ -108,6 +109,8 @@ ferro install jq --dry-run       # lo que ocurriría
 ferro search grep
 ferro outdated && ferro upgrade
 ferro pin ripgrep
+ferro use go@1.26                # este directorio usa go 1.26 (ferro.toml)
+eval "$(ferro activate zsh)"     # una vez, en ~/.zshrc: los comandos siguen al directorio
 ferro tap add comunidad https://example.org/ferro-registry.git && ferro update
 ferro list --versions
 ferro info ripgrep
@@ -125,7 +128,7 @@ fórmula: [docs/formulas](docs/formulas/README.md).
 
 | Carpeta | Contenido |
 |---|---|
-| [`crates/`](crates) | El gestor de paquetes: 16 crates, una por responsabilidad ([arquitectura](docs/architecture/README.md)) |
+| [`crates/`](crates) | El gestor de paquetes: 21 crates, una por responsabilidad ([arquitectura](docs/architecture/README.md)) |
 | [`registry/official/`](registry/official) | Las fórmulas oficiales, incluidas en el binario |
 | [`docs/`](docs/README.md) | Comandos, fórmulas, arquitectura, seguridad, desarrollo |
 | [`site/`](site) | El sitio, escrito solo en Rust con [Paquets](https://github.com/maxlestage/Paquets), y su demo interactiva ([egui](https://github.com/emilk/egui)) |

@@ -38,33 +38,102 @@ const COMPLETIONS_HELP: &str = "Install it:
   zsh    ferro completions zsh > ~/.zfunc/_ferro   (with fpath+=(~/.zfunc) before compinit)
   fish   ferro completions fish > ~/.config/fish/completions/ferro.fish";
 
+/// How the versions of a directory work, shown by `ferro use --help`.
+const USE_HELP: &str = "ferro.toml, in the directory:
+  [tools]
+  go = \"1.26\"        the newest 1.26.x installed
+  ripgrep = \"latest\"  the newest installed
+
+It holds for the directory and those under it; the nearest ferro.toml decides.
+With the shell hook (`ferro activate`), the commands follow as you change directory;
+without it, `ferro exec -- <command>` runs a command with them.";
+
+/// How to install the hook, shown by `ferro activate --help`.
+const ACTIVATE_HELP: &str = "Once, in the file of your shell:
+  bash   eval \"$(ferro activate bash)\"       in ~/.bashrc
+  zsh    eval \"$(ferro activate zsh)\"        in ~/.zshrc
+  fish   ferro activate fish | source          in ~/.config/fish/config.fish
+
+It also puts ~/.ferro/bin on the PATH: it replaces the line that did.";
+
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Install packages
-    #[command(arg_required_else_help = true)]
+    /// Install packages; without any, the versions this directory asks for (ferro.toml)
     Install {
         /// Packages (`ripgrep`, `node@22`, `community/git`) or formula files (`./tool.toml`)
-        #[arg(required = true)]
         packages: Vec<String>,
         /// Install again what is installed; replace files FERRO does not know
-        #[arg(long)]
+        #[arg(long, requires = "packages")]
         force: bool,
         /// Install without the dependencies, and report the missing ones
-        #[arg(long)]
+        #[arg(long, requires = "packages")]
         no_dependencies: bool,
         /// Show what would be installed, and change nothing
         #[arg(long)]
         dry_run: bool,
         /// Build the packages from source, even when they have a binary
-        #[arg(long)]
+        #[arg(long, requires = "packages")]
         build_from_source: bool,
         /// Accept the builds from source without asking
         #[arg(short, long)]
         yes: bool,
         /// Install the versions named (`node@22.11.0`) beside the active ones:
         /// their commands are `<command>@<version>`
-        #[arg(long, conflicts_with_all = ["force", "no_dependencies", "dry_run"])]
+        #[arg(long, requires = "packages", conflicts_with_all = ["force", "no_dependencies", "dry_run"])]
         side_by_side: bool,
+    },
+    /// Choose the version of a package this directory uses: written to its
+    /// ferro.toml, installed if it is not (--global: the version used everywhere else)
+    #[command(arg_required_else_help = true, after_help = USE_HELP)]
+    Use {
+        /// `go@1.26`, `go@1`, `ripgrep` (the newest), `community/git@2`
+        #[arg(required = true)]
+        packages: Vec<String>,
+        /// Make it the active version instead: the one every directory uses unless
+        /// its ferro.toml says otherwise
+        #[arg(short, long)]
+        global: bool,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Stop choosing the version of a package here (takes it out of ferro.toml)
+    #[command(arg_required_else_help = true)]
+    Unuse {
+        #[arg(required = true)]
+        packages: Vec<String>,
+    },
+    /// The versions this directory uses, and the ferro.toml that asks for each
+    Current,
+    /// The file a command runs in this directory
+    #[command(arg_required_else_help = true)]
+    Which { command: String },
+    /// Run a command with the versions of this directory, or with those given:
+    /// `ferro exec go@1.26 -- go version`
+    #[command(visible_alias = "x", arg_required_else_help = true)]
+    Exec {
+        /// Versions for this run only (`go@1.26`), installed if they are not
+        #[arg(value_name = "PACKAGE@VERSION")]
+        packages: Vec<String>,
+        /// The command and its arguments, after `--`
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<String>,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Print the shell hook that makes the versions follow the directory
+    #[command(after_help = ACTIVATE_HELP)]
+    Activate {
+        /// bash, zsh or fish (by default, the one of `SHELL`)
+        #[arg(value_enum)]
+        shell: Option<crate::shell::Shell>,
+    },
+    /// What the shell hook evaluates at each prompt
+    #[command(hide = true)]
+    HookEnv {
+        #[arg(value_enum)]
+        shell: crate::shell::Shell,
     },
     /// Remove installed packages (`name@version`: a version kept side by side)
     #[command(arg_required_else_help = true)]
@@ -947,6 +1016,51 @@ mod tests {
     }
 
     #[test]
+    fn versions_of_a_directory_are_parsed() {
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "use", "go@1.26", "jq", "-g"]).unwrap().command,
+            Command::Use { ref packages, global: true, yes: false } if packages.len() == 2
+        ));
+        assert!(Cli::try_parse_from(["ferro", "use"]).is_err());
+        match Cli::try_parse_from(["ferro", "x", "go@1.26", "--", "go", "build", "-v"])
+            .unwrap()
+            .command
+        {
+            Command::Exec {
+                packages, command, ..
+            } => {
+                assert_eq!(packages, ["go@1.26"]);
+                assert_eq!(command, ["go", "build", "-v"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "exec", "--", "make"]).unwrap().command,
+            Command::Exec { ref packages, .. } if packages.is_empty()
+        ));
+        assert!(Cli::try_parse_from(["ferro", "exec", "go@1.26"]).is_err());
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "activate", "fish"])
+                .unwrap()
+                .command,
+            Command::Activate {
+                shell: Some(crate::shell::Shell::Fish)
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "activate"]).unwrap().command,
+            Command::Activate { shell: None }
+        ));
+        assert!(Cli::try_parse_from(["ferro", "activate", "tcsh"]).is_err());
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "hook-env", "bash"])
+                .unwrap()
+                .command,
+            Command::HookEnv { .. }
+        ));
+    }
+
+    #[test]
     fn commands_and_options_are_parsed() {
         let cli =
             Cli::try_parse_from(["ferro", "install", "git", "ripgrep", "--dry-run", "--json"])
@@ -964,7 +1078,14 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(Cli::try_parse_from(["ferro", "install"]).is_err());
+        // Without packages: the versions of the directory. Options about packages
+        // need some.
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "install"]).unwrap().command,
+            Command::Install { ref packages, .. } if packages.is_empty()
+        ));
+        assert!(Cli::try_parse_from(["ferro", "install", "--force"]).is_err());
+        assert!(Cli::try_parse_from(["ferro", "install", "--side-by-side"]).is_err());
         assert!(Cli::try_parse_from(["ferro", "--quiet", "--verbose", "list"]).is_err());
         assert!(Cli::try_parse_from(["ferro", "frobnicate"]).is_err());
         assert!(matches!(

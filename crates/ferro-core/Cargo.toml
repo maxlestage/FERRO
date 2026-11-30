@@ -17,6 +17,7 @@ ferro-model.workspace = true
 ferro-attest.workspace = true
 ferro-config.workspace = true
 ferro-platform.workspace = true
+ferro-project.workspace = true
 ferro-security.workspace = true
 ferro-cache.workspace = true
 ferro-downloader.workspace = true

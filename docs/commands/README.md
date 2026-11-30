@@ -25,6 +25,11 @@ ferro profile create research  # an isolated environment: its own packages, sett
 ferro profile switch research  # use it from now on (`ferro --profile research …` for one command)
 ferro profile save work       # save the environment under a name, then `profile use work`
 ferro policy apply team.toml  # the rules of this environment: registries, packages, versions…
+ferro use go@1.26             # this directory uses go 1.26 (written to its ferro.toml)
+ferro use --global go@1.27    # … and every other directory 1.27
+ferro current                 # the versions this directory uses
+ferro exec -- go build        # run a command with them (`ferro x`)
+eval "$(ferro activate zsh)"  # once, in ~/.zshrc: the commands follow the directory
 ferro history                 # what was done
 ferro rollback                # undo the last operation
 ferro rollback git            # … the last operation of git
@@ -59,7 +64,11 @@ Options accepted by every command:
 
 Exit codes: `0` success, `1` failure, `2` wrong usage.
 
-## `ferro install <package>...`
+## `ferro install [package]...`
+
+Without any package, `ferro install` installs the versions the directory asks for:
+those of its `ferro.toml` and of the ones above it (see
+[versions per directory](#versions-per-directory)).
 
 A package is a name (`ripgrep`), a name and a version (`node@22` is any 22.x.y,
 `python@3.13` any 3.13.x), a name in a registry (`community/git`), or the path of a
@@ -196,6 +205,11 @@ alone, and said so. Each upgrade is a transaction like an installation: if it fa
 the previous version is put back. Unlike `install --force`, an upgrade never
 replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
 New versions built from source are shown and accepted as with `install` (`--yes`).
+An upgrade does not take away a version a directory still asks for in its
+`ferro.toml`: the new version becomes the active one, and the one it would have
+replaced stays beside it (see [versions per directory](#versions-per-directory)).
+Like every change of versions kept side by side, such an upgrade is left out by
+`ferro rollback`: `ferro switch <package> <version>` goes back.
 
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
@@ -561,6 +575,92 @@ leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). 
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only.
 
+## Versions per directory
+
+```sh
+cd ~/code/api
+ferro use go@1.26        # this directory, and those under it, use go 1.26
+cd ~/code/site
+ferro use go@1.27        # this one uses 1.27
+ferro use --global go    # everywhere else: the newest installed
+```
+
+`ferro use <package>[@<version>]...` chooses the version of a package for the
+directory it runs in, and installs it if it is not installed. It writes it to the
+`ferro.toml` of the directory, which is meant to be committed with the project:
+
+```toml
+[tools]
+go = "1.26"          # the newest 1.26.x installed
+ripgrep = "latest"   # the newest installed
+```
+
+A version is `latest`, or a version written as far as it matters: `1` is any 1.x.y,
+`1.26` any 1.26.x, `1.26.3` that one. The newest installed version that answers is
+used; `ferro use go` (without a version) writes `latest`. A `ferro.toml` holds for its
+directory and every directory under it; where several apply, the nearest one decides,
+package by package. The rest of the file is yours: `ferro use` changes one line.
+
+| Command | Effect |
+|---|---|
+| `ferro use go@1.26` | Choose the version for this directory (`ferro.toml`), installing it if needed |
+| `ferro use --global go@1.27` | Make it the active version: the one every directory uses unless its `ferro.toml` says otherwise. Nothing is written |
+| `ferro unuse go` | Stop choosing here: the line goes from the nearest `ferro.toml` that has it |
+| `ferro install` | Install the versions the directory asks for (a project just cloned). `--dry-run` shows them |
+| `ferro current` | The versions this directory uses, and the file that asks for each; exit code `1` when one is not installed |
+| `ferro which go` | The file `go` runs here |
+| `ferro exec -- go build` (`ferro x`) | Run a command with the versions of the directory |
+| `ferro exec go@1.25 -- go test ./...` | … or with the versions given, for this run only (installed if they are not) |
+| `ferro activate [bash\|zsh\|fish]` | Print the shell hook |
+
+The versions are installed like any other, verified the same way: the first version
+of a package is its active one, whose commands are in `bin/`; another one is
+installed [beside it](#versions-side-by-side). `ferro versions go` lists them, and
+`ferro uninstall go@1.26.3` removes one.
+
+**The shell hook.** One line, once, makes the commands follow the directory:
+
+```sh
+eval "$(ferro activate bash)"     # in ~/.bashrc
+eval "$(ferro activate zsh)"      # in ~/.zshrc
+ferro activate fish | source      # in ~/.config/fish/config.fish
+```
+
+It also puts the commands of FERRO on the `PATH` (`~/.ferro/bin`, or
+`~/.ferro/active/bin` once [isolated profiles](#ferro-profile-isolated-profiles) are
+in use, which follows the profile in use), so it replaces the line that did. From
+then on, `cd` into a directory whose `ferro.toml` asks for go 1.26 and `go` is go 1.26;
+leave it and `go` is the active version again. Nothing stands between the shell and
+the command: where a directory asks for versions that are not the active ones, FERRO
+links their commands into a directory of their own (`~/.ferro/tools/<key>/`) and the
+hook puts it on the `PATH` ahead of `bin/`. A command starts exactly as fast as
+without FERRO. The hook itself runs before each prompt (in zsh and fish, as soon as
+the directory changes too); it reads the `ferro.toml` files and the links of `bin/`,
+never the database or a registry, and prints nothing when nothing changed: it costs
+what starting a process costs, and under a millisecond more
+([measured](../development/README.md#036-the-shell-hook)). A version that
+is not installed is said once, with the command that installs it.
+
+Without the hook (a script, a CI job, an editor), `ferro exec -- <command>` runs a
+command with the versions of the directory.
+
+A `ferro.toml` only chooses among versions you installed: reading one installs
+nothing and runs nothing, so a directory you do not trust cannot make FERRO do
+anything by its file. `ferro install` and `ferro use` are what install, when you run
+them. FERRO remembers the `ferro.toml` files it has seen in use
+(`~/.ferro/state/projects`), which is what lets `ferro upgrade` keep the versions
+they ask for.
+
+Each [isolated profile](#ferro-profile-isolated-profiles) has its own versions: a
+`ferro.toml` chooses among those of the profile in use, and the
+[policy](#ferro-policy-show--test---file-f--apply-file---force--clear) of that
+profile applies to what `ferro use` and `ferro install` install, as to any
+installation.
+
+A `ferro.toml` is not a [`Ferrofile.toml`](#ferro-bundle): the first chooses versions
+for a directory, among those installed; the second writes down a whole environment,
+exactly, to reproduce it elsewhere.
+
 ## `ferro profile` (isolated profiles)
 
 ```sh
@@ -901,4 +1001,5 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 `cleanup`, `autoremove`, `cache`, `pin`, `unpin`, `pins`, `tap`, `formula`, `build`
 (as `install --build-from-source`), `services`, `bundle`, `history`, `rollback`,
 `doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit` and
-`key` besides. The [roadmap](../development/README.md#roadmap) says what comes next.
+`key` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
+versions of a directory. The [roadmap](../development/README.md#roadmap) says what comes next.

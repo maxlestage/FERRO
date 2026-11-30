@@ -150,6 +150,28 @@ impl Paths {
         self.root.join("profiles")
     }
 
+    /// The commands of the versions a directory asks for (`ferro.toml`), when they
+    /// are not the active ones: `tools/<key>/<command>`, put on the PATH ahead of
+    /// `bin/` by the shell hook. Made when needed; removing them loses nothing.
+    pub fn tools(&self) -> PathBuf {
+        self.root.join("tools")
+    }
+
+    /// Whether `directory` is one of those, of this environment or of another
+    /// profile.
+    pub fn is_tools(&self, directory: &Path) -> bool {
+        directory.starts_with(&self.base)
+            && directory
+                .parent()
+                .is_some_and(|parent| parent.file_name().is_some_and(|name| name == "tools"))
+    }
+
+    /// The `ferro.toml` files FERRO has seen in use, one per line: an upgrade keeps
+    /// the versions they ask for.
+    pub fn projects_file(&self) -> PathBuf {
+        self.state().join("projects")
+    }
+
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }

@@ -46,6 +46,31 @@ impl World {
             .expect("ferro runs")
     }
 
+    /// Runs `ferro` in a directory, expecting success; returns what it printed.
+    fn ok_in(&self, directory: &Path, args: &[&str]) -> String {
+        let output = self.ferro_in(directory, args);
+        assert!(
+            output.status.success(),
+            "ferro {args:?} failed in {}:\n{}\n{}",
+            directory.display(),
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        text(&output.stdout)
+    }
+
+    fn ferro_in(&self, directory: &Path, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(args)
+            .current_dir(directory)
+            .env("FERRO_HOME", self.home())
+            .env("NO_COLOR", "1")
+            .env_remove("__FERRO_SHELL")
+            .env_remove("__FERRO_ENV")
+            .output()
+            .expect("ferro runs")
+    }
+
     /// Runs `ferro`, expecting success; returns what it printed.
     fn ok(&self, args: &[&str]) -> String {
         let output = self.ferro(args);
@@ -114,9 +139,37 @@ fn version_and_help() {
         "doctor",
         "config",
         "version",
+        "use",
+        "current",
+        "exec",
+        "activate",
     ] {
         assert!(help.contains(command), "{command} is missing from:\n{help}");
     }
+    // What the shell runs at each prompt is not for people.
+    assert!(!help.contains("hook-env"), "{help}");
+    // The hook, and what only reads the directory, need no installation either.
+    for shell in ["bash", "zsh", "fish"] {
+        let script = world.ok(&["activate", shell]);
+        assert!(
+            script.contains(&format!("hook-env {shell}")) && script.contains("__FERRO_SHELL"),
+            "{script}"
+        );
+    }
+    world.ok_in(world.dir.path(), &["current"]);
+    let hook = world.ferro_in(world.dir.path(), &["hook-env", "bash"]);
+    assert!(
+        hook.status.success() && hook.stderr.is_empty(),
+        "{}",
+        text(&hook.stderr)
+    );
+    // Its first word: where the commands are.
+    assert!(
+        text(&hook.stdout).starts_with("export PATH='"),
+        "{}",
+        text(&hook.stdout)
+    );
+    assert!(!world.home().exists());
     // No command: the help, and a usage error.
     assert_eq!(world.ferro(&[]).status.code(), Some(2));
     assert_eq!(world.ferro(&["frobnicate"]).status.code(), Some(2));
@@ -1328,4 +1381,166 @@ fn versions_side_by_side_from_the_command_line() {
     );
     world.ok(&["uninstall", "tool"]);
     assert!(world.ok(&["versions", "tool"]).contains("not installed"));
+}
+
+#[test]
+fn versions_follow_the_directory() {
+    let world = World::new();
+    for version in ["1.0.0", "1.5.0", "2.0.0"] {
+        world.publish("tool", version, &[]);
+    }
+    let outside = world.dir.path().to_path_buf();
+    let project = outside.join("project");
+    let inside = project.join("src");
+    std::fs::create_dir_all(&inside).unwrap();
+    let file = project.join("ferro.toml");
+
+    // Nothing chosen yet.
+    assert!(
+        world
+            .ok_in(&project, &["current"])
+            .contains("No version is chosen here")
+    );
+    let refused = world.ferro_in(&project, &["install"]);
+    assert!(
+        !refused.status.success() && text(&refused.stderr).contains("no ferro.toml"),
+        "{}",
+        text(&refused.stderr)
+    );
+
+    // The first version of a package is its active one; another one goes beside it.
+    let used = world.ok_in(&project, &["use", "tool"]);
+    assert!(used.contains("2.0.0 is used in"), "{used}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[tools]\ntool = \"latest\"\n"
+    );
+    let used = world.ferro_in(&project, &["use", "tool@1"]);
+    assert!(
+        text(&used.stdout).contains("1.5.0 is used in"),
+        "{}",
+        text(&used.stdout)
+    );
+    // The shell has no hook: how to get one is said, on standard error.
+    assert!(
+        text(&used.stderr).contains("ferro activate"),
+        "{}",
+        text(&used.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[tools]\ntool = \"1\"\n"
+    );
+    // The active version did not move.
+    assert_eq!(world.run_installed("tool"), "tool 2.0.0");
+
+    // What the directory uses, and the directories under it.
+    let current = world.ok_in(&inside, &["current"]);
+    assert!(
+        current.contains("tool") && current.contains("1.5.0") && current.contains("ferro.toml"),
+        "{current}"
+    );
+    let which = world.ok_in(&inside, &["which", "tool"]);
+    assert!(
+        which.trim().ends_with("packages/tool/1.5.0/bin/tool"),
+        "{which}"
+    );
+    assert!(
+        world
+            .ok_in(&outside, &["which", "tool"])
+            .trim()
+            .ends_with("packages/tool/2.0.0/bin/tool")
+    );
+    assert!(
+        text(&world.ferro_in(&outside, &["which", "nothing"]).stderr)
+            .contains("is not a command FERRO installed")
+    );
+    assert_eq!(
+        world.ok_in(&inside, &["exec", "--", "tool"]),
+        "tool 1.5.0\n"
+    );
+    assert_eq!(world.ok_in(&outside, &["x", "--", "tool"]), "tool 2.0.0\n");
+    // A version for one run, installed on the way; the directory keeps its own.
+    let once = world.ok_in(&inside, &["x", "tool@1.0.0", "--", "tool"]);
+    assert!(once.ends_with("tool 1.0.0\n"), "{once}");
+    assert_eq!(
+        world.ok_in(&inside, &["exec", "--", "tool"]),
+        "tool 1.5.0\n"
+    );
+
+    // The hook: the shell's PATH follows the directory, and says nothing otherwise.
+    let script = format!(
+        "eval \"$('{ferro}' activate bash)\"\ntool\ncd '{inside}' && _ferro_hook && tool\n'{ferro}' hook-env bash\ncd / && _ferro_hook && tool\n",
+        ferro = env!("CARGO_BIN_EXE_ferro"),
+        inside = inside.display()
+    );
+    let shell = Command::new("bash")
+        .args(["--noprofile", "--norc", "-c", &script])
+        .env("FERRO_HOME", world.home())
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("__FERRO_ENV")
+        .output()
+        .unwrap();
+    assert_eq!(
+        text(&shell.stdout),
+        "tool 2.0.0\ntool 1.5.0\ntool 2.0.0\n",
+        "{}",
+        text(&shell.stderr)
+    );
+
+    // A version that is not installed is said by the hook, and `install` installs it.
+    world.ok(&["uninstall", "tool@1.5.0"]);
+    world.ok(&["uninstall", "tool@1.0.0"]);
+    let hook = world.ferro_in(&inside, &["hook-env", "bash"]);
+    assert!(
+        text(&hook.stderr).contains("tool 1 is not installed"),
+        "{}",
+        text(&hook.stderr)
+    );
+    assert!(!world.ferro_in(&inside, &["current"]).status.success());
+    let dry = world.ok_in(&inside, &["install", "--dry-run"]);
+    assert!(dry.contains("tool 1.5.0"), "{dry}");
+    let installed = world.ok_in(&inside, &["install"]);
+    assert!(installed.contains("1.5.0 installed"), "{installed}");
+    assert!(
+        world
+            .ok_in(&inside, &["install"])
+            .contains("1.5.0 is already installed")
+    );
+    let tools = world.ferro_in(&inside, &["current", "--json"]);
+    let tools: Value = serde_json::from_slice(&tools.stdout).unwrap();
+    assert_eq!(tools["tools"][0]["version"], "1.5.0");
+    assert_eq!(tools["tools"][0]["active"], false);
+
+    // --global: the active version, for every directory that asks for nothing.
+    let global = world.ok_in(&outside, &["use", "--global", "tool@1.5"]);
+    assert!(global.contains("1.5.0 is the active version"), "{global}");
+    assert_eq!(world.run_installed("tool"), "tool 1.5.0");
+    assert!(!outside.join("ferro.toml").exists());
+
+    // An upgrade does not take away a version a directory asks for.
+    world.ok_in(&project, &["use", "tool@1.5"]);
+    world.publish("tool", "3.0.0", &[]);
+    let upgraded = world.ok(&["upgrade"]);
+    assert!(
+        upgraded.contains("3.0.0") && upgraded.contains("tool 1.5.0 stays beside it"),
+        "{upgraded}"
+    );
+    assert_eq!(world.run_installed("tool"), "tool 3.0.0");
+    assert_eq!(
+        world.ok_in(&inside, &["exec", "--", "tool"]),
+        "tool 1.5.0\n"
+    );
+
+    // No longer chosen: the active version again.
+    assert!(
+        world
+            .ok_in(&inside, &["unuse", "tool"])
+            .contains("no longer chosen by")
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[tools]\n");
+    assert_eq!(
+        world.ok_in(&inside, &["exec", "--", "tool"]),
+        "tool 3.0.0\n"
+    );
 }

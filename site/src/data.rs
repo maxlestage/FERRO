@@ -75,7 +75,7 @@ pub struct Command {
 use Kind::{Brand, Dim, Ok, Step, Sum, Text};
 
 /// The eighteen commands of the explorer, in the order of the reference table. The
-/// sessions are written as FERRO prints them (`ferro` 0.35, official catalog).
+/// sessions are written as FERRO prints them (`ferro` 0.36, official catalog).
 pub const COMMANDS: [Command; 18] = [
     Command {
         name: "install",
@@ -313,7 +313,7 @@ pub fn other_origin(origin: &str) -> &'static str {
 
 /// The usage guide: the anchor of each section and its commands, in the order of
 /// `Guide::sections` (the same in every language).
-pub const GUIDE: [(&str, &[&str]); 21] = [
+pub const GUIDE: [(&str, &[&str]); 22] = [
     (
         "start",
         &[
@@ -379,6 +379,17 @@ pub const GUIDE: [(&str, &[&str]); 21] = [
             "ferro versions go",
             "ferro switch go <version>",
             "ferro uninstall go@<version>",
+        ],
+    ),
+    (
+        "directory",
+        &[
+            "ferro use go@<version>",
+            "ferro use --global go@<version>",
+            "ferro activate",
+            "ferro current",
+            "ferro install",
+            "ferro exec -- go build",
         ],
     ),
     (
