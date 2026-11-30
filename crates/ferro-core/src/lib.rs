@@ -17,6 +17,7 @@ mod policy;
 mod profiles;
 mod quarantine;
 mod rollback;
+mod selfupdate;
 mod services;
 mod snapshot;
 mod taps;
@@ -59,6 +60,7 @@ pub use policy::{Policy, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use rollback::{Rollback, RollbackAction};
+pub use selfupdate::{PUBLISHED_AT, Published, SelfCheck, SelfUpdated, Signer};
 pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
 pub use taps::{

@@ -90,6 +90,8 @@ pub enum Error {
         "{name} has no build attestation FERRO can verify ({reason}), and security.attestations is `required`"
     )]
     NotAttested { name: String, reason: String },
+    #[error("ferro self update: {0}")]
+    SelfUpdate(String),
     #[error("nothing was installed: the build attestation of {name} is refused: {problem}")]
     Attestation { name: String, problem: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]

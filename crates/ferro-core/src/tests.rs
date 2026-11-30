@@ -3067,3 +3067,136 @@ fn a_policy_refuses_what_it_does_not_allow_and_tells_what_breaks_it() {
     ferro.policy_clear().unwrap();
     install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
 }
+
+// ----- ferro self update ----------------------------------------------------------
+
+/// Publishes `archive` as the binary of FERRO for this machine, with its manifest,
+/// its SHA-256 and, when given, its signature. Returns the base address.
+fn publish_ferro(
+    world: &World,
+    ferro: &Ferro,
+    version: &str,
+    archive: &[u8],
+    bundle: Option<&str>,
+) -> String {
+    let name = ferro.self_archive();
+    let digest = ferro_testkit::sha256(archive);
+    world.server.serve(&format!("/dl/{name}"), archive.to_vec());
+    world
+        .server
+        .serve(&format!("/dl/{name}.sha256"), format!("{digest}  {name}\n"));
+    world.server.serve(
+        &format!("/dl/{name}.json"),
+        format!("{{\"version\":\"{version}\",\"commit\":\"0123456789abcdef0123\",\"sha256\":\"{digest}\"}}"),
+    );
+    if let Some(bundle) = bundle {
+        world.server.serve(
+            &format!("/dl/{name}.sigstore.json"),
+            bundle.as_bytes().to_vec(),
+        );
+    }
+    world.server.url("/dl")
+}
+
+#[test]
+fn self_update_compares_the_published_version() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let base = publish_ferro(&world, &ferro, "999.0.0", b"archive", None);
+    let found = ferro
+        .self_check(&["http://127.0.0.1:9/nothing".to_owned(), base.clone()])
+        .unwrap();
+    assert_eq!(found.comparison, "newer");
+    assert_eq!(found.published.version, "999.0.0");
+    assert_eq!(
+        found.published.source, base,
+        "the first source that answers"
+    );
+    let base = publish_ferro(&world, &ferro, crate::VERSION, b"archive", None);
+    assert_eq!(ferro.self_check(&[base]).unwrap().comparison, "same");
+    let base = publish_ferro(&world, &ferro, "0.0.1", b"archive", None);
+    assert_eq!(ferro.self_check(&[base]).unwrap().comparison, "older");
+    assert!(matches!(
+        ferro.self_check(&["http://127.0.0.1:9/nothing".to_owned()]),
+        Err(Error::SelfUpdate(_))
+    ));
+}
+
+#[test]
+fn self_update_refuses_a_binary_without_the_signature_of_ferros_ci() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let target = world.dir.path().join("ferro-in-use");
+    std::fs::write(&target, "in use").unwrap();
+    let update = |bundle: Option<&str>, signer: &crate::Signer| {
+        let base = publish_ferro(&world, &ferro, "999.0.0", NPM_TARBALL, bundle);
+        let found = ferro.self_check(&[base]).unwrap();
+        ferro
+            .self_update(&found.published, signer, &target)
+            .unwrap_err()
+            .to_string()
+    };
+
+    // No signature at all.
+    let error = update(None, &crate::Signer::default());
+    assert!(
+        error.contains("signature could not be downloaded"),
+        "{error}"
+    );
+    // A genuine signature, of another project's CI.
+    let error = update(Some(NPM_ATTESTATIONS), &crate::Signer::default());
+    assert!(
+        error.contains("not by the CI of https://github.com/maxlestage/FERRO"),
+        "{error}"
+    );
+    // A signature of the expected CI, for another archive.
+    let other = ferro_testkit::tar_gz(&[ferro_testkit::Entry::bin("ferro", "#!/bin/sh\n")]);
+    let base = publish_ferro(&world, &ferro, "999.0.0", &other, Some(NPM_ATTESTATIONS));
+    let found = ferro.self_check(&[base]).unwrap();
+    let error = ferro
+        .self_update(&found.published, &crate::Signer::default(), &target)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("signature is refused"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "in use",
+        "nothing replaced"
+    );
+
+    // The signer accepted: the archive is then opened (this one holds no ferro).
+    let sigstore_js = crate::Signer {
+        repository: "https://github.com/sigstore/sigstore-js".to_owned(),
+        workflow:
+            "https://github.com/sigstore/sigstore-js/.github/workflows/release.yml@refs/heads/"
+                .to_owned(),
+        branches: vec!["main".to_owned()],
+        issuer: "https://token.actions.githubusercontent.com".to_owned(),
+    };
+    let error = update(Some(NPM_ATTESTATIONS), &sigstore_js);
+    assert!(error.contains("does not hold the ferro binary"), "{error}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "in use");
+}
+
+#[test]
+fn self_update_refuses_a_download_that_is_not_the_one_published() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let target = world.dir.path().join("ferro-in-use");
+    std::fs::write(&target, "in use").unwrap();
+    let base = publish_ferro(
+        &world,
+        &ferro,
+        "999.0.0",
+        NPM_TARBALL,
+        Some(NPM_ATTESTATIONS),
+    );
+    let mut found = ferro.self_check(&[base]).unwrap();
+    found.published.sha256 = "0".repeat(64);
+    let error = ferro
+        .self_update(&found.published, &crate::Signer::default(), &target)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("published SHA-256"), "{error}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "in use");
+}
