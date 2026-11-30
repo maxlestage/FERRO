@@ -49,31 +49,97 @@ commands and audits the installation.
 
 | Package | Version | Licence | Linux x86_64 / arm64 | macOS Intel / Apple Silicon |
 |---|---|---|---|---|
+| age (`age`, `age-keygen`) | 1.3.2 | BSD-3-Clause | binary / binary | binary / binary |
+| atuin | 18.25.1 | MIT | binary / binary | binary / binary |
 | bat | 0.27.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| biome | 2.6.9 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | bottom (`btm`) | 0.15.0 | MIT | binary / binary | binary / binary |
+| buf | 1.75.0 | Apache-2.0 | binary / binary | binary / binary |
+| bun | 1.4.5 | MIT | binary / binary | binary / binary |
+| caddy | 2.11.9 | Apache-2.0 | binary / binary | binary / binary |
+| chezmoi | 2.74.2 | MIT | binary / binary | binary / binary |
+| cloudflared | 2026.11.2 | Apache-2.0 | binary / binary | binary / binary |
+| cosign | 3.1.6 | Apache-2.0 | binary / binary | binary / binary |
+| croc | 11.6.7 | MIT | binary / binary | binary / binary |
 | delta | 0.23.0 | MIT | binary / binary | **built** / binary |
 | deno | 2.9.8 | MIT | binary / binary | binary / binary |
+| difftastic (`difft`) | 0.72.0 | MIT | binary / binary | binary / binary |
+| direnv | 2.38.2 | MIT | binary / binary | binary / binary |
+| dive | 0.13.1 | MIT | binary / binary | binary / binary |
+| dprint | 0.65.0 | MIT | binary / binary | binary / binary |
+| dua-cli (`dua`) | 3.0.3 | MIT | binary / binary | binary / binary |
+| duf | 0.9.1 | MIT | binary / binary | binary / binary |
 | dust | 1.2.8 | Apache-2.0 | binary / binary | binary / binary |
 | eza | 0.23.5 | EUPL-1.2 | binary / binary | **built** / **built** |
 | fd | 10.5.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| fnm | 1.39.0 | GPL-3.0-only | binary / binary | binary / binary |
 | fzf | 0.75.0 | MIT | binary / binary | binary / binary |
+| git-cliff | 2.14.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| gitleaks | 8.30.1 | MIT | binary / binary | binary / binary |
+| gitui | 0.28.1 | MIT | binary / binary | binary / binary |
+| glow | 3.0.0 | MIT | binary / binary | binary / binary |
 | go (`go`, `gofmt`) | 1.27.4 | BSD-3-Clause | binary / binary | binary / binary |
+| golangci-lint | 2.15.0 | GPL-3.0-only | binary / binary | binary / binary |
+| goreleaser | 2.20.3 | MIT | binary / binary | binary / binary |
+| grype | 0.122.1 | Apache-2.0 | binary / binary | binary / binary |
+| gum | 2.0.2 | MIT | binary / binary | binary / binary |
+| hexyl | 0.17.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | hyperfine | 2.0.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| jaq | 3.2.0 | MIT | binary / binary | binary / binary |
+| jj | 0.47.1 | Apache-2.0 | binary / binary | binary / binary |
 | jq | 1.8.2 | MIT | binary / binary | binary / binary |
 | just | 1.59.0 | CC0-1.0 | binary / binary | binary / binary |
+| k6 | 2.4.0 | AGPL-3.0-only | binary / binary | binary / binary |
+| k9s | 0.51.0 | Apache-2.0 | binary / binary | binary / binary |
+| lazydocker | 0.25.2 | MIT | binary / binary | binary / binary |
 | lazygit | 0.66.3 | MIT | binary / binary | binary / binary |
+| lf | 42 | MIT | binary / binary | binary / binary |
+| lsd | 1.2.0 | Apache-2.0 | binary / binary | binary / binary |
+| mdbook | 0.5.4 | MPL-2.0 | binary / binary | binary / binary |
+| micro | 2.0.15 | MIT | binary / binary | binary / binary |
+| miller (`mlr`) | 6.23.1 | BSD-2-Clause | binary / binary | binary / binary |
+| mise | 2026.11.16 | MIT | binary / binary | binary / binary |
+| moor | 2.19.8 | BSD-2-Clause | binary / binary | binary / binary |
+| neovim (`nvim`) | 0.12.6 | Apache-2.0 AND Vim | binary / binary | binary / binary |
+| nushell (`nu`) | 0.117.0 | MIT | binary / binary | binary / binary |
+| oha | 1.17.0 | MIT | binary / binary | binary / binary |
+| opentofu (`tofu`) | 1.13.10 | MPL-2.0 | binary / binary | binary / binary |
+| ouch | 0.8.3 | MIT | binary / binary | binary / binary |
+| ov | 0.55.0 | MIT | binary / binary | binary / binary |
+| pandoc | 3.14 | GPL-2.0-or-later | binary / binary | binary / binary |
+| pastel | 0.12.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | procs | 0.14.12 | MIT | binary / binary | binary / binary |
+| protoc | 36.2 | BSD-3-Clause | binary / binary | binary / binary |
+| rclone | 1.76.0 | MIT | binary / binary | binary / binary |
 | ripgrep (`rg`) | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
 | ruff | 0.17.6 | MIT | binary / binary | binary / binary |
+| sccache | 0.20.1 | Apache-2.0 | binary / binary | binary / binary |
+| sd | 1.1.0 | MIT | binary / binary | binary / binary |
+| shellcheck | 0.11.0 | GPL-3.0-or-later | binary / binary | binary / binary |
+| shfmt | 3.14.1 | BSD-3-Clause | binary / binary | binary / binary |
+| sops | 3.13.3 | MPL-2.0 | binary / binary | binary / binary |
 | starship | 1.27.0 | ISC | binary / binary | binary / binary |
+| step | 0.31.0 | Apache-2.0 | binary / binary | binary / binary |
+| stylua | 2.6.0 | MPL-2.0 | binary / binary | binary / binary |
+| syft | 1.57.2 | Apache-2.0 | binary / binary | binary / binary |
+| tailspin (`tspin`) | 7.0.0 | MIT | binary / binary | binary / binary |
+| task | 3.54.0 | MIT | binary / binary | binary / binary |
 | tealdeer (`tldr`) | 1.9.1 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| television (`tv`) | 0.15.9 | MIT | binary / binary | binary / binary |
 | tokei | 15.0.0 | MIT OR Apache-2.0 | **built** / **built** | **built** / **built** |
 | tree | 2.3.2 | GPL-2.0-or-later | **built** / **built** | **built** / **built** |
+| trivy | 0.76.2 | Apache-2.0 | binary / binary | binary / binary |
+| typos | 1.52.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| typst | 0.15.1 | Apache-2.0 | binary / binary | binary / binary |
 | uv (`uv`, `uvx`) | 0.13.10 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| vale | 3.29.0 | MIT | binary / binary | binary / binary |
+| wasmtime | 51.0.0 | Apache-2.0 WITH LLVM-exception | binary / binary | binary / binary |
 | watchexec | 2.8.0 | Apache-2.0 | binary / binary | binary / binary |
 | xh | 0.26.3 | MIT | binary / binary | binary / binary |
 | yazi (`yazi`, `ya`) | 26.9.1 | MIT | binary / binary | binary / binary |
+| yq | 4.54.3 | MIT | binary / binary | binary / binary |
 | zellij | 0.46.1 | MIT | binary / binary | binary / binary |
+| zola | 0.23.6 | MIT | binary / binary | binary / binary |
 | zoxide | 0.10.0 | MIT | binary / binary | binary / binary |
 
 "Built": the project publishes no binary for that platform; FERRO builds it from
@@ -85,7 +151,9 @@ deno), the digest of the executable inside (zellij), the digests GitHub shows fo
 each file (dust, procs, bottom, yazi) or the table of go.dev (Go). On Linux, the
 binaries are static, except deno (both architectures) and delta and eza on arm64,
 which are linked against the GNU C library: the projects publish no static build
-of them.
+of them. The packages added in 0.37 publish binaries for the four platforms (static
+on Linux where the project builds them so); their digests were computed from the
+published files, and `ferro formula bump` recomputes them at each new release.
 
 ## Roadmap
 
@@ -128,13 +196,26 @@ first, and the limits FERRO still states lifted wherever the system allows it.
 | 17. Limits lifted | One limit of [Security](../security/README.md) at a time: (a) isolated builds read only what they need (system directories, toolchains; nothing else of the machine), on Linux and macOS, and isolation is required unless turned off; (b) versions side by side can be built from source; (c) delegations with several keys and a threshold, and delegations of delegations; key rotation announced by the registry itself; (d) build attestations of artifacts verified where projects publish them; (e) a deep audit that compares installed files with the registry, not only with the local database; services started with the hardening the service manager offers; (f) the licences of the site's dependencies audited like FERRO's. What cannot be lifted is said plainly | **Done (0.31)**: (a) builds start from an empty root (Linux) or a profile denying every read (macOS) and see only the system and their toolchains; `build.sandbox` is `required` by default; `build.readable` (0.27); (b) versions side by side built from source when they have no binary (0.28); (c) delegations with several keys and a threshold, delegations of delegations, key rotations announced by the registry (0.29); (d) build attestations (Sigstore) found on GitHub, npm and PyPI or named by the formula, verified offline and bound to the declared repository, `security.attestations` (0.30); (e) `ferro audit --deep` against the artifact of the registry, services confined by their manager (`services.hardening`) (0.31); (f) the site's dependencies audited for licences too (0.31). What remains is in [Security](../security/README.md#what-is-not-there-yet) |
 | 18. Install, in plain sight | Installing FERRO seen at once on the site, through its own channel | **Done (site)**: an Install button in the navigation of every page (small screens included) and as the main button of the first screen; the command of the very site the page is on (`curl -fsSL <this site>/install.sh \| sh`: Heroku, or its mirror on GitHub Pages) ready to copy; a page of its own (`/<lang>/install/`): three steps, what the script does, the binaries of the four platforms with their SHA-256, update, uninstall, the other address of the script |
 | 19. Usage guide | Using FERRO explained on the site, task by task | **Done (site)**: a page of its own (`/<lang>/guide/`, in the navigation of every page): first steps, finding, installing, removing, staying up to date, building from source, several versions, history and undo, reproducing an environment, other registries, services, checking, settings, the terminal (`ferro ui`, completions, `--json`), writing a formula, cleaning up; each with its commands to copy. The site no longer links to the repository, which is private |
-| 20 to 22 (proposed) | Signed binaries of FERRO and `ferro self update`; a catalog of 80 to 100 packages kept up to date by the CI; hosting that does not stop (a second mirror) | **Proposed**, waiting for a decision |
+| 20. FERRO, signed | Signed binaries of FERRO and `ferro self update` | **Done (0.37)**: the CI signs every binary (a build attestation with Sigstore, `<archive>.sigstore.json`) and publishes its manifest (version, commit, SHA-256); `ferro self update` (`--check`, `--force`) downloads it from Heroku, then its mirrors, checks its SHA-256, its signature by FERRO's CI (offline) and its version, replaces the binary in one step and keeps the previous one; the CI tries it for real on the four platforms |
+| 21. A catalog kept up to date | 80 to 100 packages, kept up to date by the CI | **Done (0.37)**: 92 official packages (66 added, each installed and run by the CI on the four platforms); `ferro formula bump` (`--check`, `--version`) brings a formula to the latest release of its project, recomputing every SHA-256; [`catalog.yml`](../../.github/workflows/catalog.yml) runs it every Monday, installs and runs what changed, and commits to `dev`, whose CI tests every platform before `master` |
+| 22. Hosting that does not stop | A second mirror | **Done (0.37)**: a Cloudflare R2 bucket served at `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` holds `/install.sh` and the signed binaries (`/dl`), copied by [`scripts/mirror-r2.sh`](../../scripts/mirror-r2.sh) at each deployment to GitHub Pages; `install.sh` and `ferro self update` try Heroku, then GitHub Pages, then R2. Every file is checked by its SHA-256 (and by the signature of FERRO's CI for `self update`) wherever it comes from |
 | 23. FERRO Intelligence | FERRO understands its state and explains its decisions | **Done (0.32)**: `ferro doctor` looks beyond FERRO (commands hidden or installed twice on the `PATH`, files it does not know, missing dependencies, binaries built for another machine, loose permissions, leftovers, disk space) and proposes corrections, applied by `doctor --fix` after asking; `ferro why` (chains, impact of a removal, `--tree`, `--reverse`); `--explain` on `install`, `upgrade` and `uninstall` |
 | 24. FERRO Recovery | Snapshots of the whole environment, rollback by package, cleaning that never breaks | **Done (0.33)**: `ferro snapshot` (packages at their versions, registries and keys, pins, built from source or not, running services, machine; restored exactly or not at all, services started again; TOML or JSON); `ferro rollback <package>` and `--all` (the operations of one command share a batch); `ferro clean`, counted before anything goes, `--deep`, `snapshots.keep` |
 | 25. FERRO Isolation | Profiles as separate environments: their own packages, settings, registries, services | **Done (0.35)**: `ferro profile create`, `switch`, `current`, `delete` and `--profile`: each profile a whole environment in `~/.ferro/envs/<name>/` (packages, versions, settings, registries, policy, history, services named per profile), the cache shared; `~/.ferro/active/bin` follows the profile in use |
 | 26. FERRO Integrity | `ferro verify` and quarantine of a package changed after installation | **Done (0.34)**: `ferro verify` (files against their SHA-256, missing and unexpected files, commands, dependencies, trust; `--deep`: against the registry and the attestation verified again; expected and actual digests in the report); `ferro quarantine` (commands off the PATH, execute permission taken away, service stopped, incident report; `inspect`, `restore`, `list`; ended by installing again) |
 | 27. FERRO Governance | Policies in a file: allowed registries and packages, versions, attestations, architectures | **Done (0.35)**: `ferro policy show`, `test`, `apply`, `clear`: `policy.toml` per environment (registries, packages, versions and pre-releases, signed registries, attestations, processors and systems, builds, services and their hardening), checked before every operation and by `audit`, `doctor`; a policy cannot weaken FERRO |
 | 28. FERRO per directory | The version of a package chosen per directory, and commands that follow as the directory changes | **Done (0.36)**: `ferro use <package>@<version>` writes the `ferro.toml` of the directory and installs the version if needed (`--global`: the active version); `ferro install` without packages installs what the directory asks for; `ferro current`, `ferro which`, `ferro unuse`; `ferro exec` (`ferro x`) runs a command with the versions of the directory, or with those given; `ferro activate` prints the shell hook (bash, zsh, fish), which puts the commands of the versions asked for ahead of `bin/` on the `PATH` and reads files and links only; an upgrade keeps the versions directories still ask for (`ferro-project`) |
+
+## Roadmap from 0.37
+
+The four ideas the owner of the project kept in reserve, done in 0.38:
+
+| Phase | Content | State |
+|---|---|---|
+| 29. Watch | `ferro watch`: the files of installed packages and their state, watched | **Done (0.38)**: a first look as `verify`, then only the files whose size, time or permissions changed digested again; `modified`, `missing`, `unexpected`, `restored`, `command`, packages installed, upgraded and removed, each told once; `--once` (exit code), `--quarantine`, `--json` one event per line |
+| 30. Environment | `ferro env`: the variables FERRO gives a shell, shown, written out and compared | **Done (0.38)**: `show` (PATH entries with their reason, `FERRO_HOME`, `FERRO_PROFILE`, the versions of the directory, the variables of services), `export` (sh, bash, zsh, fish, dotenv, JSON), `diff` against the shell (missing, hidden by a directory ahead, different) or another directory |
+| 31. Portable bundles | An installation bundle that installs without a network | **Done (0.38)**: `ferro bundle pack` (`--all-platforms`): the bundle with every formula, every artifact named by its SHA-256 and the attestations, in one `.tar.gz`; `import`, `sync` and `diff` read it, check every artifact before it joins the cache and download nothing; attestations kept in the cache and verified again offline |
+| 32. Conflicts | `ferro conflict`: conflicts between packages, files, commands and dependencies, found and explained | **Done (0.38)**: commands claimed twice, hidden on the `PATH` or leading elsewhere, dependencies missing or refused, pins in the way, names in several registries; with packages, what installing them would meet; each with what would settle it |
 
 ## Measurements
 

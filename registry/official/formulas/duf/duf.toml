@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "duf"
+version = "0.9.1"
+description = "Disk usage and free space, with a friendlier output"
+homepage = "https://github.com/muesli/duf"
+repository = "https://github.com/muesli/duf"
+license = "MIT"
+categories = ["disk", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/muesli/duf/releases/download/v0.9.1/duf_0.9.1_Darwin_arm64.tar.gz"
+sha256 = "512ba0ff3585bb8c65841de557a4c4b8712332db005dc952fa98d373a05d01df"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/muesli/duf/releases/download/v0.9.1/duf_0.9.1_Darwin_x86_64.tar.gz"
+sha256 = "e3384519b0055c904b7352b55cd81bd101f5dd94dab1195a72880bddca7c2aaf"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/muesli/duf/releases/download/v0.9.1/duf_0.9.1_linux_x86_64.tar.gz"
+sha256 = "5add851e7062c5e56939abb664705e4d14fa2d06289490aff31d51f153832de7"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/muesli/duf/releases/download/v0.9.1/duf_0.9.1_linux_arm64.tar.gz"
+sha256 = "22ea0ad29f6610bf443aa351e600de97e47a9b380ef58316606a84bb8f595216"
+
+[install]
+bin = ["duf"]
+
+[test]
+commands = ["duf --version"]

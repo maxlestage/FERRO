@@ -108,6 +108,35 @@ pub fn extract(
     Ok(extractor.summary)
 }
 
+/// Writes a `.tar.gz` holding each file of `entries` under its name: regular files
+/// only, readable by everyone, without the owner or the time of the files.
+pub fn create_tar_gz(output: &Path, entries: &[(String, PathBuf)]) -> Result<(), ArchiveError> {
+    let file = File::create(output).map_err(|e| io_error("create", output, e))?;
+    let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut builder = tar::Builder::new(encoder);
+    for (name, path) in entries {
+        let mut source = File::open(path).map_err(|e| io_error("open", path, e))?;
+        let size = source
+            .metadata()
+            .map_err(|e| io_error("read", path, e))?
+            .len();
+        let mut header = tar::Header::new_gnu();
+        header.set_size(size);
+        header.set_mode(0o644);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mtime(0);
+        builder
+            .append_data(&mut header, name, &mut source)
+            .map_err(|e| io_error("write", output, e))?;
+    }
+    builder
+        .into_inner()
+        .and_then(|encoder| encoder.finish())
+        .and_then(|mut file| file.flush())
+        .map_err(|e| io_error("write", output, e))?;
+    Ok(())
+}
+
 fn io_error(action: &'static str, path: &Path, source: io::Error) -> ArchiveError {
     ArchiveError::Io {
         action,

@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "lazydocker"
+version = "0.25.2"
+description = "A simple terminal UI for Docker and Docker Compose"
+homepage = "https://github.com/jesseduffield/lazydocker"
+repository = "https://github.com/jesseduffield/lazydocker"
+license = "MIT"
+categories = ["docker", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Darwin_arm64.tar.gz"
+sha256 = "4a54d7b4abdf255b2bce9806641eac5568d5b7fbc820c1b5d3f9e34ea1367d60"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Darwin_x86_64.tar.gz"
+sha256 = "af70b6e234089aa24924db25fc201d17f224e76d334e743e4595d30cf83a013b"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Linux_x86_64.tar.gz"
+sha256 = "0d9dbfc26068b218e7ed84b104748cadc6e3cf733c0afd35465306fb39b9523c"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Linux_arm64.tar.gz"
+sha256 = "005c38b685aaa557e7d646d83a3dadb5024340eeed8c6a2e1949eee6f530de23"
+
+[install]
+bin = ["lazydocker"]
+
+[test]
+commands = ["lazydocker --version"]

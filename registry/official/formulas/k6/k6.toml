@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "k6"
+version = "2.4.0"
+description = "A load testing tool scriptable in JavaScript"
+homepage = "https://k6.io"
+repository = "https://github.com/grafana/k6"
+license = "AGPL-3.0-only"
+categories = ["http", "benchmark"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-macos-arm64.zip"
+sha256 = "5715745adf4e5ebc92965b26b7785e54e685a370466448cb587b383330a24f20"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-macos-amd64.zip"
+sha256 = "e4ab42bf4546fb13d54008dee1d018a37ff74f74536da27496c12cc1dfedfd59"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz"
+sha256 = "5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-arm64.tar.gz"
+sha256 = "7bb415f59d81ad649a86f6da6b3e1bd2e4e64e84909deef13e9bca70608abccb"
+strip_components = 1
+
+[install]
+bin = ["k6"]
+
+[test]
+commands = ["k6 version"]

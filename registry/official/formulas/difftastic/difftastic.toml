@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "difftastic"
+version = "0.72.0"
+description = "A structural diff that understands syntax"
+homepage = "https://difftastic.wilfred.me.uk"
+repository = "https://github.com/Wilfred/difftastic"
+license = "MIT"
+categories = ["diff", "git"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/Wilfred/difftastic/releases/download/0.72.0/difft-0.72.0-aarch64-apple-darwin.tar.gz"
+sha256 = "959ce3e4b661663a6bb0b79de5e03051897e521e99c1b85f3c810b54f025ec93"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/Wilfred/difftastic/releases/download/0.72.0/difft-0.72.0-x86_64-apple-darwin.tar.gz"
+sha256 = "31472d5cc1d40444beb697b58e6cf83febb3c7741df4007c3039952ffc1c36c6"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/Wilfred/difftastic/releases/download/0.72.0/difft-0.72.0-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "27b9c1fe038a95682eed241265a3cacb781227730f106104b617e10067d38ff4"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/Wilfred/difftastic/releases/download/0.72.0/difft-0.72.0-aarch64-unknown-linux-gnu.tar.gz"
+sha256 = "0993a82a6708a24adc6c6b8de366924728ed08f537a5b488940082c8edc79353"
+
+[install]
+bin = ["difft"]
+
+[test]
+commands = ["difft --version"]

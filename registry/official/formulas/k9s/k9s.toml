@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "k9s"
+version = "0.51.0"
+description = "A terminal UI to manage Kubernetes clusters"
+homepage = "https://k9scli.io"
+repository = "https://github.com/derailed/k9s"
+license = "Apache-2.0"
+categories = ["kubernetes", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/derailed/k9s/releases/download/v0.51.0/k9s_Darwin_arm64.tar.gz"
+sha256 = "9b8c0e8f461e5d33aeee43a67f5ef4aff646a008a786887b8266cbb153c610cc"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/derailed/k9s/releases/download/v0.51.0/k9s_Darwin_amd64.tar.gz"
+sha256 = "7e8802c57c45a0cd389e8fc38472243fe4cf48d8ad5957e189ce370e19e5eda0"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/derailed/k9s/releases/download/v0.51.0/k9s_Linux_amd64.tar.gz"
+sha256 = "c3752ad51a5a4015a113819c4eeb6e55a4d0e4b8e652494797532f6fc8161dd7"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/derailed/k9s/releases/download/v0.51.0/k9s_Linux_arm64.tar.gz"
+sha256 = "3ee05c82e5f9198928a4e86133608ba6a2c10a2244d6a7789e820f78319d640c"
+
+[install]
+bin = ["k9s"]
+
+[test]
+commands = ["k9s version"]

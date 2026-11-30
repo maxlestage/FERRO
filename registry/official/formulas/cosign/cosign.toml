@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "cosign"
+version = "3.1.6"
+description = "Sign and verify containers and other artifacts"
+homepage = "https://www.sigstore.dev"
+repository = "https://github.com/sigstore/cosign"
+license = "Apache-2.0"
+categories = ["security", "signing"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-darwin-arm64"
+sha256 = "0ce6045c42e9f21427b3a8b70d54b130ca35cdd88a38358cc303fc6fec7366ba"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-darwin-amd64"
+sha256 = "a91eebd5824c1d40a2f3fb730a65f470ec0acf99e5c63dc7b79c322eeb9b5549"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64"
+sha256 = "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-arm64"
+sha256 = "bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334"
+format = "binary"
+
+[install]
+bin = ["cosign"]
+
+[test]
+commands = ["cosign version"]

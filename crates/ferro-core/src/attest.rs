@@ -41,6 +41,14 @@ fn artifact_of(
 }
 
 impl Ferro {
+    /// Where the attestations of an artifact are kept once fetched.
+    pub(crate) fn attestation_file(&self, sha256: &str) -> std::path::PathBuf {
+        self.paths
+            .cache()
+            .join("attestations")
+            .join(format!("{}.json", sha256.to_ascii_lowercase()))
+    }
+
     /// The verified attestation of the artifact `formula` installs (built from
     /// source or not), as recorded with the package (JSON). `None` when there is
     /// none to verify and the configuration does not require one.
@@ -80,17 +88,25 @@ impl Ferro {
         };
 
         // The attestations, downloaded and read.
+        // Kept once fetched (and brought by portable bundles): verified again, offline,
+        // each time it is used.
+        let kept = self.attestation_file(&sha256);
         let file = self.paths.tmp().join(format!("attestation-{sha256}.json"));
-        let text = match downloader.download(&place, &file, &mut |_, _| {}) {
-            Ok(_) => {
-                let text = std::fs::read_to_string(&file);
+        let fetched = match std::fs::read_to_string(&kept) {
+            Ok(text) => Ok(text),
+            Err(_) => downloader.download(&place, &file, &mut |_, _| {}).map(|_| {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
                 let _ = std::fs::remove_file(&file);
-                text.map_err(|source| Error::Io {
-                    action: "read",
-                    path: file.display().to_string(),
-                    source,
-                })?
-            }
+                if let Some(parent) = kept.parent()
+                    && std::fs::create_dir_all(parent).is_ok()
+                {
+                    let _ = std::fs::write(&kept, &text);
+                }
+                text
+            }),
+        };
+        let text = match fetched {
+            Ok(text) => text,
             Err(DownloadError::Status { status: 404, .. }) => {
                 return missing(format!("{place} has none for it"));
             }

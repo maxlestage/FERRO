@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "yq"
+version = "4.54.3"
+description = "A portable command-line YAML, JSON and XML processor"
+homepage = "https://mikefarah.gitbook.io/yq"
+repository = "https://github.com/mikefarah/yq"
+license = "MIT"
+categories = ["yaml", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_arm64"
+sha256 = "a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_amd64"
+sha256 = "96d5105ffd693d6845c54fbd825b2d1bbdb8619e0a2ce6af95e5654e841e0984"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64"
+sha256 = "129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64"
+sha256 = "89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67"
+format = "binary"
+
+[install]
+bin = ["yq"]
+
+[test]
+commands = ["yq --version"]

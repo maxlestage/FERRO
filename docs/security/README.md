@@ -23,6 +23,16 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   Sources are verified against their SHA-256 and extracted safely like any artifact,
   the build runs with a cleared environment, and its output is logged. Test commands
   are read, not run.
+- **FERRO itself, signed.** Every binary of FERRO is signed by its CI: a build
+  attestation (SLSA provenance) made with Sigstore, published next to it as
+  `<archive>.sigstore.json` with its SHA-256 and its manifest. `ferro self update`
+  replaces nothing unless the archive has its published SHA-256, the attestation is
+  genuine and about this very archive, was made by `.github/workflows/ci.yml` of
+  FERRO's repository on `dev` or `master` (verified offline against the roots of
+  trust shipped in FERRO), and the new binary runs and says it is the version
+  announced. The replacement is one rename; the previous binary is kept as
+  `ferro.previous`. The CI tries all of it on each platform, a binary without its
+  signature included (refused).
 - **Isolated builds.** A build from source is isolated: with bubblewrap on Linux
   (namespaces: no network, no other processes, a private `/tmp`), with `sandbox-exec`
   on macOS (a Seatbelt profile). It can write only in its build directory, its
@@ -181,6 +191,20 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
   is compared with the database only: builds are not reproduced bit for bit.
+
+- **The first installation.** `install.sh` checks the SHA-256 of the binary it
+  downloads, from the same server: it cannot verify a Sigstore signature in a shell.
+  Once FERRO is installed, `ferro self update` verifies the signature of every next
+  binary. The script itself is trusted as the HTTPS server it comes from.
+
+- **Watching.** `ferro watch` tells a change once it happened, it does not prevent
+  it; between two looks a file can be changed and put back unseen, and a program
+  running with your rights can stop the watch. `--quarantine` takes what a user can
+  take (see Quarantine).
+- **Portable bundles.** A portable bundle is checked file by file (each artifact by
+  the SHA-256 it is named by, then by the formula it travels with): it is as
+  trustworthy as whoever gave it to you, as a formula file is. Its formulas are not
+  those of a signed registry; attestations travel with it and are verified again.
 
 ## The programs you install
 

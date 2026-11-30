@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "direnv"
+version = "2.38.2"
+description = "Load and unload environment variables depending on the current directory"
+homepage = "https://direnv.net"
+repository = "https://github.com/direnv/direnv"
+license = "MIT"
+categories = ["shell", "environment"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/direnv/direnv/releases/download/v2.38.2/direnv.darwin-arm64"
+sha256 = "30443c413e74614a53deb90234e9c97661b1041a0f4aca601ceb482a578ae8b6"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/direnv/direnv/releases/download/v2.38.2/direnv.darwin-amd64"
+sha256 = "91ad9ce96e156065ba2c751a7392ee748fa8e49b063e14d7203df6e957c212f9"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/direnv/direnv/releases/download/v2.38.2/direnv.linux-amd64"
+sha256 = "148820a187930d36ca6a204504e5cdb30d8396cd1a97e64c3b3f10d793c11247"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/direnv/direnv/releases/download/v2.38.2/direnv.linux-arm64"
+sha256 = "ec2a32dbe2f19dd085bd9315a1b4ea88b55ec288aa7eabe8723490baf466cb23"
+format = "binary"
+
+[install]
+bin = ["direnv"]
+
+[test]
+commands = ["direnv --version"]

@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "biome"
+version = "2.6.9"
+description = "A fast formatter and linter for JavaScript, TypeScript, JSON and CSS"
+homepage = "https://biomejs.dev"
+repository = "https://github.com/biomejs/biome"
+license = "MIT OR Apache-2.0"
+categories = ["javascript", "lint", "formatter"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.9/biome-darwin-arm64"
+sha256 = "7c046458c6505ebb043f2e3402f17fbe185bf311e288ed51ed80cc38b102c6f5"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.9/biome-darwin-x64"
+sha256 = "3613b6c703fdbbdb6353a350f245de8910dd81cf5af292b7df39054ea003a739"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.9/biome-linux-x64-musl"
+sha256 = "b39d1fcf5972f7975edec75ca378be0c8241200292ae05c8b6aeec638354f4fb"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.9/biome-linux-arm64-musl"
+sha256 = "50dad6aea034a9551e5fba75137911c143a78e6beae108e48a6b2dc5a282db97"
+format = "binary"
+
+[install]
+bin = ["biome"]
+
+[test]
+commands = ["biome --version"]

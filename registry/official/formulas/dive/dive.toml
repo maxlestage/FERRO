@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "dive"
+version = "0.13.1"
+description = "Explore the layers of a Docker image"
+homepage = "https://github.com/wagoodman/dive"
+repository = "https://github.com/wagoodman/dive"
+license = "MIT"
+categories = ["docker", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_arm64.tar.gz"
+sha256 = "38b7fa95a13e7f4d0b3060c875fe7427c2a0613ecff674bb45156eb34bca0b09"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_darwin_amd64.tar.gz"
+sha256 = "04e4c1bac21be3aef99799cf0e470149a072ea4786be50718aa846cd13746523"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_amd64.tar.gz"
+sha256 = "0970549eb4a306f8825a84145a2534153badb4d7dcf3febd1967c706367c3d0e"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/wagoodman/dive/releases/download/v0.13.1/dive_0.13.1_linux_arm64.tar.gz"
+sha256 = "2fcd2cf20f634ccdb41efac44048b204bfc867c115641f37a7420693ed480a18"
+
+[install]
+bin = ["dive"]
+
+[test]
+commands = ["dive --version"]
