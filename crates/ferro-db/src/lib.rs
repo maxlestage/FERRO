@@ -30,7 +30,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 11] = [
+const MIGRATIONS: [&str; 12] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -152,6 +152,11 @@ const MIGRATIONS: [&str; 11] = [
     -- The build attestation of a package's artifact, verified at installation (JSON).
     ALTER TABLE installed ADD COLUMN attestation TEXT;
 ",
+    "
+    -- The operations of one command share a batch: `ferro rollback --all` undoes
+    -- them together.
+    ALTER TABLE transactions ADD COLUMN batch INTEGER;
+",
 ];
 
 /// Seconds since the Unix epoch.
@@ -164,6 +169,9 @@ pub fn now() -> i64 {
 #[derive(Debug)]
 pub struct Database {
     connection: Connection,
+    /// The batch the operations begun now belong to: those of one command
+    /// (`ferro rollback --all` undoes them together).
+    batch: std::cell::Cell<Option<i64>>,
 }
 
 impl Database {
@@ -197,7 +205,10 @@ impl Database {
             transaction.pragma_update(None, "user_version", index as u32 + 1)?;
             transaction.commit()?;
         }
-        Ok(Database { connection })
+        Ok(Database {
+            connection,
+            batch: std::cell::Cell::new(None),
+        })
     }
 
     pub fn schema_version(&self) -> Result<u32, DbError> {
@@ -654,14 +665,15 @@ impl Database {
     /// Opens a line of the history; returns its number.
     pub fn begin(&self, action: &str, package: &str, version: &str) -> Result<i64, DbError> {
         self.connection.execute(
-            "INSERT INTO transactions (action, package, version, status, started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO transactions (action, package, version, status, started_at, batch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 action,
                 package,
                 version,
                 TransactionStatus::Started.as_str(),
-                now()
+                now(),
+                self.batch.get()
             ],
         )?;
         Ok(self.connection.last_insert_rowid())
@@ -778,6 +790,30 @@ impl Database {
         Ok(self.select_transactions("WHERE id = ?1", [id])?.pop())
     }
 
+    /// Starts a batch: the operations begun until [`end_batch`](Self::end_batch)
+    /// belong to it. Returns its number. A batch already started goes on.
+    pub fn start_batch(&self) -> Result<i64, DbError> {
+        if let Some(batch) = self.batch.get() {
+            return Ok(batch);
+        }
+        let next: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(batch), 0) + 1 FROM transactions",
+            [],
+            |row| row.get(0),
+        )?;
+        self.batch.set(Some(next));
+        Ok(next)
+    }
+
+    pub fn end_batch(&self) {
+        self.batch.set(None);
+    }
+
+    /// The operations of a batch, most recent first.
+    pub fn batch(&self, batch: i64) -> Result<Vec<TransactionRecord>, DbError> {
+        self.select_transactions("WHERE batch = ?1 ORDER BY id DESC", [batch])
+    }
+
     /// The last operations, most recent first.
     pub fn history(&self, limit: u32) -> Result<Vec<TransactionRecord>, DbError> {
         self.select_transactions("ORDER BY id DESC LIMIT ?1", [limit])
@@ -790,7 +826,7 @@ impl Database {
     ) -> Result<Vec<TransactionRecord>, DbError> {
         let mut statement = self.connection.prepare(&format!(
             "SELECT id, action, package, version, status, started_at, finished_at, detail,
-                    previous_version, reverts, reverted_by
+                    previous_version, reverts, reverted_by, batch
              FROM transactions {clause}"
         ))?;
         let records = statement
@@ -808,6 +844,7 @@ impl Database {
                     previous_version: row.get(8)?,
                     reverts: row.get(9)?,
                     reverted_by: row.get(10)?,
+                    batch: row.get(11)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

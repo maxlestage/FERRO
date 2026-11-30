@@ -14,7 +14,7 @@ use serde_json::json;
 
 use args::{
     BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
-    ProfileCommand, ServicesCommand, TapCommand,
+    ProfileCommand, ServicesCommand, SnapshotCommand, SnapshotFormat, TapCommand,
 };
 use output::Output;
 
@@ -185,6 +185,8 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     let _ = paths.ensure();
     ferro_logging::init(Some(&paths.log_file()), verbosity);
     let mut ferro = Ferro::open(paths)?;
+    // The operations of this command share a batch (`ferro rollback --all`).
+    ferro.start_batch()?;
     out.configure(ferro.config());
     for warning in ferro.registries().warnings() {
         tracing::warn!("{}", warning.replace('\n', " "));
@@ -469,11 +471,72 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
         },
         Command::Rollback {
+            package,
             transaction,
+            all: true,
             dry_run,
             yes,
         } => {
-            let rollback = ferro.plan_rollback(*transaction)?;
+            let _ = (package, transaction);
+            let plans = ferro.plan_rollback_batch()?;
+            for rollback in &plans {
+                out.rollback_plan(rollback, *dry_run);
+            }
+            let builds: Vec<(String, String, Vec<String>)> = plans
+                .iter()
+                .filter(|r| r.build)
+                .filter_map(|r| match &r.action {
+                    ferro_core::RollbackAction::Restore { formula, .. } => Some(formula),
+                    _ => None,
+                })
+                .map(|formula| {
+                    Ok((
+                        formula.package.name.clone(),
+                        formula.package.version.clone(),
+                        ferro.build_steps(formula)?,
+                    ))
+                })
+                .collect::<Result<_, ferro_core::Error>>()?;
+            if !builds.is_empty() {
+                let isolation = ferro.build_isolation()?.map(|i| i.to_string());
+                out.build_notice(&builds, isolation.as_deref());
+                accept(*yes || *dry_run, out)?;
+            }
+            if *dry_run {
+                if out.json {
+                    let plans: Vec<_> = plans
+                        .iter()
+                        .map(|r| output::rollback_json(r, None, true))
+                        .collect();
+                    out.json(&plans);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let restored = ferro.rollback_batch(true, out)?;
+            if out.json {
+                let done: Vec<_> = plans
+                    .iter()
+                    .zip(&restored)
+                    .map(|(r, p)| output::rollback_json(r, p.as_ref(), false))
+                    .collect();
+                out.json(&done);
+            } else {
+                for (rollback, package) in plans.iter().zip(&restored) {
+                    out.rolled_back(rollback, package.as_ref());
+                }
+            }
+        }
+        Command::Rollback {
+            package,
+            transaction,
+            dry_run,
+            yes,
+            ..
+        } => {
+            let rollback = match package {
+                Some(package) => ferro.plan_rollback_package(package)?,
+                None => ferro.plan_rollback(*transaction)?,
+            };
             out.rollback_plan(&rollback, *dry_run);
             if rollback.build
                 && let ferro_core::RollbackAction::Restore { formula, .. } = &rollback.action
@@ -501,6 +564,30 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 out.json(&output::rollback_json(&rollback, restored.as_ref(), false));
             } else {
                 out.rolled_back(&rollback, restored.as_ref());
+            }
+        }
+        Command::Snapshot { command } => return snapshot(&mut ferro, command, out),
+        Command::Clean { dry_run, deep, yes } => {
+            let plan = ferro.plan_clean(*deep)?;
+            if out.json && *dry_run {
+                out.json(&json!({ "plan": plan, "total": plan.total() }));
+                return Ok(ExitCode::SUCCESS);
+            }
+            out.clean_plan(&plan);
+            if plan.is_empty() || *dry_run {
+                if *dry_run && !plan.is_empty() {
+                    out.line("Dry run: nothing was removed.");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            if !(*yes || out.ask("Remove all of this?")) {
+                return Ok(ExitCode::FAILURE);
+            }
+            let freed = ferro.clean(&plan)?;
+            if out.json {
+                out.json(&json!({ "plan": plan, "freed": freed }));
+            } else {
+                out.done("clean", &format!("{} freed", output::size(freed)));
             }
         }
         Command::Update { tap } => update(&mut ferro, tap.as_deref(), out)?,
@@ -1037,6 +1124,146 @@ fn sync_bundle(
         out.synced(&synced);
     }
     Ok(())
+}
+
+/// `ferro snapshot …`
+fn snapshot(
+    ferro: &mut Ferro,
+    command: &SnapshotCommand,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    match command {
+        SnapshotCommand::Create { name } => {
+            let (name, file, bundle) = ferro.snapshot_create(name.as_deref())?;
+            if out.json {
+                out.json(&json!({ "name": name, "file": file, "snapshot": bundle }));
+            } else {
+                out.done(
+                    &name,
+                    &format!(
+                        "{} package(s), {} registr{}, {} running service(s): {}",
+                        bundle.packages.len(),
+                        bundle.taps.len(),
+                        if bundle.taps.len() == 1 { "y" } else { "ies" },
+                        bundle.services.len(),
+                        file.display()
+                    ),
+                );
+            }
+        }
+        SnapshotCommand::List => {
+            let snapshots = ferro.snapshots()?;
+            if out.json {
+                out.json(&snapshots);
+            } else if snapshots.is_empty() {
+                out.line("No snapshot yet: `ferro snapshot create` takes one.");
+            } else {
+                for snapshot in &snapshots {
+                    out.line(&format!(
+                        "{:<28} {}  {} package(s), {} service(s){}",
+                        snapshot.name,
+                        snapshot.created,
+                        snapshot.packages,
+                        snapshot.services,
+                        snapshot
+                            .platform
+                            .as_deref()
+                            .map(|p| format!(", {p}"))
+                            .unwrap_or_default()
+                    ));
+                }
+            }
+        }
+        SnapshotCommand::Show { name } => {
+            let (_, bundle) = ferro.snapshot(name)?;
+            print!("{}", bundle.to_toml());
+        }
+        SnapshotCommand::Export {
+            name,
+            format,
+            output,
+        } => {
+            let (_, bundle) = ferro.snapshot(name)?;
+            let text = match format {
+                SnapshotFormat::Toml => bundle.to_toml(),
+                SnapshotFormat::Json => format!("{}\n", ferro_core::snapshot_json(&bundle)),
+            };
+            match output {
+                Some(file) => {
+                    std::fs::write(file, text).map_err(|source| ferro_core::Error::Io {
+                        action: "write",
+                        path: file.display().to_string(),
+                        source,
+                    })?;
+                    out.done(name, &format!("written to {}", file.display()));
+                }
+                None => print!("{text}"),
+            }
+        }
+        SnapshotCommand::Remove { name } => {
+            let file = ferro.snapshot_remove(name)?;
+            if out.json {
+                out.json(&json!({ "removed": name, "file": file }));
+            } else {
+                out.done(name, "forgotten: the installed packages stay");
+            }
+        }
+        SnapshotCommand::Restore {
+            name,
+            file,
+            dry_run,
+            yes,
+        } => {
+            let which = match (name, file) {
+                (_, Some(file)) => file.display().to_string(),
+                (Some(name), None) => name.clone(),
+                (None, None) => ferro
+                    .snapshots()?
+                    .first()
+                    .map(|s| s.name.clone())
+                    .ok_or_else(|| ferro_core::Error::UnknownSnapshot("(none)".to_owned()))?,
+            };
+            let (_, bundle) = ferro.snapshot(&which)?;
+            out.banner();
+            let diff = ferro.bundle_diff(&bundle)?;
+            if *dry_run {
+                if out.json {
+                    out.json(&diff);
+                } else {
+                    out.bundle_diff(&diff);
+                    if !bundle.services.is_empty() {
+                        out.line(&format!(
+                            "Services started again: {}",
+                            bundle.services.join(", ")
+                        ));
+                    }
+                    out.line("Dry run: nothing was changed.");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let added = ferro.bundle_add_taps(&bundle)?;
+            for tap in &added {
+                out.done(tap, "registry added");
+            }
+            let plan = ferro.plan_bundle(&bundle)?;
+            out.plan(&plan, false);
+            confirm_builds(ferro, &plan, *yes, out)?;
+            let mut restored = ferro.snapshot_restore(&bundle, out)?;
+            restored.synced.taps_added = added;
+            if out.json {
+                out.json(&restored);
+            } else {
+                out.synced(&restored.synced);
+                for service in &restored.services_started {
+                    out.done(service, "service started again");
+                }
+                for warning in &restored.warnings {
+                    out.line(&format!("warning: {warning}"));
+                }
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The profile named, or the Ferrofile.toml of the project of the current

@@ -935,8 +935,8 @@ fn roadmap(ctx: &Ctx) -> Element {
                         .map(|(n, (phase, state, text))| {
                             reveal(
                                 li().class("roadmap__item")
-                                    .class_if("is-done", move || n <= 9)
-                                    .class_if("is-now", move || n == 10)
+                                    .class_if("is-done", move || n <= 10)
+                                    .class_if("is-now", move || n == 11)
                                     .child(
                                         p().class("roadmap__head")
                                             .child(span().class("roadmap__phase").text(*phase))

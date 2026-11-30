@@ -946,6 +946,24 @@ impl Output {
         }
     }
 
+    /// What `ferro clean` would remove.
+    pub fn clean_plan(&self, plan: &ferro_core::CleanPlan) {
+        if plan.is_empty() {
+            self.line("Nothing to clean: FERRO holds nothing it does not need.");
+            return;
+        }
+        self.line(&self.paint(BOLD, "FERRO clean"));
+        for item in &plan.items {
+            self.line(&format!(
+                "  {:>10}  {} ({})",
+                size(item.bytes),
+                item.label,
+                item.count
+            ));
+        }
+        self.line(&self.paint(BOLD, &format!("  {:>10}  can be freed", size(plan.total()))));
+    }
+
     /// `ferro why`.
     pub fn why(&self, why: &ferro_core::Why) {
         let row = |label: &str, value: String| self.line(&format!("  {label:<13} {value}"));

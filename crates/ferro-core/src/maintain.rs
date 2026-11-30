@@ -353,7 +353,7 @@ impl Ferro {
 }
 
 /// The size of a file, or of everything under a directory.
-fn size_of(path: &Path) -> u64 {
+pub(crate) fn size_of(path: &Path) -> u64 {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => fs::read_dir(path)
             .into_iter()
@@ -366,7 +366,7 @@ fn size_of(path: &Path) -> u64 {
     }
 }
 
-fn remove(path: &Path) -> Result<(), Error> {
+pub(crate) fn remove(path: &Path) -> Result<(), Error> {
     let result = if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
         fs::remove_dir_all(path)
     } else {
