@@ -197,6 +197,15 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   Once FERRO is installed, `ferro self update` verifies the signature of every next
   binary. The script itself is trusted as the HTTPS server it comes from.
 
+- **Watching.** `ferro watch` tells a change once it happened, it does not prevent
+  it; between two looks a file can be changed and put back unseen, and a program
+  running with your rights can stop the watch. `--quarantine` takes what a user can
+  take (see Quarantine).
+- **Portable bundles.** A portable bundle is checked file by file (each artifact by
+  the SHA-256 it is named by, then by the formula it travels with): it is as
+  trustworthy as whoever gave it to you, as a formula file is. Its formulas are not
+  those of a signed registry; attestations travel with it and are verified again.
+
 ## The programs you install
 
 FERRO verifies that you get the file its formula names. It does not vouch for what

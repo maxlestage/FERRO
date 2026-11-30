@@ -101,6 +101,9 @@ jobs:
               done
           done
           $ferro audit
+          $ferro watch --once
+          $ferro conflict
+          $ferro env export --format json > /dev/null
           PATH="$FERRO_HOME/bin:$PATH" $ferro doctor
           $ferro search grep
           $ferro outdated
@@ -109,6 +112,11 @@ jobs:
           $ferro tap remove mine --force
           # jq last: the rollback below brings back the last removal.
           $ferro uninstall $(printf '%s\n' $packages | grep -vx jq)
+          # A portable bundle, installed elsewhere without a network.
+          $ferro bundle pack -o "$RUNNER_TEMP/jq.tar.gz"
+          HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 FERRO_HOME="$RUNNER_TEMP/offline" \
+            $ferro bundle import --yes "$RUNNER_TEMP/jq.tar.gz"
+          "$RUNNER_TEMP/offline/bin/jq" --version
           $ferro uninstall jq
           $ferro rollback && "$FERRO_HOME/bin/jq" --version && $ferro uninstall jq
           $ferro history --limit 5

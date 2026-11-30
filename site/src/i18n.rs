@@ -222,12 +222,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 17],
+    pub roadmap: [(&'static str, &'static str, &'static str); 21],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 37],
+    pub history_list: [(&'static str, &'static str); 38],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -280,7 +280,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.37 · 92 packages",
+    status: "Version 0.38 · 92 packages",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -550,7 +550,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Reproduce an environment",
-                "ferro bundle export writes your packages, their exact versions, their registries and pins to Ferrofile.toml; ferro bundle import reproduces exactly that on another machine or in CI, or changes nothing; diff compares, sync --prune aligns. A saved environment is a bundle under a name: ferro profile save, then ferro profile use; without a name, use takes the Ferrofile.toml of the project you are in.",
+                "ferro bundle export writes your packages, their exact versions, their registries and pins to Ferrofile.toml; ferro bundle import reproduces exactly that on another machine or in CI, or changes nothing; diff compares, sync --prune aligns. A saved environment is a bundle under a name: ferro profile save, then ferro profile use; without a name, use takes the Ferrofile.toml of the project you are in. ferro bundle pack writes a portable bundle, artifacts included: ferro bundle import installs it without a network.",
             ),
             (
                 "Snapshots and recovery",
@@ -578,11 +578,11 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Prove and quarantine",
-                "ferro verify proves the state of every package: each file against its SHA-256, the missing and unexpected ones, commands, dependencies, trust, with what was expected and what was found; --deep compares with the artifact of the registry and verifies the attestation again. ferro quarantine keeps a changed package from running: its commands off the PATH, its files no longer executable, its service stopped, an incident report written; inspect looks first, restore puts it back, installing it again ends it.",
+                "ferro verify proves the state of every package: each file against its SHA-256, the missing and unexpected ones, commands, dependencies, trust, with what was expected and what was found; --deep compares with the artifact of the registry and verifies the attestation again. ferro quarantine keeps a changed package from running: its commands off the PATH, its files no longer executable, its service stopped, an incident report written; inspect looks first, restore puts it back, installing it again ends it. ferro watch reports such a change as it happens; --quarantine acts at once.",
             ),
             (
                 "Understand and repair",
-                "ferro why says why a package is installed: asked for or a dependency, the chain that brought it, what needs it and what its removal would break; --tree draws what it needs, --reverse what needs it. --explain describes an installation, an upgrade or a removal before it runs, with the reason for each step, and does nothing. ferro doctor --fix applies the corrections the diagnosis proposes, after showing them, and never removes a file FERRO did not install.",
+                "ferro why says why a package is installed: asked for or a dependency, the chain that brought it, what needs it and what its removal would break; --tree draws what it needs, --reverse what needs it. --explain describes an installation, an upgrade or a removal before it runs, with the reason for each step, and does nothing. ferro doctor --fix applies the corrections the diagnosis proposes, after showing them, and never removes a file FERRO did not install. ferro conflict finds and explains conflicts between commands, dependencies, pins and registries; ferro env shows the variables FERRO gives your shell, and why.",
             ),
             (
                 "Settings",
@@ -760,11 +760,11 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Twenty-eight phases done: FERRO explains, recovers, proves, isolates, governs, follows your directories and updates itself, signed.",
-        lead: "Version 0.37: the whole specification is implemented, from the installer to the interface in the terminal, with 92 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Thirty-two phases done: FERRO explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
+        lead: "Version 0.38: the whole specification is implemented, from the installer to the interface in the terminal, with 92 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
-        "43 commands, text or JSON output, completions for five shells",
+        "46 commands, text or JSON output, completions for five shells",
         "92 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -858,6 +858,26 @@ pub const EN: Texts = Texts {
             "22 · Second mirror",
             "Done",
             "The script and the signed binaries also on Cloudflare R2: installing and updating work even when Heroku and GitHub Pages do not answer.",
+        ),
+        (
+            "29 · Watch",
+            "Done",
+            "ferro watch reports, as it happens, an installed file changed, gone or added; --quarantine acts at once.",
+        ),
+        (
+            "30 · Environment",
+            "Done",
+            "ferro env shows the variables FERRO gives a shell and why, writes them out and compares them.",
+        ),
+        (
+            "31 · Offline",
+            "Done",
+            "ferro bundle pack: formulas, artifacts and attestations in one file that installs without a network.",
+        ),
+        (
+            "32 · Conflicts",
+            "Done",
+            "ferro conflict finds and explains conflicts between commands, dependencies, pins and registries.",
         ),
     ],
     platforms: Head {
@@ -1000,11 +1020,15 @@ pub const EN: Texts = Texts {
             "0.37",
             "Binaries of FERRO signed by its CI and ferro self update; 92 packages, kept up to date every week by the CI (ferro formula bump).",
         ),
+        (
+            "0.38",
+            "ferro watch, ferro env, ferro conflict, and portable bundles that install without a network (ferro bundle pack).",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.37.",
+        lead: "Short answers, true to FERRO 0.38.",
     },
     faq_list: [
         (
@@ -1120,7 +1144,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.37 · 92 paquets",
+    status: "Version 0.38 · 92 paquets",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif en Rust",
@@ -1687,7 +1711,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Reproduire un environnement",
-                "ferro bundle export écrit vos paquets, leurs versions exactes, leurs registres et leurs épinglages dans Ferrofile.toml ; ferro bundle import reproduit exactement cela sur une autre machine ou dans une CI, ou ne change rien ; diff compare, sync --prune aligne. Un environnement enregistré est un bundle nommé : ferro profile save, puis ferro profile use ; sans nom, use prend le Ferrofile.toml du projet où vous êtes.",
+                "ferro bundle export écrit vos paquets, leurs versions exactes, leurs registres et leurs épinglages dans Ferrofile.toml ; ferro bundle import reproduit exactement cela sur une autre machine ou dans une CI, ou ne change rien ; diff compare, sync --prune aligne. Un environnement enregistré est un bundle nommé : ferro profile save, puis ferro profile use ; sans nom, use prend le Ferrofile.toml du projet où vous êtes. ferro bundle pack écrit un bundle portable, artefacts compris : ferro bundle import l'installe sans réseau.",
             ),
             (
                 "Instantanés et récupération",
@@ -1715,11 +1739,11 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Prouver et mettre en quarantaine",
-                "ferro verify prouve l'état de chaque paquet : chaque fichier face à son SHA-256, les fichiers manquants ou inattendus, commandes, dépendances, confiance, avec ce qui était attendu et ce qui a été trouvé ; --deep compare à l'artefact du registre et revérifie l'attestation. ferro quarantine empêche un paquet modifié de s'exécuter : ses commandes retirées du PATH, ses fichiers non exécutables, son service arrêté, un rapport d'incident écrit ; inspect regarde d'abord, restore remet tout en place, le réinstaller y met fin.",
+                "ferro verify prouve l'état de chaque paquet : chaque fichier face à son SHA-256, les fichiers manquants ou inattendus, commandes, dépendances, confiance, avec ce qui était attendu et ce qui a été trouvé ; --deep compare à l'artefact du registre et revérifie l'attestation. ferro quarantine empêche un paquet modifié de s'exécuter : ses commandes retirées du PATH, ses fichiers non exécutables, son service arrêté, un rapport d'incident écrit ; inspect regarde d'abord, restore remet tout en place, le réinstaller y met fin. ferro watch signale un tel changement sur le moment ; --quarantine agit aussitôt.",
             ),
             (
                 "Comprendre et réparer",
-                "ferro why dit pourquoi un paquet est installé : demandé ou dépendance, la chaîne qui l'a amené, ce qui en a besoin et ce que sa suppression casserait ; --tree dessine ce dont il a besoin, --reverse ce qui a besoin de lui. --explain décrit une installation, une mise à niveau ou une suppression avant qu'elle n'ait lieu, avec la raison de chaque étape, sans rien faire. ferro doctor --fix applique les corrections que le diagnostic propose, après les avoir montrées, et ne supprime jamais un fichier que FERRO n'a pas installé.",
+                "ferro why dit pourquoi un paquet est installé : demandé ou dépendance, la chaîne qui l'a amené, ce qui en a besoin et ce que sa suppression casserait ; --tree dessine ce dont il a besoin, --reverse ce qui a besoin de lui. --explain décrit une installation, une mise à niveau ou une suppression avant qu'elle n'ait lieu, avec la raison de chaque étape, sans rien faire. ferro doctor --fix applique les corrections que le diagnostic propose, après les avoir montrées, et ne supprime jamais un fichier que FERRO n'a pas installé. ferro conflict trouve et explique les conflits entre commandes, dépendances, épinglages et registres ; ferro env montre les variables que FERRO donne à votre shell, et pourquoi.",
             ),
             (
                 "Réglages",
@@ -1900,11 +1924,11 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Vingt-huit phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre, suit vos dossiers et se met à jour, signé.",
-        lead: "Version 0.37 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 92 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
+        title: "Trente-deux phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
+        lead: "Version 0.38 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 92 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
     },
     product_roles: [
-        "43 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "46 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "92 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -1998,6 +2022,26 @@ pub const FR: Texts = Texts {
             "22 · Second miroir",
             "Fait",
             "Le script et les binaires signés aussi sur Cloudflare R2 : installer et mettre à jour marchent même quand Heroku et GitHub Pages ne répondent pas.",
+        ),
+        (
+            "29 · Surveillance",
+            "Fait",
+            "ferro watch signale sur le moment un fichier installé modifié, disparu ou ajouté ; --quarantine agit aussitôt.",
+        ),
+        (
+            "30 · Environnement",
+            "Fait",
+            "ferro env montre les variables que FERRO donne à un shell et pourquoi, les écrit et les compare.",
+        ),
+        (
+            "31 · Hors ligne",
+            "Fait",
+            "ferro bundle pack : formules, artefacts et attestations dans un fichier qui s'installe sans réseau.",
+        ),
+        (
+            "32 · Conflits",
+            "Fait",
+            "ferro conflict trouve et explique les conflits entre commandes, dépendances, épinglages et registres.",
         ),
     ],
     platforms: Head {
@@ -2149,11 +2193,15 @@ pub const FR: Texts = Texts {
             "0.37",
             "Des binaires de FERRO signés par sa CI et ferro self update ; 92 paquets, tenus à jour chaque semaine par la CI (ferro formula bump).",
         ),
+        (
+            "0.38",
+            "ferro watch, ferro env, ferro conflict, et des bundles portables qui s'installent sans réseau (ferro bundle pack).",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.37.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.38.",
     },
     faq_list: [
         (
@@ -2274,7 +2322,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.37 · 92 paquetes",
+    status: "Versión 0.38 · 92 paquetes",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2832,7 +2880,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Reproducir un entorno",
-                "ferro bundle export escribe tus paquetes, sus versiones exactas, sus registros y sus paquetes fijados en Ferrofile.toml; ferro bundle import reproduce exactamente eso en otra máquina o en una CI, o nada; diff compara, sync --prune alinea. Un entorno guardado es un bundle con nombre: ferro profile save y luego ferro profile use; sin nombre, use toma el Ferrofile.toml del proyecto en el que estás.",
+                "ferro bundle export escribe tus paquetes, sus versiones exactas, sus registros y sus paquetes fijados en Ferrofile.toml; ferro bundle import reproduce exactamente eso en otra máquina o en una CI, o nada; diff compara, sync --prune alinea. Un entorno guardado es un bundle con nombre: ferro profile save y luego ferro profile use; sin nombre, use toma el Ferrofile.toml del proyecto en el que estás. ferro bundle pack escribe un bundle portable, artefactos incluidos: ferro bundle import lo instala sin red.",
             ),
             (
                 "Instantáneas y recuperación",
@@ -2860,11 +2908,11 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Demostrar y poner en cuarentena",
-                "ferro verify demuestra el estado de cada paquete: cada archivo frente a su SHA-256, los que faltan o sobran, comandos, dependencias, confianza, con lo esperado y lo encontrado; --deep compara con el artefacto del registro y vuelve a verificar la atestación. ferro quarantine impide que un paquete modificado se ejecute: sus comandos fuera del PATH, sus archivos no ejecutables, su servicio detenido, un informe del incidente escrito; inspect mira primero, restore lo devuelve todo, reinstalarlo pone fin a la cuarentena.",
+                "ferro verify demuestra el estado de cada paquete: cada archivo frente a su SHA-256, los que faltan o sobran, comandos, dependencias, confianza, con lo esperado y lo encontrado; --deep compara con el artefacto del registro y vuelve a verificar la atestación. ferro quarantine impide que un paquete modificado se ejecute: sus comandos fuera del PATH, sus archivos no ejecutables, su servicio detenido, un informe del incidente escrito; inspect mira primero, restore lo devuelve todo, reinstalarlo pone fin a la cuarentena. ferro watch avisa de un cambio así en el momento; --quarantine actúa en el acto.",
             ),
             (
                 "Entender y reparar",
-                "ferro why dice por qué está instalado un paquete: pedido o dependencia, la cadena que lo trajo, qué lo necesita y qué rompería quitarlo; --tree dibuja lo que necesita, --reverse lo que lo necesita. --explain describe una instalación, una actualización o una eliminación antes de que ocurra, con la razón de cada paso, sin hacer nada. ferro doctor --fix aplica las correcciones que propone el diagnóstico, tras mostrarlas, y nunca borra un archivo que FERRO no instaló.",
+                "ferro why dice por qué está instalado un paquete: pedido o dependencia, la cadena que lo trajo, qué lo necesita y qué rompería quitarlo; --tree dibuja lo que necesita, --reverse lo que lo necesita. --explain describe una instalación, una actualización o una eliminación antes de que ocurra, con la razón de cada paso, sin hacer nada. ferro doctor --fix aplica las correcciones que propone el diagnóstico, tras mostrarlas, y nunca borra un archivo que FERRO no instaló. ferro conflict encuentra y explica los conflictos entre comandos, dependencias, versiones fijadas y registros; ferro env muestra las variables que FERRO da a tu shell, y por qué.",
             ),
             (
                 "Ajustes",
@@ -3042,11 +3090,11 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Veintiocho fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna, sigue tus directorios y se actualiza, firmado.",
-        lead: "Versión 0.37: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 92 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Treinta y dos fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
+        lead: "Versión 0.38: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 92 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
-        "43 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "46 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "92 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -3140,6 +3188,26 @@ pub const ES: Texts = Texts {
             "22 · Segundo espejo",
             "Hecho",
             "El script y los binarios firmados también en Cloudflare R2: instalar y actualizar funcionan aunque Heroku y GitHub Pages no respondan.",
+        ),
+        (
+            "29 · Vigilancia",
+            "Hecho",
+            "ferro watch avisa en el momento de un archivo instalado modificado, desaparecido o añadido; --quarantine actúa en el acto.",
+        ),
+        (
+            "30 · Entorno",
+            "Hecho",
+            "ferro env muestra las variables que FERRO da a una shell y por qué, las escribe y las compara.",
+        ),
+        (
+            "31 · Sin conexión",
+            "Hecho",
+            "ferro bundle pack: fórmulas, artefactos y atestaciones en un archivo que se instala sin red.",
+        ),
+        (
+            "32 · Conflictos",
+            "Hecho",
+            "ferro conflict encuentra y explica los conflictos entre comandos, dependencias, versiones fijadas y registros.",
         ),
     ],
     platforms: Head {
@@ -3288,11 +3356,15 @@ pub const ES: Texts = Texts {
             "0.37",
             "Binarios de FERRO firmados por su CI y ferro self update; 92 paquetes, mantenidos al día cada semana por la CI (ferro formula bump).",
         ),
+        (
+            "0.38",
+            "ferro watch, ferro env, ferro conflict y bundles portables que se instalan sin red (ferro bundle pack).",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.37.",
+        lead: "Respuestas breves, fieles a FERRO 0.38.",
     },
     faq_list: [
         (

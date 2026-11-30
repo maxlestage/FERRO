@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.37.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.38.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
@@ -64,6 +64,9 @@ Installing ripgrep...
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers ; un cache de taille bornée (`cache.max_size_mb`) qui garde ce que réinstaller et annuler demandent |
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
 | **Audite** | `audit` compare chaque fichier installé à son SHA-256 enregistré et dit d'où vient chaque paquet |
+| **Surveille** | `watch` signale sur le moment un fichier installé modifié, disparu ou ajouté, une commande qui mène ailleurs (`--quarantine` agit aussitôt) ; `conflict` trouve et explique les conflits entre commandes, dépendances, épinglages et registres, aussi avant une installation |
+| **Explique son environnement** | `env` montre les variables que FERRO donne à un shell et pourquoi, les écrit pour sh, fish, un fichier `.env` ou en JSON, et les compare avec le shell ou un autre dossier |
+| **Marche hors ligne** | `bundle pack` écrit un bundle portable (formules, artefacts, attestations) ; `bundle import` l'installe sans réseau |
 | **Authentifie** | Registres signés en Ed25519 (`tap sign`, `tap add --key`) : modifications, retours en arrière et signatures expirées refusés ; plusieurs clés et un seuil, clés déléguées (elles-mêmes à plusieurs clés, déléguant plus loin), rotation des clés annoncée par le registre ; provenance des sources comparée au dépôt déclaré ; politiques de confiance par registre (`tap policy` : compilations, hôtes) |
 | **Extrait en sécurité** | Aucun chemin ne sort du paquet : `..`, chemins absolus, liens hostiles et fichiers spéciaux sont refusés |
 | **Est transactionnel** | Staging, validation, puis activation ; un échec annule tout et remet la version précédente |

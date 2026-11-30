@@ -206,6 +206,17 @@ first, and the limits FERRO still states lifted wherever the system allows it.
 | 27. FERRO Governance | Policies in a file: allowed registries and packages, versions, attestations, architectures | **Done (0.35)**: `ferro policy show`, `test`, `apply`, `clear`: `policy.toml` per environment (registries, packages, versions and pre-releases, signed registries, attestations, processors and systems, builds, services and their hardening), checked before every operation and by `audit`, `doctor`; a policy cannot weaken FERRO |
 | 28. FERRO per directory | The version of a package chosen per directory, and commands that follow as the directory changes | **Done (0.36)**: `ferro use <package>@<version>` writes the `ferro.toml` of the directory and installs the version if needed (`--global`: the active version); `ferro install` without packages installs what the directory asks for; `ferro current`, `ferro which`, `ferro unuse`; `ferro exec` (`ferro x`) runs a command with the versions of the directory, or with those given; `ferro activate` prints the shell hook (bash, zsh, fish), which puts the commands of the versions asked for ahead of `bin/` on the `PATH` and reads files and links only; an upgrade keeps the versions directories still ask for (`ferro-project`) |
 
+## Roadmap from 0.37
+
+The four ideas the owner of the project kept in reserve, done in 0.38:
+
+| Phase | Content | State |
+|---|---|---|
+| 29. Watch | `ferro watch`: the files of installed packages and their state, watched | **Done (0.38)**: a first look as `verify`, then only the files whose size, time or permissions changed digested again; `modified`, `missing`, `unexpected`, `restored`, `command`, packages installed, upgraded and removed, each told once; `--once` (exit code), `--quarantine`, `--json` one event per line |
+| 30. Environment | `ferro env`: the variables FERRO gives a shell, shown, written out and compared | **Done (0.38)**: `show` (PATH entries with their reason, `FERRO_HOME`, `FERRO_PROFILE`, the versions of the directory, the variables of services), `export` (sh, bash, zsh, fish, dotenv, JSON), `diff` against the shell (missing, hidden by a directory ahead, different) or another directory |
+| 31. Portable bundles | An installation bundle that installs without a network | **Done (0.38)**: `ferro bundle pack` (`--all-platforms`): the bundle with every formula, every artifact named by its SHA-256 and the attestations, in one `.tar.gz`; `import`, `sync` and `diff` read it, check every artifact before it joins the cache and download nothing; attestations kept in the cache and verified again offline |
+| 32. Conflicts | `ferro conflict`: conflicts between packages, files, commands and dependencies, found and explained | **Done (0.38)**: commands claimed twice, hidden on the `PATH` or leading elsewhere, dependencies missing or refused, pins in the way, names in several registries; with packages, what installing them would meet; each with what would settle it |
+
 ## Measurements
 
 Measured with [`scripts/bench-install.sh`](../../scripts/bench-install.sh), which anyone

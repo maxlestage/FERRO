@@ -7,12 +7,15 @@ mod audit;
 mod bump;
 mod bundle;
 mod clean;
+mod conflict;
 mod diagnose;
 mod doctor;
+mod environ;
 mod envs;
 mod error;
 mod explain;
 mod maintain;
+mod offline;
 mod plan;
 mod policy;
 mod profiles;
@@ -25,6 +28,7 @@ mod taps;
 mod tools;
 mod verify;
 mod versions;
+mod watch;
 mod why;
 
 use std::fs::File;
@@ -45,8 +49,12 @@ pub use bundle::{
     formula_digest,
 };
 pub use clean::{CleanItem, CleanPlan};
+pub use conflict::Conflict;
 pub use diagnose::Fix;
 pub use doctor::{Check, Status};
+pub use environ::{
+    DirectoryVersion, EnvDifference, Environment, PathEntry, ServiceVariables, Variable,
+};
 pub use envs::EnvironmentInfo;
 pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
@@ -57,6 +65,7 @@ pub use ferro_installer::{Progress, Silent, Step};
 pub use ferro_project as project;
 pub use ferro_registry::Verified;
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
+pub use offline::{Packed, is_portable};
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use policy::{Policy, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
@@ -71,6 +80,7 @@ pub use taps::{
 };
 pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};
+pub use watch::{Watch, WatchEvent};
 pub use why::{Tree, Why};
 
 /// The version of FERRO.

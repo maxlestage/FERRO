@@ -15,8 +15,8 @@ use ferro_logging::Verbosity;
 use serde_json::json;
 
 use args::{
-    BundleCommand, CacheCommand, Cli, Command, ConfigCommand, FormulaCommand, KeyCommand,
-    PolicyCommand, ProfileCommand, QuarantineCommand, SelfCommand, ServicesCommand,
+    BundleCommand, CacheCommand, Cli, Command, ConfigCommand, EnvCommand, FormulaCommand,
+    KeyCommand, PolicyCommand, ProfileCommand, QuarantineCommand, SelfCommand, ServicesCommand,
     SnapshotCommand, SnapshotFormat, TapCommand,
 };
 use output::Output;
@@ -985,6 +985,41 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         }
         Command::Formula { command } => return formula(&ferro, command, out),
         Command::FerroSelf { command } => return ferro_self(&ferro, command, out),
+        Command::Watch {
+            packages,
+            interval,
+            once,
+            quarantine,
+        } => return watch(&mut ferro, packages, *interval, *once, *quarantine, out),
+        Command::Env { command } => return environment(&ferro, command.as_ref(), out),
+        Command::Conflict { packages } => {
+            let path: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+                .map(|p| std::env::split_paths(&p).collect())
+                .unwrap_or_default();
+            let conflicts = ferro.conflicts(packages, &path)?;
+            if out.json {
+                out.json(&conflicts);
+            } else if conflicts.is_empty() {
+                out.line(if packages.is_empty() {
+                    "No conflict between the installed packages."
+                } else {
+                    "No conflict: they can be installed."
+                });
+            } else {
+                for conflict in &conflicts {
+                    out.line(&format!("{:<10} {}", conflict.kind, conflict.detail));
+                    if let Some(fix) = &conflict.fix {
+                        out.line(&format!("{:<10} → {fix}", ""));
+                    }
+                }
+                out.line(&format!("{} conflict(s).", conflicts.len()));
+            }
+            return Ok(if conflicts.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
         Command::Ui => {
             use std::io::IsTerminal;
             if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -1221,6 +1256,203 @@ fn accept(accepted: bool, out: &mut Output) -> Result<(), ferro_core::Error> {
 }
 
 /// `ferro formula …`
+/// The time of day of an event (UTC), for `ferro watch`.
+fn clock(at: i64) -> String {
+    let seconds = at.rem_euclid(86_400);
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds % 3600 / 60,
+        seconds % 60
+    )
+}
+
+fn watch(
+    ferro: &mut Ferro,
+    packages: &[String],
+    interval: u64,
+    once: bool,
+    quarantine: bool,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    let (mut watch, mut events) = ferro.watch_start(packages)?;
+    if !once && !out.json {
+        let count = if packages.is_empty() {
+            ferro.list()?.len()
+        } else {
+            packages.len()
+        };
+        out.line(&format!(
+            "Watching {count} package(s), every {interval} s (Ctrl-C stops)."
+        ));
+    }
+    let mut changed = false;
+    loop {
+        for event in &events {
+            changed |= event.is_tampering();
+            if out.json {
+                println!("{}", serde_json::to_string(event).unwrap_or_default());
+            } else {
+                let mut line = format!(
+                    "{}  {:<14} {:<10} {}",
+                    clock(event.at),
+                    event.package,
+                    event.kind,
+                    event.path
+                );
+                match (event.kind, &event.expected, &event.actual) {
+                    ("modified", Some(expected), Some(actual)) => line.push_str(&format!(
+                        " (SHA-256 {}…, installed {}…)",
+                        &actual[..actual.len().min(12)],
+                        &expected[..expected.len().min(12)]
+                    )),
+                    ("upgraded", Some(before), _) => line.push_str(&format!(" (was {before})")),
+                    ("command", _, Some(actual)) => line.push_str(&format!(" → {actual}")),
+                    _ => {}
+                }
+                out.line(&line);
+            }
+        }
+        if quarantine {
+            let mut names: Vec<&str> = events
+                .iter()
+                .filter(|e| e.is_tampering())
+                .map(|e| e.package.as_str())
+                .collect();
+            names.dedup();
+            for name in names {
+                if ferro.quarantined()?.iter().any(|q| q.name == name) {
+                    continue;
+                }
+                let report = ferro.verify(&[name.to_owned()], false, &mut ferro_core::Silent)?;
+                let done =
+                    ferro.quarantine(name, "changed while ferro watch was watching it", &report)?;
+                if !out.json {
+                    out.done(
+                        &done.name,
+                        "put in quarantine (`ferro quarantine restore` puts it back)",
+                    );
+                }
+            }
+        }
+        if once {
+            if !out.json && events.is_empty() {
+                out.line("Every watched file is what was installed.");
+            }
+            return Ok(if changed {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_secs(interval));
+        events = ferro.watch_next(&mut watch)?;
+    }
+}
+
+fn environment(
+    ferro: &Ferro,
+    command: Option<&EnvCommand>,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    let shell_path: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let here = |dir: &Option<std::path::PathBuf>| -> Result<std::path::PathBuf, ferro_core::Error> {
+        match dir {
+            Some(dir) => Ok(dir.clone()),
+            None => std::env::current_dir().map_err(|source| ferro_core::Error::Io {
+                action: "read",
+                path: "the current directory".to_owned(),
+                source,
+            }),
+        }
+    };
+    let show = EnvCommand::Show { dir: None };
+    match command.unwrap_or(&show) {
+        EnvCommand::Show { dir } => {
+            let env = ferro.environment_in(&here(dir)?, &shell_path)?;
+            if out.json {
+                out.json(&env);
+                return Ok(ExitCode::SUCCESS);
+            }
+            out.line(&format!(
+                "FERRO's environment in {}",
+                env.directory.display()
+            ));
+            out.line("PATH, ahead of the directories of the shell:");
+            for entry in &env.path_entries {
+                out.line(&format!("  {}  ({})", entry.directory.display(), entry.why));
+            }
+            if !env.variables.is_empty() {
+                out.line("Variables:");
+                for variable in &env.variables {
+                    out.line(&format!(
+                        "  {}={}  ({})",
+                        variable.name, variable.value, variable.why
+                    ));
+                }
+            }
+            if !env.versions.is_empty() {
+                out.line("This directory asks for:");
+                for version in &env.versions {
+                    out.line(&format!(
+                        "  {} {} → {}  ({})",
+                        version.package,
+                        version.wanted,
+                        version
+                            .version
+                            .as_deref()
+                            .unwrap_or("not installed: `ferro install`"),
+                        version.file.display()
+                    ));
+                }
+            }
+            if !env.services.is_empty() {
+                out.line("Services run with:");
+                for service in &env.services {
+                    for (name, value) in &service.variables {
+                        out.line(&format!("  {}: {name}={value}", service.package));
+                    }
+                }
+            }
+        }
+        EnvCommand::Export { dir, format } => {
+            let env = ferro.environment_in(&here(dir)?, &shell_path)?;
+            print!("{}", env.export(format));
+        }
+        EnvCommand::Diff { dir, with } => {
+            let env = ferro.environment_in(&here(dir)?, &shell_path)?;
+            let differences = match with {
+                Some(other) => env.compare_with(&ferro.environment_in(other, &shell_path)?),
+                None => env.compare_with_shell(&shell_path, &|name| std::env::var(name).ok()),
+            };
+            if out.json {
+                out.json(&differences);
+            } else if differences.is_empty() {
+                out.line(match with {
+                    Some(_) => "The two directories have the same environment.",
+                    None => "This shell has the environment FERRO gives it here.",
+                });
+            } else {
+                for difference in &differences {
+                    out.line(&format!(
+                        "{:<14} {} | {}  ({})",
+                        difference.name,
+                        difference.expected.as_deref().unwrap_or("-"),
+                        difference.actual.as_deref().unwrap_or("-"),
+                        difference.note
+                    ));
+                }
+            }
+            if !differences.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn ferro_self(
     ferro: &Ferro,
     command: &SelfCommand,
@@ -1849,8 +2081,31 @@ fn bundle(
                 }
             }
         }
+        BundleCommand::Pack {
+            output,
+            all_platforms,
+        } => {
+            out.step("Packing the environment, with every artifact...");
+            let packed = ferro.bundle_pack(output, *all_platforms)?;
+            if out.json {
+                out.json(&packed);
+            } else {
+                out.done(
+                    &packed.file.display().to_string(),
+                    &format!(
+                        "written: {} package(s), {} artifact(s), {} attestation(s), {:.1} MB, for {}",
+                        packed.packages,
+                        packed.artifacts,
+                        packed.attestations,
+                        packed.bytes as f64 / 1_000_000.0,
+                        packed.platforms.join(", ")
+                    ),
+                );
+                out.line("    `ferro bundle import <file>` installs it, without a network.");
+            }
+        }
         BundleCommand::Diff { file } => {
-            let bundle = ferro_core::Bundle::load(file)?;
+            let bundle = open_bundle(ferro, file)?;
             let diff = ferro.bundle_diff(&bundle)?;
             if out.json {
                 out.json(&diff);
@@ -1866,11 +2121,23 @@ fn bundle(
             file, dry_run, yes, ..
         } => {
             let prune = matches!(command, BundleCommand::Sync { prune: true, .. });
-            let bundle = ferro_core::Bundle::load(file)?;
+            let bundle = open_bundle(ferro, file)?;
             sync_bundle(ferro, &bundle, prune, *dry_run, *yes, out)?;
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// A bundle file, or a portable bundle (its artifacts put in the cache first).
+fn open_bundle(
+    ferro: &Ferro,
+    file: &std::path::Path,
+) -> Result<ferro_core::Bundle, ferro_core::Error> {
+    if ferro_core::is_portable(file) {
+        ferro.bundle_unpack(file)
+    } else {
+        ferro_core::Bundle::load(file)
+    }
 }
 
 /// `ferro update` and `ferro tap update`: fails when a registry could not be refreshed.
