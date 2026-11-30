@@ -2,7 +2,9 @@
 //! (`ferro-core`) and shows the result; it decides nothing itself.
 
 mod args;
+mod here;
 mod output;
+mod shell;
 
 use std::process::ExitCode;
 
@@ -20,6 +22,17 @@ use args::{
 use output::Output;
 
 fn main() -> ExitCode {
+    // The shell hook runs at every prompt: it is answered before anything else is
+    // set up, the command line included.
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().is_some_and(|first| first == "hook-env")
+        && let Some(shell) = arguments
+            .next()
+            .and_then(|name| shell::Shell::parse(&name.to_string_lossy()))
+    {
+        shell::hook_env(shell);
+        return ExitCode::SUCCESS;
+    }
     let cli = Cli::parse();
     let mut out = Output::new(cli.quiet, cli.json);
     match run(&cli, &mut out) {
@@ -174,6 +187,11 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         _ => {}
     }
 
+    // The versions of the directory are read from files and links alone.
+    if let Some(code) = here::without_installation(&cli.command, out)? {
+        return Ok(code);
+    }
+
     let paths = Paths::resolve()?;
     // The log file exists once the directories do; before that, the terminal only.
     let verbosity = match (cli.quiet, cli.verbose) {
@@ -194,7 +212,31 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     }
 
     match &cli.command {
-        Command::Version | Command::Completions { .. } => unreachable!("handled above"),
+        Command::Version
+        | Command::Completions { .. }
+        | Command::Activate { .. }
+        | Command::HookEnv { .. }
+        | Command::Current
+        | Command::Which { .. }
+        | Command::Unuse { .. } => unreachable!("handled above"),
+        Command::Install {
+            packages,
+            dry_run,
+            yes,
+            ..
+        } if packages.is_empty() => {
+            return here::install_asked(&mut ferro, *dry_run || cli.explain, *yes, out);
+        }
+        Command::Use {
+            packages,
+            global,
+            yes,
+        } => return here::use_versions(&mut ferro, packages, *global, *yes, out),
+        Command::Exec {
+            packages,
+            command,
+            yes,
+        } => return here::exec_with(ferro, packages, command, *yes, out),
         Command::Install {
             packages,
             yes,
@@ -253,6 +295,9 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 return Ok(ExitCode::SUCCESS);
             }
             out.plan(&plan, *dry_run);
+            if !*force {
+                note_held(&ferro, &plan, out);
+            }
             confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {
@@ -360,6 +405,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 return Ok(ExitCode::SUCCESS);
             }
             out.plan(&plan, *dry_run);
+            note_held(&ferro, &plan, out);
             confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {
@@ -1028,6 +1074,25 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         },
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Says which versions a plan replaces will stay beside the new ones, because a
+/// directory still asks for them in its `ferro.toml`.
+fn note_held(ferro: &Ferro, plan: &ferro_core::Plan, out: &Output) {
+    for step in &plan.steps {
+        let package = &step.formula.package;
+        let Some(replaced) = &step.replaces else {
+            continue;
+        };
+        let files = ferro.projects_holding(&package.name, replaced, &package.version);
+        if let Some(file) = files.first() {
+            out.step(&format!(
+                "  {} {replaced} stays beside it: {} asks for it",
+                package.name,
+                file.display()
+            ));
+        }
+    }
 }
 
 /// Shows what the builds of a plan will run, and has the user accept it: `--yes`, or

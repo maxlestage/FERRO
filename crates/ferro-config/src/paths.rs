@@ -66,6 +66,19 @@ impl Paths {
         self.root.join("profiles")
     }
 
+    /// The commands of the versions a directory asks for (`ferro.toml`), when they
+    /// are not the active ones: `envs/<key>/<command>`, put on the PATH ahead of
+    /// `bin/` by the shell hook. Made when needed; removing them loses nothing.
+    pub fn envs(&self) -> PathBuf {
+        self.root.join("envs")
+    }
+
+    /// The `ferro.toml` files FERRO has seen in use, one per line: an upgrade keeps
+    /// the versions they ask for.
+    pub fn projects_file(&self) -> PathBuf {
+        self.state().join("projects")
+    }
+
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }

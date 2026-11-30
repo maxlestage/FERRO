@@ -2802,3 +2802,104 @@ fn a_package_in_quarantine_cannot_run_until_restored_or_reinstalled() {
         Err(Error::NotQuarantined(_))
     ));
 }
+
+#[test]
+fn a_version_asked_by_a_directory_is_found_or_planned() {
+    use ferro_project::Want;
+    let world = World::new();
+    world.publish("tool", "1.0.0", &["library"]);
+    world.publish("tool", "1.5.0", &["library"]);
+    world.publish("tool", "2.0.0", &["library"]);
+    world.publish("library", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    let want = |text: &str| Want::parse(text).unwrap();
+
+    // Not installed at all: an ordinary installation, its dependencies first.
+    let Provision::Install(plan) = ferro.plan_tool(None, "tool", &want("1")).unwrap() else {
+        panic!("an installation was expected");
+    };
+    assert_eq!(names(&plan), [("library", false), ("tool", true)]);
+    assert_eq!(plan.steps[1].formula.package.version, "1.5.0");
+    ferro.install(&plan, &mut Silent).unwrap();
+
+    // Installed: the newest version that answers, and nothing to do.
+    for asked in ["1", "1.5", "latest"] {
+        assert!(matches!(
+            ferro.plan_tool(None, "tool", &want(asked)).unwrap(),
+            Provision::Present { ref package, active: true } if package.version == "1.5.0"
+        ));
+    }
+    // Another version: beside the active one.
+    let Provision::Beside(plan) = ferro.plan_tool(None, "tool", &want("2")).unwrap() else {
+        panic!("a version beside the active one was expected");
+    };
+    ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+    assert!(matches!(
+        ferro.plan_tool(None, "tool", &want("latest")).unwrap(),
+        Provision::Present { ref package, active: false } if package.version == "2.0.0"
+    ));
+    assert!(matches!(
+        ferro.plan_tool(None, "tool", &want("1.0")).unwrap(),
+        Provision::Beside(_)
+    ));
+    // What no registry has is refused, as for any installation.
+    assert!(ferro.plan_tool(None, "tool", &want("3")).is_err());
+    assert!(ferro.plan_tool(None, "absent", &want("latest")).is_err());
+    assert!(ferro.plan_tool(None, "Tool", &want("latest")).is_err());
+}
+
+#[test]
+fn an_upgrade_keeps_the_versions_directories_ask_for() {
+    use ferro_project::{PROJECT_FILE, Want};
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool", "other"], InstallOptions::default()).unwrap();
+
+    // A project asks for tool 1.0, another for any 1.x of other.
+    let project = world.dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let file = project.join(PROJECT_FILE);
+    ferro_project::set(&file, "tool", &Want::parse("1.0").unwrap()).unwrap();
+    ferro_project::set(&file, "other", &Want::parse("1").unwrap()).unwrap();
+    assert!(ferro.projects_holding("tool", "1.0.0", "1.1.0").is_empty());
+    ferro_project::remember(ferro.paths(), &file);
+    assert_eq!(
+        ferro.projects_holding("tool", "1.0.0", "1.1.0"),
+        std::slice::from_ref(&file)
+    );
+    // The new version would answer too, or the old one is not asked for: not held.
+    assert!(ferro.projects_holding("tool", "1.0.0", "1.0.1").is_empty());
+    assert!(ferro.projects_holding("other", "1.0.0", "1.1.0").is_empty());
+    assert!(ferro.projects_holding("tool", "0.9.0", "1.1.0").is_empty());
+
+    world.publish("tool", "1.1.0", &[]);
+    world.publish("other", "1.1.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    assert_eq!(plan.steps.len(), 2);
+    ferro.install(&plan, &mut Silent).unwrap();
+    // tool: the new version is active, the one the project asks for stays beside it.
+    let (active, kept) = ferro.versions("tool").unwrap();
+    assert_eq!(active.unwrap().version, "1.1.0");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        (kept[0].version.as_str(), &kept[0].bins[..]),
+        ("1.0.0", &["tool@1.0.0".to_owned()][..])
+    );
+    // other: replaced, as any upgrade.
+    let (active, kept) = ferro.versions("other").unwrap();
+    assert_eq!(active.unwrap().version, "1.1.0");
+    assert!(kept.is_empty());
+    // The project gets its version, the rest of the machine the new one.
+    let env = ferro_project::Env::of(ferro.paths(), ferro_project::tools(&project).unwrap());
+    assert!(env.missing().next().is_none());
+    assert!(env.commands["tool"].ends_with("packages/tool/1.0.0/bin/tool"));
+    assert!(!env.commands.contains_key("other"));
+
+    // The project gone, nothing is held any more.
+    std::fs::remove_file(&file).unwrap();
+    assert!(ferro.projects_holding("tool", "1.0.0", "1.1.0").is_empty());
+}

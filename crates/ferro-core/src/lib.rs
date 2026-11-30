@@ -18,6 +18,7 @@ mod rollback;
 mod services;
 mod snapshot;
 mod taps;
+mod tools;
 mod verify;
 mod versions;
 mod why;
@@ -46,6 +47,8 @@ pub use explain::{ExplainedStep, Explanation};
 pub use ferro_build::Isolation;
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
+/// The versions a directory asks for: `ferro.toml`, and the commands they give.
+pub use ferro_project as project;
 pub use ferro_registry::Verified;
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use plan::{InstallOptions, Plan, PlanStep};
@@ -58,6 +61,7 @@ pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
 };
+pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};
 pub use why::{Tree, Why};
 
@@ -285,7 +289,26 @@ impl Ferro {
                 signed_by: signed_by.as_deref(),
                 attestation: attestation.as_deref(),
             };
-            let package = installer.install(&mut self.db, request, progress)?;
+            let name = step.formula.package.name.as_str();
+            let version = step.formula.package.version.as_str();
+            // A version directories still ask for is not taken away: the new one
+            // becomes the active one, and the one it would replace stays beside it.
+            let held = step.replaces.as_deref().is_some_and(|replaced| {
+                !plan.force && !self.projects_holding(name, replaced, version).is_empty()
+            });
+            let package = if held {
+                if self.db.kept(name, version)?.is_none() {
+                    let beside = Request {
+                        force: false,
+                        upgrade: false,
+                        ..request
+                    };
+                    installer.install_side_by_side(&mut self.db, beside, progress)?;
+                }
+                installer.switch(&mut self.db, name, version)?.0
+            } else {
+                installer.install(&mut self.db, request, progress)?
+            };
             // Its files replaced by those just verified: a quarantine ends.
             if self.db.quarantine_remove(&package.name)? {
                 tracing::info!(package = package.name, "installed again: out of quarantine");

@@ -119,6 +119,12 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   downloaded again over HTTPS.
 - **Commands have one owner.** A package cannot take the command of another, and a
   file you placed in `bin/` is not replaced without `--force`.
+- **A project's file installs nothing and runs nothing.** A `ferro.toml` only chooses,
+  for its directory, among the versions you installed: the shell hook reads it and
+  the links of `bin/`, never downloads, and executes nothing from it. Entering a
+  directory you do not trust can make an older version you installed the one that
+  runs there, and nothing else; `ferro current` shows it. A version in quarantine
+  is not put back on the `PATH` by a `ferro.toml`.
 
 ## What is not there yet
 
