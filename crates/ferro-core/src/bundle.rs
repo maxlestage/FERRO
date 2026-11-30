@@ -31,6 +31,15 @@ pub struct Bundle {
     pub taps: Vec<BundleTap>,
     #[serde(default, rename = "package", skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<BundlePackage>,
+    /// Snapshots: the machine it was taken on (`linux x86_64`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// Snapshots: the FERRO that took it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ferro: Option<String>,
+    /// Snapshots: the services that were running.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
 }
 
 /// A registry the packages of a bundle come from.
@@ -61,6 +70,9 @@ pub struct BundlePackage {
     /// The formula itself, for a package installed from a formula file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula: Option<String>,
+    /// Snapshots: it was built from source on that machine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub built: bool,
 }
 
 fn yes() -> bool {
@@ -171,6 +183,7 @@ impl Ferro {
                 version: package.version,
                 registry: package.registry,
                 explicit: package.explicit,
+                built: package.built,
             });
         }
         let mut taps = Vec::new();
@@ -188,6 +201,9 @@ impl Ferro {
             created: format_date(ferro_db::now()),
             taps,
             packages,
+            platform: None,
+            ferro: None,
+            services: Vec::new(),
         })
     }
 

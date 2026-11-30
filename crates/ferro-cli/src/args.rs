@@ -178,15 +178,42 @@ pub enum Command {
         #[command(subcommand)]
         command: TapCommand,
     },
-    /// Undo the last operation, or the one given
+    /// Undo the last operation, the last of a package, the whole last command (--all),
+    /// or the one given
     Rollback {
+        /// Undo the last operation of this package
+        #[arg(conflicts_with_all = ["transaction", "all"])]
+        package: Option<String>,
         /// The number of the operation to undo (see `ferro history`)
-        #[arg(long, value_name = "ID")]
+        #[arg(long, value_name = "ID", conflicts_with = "all")]
         transaction: Option<i64>,
+        /// Undo every operation of the last command (an installation of several
+        /// packages, an upgrade, a sync)
+        #[arg(long)]
+        all: bool,
         /// Show what would be done, and change nothing
         #[arg(long)]
         dry_run: bool,
         /// Accept a build from source without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Snapshots of the whole environment: packages at their versions, registries,
+    /// pins, running services, the machine
+    Snapshot {
+        #[command(subcommand)]
+        command: SnapshotCommand,
+    },
+    /// Remove what is not needed, counted first: leftovers, unused artifacts,
+    /// orphan dependencies, old snapshots (--deep: more)
+    Clean {
+        /// Show what would go and the space it holds, and remove nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Also the artifacts of installed packages, the build cache and build logs
+        #[arg(long)]
+        deep: bool,
+        /// Remove without asking
         #[arg(short, long)]
         yes: bool,
     },
@@ -454,6 +481,49 @@ pub enum ProfileCommand {
     Remove { name: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum SnapshotFormat {
+    Toml,
+    Json,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SnapshotCommand {
+    /// Take a snapshot of the environment (by default named after the date)
+    Create { name: Option<String> },
+    /// The saved snapshots, the most recent first
+    List,
+    /// Print a snapshot
+    #[command(arg_required_else_help = true)]
+    Show { name: String },
+    /// Make the environment what a snapshot says (a name, or --file), and start its
+    /// services again
+    Restore {
+        name: Option<String>,
+        /// A snapshot (or bundle) file, from this machine or another one
+        #[arg(long, conflicts_with = "name")]
+        file: Option<std::path::PathBuf>,
+        /// Show what would change, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Accept the builds from source without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Write a snapshot as TOML or JSON (to a file with -o)
+    #[command(arg_required_else_help = true)]
+    Export {
+        name: String,
+        #[arg(long, value_enum, default_value = "toml")]
+        format: SnapshotFormat,
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+    },
+    /// Forget a snapshot (the installed packages stay)
+    #[command(arg_required_else_help = true)]
+    Remove { name: String },
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ServicesCommand {
     /// The installed packages that have a service, and what each one is doing
@@ -566,12 +636,29 @@ mod tests {
                 .unwrap()
                 .command,
             Command::Rollback {
+                package: None,
                 transaction: Some(12),
+                all: false,
                 dry_run: false,
                 yes: false
             }
         ));
         assert!(Cli::try_parse_from(["ferro", "rollback", "--transaction", "x"]).is_err());
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "rollback", "git"]).unwrap().command,
+            Command::Rollback { package: Some(ref p), all: false, .. } if p == "git"
+        ));
+        assert!(Cli::try_parse_from(["ferro", "rollback", "git", "--all"]).is_err());
+        assert!(matches!(
+            Cli::try_parse_from(["ferro", "clean", "--deep", "--dry-run"])
+                .unwrap()
+                .command,
+            Command::Clean {
+                deep: true,
+                dry_run: true,
+                yes: false
+            }
+        ));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 mod attest;
 mod audit;
 mod bundle;
+mod clean;
 mod diagnose;
 mod doctor;
 mod error;
@@ -14,6 +15,7 @@ mod plan;
 mod profiles;
 mod rollback;
 mod services;
+mod snapshot;
 mod taps;
 mod versions;
 mod why;
@@ -34,6 +36,7 @@ pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
 };
+pub use clean::{CleanItem, CleanPlan};
 pub use diagnose::Fix;
 pub use doctor::{Check, Status};
 pub use error::Error;
@@ -47,6 +50,7 @@ pub use plan::{InstallOptions, Plan, PlanStep};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use rollback::{Rollback, RollbackAction};
 pub use services::ServiceInfo;
+pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
 pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
@@ -287,6 +291,16 @@ impl Ferro {
             tracing::warn!("the cache could not be trimmed: {error}");
         }
         Ok(installed)
+    }
+
+    /// Starts a batch: the operations until [`end_batch`](Self::end_batch) belong
+    /// to one command, and `ferro rollback --all` undoes them together.
+    pub fn start_batch(&self) -> Result<i64, Error> {
+        Ok(self.db.start_batch()?)
+    }
+
+    pub fn end_batch(&self) {
+        self.db.end_batch();
     }
 
     /// A downloader with the settings of the configuration.
