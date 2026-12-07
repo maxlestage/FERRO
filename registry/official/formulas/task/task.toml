@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "task"
-version = "3.54.0"
+version = "3.55.0"
 description = "A task runner and simpler Make alternative"
 homepage = "https://taskfile.dev"
 repository = "https://github.com/go-task/task"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/go-task/task/releases/download/v3.54.0/task_darwin_arm64.tar.gz"
-sha256 = "12a69fcf37bb8d5bc9150c44f9a936775b73e59ff044c2c245232f198c135637"
+url = "https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_arm64.tar.gz"
+sha256 = "d6629cdfda5a490e4290e8cba9641c12fe50c7a821689462fc76a1b83ade4c82"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/go-task/task/releases/download/v3.54.0/task_darwin_amd64.tar.gz"
-sha256 = "0543b0844a725814c0412d3f4bed12873ce9ed0da207b15775f63a97d734aac0"
+url = "https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_amd64.tar.gz"
+sha256 = "c52b69cddb55a495197a70926ec39c115fbeda60c018fafa50f14f931bab7088"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/go-task/task/releases/download/v3.54.0/task_linux_amd64.tar.gz"
-sha256 = "680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb"
+url = "https://github.com/go-task/task/releases/download/v3.55.0/task_linux_amd64.tar.gz"
+sha256 = "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/go-task/task/releases/download/v3.54.0/task_linux_arm64.tar.gz"
-sha256 = "d7189d439d4a6058e39e1b2acd7c8b27acd4856691b408f23b242e4294e1df5b"
+url = "https://github.com/go-task/task/releases/download/v3.55.0/task_linux_arm64.tar.gz"
+sha256 = "6dadcfe592c04b1ac4cbb3175cf4388a61e01359ce699164a2ddf441a50d36db"
 
 [install]
 bin = ["task"]
