@@ -97,7 +97,7 @@ impl Site {
 /// The installation script (`scripts/install.sh`), and the address of the binaries
 /// it downloads by default.
 const INSTALL_SCRIPT: &str = include_str!("../../../scripts/install.sh");
-const INSTALL_ORIGIN: &str = "https://ferro-c71e6a3f34d3.herokuapp.com";
+const INSTALL_ORIGIN: &str = "https://ferro-bqd2.onrender.com";
 
 /// `/install.sh`: the script, downloading from this very site (`/dl`).
 fn install_script(site: &Site, req: &Request) -> Response {

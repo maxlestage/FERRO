@@ -2,7 +2,7 @@
 # Installs FERRO without Cargo: downloads the `ferro` binary built for this machine,
 # checks its SHA-256, and puts it in ~/.ferro/bin (or $FERRO_HOME/bin).
 #
-#   curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh
+#   curl -fsSL https://ferro-bqd2.onrender.com/install.sh | sh
 #
 # Run it again to update. Nothing is installed outside ~/.ferro, and nothing needs
 # root. Settings (environment variables):
@@ -11,7 +11,7 @@
 #                       its mirrors)
 set -eu
 
-base="${FERRO_DOWNLOAD_URL:-https://ferro-c71e6a3f34d3.herokuapp.com/dl}"
+base="${FERRO_DOWNLOAD_URL:-https://ferro-bqd2.onrender.com/dl}"
 # The same files, served as static files: used, in this order, when the first address
 # does not answer (GitHub Pages, then Cloudflare R2).
 mirrors="https://maxlestage.github.io/FERRO/dl https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/dl"

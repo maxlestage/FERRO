@@ -300,7 +300,7 @@ pub const SERVICE_COMMANDS: [&str; 5] = [
 
 /// The two addresses of the site, and so of its installation script: Heroku first,
 /// GitHub Pages as its mirror.
-pub const PRIMARY_ORIGIN: &str = "https://ferro-c71e6a3f34d3.herokuapp.com";
+pub const PRIMARY_ORIGIN: &str = "https://ferro-bqd2.onrender.com";
 pub const MIRROR_ORIGIN: &str = "https://maxlestage.github.io/FERRO";
 
 /// The other address, for a page served from `origin`.
@@ -546,7 +546,7 @@ pub const ASSETS: [&str; 4] = [
 
 /// How to get FERRO: its binary, downloaded and checked by the installation script.
 pub const GET_COMMANDS: [&str; 3] = [
-    "curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh",
+    "curl -fsSL https://ferro-bqd2.onrender.com/install.sh | sh",
     "echo 'export PATH=\"$HOME/.ferro/bin:$PATH\"' >> ~/.profile",
     "ferro doctor",
 ];
@@ -647,10 +647,10 @@ pub const FORMULA: [(&str, &str); 21] = [
 /// What this site is built with: the other projects of the author, and egui for the
 /// interactive demo.
 pub const BUILT_WITH: [(&str, &str); 6] = [
-    ("Paquets", "https://paquets-90dfc06b6fea.herokuapp.com/"),
-    ("Active", "https://active-c1883a966650.herokuapp.com/"),
-    ("Vitesse", "https://vitesse-f16135654c3d.herokuapp.com/"),
-    ("Securite", "https://securite-2db4c1994be7.herokuapp.com/"),
-    ("Memoire", "https://memoire-7f4525f1fdaf.herokuapp.com/"),
+    ("Paquets", "https://paquets.onrender.com/"),
+    ("Active", "https://active-w461.onrender.com/"),
+    ("Vitesse", "https://vitesse-6iu6.onrender.com/"),
+    ("Securite", "https://securite-kzei.onrender.com/"),
+    ("Memoire", "https://memoire-fxo6.onrender.com/"),
     ("egui", "https://www.egui.rs/"),
 ];
