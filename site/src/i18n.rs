@@ -222,7 +222,7 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 22],
+    pub roadmap: [(&'static str, &'static str, &'static str); 28],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
@@ -773,7 +773,10 @@ pub const EN: Texts = Texts {
     architecture: Head {
         label: "Architecture",
         title: "100% Rust, crate by crate.",
-        lead: "21 crates, each with one job: the binary, the engine, the resolver, the installer, the build engine, security, services, the interface in the terminal…",
+        lead: concat!(
+            env!("CRATE_COUNT"),
+            " crates, each with one job: the binary, the engine, the resolver, the installer, the build engine, security, services, the interface in the terminal…"
+        ),
     },
     module_roles: [
         "Command line: arguments, output, JSON",
@@ -793,7 +796,7 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Thirty-three phases done: FERRO takes over from Homebrew, explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
+        title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
             "Version 0.44: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
@@ -801,7 +804,10 @@ pub const EN: Texts = Texts {
         ),
     },
     product_roles: [
-        "47 commands, text or JSON output, completions for five shells",
+        concat!(
+            env!("COMMAND_COUNT"),
+            " commands, text or JSON output, completions for five shells"
+        ),
         concat!(
             env!("CATALOG_COUNT"),
             " official packages, community registries, signed or not"
@@ -927,6 +933,36 @@ pub const EN: Texts = Texts {
             "Done",
             "The packages, applications and fonts of Homebrew with all they need, and a Homebrew already there taken over, without reinstalling.",
         ),
+        (
+            "34 · Real Macs",
+            "Done",
+            "Tried beside a real Homebrew on Intel and Apple silicon Macs; an operation cut by a power failure (tried on Linux) leaves the old state or the new, whole.",
+        ),
+        (
+            "35 · Vulnerabilities",
+            "Done",
+            "ferro audit --vulnerabilities lists those known of what is installed, Homebrew's packages included, and says what it could not check.",
+        ),
+        (
+            "36 · Graph",
+            "Done",
+            "ferro graph shows what needs what, what is on its way out, and what an upgrade changes for the others.",
+        ),
+        (
+            "37 · Shared files",
+            "Done",
+            "The same package in two profiles takes its room once, on a disk that can (APFS, Btrfs, XFS).",
+        ),
+        (
+            "38 · Reproducible builds",
+            "Done",
+            "ferro reproduce builds a package twice, compares every file, then compares with the one installed.",
+        ),
+        (
+            "39 · SBOM",
+            "Done",
+            "ferro sbom writes what is installed as SPDX or CycloneDX, for the tools that read them.",
+        ),
     ],
     platforms: Head {
         label: "Platforms",
@@ -953,7 +989,7 @@ pub const EN: Texts = Texts {
     history: Head {
         label: "History",
         title: "One version after another, one feature at a time.",
-        lead: "What each version of FERRO brought. FERRO publishes no numbered releases: its installation script always installs the latest version.",
+        lead: "What each version of FERRO brought. Nothing to choose: the installation script always installs the latest one.",
     },
     history_list: [
         (
@@ -2112,7 +2148,10 @@ pub const FR: Texts = Texts {
     architecture: Head {
         label: "Architecture",
         title: "100 % Rust, crate par crate.",
-        lead: "21 crates, chacune avec un seul rôle : le binaire, le moteur, le résolveur, l'installateur, le moteur de compilation, la sécurité, les services, l'interface dans le terminal…",
+        lead: concat!(
+            env!("CRATE_COUNT"),
+            " crates, chacune avec un seul rôle : le binaire, le moteur, le résolveur, l'installateur, le moteur de compilation, la sécurité, les services, l'interface dans le terminal…"
+        ),
     },
     module_roles: [
         "Ligne de commande : arguments, affichage, JSON",
@@ -2132,7 +2171,7 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Trente-trois phases réalisées : FERRO prend la suite de Homebrew, explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
+        title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
             "Version 0.44 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
@@ -2140,7 +2179,10 @@ pub const FR: Texts = Texts {
         ),
     },
     product_roles: [
-        "47 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        concat!(
+            env!("COMMAND_COUNT"),
+            " commandes, sortie texte ou JSON, complétion pour cinq shells"
+        ),
         concat!(
             env!("CATALOG_COUNT"),
             " paquets officiels, registres communautaires, signés ou non"
@@ -2266,6 +2308,36 @@ pub const FR: Texts = Texts {
             "Fait",
             "Les paquets, applications et polices de Homebrew avec tout ce qu'il leur faut, et la suite d'un Homebrew déjà là, sans rien réinstaller.",
         ),
+        (
+            "34 · De vrais Mac",
+            "Fait",
+            "Essayé à côté d'un vrai Homebrew sur des Mac Intel et Apple silicon ; une opération coupée par une panne de courant (essayé sous Linux) laisse l'ancien état ou le nouveau, entier.",
+        ),
+        (
+            "35 · Vulnérabilités",
+            "Fait",
+            "ferro audit --vulnerabilities liste celles que l'on connaît de ce qui est installé, paquets de Homebrew compris, et dit ce qu'il n'a pas pu vérifier.",
+        ),
+        (
+            "36 · Graphe",
+            "Fait",
+            "ferro graph montre qui a besoin de quoi, ce qui est sur le départ, et ce qu'une mise à jour change pour les autres.",
+        ),
+        (
+            "37 · Fichiers partagés",
+            "Fait",
+            "Le même paquet dans deux profils n'occupe sa place qu'une fois, sur un disque qui le permet (APFS, Btrfs, XFS).",
+        ),
+        (
+            "38 · Compilations comparées",
+            "Fait",
+            "ferro reproduce compile un paquet deux fois, compare chaque fichier, puis compare avec celui qui est installé.",
+        ),
+        (
+            "39 · SBOM",
+            "Fait",
+            "ferro sbom écrit ce qui est installé en SPDX ou CycloneDX, pour les outils qui les lisent.",
+        ),
     ],
     platforms: Head {
         label: "Plateformes",
@@ -2292,7 +2364,7 @@ pub const FR: Texts = Texts {
     history: Head {
         label: "Historique",
         title: "Une version après l'autre, une fonctionnalité à la fois.",
-        lead: "Ce que chaque version de FERRO a apporté. FERRO ne publie pas de publication numérotée : son script d'installation installe toujours la dernière version.",
+        lead: "Ce que chaque version de FERRO a apporté. Rien à choisir : le script d'installation installe toujours la dernière.",
     },
     history_list: [
         (
@@ -3453,7 +3525,10 @@ pub const ES: Texts = Texts {
     architecture: Head {
         label: "Arquitectura",
         title: "100 % Rust, crate a crate.",
-        lead: "21 crates, cada uno con una sola función: el binario, el motor, el resolutor, el instalador, el motor de compilación, la seguridad, los servicios, la interfaz en la terminal…",
+        lead: concat!(
+            env!("CRATE_COUNT"),
+            " crates, cada uno con una sola función: el binario, el motor, el resolutor, el instalador, el motor de compilación, la seguridad, los servicios, la interfaz en la terminal…"
+        ),
     },
     module_roles: [
         "Línea de comandos: argumentos, salida, JSON",
@@ -3473,7 +3548,7 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Treinta y tres fases hechas: FERRO toma el relevo de Homebrew, explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
+        title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
             "Versión 0.44: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
@@ -3481,7 +3556,10 @@ pub const ES: Texts = Texts {
         ),
     },
     product_roles: [
-        "47 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        concat!(
+            env!("COMMAND_COUNT"),
+            " comandos, salida en texto o JSON, autocompletado para cinco shells"
+        ),
         concat!(
             env!("CATALOG_COUNT"),
             " paquetes oficiales, registros comunitarios, firmados o no"
@@ -3607,6 +3685,36 @@ pub const ES: Texts = Texts {
             "Hecho",
             "Los paquetes, aplicaciones y fuentes de Homebrew con todo lo que necesitan, y el relevo de un Homebrew ya presente, sin reinstalar nada.",
         ),
+        (
+            "34 · Mac de verdad",
+            "Hecho",
+            "Probado junto a un Homebrew real en Mac Intel y Apple silicon; una operación cortada por un apagón (probado en Linux) deja el estado anterior o el nuevo, entero.",
+        ),
+        (
+            "35 · Vulnerabilidades",
+            "Hecho",
+            "ferro audit --vulnerabilities enumera las conocidas de lo instalado, paquetes de Homebrew incluidos, y dice lo que no pudo comprobar.",
+        ),
+        (
+            "36 · Grafo",
+            "Hecho",
+            "ferro graph muestra qué necesita qué, lo que está de salida y lo que una actualización cambia para los demás.",
+        ),
+        (
+            "37 · Archivos compartidos",
+            "Hecho",
+            "El mismo paquete en dos perfiles ocupa su sitio una sola vez, en un disco que lo permita (APFS, Btrfs, XFS).",
+        ),
+        (
+            "38 · Compilaciones comparadas",
+            "Hecho",
+            "ferro reproduce compila un paquete dos veces, compara cada archivo y luego lo compara con el instalado.",
+        ),
+        (
+            "39 · SBOM",
+            "Hecho",
+            "ferro sbom escribe lo instalado en SPDX o CycloneDX, para las herramientas que los leen.",
+        ),
     ],
     platforms: Head {
         label: "Plataformas",
@@ -3633,7 +3741,7 @@ pub const ES: Texts = Texts {
     history: Head {
         label: "Historial",
         title: "Una versión tras otra, una función cada vez.",
-        lead: "Lo que aportó cada versión de FERRO. FERRO no publica lanzamientos numerados: su script de instalación instala siempre la última versión.",
+        lead: "Lo que aportó cada versión de FERRO. Nada que elegir: el script de instalación instala siempre la última.",
     },
     history_list: [
         (

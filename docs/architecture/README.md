@@ -127,7 +127,7 @@ instead. A clone is never a hard link, which would have one copy change with the
 is flushed as the others are, before anything leads to it, and it is in the staging
 directory like them: putting things back in order knows nothing of clones. A disk that
 refuses is asked once for each package, and everything is written. The part for macOS
-compiles, but was not tried on a Mac yet; whether a clone brings the access control list
+has the tests of the CI, on both kinds of Mac; whether a clone brings the access control list
 of the other copy there is not known.
 
 Putting things back in order never deletes the last copy of anything. If the files of a

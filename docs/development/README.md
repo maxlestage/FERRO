@@ -554,8 +554,8 @@ go with what it needs takes 107 MB instead of 301 on XFS and 92 instead of 286 o
 node with what it needs, 302 instead of 442, and 319 instead of 457; `jq`, 21 instead of
 23 on both. Files that hold the path of the prefix differ, and are written.
 
-Not tried: macOS (APFS). The code compiles for it and has tests of its own, which did not
-run on a Mac yet.
+Measured on Linux only. On macOS (APFS), the CI runs the tests of these clones on both
+kinds of Mac; the room and the time were not measured there.
 
 ### 0.36: the shell hook
 
