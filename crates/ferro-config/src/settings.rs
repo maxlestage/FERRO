@@ -196,7 +196,9 @@ pub struct SecuritySettings {
     /// Build attestations of artifacts (GitHub, npm, PyPI; Sigstore).
     pub attestations: Attestations,
     /// The service that knows the vulnerabilities (`ferro audit --vulnerabilities`):
-    /// OSV, or a mirror of it. Asked by that command alone.
+    /// OSV, or a mirror of it. Asked by that command alone. Written only once changed: the
+    /// FERRO of before refuses what it does not know.
+    #[serde(skip_serializing_if = "is_osv")]
     pub advisories: String,
 }
 
@@ -205,9 +207,15 @@ impl Default for SecuritySettings {
         SecuritySettings {
             require_signatures: false,
             attestations: Attestations::default(),
-            advisories: "https://api.osv.dev".to_owned(),
+            advisories: OSV.to_owned(),
         }
     }
+}
+
+const OSV: &str = "https://api.osv.dev";
+
+fn is_osv(address: &str) -> bool {
+    address == OSV
 }
 
 /// Which official catalog is used.
@@ -661,6 +669,7 @@ mod tests {
         // The FERRO of before must be able to read it.
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("[registry]"), "{text}");
+        assert!(!text.contains("advisories"), "{text}");
         config.set("registry.official", "embedded").unwrap();
         config.save(&path).unwrap();
         let read = Config::load(&path).unwrap();

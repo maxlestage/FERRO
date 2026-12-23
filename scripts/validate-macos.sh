@@ -211,6 +211,16 @@ own() {
     answer=$?
     check "the known vulnerabilities (answer $answer)" grep -qx '[03]' <(echo $answer)
     tail -n 5 "$file.known" | cut -c 1-160 | sed 's/^/        /'
+    # The same package again, in a profile: the disk keeps once what is the same.
+    check "a profile" "$ferro" profile create second
+    check "node in it" "$ferro" --profile second install --yes node
+    check "it runs" "$FERRO_HOME/envs/second/bin/node" --version
+    "$ferro" --profile second cache info --json > "$file.cache"
+    check "its files are clones ($(jq -c .cloned "$file.cache"))" jq -e '.cloned.files > 0' "$file.cache"
+    check "their signatures" signed "$FERRO_HOME/envs/second/packages"
+    check "the profile verifies" "$ferro" --profile second verify
+    check "the profile goes" "$ferro" profile delete --yes second
+    check "the first node still runs" "$FERRO_HOME/bin/node" --version
     check "tree, built twice from its source, is the same" "$ferro" reproduce --yes tree
     check "verify" "$ferro" verify
     check "uninstall" "$ferro" uninstall tree node
