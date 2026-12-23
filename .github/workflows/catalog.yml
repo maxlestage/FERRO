@@ -4,8 +4,11 @@
 # a release whose artifacts are not where they were, or are for another processor,
 # leaves its formula as it was).
 # The packages that changed are installed and run on Linux, then the result is
-# committed to dev, whose CI tests every platform before merging into master: the
-# next binaries of FERRO, and `ferro self update`, carry the new catalog.
+# committed to dev, whose CI tests every platform before merging into master, then
+# publishes the catalog that `ferro update` downloads, and new binaries that embed it.
+#
+# When nothing changed, the CI is started all the same if the catalog published is about
+# to expire (scripts/catalog.sh): it is then published again, with a later date.
 
 name: Catalog
 
@@ -60,7 +63,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet -- registry; then exit 0; fi
+          if git diff --quiet -- registry; then
+            expires=$(curl -fsSL --max-time 20 \
+              "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/dl/ferro-catalog.tar.gz.json" |
+              jq -r .expires || true)
+            # Three Mondays remain to publish another one.
+            if [ -n "$expires" ] && [ "$(date -u -d "$expires" +%s)" -lt "$(date -u -d '+21 days' +%s)" ]; then
+              echo "The catalog published expires on $expires."
+              gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref dev
+            fi
+            exit 0
+          fi
           git config user.name "Maxime Lestage"
           git config user.email "maxlestage@icloud.com"
           updated=$(grep -- ' → ' "$RUNNER_TEMP/bump.txt" | grep -v available | sed 's/^[^a-z0-9]*//' || true)
