@@ -2,6 +2,7 @@
 //! (`ferro-core`) and shows the result; it decides nothing itself.
 
 mod args;
+mod brew;
 mod here;
 mod output;
 mod shell;
@@ -33,7 +34,7 @@ fn main() -> ExitCode {
         shell::hook_env(shell);
         return ExitCode::SUCCESS;
     }
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(brew::as_ferro(std::env::args_os()));
     let mut out = Output::new(cli.quiet, cli.json);
     match run(&cli, &mut out) {
         Ok(code) => code,
@@ -424,6 +425,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 out.upgraded(&upgraded, &plan);
             }
         }
+        Command::Brew { command } => return brew::run(&mut ferro, command, out),
         Command::Pin { package } => {
             let (name, version) = ferro.pin(package)?;
             if out.json {

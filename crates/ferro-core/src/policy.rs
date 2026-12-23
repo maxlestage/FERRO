@@ -261,6 +261,45 @@ impl Ferro {
     ) -> Option<String> {
         let name = formula.package.name.as_str();
         let version = formula.package.version.as_str();
+        if let Some(reason) = self.refusal_by_name(policy, registry, name, version) {
+            return Some(reason);
+        }
+        if build && !policy.builds.allow {
+            return Some("the policy does not allow builds from source".to_owned());
+        }
+        if policy.security.require_signed_registry && registry != ferro_registry::OFFICIAL_REGISTRY
+        {
+            let signed = self
+                .registries
+                .verified()
+                .iter()
+                .any(|(verified, _)| verified == registry);
+            if !signed {
+                return Some(format!(
+                    "the policy requires signed registries, and `{registry}` is not signed"
+                ));
+            }
+        }
+        None
+    }
+
+    /// Why the policy refuses a package of Homebrew, whose catalog is always signed.
+    pub(crate) fn brew_refusal(&self, name: &str, version: &str) -> Option<String> {
+        if self.policy.security.require_attestation {
+            return Some(
+                "the policy requires a build attestation, which FERRO does not verify for the packages of Homebrew".to_owned(),
+            );
+        }
+        self.refusal_by_name(&self.policy, "homebrew", name, version)
+    }
+
+    fn refusal_by_name(
+        &self,
+        policy: &Policy,
+        registry: &str,
+        name: &str,
+        version: &str,
+    ) -> Option<String> {
         let platform = self.platform.to_string();
         let (os, arch) = platform.split_once(' ').unwrap_or((&platform, ""));
         if !policy.platforms.arch.is_empty() && !policy.platforms.arch.iter().any(|a| a == arch) {
@@ -296,22 +335,6 @@ impl Ferro {
             {
                 return Some(format!(
                     "{name} {version} is denied by the policy (`{rule}`)"
-                ));
-            }
-        }
-        if build && !policy.builds.allow {
-            return Some("the policy does not allow builds from source".to_owned());
-        }
-        if policy.security.require_signed_registry && registry != ferro_registry::OFFICIAL_REGISTRY
-        {
-            let signed = self
-                .registries
-                .verified()
-                .iter()
-                .any(|(verified, _)| verified == registry);
-            if !signed {
-                return Some(format!(
-                    "the policy requires signed registries, and `{registry}` is not signed"
                 ));
             }
         }

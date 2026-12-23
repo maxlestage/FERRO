@@ -4,6 +4,7 @@
 
 mod attest;
 mod audit;
+mod brew;
 mod bump;
 mod bundle;
 mod clean;
@@ -24,6 +25,7 @@ mod rollback;
 mod selfupdate;
 mod services;
 mod snapshot;
+mod takeover;
 mod taps;
 mod tools;
 mod verify;
@@ -43,6 +45,7 @@ use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, Tran
 use ferro_registry::{RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
+pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place};
 pub use bump::{Bump, tag_version};
 pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
@@ -58,6 +61,8 @@ pub use environ::{
 pub use envs::EnvironmentInfo;
 pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
+/// The packages of Homebrew.
+pub use ferro_brew as homebrew;
 pub use ferro_build::Isolation;
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
@@ -74,6 +79,7 @@ pub use rollback::{Rollback, RollbackAction};
 pub use selfupdate::{PUBLISHED_AT, Published, SelfCheck, SelfUpdated, Signer};
 pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
+pub use takeover::{BrewService, BrewStatus, ServiceAction, Setup};
 pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,

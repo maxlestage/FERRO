@@ -3,19 +3,36 @@
 //! ("bottles") work.
 
 pub mod api;
+pub mod brewfile;
+pub mod defaults;
+pub mod discover;
 pub mod fs;
+mod glob;
 pub mod index;
 pub mod jws;
+pub mod link;
+pub mod plan;
+pub mod pour;
 pub mod prefix;
 pub mod receipt;
 pub mod relocate;
+pub mod retire;
+pub mod runtime;
+pub mod service;
+pub mod shellenv;
+pub mod steps;
+pub mod store;
+pub mod survey;
 pub mod tag;
 pub mod version;
 
 pub use api::{Bottle, BrewFormula, Catalog, Retired};
+pub use brewfile::{Brewfile, BrewfileError};
+pub use discover::Homebrew;
 pub use index::{Hit, Index, Lookup};
 pub use prefix::{Installed, Keg, Prefix, valid_name, valid_version};
 pub use receipt::{Origin, Receipt};
+pub use survey::{Fate, Survey};
 pub use tag::Tag;
 
 #[derive(Debug, thiserror::Error)]
@@ -51,4 +68,50 @@ pub enum BrewError {
         built: String,
         limit: usize,
     },
+    #[error("the package of {name} is refused: {problem}")]
+    Bottle { name: String, problem: String },
+    #[error("{name} cannot be installed: {reason}")]
+    Unavailable { name: String, reason: String },
+    #[error("{of} cannot be installed, because of {name}, which it needs: {reason}")]
+    Dependency {
+        name: String,
+        of: String,
+        reason: String,
+    },
+    #[error("{name} is an application for macOS (a \"cask\" of Homebrew), not a package")]
+    Cask { name: String },
+    #[error("{name} is not installed")]
+    NotInstalled { name: String },
+    #[error("{name} {version} is the version in use")]
+    InUse { name: String, version: String },
+    #[error(
+        "{name} cannot be linked: {path} is in the way{}", owner.as_ref().map(|o| format!(" (it belongs to {o})")).unwrap_or_default()
+    )]
+    Occupied {
+        name: String,
+        path: String,
+        owner: Option<String>,
+    },
+    #[error("{error}. What was done could not be undone entirely: {}", problems.join("; "))]
+    NotUndone {
+        error: String,
+        problems: Vec<String>,
+    },
+    #[error("the packages of Homebrew cannot run on this system: {0}")]
+    Runtime(String),
+    #[error("{0}")]
+    Service(String),
+    #[error("{reason}; FERRO never does it by itself. The commands to type:\n  {}", commands.join("\n  "))]
+    NeedsRoot {
+        reason: String,
+        commands: Vec<String>,
+    },
+    /// Homebrew holds the lock of something FERRO wants to change.
+    #[error("Homebrew is working on {0}: try again when it has finished")]
+    Busy(String),
+    /// What was asked cannot be done to this Homebrew; the text says why.
+    #[error("{0}")]
+    Refused(String),
+    #[error("another FERRO is changing the packages of Homebrew: try again when it is done")]
+    Working,
 }

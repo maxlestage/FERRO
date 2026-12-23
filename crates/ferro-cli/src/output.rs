@@ -61,9 +61,16 @@ impl Output {
     }
 
     /// A line about what is going on: left out with `--quiet` and `--json`.
-    fn note(&self, text: &str) {
+    pub fn note(&self, text: &str) {
         if !self.quiet && !self.json {
             println!("{text}");
+        }
+    }
+
+    /// Something to know, on standard error.
+    pub fn warning(&self, text: &str) {
+        if !self.json {
+            eprintln!("{} {text}", self.paint(YELLOW, "warning:"));
         }
     }
 

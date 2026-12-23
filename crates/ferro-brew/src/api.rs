@@ -54,6 +54,10 @@ pub struct BrewFormula {
     pub version_scheme: u32,
     #[serde(skip_serializing_if = "is_zero")]
     pub rebuild: u32,
+    /// As long as it is the same, programs built with an earlier version go on with
+    /// this one. 0: Homebrew does not say.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub compatibility: u32,
     pub description: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub homepage: String,
@@ -110,11 +114,11 @@ fn is_zero(number: &u32) -> bool {
 }
 
 impl BrewFormula {
-    /// Where its bottle is.
-    pub fn bottle_url(&self) -> Option<String> {
+    /// Where its bottle is, at `base` ([`BOTTLES`], or a mirror of it).
+    pub fn bottle_url(&self, base: &str) -> Option<String> {
         let bottle = self.bottle.as_ref()?;
         let image = self.name.replace('@', "/").replace('+', "x");
-        Some(format!("{BOTTLES}/{image}/blobs/sha256:{}", bottle.sha256))
+        Some(format!("{base}/{image}/blobs/sha256:{}", bottle.sha256))
     }
 
     /// Whether Homebrew no longer serves it, on `today` (`2026-12-23`).
@@ -138,6 +142,8 @@ impl BrewFormula {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Catalog {
     pub generated_at: i64,
+    /// The version of Homebrew that made it.
+    pub homebrew_version: String,
     pub formulas: Vec<BrewFormula>,
     /// Another name of a formula, and its name.
     pub aliases: BTreeMap<String, String>,
@@ -166,17 +172,19 @@ struct RawMetadata {
     bottle_tag: String,
     #[serde(default)]
     generated_at: i64,
+    #[serde(default)]
+    homebrew_version: String,
 }
 
 /// A string of the format: whether it is a symbol, and its text.
-fn decode(text: &str) -> (bool, &str) {
+pub(crate) fn decode(text: &str) -> (bool, &str) {
     match text.strip_prefix(':') {
         Some(symbol) => (true, symbol),
         None => (false, text.strip_prefix('\\').unwrap_or(text)),
     }
 }
 
-fn text(value: &Value) -> Option<String> {
+pub(crate) fn text(value: &Value) -> Option<String> {
     value.as_str().map(|s| decode(s).1.to_owned())
 }
 
@@ -189,7 +197,7 @@ fn list(value: Option<&Value>) -> Vec<&Value> {
     }
 }
 
-fn texts(value: Option<&Value>) -> Vec<String> {
+pub(crate) fn texts(value: Option<&Value>) -> Vec<String> {
     list(value).into_iter().filter_map(text).collect()
 }
 
@@ -286,6 +294,9 @@ fn retired(value: Option<&Value>) -> Option<Retired> {
     })
 }
 
+/// Why the other versions of a formula (`node@22`) are not linked.
+pub(crate) const VERSIONED: &str = "it is an alternate version of another formula";
+
 /// Why a formula is not linked on this system: some are only because macOS has
 /// them already.
 fn keg_only(value: Option<&Value>, tag: &Tag) -> Option<String> {
@@ -296,7 +307,7 @@ fn keg_only(value: Option<&Value>, tag: &Tag) -> Option<String> {
         (true, "provided_by_macos" | "shadowed_by_macos") if tag.is_linux() => return None,
         (true, "provided_by_macos") => "macOS provides it already".to_owned(),
         (true, "shadowed_by_macos") => "macOS provides similar software".to_owned(),
-        (true, "versioned_formula") => "it is an alternate version of another formula".to_owned(),
+        (true, "versioned_formula") => VERSIONED.to_owned(),
         (true, other) => other.replace('_', " "),
         (false, text) => text.trim().to_owned(),
     };
@@ -366,6 +377,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
         version: version::join(&stable, number(get("revision"))),
         version_scheme: number(get("version_scheme")),
         rebuild: number(get("bottle_rebuild")),
+        compatibility: number(get("compatibility_version")),
         description: string("desc").unwrap_or_default(),
         homepage: string("homepage").unwrap_or_default(),
         license: get("license").and_then(|v| license(v, false)),
@@ -418,6 +430,7 @@ impl Catalog {
         }
         let mut catalog = Catalog {
             generated_at: raw.metadata.generated_at,
+            homebrew_version: raw.metadata.homebrew_version,
             aliases: raw.formula_aliases,
             renames: raw.formula_renames,
             migrations: raw.formula_tap_migrations,
@@ -522,7 +535,7 @@ mod tests {
         );
         let ssl = get(&catalog, "openssl@4");
         assert_eq!(
-            ssl.bottle_url().unwrap(),
+            ssl.bottle_url(BOTTLES).unwrap(),
             format!(
                 "{BOTTLES}/openssl/4/blobs/sha256:{}",
                 ssl.bottle.as_ref().unwrap().sha256

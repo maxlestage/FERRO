@@ -138,6 +138,13 @@ impl Prefix {
         self.cellar.join(".ferro")
     }
 
+    /// The directories every prefix has, those only macOS uses included, each after
+    /// the one it is in.
+    pub fn directories() -> impl Iterator<Item = &'static str> {
+        let own = ["Cellar", "Caskroom", "Frameworks", "var", "var/homebrew"];
+        own.into_iter().chain(DIRECTORIES)
+    }
+
     /// Creates the directories every prefix has.
     pub fn prepare(&self) -> Result<(), BrewError> {
         for dir in DIRECTORIES {
@@ -172,7 +179,7 @@ impl Prefix {
         if !valid_name(name) || !is_real_dir(&self.rack(name)) {
             return Vec::new();
         }
-        let mut kegs: Vec<(u32, Keg)> = fs::read_dir(self.rack(name))
+        let mut found: Vec<(u32, Keg)> = fs::read_dir(self.rack(name))
             .into_iter()
             .flatten()
             .flatten()
@@ -183,12 +190,18 @@ impl Prefix {
             .filter(|keg| keg.path.join(crate::receipt::FILE).is_file())
             .map(|keg| (keg.receipt().map_or(0, |r| r.version_scheme()), keg))
             .collect();
-        kegs.sort_by(|(a_scheme, a), (b_scheme, b)| {
-            a_scheme
-                .cmp(b_scheme)
-                .then_with(|| version::compare(&a.version, &b.version))
-                .then_with(|| a.version.cmp(&b.version))
-        });
+        found.sort_by(|(_, a), (_, b)| a.version.cmp(&b.version));
+        // One by one: for some versions the order of Homebrew goes round in a circle,
+        // which a sort does not accept.
+        let mut kegs: Vec<(u32, Keg)> = Vec::new();
+        for (scheme, keg) in found {
+            let after = kegs.iter().rposition(|(s, k)| {
+                s.cmp(&scheme)
+                    .then_with(|| version::compare(&k.version, &keg.version))
+                    .is_le()
+            });
+            kegs.insert(after.map_or(0, |i| i + 1), (scheme, keg));
+        }
         kegs.into_iter().map(|(_, keg)| keg).collect()
     }
 

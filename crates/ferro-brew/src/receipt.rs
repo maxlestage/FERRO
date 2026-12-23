@@ -18,8 +18,9 @@ pub struct Receipt(Map<String, Value>);
 /// How a package came to be here, for a new receipt.
 #[derive(Clone, Debug, Default)]
 pub struct Origin<'a> {
-    /// The `sh.brew.tab` of the bottle's manifest, when it was read.
-    pub tab: Option<&'a Value>,
+    /// The version of Homebrew the catalog comes from. Homebrew does not read the
+    /// dependencies of a receipt without one.
+    pub homebrew_version: &'a str,
     /// Asked for by name, not only needed by another package.
     pub on_request: bool,
     /// Seconds since 1970.
@@ -51,14 +52,12 @@ impl Receipt {
 
     /// The receipt of a bottle just put in place, as Homebrew writes it.
     pub fn poured(formula: &BrewFormula, origin: &Origin<'_>) -> Receipt {
-        let mut map = match origin.tab {
-            Some(Value::Object(tab)) => tab.clone(),
-            _ => Map::new(),
-        };
+        let mut map = Map::new();
         let (stable, _) = crate::version::split(&formula.version);
         let mut put = |key: &str, value: Value| {
             map.insert(key.to_owned(), value);
         };
+        put("homebrew_version", json!(origin.homebrew_version));
         put("used_options", json!([]));
         put("unused_options", json!([]));
         put("built_as_bottle", json!(true));
@@ -77,6 +76,10 @@ impl Receipt {
                     "stable": stable,
                     "head": null,
                     "version_scheme": formula.version_scheme,
+                    "compatibility_version": match formula.compatibility {
+                        0 => Value::Null,
+                        n => json!(n),
+                    },
                 },
                 "path": null,
                 "tap": "homebrew/core",
@@ -188,6 +191,15 @@ impl Receipt {
             .unwrap_or(0)
     }
 
+    /// See [`BrewFormula::compatibility`].
+    pub fn compatibility(&self) -> u32 {
+        self.0
+            .get("source")
+            .and_then(|s| s.get("versions")?.get("compatibility_version")?.as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+    }
+
     /// When it was installed, in seconds since 1970.
     pub fn time(&self) -> Option<i64> {
         self.0.get("time")?.as_i64()
@@ -254,19 +266,18 @@ mod tests {
 
     #[test]
     fn a_new_receipt_says_what_homebrew_reads() {
-        let tab =
-            json!({"homebrew_version": "7.0.1", "changed_files": ["bin/x"], "arch": "x86_64"});
         let formula = BrewFormula {
             name: "jq".into(),
             version: "1.8.2_1".into(),
             version_scheme: 1,
+            compatibility: 3,
             aliases: vec!["j".into()],
             ..BrewFormula::default()
         };
         let written = Receipt::poured(
             &formula,
             &Origin {
-                tab: Some(&tab),
+                homebrew_version: "7.0.1",
                 on_request: true,
                 time: 12,
                 arch: "x86_64",
@@ -284,5 +295,6 @@ mod tests {
         assert_eq!(value["runtime_dependencies"][0]["pkg_version"], "6.9.10_2");
         assert_eq!(read.tap().as_deref(), Some("homebrew/core"));
         assert!(read.on_request());
+        assert_eq!((read.version_scheme(), read.compatibility()), (1, 3));
     }
 }

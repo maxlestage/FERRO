@@ -3,6 +3,19 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
+    Homebrew(Box<ferro_brew::BrewError>),
+    #[error("Homebrew publishes no packages for this system")]
+    NoHomebrew,
+    #[error(
+        "the packages of Homebrew are turned off: `ferro config set homebrew.enabled true` turns them on"
+    )]
+    HomebrewDisabled,
+    #[error("{name} is needed by {}: remove them too, or use `--force`", needed_by.join(", "))]
+    BrewNeeded {
+        name: String,
+        needed_by: Vec<String>,
+    },
+    #[error(transparent)]
     Name(#[from] ferro_model::NameError),
     #[error(transparent)]
     Platform(#[from] ferro_platform::PlatformError),
@@ -213,4 +226,10 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+}
+
+impl From<ferro_brew::BrewError> for Error {
+    fn from(error: ferro_brew::BrewError) -> Error {
+        Error::Homebrew(Box::new(error))
+    }
 }

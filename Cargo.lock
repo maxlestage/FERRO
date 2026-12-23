@@ -691,8 +691,11 @@ name = "ferro-brew"
 version = "0.38.0"
 dependencies = [
  "base64",
+ "ferro-archive",
+ "ferro-downloader",
  "ferro-model",
  "ferro-testkit",
+ "flate2",
  "regex",
  "ring",
  "rusqlite",
@@ -756,6 +759,7 @@ version = "0.38.0"
 dependencies = [
  "ferro-archive",
  "ferro-attest",
+ "ferro-brew",
  "ferro-build",
  "ferro-cache",
  "ferro-config",

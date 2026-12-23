@@ -1,0 +1,661 @@
+//! What installing or upgrading packages of Homebrew comes to: which bottles, in
+//! which order, and why one cannot be. Nothing is changed nor downloaded here.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::pour::Linking;
+use crate::relocate::Recipe;
+use crate::runtime::{self, Needs};
+use crate::{BrewError, BrewFormula, Index, Installed, Lookup, Prefix, Tag, link, version};
+
+/// Where packages are to be installed.
+#[derive(Clone, Debug)]
+pub struct System<'a> {
+    pub prefix: &'a Prefix,
+    pub tag: &'a Tag,
+    /// What its own libraries lack.
+    pub needs: Needs,
+    /// `2026-12-23`.
+    pub today: &'a str,
+    /// Apple's Command Line Tools are here (macOS).
+    pub command_line_tools: bool,
+    /// Installed packages that must stay as they are, and why: a database the new
+    /// version could not read, a program compiled with options.
+    pub held: HashMap<String, String>,
+}
+
+/// What is asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// Installed, or brought to the current version.
+    Install,
+    /// Installed again, even at the same version.
+    Reinstall,
+    /// Brought to the current version: only what is installed.
+    Upgrade,
+}
+
+/// A package to put in place.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Step {
+    pub formula: BrewFormula,
+    /// Asked for by the user, now or before.
+    pub on_request: bool,
+    /// The version it takes over from.
+    pub replaces: Option<String>,
+    pub linking: Linking,
+    /// Other versions of it, linked, which give it their place.
+    pub unlink: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Plan {
+    /// Dependencies first.
+    pub steps: Vec<Step>,
+    /// Asked for, and there already: name and version.
+    pub already: Vec<(String, String)>,
+    /// Already there as dependencies, now asked for by the user.
+    pub to_keep: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Whether Homebrew has a newer version than the one installed. What comes from
+/// another place than its catalog (a tap, a file, a development version) is not
+/// compared with it.
+pub fn is_outdated(installed: &Installed, formula: &BrewFormula) -> bool {
+    if is_elsewhere(installed) {
+        return false;
+    }
+    match installed
+        .receipt
+        .version_scheme()
+        .cmp(&formula.version_scheme)
+    {
+        std::cmp::Ordering::Equal => {
+            version::compare(&installed.keg.version, &formula.version).is_lt()
+        }
+        order => order.is_lt(),
+    }
+}
+
+fn is_elsewhere(installed: &Installed) -> bool {
+    let receipt = &installed.receipt;
+    receipt.is_head()
+        || receipt.tap().is_some_and(|tap| tap != "homebrew/core")
+        || installed.keg.version.starts_with("HEAD")
+}
+
+/// Why this package cannot be installed here, if it cannot.
+pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
+    let refused = |reason: String| {
+        Some(BrewError::Unavailable {
+            name: formula.name.clone(),
+            reason,
+        })
+    };
+    if formula.is_disabled(system.today)
+        && let Some(disabled) = &formula.disabled
+    {
+        let instead = disabled.replacement.as_ref();
+        let instead = instead.map(|r| format!("; use {r} instead"));
+        return refused(format!(
+            "Homebrew disabled it on {} because it {}{}",
+            disabled.date,
+            disabled.because,
+            instead.unwrap_or_default()
+        ));
+    }
+    if formula.incompatible {
+        return refused("it is for another system or processor".to_owned());
+    }
+    if formula.bottle.is_none() {
+        return refused("Homebrew publishes no compiled package of it for this system".to_owned());
+    }
+    match formula.pour_only_if.as_deref() {
+        Some("default_prefix") if !system.prefix.is_default(system.tag) => {
+            return refused(format!(
+                "its compiled package works only in {}, and the packages of this system are in {}",
+                system.tag.default_prefix(),
+                system.prefix.root().display()
+            ));
+        }
+        Some("clt_installed") if !system.command_line_tools => {
+            return refused(
+                "it needs Apple's Command Line Tools: run `xcode-select --install`".to_owned(),
+            );
+        }
+        _ => {}
+    }
+    Recipe::new(formula, system.prefix, system.tag).err()
+}
+
+/// What to do for `names` to be installed.
+pub fn plan(
+    index: &Index,
+    system: &System<'_>,
+    names: &[String],
+    mode: Mode,
+) -> Result<Plan, BrewError> {
+    if system.needs.glibc && !system.prefix.is_default(system.tag) {
+        // The C library Homebrew publishes finds its own files only there.
+        return Err(BrewError::Runtime(format!(
+            "its C library is older than theirs, which works only in {}: `ferro brew setup` prepares it",
+            system.tag.default_prefix()
+        )));
+    }
+    let installed: HashMap<String, Installed> = system
+        .prefix
+        .all()
+        .into_iter()
+        .map(|p| (p.keg.name.clone(), p))
+        .collect();
+    let mut plan = Plan::default();
+    let mut asked: Vec<String> = Vec::new();
+    for name in names {
+        let formula = match index.resolve(name)? {
+            Lookup::Formula(formula) => formula,
+            Lookup::Renamed { formula, former } => {
+                plan.warnings
+                    .push(format!("{former} is now called {}", formula.name));
+                formula
+            }
+            Lookup::Cask(cask) => return Err(BrewError::Cask { name: cask }),
+            Lookup::Unknown => {
+                return Err(BrewError::Missing {
+                    name: name.clone(),
+                    needed_by: None,
+                });
+            }
+        };
+        if mode == Mode::Upgrade && !installed.contains_key(&formula.name) {
+            return Err(BrewError::NotInstalled {
+                name: formula.name.clone(),
+            });
+        }
+        if !asked.contains(&formula.name) {
+            asked.push(formula.name);
+        }
+    }
+
+    // Replacing a library may take away what programs built with the previous one
+    // need: those are brought up to date with it.
+    let mut wanted = asked.clone();
+    loop {
+        let order = runtime::implicit(index, &system.needs, index.closure(&wanted)?)?;
+        let mut chosen = Vec::new();
+        for formula in order {
+            let here = installed.get(&formula.name);
+            let named = asked.contains(&formula.name);
+            let again = named && mode == Mode::Reinstall;
+            match here {
+                Some(here) if !again && !is_outdated(here, &formula) => {
+                    if named {
+                        let version = here.keg.version.clone();
+                        plan.already.push((formula.name.clone(), version));
+                        if mode != Mode::Upgrade && !here.receipt.on_request() {
+                            plan.to_keep.push(formula.name.clone());
+                        }
+                    }
+                }
+                Some(here) if here.pinned.is_some() && here.keg.version != formula.version => {
+                    return Err(BrewError::Unavailable {
+                        name: formula.name.clone(),
+                        reason: format!(
+                            "it is pinned at {}, and {} is needed: `ferro unpin {}` releases it",
+                            here.keg.version, formula.version, formula.name
+                        ),
+                    });
+                }
+                Some(_) if system.held.contains_key(&formula.name) => {
+                    let why = &system.held[&formula.name];
+                    let reason = if named {
+                        format!("it stays as it is: {why}")
+                    } else {
+                        format!(
+                            "{} or a later one is needed, and it stays as it is: {why}",
+                            formula.version
+                        )
+                    };
+                    return Err(BrewError::Unavailable {
+                        name: formula.name.clone(),
+                        reason,
+                    });
+                }
+                _ => chosen.push(formula),
+            }
+        }
+        let replaced: HashSet<&str> = chosen
+            .iter()
+            .filter(|f| {
+                let here = installed.get(&f.name);
+                here.is_some_and(|h| h.keg.version != f.version)
+            })
+            .map(|f| f.name.as_str())
+            .collect();
+        let mut more = Vec::new();
+        let mut left = Vec::new();
+        for (name, package) in &installed {
+            if wanted.contains(name) || chosen.iter().any(|f| f.name == *name) {
+                continue;
+            }
+            let needs = package.receipt.dependencies();
+            let changed: Vec<&BrewFormula> = chosen
+                .iter()
+                .filter(|f| replaced.contains(f.name.as_str()) && needs.contains(&f.name))
+                .collect();
+            if changed.is_empty() {
+                continue;
+            }
+            let follows = match index.get(name)? {
+                Some(formula) if formula.name == *name => {
+                    if !is_outdated(package, &formula) && !is_elsewhere(package) {
+                        // The current one, made for what the catalog has now.
+                        continue;
+                    }
+                    is_outdated(package, &formula)
+                        && package.pinned.is_none()
+                        && !system.held.contains_key(name)
+                        && refusal(&formula, system).is_none()
+                }
+                _ => false,
+            };
+            if follows {
+                more.push(name.clone());
+                continue;
+            }
+            // It stays, with another version of what it was built with.
+            let unsure: Vec<&str> = changed
+                .iter()
+                .filter(|f| {
+                    let before = installed.get(&f.name).map(|p| p.receipt.compatibility());
+                    f.compatibility == 0 || before != Some(f.compatibility)
+                })
+                .map(|f| f.name.as_str())
+                .collect();
+            if !unsure.is_empty() {
+                left.push(format!(
+                    "{name} stays at {} and uses {}, which changes: check that it still works",
+                    package.keg.version,
+                    unsure.join(", ")
+                ));
+            }
+        }
+        if more.is_empty() {
+            left.sort();
+            plan.warnings.extend(left);
+            for formula in chosen {
+                let step = step(index, system, &installed, &asked, mode, formula, &mut plan)?;
+                plan.steps.push(step);
+            }
+            return Ok(plan);
+        }
+        more.sort();
+        wanted.extend(more);
+        plan.already.clear();
+        plan.to_keep.clear();
+    }
+}
+
+fn step(
+    index: &Index,
+    system: &System<'_>,
+    installed: &HashMap<String, Installed>,
+    asked: &[String],
+    mode: Mode,
+    formula: BrewFormula,
+    plan: &mut Plan,
+) -> Result<Step, BrewError> {
+    if let Some(refusal) = refusal(&formula, system) {
+        return Err(if asked.contains(&formula.name) {
+            refusal
+        } else {
+            BrewError::Dependency {
+                name: formula.name.clone(),
+                of: asked.join(", "),
+                reason: refusal.to_string(),
+            }
+        });
+    }
+    if formula.is_deprecated(system.today) {
+        let why = formula.deprecated.as_ref().or(formula.disabled.as_ref());
+        plan.warnings.push(format!(
+            "{} is on its way out of Homebrew: it {}{}",
+            formula.name,
+            why.map(|w| w.because.as_str()).unwrap_or_default(),
+            why.and_then(|w| w.replacement.as_ref())
+                .map(|r| format!("; {r} replaces it"))
+                .unwrap_or_default()
+        ));
+    }
+    let here = installed.get(&formula.name);
+    let named = asked.contains(&formula.name) && mode != Mode::Upgrade;
+    let on_request = named || here.is_some_and(|h| h.receipt.on_request());
+    let mut family = Vec::new();
+    let mut linking = match here {
+        // As it is: someone may have unlinked it.
+        Some(here) if here.linked => Linking::Full,
+        Some(_) => Linking::OptOnly,
+        None if formula.keg_only.is_none() => Linking::Full,
+        None => Linking::OptOnly,
+    };
+    if linking == Linking::Full || (here.is_none() && on_request) {
+        let alias = |name: &str| match index.resolve(name) {
+            Ok(Lookup::Formula(formula)) => Some(formula.name),
+            _ => None,
+        };
+        family = link::family(&formula.name, &index.names()?, &alias);
+    }
+    if here.is_none()
+        && link::auto_link(
+            &formula.name,
+            on_request,
+            &family,
+            &|name| index.get(name).ok()??.keg_only,
+            &|name| installed.contains_key(name),
+        )
+    {
+        linking = Linking::Full;
+    }
+    let is_linked = |name: &str| installed.get(name).is_some_and(|p| p.linked);
+    let mut unlink = Vec::new();
+    if linking == Linking::Full {
+        for other in family {
+            let gives_way = formula.keg_only.is_some()
+                || index.get(&other)?.is_some_and(|f| f.keg_only.is_some());
+            if gives_way && is_linked(&other) {
+                unlink.push(other);
+            }
+        }
+        for (other, why) in &formula.conflicts {
+            if !is_linked(other) || unlink.contains(other) {
+                continue;
+            }
+            if asked.contains(&formula.name) && here.is_none() {
+                return Err(BrewError::Unavailable {
+                    name: formula.name.clone(),
+                    reason: format!(
+                        "it conflicts with {other}, which is installed ({why}): remove one of them, or `ferro brew unlink {other}`"
+                    ),
+                });
+            }
+            plan.warnings.push(format!(
+                "{} conflicts with {other} ({why}): its commands are not linked",
+                formula.name
+            ));
+            linking = Linking::OptOnly;
+        }
+    }
+    Ok(Step {
+        on_request,
+        replaces: here
+            .map(|h| h.keg.version.clone())
+            .filter(|v| *v != formula.version),
+        linking,
+        unlink,
+        formula,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_model::{Arch, Os, Platform};
+    use ferro_testkit::TempDir;
+
+    use super::*;
+    use crate::{Bottle, Catalog, Keg, Origin, Receipt, Retired};
+
+    struct Machine {
+        _dir: TempDir,
+        prefix: Prefix,
+        tag: Tag,
+        index: Index,
+        held: HashMap<String, String>,
+    }
+
+    fn formula(name: &str, version: &str, needs: &[&str]) -> BrewFormula {
+        BrewFormula {
+            name: name.into(),
+            version: version.into(),
+            dependencies: needs.iter().map(|n| (*n).to_owned()).collect(),
+            bottle: Some(Bottle {
+                sha256: "0".repeat(64),
+                cellar: ":any".into(),
+                tag: None,
+            }),
+            ..BrewFormula::default()
+        }
+    }
+
+    impl Machine {
+        fn new(formulas: Vec<BrewFormula>) -> Machine {
+            let dir = TempDir::new("brew-plan");
+            let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+            let path = dir.path().join("index.db");
+            let catalog = Catalog {
+                aliases: [("lib".to_owned(), "library".to_owned())].into(),
+                formulas,
+                ..Catalog::default()
+            };
+            Index::write(&path, &catalog, &tag).unwrap();
+            Machine {
+                prefix: Prefix::new(&dir.path().join("prefix")),
+                index: Index::open(&path, &tag).unwrap().unwrap(),
+                tag,
+                held: HashMap::new(),
+                _dir: dir,
+            }
+        }
+
+        fn has(&self, formula: &BrewFormula, on_request: bool) -> Keg {
+            let keg = self.prefix.keg(&formula.name, &formula.version);
+            std::fs::create_dir_all(&keg.path).unwrap();
+            let needs = formula.dependencies.iter();
+            let origin = Origin {
+                on_request,
+                dependencies: needs.map(|n| (n.clone(), "1".to_owned(), true)).collect(),
+                ..Origin::default()
+            };
+            Receipt::poured(formula, &origin).write(&keg.path).unwrap();
+            let target = Path::new("../Cellar")
+                .join(&formula.name)
+                .join(&formula.version);
+            std::fs::create_dir_all(self.prefix.root().join("opt")).unwrap();
+            std::os::unix::fs::symlink(target, self.prefix.opt(&formula.name)).unwrap();
+            keg
+        }
+
+        fn pin(&self, keg: &Keg) {
+            crate::pour::pin(&self.prefix, keg, true).unwrap();
+        }
+
+        fn plan(&self, names: &[&str], mode: Mode) -> Result<Plan, BrewError> {
+            let system = System {
+                prefix: &self.prefix,
+                tag: &self.tag,
+                needs: Needs::default(),
+                today: "2026-12-23",
+                command_line_tools: true,
+                held: self.held.clone(),
+            };
+            let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+            plan(&self.index, &system, &names, mode)
+        }
+    }
+
+    use std::path::Path;
+
+    fn steps(plan: &Plan) -> Vec<String> {
+        let name = |s: &Step| match &s.replaces {
+            Some(old) => format!("{} {old}>{}", s.formula.name, s.formula.version),
+            None => s.formula.name.clone(),
+        };
+        plan.steps.iter().map(name).collect()
+    }
+
+    #[test]
+    fn what_is_needed_comes_first_and_once() {
+        let machine = Machine::new(vec![
+            formula("tool", "2", &["library", "data"]),
+            formula("library", "2", &["data"]),
+            formula("data", "1", &[]),
+        ]);
+        let plan = machine.plan(&["tool", "lib"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["data", "library", "tool"]);
+        let asked: Vec<bool> = plan.steps.iter().map(|s| s.on_request).collect();
+        assert_eq!(asked, [false, true, true]);
+
+        machine.has(&formula("data", "1", &[]), false);
+        machine.has(&formula("library", "1", &["data"]), false);
+        let plan = machine.plan(&["tool", "data"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["library 1>2", "tool"]);
+        assert!(!plan.steps[0].on_request);
+        assert_eq!(plan.already, [("data".to_owned(), "1".to_owned())]);
+        assert_eq!(plan.to_keep, ["data"]);
+        let again = machine.plan(&["data"], Mode::Reinstall).unwrap();
+        assert_eq!(steps(&again), ["data"]);
+
+        assert!(matches!(
+            machine.plan(&["tool"], Mode::Upgrade),
+            Err(BrewError::NotInstalled { .. })
+        ));
+        assert!(matches!(
+            machine.plan(&["nothing"], Mode::Install),
+            Err(BrewError::Missing { .. })
+        ));
+    }
+
+    #[test]
+    fn programs_follow_the_library_they_use() {
+        let library = |version, compatibility| BrewFormula {
+            compatibility,
+            ..formula("library", version, &[])
+        };
+        let machine = Machine::new(vec![
+            library("2", 2),
+            formula("tool", "2", &["library"]),
+            formula("other", "2", &["library"]),
+            formula("current", "1", &["library"]),
+        ]);
+        machine.has(&library("1", 1), true);
+        machine.has(&formula("tool", "1", &["library"]), true);
+        let other = machine.has(&formula("other", "1", &["library"]), true);
+        machine.has(&formula("current", "1", &["library"]), true);
+        let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), ["library 1>2", "other 1>2", "tool 1>2"]);
+        assert!(plan.warnings.is_empty());
+
+        // Pinned: it stays, and that is said, since the library changed for real.
+        machine.pin(&other);
+        let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), ["library 1>2", "tool 1>2"]);
+        assert_eq!(plan.warnings.len(), 1, "{:?}", plan.warnings);
+        assert!(plan.warnings[0].starts_with("other stays at 1"));
+        let error = machine.plan(&["other"], Mode::Upgrade).unwrap_err();
+        assert!(error.to_string().contains("ferro unpin other"), "{error}");
+    }
+
+    #[test]
+    fn a_compatible_library_alarms_nobody() {
+        let library = |version| BrewFormula {
+            compatibility: 3,
+            ..formula("library", version, &[])
+        };
+        let machine = Machine::new(vec![library("2"), formula("tool", "2", &["library"])]);
+        machine.has(&library("1"), false);
+        let tool = machine.has(&formula("tool", "1", &["library"]), true);
+        machine.pin(&tool);
+        let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
+        assert_eq!((steps(&plan).len(), plan.warnings.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_held_package_is_never_replaced() {
+        let mut machine = Machine::new(vec![
+            formula("library", "2", &[]),
+            formula("database", "2", &["library"]),
+            formula("client", "1", &["database"]),
+        ]);
+        machine.has(&formula("library", "1", &[]), true);
+        machine.has(&formula("database", "1", &["library"]), true);
+        let why = "its data was made by version 1".to_owned();
+        machine.held.insert("database".to_owned(), why);
+        for name in ["database", "client"] {
+            let error = machine
+                .plan(&[name], Mode::Install)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("its data was made by version 1"), "{error}");
+        }
+        // Nor because of what it uses.
+        let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), ["library 1>2"]);
+        assert!(plan.warnings[0].starts_with("database stays at 1"));
+    }
+
+    #[test]
+    fn what_cannot_work_here_is_refused() {
+        let gone = Retired {
+            date: "2026-01-01".into(),
+            because: "is not maintained".into(),
+            replacement: Some("other".into()),
+        };
+        let machine = Machine::new(vec![
+            BrewFormula {
+                disabled: Some(gone.clone()),
+                ..formula("old", "1", &[])
+            },
+            BrewFormula {
+                deprecated: Some(gone),
+                ..formula("aging", "1", &[])
+            },
+            BrewFormula {
+                bottle: None,
+                ..formula("source", "1", &[])
+            },
+            BrewFormula {
+                pour_only_if: Some("default_prefix".into()),
+                ..formula("fixed", "1", &[])
+            },
+            formula("above", "1", &["fixed"]),
+        ]);
+        let refused = |name: &str| {
+            let error = machine.plan(&[name], Mode::Install).unwrap_err();
+            error.to_string()
+        };
+        assert!(refused("old").contains("use other instead"));
+        assert!(refused("source").contains("no compiled package"));
+        assert!(refused("fixed").contains("/home/linuxbrew/.linuxbrew"));
+        let error = refused("above");
+        assert!(
+            error.contains("fixed") && error.contains("above"),
+            "{error}"
+        );
+        let plan = machine.plan(&["aging"], Mode::Install).unwrap();
+        assert!(plan.warnings[0].contains("other replaces it"));
+    }
+
+    #[test]
+    fn packages_that_conflict_are_not_linked_together() {
+        let machine = Machine::new(vec![
+            formula("one", "1", &[]),
+            BrewFormula {
+                conflicts: vec![("one".into(), "both install `x`".into())],
+                ..formula("two", "1", &[])
+            },
+            formula("three", "1", &["two"]),
+        ]);
+        let one = machine.has(&formula("one", "1", &[]), true);
+        let place = machine.prefix.root().join("var/homebrew/linked");
+        std::fs::create_dir_all(&place).unwrap();
+        std::os::unix::fs::symlink(&one.path, place.join("one")).unwrap();
+        let error = machine.plan(&["two"], Mode::Install).unwrap_err();
+        assert!(
+            error.to_string().contains("ferro brew unlink one"),
+            "{error}"
+        );
+        let plan = machine.plan(&["three"], Mode::Install).unwrap();
+        assert_eq!(plan.steps[0].linking, Linking::OptOnly);
+        assert_eq!(plan.steps[1].linking, Linking::Full);
+        assert_eq!(plan.warnings.len(), 1);
+    }
+}

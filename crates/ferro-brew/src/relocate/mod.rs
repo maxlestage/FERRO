@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use regex::bytes::{Captures, Regex};
-use serde_json::Value;
 
 use crate::fs::{failed, relative};
 use crate::{BrewError, BrewFormula, Prefix, Tag};
@@ -61,13 +60,8 @@ fn system_perl(macos: u32) -> &'static str {
 
 impl Recipe {
     /// The recipe of the bottle of `formula` for `prefix`. Refuses a prefix it cannot
-    /// work in. `tab` is what the manifest of the bottle says of it.
-    pub fn new(
-        formula: &BrewFormula,
-        prefix: &Prefix,
-        tag: &Tag,
-        tab: Option<&Value>,
-    ) -> Result<Recipe, BrewError> {
+    /// work in.
+    pub fn new(formula: &BrewFormula, prefix: &Prefix, tag: &Tag) -> Result<Recipe, BrewError> {
         let refused = |problem: String| BrewError::Relocation {
             name: formula.name.clone(),
             problem,
@@ -90,20 +84,12 @@ impl Recipe {
             .as_ref()
             .ok_or_else(|| refused("it has no package for this system".to_owned()))?;
         let hard_coded = bottle.cellar.starts_with('/');
-        let padded = tab
-            .and_then(|t| t.get("padded_prefix"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let built = if padded {
-            padded_prefix(tag)
-        } else {
-            bottle
-                .cellar
-                .strip_suffix("/Cellar")
-                .filter(|_| hard_coded)
-                .unwrap_or(tag.default_prefix())
-                .to_owned()
-        };
+        let built = bottle
+            .cellar
+            .strip_suffix("/Cellar")
+            .filter(|_| hard_coded)
+            .unwrap_or(tag.default_prefix())
+            .to_owned();
         if root.starts_with(&format!("{built}/")) {
             return Err(refused(format!(
                 "a prefix inside {built} cannot work: use {built} itself, or another place"
@@ -117,39 +103,15 @@ impl Recipe {
                 limit: built.len(),
             });
         }
-        let dependencies: Vec<(String, bool)> = tab
-            .and_then(|t| t.get("runtime_dependencies"))
-            .and_then(Value::as_array)
-            .map(|list| {
-                let one = |d: &Value| {
-                    let name = d.get("full_name")?.as_str()?;
-                    let direct = d.get("declared_directly") == Some(&Value::Bool(true));
-                    Some((name.to_owned(), direct))
-                };
-                list.iter().filter_map(one).collect()
-            })
-            .unwrap_or_else(|| {
-                let names = formula.dependencies.iter();
-                names.map(|n| (n.clone(), true)).collect()
-            });
         // The Perl of the system, unless it asks for the other.
-        let own_perl = dependencies
-            .iter()
-            .any(|(n, direct)| n == "perl" && *direct);
+        let own_perl = formula.dependencies.iter().any(|d| d == "perl");
         let perl = match tag.macos() {
-            Some(macos) if !own_perl => {
-                let preferred = tab
-                    .and_then(|t| t["built_on"]["preferred_perl"].as_str())
-                    .filter(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
-                    .map(|v| format!("/usr/bin/perl{v}"))
-                    .filter(|p| Path::new(p).exists());
-                preferred.unwrap_or_else(|| system_perl(macos).to_owned())
-            }
+            Some(macos) if !own_perl => system_perl(macos).to_owned(),
             _ => format!("{root}/opt/perl/bin/perl"),
         };
-        let java = dependencies
+        let java = formula
+            .dependencies
             .iter()
-            .map(|(name, _)| name)
             .find(|name| {
                 name.strip_prefix("openjdk").is_some_and(|rest| {
                     rest.is_empty()
@@ -250,17 +212,6 @@ impl Recipe {
         }
         changed
     }
-}
-
-/// The longer prefix Homebrew prepares, for bottles that any prefix can hold.
-fn padded_prefix(tag: &Tag) -> String {
-    let arch = if tag.as_str().starts_with("arm64_") {
-        "arm64"
-    } else {
-        "x86_64"
-    };
-    let start = format!("{}/.brew-padded-{arch}", tag.default_prefix());
-    format!("{start:_<64}")
 }
 
 /// Changes every path of the package at `keg` (still aside, nobody uses it).

@@ -1,6 +1,8 @@
 //! Changes to files that can be undone, and the way Homebrew reads links.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
@@ -70,14 +72,17 @@ pub fn relative(from: &Path, target: &Path) -> PathBuf {
     out
 }
 
-/// Writes a file in one step, with the mode it had.
+/// Writes a file in one step, with the mode and the owner it had.
 pub fn write_atomically(path: &Path, content: &[u8]) -> Result<(), BrewError> {
+    use std::os::unix::fs::{MetadataExt, chown};
     let mut name = path.file_name().map(OsString::from).unwrap_or_default();
     name.push(format!(".ferro-{}", std::process::id()));
     let aside = path.with_file_name(name);
     let write = || -> io::Result<()> {
         fs::write(&aside, content)?;
         if let Ok(meta) = fs::metadata(path) {
+            // Only root can keep another owner.
+            let _ = chown(&aside, Some(meta.uid()), Some(meta.gid()));
             fs::set_permissions(&aside, meta.permissions())?;
         }
         fs::rename(&aside, path)
@@ -120,26 +125,99 @@ fn remove_tree(path: &Path) -> io::Result<()> {
     fs::remove_dir_all(path)
 }
 
-#[derive(Debug)]
+/// Copies the content of a file. A new file gets the mode of the source, as far as the
+/// user's umask allows; one that is there keeps its own.
+pub(crate) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut source = fs::File::open(from)?;
+    let mode = source.metadata()?.permissions().mode() & 0o777;
+    let mut target = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(to)?;
+    io::copy(&mut source, &mut target).map(drop)
+}
+
+/// Starts a program, again if it is "busy": another one, started at the same moment,
+/// holds for an instant the files that were being written.
+pub(crate) fn start<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..20 {
+        match attempt() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+    attempt()
+}
+
+/// Whether `path` is a file that can be run.
+pub(crate) fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum Undo {
-    /// A file or a link that was not there.
+    /// Something that was not there.
     Remove(PathBuf),
     /// A directory that was not there: removed if it is empty again.
     RemoveDir(PathBuf),
+    /// A link that was not there: removed if it still leads to `target`.
+    Unlink { path: PathBuf, target: PathBuf },
     /// A link that was there.
     Link { path: PathBuf, target: PathBuf },
     /// Something moved: `now` goes back to `before`.
     Move { before: PathBuf, now: PathBuf },
+    /// An empty directory that was there.
+    Dir { path: PathBuf, mode: u32 },
+}
+
+impl Undo {
+    /// As it is written in the file of the journal: a letter, then paths, each ended
+    /// by a NUL, which no path holds.
+    fn encode(&self) -> Vec<u8> {
+        let mode;
+        let (letter, paths): (u8, &[&Path]) = match self {
+            Undo::Remove(path) => (b'r', &[path]),
+            Undo::RemoveDir(path) => (b'd', &[path]),
+            Undo::Unlink { path, target } => (b'u', &[path, target]),
+            Undo::Link { path, target } => (b'l', &[path, target]),
+            Undo::Move { before, now } => (b'm', &[before, now]),
+            Undo::Dir { path, mode: bits } => {
+                mode = bits.to_string();
+                (b'e', &[path, Path::new(&mode)])
+            }
+        };
+        let mut line = vec![letter];
+        for path in paths {
+            line.extend_from_slice(path.as_os_str().as_bytes());
+            line.push(0);
+        }
+        line
+    }
 }
 
 /// What was done to the prefix, to undo it in reverse if the rest fails. What it
-/// replaces is kept in `backup` until [`Journal::commit`].
+/// replaces is kept aside until [`Journal::commit`].
+///
+/// Made by [`Journal::open`], it is also in a file, each change written before it is
+/// made: after an interruption, [`Journal::resume`] undoes it all the same.
 #[derive(Debug)]
 pub struct Journal {
     backup: PathBuf,
     next: usize,
     done: Vec<Undo>,
+    file: Option<fs::File>,
 }
+
+/// The name of the file, in the directory of the operation.
+const JOURNAL: &str = "journal";
+const UNDONE: u8 = b'-';
+const FINISHED: u8 = b'!';
 
 impl Journal {
     /// `backup`: a directory of its own, on the same disk as the prefix. Made when it
@@ -149,7 +227,116 @@ impl Journal {
             backup,
             next: 0,
             done: Vec::new(),
+            file: None,
         }
+    }
+
+    /// The journal of an operation on the package `name`, in `directory`, which is its
+    /// own.
+    pub fn open(directory: &Path, name: &str) -> Result<Journal, BrewError> {
+        fs::create_dir_all(directory).map_err(failed("create", directory))?;
+        let path = directory.join(JOURNAL);
+        let start = || {
+            let mut file = fs::File::create_new(&path)?;
+            file.write_all(name.as_bytes())?;
+            file.write_all(&[0])?;
+            Ok(file)
+        };
+        Ok(Journal {
+            file: Some(start().map_err(failed("write", &path))?),
+            ..Journal::new(directory.join("aside"))
+        })
+    }
+
+    /// The journal an interrupted operation left in `directory`: the package it was
+    /// about, and what is left to undo; `None` for it when it was finished.
+    pub fn resume(directory: &Path) -> Result<Option<(String, Option<Journal>)>, BrewError> {
+        let path = directory.join(JOURNAL);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failed("read", &path)(error)),
+        };
+        // The end may be missing: what it was about to say was not done.
+        let mut at = 0;
+        let field = |at: &mut usize| -> Option<PathBuf> {
+            let length = bytes.get(*at..)?.iter().position(|b| *b == 0)?;
+            let field = OsStr::from_bytes(&bytes[*at..*at + length]);
+            *at += length + 1;
+            Some(PathBuf::from(field))
+        };
+        let Some(name) = field(&mut at) else {
+            return Ok(None);
+        };
+        let name = name.to_string_lossy().into_owned();
+        let mut journal = Journal::new(directory.join("aside"));
+        let mut whole = at;
+        while let Some(letter) = bytes.get(at) {
+            at += 1;
+            let mut step = || {
+                Some(match letter {
+                    b'r' => Undo::Remove(field(&mut at)?),
+                    b'd' => Undo::RemoveDir(field(&mut at)?),
+                    b'u' => Undo::Unlink {
+                        path: field(&mut at)?,
+                        target: field(&mut at)?,
+                    },
+                    b'l' => Undo::Link {
+                        path: field(&mut at)?,
+                        target: field(&mut at)?,
+                    },
+                    b'm' => Undo::Move {
+                        before: field(&mut at)?,
+                        now: field(&mut at)?,
+                    },
+                    b'e' => Undo::Dir {
+                        path: field(&mut at)?,
+                        mode: field(&mut at)?.to_str()?.parse().ok()?,
+                    },
+                    _ => return None,
+                })
+            };
+            match *letter {
+                FINISHED => return Ok(Some((name, None))),
+                UNDONE => drop(journal.done.pop()),
+                _ => match step() {
+                    Some(step) => journal.done.push(step),
+                    None => break,
+                },
+            }
+            whole = at;
+        }
+        let reopen = || {
+            let file = fs::OpenOptions::new().append(true).open(&path)?;
+            file.set_len(whole as u64)?;
+            Ok(file)
+        };
+        journal.file = Some(reopen().map_err(failed("write", &path))?);
+        journal.next = journal.done.len();
+        Ok(Some((name, Some(journal))))
+    }
+
+    fn note(&mut self, line: &[u8]) -> io::Result<()> {
+        match &mut self.file {
+            Some(file) => file.write_all(line),
+            None => Ok(()),
+        }
+    }
+
+    /// Makes a change that `undo` undoes, once it is written that it is about to be.
+    fn change(&mut self, undo: Undo, change: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        #[cfg(test)]
+        interruption::point();
+        self.note(&undo.encode())?;
+        // Something of the user leaves its place: that must survive a power cut.
+        if let (Undo::Move { .. }, Some(file)) = (&undo, &self.file) {
+            file.sync_data()?;
+        }
+        change().inspect_err(|_| {
+            let _ = self.note(&[UNDONE]);
+        })?;
+        self.done.push(undo);
+        Ok(())
     }
 
     /// Creates a directory and those above it.
@@ -164,10 +351,9 @@ impl Journal {
             at = dir.parent();
         }
         for dir in missing.into_iter().rev() {
-            match fs::create_dir(&dir) {
-                Ok(()) => self.done.push(Undo::RemoveDir(dir)),
+            match self.change(Undo::RemoveDir(dir.clone()), || fs::create_dir(&dir)) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dir.is_dir() => {}
-                Err(e) => return Err(e),
+                other => other?,
             }
         }
         Ok(())
@@ -175,9 +361,11 @@ impl Journal {
 
     /// Creates a link holding exactly `target`; fails if something is there.
     pub fn symlink(&mut self, target: &Path, path: &Path) -> io::Result<()> {
-        std::os::unix::fs::symlink(target, path)?;
-        self.done.push(Undo::Remove(path.to_path_buf()));
-        Ok(())
+        let undo = Undo::Unlink {
+            path: path.to_path_buf(),
+            target: target.to_path_buf(),
+        };
+        self.change(undo, || std::os::unix::fs::symlink(target, path))
     }
 
     /// Takes away whatever is at `path`, to be put back if undone.
@@ -188,17 +376,20 @@ impl Journal {
             Err(e) => return Err(e),
         };
         if meta.is_symlink() {
-            let target = fs::read_link(path)?;
-            fs::remove_file(path)?;
-            self.done.push(Undo::Link {
+            let undo = Undo::Link {
                 path: path.to_path_buf(),
-                target,
-            });
-            return Ok(());
+                target: fs::read_link(path)?,
+            };
+            return self.change(undo, || fs::remove_file(path));
         }
         fs::create_dir_all(&self.backup)?;
-        let kept = self.backup.join(self.next.to_string());
-        self.next += 1;
+        let kept = loop {
+            let kept = self.backup.join(self.next.to_string());
+            self.next += 1;
+            if !present(&kept) {
+                break kept;
+            }
+        };
         self.rename(path, &kept)
     }
 
@@ -211,19 +402,26 @@ impl Journal {
                 .all(|entry| entry.file_name() == ".DS_Store")
         });
         if only_noise {
+            use std::os::unix::fs::PermissionsExt;
             let _ = fs::remove_file(path.join(".DS_Store"));
-            // Not undone: links put back make the directories they need.
-            let _ = fs::remove_dir(path);
+            let Ok(meta) = path.symlink_metadata() else {
+                return;
+            };
+            let undo = Undo::Dir {
+                path: path.to_path_buf(),
+                mode: meta.permissions().mode() & 0o7777,
+            };
+            let _ = self.change(undo, || fs::remove_dir(path));
         }
     }
 
+    /// Moves something to a place where there is nothing.
     pub fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        fs::rename(from, to)?;
-        self.done.push(Undo::Move {
+        let undo = Undo::Move {
             before: from.to_path_buf(),
             now: to.to_path_buf(),
-        });
-        Ok(())
+        };
+        self.change(undo, || fs::rename(from, to))
     }
 
     /// Writes a file; the one it replaces is kept until the end.
@@ -231,17 +429,21 @@ impl Journal {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(path).ok().map(|m| m.permissions().mode());
         self.remove(path)?;
-        fs::write(path, content)?;
-        self.done.push(Undo::Remove(path.to_path_buf()));
-        if let Some(mode) = mode {
-            fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-        }
-        Ok(())
+        self.change(Undo::Remove(path.to_path_buf()), || {
+            fs::write(path, content)?;
+            match mode {
+                Some(mode) => fs::set_permissions(path, fs::Permissions::from_mode(mode)),
+                None => Ok(()),
+            }
+        })
     }
 
     /// Something made by other means at `path`, to remove if undone.
     pub fn created(&mut self, path: &Path) {
-        self.done.push(Undo::Remove(path.to_path_buf()));
+        let undo = Undo::Remove(path.to_path_buf());
+        // Not written: it would only stay after an interruption.
+        let _ = self.note(&undo.encode());
+        self.done.push(undo);
     }
 
     /// Where it is now, for [`Journal::undo_to`].
@@ -249,56 +451,105 @@ impl Journal {
         self.done.len()
     }
 
-    /// Everything as it was, as far as it can be; what could not be is returned.
+    /// Everything as it was, as far as it can be; what could not be is returned, and
+    /// what was replaced is then still aside.
     pub fn undo(mut self) -> Vec<String> {
         let problems = self.undo_to(0);
-        let _ = remove_any(&self.backup);
+        if problems.is_empty() {
+            let _ = remove_any(&self.backup);
+        }
         problems
     }
 
     /// Undoes what was done since `mark`, and goes on from there.
     pub fn undo_to(&mut self, mark: usize) -> Vec<String> {
         let mut problems = Vec::new();
-        let mut attempt = |path: &Path, result: io::Result<()>| {
-            if let Err(error) = result {
-                problems.push(format!("{}: {error}", path.display()));
-            }
-        };
         while self.done.len() > mark {
             let Some(step) = self.done.pop() else { break };
-            match step {
-                Undo::Remove(path) => attempt(&path, remove_any(&path)),
-                Undo::RemoveDir(path) => {
-                    let _ = fs::remove_dir(&path);
-                }
-                Undo::Link { path, target } => {
-                    let restore = || {
-                        if let Some(parent) = path.parent() {
-                            fs::create_dir_all(parent)?;
-                        }
-                        remove_any(&path)?;
-                        std::os::unix::fs::symlink(&target, &path)
-                    };
-                    attempt(&path, restore());
-                }
-                Undo::Move { before, now } => {
-                    let restore = || {
-                        if let Some(parent) = before.parent() {
-                            fs::create_dir_all(parent)?;
-                        }
-                        remove_any(&before)?;
-                        fs::rename(&now, &before)
-                    };
-                    attempt(&before, restore());
-                }
+            if let Err((path, error)) = undo_one(&step) {
+                problems.push(format!("{}: {error}", path.display()));
             }
+            let _ = self.note(&[UNDONE]);
         }
         problems
     }
 
     /// It is done for good: what was replaced goes away.
-    pub fn commit(self) {
+    pub fn commit(mut self) {
+        let _ = self.note(&[FINISHED]);
+        if let Some(file) = &self.file {
+            let _ = file.sync_data();
+        }
         let _ = remove_any(&self.backup);
+    }
+}
+
+/// Undoes a change, which may not have been made or may be undone already.
+fn undo_one(step: &Undo) -> Result<(), (&Path, io::Error)> {
+    let parent = |path: &Path| path.parent().map_or(Ok(()), fs::create_dir_all);
+    let (path, result) = match step {
+        Undo::Remove(path) => (path, remove_any(path)),
+        Undo::RemoveDir(path) => {
+            let _ = fs::remove_dir(path);
+            (path, Ok(()))
+        }
+        Undo::Unlink { path, target } => {
+            let ours = fs::read_link(path).is_ok_and(|now| now == *target);
+            (path, if ours { fs::remove_file(path) } else { Ok(()) })
+        }
+        Undo::Link { path, target } => {
+            let restore = || {
+                parent(path)?;
+                remove_any(path)?;
+                std::os::unix::fs::symlink(target, path)
+            };
+            (path, restore())
+        }
+        Undo::Dir { path, mode } => {
+            use std::os::unix::fs::PermissionsExt;
+            let restore = || {
+                if path.is_dir() {
+                    return Ok(());
+                }
+                fs::create_dir_all(path)?;
+                fs::set_permissions(path, fs::Permissions::from_mode(*mode))
+            };
+            (path, restore())
+        }
+        Undo::Move { before, now } => {
+            let restore = || {
+                if !present(now) {
+                    return Ok(());
+                }
+                parent(before)?;
+                remove_any(before)?;
+                fs::rename(now, before)
+            };
+            (before, restore())
+        }
+    };
+    result.map_err(|error| (path.as_path(), error))
+}
+
+/// For the tests: a process that ends at a given change, as if it were killed.
+#[cfg(test)]
+pub(crate) mod interruption {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+    pub const CODE: i32 = 77;
+
+    pub fn after(changes: usize) {
+        LEFT.store(changes, Ordering::Relaxed);
+    }
+
+    pub fn point() {
+        if LEFT.load(Ordering::Relaxed) == usize::MAX {
+            return;
+        }
+        if LEFT.fetch_sub(1, Ordering::Relaxed) == 0 {
+            std::process::exit(CODE);
+        }
     }
 }
 
@@ -360,5 +611,100 @@ mod tests {
         journal.remove(&root.join("tree")).unwrap();
         journal.commit();
         assert!(!root.join("tree").exists() && !root.join("backup").exists());
+    }
+
+    /// Everything under `root`, in text.
+    fn picture(root: &Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                let what = if is_link(&path) {
+                    format!("-> {}", fs::read_link(&path).unwrap().display())
+                } else if path.is_dir() {
+                    stack.push(path.clone());
+                    "directory".to_owned()
+                } else {
+                    fs::read_to_string(&path).unwrap()
+                };
+                found.push(format!("{} {what}", path.display()));
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// The process killed at any moment, while it works or while it undoes: the file
+    /// of the journal cut anywhere, with the changes made up to there.
+    #[test]
+    fn an_interruption_at_any_moment_is_undone() {
+        let dir = TempDir::new("brew-interrupted");
+        let root = dir.path().join("prefix");
+        let operation = dir.path().join("operation");
+        let work = |stop: usize| -> Option<Journal> {
+            let mut left = stop;
+            let mut tick = move || {
+                left = left.checked_sub(1)?;
+                Some(())
+            };
+            let mut journal = Journal::open(&operation, "jq").unwrap();
+            let mut go = |journal: &mut Journal| -> Option<()> {
+                tick()?;
+                journal.write(&root.join("file"), b"new").unwrap();
+                tick()?;
+                journal.remove(&root.join("link")).unwrap();
+                tick()?;
+                journal.symlink(Path::new("x"), &root.join("link")).unwrap();
+                tick()?;
+                journal.remove(&root.join("tree")).unwrap();
+                tick()?;
+                journal.create_dir_all(&root.join("tree/a")).unwrap();
+                tick()?;
+                journal
+                    .rename(&root.join("file"), &root.join("tree/a/f"))
+                    .unwrap();
+                tick()
+            };
+            go(&mut journal);
+            Some(journal)
+        };
+        fs::create_dir_all(root.join("tree")).unwrap();
+        fs::write(root.join("file"), "old").unwrap();
+        fs::write(root.join("tree/inside"), "kept").unwrap();
+        std::os::unix::fs::symlink("file", root.join("link")).unwrap();
+        let before = picture(&root);
+        for stop in 0..=7 {
+            for undone in 0..12 {
+                drop(work(stop));
+                // Undone in part, and interrupted again.
+                let (name, journal) = Journal::resume(&operation).unwrap().unwrap();
+                assert_eq!(name, "jq");
+                let mut journal = journal.unwrap();
+                let mark = journal.mark().saturating_sub(undone);
+                assert_eq!(journal.undo_to(mark), Vec::<String>::new());
+                drop(journal);
+                let mut file = fs::OpenOptions::new()
+                    .append(true)
+                    .open(operation.join(JOURNAL))
+                    .unwrap();
+                // A line begun and not finished.
+                file.write_all(b"r/etc/pass").unwrap();
+                drop(file);
+                let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
+                assert_eq!(journal.unwrap().undo(), Vec::<String>::new());
+                assert_eq!(picture(&root), before, "stopped after {stop}, {undone}");
+                remove_any(&operation).unwrap();
+            }
+        }
+        // Finished: nothing to undo.
+        work(7).unwrap().commit();
+        let after = picture(&root);
+        let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
+        assert!(journal.is_none());
+        assert_eq!(picture(&root), after);
+        assert!(!operation.join("aside").exists());
+        // Never begun.
+        assert!(Journal::resume(&root).unwrap().is_none());
     }
 }

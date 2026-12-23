@@ -182,6 +182,13 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+    /// The packages of Homebrew, and Homebrew itself: install them, take over from it,
+    /// give it back. Every command of `brew` people use works here
+    #[command(arg_required_else_help = true)]
+    Brew {
+        #[command(subcommand)]
+        command: BrewCommand,
+    },
     /// Hold a package at its installed version (`node`, or `node@22` to check it)
     #[command(arg_required_else_help = true)]
     Pin { package: String },
@@ -1199,4 +1206,137 @@ mod tests {
             }
         ));
     }
+}
+
+/// `ferro brew …`, with the words of Homebrew.
+#[derive(Debug, Subcommand)]
+pub enum BrewCommand {
+    /// What FERRO finds of Homebrew here, and what it does with each package
+    Status,
+    /// Install packages, with all they need
+    #[command(arg_required_else_help = true)]
+    Install {
+        #[arg(required = true)]
+        packages: Vec<String>,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(long, visible_alias = "overwrite")]
+        force: bool,
+        /// Show what would be installed, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
+    /// Install packages again
+    #[command(arg_required_else_help = true)]
+    Reinstall {
+        #[arg(required = true)]
+        packages: Vec<String>,
+    },
+    /// Remove packages, with every version of them
+    #[command(visible_aliases = ["remove", "rm"], arg_required_else_help = true)]
+    Uninstall {
+        #[arg(required = true)]
+        packages: Vec<String>,
+        /// Remove even when other packages need it
+        #[arg(long, visible_alias = "ignore-dependencies")]
+        force: bool,
+    },
+    /// Upgrade packages to the version Homebrew publishes; none: all of them
+    Upgrade {
+        packages: Vec<String>,
+        /// Show what would be upgraded, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
+    /// Download the catalog of Homebrew again
+    Update,
+    /// List the installed packages, or the files of some
+    #[command(visible_alias = "ls")]
+    List {
+        packages: Vec<String>,
+        /// Show the versions
+        #[arg(long)]
+        versions: bool,
+    },
+    /// The installed packages nothing else needs
+    Leaves,
+    /// Show what is known about a package
+    #[command(visible_alias = "abv")]
+    Info { package: String },
+    /// Search the catalog of Homebrew
+    Search { query: String },
+    /// List the packages that have a newer version
+    Outdated,
+    /// All that a package needs, itself left out
+    Deps { package: String },
+    /// The installed packages that need this one
+    Uses { package: String },
+    /// Remove the dependencies nothing needs any more
+    Autoremove {
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
+    /// Remove the versions kept to go back to
+    Cleanup {
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
+    /// Go back to a version still there (the one before an upgrade)
+    Switch { package: String, version: String },
+    /// Hold packages at their version
+    #[command(arg_required_else_help = true)]
+    Pin { packages: Vec<String> },
+    /// Release pinned packages
+    #[command(arg_required_else_help = true)]
+    Unpin { packages: Vec<String> },
+    /// Put the commands and libraries of packages in the prefix
+    #[command(arg_required_else_help = true)]
+    Link {
+        packages: Vec<String>,
+        /// Replace the files in the way (they are kept aside)
+        #[arg(long, visible_alias = "overwrite")]
+        force: bool,
+    },
+    /// Take the commands and libraries of packages out of the prefix
+    #[command(arg_required_else_help = true)]
+    Unlink { packages: Vec<String> },
+    /// Do again what is done once a package is in place
+    #[command(arg_required_else_help = true)]
+    Postinstall { packages: Vec<String> },
+    /// Run packages in the background
+    Services {
+        #[command(subcommand)]
+        command: Option<BrewServicesCommand>,
+    },
+    /// Where the packages are, or where one is (also `--prefix`)
+    Prefix { package: Option<String> },
+    /// Where the versions of the packages are, or of one (also `--cellar`)
+    Cellar { package: Option<String> },
+    /// What to evaluate to have the packages on the PATH
+    Shellenv { shell: Option<String> },
+    /// Prepare the place where every package of Homebrew works, once, as root
+    Setup {
+        /// Run the command without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Put Homebrew itself aside: its command then calls FERRO; nothing is deleted
+    Retire {
+        /// Without asking, even if some things still use it
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Put Homebrew back as it was
+    Restore,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BrewServicesCommand {
+    /// The packages that run in the background, and what they are doing
+    List,
+    /// Start at once, and at each login
+    Start { package: String },
+    /// Stop, and no longer start at login
+    Stop { package: String },
+    /// Stop and start again
+    Restart { package: String },
 }

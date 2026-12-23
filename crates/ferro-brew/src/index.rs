@@ -11,7 +11,7 @@ use crate::api::{BrewFormula, Catalog};
 use crate::{BrewError, Tag};
 
 /// Changes with the tables below, or with what a formula holds.
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 2;
 
 /// What a name leads to.
 #[derive(Clone, PartialEq, Debug)]
@@ -39,6 +39,7 @@ pub struct Hit {
 pub struct Index {
     db: Connection,
     generated_at: i64,
+    homebrew_version: String,
 }
 
 fn failed(error: &rusqlite::Error) -> BrewError {
@@ -83,11 +84,15 @@ impl Index {
             if format != FORMAT {
                 return Ok(None);
             }
-            let (found, generated_at): (String, i64) =
-                db.query_row("SELECT tag, generated_at FROM catalog", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
+            let (found, generated_at, homebrew_version): (String, i64, String) =
+                db.query_row("SELECT tag, generated_at, homebrew FROM catalog", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                 })?;
-            Ok((found == tag.as_str()).then_some(Index { db, generated_at }))
+            Ok((found == tag.as_str()).then_some(Index {
+                db,
+                generated_at,
+                homebrew_version,
+            }))
         };
         // Damaged: as if it were not there, it is downloaded again.
         Ok(read().unwrap_or_else(|error| {
@@ -99,6 +104,11 @@ impl Index {
     /// When Homebrew made this catalog (seconds since 1970).
     pub fn generated_at(&self) -> i64 {
         self.generated_at
+    }
+
+    /// The version of Homebrew that made this catalog.
+    pub fn homebrew_version(&self) -> &str {
+        &self.homebrew_version
     }
 
     pub fn len(&self) -> Result<usize, BrewError> {
@@ -270,7 +280,8 @@ fn fill(path: &Path, catalog: &Catalog, tag: &Tag) -> rusqlite::Result<()> {
     // Written aside then moved: nothing to protect from a crash while it is made.
     db.execute_batch(
         "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;
-         CREATE TABLE catalog (tag TEXT NOT NULL, generated_at INTEGER NOT NULL);
+         CREATE TABLE catalog (tag TEXT NOT NULL, generated_at INTEGER NOT NULL,
+                               homebrew TEXT NOT NULL);
          CREATE TABLE formula (
              name TEXT PRIMARY KEY, version TEXT NOT NULL, description TEXT NOT NULL,
              usable INTEGER NOT NULL, disabled_on TEXT, data TEXT NOT NULL
@@ -285,8 +296,8 @@ fn fill(path: &Path, catalog: &Catalog, tag: &Tag) -> rusqlite::Result<()> {
     let transaction = db.transaction()?;
     {
         transaction.execute(
-            "INSERT INTO catalog VALUES (?1, ?2)",
-            rusqlite::params![tag.as_str(), catalog.generated_at],
+            "INSERT INTO catalog VALUES (?1, ?2, ?3)",
+            rusqlite::params![tag.as_str(), catalog.generated_at, catalog.homebrew_version],
         )?;
         let mut formula = transaction.prepare("INSERT INTO formula VALUES (?1,?2,?3,?4,?5,?6)")?;
         let mut command = transaction.prepare("INSERT OR IGNORE INTO command VALUES (?1,?2)")?;
