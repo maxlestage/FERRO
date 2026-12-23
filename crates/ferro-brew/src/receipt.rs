@@ -43,6 +43,25 @@ pub struct Need {
     pub direct: bool,
 }
 
+/// The names in a list of dependencies, and whether each is declared directly.
+pub(crate) fn needed(items: Option<&Value>) -> Vec<(String, bool)> {
+    let items = items.and_then(Value::as_array).into_iter().flatten();
+    items
+        .filter_map(|item| {
+            let name = item.as_str().or_else(|| item.get("full_name")?.as_str())?;
+            let direct = item.get("declared_directly") != Some(&Value::Bool(false));
+            Some((name.to_owned(), direct))
+        })
+        .collect()
+}
+
+/// Whether a receipt says that what it is about comes from no tap.
+pub(crate) fn no_tap(receipt: &Map<String, Value>) -> bool {
+    let source = receipt.get("source");
+    source.is_some_and(|s| s.get("tap") == Some(&Value::Null))
+        || receipt.get("tapped_from").is_some()
+}
+
 impl Receipt {
     /// The receipt of a keg; `None` when there is none, or when it cannot be read
     /// (said in the log).
@@ -199,7 +218,21 @@ impl Receipt {
             .collect()
     }
 
-    /// Where its formula comes from, in lower case; `None`: from a file.
+    /// What it needs to run, under the full names it was written with, and whether its
+    /// formula is known to name it itself: one it names otherwise (`openssl`) is not.
+    /// `None` when it does not say.
+    pub fn needed(&self) -> Option<Vec<(String, bool)>> {
+        let items = self.0.get("runtime_dependencies")?;
+        items.is_array().then(|| needed(Some(items)))
+    }
+
+    /// Whether its formula was a file. A receipt that says nothing of it is only old,
+    /// or damaged.
+    pub fn from_file(&self) -> bool {
+        self.tap().is_none() && no_tap(&self.0)
+    }
+
+    /// Where its formula comes from, in lower case; `None`: from a file, or unsaid.
     pub fn tap(&self) -> Option<String> {
         let old = self
             .string(&["tapped_from"])
@@ -235,12 +268,13 @@ impl Receipt {
 
     /// The [`BrewFormula::compatibility`] of the package `name` when this one was
     /// installed. Homebrew notes it here, and not in the receipt of `name` itself.
-    pub fn compatibility_of(&self, name: &str) -> Option<u32> {
+    pub fn compatibility_of(&self, is: impl Fn(&str) -> bool) -> Option<u32> {
         let needs = self.0.get("runtime_dependencies")?.as_array()?;
         let need = needs.iter().find(|need| {
             need.get("full_name")
                 .and_then(Value::as_str)
-                .is_some_and(|full| full.rsplit('/').next() == Some(name))
+                .and_then(|full| full.rsplit('/').next())
+                .is_some_and(&is)
         })?;
         u32::try_from(need.get("compatibility_version")?.as_u64()?).ok()
     }
@@ -345,8 +379,8 @@ mod tests {
         assert_eq!(value["runtime_dependencies"][0]["revision"], 2);
         assert_eq!(value["runtime_dependencies"][0]["pkg_version"], "6.9.10_2");
         assert_eq!(value["runtime_dependencies"][0]["bottle_rebuild"], 1);
-        assert_eq!(read.compatibility_of("oniguruma"), Some(4));
-        assert_eq!(read.compatibility_of("other"), None);
+        assert_eq!(read.compatibility_of(|n| n == "oniguruma"), Some(4));
+        assert_eq!(read.compatibility_of(|n| n == "other"), None);
         assert_eq!(read.tap().as_deref(), Some("homebrew/core"));
         assert!(read.on_request());
         assert_eq!((read.version_scheme(), read.compatibility()), (1, 3));

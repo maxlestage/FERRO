@@ -11,6 +11,7 @@ use ferro_brew::{BrewError, Installed, Lookup, Prefix, Survey, shellenv, survey}
 use ferro_registry::OFFICIAL_REGISTRY;
 
 use crate::brew::{home, today};
+use crate::graph::{self, Names};
 use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
 
 /// The packages of FERRO's own registry that Homebrew has under another name: FERRO's,
@@ -441,8 +442,11 @@ impl Ferro {
 
     /// The tree of what a package needs, or of what needs it.
     pub fn brew_tree(&self, name: &str, reverse: bool) -> Result<Tree, Error> {
-        let graph = crate::graph::homebrew(&self.brew_place()?.prefix, &[]);
-        Ok(graph.tree(&format!("homebrew/{name}"), reverse))
+        let prefix = self.brew_place()?.prefix;
+        let (installed, index) = (prefix.all(), self.brew_known()?);
+        let names = Names::new(&prefix, index.as_ref(), &installed, &[])?;
+        let graph = graph::homebrew(&names, &installed, &[])?;
+        Ok(graph.tree(&format!("homebrew/{name}"), reverse, false))
     }
 
     /// The shortest way from each package asked for down to this one.

@@ -11,13 +11,14 @@ fn graph(there: &[&str], links: &[&str]) -> Graph {
         version: Some("1.0".into()),
         ..GraphPackage::missing(id)
     });
-    let links = links.iter().map(|link| {
+    let links = links.iter().enumerate().map(|(place, link)| {
         let (from, to) = link.split_once('>').unwrap();
         Link {
             from: from.into(),
             to: to.into(),
             requirement: None,
             accepted: true,
+            place,
         }
     });
     Graph::new(packages.collect(), links.collect())
@@ -82,9 +83,9 @@ fn a_diamond_is_shared_and_drawn_once() {
         ],
     );
     assert_eq!(ids(graph.roots()), ["app"]);
-    let tree = drawn(&graph.tree("app", false));
+    let tree = drawn(&graph.tree("app", false, false));
     assert_eq!(tree, "app(left(base(deep)) right(base*))");
-    let tree = drawn(&graph.tree("deep", true));
+    let tree = drawn(&graph.tree("deep", true, false));
     assert_eq!(tree, "deep(base(left(app) right(app)))");
     let summary = graph.summary();
     let base = Shared {
@@ -94,6 +95,18 @@ fn a_diamond_is_shared_and_drawn_once() {
     };
     assert_eq!(summary.shared, [base]);
     assert!(summary.cycles.is_empty() && summary.missing.is_empty());
+
+    // `ferro why` marks what has nothing under it too.
+    let twice = |leaves| {
+        let tree = graph.tree("app", false, leaves);
+        let right = &tree.children[1].children[0];
+        assert_eq!(right.name, "base");
+        right.repeated
+    };
+    assert!(twice(true) && twice(false));
+    let bare = self::graph(&["a", "b", "c"], &["a>b", "a>c", "b>c"]);
+    assert_eq!(drawn(&bare.tree("a", false, true)), "a(b(c) c*)");
+    assert_eq!(drawn(&bare.tree("a", false, false)), "a(b(c) c)");
 
     let part = graph.around(&["left".to_owned()], false);
     assert_eq!(ids(&part.packages), ["base", "deep", "left"]);
@@ -110,7 +123,7 @@ fn a_circle_is_found_and_does_not_hang() {
     assert_eq!(summary.cycles, [vec!["a", "b", "c"], vec!["self"]]);
     // All are met, those in a circle too.
     assert_eq!(ids(graph.roots()), ["self", "top"]);
-    let tree = drawn(&graph.tree("a", false));
+    let tree = drawn(&graph.tree("a", false, false));
     assert_eq!(tree, "a(b(c(a* out)))");
     let shared = summary.shared.iter().find(|s| s.package == "b").unwrap();
     assert_eq!(shared.needed_by, 3);
@@ -129,7 +142,7 @@ fn what_is_missing_or_refused_is_told() {
         needed_by: vec!["app".into(), "other".into()],
     };
     assert_eq!(summary.missing, [missing]);
-    assert!(graph.tree("nowhere", false).version.is_none());
+    assert!(graph.tree("nowhere", false, false).version.is_none());
     assert_eq!(summary.refused.len(), 1);
     let refused = &summary.refused[0];
     assert_eq!(
@@ -137,9 +150,24 @@ fn what_is_missing_or_refused_is_told() {
         ("app", Some("<2"))
     );
 
+    // Of a part, what needs it outside is still said.
+    let part = graph.around(&["nowhere".to_owned()], false);
+    let summary = graph.summary().about(&part);
+    assert_eq!(summary.missing[0].needed_by, ["app", "other"]);
+    assert!(summary.refused.is_empty() && summary.shared.is_empty());
+    let part = graph.around(&["other".to_owned()], false);
+    assert_eq!(graph.summary().about(&part).refused[0].from, "app");
+
+    // Trees keep the order of the formula.
+    let part = own(&[package("z", "1.0.0", &["y", "x"])]);
+    assert_eq!(drawn(&part.tree("z", false, true)), "z(y x)");
+    assert_eq!(part.links[0].to, "x");
+
     // Without its formula, only the names are known.
     let mut old = package("old", "1.0.0", &[]);
     (old.formula, old.dependencies) = (None, vec!["library".into()]);
+    // `ferro conflict` says nothing of what it cannot read.
+    assert!(written(&old).is_none() && requirements(&old).len() == 1);
     let graph = own(&[old, package("library", "2.1.0", &[])]);
     assert!(graph.links[0].accepted && graph.links[0].requirement.is_none());
 }
@@ -173,11 +201,16 @@ fn the_origins_are_told_apart() {
         token: "tool".into(),
         version: Some("9".into()),
         on_request: true,
-        direct: vec!["user/tap/library".into()],
-        casks: vec!["lost".into()],
+        needed: Some([
+            vec![("user/tap/library".into(), true)],
+            vec![("lost".into(), true)],
+        ]),
         ..Cask::default()
     };
-    let graph = own(&[package("tool", "3.0.0", &[])]).and(homebrew(&prefix, &[cask]));
+    let (installed, casks) = (prefix.all(), [cask]);
+    let names = Names::new(&prefix, None, &installed, &casks).unwrap();
+    let theirs = homebrew(&names, &installed, &casks).unwrap();
+    let graph = own(&[package("tool", "3.0.0", &[])]).and(theirs);
     let origins = graph.packages.iter().map(|p| (p.id.as_str(), p.origin()));
     let expected = [
         ("homebrew/cask/lost", Some("homebrew cask")),
@@ -274,7 +307,7 @@ fn hundreds_of_packages_are_quick() {
     let start = std::time::Instant::now();
     assert_eq!(graph.summary().shared[0].needed_by, 599);
     assert_eq!(graph.roots().len(), 1);
-    graph.tree("p000", false);
+    graph.tree("p000", false, false);
     // Far more than it takes: a way tried again and again would never end.
     assert!(start.elapsed().as_secs() < 20);
 }

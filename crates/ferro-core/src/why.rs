@@ -123,7 +123,7 @@ impl Ferro {
                 },
             ));
         }
-        Ok(crate::graph::own(&packages).tree(name, reverse_tree))
+        Ok(crate::graph::own(&packages).tree(name, reverse_tree, true))
     }
 }
 

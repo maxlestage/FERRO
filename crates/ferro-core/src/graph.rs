@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Write as _};
 
 use ferro_brew::api::Retired;
+use ferro_brew::cask::CaskEntry;
 use ferro_brew::survey::Cask;
-use ferro_brew::{CaskLookup, Index, Lookup, Prefix};
+use ferro_brew::{CaskLookup, Index, Installed, Lookup, Prefix, caskroom, plan, valid_name};
 use ferro_model::{Dependency, InstalledPackage, parse_version};
 use serde::Serialize;
 
@@ -87,7 +88,8 @@ pub struct GraphPackage {
     pub version: Option<String>,
     pub source: Source,
     pub kind: Kind,
-    /// The registry it came from, or the source of Homebrew (`homebrew/core`).
+    /// The registry it came from, or the source of Homebrew (`homebrew/core`); `file`
+    /// for a formula file, `None` when nothing says it.
     pub registry: Option<String>,
     /// `false`: others need it, and it is not there.
     pub installed: bool,
@@ -151,6 +153,9 @@ pub struct Link {
     pub requirement: Option<String>,
     /// Whether the installed version is one of them.
     pub accepted: bool,
+    /// Its place among what `from` needs, as written there: trees keep that order.
+    #[serde(skip)]
+    pub place: usize,
 }
 
 /// A package several others need.
@@ -184,6 +189,21 @@ pub struct Summary {
     pub retired: Vec<Needed>,
 }
 
+impl Summary {
+    /// Only what is about the packages of `part`. What needs them is said in full, those
+    /// outside of `part` too.
+    pub fn about(mut self, part: &Graph) -> Summary {
+        let there = |id: &String| part.package(id).is_some();
+        self.shared.retain(|shared| there(&shared.package));
+        self.unneeded.retain(there);
+        self.cycles.retain(|cycle| cycle.iter().any(there));
+        self.missing.retain(|needed| there(&needed.package));
+        self.refused.retain(|link| there(&link.to));
+        self.retired.retain(|needed| there(&needed.package));
+        self
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
 pub struct Graph {
     /// By id.
@@ -211,7 +231,7 @@ pub(crate) fn reach<'a>(start: &str, ways: &Ways<'a>) -> BTreeSet<&'a str> {
 
 impl Graph {
     pub fn new(mut packages: Vec<GraphPackage>, mut links: Vec<Link>) -> Graph {
-        links.sort();
+        links.sort_by(|a, b| (&a.from, &a.to, a.place).cmp(&(&b.from, &b.to, b.place)));
         links.dedup_by(|a, b| a.from == b.from && a.to == b.to);
         let there: BTreeSet<&str> = packages.iter().map(|p| p.id.as_str()).collect();
         let missing: BTreeSet<&str> = links
@@ -247,7 +267,9 @@ impl Graph {
     /// What each needs; `reverse`: what needs each.
     pub(crate) fn ways(&self, reverse: bool) -> Ways<'_> {
         let mut ways = Ways::new();
-        for link in &self.links {
+        let mut links: Vec<&Link> = self.links.iter().collect();
+        links.sort_by_key(|link| (&link.from, link.place));
+        for link in links {
             let (from, to) = match reverse {
                 true => (&link.to, &link.from),
                 false => (&link.from, &link.to),
@@ -301,17 +323,23 @@ impl Graph {
         roots
     }
 
-    /// The tree of what a package needs (`reverse`: of what needs it).
-    pub fn tree(&self, id: &str, reverse: bool) -> Tree {
-        self.trees(&[id], reverse).remove(0)
+    /// The tree of what a package needs (`reverse`: of what needs it). `leaves`: also
+    /// marks what is there again and has nothing under it.
+    pub(crate) fn tree(&self, id: &str, reverse: bool, leaves: bool) -> Tree {
+        self.grown(&[id], reverse, leaves).remove(0)
     }
 
     /// The trees of several packages: what one shows is not shown again in the next.
     pub fn trees(&self, ids: &[&str], reverse: bool) -> Vec<Tree> {
+        self.grown(ids, reverse, false)
+    }
+
+    fn grown(&self, ids: &[&str], reverse: bool, leaves: bool) -> Vec<Tree> {
         fn grow<'a>(
             graph: &'a Graph,
             id: &'a str,
             ways: &Ways<'a>,
+            leaves: bool,
             seen: &mut BTreeSet<&'a str>,
         ) -> Tree {
             let below = ways.get(id).map_or(&[][..], Vec::as_slice);
@@ -324,16 +352,16 @@ impl Graph {
                     true => Vec::new(),
                     false => below
                         .iter()
-                        .map(|next| grow(graph, next, ways, seen))
+                        .map(|next| grow(graph, next, ways, leaves, seen))
                         .collect(),
                 },
-                repeated: repeated && !below.is_empty(),
+                repeated: repeated && (leaves || !below.is_empty()),
             }
         }
         let ways = self.ways(reverse);
         let mut seen = BTreeSet::new();
         ids.iter()
-            .map(|id| grow(self, id, &ways, &mut seen))
+            .map(|id| grow(self, id, &ways, leaves, &mut seen))
             .collect()
     }
 
@@ -548,17 +576,21 @@ fn mermaid(text: &str) -> String {
     out
 }
 
-/// What the formula of an installed package asks for, as it is written and as it is
-/// read; only names when FERRO did not keep the formula.
-pub(crate) fn requirements(package: &InstalledPackage) -> Vec<(String, Dependency)> {
-    let formula = package.formula.as_deref();
-    let formula = formula.and_then(|text| ferro_formula::parse(text, &package.name).ok());
-    let wanted = match &formula {
-        Some(formula) => &formula.dependencies.packages,
-        None => &package.dependencies,
-    };
+fn read(wanted: &[String]) -> Vec<(String, Dependency)> {
     let read = |text: &String| Some((text.clone(), Dependency::parse(text).ok()?));
     wanted.iter().filter_map(read).collect()
+}
+
+/// What the formula of an installed package asks for, as it is written and as it is
+/// read; `None` when FERRO did not keep the formula.
+pub(crate) fn written(package: &InstalledPackage) -> Option<Vec<(String, Dependency)>> {
+    let formula = ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()?;
+    Some(read(&formula.dependencies.packages))
+}
+
+/// The same; only names when FERRO did not keep the formula.
+pub(crate) fn requirements(package: &InstalledPackage) -> Vec<(String, Dependency)> {
+    written(package).unwrap_or_else(|| read(&package.dependencies))
 }
 
 /// FERRO's own packages.
@@ -577,7 +609,7 @@ pub(crate) fn own(installed: &[InstalledPackage]) -> Graph {
             explicit: package.explicit,
             ..GraphPackage::missing(&package.name)
         });
-        for (_, wanted) in requirements(package) {
+        for (place, (_, wanted)) in requirements(package).into_iter().enumerate() {
             let name = wanted.name.as_str();
             let version = versions.get(name).and_then(|v| parse_version(v).ok());
             links.push(Link {
@@ -585,33 +617,217 @@ pub(crate) fn own(installed: &[InstalledPackage]) -> Graph {
                 to: name.to_owned(),
                 accepted: version.is_none_or(|v| wanted.accepts(&v)),
                 requirement: wanted.req.map(|req| req.to_string()),
+                place,
             });
         }
     }
     Graph::new(packages, links)
 }
 
-/// The packages of Homebrew in `prefix`, and these applications.
-pub(crate) fn homebrew(prefix: &Prefix, casks: &[Cask]) -> Graph {
-    let link = |from: &str, to: String| Link {
-        from: from.to_owned(),
-        to,
-        requirement: None,
-        accepted: true,
-    };
-    // `user/repo/name` is installed as `name`.
-    let short = |name: &String| name.rsplit('/').next().unwrap_or(name).to_owned();
-    let mut packages = Vec::new();
-    let mut links = Vec::new();
-    for package in prefix.all() {
-        let id = format!("homebrew/{}", package.keg.name);
-        for name in prefix.direct_dependencies(&package) {
-            links.push(link(&id, format!("homebrew/{name}")));
+/// What is installed under each name of Homebrew: the name of a receipt, of the catalog or
+/// of a person may be an alias or a former one. Every name goes through here before it is
+/// compared with another, or drawn.
+pub(crate) struct Names<'a> {
+    prefix: &'a Prefix,
+    index: Option<&'a Index>,
+    packages: BTreeSet<&'a str>,
+    casks: BTreeSet<&'a str>,
+    /// The former names packages still have here, by those of the catalog.
+    former: BTreeMap<String, &'a str>,
+}
+
+impl<'a> Names<'a> {
+    pub fn new(
+        prefix: &'a Prefix,
+        index: Option<&'a Index>,
+        packages: &'a [Installed],
+        casks: &'a [Cask],
+    ) -> Result<Names<'a>, Error> {
+        let mut names = Names {
+            prefix,
+            index,
+            packages: packages.iter().map(|p| p.keg.name.as_str()).collect(),
+            casks: casks.iter().map(|c| c.token.as_str()).collect(),
+            former: BTreeMap::new(),
+        };
+        if let Some(index) = index {
+            let known = index.names()?;
+            for package in packages.iter().filter(|p| plan::is_published(p)) {
+                let name = package.keg.name.as_str();
+                if known.binary_search_by(|n| n.as_str().cmp(name)).is_err()
+                    && let Lookup::Renamed { formula, .. } = index.resolve(name)?
+                {
+                    names.former.insert(formula.name, name);
+                }
+            }
         }
-        let tap = package.receipt.tap();
+        Ok(names)
+    }
+
+    /// The id of the package `name`, which can be `user/repo/name`: the one installed
+    /// under any of its names, or else the one of the catalog.
+    pub fn package(&self, name: &str) -> Result<String, Error> {
+        let id = |name: &str| format!("homebrew/{name}");
+        // `user/repo/name` is installed as `name`.
+        let short = name.rsplit('/').next().unwrap_or(name);
+        let here = self.prefix.current_name(short.to_owned());
+        if self.packages.contains(here.as_str()) || !valid_name(short) {
+            return Ok(id(&here));
+        }
+        if let Some(keg) = self.prefix.owner(&self.prefix.opt(short))
+            && self.packages.contains(keg.name.as_str())
+        {
+            return Ok(id(&keg.name));
+        }
+        // The catalog is about homebrew/core only.
+        let foreign = name.contains('/') && !name.starts_with("homebrew/core/");
+        let Some(index) = self.index.filter(|_| !foreign) else {
+            return Ok(id(&here));
+        };
+        Ok(match index.resolve(short)? {
+            Lookup::Formula(f) | Lookup::Renamed { formula: f, .. } => {
+                let there = self.packages.contains(f.name.as_str());
+                match self.former.get(&f.name).filter(|_| !there) {
+                    Some(former) => id(former),
+                    None => id(&f.name),
+                }
+            }
+            Lookup::Cask(token) if self.casks.contains(token.as_str()) => {
+                id(&format!("cask/{token}"))
+            }
+            _ => id(&here),
+        })
+    }
+
+    /// The same for the cask `name`.
+    pub fn cask(&self, name: &str) -> Result<String, Error> {
+        let id = |token: &str| format!("homebrew/cask/{token}");
+        let short = name.rsplit('/').next().unwrap_or(name);
+        let here = caskroom::current_name(self.prefix, short);
+        let foreign = name.contains('/') && !name.starts_with("homebrew/cask/");
+        let Some(index) = self.index.filter(|_| !foreign) else {
+            return Ok(id(&here));
+        };
+        if self.casks.contains(here.as_str()) {
+            return Ok(id(&here));
+        }
+        Ok(match index.resolve_cask(short)? {
+            CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
+                let mut called = std::iter::once(&cask.token).chain(&cask.old_tokens);
+                let there = called.find(|token| self.casks.contains(token.as_str()));
+                id(there.unwrap_or(&cask.token))
+            }
+            CaskLookup::Formula(name) => {
+                let package = self.package(&name)?;
+                match self.is_installed(&package) {
+                    true => package,
+                    false => id(&here),
+                }
+            }
+            CaskLookup::Unknown => id(&here),
+        })
+    }
+
+    pub fn is_installed(&self, id: &str) -> bool {
+        let name = id.strip_prefix("homebrew/").unwrap_or(id);
+        match name.strip_prefix("cask/") {
+            Some(token) => self.casks.contains(token),
+            None => self.packages.contains(name),
+        }
+    }
+
+    /// The ids of what a package needs, as its receipt has them, and whether its formula
+    /// is known to name each itself; `None` when it does not say.
+    pub fn needed(&self, package: &Installed) -> Result<Option<Vec<(String, bool)>>, Error> {
+        let Some(needed) = package.receipt.needed() else {
+            return Ok(None);
+        };
+        let ids = needed.into_iter();
+        let ids = ids.map(|(name, direct)| Ok((self.package(&name)?, direct)));
+        ids.collect::<Result<_, Error>>().map(Some)
+    }
+
+    /// The same for a cask: packages, then casks.
+    pub fn cask_needed(&self, cask: &Cask) -> Result<Option<Vec<(String, bool)>>, Error> {
+        let Some([packages, casks]) = &cask.needed else {
+            return Ok(None);
+        };
+        let mut ids = Vec::new();
+        for (name, direct) in packages {
+            ids.push((self.package(name)?, *direct));
+        }
+        for (name, direct) in casks {
+            ids.push((self.cask(name)?, *direct));
+        }
+        Ok(Some(ids))
+    }
+
+    /// What the catalog says a package of Homebrew's own needs.
+    fn published(&self, package: &Installed) -> Result<Vec<(String, bool)>, Error> {
+        let name = package.keg.name.as_str();
+        let Some(index) = self.index.filter(|_| plan::is_published(package)) else {
+            return Ok(Vec::new());
+        };
+        let formula = match index.resolve(name)? {
+            Lookup::Formula(formula) if formula.name == name => formula,
+            Lookup::Renamed { formula, .. } => formula,
+            _ => return Ok(Vec::new()),
+        };
+        let needs = formula.dependencies.iter();
+        needs.map(|need| Ok((self.package(need)?, true))).collect()
+    }
+
+    /// What the catalog says a cask of Homebrew's own needs.
+    pub fn cask_published(&self, cask: &Cask) -> Result<Vec<(String, bool)>, Error> {
+        let Some(index) = self.index.filter(|_| cask.is_published()) else {
+            return Ok(Vec::new());
+        };
+        let entry = match index.resolve_cask(&cask.token)? {
+            CaskLookup::Cask(entry) | CaskLookup::Renamed { cask: entry, .. } => entry,
+            _ => return Ok(Vec::new()),
+        };
+        Ok(self
+            .cask_entry(&entry)?
+            .into_iter()
+            .map(|id| (id, true))
+            .collect())
+    }
+
+    /// The ids of what a cask of the catalog needs.
+    pub fn cask_entry(&self, entry: &CaskEntry) -> Result<Vec<String>, Error> {
+        let mut ids = Vec::new();
+        for name in &entry.depends_on.formulas {
+            ids.push(self.package(name)?);
+        }
+        for name in &entry.depends_on.casks {
+            ids.push(self.cask(name)?);
+        }
+        Ok(ids)
+    }
+}
+
+/// These packages of Homebrew, and these applications. What a receipt says nothing of is
+/// taken from the catalog, as `ferro autoremove` does.
+pub(crate) fn homebrew(
+    names: &Names<'_>,
+    installed: &[Installed],
+    casks: &[Cask],
+) -> Result<Graph, Error> {
+    let mut packages = Vec::new();
+    let mut needs: Vec<(String, Vec<(String, bool)>)> = Vec::new();
+    for package in installed {
+        let id = format!("homebrew/{}", package.keg.name);
+        let needed = names.needed(package)?;
+        needs.push((
+            id.clone(),
+            needed.map_or_else(|| names.published(package), Ok)?,
+        ));
         packages.push(GraphPackage {
-            version: Some(package.keg.version),
-            registry: Some(tap.unwrap_or_else(|| "homebrew/core".to_owned())),
+            version: Some(package.keg.version.clone()),
+            registry: match package.receipt.from_file() {
+                true => Some("file".to_owned()),
+                false => package.receipt.tap(),
+            },
             installed: true,
             explicit: package.receipt.on_request(),
             pinned: package.pinned.is_some(),
@@ -620,24 +836,65 @@ pub(crate) fn homebrew(prefix: &Prefix, casks: &[Cask]) -> Graph {
     }
     for cask in casks {
         let id = format!("homebrew/cask/{}", cask.token);
-        for name in &cask.direct {
-            let name = prefix.current_name(short(name));
-            links.push(link(&id, format!("homebrew/{name}")));
-        }
-        for name in &cask.casks {
-            links.push(link(&id, format!("homebrew/cask/{}", short(name))));
-        }
-        let tap = cask.tap.clone();
+        let needed = names.cask_needed(cask)?;
+        needs.push((
+            id.clone(),
+            needed.map_or_else(|| names.cask_published(cask), Ok)?,
+        ));
         packages.push(GraphPackage {
             version: cask.version.clone(),
-            registry: Some(tap.unwrap_or_else(|| "homebrew/cask".to_owned())),
+            registry: match cask.from_file {
+                true => Some("file".to_owned()),
+                false => cask.tap.clone(),
+            },
             installed: true,
             explicit: cask.on_request,
             pinned: cask.pinned.is_some(),
             ..GraphPackage::missing(&id)
         });
     }
-    Graph::new(packages, links)
+    Ok(Graph::new(packages, linked(&needs)))
+}
+
+/// The links of what receipts say. What a formula names by an alias is not said to be
+/// named by it: what no link leads to is needed by the package itself.
+fn linked(needs: &[(String, Vec<(String, bool)>)]) -> Vec<Link> {
+    let mut ways = Ways::new();
+    for (from, needed) in needs {
+        let direct = needed.iter().filter(|(to, direct)| *direct && to != from);
+        ways.insert(from, direct.map(|(to, _)| to.as_str()).collect());
+    }
+    let count: BTreeMap<&str, usize> = needs
+        .iter()
+        .map(|(id, needed)| (id.as_str(), needed.len()))
+        .collect();
+    // Those that need the least first: what they lead to is known when others need them.
+    let mut order: Vec<_> = needs.iter().collect();
+    order.sort_by_key(|(_, needed)| needed.len());
+    for (from, needed) in order {
+        let mut met = reach(from, &ways);
+        let mut left: Vec<&str> = needed.iter().map(|(to, _)| to.as_str()).collect();
+        left.retain(|to| to != from && !met.contains(to));
+        // Those that need the most first: they lead to others.
+        left.sort_by_key(|to| std::cmp::Reverse(count.get(to).copied()));
+        for to in left {
+            if met.insert(to) {
+                met.extend(reach(to, &ways));
+                ways.entry(from).or_default().push(to);
+            }
+        }
+    }
+    let mut links = Vec::new();
+    for (from, needed) in ways {
+        links.extend(needed.into_iter().enumerate().map(|(place, to)| Link {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            requirement: None,
+            accepted: true,
+            place,
+        }));
+    }
+    links
 }
 
 /// What Homebrew says of a package on its way out, on `today`.
@@ -685,33 +942,45 @@ fn retirement(
     index: &Index,
     today: &str,
 ) -> Result<Option<Retirement>, Error> {
-    let unknown = || gone("is not in Homebrew's catalog any more".to_owned(), None);
     let registry = package.registry.as_deref();
+    let ours = match package.kind {
+        Kind::Package => "homebrew/core",
+        Kind::Cask => "homebrew/cask",
+    };
+    // What comes from another source, or a file, is another package. When nothing says
+    // where it comes from, it is taken for Homebrew's, as for an upgrade; but not to be in
+    // its catalog proves nothing then.
+    if registry.is_some_and(|registry| registry != ours) {
+        return Ok(None);
+    }
+    let gone = |because: &str, replacement: Option<String>| {
+        let gone = gone(because.to_owned(), replacement);
+        gone.filter(|_| registry.is_some())
+    };
+    let unknown = || gone("is not in Homebrew's catalog any more", None);
     Ok(match package.kind {
-        // Those of another source are not compared with Homebrew's.
-        Kind::Package if registry == Some("homebrew/core") => match index.resolve(&package.name)? {
+        Kind::Package => match index.resolve(&package.name)? {
+            // An alias leads to another package.
+            Lookup::Formula(f) if f.name != package.name => None,
             Lookup::Formula(f) | Lookup::Renamed { formula: f, .. } => {
                 leaving(f.deprecated, f.disabled, today)
             }
             Lookup::Cask(token) => gone(
-                "is an application for Homebrew now".to_owned(),
+                "is an application for Homebrew now",
                 Some(format!("homebrew/cask/{token}")),
             ),
             Lookup::Unknown => unknown(),
         },
-        Kind::Cask if registry == Some("homebrew/cask") => {
-            match index.resolve_cask(&package.name)? {
-                CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
-                    leaving(cask.deprecated, cask.disabled, today)
-                }
-                CaskLookup::Formula(name) => gone(
-                    "is a package for Homebrew now".to_owned(),
-                    Some(format!("homebrew/{name}")),
-                ),
-                CaskLookup::Unknown => unknown(),
+        Kind::Cask => match index.resolve_cask(&package.name)? {
+            CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
+                leaving(cask.deprecated, cask.disabled, today)
             }
-        }
-        _ => None,
+            CaskLookup::Formula(name) => gone(
+                "is a package for Homebrew now",
+                Some(format!("homebrew/{name}")),
+            ),
+            CaskLookup::Unknown => unknown(),
+        },
     })
 }
 
@@ -741,17 +1010,24 @@ impl Ferro {
                 );
             }
         }
-        let theirs = |name: &String| graph.package(name).is_none();
-        if !self.brew_enabled() || !(self.brew_adopted()? || named.iter().any(theirs)) {
+        let theirs = |name: &String| graph.package(name).is_none_or(|p| !p.installed);
+        let adopted = self.brew_adopted()?;
+        if !self.brew_enabled() || !(adopted || named.iter().any(theirs)) {
             return Ok(graph.marked(&unneeded));
         }
-        let mut homebrew = homebrew(&self.brew_place()?.prefix, &self.cask_list()?);
-        if homebrew.is_empty() {
+        let prefix = self.brew_place()?.prefix;
+        let (installed, casks) = (prefix.all(), self.cask_list()?);
+        if installed.is_empty() && casks.is_empty() {
             return Ok(graph.marked(&unneeded));
         }
-        let orphans = self.brew_orphans()?.into_iter();
-        unneeded.extend(orphans.map(|p| format!("homebrew/{}", p.keg.name)));
         let index = self.brew_known()?;
+        let names = Names::new(&prefix, index.as_ref(), &installed, &casks)?;
+        let mut homebrew = homebrew(&names, &installed, &casks)?;
+        // `ferro autoremove` leaves a Homebrew alone that FERRO does not take care of.
+        if adopted {
+            let orphans = self.brew_orphans()?.into_iter();
+            unneeded.extend(orphans.map(|p| format!("homebrew/{}", p.keg.name)));
+        }
         if let Some(index) = &index {
             let today = today();
             for package in homebrew.packages.iter_mut().filter(|p| p.installed) {
@@ -765,8 +1041,10 @@ impl Ferro {
 
     /// The id in `graph` of a package given by any of its names.
     pub fn graph_id(&self, graph: &Graph, name: &str) -> Result<String, Error> {
-        if graph.package(name).is_some() {
-            return Ok(name.to_owned());
+        let there = |id: &String| graph.package(id).is_some_and(|p| p.installed);
+        let own = name.to_owned();
+        if there(&own) {
+            return Ok(own);
         }
         let homebrew = name.strip_prefix("homebrew/");
         if homebrew.is_some() && !self.brew_enabled() {
@@ -782,8 +1060,16 @@ impl Ferro {
             ids.push(format!("homebrew/cask/{}", cask.token));
         }
         // One that others need, and that is not there.
-        ids.push(format!("homebrew/{name}"));
-        let found = ids.into_iter().find(|id| graph.package(id).is_some());
+        ids.push(own);
+        if self.brew_enabled() && valid_name(token) {
+            let prefix = self.brew_place()?.prefix;
+            let index = self.brew_known()?;
+            let names = Names::new(&prefix, index.as_ref(), &[], &[])?;
+            ids.extend([names.package(token)?, names.cask(token)?]);
+        }
+        let found = ids.iter().find(|id| there(id));
+        let found = found.or_else(|| ids.iter().find(|id| graph.package(id).is_some()));
+        let found = found.cloned();
         found.ok_or_else(|| {
             Error::Install(ferro_installer::InstallError::NotInstalled {
                 name: name.to_owned(),

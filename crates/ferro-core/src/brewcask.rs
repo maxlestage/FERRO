@@ -358,7 +358,8 @@ impl Ferro {
         }
         let token = name.strip_prefix("homebrew/cask/").unwrap_or(name);
         let place = self.brew_place()?;
-        if let Some(cask) = caskroom::installed(&place.prefix, token) {
+        let current = caskroom::current_name(&place.prefix, token);
+        if let Some(cask) = caskroom::installed(&place.prefix, &current) {
             return Ok(Some(cask));
         }
         let Some(index) = self.brew_known()? else {
@@ -440,8 +441,7 @@ impl Ferro {
         let mut outdated = Vec::new();
         for installed in self.cask_list()? {
             // Those of another source are not compared with Homebrew's.
-            let ours = installed.tap.as_deref();
-            if ours.is_some_and(|tap| tap != "homebrew/cask") {
+            if !installed.is_published() {
                 continue;
             }
             let entry = match index.resolve_cask(&installed.token)? {
@@ -475,15 +475,25 @@ impl Ferro {
         mode: Mode,
         options: &CaskOptions,
     ) -> Result<CaskPlan, Error> {
+        self.cask_plan_with(&self.brew_index()?, names, mode, options)
+    }
+
+    /// The same with this catalog, without any network.
+    pub(crate) fn cask_plan_with(
+        &self,
+        index: &Index,
+        names: &[String],
+        mode: Mode,
+        options: &CaskOptions,
+    ) -> Result<CaskPlan, Error> {
         let place = self.brew_place()?;
-        let index = self.brew_index()?;
         let ground = self.cask_ground(options.clone())?;
         let languages = languages(ground.linux);
         let mut plan = CaskPlan::default();
         let mut wanted: Vec<String> = names.to_vec();
         let all = names.is_empty() && mode == Mode::Upgrade;
         if all {
-            for cask in self.cask_outdated(options.greedy)? {
+            for cask in self.cask_outdated_in(index, options.greedy)? {
                 match cask.pinned {
                     true => plan.warnings.push(format!(
                         "{} is pinned at {}: left alone",
@@ -494,7 +504,7 @@ impl Ferro {
             }
         }
         for name in &wanted {
-            match self.cask_steps(&place, &index, &ground, &languages, name, mode, &mut plan) {
+            match self.cask_steps(&place, index, &ground, &languages, name, mode, &mut plan) {
                 Err(error) if all => plan.warnings.push(error.to_string()),
                 result => result?,
             }
@@ -508,16 +518,16 @@ impl Ferro {
                 }
             }
         }
-        plan.packages = self.brew_plan_needed(&needed)?;
+        plan.packages = self.brew_plan_needed(index, &needed)?;
         Ok(plan)
     }
 
     /// Packages that something needs: not asked for by name.
-    fn brew_plan_needed(&self, names: &[String]) -> Result<Plan, Error> {
+    fn brew_plan_needed(&self, index: &Index, names: &[String]) -> Result<Plan, Error> {
         if names.is_empty() {
             return Ok(Plan::default());
         }
-        let mut plan = self.brew_plan(names, Mode::Install)?;
+        let mut plan = self.brew_plan_with(index, names, Mode::Install)?;
         for step in &mut plan.steps {
             step.on_request = false;
         }
@@ -695,7 +705,7 @@ impl Ferro {
             }
         }
         if !tools.is_empty() {
-            let tools = self.brew_plan_needed(&tools)?;
+            let tools = self.brew_plan_needed(&self.brew_index()?, &tools)?;
             self.brew_install(&tools, false, progress)?;
         }
         let place = self.brew_place()?;

@@ -1,7 +1,7 @@
 use ferro_testkit::{TempDir, TestServer, publish_tool};
 
 use super::*;
-use crate::{InstallOptions, Paths, Silent, Target};
+use crate::{CaskOptions, InstallOptions, Paths, Silent, Target};
 
 struct World {
     dir: TempDir,
@@ -69,14 +69,14 @@ fn an_upgrade_tells_what_becomes_of_those_that_use_it() {
     world.publish("moving", "1.0.0", &["library", "dropped"]);
     world.installed(&["strict", "top", "moving"]);
     let ferro = world.ferro();
-    let nothing = ferro.upgrade_impact(&[]).unwrap();
+    let nothing = ferro.upgrade_impact(&[], &CaskOptions::default()).unwrap();
     assert_eq!(nothing, UpgradeImpact::default());
 
     world.publish("library", "2.0.0", &[]);
     world.publish("extra", "1.0.0", &[]);
     world.publish("moving", "1.1.0", &["library >=2", "extra"]);
     let ferro = world.ferro();
-    let impact = ferro.upgrade_impact(&[]).unwrap();
+    let impact = ferro.upgrade_impact(&[], &CaskOptions::default()).unwrap();
     let change = |name: &str| impact.changes.iter().find(|c| c.package == name).unwrap();
     let library = change("library");
     assert!(library.major && library.needed_by.is_empty());
@@ -88,8 +88,9 @@ fn an_upgrade_tells_what_becomes_of_those_that_use_it() {
     let accepts = |requirement: Option<&str>| Effect::Accepts {
         requirement: requirement.map(Into::into),
     };
-    // `top` only uses it through `free`, which stays: it sees nothing of it.
-    assert_eq!(users.len(), 3);
+    // `top` only uses it through `free`, which stays: it asks nothing of it.
+    assert_eq!(users.len(), 4);
+    assert_eq!(users[3], ("top", &Effect::Through));
     assert_eq!(users[0], ("free", &accepts(None)));
     assert_eq!(users[1].0, "moving");
     assert_eq!(*users[1].1, Effect::Upgraded { to: "1.1.0".into() });
@@ -109,7 +110,9 @@ fn an_upgrade_tells_what_becomes_of_those_that_use_it() {
     );
 
     // Asked for alone, `moving` brings the library it needs.
-    let impact = ferro.upgrade_impact(&names(&["moving"])).unwrap();
+    let impact = ferro
+        .upgrade_impact(&names(&["moving"]), &CaskOptions::default())
+        .unwrap();
     let library = impact.changes.iter().find(|c| c.package == "library");
     assert_eq!(library.unwrap().needed_by, ["moving"]);
 
@@ -117,8 +120,15 @@ fn an_upgrade_tells_what_becomes_of_those_that_use_it() {
     let explained = ferro.explain_plan(&ferro.plan_upgrade(&[]).unwrap());
     let library = explained.steps.iter().find(|s| s.package == "library");
     let actions = library.unwrap().actions.join("\n");
-    assert!(actions.contains("used by 3 packages"), "{actions}");
-    assert!(ferro.upgrade_impact(&names(&["nope"])).is_err());
+    assert!(
+        actions.contains("used by 4 packages, 1 of them through others"),
+        "{actions}"
+    );
+    assert!(
+        ferro
+            .upgrade_impact(&names(&["nope"]), &CaskOptions::default())
+            .is_err()
+    );
     assert_eq!(ferro.outdated().unwrap().len(), 2);
 }
 
@@ -134,7 +144,7 @@ fn a_version_left_aside_names_who_refuses_it() {
     world.publish("alone", "2.0.0", &[]);
     let mut ferro = world.ferro();
     ferro.pin("alone").unwrap();
-    let impact = ferro.upgrade_impact(&[]).unwrap();
+    let impact = ferro.upgrade_impact(&[], &CaskOptions::default()).unwrap();
     let held = |name: &str| impact.held.iter().find(|h| h.package == name).unwrap();
     let library = held("library");
     assert_eq!(library.available, "2.0.0");
@@ -151,4 +161,133 @@ fn a_version_left_aside_names_who_refuses_it() {
         alone.to_string(),
         "alone 2.0.0 is left aside: it is pinned at 1.0.0"
     );
+}
+
+#[test]
+fn a_version_not_for_this_machine_is_not_blamed_on_the_others() {
+    let world = World::new();
+    world.publish("solo", "1.0.0", &[]);
+    world.installed(&["solo"]);
+    let other = match cfg!(target_os = "macos") {
+        true => "linux",
+        false => "macos",
+    };
+    world.publish("solo", "2.0.0", &[]);
+    let file = world.paths().registries();
+    let file = file.join("test/formulas/solo/solo-2.0.0.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    // No binary for this system, then not this system at all.
+    let (head, binaries) = text.split_once("\n[[binary]]").unwrap();
+    let theirs = binaries.split("\n[[binary]]").filter(|b| b.contains(other));
+    let theirs: String = theirs.map(|b| format!("\n[[binary]]{b}")).collect();
+    let end = if theirs.contains("[install]") {
+        ""
+    } else {
+        "\n[install]\nbin = [\"bin/solo\"]\n"
+    };
+    let text = format!("{head}{theirs}{end}");
+    std::fs::write(&file, &text).unwrap();
+    let held = |ferro: &Ferro| {
+        let impact = ferro.upgrade_impact(&[], &CaskOptions::default()).unwrap();
+        assert!(impact.changes.is_empty());
+        impact.held[0].clone()
+    };
+    let ferro = world.ferro();
+    let said = held(&ferro).to_string();
+    assert!(said.contains("left aside: it has no binary for "), "{said}");
+    std::fs::write(
+        &file,
+        text.replace(
+            "os = [\"macos\", \"linux\"]",
+            &format!("os = [\"{other}\"]"),
+        ),
+    )
+    .unwrap();
+    let ferro = world.ferro();
+    let said = held(&ferro).to_string();
+    assert!(
+        said.contains("left aside: it is not published for "),
+        "{said}"
+    );
+    let explained = ferro.explain_plan(&ferro.plan_upgrade(&[]).unwrap());
+    assert!(explained.notes.contains(&said), "{:?}", explained.notes);
+
+    // A reason that is not known is not given.
+    let unknown = Held {
+        unusable: None,
+        ..held(&ferro)
+    };
+    assert_eq!(unknown.to_string(), "solo 2.0.0 is left aside");
+}
+
+#[test]
+fn explain_says_who_brings_what_was_not_named() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("left", "1.0.0", &["base"]);
+    world.installed(&["base", "left"]);
+    world.publish("base", "1.5.0", &[]);
+    world.publish("new", "1.0.0", &[]);
+    world.publish("left", "1.1.0", &["base >=1.5", "new"]);
+    let ferro = world.ferro();
+    let named = names(&["left"]);
+    let explained = ferro.explain_plan(&ferro.plan_upgrade(&named).unwrap());
+    let base = explained
+        .steps
+        .iter()
+        .find(|s| s.package == "base")
+        .unwrap();
+    assert_eq!(base.why, "needed by left (upgrade)");
+    let actions = base.actions.join("\n");
+    assert!(
+        actions.contains("upgraded because left needs it"),
+        "{actions}"
+    );
+    let left = explained
+        .steps
+        .iter()
+        .find(|s| s.package == "left")
+        .unwrap();
+    assert_eq!(left.why, "asked for (upgrade)");
+
+    let impact = ferro
+        .upgrade_impact(&named, &CaskOptions::default())
+        .unwrap();
+    let asked: Vec<_> = impact
+        .changes
+        .iter()
+        .map(|c| (&*c.package, c.asked))
+        .collect();
+    assert_eq!(asked, [("base", false), ("left", true)]);
+    let new = Arrival {
+        package: "new".into(),
+        version: "1.0.0".into(),
+        needed_by: names(&["left"]),
+    };
+    assert_eq!(impact.installs, [new]);
+}
+
+#[test]
+fn why_draws_as_it_always_did() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("left", "1.0.0", &["base"]);
+    world.publish("right", "1.0.0", &["base"]);
+    world.publish("app", "1.0.0", &["right", "left"]);
+    world.installed(&["app"]);
+    let ferro = world.ferro();
+    let tree = ferro.why_tree("app", false).unwrap();
+    let below: Vec<_> = tree
+        .children
+        .iter()
+        .map(|t| (&*t.name, t.children[0].repeated))
+        .collect();
+    assert_eq!(below, [("right", false), ("left", true)]);
+    let tree = ferro.why_tree("base", true).unwrap();
+    let below: Vec<_> = tree
+        .children
+        .iter()
+        .map(|t| (&*t.name, t.children[0].repeated))
+        .collect();
+    assert_eq!(below, [("left", false), ("right", true)]);
 }

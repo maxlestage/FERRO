@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use ferro_model::{Dependency, Formula, PackageName, PackageSpec, parse_version};
+use ferro_model::{Dependency, Formula, PackageName, PackageSpec, Platform, parse_version};
 use ferro_registry::RegistryError;
 use ferro_resolver::{Action, Candidate, Failure, Installed, Mode, Provider, Request, resolve};
 
@@ -48,6 +48,8 @@ pub struct Plan {
     pub force: bool,
     /// An upgrade: installed versions are replaced.
     pub upgrade: bool,
+    /// Upgrades: the packages named; without any, all are.
+    pub asked: Vec<String>,
     /// Upgrades: pinned packages left alone, `(name, pinned version)`.
     pub held: Vec<(String, String)>,
     /// Upgrades: packages that are already at their newest version.
@@ -64,6 +66,15 @@ impl Plan {
 /// Whether a formula can be built from source.
 pub(crate) fn buildable(formula: &Formula) -> bool {
     formula.build.is_some() && formula.source.is_some()
+}
+
+/// Why a formula cannot be installed on `platform`, whatever is installed there.
+pub(crate) fn unusable(formula: &Formula, platform: Platform) -> Option<String> {
+    if !formula.platform.supports(platform) {
+        return Some(format!("it is not published for {platform}"));
+    }
+    (formula.binary_for(platform).is_none() && !buildable(formula))
+        .then(|| format!("it has no binary for {platform}, and cannot be built from source"))
 }
 
 /// The registries, formula files and installed packages, as the resolver sees them.
@@ -154,9 +165,7 @@ impl Provider for Planner<'_> {
         let platform = self.ferro.platform;
         let usable: Vec<(String, Formula)> = pool
             .iter()
-            .filter(|(_, f)| {
-                f.platform.supports(platform) && (f.binary_for(platform).is_some() || buildable(f))
-            })
+            .filter(|(_, f)| unusable(f, platform).is_none())
             .cloned()
             .collect();
         if usable.is_empty() && !installed {
@@ -412,6 +421,7 @@ impl Ferro {
     pub fn plan_upgrade(&self, names: &[String]) -> Result<Plan, Error> {
         let mut plan = Plan {
             upgrade: true,
+            asked: names.to_vec(),
             ..Plan::default()
         };
         let packages = if names.is_empty() {

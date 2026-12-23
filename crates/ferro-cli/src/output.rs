@@ -1195,7 +1195,7 @@ impl Output {
 
     /// `ferro why --tree` and `--reverse`.
     pub fn tree(&self, tree: &ferro_core::Tree) {
-        for line in self.drawn(tree, "") {
+        for line in self.lines(tree, "", "") {
             self.line(&line);
         }
         if tree.children.is_empty() {
@@ -1205,9 +1205,14 @@ impl Output {
 
     /// The lines of a tree; `note`: what is said beside its root.
     pub fn drawn(&self, tree: &ferro_core::Tree, note: &str) -> Vec<String> {
+        self.lines(tree, note, " (not installed)")
+    }
+
+    fn lines(&self, tree: &ferro_core::Tree, note: &str, missing: &str) -> Vec<String> {
         fn walk(
             lines: &mut Vec<String>,
             tree: &ferro_core::Tree,
+            missing: &str,
             prefix: &str,
             last: bool,
             root: Option<&dyn Fn(&str) -> String>,
@@ -1217,7 +1222,7 @@ impl Output {
                 tree.name,
                 tree.version
                     .as_deref()
-                    .map_or_else(|| " (not installed)".to_owned(), |v| format!(" {v}")),
+                    .map_or_else(|| missing.to_owned(), |v| format!(" {v}")),
                 if tree.repeated { " (shown above)" } else { "" }
             );
             if let Some(root) = root {
@@ -1237,6 +1242,7 @@ impl Output {
                 walk(
                     lines,
                     child,
+                    missing,
                     &child_prefix,
                     i + 1 == tree.children.len(),
                     None,
@@ -1245,7 +1251,7 @@ impl Output {
         }
         let root = |label: &str| format!("{}{note}", self.paint(BOLD, label));
         let mut lines = Vec::new();
-        walk(&mut lines, tree, "", true, Some(&root));
+        walk(&mut lines, tree, missing, "", true, Some(&root));
         lines
     }
 

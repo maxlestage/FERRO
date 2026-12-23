@@ -1839,6 +1839,19 @@ fn the_graph_is_drawn_exported_and_summed_up() {
         "{upgrade}"
     );
     assert!(upgrade.contains("right 1.0.0 → 1.1.0"), "{upgrade}");
+    let explained = ok(&["upgrade", "right", "--explain"]);
+    assert!(
+        explained.contains("right 1.1.0 — asked for (upgrade)"),
+        "{explained}"
+    );
+    // Of a part, what needs it is all said.
+    ok(&["uninstall", "base", "--force"]);
+    let missing = ok(&["graph", "base"]);
+    assert!(missing.contains("base  needed by left, right"), "{missing}");
+    let missing = ok(&["graph", "left", "--json"]);
+    let json: Value = serde_json::from_str(&missing).unwrap();
+    let needed_by = &json["summary"]["missing"][0]["needed_by"];
+    assert_eq!(*needed_by, serde_json::json!(["left", "right"]));
     let unknown = world.ferro(&["graph", "nope"]);
     assert_eq!(unknown.status.code(), Some(1));
     assert!(text(&unknown.stderr).contains("nope is not installed"));
@@ -1870,4 +1883,45 @@ fn the_graph_tells_homebrew_apart() {
         .output()
         .unwrap();
     assert_eq!(text(&without.stdout), "Nothing is installed.\n");
+}
+
+#[test]
+fn the_graph_does_not_promise_what_the_other_commands_do_not_do() {
+    let world = World::new();
+    // A Homebrew FERRO was never told to take care of, with a dependency left alone.
+    with_homebrew(&world, &[]);
+    std::fs::remove_file(world.home().join("config.toml")).unwrap();
+    let prefix = world.dir.path().join("prefix");
+    std::fs::create_dir_all(prefix.join("Library/Homebrew")).unwrap();
+    std::fs::remove_dir_all(prefix.join("Cellar/tool")).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = with_environment(&world, args);
+        let output = command.env("HOMEBREW_PREFIX", &prefix).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let graph = run(&["graph", "library"]);
+    assert!(graph.contains("library 1.0  (homebrew)"), "{graph}");
+    assert!(!graph.contains("autoremove"), "{graph}");
+    assert!(run(&["autoremove", "--dry-run"]).contains("No unused dependency."));
+
+    // Without the catalog, nothing is known of what is newer.
+    let upgrade = run(&["graph", "homebrew/library", "--upgrade"]);
+    assert!(
+        upgrade.starts_with("note: Homebrew's catalog is not there"),
+        "{upgrade}"
+    );
+    let upgrade = run(&["graph", "homebrew/library", "--upgrade", "--json"]);
+    let json: Value = serde_json::from_str(&upgrade).unwrap();
+    assert_eq!(json["without_catalog"], true);
+
+    // Taken care of, both say the same.
+    let config = format!("[homebrew]\nprefix = \"{}\"\n", prefix.display());
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+    let graph = run(&["graph"]);
+    assert!(
+        graph.contains("`ferro autoremove` removes them)\n  library"),
+        "{graph}"
+    );
+    assert!(run(&["autoremove", "--dry-run"]).contains("library"));
 }

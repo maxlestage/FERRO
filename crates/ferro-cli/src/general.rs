@@ -125,7 +125,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)?;
                 // As JSON, it is the answer of `ferro graph --upgrade`.
                 if cli.explain && !out.json {
-                    let mut impact = ferro.brew_upgrade_impact(&theirs)?;
+                    let options = graph::options(*yes || out.can_ask());
+                    let mut impact = ferro.brew_upgrade_impact(&theirs, &options)?;
                     // Said with the plan already.
                     impact.notes.clear();
                     if !impact.changes.is_empty() {

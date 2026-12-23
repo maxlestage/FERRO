@@ -1,6 +1,6 @@
 //! `ferro graph`: all that is installed, what needs what, and what stands out.
 
-use ferro_core::{Error, Ferro, Graph, GraphPackage, Source, UpgradeImpact};
+use ferro_core::{CaskOptions, Error, Ferro, Graph, GraphPackage, Source, Summary, UpgradeImpact};
 use serde_json::json;
 
 use crate::args::{GraphArgs, GraphFormat};
@@ -19,7 +19,8 @@ const MERMAID_TEXT: usize = 50_000;
 
 pub fn run(ferro: &Ferro, asked: &GraphArgs, out: &Output) -> Result<(), Error> {
     if asked.upgrade {
-        let impact = ferro.upgrade_impact(&asked.packages)?;
+        // As `ferro upgrade` would do here.
+        let impact = ferro.upgrade_impact(&asked.packages, &options(out.can_ask()))?;
         if out.json {
             out.json(&impact);
         } else {
@@ -30,13 +31,19 @@ pub fn run(ferro: &Ferro, asked: &GraphArgs, out: &Output) -> Result<(), Error> 
     let whole = ferro.graph(&asked.packages)?;
     let ids = asked.packages.iter().map(|n| ferro.graph_id(&whole, n));
     let ids = ids.collect::<Result<Vec<_>, _>>()?;
-    let graph = match ids.is_empty() {
-        true => whole,
-        false => whole.around(&ids, asked.reverse),
+    // What stands out is worked out on the whole: what is shown is only a part of it.
+    let summary = whole.summary();
+    let (graph, summary) = match ids.is_empty() {
+        true => (whole.clone(), summary),
+        false => {
+            let graph = whole.around(&ids, asked.reverse);
+            let summary = summary.about(&graph);
+            (graph, summary)
+        }
     };
     match asked.format {
-        _ if out.json => json(&graph),
-        Some(GraphFormat::Json) => json(&graph),
+        _ if out.json => json(&graph, &summary),
+        Some(GraphFormat::Json) => json(&graph, &summary),
         Some(GraphFormat::Dot) => say(&graph.dot()),
         Some(GraphFormat::Mermaid) => {
             let text = graph.mermaid();
@@ -49,14 +56,26 @@ pub fn run(ferro: &Ferro, asked: &GraphArgs, out: &Output) -> Result<(), Error> 
             }
             say(&text);
         }
-        None => show(&graph, &ids, asked, out),
+        None => {
+            show(&graph, &ids, asked, out);
+            stand_out(&whole, &graph, &summary, asked.reverse, out);
+        }
     }
     Ok(())
 }
 
-fn json(graph: &Graph) {
+/// What `ferro upgrade` lets applications do, when the user accepts it or can be asked.
+pub fn options(consent: bool) -> CaskOptions {
+    CaskOptions {
+        administrator: consent,
+        vendor_programs: consent,
+        ..CaskOptions::default()
+    }
+}
+
+fn json(graph: &Graph, summary: &Summary) {
     let mut value = json!(graph);
-    value["summary"] = json!(graph.summary());
+    value["summary"] = json!(summary);
     say(&format!("{value:#}\n"));
 }
 
@@ -175,7 +194,6 @@ fn show(graph: &Graph, ids: &[String], asked: &GraphArgs, out: &Output) {
         }
         out.hint("\n`ferro graph --tree` draws all of it, `ferro graph <package>` what one needs.");
     }
-    stand_out(graph, asked.reverse, out);
 }
 
 /// A package nothing needs, on a line: what it needs itself, and how many in all.
@@ -195,9 +213,9 @@ fn line(graph: &Graph, package: &GraphPackage) -> String {
     line.trim_end().to_owned()
 }
 
-/// The parts of the summary that have something to say.
-fn stand_out(graph: &Graph, reverse: bool, out: &Output) {
-    let summary = graph.summary();
+/// The parts of the summary that have something to say. `graph`: all that is installed;
+/// `shown`: the part of it that was asked for.
+fn stand_out(graph: &Graph, shown: &Graph, summary: &Summary, reverse: bool, out: &Output) {
     let names = |ids: &'_ [String]| -> Vec<String> {
         let names = ids.iter().map(|id| called(graph, id).to_owned());
         names.collect()
@@ -266,10 +284,10 @@ fn stand_out(graph: &Graph, reverse: bool, out: &Output) {
     });
     part("On their way out", columns(&rows.collect::<Vec<_>>()));
     let homebrew = |p: &GraphPackage| p.installed && p.source == Source::Homebrew;
-    if graph.catalog.is_none() && graph.packages.iter().any(homebrew) {
+    if shown.catalog.is_none() && shown.packages.iter().any(homebrew) {
         out.hint(
-            "\nHomebrew's catalog is not there yet, so what is on its way out of Homebrew is \
-             not known: `ferro update homebrew` downloads it.",
+            "\nHomebrew's catalog is not there, or cannot be read, so what is on its way out of \
+             Homebrew is not known: `ferro update homebrew` downloads it.",
         );
     }
 }
@@ -277,10 +295,12 @@ fn stand_out(graph: &Graph, reverse: bool, out: &Output) {
 /// `ferro graph --upgrade`, and the part of Homebrew in `ferro upgrade --explain`.
 pub fn show_impact(impact: &UpgradeImpact, out: &Output) {
     if impact.changes.is_empty() {
-        out.line("Nothing to upgrade: nothing changes for the others.");
+        // Without the catalog, the note says that it is not known.
+        if !impact.without_catalog {
+            out.line("Nothing to upgrade: nothing changes for the others.");
+        }
     } else {
-        let others = impact.changes.iter();
-        let others = others.filter(|c| !(c.needed_by.is_empty() && c.follows.is_empty()));
+        let others = impact.changes.iter().filter(|c| !c.asked);
         out.line(&out.paint_bold(&format!(
             "{} would be upgraded{}",
             count(impact.changes.len(), "package", "packages"),
@@ -313,14 +333,32 @@ pub fn show_impact(impact: &UpgradeImpact, out: &Output) {
         out.line(&out.paint_bold("Used by nothing else"));
         let rows = alone.iter().map(|change| {
             let major = if change.major { "  (major)" } else { "" };
-            let text = format!("{} → {}{major}", change.from, change.to);
+            let mut text = format!("{} → {}{major}", change.from, change.to);
+            if let Some(reason) = change.reason() {
+                text.push_str(&format!("  {reason}"));
+            }
             (change.package.as_str(), text)
         });
         for line in columns(&rows.collect::<Vec<_>>()) {
             out.line(&format!("  {line}"));
         }
     }
-    if !(impact.held.is_empty() && impact.notes.is_empty()) {
+    if !impact.installs.is_empty() {
+        out.line("");
+        out.line(&out.paint_bold("Installed with them"));
+        let rows = impact.installs.iter().map(|new| {
+            let mut text = new.version.clone();
+            if !new.needed_by.is_empty() {
+                text.push_str(&format!("  needed by {}", few(&new.needed_by)));
+            }
+            (new.package.as_str(), text)
+        });
+        for line in columns(&rows.collect::<Vec<_>>()) {
+            out.line(&format!("  {line}"));
+        }
+    }
+    let first = impact.changes.is_empty() && impact.without_catalog;
+    if !(impact.held.is_empty() && impact.notes.is_empty()) && !first {
         out.line("");
     }
     for held in &impact.held {

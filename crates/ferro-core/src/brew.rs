@@ -29,6 +29,7 @@ use ferro_installer::{Progress, Step};
 use ferro_model::{Arch, Os, TransactionStatus};
 use ferro_security::Sha256Hex;
 
+use crate::graph::Names;
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
@@ -1223,9 +1224,17 @@ impl Ferro {
         }
         let index = self.brew_known()?;
         let survey = survey::survey(&place.as_homebrew(), None, &today())?;
-        waiting.extend(survey.casks.into_iter().flat_map(|c| c.dependencies));
-        // What each needs today, if its receipt is incomplete; and the names they still
-        // have here, by those of the catalog.
+        let names = Names::new(&place.prefix, index.as_ref(), &all, &survey.casks)?;
+        for cask in &survey.casks {
+            waiting.extend(cask.dependencies.iter().cloned());
+            // Its receipt does not say: what Homebrew says of it.
+            if cask.needed.is_none() {
+                let needs = names.cask_published(cask)?.into_iter();
+                waiting.extend(needs.map(|(id, _)| id));
+            }
+        }
+        // What each needs today, if its receipt is incomplete.
+        // And the names they still have here, by those of the catalog.
         let mut today: HashMap<&str, Vec<String>> = HashMap::new();
         let mut former: HashMap<String, String> = HashMap::new();
         if let Some(index) = &index {
@@ -1244,7 +1253,9 @@ impl Ferro {
             }
         }
         while let Some(name) = waiting.pop() {
-            let name = place.prefix.current_name(name);
+            // By the name it has here, whatever it is called there.
+            let id = names.package(&name)?;
+            let name = id.trim_start_matches("homebrew/").to_owned();
             if !needed.insert(name.clone()) {
                 continue;
             }

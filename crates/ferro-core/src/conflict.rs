@@ -143,7 +143,10 @@ impl Ferro {
             }
 
             // Its dependencies, at versions it accepts.
-            for (requirement, dependency) in graph::requirements(package) {
+            let Some(wanted) = graph::written(package) else {
+                continue;
+            };
+            for (requirement, dependency) in wanted {
                 let name = dependency.name.as_str();
                 match by_name.get(name) {
                     None => conflicts.push(Conflict {

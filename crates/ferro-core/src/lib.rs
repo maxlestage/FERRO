@@ -80,7 +80,7 @@ pub use ferro_registry::Verified;
 pub use graph::{
     Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
 };
-pub use impact::{Added, Change, Effect, Held, Refusal, UpgradeImpact, User};
+pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, User};
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};
 pub use plan::{InstallOptions, Plan, PlanStep};
