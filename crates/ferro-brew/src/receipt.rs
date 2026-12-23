@@ -207,32 +207,17 @@ impl Receipt {
 
     /// The names of all it needs, as recorded when it was installed.
     pub fn dependencies(&self) -> Vec<String> {
-        self.needs(|_| true)
-    }
-
-    /// Those its formula names itself. An old receipt does not tell them apart.
-    pub fn direct_dependencies(&self) -> Vec<String> {
-        self.needs(|item| item.get("declared_directly") != Some(&Value::Bool(false)))
+        let needed = self.needed().unwrap_or_default().into_iter();
+        // `user/repo/name`: installed as `name`.
+        needed
+            .filter_map(|(name, _)| name.rsplit('/').next().map(str::to_owned))
+            .collect()
     }
 
     /// Whether it tells them apart from the others.
     pub fn tells_direct(&self) -> bool {
         let needs = self.0.get("runtime_dependencies");
         needs.is_some_and(Value::is_array) && tells_direct(needs)
-    }
-
-    fn needs(&self, wanted: impl Fn(&Value) -> bool) -> Vec<String> {
-        let Some(Value::Array(items)) = self.0.get("runtime_dependencies") else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .filter(|item| wanted(item))
-            .filter_map(|item| item.as_str().or_else(|| item.get("full_name")?.as_str()))
-            // `user/repo/name`: installed as `name`.
-            .filter_map(|name| name.rsplit('/').next())
-            .map(str::to_owned)
-            .collect()
     }
 
     /// What it needs to run, under the full names it was written with, and whether its

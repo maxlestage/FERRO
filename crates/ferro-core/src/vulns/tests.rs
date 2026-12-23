@@ -65,7 +65,7 @@ fn known(project: &Project, entries: Vec<Entry>) -> BTreeMap<Project, Known> {
 
 /// `version` installed and `available` published, of a package of `project`.
 fn installed(project: &Project, version: &str, available: Option<&str>) -> Subject {
-    let mut subject = Needs::default().subject("tool", version, Owner::Homebrew, false);
+    let mut subject = Subject::new("tool", version, Owner::Homebrew, false);
     subject.projects = vec![project.clone()];
     subject.upstream = version.to_owned();
     subject.upgrade = available.map(str::to_owned);
@@ -878,21 +878,6 @@ fn what_others_wrote_cannot_act_on_the_terminal() {
     let mut withdrawn = raw("CVE-2026-1");
     withdrawn["withdrawn"] = "2026-01-01T00:00:00Z".into();
     assert!(read(&withdrawn, &ripgrep).is_none());
-}
-
-#[test]
-fn a_package_nobody_asked_for_says_why_it_is_there() {
-    let mut needs = Needs::default();
-    let named = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-    needs.add("git", true, named(&["curl", "pcre2"]));
-    needs.add("curl", false, named(&["openssl"]));
-    needs.add("openssl", false, named(&["curl"]));
-    needs.add("lost", false, named(&[]));
-    assert_eq!(needs.because("openssl"), ["git", "curl", "openssl"]);
-    assert!(needs.because("git").is_empty());
-    assert!(needs.because("lost").is_empty());
-    let all: Vec<String> = needs.closure(named(&["curl"])).into_iter().collect();
-    assert_eq!(all, ["curl", "openssl"]);
 }
 
 /// Entries that were judged wrongly once, for the reason the test that reads them says;

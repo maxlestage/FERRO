@@ -337,12 +337,6 @@ impl Prefix {
         needs.map(|name| self.current_name(name)).collect()
     }
 
-    /// Those its formula names itself.
-    pub fn direct_dependencies(&self, package: &Installed) -> Vec<String> {
-        let needs = package.receipt.direct_dependencies().into_iter();
-        needs.map(|name| self.current_name(name)).collect()
-    }
-
     /// The names of the packages that need `name` to run.
     pub fn dependents(&self, name: &str) -> Vec<String> {
         self.all()

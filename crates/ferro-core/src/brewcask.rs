@@ -354,17 +354,20 @@ impl Ferro {
 
     /// The casks installed here, by FERRO or by Homebrew.
     pub fn cask_list(&self) -> Result<Vec<Cask>, Error> {
-        let place = self.brew_place()?;
-        let rooms = std::fs::read_dir(place.prefix.root().join("Caskroom"));
+        Ok(Self::casks_in(&self.brew_place()?.prefix))
+    }
+
+    pub(crate) fn casks_in(prefix: &Prefix) -> Vec<Cask> {
+        let rooms = std::fs::read_dir(prefix.root().join("Caskroom"));
         let mut casks: Vec<Cask> = rooms
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|room| room.file_name().into_string().ok())
-            .filter_map(|token| caskroom::installed(&place.prefix, &token))
+            .filter_map(|token| caskroom::installed(prefix, &token))
             .collect();
         casks.sort_by(|a, b| a.token.cmp(&b.token));
-        Ok(casks)
+        casks
     }
 
     /// The installed cask `name`, under its name of today or a former one.

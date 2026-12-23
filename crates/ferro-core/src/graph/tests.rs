@@ -209,7 +209,7 @@ fn the_origins_are_told_apart() {
     };
     let (installed, casks) = (prefix.all(), [cask]);
     let names = Names::new(&prefix, None, &installed, &casks).unwrap();
-    let theirs = homebrew(&names, &installed, &casks).unwrap();
+    let theirs = homebrew(&names, &installed, &[], &casks).unwrap();
     let graph = own(&[package("tool", "3.0.0", &[])]).and(theirs);
     let origins = graph.packages.iter().map(|p| (p.id.as_str(), p.origin()));
     let expected = [
@@ -310,4 +310,44 @@ fn hundreds_of_packages_are_quick() {
     graph.tree("p000", false, false);
     // Far more than it takes: a way tried again and again would never end.
     assert!(start.elapsed().as_secs() < 20);
+}
+
+#[test]
+fn the_way_from_those_asked_for_is_the_shortest() {
+    let mut graph = graph(
+        &["git", "tool", "curl", "openssl", "pcre2", "lost"],
+        &[
+            "git>curl",
+            "git>pcre2",
+            "tool>pcre2",
+            "pcre2>curl",
+            "curl>openssl",
+            "openssl>curl",
+        ],
+    );
+    for package in &mut graph.packages {
+        package.explicit = ["git", "tool"].contains(&package.name.as_str());
+    }
+    let up = graph.ways(true);
+    let expected = [
+        vec!["git", "curl", "openssl"],
+        vec!["tool", "pcre2", "curl", "openssl"],
+    ];
+    assert_eq!(graph.chains("openssl", &up), expected);
+    assert!(graph.chains("git", &up).is_empty() && graph.chains("lost", &up).is_empty());
+}
+
+#[test]
+fn the_versions_kept_beside_have_their_own_needs() {
+    let mut old = package("tool", "1.0.0", &["left"]);
+    let new = InstalledPackage {
+        explicit: true,
+        ..package("tool", "2.0.0", &["right"])
+    };
+    old.explicit = false;
+    let both = own_with(&[new], &[old]);
+    let links: Vec<_> = both.links.iter().map(|l| (&*l.from, &*l.to)).collect();
+    assert_eq!(links, [("tool", "right"), ("tool 1.0.0", "left")]);
+    let old = both.package("tool 1.0.0").unwrap();
+    assert!(old.beside && old.explicit);
 }

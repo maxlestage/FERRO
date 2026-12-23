@@ -81,10 +81,10 @@ fn show(package: &Checked, out: &Output) {
         line.push_str(", asked for");
     } else if package.because.len() > 1 {
         line.push_str(&format!(", there because {}", package.because.join(" → ")));
-    } else if package.needed_by.is_empty() {
-        line.push_str(", needed by nothing any more");
-    } else {
+    } else if !package.needed_by.is_empty() {
         line.push_str(&format!(", needed by {}", package.needed_by.join(", ")));
+    } else if !package.beside {
+        line.push_str(", needed by nothing any more");
     }
     out.line(&line);
     for finding in &package.vulnerabilities {

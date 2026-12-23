@@ -15,18 +15,19 @@ mod osv;
 mod project;
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use ferro_brew::index::{Index, Lookup};
 use ferro_brew::plan::{Mode, Planner};
 use ferro_brew::prefix::Prefix;
 use ferro_brew::survey::Cask;
-use ferro_brew::version;
+use ferro_brew::{Installed, valid_name, version};
 use ferro_model::InstalledPackage;
 use ferro_registry::OFFICIAL_REGISTRY;
 use serde::Serialize;
 
+use crate::graph::{self, Graph, GraphPackage, Names, Ways, reach};
 use crate::{Error, Ferro};
 use bounds::plain;
 use entry::{Entry, printable};
@@ -244,68 +245,8 @@ struct Subject {
     current: bool,
 }
 
-/// Who needs whom among installed packages.
-#[derive(Default, Debug)]
-struct Needs {
-    asked: BTreeSet<String>,
-    /// For each package, those that need it directly.
-    dependents: BTreeMap<String, BTreeSet<String>>,
-    dependencies: BTreeMap<String, Vec<String>>,
-}
-
-impl Needs {
-    fn add(&mut self, name: &str, asked: bool, dependencies: Vec<String>) {
-        if asked {
-            self.asked.insert(name.to_owned());
-        }
-        for dependency in &dependencies {
-            let dependents = self.dependents.entry(dependency.clone()).or_default();
-            dependents.insert(name.to_owned());
-        }
-        self.dependencies.insert(name.to_owned(), dependencies);
-    }
-
-    /// The shortest way from a package that was asked for down to `name`.
-    fn because(&self, name: &str) -> Vec<String> {
-        if self.asked.contains(name) {
-            return Vec::new();
-        }
-        let mut below: BTreeMap<&str, &str> = BTreeMap::new();
-        let mut queue = VecDeque::from([name]);
-        while let Some(at) = queue.pop_front() {
-            if self.asked.contains(at) {
-                let mut way = vec![at.to_owned()];
-                let mut at = at;
-                while let Some(next) = below.get(at).filter(|_| at != name) {
-                    way.push((*next).to_owned());
-                    at = next;
-                }
-                return way;
-            }
-            for dependent in self.dependents.get(at).into_iter().flatten() {
-                if dependent != name && !below.contains_key(dependent.as_str()) {
-                    below.insert(dependent, at);
-                    queue.push_back(dependent);
-                }
-            }
-        }
-        Vec::new()
-    }
-
-    /// `names` and all they need.
-    fn closure(&self, names: Vec<String>) -> BTreeSet<String> {
-        let (mut found, mut queue) = (BTreeSet::new(), names);
-        while let Some(name) = queue.pop() {
-            if !found.contains(&name) {
-                queue.extend(self.dependencies.get(&name).cloned().unwrap_or_default());
-                found.insert(name);
-            }
-        }
-        found
-    }
-
-    fn subject(&self, name: &str, version: &str, source: Owner, beside: bool) -> Subject {
-        let dependents = self.dependents.get(name).cloned().unwrap_or_default();
+impl Subject {
+    fn new(name: &str, version: &str, source: Owner, beside: bool) -> Subject {
         Subject {
             checked: Checked {
                 name: name.to_owned(),
@@ -314,9 +255,9 @@ impl Needs {
                 beside,
                 status: VulnerabilityStatus::NotChecked,
                 reason: None,
-                asked: self.asked.contains(name),
-                needed_by: dependents.into_iter().collect(),
-                because: self.because(name),
+                asked: false,
+                needed_by: Vec::new(),
+                because: Vec::new(),
                 available: None,
                 held: None,
                 other_homebrew: None,
@@ -336,6 +277,64 @@ impl Needs {
             upgrade: None,
             corrected: Vec::new(),
             current: false,
+        }
+    }
+}
+
+/// Who needs whom, as `ferro graph` has it; the versions kept beside have needs too.
+struct Needs<'a> {
+    graph: &'a Graph,
+    down: Ways<'a>,
+    /// What needs each: the versions in use, and all of them.
+    up: Ways<'a>,
+    all_up: Ways<'a>,
+}
+
+impl<'a> Needs<'a> {
+    fn new(graph: &'a Graph) -> Needs<'a> {
+        let all_up = graph.ways(true);
+        let mut up = all_up.clone();
+        for users in up.values_mut() {
+            users.retain(|user| !graph.package(user).is_some_and(|p| p.beside));
+        }
+        Needs {
+            graph,
+            down: graph.ways(false),
+            up,
+            all_up,
+        }
+    }
+
+    /// Those of these names, in all their versions, and all they need.
+    fn chosen(&self, ids: &BTreeSet<String>) -> BTreeSet<&'a str> {
+        let named = |id: &str| ids.contains(id.split(' ').next().unwrap_or(id));
+        let all = self.graph.packages.iter().map(|p| p.id.as_str());
+        let named: BTreeSet<&str> = all.filter(|id| named(id)).collect();
+        let needed = named.iter().flat_map(|id| reach(id, &self.down));
+        needed.chain(named.iter().copied()).collect()
+    }
+
+    /// Says of the package `id` why it is there.
+    fn tell(&self, subject: &mut Subject, id: &str) {
+        let checked = &mut subject.checked;
+        checked.asked = self.graph.package(id).is_some_and(|p| p.explicit);
+        let called = |ids: &Vec<&str>| -> Vec<String> {
+            let packages = ids.iter().filter_map(|id| self.graph.package(id));
+            packages.map(GraphPackage::called).collect()
+        };
+        // An old version counts when the one in use no longer needs it.
+        let mut users = self.all_up.get(id).cloned().unwrap_or_default();
+        let current = self.up.get(id).cloned().unwrap_or_default();
+        users.retain(|user| match user.split_once(' ') {
+            Some((of, _)) => !current.contains(&of),
+            None => true,
+        });
+        checked.needed_by = called(&users);
+        checked.needed_by.sort();
+        if !checked.asked {
+            let shortest = |up| self.graph.chains(id, up).first().map(called);
+            let chain = shortest(&self.up).or_else(|| shortest(&self.all_up));
+            checked.because = chain.unwrap_or_default();
         }
     }
 }
@@ -478,37 +477,27 @@ impl Ferro {
     ) -> Result<Vec<Subject>, Error> {
         let installed = self.db.all_installed()?;
         let kept = self.db.all_kept()?;
-        let mut needs = Needs::default();
-        for package in &installed {
-            needs.add(
-                &package.name,
-                package.explicit,
-                package.dependencies.clone(),
-            );
-        }
+        let graph = graph::own_with(&installed, &kept);
+        let needs = Needs::new(&graph);
         let here = |name: &str| installed.iter().chain(&kept).any(|p| p.name == name);
-        let named: Vec<String> = names.iter().filter(|n| here(n)).cloned().collect();
-        unknown.retain(|name| !named.contains(name));
-        let chosen = needs.closure(named);
+        let named: BTreeSet<String> = names.iter().filter(|n| here(n)).cloned().collect();
+        unknown.retain(|name| !named.contains(*name));
+        let chosen = needs.chosen(&named);
         let mut subjects = Vec::new();
-        for (package, beside) in installed
-            .iter()
-            .map(|p| (p, false))
-            .chain(kept.iter().map(|p| (p, true)))
-            .filter(|(p, _)| names.is_empty() || chosen.contains(&p.name))
-        {
-            subjects.push(self.own_subject(package, beside, &needs)?);
+        let in_use = installed.iter().map(|p| (p.name.clone(), p, false));
+        let beside = |p: &InstalledPackage| graph::beside(&p.name, &p.version);
+        for (id, package, beside) in in_use.chain(kept.iter().map(|p| (beside(p), p, true))) {
+            if names.is_empty() || chosen.contains(id.as_str()) {
+                let mut subject = self.own_subject(package, beside)?;
+                needs.tell(&mut subject, &id);
+                subjects.push(subject);
+            }
         }
         Ok(subjects)
     }
 
-    fn own_subject(
-        &self,
-        package: &InstalledPackage,
-        beside: bool,
-        needs: &Needs,
-    ) -> Result<Subject, Error> {
-        let mut subject = needs.subject(&package.name, &package.version, Owner::Ferro, beside);
+    fn own_subject(&self, package: &InstalledPackage, beside: bool) -> Result<Subject, Error> {
+        let mut subject = Subject::new(&package.name, &package.version, Owner::Ferro, beside);
         subject.upstream.clone_from(&package.version);
         if package.registry != OFFICIAL_REGISTRY {
             subject.checked.reason = Some(NotChecked::Private);
@@ -542,86 +531,61 @@ impl Ferro {
         unknown: &mut BTreeSet<&String>,
     ) -> Result<Vec<Subject>, Error> {
         let installed = prefix.all();
-        let mut needs = Needs::default();
-        for package in &installed {
-            let dependencies = prefix.direct_dependencies(package);
-            needs.add(
-                &package.keg.name,
-                package.receipt.on_request(),
-                dependencies,
-            );
-        }
-        // The applications are in one place, whatever the Homebrew.
-        let mut applications = match other {
-            None => self.cask_list()?,
-            Some(_) => Vec::new(),
-        };
-        // An application needs formulas too. Under a name no formula has: some have the
-        // same as one.
-        let applied = |token: &str| format!("{token} (application)");
-        let below = |cask: &Cask| -> Vec<String> {
-            let names = cask.dependencies.iter();
-            let names = names.map(|name| name.rsplit('/').next().unwrap_or(name));
-            names
-                .map(|name| prefix.current_name(name.to_owned()))
-                .collect()
-        };
-        for cask in &applications {
-            needs.add(&applied(&cask.token), true, below(cask));
-        }
-        let mut named = Vec::new();
-        let mut chosen = HashSet::new();
-        for name in names {
-            let package = match other {
-                None => self.brew_installed(name)?,
-                Some(_) => prefix.installed(name),
+        let kept = graph::kept(prefix, &installed);
+        let casks = Self::casks_in(prefix);
+        // The catalog says what a package needs when its receipt does not, and which
+        // project each is the package of. It is downloaded for the second only: not for
+        // those whose name is told to nobody.
+        let mut index = self.brew_known()?;
+        let (mut graph, mut named) =
+            brew_links(prefix, index.as_ref(), &installed, &kept, &casks, names)?;
+        let core = |package: &Installed| package.receipt.tap().as_deref() == Some("homebrew/core");
+        let looked_up = {
+            let ids = named.values().flatten().cloned().collect();
+            let chosen = Needs::new(&graph).chosen(&ids);
+            let wanted = |package: &Installed| {
+                let id = format!("homebrew/{}", package.keg.name);
+                let mut others = package.others.iter();
+                chosen.contains(id.as_str())
+                    || others.any(|v| chosen.contains(graph::beside(&id, v).as_str()))
             };
-            if let Some(package) = package {
-                named.push(package.keg.name);
-                unknown.remove(name);
+            let mut core = installed.iter().filter(|p| core(p));
+            core.any(|package| names.is_empty() || wanted(package))
+        };
+        if looked_up {
+            let current = self.brew_index()?;
+            if index.is_none_or(|index| index.generated_at() != current.generated_at()) {
+                (graph, named) =
+                    brew_links(prefix, Some(&current), &installed, &kept, &casks, names)?;
             }
-            if other.is_some() {
-                continue;
-            }
-            if let Some(cask) = self.cask_installed(name)? {
-                named.extend(below(&cask));
-                chosen.insert(cask.token);
-                unknown.remove(name);
-            }
+            index = Some(current);
         }
-        let named = needs.closure(named);
-        // The catalog says which project each is the package of; it is not needed, nor
-        // downloaded, for those whose name is told to nobody.
-        let mut index: Option<Index> = None;
+        unknown.retain(|name| !named.contains_key(*name));
+        let needs = Needs::new(&graph);
+        let chosen = needs.chosen(&named.into_values().flatten().collect());
+        let wanted = |id: &str| names.is_empty() || chosen.contains(id);
         let mut subjects = Vec::new();
         for package in installed {
             let name = &package.keg.name;
-            if !names.is_empty() && !named.contains(name) {
-                continue;
-            }
-            let core = package.receipt.tap().as_deref() == Some("homebrew/core");
+            let id = format!("homebrew/{name}");
+            let core = core(&package);
             let damaged = package.keg.receipt().is_none();
-            let formula = if core {
-                if index.is_none() {
-                    index = Some(self.brew_index()?);
-                }
-                match index
-                    .as_ref()
-                    .map(|index| index.resolve(name))
-                    .transpose()?
-                {
-                    Some(Lookup::Formula(formula) | Lookup::Renamed { formula, .. }) => {
-                        Some(formula)
-                    }
+            let formula = match index.as_ref().filter(|_| core) {
+                Some(index) => match index.resolve(name)? {
+                    Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => Some(formula),
                     _ => None,
-                }
-            } else {
-                None
+                },
+                None => None,
             };
-            let versions = std::iter::once((&package.keg.version, false))
-                .chain(package.others.iter().map(|version| (version, true)));
-            for (whole, beside) in versions {
-                let mut subject = needs.subject(name, whole, Owner::Homebrew, beside);
+            let others = package.others.iter();
+            let others = others.map(|version| (graph::beside(&id, version), version, true));
+            let in_use = std::iter::once((id.clone(), &package.keg.version, false));
+            for (id, whole, beside) in in_use.chain(others) {
+                if !wanted(&id) {
+                    continue;
+                }
+                let mut subject = Subject::new(name, whole, Owner::Homebrew, beside);
+                needs.tell(&mut subject, &id);
                 subject.upstream = version::split(whole).0.to_owned();
                 if let Some(other) = other {
                     subject.checked.other_homebrew = Some(other.path.clone());
@@ -675,17 +639,50 @@ impl Ferro {
                 subjects.push(subject);
             }
         }
-        applications.retain(|cask| names.is_empty() || chosen.contains(&cask.token));
-        for cask in applications {
+        for cask in casks {
+            let id = format!("homebrew/cask/{}", cask.token);
+            if !wanted(&id) {
+                continue;
+            }
             let version = cask.version.unwrap_or_default();
-            let mut subject =
-                Needs::default().subject(&cask.token, &version, Owner::Application, false);
-            subject.checked.asked = true;
+            let mut subject = Subject::new(&cask.token, &version, Owner::Application, false);
+            needs.tell(&mut subject, &id);
+            subject.checked.other_homebrew = other.map(|other| other.path.clone());
             subject.checked.reason = Some(NotChecked::Application);
             subjects.push(subject);
         }
         Ok(subjects)
     }
+}
+
+/// What is in this Homebrew with its links, and the ids of what is there under each of
+/// `names`: a package and an application can have the same.
+fn brew_links(
+    prefix: &Prefix,
+    index: Option<&Index>,
+    installed: &[Installed],
+    kept: &[Installed],
+    casks: &[Cask],
+    names: &[String],
+) -> Result<(Graph, BTreeMap<String, Vec<String>>), Error> {
+    let known = Names::new(prefix, index, installed, casks)?;
+    let mut named = BTreeMap::new();
+    for name in names {
+        let short = name.strip_prefix("homebrew/").unwrap_or(name);
+        let token = short.strip_prefix("cask/").unwrap_or(short);
+        if !valid_name(token) {
+            continue;
+        }
+        let mut ids = vec![known.cask(token)?];
+        if token == short {
+            ids.push(known.package(token)?);
+        }
+        ids.retain(|id| known.is_installed(id));
+        if !ids.is_empty() {
+            named.insert(name.clone(), ids);
+        }
+    }
+    Ok((graph::homebrew(&known, installed, kept, casks)?, named))
 }
 
 /// Compares the version of a package with what is known of its projects.

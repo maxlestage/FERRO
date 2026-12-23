@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::{BrewError, Installed, valid_name};
-use ferro_core::{Error, Ferro, VerifyReport};
+use ferro_core::{BrewWhy, Error, Ferro, VerifyReport};
 use serde_json::{Value, json};
 
 use crate::args::{BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand};
@@ -529,8 +529,7 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
         .ok_or_else(|| BrewError::NotInstalled {
             name: name.to_owned(),
         })?;
-    let needed_by = ferro.brew_uses(name)?;
-    let chains = ferro.brew_chains(name)?;
+    let BrewWhy { needed_by, chains } = ferro.brew_why(name)?;
     let asked = package.receipt.on_request();
     if out.json {
         out.json(&json!({

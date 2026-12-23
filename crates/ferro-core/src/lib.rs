@@ -95,7 +95,7 @@ pub use sbom::{Sbom, SbomFormat, is_sbom};
 pub use selfupdate::{PUBLISHED_AT, Published, SelfCheck, SelfUpdated, Signer};
 pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
-pub use takeover::{BrewService, BrewStatus, ServiceAction, Setup};
+pub use takeover::{BrewService, BrewStatus, BrewWhy, ServiceAction, Setup};
 pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,

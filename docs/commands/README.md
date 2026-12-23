@@ -805,6 +805,10 @@ formula FERRO kept, not from a registry.
 
 The vulnerabilities known of what is installed, by FERRO and by Homebrew, dependencies
 and old versions kept beside included. Packages given by name come with what they need.
+What needs what, and why a package is there, are the links of [`ferro
+graph`](#ferro-graph-package---reverse---tree---format-dotmermaidjson); an old version kept
+beside has the needs of its own receipt, and is written `openssl 3.0.1`. An application is
+written `zed (application)`: a package can have its name.
 It does not look at the files: that is `ferro audit` without the option, which asks
 nothing of anybody.
 
@@ -1153,7 +1157,8 @@ FERRO is never replaced.
 
 Why a package is installed: asked for or as a dependency, when and by which
 operation, its pin, what needs it directly, each chain from a package you asked for
-down to it (`git → curl → openssl`), what it needs, every installed package its
+down to it (`git → curl → openssl`; for a package of Homebrew, the shortest from each,
+applications included), what it needs, every installed package its
 removal would break, where it comes from (registry, signature, origin, attestation)
 and its commands. `--tree` draws what it needs, `--reverse` what needs it; a package
 already drawn is marked instead of repeated. `--json` gives everything.

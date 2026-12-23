@@ -862,14 +862,10 @@ fn drawn(ferro: &Ferro, named: &[&str]) -> Vec<(String, String)> {
     links.map(|l| (l.from.clone(), l.to.clone())).collect()
 }
 
-/// Aliases, former names, casks, receipts that say nothing, old ones, what is missing:
-/// `ferro sbom` has the links of `ferro graph`.
-#[test]
-fn a_bill_of_materials_has_the_links_of_the_graph() {
-    let Some(world) = World::new() else { return };
-    let ferro = world.ferro();
+/// Aliases, former names, casks, receipts that say nothing, old ones, what is missing.
+fn varied(world: &World, ferro: &Ferro) {
     publish_all(
-        &ferro,
+        ferro,
         Catalog {
             formulas: vec![
                 world.formula("certs", "1", &[]),
@@ -904,7 +900,14 @@ fn a_bill_of_materials_has_the_links_of_the_graph() {
         needing(&["ssl@4", "certs"], &["font-old"], false),
     );
     world.room("font-old", "1", None);
+}
 
+/// `ferro sbom` has the links of `ferro graph`.
+#[test]
+fn a_bill_of_materials_has_the_links_of_the_graph() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    varied(&world, &ferro);
     let (links, unknown) = told(&ferro, &[]);
     assert_eq!(links, drawn(&ferro, &[]));
     let of = |from: &str| -> Vec<&str> {
@@ -944,4 +947,182 @@ fn a_bill_of_materials_has_the_links_of_the_graph() {
     let (links, _) = told(&ferro, &["homebrew/ssh@0.9"]);
     let certs = ("homebrew/ssh".to_owned(), "homebrew/certs".to_owned());
     assert_eq!(links, [certs]);
+}
+
+/// What `ferro audit --vulnerabilities` looks at, by the names of the graph.
+fn audited(ferro: &Ferro, named: &[&str]) -> BTreeMap<String, crate::Checked> {
+    let report = ferro.vulnerabilities(&owned(named)).unwrap();
+    let packages = report.packages.into_iter();
+    packages
+        .map(|p| {
+            let id = match p.source {
+                crate::Owner::Ferro => p.name.clone(),
+                crate::Owner::Homebrew => format!("homebrew/{}", p.name),
+                crate::Owner::Application => format!("homebrew/cask/{}", p.name),
+            };
+            match p.beside {
+                true => (format!("{id} {}", p.version), p),
+                false => (id, p),
+            }
+        })
+        .collect()
+}
+
+/// The name of the graph, from one of the audit.
+fn id_of(called: &str) -> String {
+    match called.strip_suffix(" (application)") {
+        Some(token) => format!("homebrew/cask/{token}"),
+        None => format!("homebrew/{called}"),
+    }
+}
+
+/// `ferro audit --vulnerabilities` has the links of `ferro graph` and of `ferro sbom`, and
+/// the ways of `ferro why`.
+#[test]
+fn the_audit_has_the_links_of_the_graph() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    varied(&world, &ferro);
+    // An application with the name of a package; one only another application needs.
+    world.keg(
+        "quiet",
+        "1",
+        &[("aged", true)],
+        json!({ DEPENDENCY: false }),
+    );
+    world.room("quiet", "1", needing(&["quiet"], &["font-more"], true));
+    let mut brought = needing(&["certs"], &[], true).unwrap();
+    brought[DEPENDENCY] = false.into();
+    world.room("font-more", "1", Some(brought));
+    // Only another version, kept beside, needs this one.
+    world.keg("legacy", "1", &[], json!({ DEPENDENCY: false }));
+    for name in ["certs", "ssl@4"] {
+        let version = if name == "certs" { "1" } else { "4.0" };
+        let needs: &[_] = if name == "certs" {
+            &[]
+        } else {
+            &[("certs", true)]
+        };
+        world.keg(name, version, needs, json!({ DEPENDENCY: false }));
+    }
+
+    let same = |named: &[&str]| -> usize {
+        let packages = audited(&ferro, named);
+        let graph = ferro.graph(&owned(named)).unwrap();
+        let ids = named
+            .iter()
+            .map(|name| ferro.graph_id(&graph, name).unwrap());
+        let ids: Vec<String> = ids.collect();
+        let part = match named.is_empty() {
+            true => graph.clone(),
+            false => graph.around(&ids, false),
+        };
+        let there = part.packages.iter().filter(|p| p.installed);
+        let there: Vec<&String> = there.map(|p| &p.id).collect();
+        assert_eq!(packages.keys().collect::<Vec<_>>(), there, "{named:?}");
+        for (id, package) in &packages {
+            let users = graph.links.iter().filter(|link| link.to == *id);
+            let users: BTreeSet<_> = users.map(|link| link.from.clone()).collect();
+            let told: BTreeSet<_> = package.needed_by.iter().map(|n| id_of(n)).collect();
+            assert_eq!(told, users, "{id}");
+            assert_eq!(package.asked, graph.package(id).unwrap().explicit, "{id}");
+            if let Some(name) = id.strip_prefix("homebrew/").filter(|n| !n.contains('/')) {
+                let why = ferro.brew_why(name).unwrap();
+                let direct: BTreeSet<_> = why.needed_by.iter().collect();
+                assert_eq!(direct, package.needed_by.iter().collect(), "{id}");
+                let shortest = why.chains.first().filter(|_| !package.asked);
+                assert_eq!(
+                    shortest.cloned().unwrap_or_default(),
+                    package.because,
+                    "{id}"
+                );
+            }
+        }
+        packages.len()
+    };
+    let all = same(&[]);
+    assert_eq!(all, 14);
+    assert_eq!(told(&ferro, &[]).0, drawn(&ferro, &[]));
+    for name in [
+        "homebrew/ssl",
+        "tool",
+        "font-app",
+        "homebrew/cask/quiet",
+        "aged",
+        "query",
+    ] {
+        assert!(same(&[name]) < all, "{name}");
+    }
+    let packages = audited(&ferro, &[]);
+    let certs = &packages["homebrew/certs"];
+    assert_eq!(certs.because.last().unwrap(), "certs");
+    assert_eq!(certs.needed_by, ["font-more (application)", "ssl@4"]);
+    assert_eq!(packages["homebrew/ssl@4"].needed_by.len(), 5);
+    let more = &packages["homebrew/cask/font-more"];
+    assert_eq!(
+        more.because,
+        ["quiet (application)", "font-more (application)"]
+    );
+    // Under one name, what is there under it: the package and the application.
+    let both = audited(&ferro, &["quiet"]);
+    assert!(both.contains_key("homebrew/quiet") && both.contains_key("homebrew/cask/quiet"));
+    // One that is needed, and is not there.
+    let error = ferro.vulnerabilities(&owned(&["gone"])).unwrap_err();
+    assert!(error.to_string().contains("gone"), "{error}");
+
+    // A version kept beside: its own needs, which the one in use may not have.
+    world.keg(
+        "ssh",
+        "0.9",
+        &[("legacy", true), ("ssl@4", true)],
+        json!({ DEPENDENCY: false }),
+    );
+    let packages = audited(&ferro, &["ssh"]);
+    let ids: Vec<&str> = packages.keys().map(String::as_str).collect();
+    let expected = ["certs", "legacy", "ssh", "ssh 0.9", "ssl@4"];
+    assert_eq!(ids, expected.map(|name| format!("homebrew/{name}")));
+    let legacy = &packages["homebrew/legacy"];
+    assert_eq!(legacy.needed_by, ["ssh 0.9"]);
+    assert_eq!(legacy.because, ["ssh 0.9", "legacy"]);
+    // Said once when both need it; and what needs the package uses the one in use.
+    assert!(
+        !packages["homebrew/ssl@4"]
+            .needed_by
+            .contains(&"ssh 0.9".to_owned())
+    );
+    let old = &packages["homebrew/ssh 0.9"];
+    assert!(old.asked && old.needed_by.is_empty() && old.because.is_empty());
+    let sbom = ferro
+        .sbom(&owned(&["ssh"]), crate::SbomFormat::Spdx, None)
+        .unwrap();
+    assert_eq!(sbom.packages, packages.len());
+}
+
+/// The catalog is downloaded for the vulnerabilities, not for the links.
+#[test]
+fn the_audit_does_without_a_catalog_for_links_alone() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let private =
+        |needs: Value| json!({ "source": { "tap": "someone/tap" }, "runtime_dependencies": needs });
+    world.keg(
+        "mine",
+        "1",
+        &[],
+        private(json!([{ "full_name": "someone/tap/base" }])),
+    );
+    world.keg("base", "1", &[], private(Value::Null));
+    // Damaged: nothing says what it needs, nor where it comes from.
+    world.keg("broken", "1", &[], json!({}));
+    let broken = world.prefix().join("Cellar/broken/1/INSTALL_RECEIPT.json");
+    fs::write(broken, "{").unwrap();
+    world.room("font-old", "1", None);
+    let packages = audited(&ferro, &[]);
+    assert_eq!(packages.len(), 4);
+    assert_eq!(packages["homebrew/base"].needed_by, ["mine"]);
+    assert!(ferro.brew_known().unwrap().is_none());
+    // One of Homebrew's own is looked up: then it is needed.
+    world.keg("core", "1", &[], json!({}));
+    assert!(ferro.vulnerabilities(&[]).is_err());
+    assert_eq!(audited(&ferro, &["mine"]).len(), 2);
 }

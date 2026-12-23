@@ -2364,6 +2364,49 @@ fn a_homebrew_that_is_passed_over_is_looked_at_or_said_not_to_be() {
     let theirs = &report["packages"][0]["other_homebrew"];
     assert_eq!(theirs, homebrew.to_str().unwrap());
 
+    // What needs what there is known too, its applications included.
+    let needing = |name: &str| format!(r#"[{{"full_name":"{name}","declared_directly":true}}]"#);
+    let shared = homebrew.join("Cellar/shared@2/1.0");
+    std::fs::create_dir_all(&shared).unwrap();
+    let dependency = receipt.replace("true", "false");
+    std::fs::write(shared.join("INSTALL_RECEIPT.json"), dependency).unwrap();
+    std::fs::create_dir_all(homebrew.join("opt")).unwrap();
+    std::os::unix::fs::symlink(&shared, homebrew.join("opt/shared")).unwrap();
+    let whole = receipt.replacen(
+        '{',
+        &format!(r#"{{"runtime_dependencies":{},"#, needing("shared")),
+        1,
+    );
+    std::fs::write(
+        homebrew.join("Cellar/theirs/1.0/INSTALL_RECEIPT.json"),
+        whole,
+    )
+    .unwrap();
+    let metadata = homebrew.join("Caskroom/look/.metadata");
+    let saved = metadata.join("1.0/20260101000000.000/Casks");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(saved.join("look.json"), "{}").unwrap();
+    let whole = format!(
+        r#"{{"runtime_dependencies":{{"formula":{}}}}}"#,
+        needing("shared@2")
+    );
+    std::fs::write(metadata.join("INSTALL_RECEIPT.json"), whole).unwrap();
+    let output = beside_a_homebrew(&world, &["look", "theirs", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let packages = report["packages"].as_array().unwrap();
+    let names: Vec<_> = packages.iter().map(|p| &p["name"]).collect();
+    assert_eq!(names, ["look", "shared@2", "theirs"]);
+    assert!(
+        packages
+            .iter()
+            .all(|p| p["other_homebrew"] == homebrew.to_str().unwrap())
+    );
+    assert_eq!(
+        packages[1]["needed_by"],
+        serde_json::json!(["look (application)", "theirs"])
+    );
+    assert_eq!(packages[1]["because"].as_array().unwrap().len(), 2);
+
     // One that cannot be read: nothing is said of what it has, not even its absence.
     std::fs::remove_dir_all(homebrew.join("Cellar")).unwrap();
     std::fs::write(homebrew.join("Cellar"), "").unwrap();

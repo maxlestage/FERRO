@@ -100,6 +100,15 @@ pub struct GraphPackage {
     pub unneeded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retired: Option<Retirement>,
+    /// An old version kept beside the one in use, which nothing leads to. `ferro graph`
+    /// leaves them out.
+    #[serde(skip)]
+    pub(crate) beside: bool,
+}
+
+/// The id of an old version kept beside the package `id`.
+pub(crate) fn beside(id: &str, version: &str) -> String {
+    format!("{id} {version}")
 }
 
 impl GraphPackage {
@@ -124,6 +133,15 @@ impl GraphPackage {
             pinned: false,
             unneeded: false,
             retired: None,
+            beside: false,
+        }
+    }
+
+    /// Its name in a sentence: an application can have the same as a package.
+    pub(crate) fn called(&self) -> String {
+        match self.kind {
+            Kind::Package => self.name.clone(),
+            Kind::Cask => format!("{} (application)", self.name),
         }
     }
 
@@ -277,6 +295,30 @@ impl Graph {
             ways.entry(from).or_default().push(to);
         }
         ways
+    }
+
+    /// The shortest way from each package asked for down to `id`, the shortest first.
+    /// `up`: what needs each.
+    pub(crate) fn chains<'a>(&self, id: &'a str, up: &Ways<'a>) -> Vec<Vec<&'a str>> {
+        let mut below: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut waiting = VecDeque::from([id]);
+        let mut chains = Vec::new();
+        while let Some(at) = waiting.pop_front() {
+            if at != id && self.package(at).is_some_and(|p| p.explicit) {
+                let mut chain = vec![at];
+                while let Some(next) = chain.last().and_then(|last| below.get(last)) {
+                    chain.push(next);
+                }
+                chains.push(chain);
+            }
+            for &user in up.get(at).into_iter().flatten() {
+                if user != id && !below.contains_key(user) {
+                    below.insert(user, at);
+                    waiting.push_back(user);
+                }
+            }
+        }
+        chains
     }
 
     /// Only these packages and what they need (`reverse`: what needs them).
@@ -595,25 +637,40 @@ pub(crate) fn requirements(package: &InstalledPackage) -> Vec<(String, Dependenc
 
 /// FERRO's own packages.
 pub(crate) fn own(installed: &[InstalledPackage]) -> Graph {
+    own_with(installed, &[])
+}
+
+/// The same, with the versions `kept` beside them.
+pub(crate) fn own_with(installed: &[InstalledPackage], kept: &[InstalledPackage]) -> Graph {
     let versions: BTreeMap<&str, &str> = installed
         .iter()
         .map(|p| (p.name.as_str(), p.version.as_str()))
         .collect();
     let mut packages = Vec::new();
     let mut links = Vec::new();
-    for package in installed {
+    let asked: BTreeMap<&str, bool> = installed
+        .iter()
+        .map(|p| (p.name.as_str(), p.explicit))
+        .collect();
+    let all = installed.iter().map(|p| (p.name.clone(), p));
+    let kept = kept.iter().map(|p| (beside(&p.name, &p.version), p));
+    for (id, package) in all.chain(kept) {
         packages.push(GraphPackage {
             version: Some(package.version.clone()),
             registry: Some(package.registry.clone()),
             installed: true,
-            explicit: package.explicit,
-            ..GraphPackage::missing(&package.name)
+            // The one in use says whether it was asked for.
+            explicit: *asked
+                .get(package.name.as_str())
+                .unwrap_or(&package.explicit),
+            beside: id != package.name,
+            ..GraphPackage::missing(&id)
         });
         for (place, (_, wanted)) in requirements(package).into_iter().enumerate() {
             let name = wanted.name.as_str();
             let version = versions.get(name).and_then(|v| parse_version(v).ok());
             links.push(Link {
-                from: package.name.clone(),
+                from: id.clone(),
                 to: name.to_owned(),
                 accepted: version.is_none_or(|v| wanted.accepts(&v)),
                 requirement: wanted.req.map(|req| req.to_string()),
@@ -863,19 +920,54 @@ pub(crate) fn needs(
     Ok((known, links))
 }
 
-/// These packages of Homebrew, and these applications.
+/// The versions of these packages kept beside the one in use, each with its own receipt.
+pub(crate) fn kept(prefix: &Prefix, installed: &[Installed]) -> Vec<Installed> {
+    let kept = installed.iter().flat_map(|package| {
+        package.others.iter().map(|version| {
+            let keg = prefix.keg(&package.keg.name, version);
+            Installed {
+                receipt: keg.receipt().unwrap_or_default(),
+                keg,
+                linked: false,
+                pinned: None,
+                others: Vec::new(),
+            }
+        })
+    });
+    kept.collect()
+}
+
+/// These packages, and the versions `kept` beside them, by id.
+pub(crate) fn by_id<'a>(
+    installed: &'a [Installed],
+    kept: &'a [Installed],
+) -> Vec<(String, &'a Installed)> {
+    let id = |package: &Installed| format!("homebrew/{}", package.keg.name);
+    let all = installed.iter().map(|p| (id(p), p));
+    all.chain(kept.iter().map(|p| (beside(&id(p), &p.keg.version), p)))
+        .collect()
+}
+
+/// These packages of Homebrew, the versions `kept` beside them, and these applications.
 pub(crate) fn homebrew(
     names: &Names<'_>,
     installed: &[Installed],
+    kept: &[Installed],
     casks: &[Cask],
 ) -> Result<Graph, Error> {
     let mut packages = Vec::new();
-    let all = installed.iter();
-    let all: Vec<_> = all
-        .map(|p| (format!("homebrew/{}", p.keg.name), p))
-        .collect();
+    let all = by_id(installed, kept);
     let (_, links) = needs(names, &all, casks)?;
-    for (id, package) in &all {
+    for (at, (id, package)) in all.iter().enumerate() {
+        // The one in use says whether it was asked for.
+        let name = &package.keg.name;
+        let in_use = match installed.get(at) {
+            Some(package) => package,
+            None => installed
+                .iter()
+                .find(|p| p.keg.name == *name)
+                .unwrap_or(package),
+        };
         packages.push(GraphPackage {
             version: Some(package.keg.version.clone()),
             registry: match package.receipt.from_file() {
@@ -883,8 +975,9 @@ pub(crate) fn homebrew(
                 false => package.receipt.tap(),
             },
             installed: true,
-            explicit: package.receipt.on_request(),
+            explicit: in_use.receipt.on_request(),
             pinned: package.pinned.is_some(),
+            beside: at >= installed.len(),
             ..GraphPackage::missing(id)
         });
     }
@@ -1072,7 +1165,7 @@ impl Ferro {
         }
         let index = self.brew_known()?;
         let names = Names::new(&prefix, index.as_ref(), &installed, &casks)?;
-        let mut homebrew = homebrew(&names, &installed, &casks)?;
+        let mut homebrew = homebrew(&names, &installed, &[], &casks)?;
         // `ferro autoremove` leaves a Homebrew alone that FERRO does not take care of.
         if adopted {
             let orphans = self.brew_orphans()?.into_iter();
@@ -1087,6 +1180,15 @@ impl Ferro {
         let mut graph = graph.and(homebrew).marked(&unneeded);
         graph.catalog = index.map(|index| ferro_model::format_date(index.generated_at()));
         Ok(graph)
+    }
+
+    /// The packages and the applications of the Homebrew FERRO uses, and what needs what.
+    pub(crate) fn brew_graph(&self) -> Result<Graph, Error> {
+        let prefix = self.brew_place()?.prefix;
+        let (installed, casks) = (prefix.all(), self.cask_list()?);
+        let index = self.brew_known()?;
+        let names = Names::new(&prefix, index.as_ref(), &installed, &casks)?;
+        homebrew(&names, &installed, &[], &casks)
     }
 
     /// The id in `graph` of a package given by any of its names.

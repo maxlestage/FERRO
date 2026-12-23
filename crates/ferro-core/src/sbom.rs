@@ -26,7 +26,7 @@ use ferro_security::Hasher;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::graph::{self, Names, Told};
+use crate::graph::{self, Names, Told, beside};
 use crate::{Error, Ferro, Graph, Provenance, report};
 
 /// Where the compiled packages of Homebrew are; elsewhere, it is a mirror of someone.
@@ -458,10 +458,6 @@ struct Found {
     needs: Vec<String>,
 }
 
-fn beside(id: &str, version: &str) -> String {
-    format!("{id} {version}")
-}
-
 /// Whether `document` is a bill of materials `ferro sbom` wrote: only such a file is
 /// replaced by another.
 pub fn is_sbom(document: &[u8]) -> bool {
@@ -667,23 +663,8 @@ impl Ferro {
         let (installed, casks) = (prefix.all(), self.cask_list()?);
         let index = self.brew_known()?;
         let names = Names::new(prefix, index.as_ref(), &installed, &casks)?;
-        let mut others = Vec::new();
-        for package in &installed {
-            for version in &package.others {
-                let keg = prefix.keg(&package.keg.name, version);
-                let receipt = keg.receipt().unwrap_or_default();
-                others.push(Installed {
-                    keg,
-                    receipt,
-                    linked: false,
-                    pinned: None,
-                    others: Vec::new(),
-                });
-            }
-        }
-        let id = |package: &Installed| format!("homebrew/{}", package.keg.name);
-        let mut all: Vec<_> = installed.iter().map(|p| (id(p), p)).collect();
-        all.extend(others.iter().map(|p| (beside(&id(p), &p.keg.version), p)));
+        let kept = graph::kept(prefix, &installed);
+        let all = graph::by_id(&installed, &kept);
         let (told, links) = graph::needs(&names, &all, &casks)?;
         let mut needs: HashMap<String, Vec<String>> = HashMap::new();
         for link in links {
@@ -717,7 +698,7 @@ impl Ferro {
             component.asked = receipt.says("installed_on_request");
             add(format!("homebrew/cask/{}", installed.token), component);
         }
-        graph::homebrew(&names, &installed, &casks)
+        graph::homebrew(&names, &installed, &[], &casks)
     }
 
     // ----- What a cask was installed from ------------------------------------------------

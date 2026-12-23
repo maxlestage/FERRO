@@ -2517,6 +2517,23 @@ fn why_tells_what_needs_a_package_and_what_its_removal_breaks() {
     assert_eq!(reverse.children[0].name, "curl");
     assert_eq!(reverse.children[0].children[0].name, "git");
     assert!(ferro.why("nope").is_err());
+
+    // The audit says the same. Not of the Homebrew of this machine, and to nobody.
+    ferro.set_config("homebrew.enabled", "false").unwrap();
+    let nobody = "http://127.0.0.1:9";
+    ferro.set_config("security.advisories", nobody).unwrap();
+    let report = ferro.vulnerabilities(&["curl".to_owned()]).unwrap();
+    let told: Vec<_> = report
+        .packages
+        .iter()
+        .map(|p| (&*p.name, &p.needed_by, &p.because))
+        .collect();
+    let curl = ferro.why("curl").unwrap();
+    let expected = [
+        ("curl", &curl.needed_by, &curl.chains[0]),
+        ("openssl", &why.needed_by, &why.chains[0]),
+    ];
+    assert_eq!(told, expected);
 }
 
 #[test]

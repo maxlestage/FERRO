@@ -119,7 +119,7 @@ fn a_package_of_homebrew_lives_and_goes() {
     assert_eq!(run(&root, "app"), format!("app 2.0 {}\n", root.display()));
     assert!(ferro.brew_adopted().unwrap());
     assert_eq!(ferro.brew_uses("base").unwrap(), ["app"]);
-    assert_eq!(ferro.brew_chains("base").unwrap(), [["app", "base"]]);
+    assert_eq!(ferro.brew_why("base").unwrap().chains, [["app", "base"]]);
 
     // Needed: it stays, and nothing changes.
     let refused = ferro.brew_uninstall(&["base".to_owned()], false);

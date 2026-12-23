@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ferro_model::InstalledPackage;
 use serde::Serialize;
 
+use crate::graph::{self, Ways, reach};
 use crate::{Error, Ferro, Provenance};
 
 /// Everything FERRO knows about why a package is here.
@@ -57,8 +58,12 @@ impl Ferro {
                 name: name.to_owned(),
             })
         })?;
-        let dependents = reverse(&packages);
-        let needed_by = dependents.get(name).cloned().unwrap_or_default();
+        let graph = graph::own(&packages);
+        let dependents = graph.ways(true);
+        let owned = |names: Vec<&str>| -> Vec<String> {
+            let names = names.into_iter().filter(|other| *other != name);
+            names.map(str::to_owned).collect()
+        };
 
         // Chains from the packages asked for down to this one.
         let mut chains = Vec::new();
@@ -72,16 +77,6 @@ impl Ferro {
             .iter()
             .filter_map(|chain| chain.first().cloned())
             .collect();
-
-        // Everything that needs it, directly or not.
-        let mut impacted = BTreeSet::new();
-        let mut queue: Vec<String> = needed_by.clone();
-        while let Some(next) = queue.pop() {
-            if impacted.insert(next.clone()) {
-                queue.extend(dependents.get(next.as_str()).cloned().unwrap_or_default());
-            }
-        }
-        impacted.remove(name);
 
         let transaction = self
             .db
@@ -102,11 +97,12 @@ impl Ferro {
             explicit: package.explicit,
             pinned: self.db.pinned(name).ok().flatten(),
             provenance: Provenance::of(package),
-            needed_by,
+            needed_by: owned(dependents.get(name).cloned().unwrap_or_default()),
             chains: chains.into_iter().filter(|chain| chain.len() > 1).collect(),
             roots: roots.into_iter().filter(|root| root != name).collect(),
             dependencies: package.dependencies.clone(),
-            impacted: impacted.into_iter().collect(),
+            // Directly or not.
+            impacted: owned(reach(name, &dependents).into_iter().collect()),
             commands: package.bins.clone(),
             installed_at: package.installed_at,
             transaction,
@@ -123,32 +119,14 @@ impl Ferro {
                 },
             ));
         }
-        Ok(crate::graph::own(&packages).tree(name, reverse_tree, true))
+        Ok(graph::own(&packages).tree(name, reverse_tree, true))
     }
-}
-
-/// Who needs whom: for each package, the installed packages that depend on it.
-fn reverse(packages: &[InstalledPackage]) -> BTreeMap<String, Vec<String>> {
-    let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for package in packages {
-        for dependency in &package.dependencies {
-            dependents
-                .entry(dependency.clone())
-                .or_default()
-                .push(package.name.clone());
-        }
-    }
-    for list in dependents.values_mut() {
-        list.sort();
-        list.dedup();
-    }
-    dependents
 }
 
 /// The chains leading up from `name` to packages asked for (or needed by nothing).
 fn walk_up(
     name: &str,
-    dependents: &BTreeMap<String, Vec<String>>,
+    dependents: &Ways<'_>,
     by_name: &BTreeMap<&str, &InstalledPackage>,
     path: &mut Vec<String>,
     chains: &mut Vec<Vec<String>>,
@@ -159,11 +137,11 @@ fn walk_up(
         chains.push(path.clone());
     }
     for parent in parents {
-        if path.contains(&parent) {
+        if path.iter().any(|on| on == parent) {
             continue;
         }
-        path.push(parent.clone());
-        walk_up(&parent, dependents, by_name, path, chains);
+        path.push(parent.to_owned());
+        walk_up(parent, dependents, by_name, path, chains);
         path.pop();
     }
 }
