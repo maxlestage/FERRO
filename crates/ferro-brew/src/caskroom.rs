@@ -627,6 +627,44 @@ pub fn uninstall(context: &Context<'_>, cask: &Cask) -> Result<Done, BrewError> 
     Ok(done)
 }
 
+/// The version the application of an installed cask brought itself to, when it is the one
+/// Homebrew publishes, `version`, or a later one: to replace it would be to go back.
+/// Only when that is sure: an application can number its versions in its own way.
+pub fn ahead(context: &Context<'_>, cask: &Cask, version: &str) -> Option<String> {
+    let old = Old::of(context, cask).ok()?;
+    let context = Context {
+        places: &old.places,
+        ..*context
+    };
+    let mut applications = cask.artifacts.iter().filter_map(|artifact| {
+        match Artifact::read(&context, old.site(), artifact) {
+            Ok(Artifact::Moved { target, .. }) => target
+                .extension()
+                .is_some_and(|e| e == "app")
+                .then_some(target),
+            _ => None,
+        }
+    });
+    let application = applications.next()?;
+    if applications.next().is_some() {
+        return None;
+    }
+    let shown = artifact::versions(&context, &application).0?;
+    // `1.2.3,456`: what follows is for the address of the download.
+    let first = |version: &str| version.split(',').next().unwrap_or_default().to_owned();
+    let numbers = |version: &str| -> Option<Vec<u64>> {
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
+    let published = first(version);
+    if shown == published {
+        return Some(shown);
+    }
+    let (now, then) = (numbers(&shown)?, numbers(&first(old.version))?);
+    let published = numbers(&published)?;
+    let alike = now.len() == published.len() && then.len() == published.len();
+    (alike && now > published).then_some(shown)
+}
+
 /// What the applications of a cask wrote for the user, that its vendor says can go: what
 /// `--zap` puts in the trash. Only what is there, and never a place that is shared.
 pub fn zap(context: &Context<'_>, cask: &Cask) -> Vec<PathBuf> {

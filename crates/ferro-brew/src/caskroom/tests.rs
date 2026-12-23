@@ -515,6 +515,38 @@ fn app_artifacts() -> Vec<Value> {
 }
 
 #[test]
+fn an_application_that_updated_itself_does_not_go_back() {
+    let world = World::new(false);
+    let artifacts = app_artifacts();
+    let order = Order {
+        auto_updates: true,
+        ..order("x", "1.9.0,77", &artifacts)
+    };
+    world
+        .install(&order, &bundle("1.9.0", "com.example.x"))
+        .unwrap();
+    let file = world.path("Applications/X.app/Contents/Info.plist");
+    let info = fs::read_to_string(&file).unwrap();
+    let ahead = |shown: &str, version: &str| {
+        fs::write(&file, info.replace(">1.9.0<", &format!(">{shown}<"))).unwrap();
+        let cask = installed(world.context().prefix, "x").unwrap();
+        super::ahead(&world.context(), &cask, version)
+    };
+    // As it was installed.
+    assert_eq!(ahead("1.9.0", "1.10.0,80"), None);
+    // It brought itself to the one Homebrew has, or further.
+    assert_eq!(ahead("1.10.0", "1.10.0,80").as_deref(), Some("1.10.0"));
+    assert_eq!(ahead("1.11.0", "1.10.0,80").as_deref(), Some("1.11.0"));
+    assert_eq!(ahead("1.9.5", "1.10.0,80"), None);
+    // Versions one cannot compare say nothing.
+    assert_eq!(ahead("2026.1", "1.10.0"), None);
+    assert_eq!(ahead("1.11.0-beta", "1.10.0"), None);
+    fs::remove_file(&file).unwrap();
+    let cask = installed(world.context().prefix, "x").unwrap();
+    assert_eq!(super::ahead(&world.context(), &cask, "1.9.0"), None);
+}
+
+#[test]
 fn an_application_is_moved_and_keeps_its_directory() {
     // Open once, then closed.
     let open = std::cell::Cell::new(true);

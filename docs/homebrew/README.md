@@ -79,7 +79,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `--cask`, `--formula` | Only the applications, only the packages |
 | `install --adopt` | Take over an application already there, when it is the same |
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
-| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, and those without a version |
+| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
 | `install --yes`, `uninstall --yes` | Let the vendors' own installers, and their removal, run without asking |
 

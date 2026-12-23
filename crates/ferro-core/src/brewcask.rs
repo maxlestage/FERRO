@@ -428,6 +428,7 @@ impl Ferro {
     pub fn cask_outdated(&self, greedy: bool) -> Result<Vec<CaskOutdated>, Error> {
         let index = self.brew_index()?;
         let today = today();
+        let ground = self.cask_ground(CaskOptions::default())?;
         let mut outdated = Vec::new();
         for installed in self.cask_list()? {
             // Those of another source are not compared with Homebrew's.
@@ -440,6 +441,12 @@ impl Ferro {
                 _ => continue,
             };
             if entry.is_disabled(&today) || !cask::is_outdated(&installed, &entry, greedy) {
+                continue;
+            }
+            // What updates itself may be there already.
+            if entry.auto_updates
+                && caskroom::ahead(&ground.context(), &installed, &entry.version).is_some()
+            {
                 continue;
             }
             outdated.push(CaskOutdated {
@@ -532,6 +539,12 @@ impl Ferro {
                 // Named: also when it updates itself.
                 if !cask::is_outdated(cask, &entry, true) {
                     let version = cask.version.clone().unwrap_or_default();
+                    plan.already.push((token, version));
+                    return Ok(());
+                }
+                if entry.auto_updates
+                    && let Some(version) = caskroom::ahead(&ground.context(), cask, &entry.version)
+                {
                     plan.already.push((token, version));
                     return Ok(());
                 }
