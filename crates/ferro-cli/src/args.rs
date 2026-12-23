@@ -306,6 +306,13 @@ pub enum Command {
         /// attestation verified again (downloads what is not cached)
         #[arg(long)]
         deep: bool,
+        /// Also run the test commands of their formulas, isolated (no network, nothing of
+        /// yours), and look at what processor their programs are made for
+        #[arg(long)]
+        run: bool,
+        /// Accept that these programs run with your rights where FERRO cannot isolate them
+        #[arg(long, requires = "run")]
+        allow_no_isolation: bool,
     },
     /// Build a package twice from its source and compare, file by file: does this
     /// source always give the same package, and is the installed one it?
@@ -907,9 +914,35 @@ pub enum SelfCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum FormulaCommand {
-    /// Check formula files, and what they give on each platform
+    /// Check formulas (files, or a directory such as a whole registry): can they be
+    /// published? Every problem is said
     #[command(arg_required_else_help = true)]
-    Check { files: Vec<std::path::PathBuf> },
+    #[command(group = clap::ArgGroup::new("further").args(["deep", "run"]).multiple(true))]
+    Check {
+        #[arg(value_name = "FILE OR DIRECTORY")]
+        files: Vec<std::path::PathBuf>,
+        /// Also download what they give on every platform: its SHA-256, its commands, its
+        /// processor, its build attestation
+        #[arg(long)]
+        deep: bool,
+        /// Also install each one aside, in a home that is thrown away, and run its test
+        /// commands, isolated: no network, nothing of yours (--deep is done too)
+        #[arg(long)]
+        run: bool,
+        /// With --run, build from source what has no binary for this machine
+        #[arg(long, requires = "run")]
+        build: bool,
+        /// Ask what the official registry asks: the four platforms, a licence, a homepage,
+        /// a repository its artifacts come from, a test command
+        #[arg(long)]
+        strict: bool,
+        /// Only download and run what is not the same in this registry
+        #[arg(long, value_name = "DIRECTORY OR ADDRESS", requires = "further")]
+        against: Option<String>,
+        /// Accept that these programs run with your rights where FERRO cannot isolate them
+        #[arg(long, requires = "run")]
+        allow_no_isolation: bool,
+    },
     /// Write a new formula to fill in (<name>.toml)
     #[command(arg_required_else_help = true)]
     New {
@@ -924,18 +957,29 @@ pub enum FormulaCommand {
     /// The SHA-256 of an artifact: a file, or an HTTPS address (downloaded)
     #[command(arg_required_else_help = true)]
     Digest { source: String },
-    /// Bring formulas to the latest release of their project (GitHub): the new
-    /// version in their artifacts' addresses, each artifact downloaded and its
-    /// SHA-256 recomputed, the formula checked before it is written
+    /// Bring formulas (files, or a directory) to the latest release of their project: the
+    /// new version in their artifacts' addresses, each artifact downloaded and its SHA-256
+    /// recomputed, the formula checked before it is written
     #[command(arg_required_else_help = true)]
     Bump {
+        #[arg(value_name = "FILE OR DIRECTORY")]
         files: Vec<std::path::PathBuf>,
         /// This version rather than the latest release (one formula)
         #[arg(long)]
         version: Option<String>,
         /// Only say which formulas have a newer release
-        #[arg(long)]
+        #[arg(long, conflicts_with = "run")]
         check: bool,
+        /// Install each new formula aside and run its test commands, isolated: one that
+        /// fails is left as it was
+        #[arg(long)]
+        run: bool,
+        /// With --run, build from source what has no binary for this machine
+        #[arg(long, requires = "run")]
+        build: bool,
+        /// Accept that these programs run with your rights where FERRO cannot isolate them
+        #[arg(long, requires = "run")]
+        allow_no_isolation: bool,
     },
 }
 

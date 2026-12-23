@@ -1,0 +1,239 @@
+//! `ferro formula check`, `ferro formula bump` and `ferro verify --run`, as someone who
+//! looks after a registry calls them.
+
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use ferro_core::Isolation;
+use ferro_testkit::{TempDir, TestServer, publish_tool};
+use serde_json::Value;
+
+struct World {
+    dir: TempDir,
+    server: TestServer,
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+impl World {
+    fn new() -> World {
+        World {
+            dir: TempDir::new("formulas"),
+            server: TestServer::start(),
+        }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("ferro")
+    }
+
+    /// The registry `test` of this home: a directory like any other for `formula check`.
+    fn registry(&self) -> PathBuf {
+        self.home().join("registries/test")
+    }
+
+    /// A tool that prints its name and its version, with these test commands.
+    fn publish(&self, name: &str, commands: &[&str]) -> PathBuf {
+        let registries = self.home().join("registries");
+        let file = publish_tool(&self.server, &registries, "test", name, "1.0.0", &[]);
+        let mut formula = std::fs::read_to_string(&file).unwrap();
+        formula.push_str(&format!("\n[test]\ncommands = {commands:?}\n"));
+        std::fs::write(&file, formula).unwrap();
+        file
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(args)
+            .env("FERRO_HOME", self.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1");
+        command
+    }
+
+    /// Its exit code, what it printed, and what it said beside.
+    fn ferro(&self, args: &[&str]) -> (i32, String, String) {
+        let output: Output = self.command(args).output().unwrap();
+        let code = output.status.code().unwrap();
+        (code, text(&output.stdout), text(&output.stderr))
+    }
+
+    /// The same, for what runs programs: accepted without isolation where there is none.
+    fn run(&self, args: &[&str]) -> (i32, String, String) {
+        let mut args = args.to_vec();
+        if Isolation::detect().is_err() {
+            args.push("--allow-no-isolation");
+        }
+        self.ferro(&args)
+    }
+}
+
+fn path(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+#[test]
+fn one_command_says_whether_a_registry_can_be_published() {
+    let world = World::new();
+    world.publish("good", &["good --version"]);
+    let registry = world.registry();
+    let (code, said, beside) = world.ferro(&["formula", "check", path(&registry)]);
+    assert!(
+        code == 0 && said.contains("1 formula: this can be published."),
+        "{said}"
+    );
+    // What was not looked at is said.
+    assert!(beside.contains("Only the text was read"), "{beside}");
+
+    let (code, said, beside) = world.run(&["formula", "check", "--run", path(&registry)]);
+    assert!(
+        code == 0 && said.contains("`good --version`: good 1.0.0"),
+        "{said}"
+    );
+    assert!(!beside.contains("Only the text was read"), "{beside}");
+    if Isolation::detect().is_ok() {
+        let isolated = beside.contains("Test commands run isolated with");
+        assert!(isolated, "{beside}");
+    }
+
+    // Every problem, then how many: `other` has two.
+    world.publish("other", &["ls", "other", "absent"]);
+    world.publish("another", &["ls"]);
+    let (code, said, _) = world.run(&["formula", "check", "--run", path(&registry)]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("`ls` is not a command of the package"));
+    let last = said.trim_end().lines().last().unwrap();
+    assert_eq!(
+        last,
+        "3 formulas: 3 problems in 2 files, to correct before this is published."
+    );
+    let (code, said, _) = world.run(&["formula", "check", "--run", path(&registry), "--json"]);
+    let json: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert_eq!((code, json.as_array().unwrap().len()), (1, 3));
+    let good = &json.as_array().unwrap()[1];
+    assert_eq!(good["tests"]["tests"][0]["command"], "good --version");
+    assert_eq!(good["tests"]["tests"][0]["said"], "good 1.0.0");
+}
+
+/// What is asked of nothing is a usage error, and says so.
+#[test]
+fn options_that_would_do_nothing_are_refused() {
+    let world = World::new();
+    let file = world.publish("good", &["good"]);
+    for args in [
+        &["--against", "."][..],
+        &["--build"],
+        &["--allow-no-isolation"],
+    ] {
+        let args = [&["formula", "check", path(&file)], args].concat();
+        assert_eq!(world.ferro(&args).0, 2, "{args:?}");
+    }
+    assert_eq!(world.ferro(&["verify", "--allow-no-isolation"]).0, 2);
+    let args = ["formula", "bump", path(&file), "--check", "--run"];
+    assert_eq!(world.ferro(&args).0, 2);
+    let registry = world.registry();
+    let args = ["formula", "bump", "--version", "2.0.0", path(&registry)];
+    let (code, _, said) = world.ferro(&args);
+    assert!(
+        code == 1 && said.contains("one formula at a time"),
+        "{said}"
+    );
+}
+
+/// No program of others with the rights of the user, unless they accept it.
+#[cfg(target_os = "linux")]
+#[test]
+fn without_isolation_it_is_said_and_nothing_runs() {
+    let world = World::new();
+    world.publish("good", &["good"]);
+    let registry = world.registry();
+    assert_eq!(world.ferro(&["install", "--yes", "good"]).0, 0);
+    let asked = world.server.hits("/good-1.0.0.tar.gz");
+    let nowhere = world.dir.path().join("nowhere");
+    let without = |args: &[&str]| {
+        let output = world.command(args).env("PATH", &nowhere).output().unwrap();
+        let all = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        (output.status.code().unwrap(), all)
+    };
+    for args in [
+        &["formula", "check", "--run", path(&registry)][..],
+        &["formula", "bump", "--run", path(&registry)],
+        &["verify", "--run"],
+    ] {
+        let (code, said) = without(args);
+        assert_eq!(code, 1, "{args:?}: {said}");
+        assert!(
+            said.contains("bubblewrap (bwrap) is not installed")
+                && said.contains("--allow-no-isolation"),
+            "{args:?}: {said}"
+        );
+        assert!(!said.contains("`good`"), "{args:?}: {said}");
+    }
+    assert_eq!(world.server.hits("/good-1.0.0.tar.gz"), asked);
+    for args in [
+        &["formula", "check", "--run", path(&registry)][..],
+        &["verify", "--run"],
+    ] {
+        let (code, said) = without(&[args, &["--allow-no-isolation"]].concat());
+        assert_eq!(code, 0, "{said}");
+        let warned = said.contains("test commands run with your rights");
+        assert!(warned && said.contains("`good`: good 1.0.0"), "{said}");
+    }
+}
+
+#[test]
+fn verify_run_says_what_each_installed_command_answered() {
+    let world = World::new();
+    world.publish("good", &["good a,b", "good"]);
+    world.publish("none", &[]);
+    assert_eq!(world.ferro(&["install", "--yes", "good", "none"]).0, 0);
+    let (code, said, _) = world.run(&["verify", "--run"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("`good a,b`: good 1.0.0"), "{said}");
+    assert!(said.contains("2 test commands run"), "{said}");
+    let (code, said, _) = world.run(&["verify", "--run", "--json"]);
+    let json: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert_eq!(code, 0);
+    assert_eq!(json["modified"], 0);
+    assert_eq!(json["tests"][0]["tests"][1]["command"], "good");
+    // Without `--run`, nothing runs, and the answer is what it was.
+    let (_, said, _) = world.ferro(&["verify", "--json"]);
+    let json: Value = serde_json::from_str(&said).unwrap();
+    assert!(json.get("tests").is_none());
+
+    world.publish("bad", &["ls"]);
+    assert_eq!(world.ferro(&["install", "--yes", "bad"]).0, 0);
+    let (code, said, _) = world.run(&["verify", "--run"]);
+    assert!(code == 1 && said.contains("1 package to look at"), "{said}");
+}
+
+/// One file that cannot be read stops none of the others, and is not forgotten.
+#[test]
+fn bump_goes_on_after_a_file_it_cannot_read() {
+    let world = World::new();
+    world.publish("first", &["first"]);
+    let last = world.publish("last", &["last"]);
+    let broken = world.registry().join("formulas/good/good.toml");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, "schema = 1\n[package\n").unwrap();
+    let registry = world.registry();
+    let (code, said, beside) = world.ferro(&["formula", "bump", path(&registry)]);
+    let all = format!("{said}{beside}");
+    assert_eq!(code, 1, "{all}");
+    // Neither has a repository to ask.
+    for name in ["first", "last"] {
+        let mut lines = said.lines();
+        let left = lines.any(|line| line.contains(name) && line.contains("left as it is"));
+        assert!(left, "{all}");
+    }
+    assert!(all.contains("good.toml"), "{all}");
+    assert_eq!(world.ferro(&["formula", "bump", path(&last)]).0, 0);
+    let args = ["formula", "bump", path(&last), "--version", "1.0.0"];
+    let (code, said, _) = world.ferro(&args);
+    assert!(code == 0 && said.contains("1.0.0 already"), "{said}");
+}

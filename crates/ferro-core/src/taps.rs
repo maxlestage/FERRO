@@ -586,7 +586,7 @@ impl Ferro {
 
     /// Fetches a Git or archive registry into a staging directory, and checks it.
     /// Returns the directory to move into place.
-    fn fetch(&self, name: &str, kind: TapKind, source: &str) -> Result<PathBuf, Error> {
+    pub(crate) fn fetch(&self, name: &str, kind: TapKind, source: &str) -> Result<PathBuf, Error> {
         let staging = self.paths.tmp().join(format!("tap-{name}"));
         let _ = fs::remove_dir_all(&staging);
         let result = match kind {
@@ -796,7 +796,7 @@ pub fn sign_registry(directory: &Path, key: &Path, days: u32) -> Result<Verified
 }
 
 /// What kind of registry a source is, and the source as it is recorded.
-fn classify(source: &str) -> Result<(TapKind, String), Error> {
+pub(crate) fn classify(source: &str) -> Result<(TapKind, String), Error> {
     if source.contains("://") {
         check_url(source).map_err(|e| Error::TapSource(format!("{source}: {e}")))?;
         let kind = if ArchiveFormat::from_url(source).is_some() {

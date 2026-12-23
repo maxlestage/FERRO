@@ -5,6 +5,7 @@ mod args;
 mod brew;
 mod brewjson;
 mod cask;
+mod formula;
 mod general;
 mod graph;
 mod here;
@@ -775,15 +776,30 @@ fn own(
             packages,
             package,
             deep,
+            run,
+            allow_no_isolation,
         } => {
             let names: Vec<String> = packages.iter().chain(package).cloned().collect();
+            let how = formula::trying(*allow_no_isolation);
+            if *run {
+                // Said before the files are read, which may take long.
+                ferro.trying(how)?;
+            }
             let report = general::verify(ferro, &names, *deep, out)?;
-            if out.json {
-                out.json(&report);
-            } else {
+            if !out.json {
                 out.verify(&report);
             }
-            if !report.intact() {
+            let mut passed = true;
+            if *run {
+                let (tests, all) = formula::verify_run(ferro, &names, &report, how, out)?;
+                let mut whole = json!(report);
+                whole["tests"] = json!(tests);
+                out.json_only(&whole);
+                passed = all;
+            } else {
+                out.json_only(&report);
+            }
+            if !report.intact() || !passed {
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -1666,94 +1682,29 @@ fn ferro_self(
 }
 
 fn formula(
-    ferro: &Ferro,
+    ferro: &mut Ferro,
     command: &FormulaCommand,
     out: &mut Output,
 ) -> Result<ExitCode, ferro_core::Error> {
     match command {
-        FormulaCommand::Check { files } => {
-            let mut failed = 0;
-            let mut reports = Vec::new();
-            for file in files {
-                let shown = file.display().to_string();
-                let checked = ferro_formula::load(file)
-                    .map_err(|error| error.to_string())
-                    .and_then(|formula| match Ferro::formula_place(file, &formula) {
-                        Some((problem, true)) => Err(problem),
-                        place => Ok((formula, place)),
-                    });
-                match checked {
-                    Ok((formula, place)) => {
-                        if let Some((problem, _)) = place {
-                            misplaced(out, &problem);
-                        }
-                        let platforms = Ferro::formula_platforms(&formula);
-                        // Where each artifact comes from, compared with its repository.
-                        let repository = formula.package.repository.as_deref();
-                        let origins: Vec<(String, ferro_model::Origin)> = formula
-                            .binaries
-                            .iter()
-                            .map(|b| b.url.clone())
-                            .chain(formula.source.as_ref().and_then(|s| s.url.clone()))
-                            .map(|url| {
-                                let origin = ferro_model::origin(&url, repository);
-                                (url, origin)
-                            })
-                            .collect();
-                        if out.json {
-                            reports.push(json!({
-                                "file": shown,
-                                "valid": true,
-                                "name": formula.package.name,
-                                "version": formula.package.version,
-                                "platforms": platforms.iter().map(|(p, how)| json!({ "platform": p, "how": how })).collect::<Vec<_>>(),
-                                "repository": repository,
-                                "provenance": origins.iter().map(|(url, origin)| json!({ "url": url, "origin": origin })).collect::<Vec<_>>(),
-                            }));
-                        } else {
-                            out.done(
-                                &shown,
-                                &format!(
-                                    "{} {} is valid",
-                                    formula.package.name, formula.package.version
-                                ),
-                            );
-                            for (platform, how) in &platforms {
-                                out.line(&format!(
-                                    "    {platform:<15} {}",
-                                    match *how {
-                                        "binary" => "precompiled binary",
-                                        "build" => "built from source",
-                                        _ => "nothing to install: no binary, no [build]",
-                                    }
-                                ));
-                            }
-                            if repository.is_none() {
-                                out.line("    note: no package.repository: where its artifacts come from cannot be checked");
-                            }
-                            for (url, origin) in &origins {
-                                if !origin.is_declared() {
-                                    out.line(&format!("    note: {url} comes from {origin}"));
-                                }
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        failed += 1;
-                        if out.json {
-                            reports.push(json!({ "file": shown, "valid": false, "error": error }));
-                        } else {
-                            out.failed(&error);
-                        }
-                    }
-                }
-            }
-            if out.json {
-                out.json(&reports);
-            }
-            if failed > 0 {
-                return Ok(ExitCode::FAILURE);
-            }
+        FormulaCommand::Check {
+            files,
+            deep,
+            run,
+            build,
+            strict,
+            against,
+            allow_no_isolation,
+        } => {
+            let options = ferro_core::CheckOptions {
+                deep: *deep || *run,
+                run: *run,
+                build: *build,
+                strict: *strict,
+                against: against.clone(),
+                trying: formula::trying(*allow_no_isolation),
+            };
+            return formula::check(ferro, files, &options, out);
         }
         FormulaCommand::New {
             name,
@@ -1801,36 +1752,18 @@ fn formula(
             files,
             version,
             check,
+            run,
+            build,
+            allow_no_isolation,
         } => {
-            if version.is_some() && files.len() > 1 {
-                eprintln!("error: --version is for one formula at a time");
-                return Ok(ExitCode::FAILURE);
-            }
-            let mut bumps = Vec::new();
-            for file in files {
-                let bump = ferro.formula_bump(file, version.as_deref(), *check, None)?;
-                if !out.json {
-                    let to = bump.to.as_deref().unwrap_or("?");
-                    let text = match bump.status {
-                        "updated" => format!(
-                            "{} → {to} ({} artifact(s) downloaded, SHA-256 recomputed)",
-                            bump.from, bump.artifacts
-                        ),
-                        "available" => format!("{} → {to} available", bump.from),
-                        "current" => format!("{} is the latest release", bump.from),
-                        _ => format!(
-                            "{} left as it is: {}",
-                            bump.from,
-                            bump.reason.as_deref().unwrap_or("")
-                        ),
-                    };
-                    out.done(&bump.name, &text);
-                }
-                bumps.push(bump);
-            }
-            if out.json {
-                out.json(&bumps);
-            }
+            let options = ferro_core::BumpOptions {
+                version: version.clone(),
+                check: *check,
+                run: *run,
+                build: *build,
+                trying: formula::trying(*allow_no_isolation),
+            };
+            return formula::bump(ferro, files, &options, out);
         }
     }
     Ok(ExitCode::SUCCESS)
