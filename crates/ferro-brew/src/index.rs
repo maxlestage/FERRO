@@ -11,7 +11,7 @@ use crate::api::{BrewFormula, Catalog};
 use crate::{BrewError, CaskEntry, Tag};
 
 /// Changes with the tables below, or with what a formula or a cask holds.
-const FORMAT: i64 = 3;
+const FORMAT: i64 = 5;
 
 /// What a name leads to.
 #[derive(Clone, PartialEq, Debug)]

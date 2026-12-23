@@ -100,6 +100,15 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   registry, the key that registry was signed with, its artifact and digest, built or
   not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,
   removed or added since, and packages whose registry is no longer trusted.
+- **Known vulnerabilities.** `ferro audit --vulnerabilities` lists those known of the
+  installed packages, FERRO's and Homebrew's, with the version that corrects them. It
+  asks [OSV](https://osv.dev), and only when it is run: the service is told the names of
+  the public projects of the packages, not the versions installed, and nothing of what
+  comes from your own registries, taps or files. A version is said not to have a
+  vulnerability only when something proves it; what cannot be told is counted and said,
+  with the reason, as is what cannot be looked up; and a failure of the network is an
+  error, never a good answer. See [the
+  command](../commands/README.md#ferro-audit---vulnerabilities-package).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
   package registry the project publishes to, or from elsewhere (`formula check`,
@@ -209,6 +218,16 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
   is compared with the database only: builds are not reproduced bit for bit.
+- **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does: almost half of
+  the most installed packages cannot be checked, and most of the vulnerabilities known of
+  the others are neither proved nor ruled out, because their entries do not say enough.
+  It compares versions: it does not know whether you use what is vulnerable, does not see
+  libraries copied into a package, and may list an old branch that was corrected too. An
+  entry that is wrong gives a wrong answer. The answers are not signed: they are
+  trusted as the HTTPS server they come from, are limited in size (32 MB each, 1 GB
+  received and 256 MB kept in memory for a run), and their control and invisible
+  characters are removed before they are shown. A redirection of the service is refused:
+  the question is never sent to another address.
 
 - **What programs are made of.** `ferro sbom` lists the packages, not the libraries
   compiled into them: a vulnerable library inside a static program does not show there.

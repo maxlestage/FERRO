@@ -184,6 +184,6 @@ back to it, `ferro brew cleanup` removes it.
   for these Macs. FERRO's own registry has current versions for Intel Macs, taken from
   the vendors themselves: Node.js, CMake, the Docker client, kubectl, tmux and others.
 - **`audit`, `watch`, `quarantine`, `snapshot`, `use`** are about the packages of FERRO's
-  own registries only.
+  own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is
   `ferro switch`.
