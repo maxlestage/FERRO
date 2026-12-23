@@ -378,13 +378,26 @@ GCC 13.3.0. The same program, to the byte?
 | | FERRO 0.39 | With `/ferro/build` and the rest |
 |---|---|---|
 | tree 2.3.2 (make) | No: 210,832 and 210,856 bytes | Yes: 210,784 bytes |
-| tokei 15.0.0 (Cargo) | No: 5,523,528 and 5,527,768 bytes | Yes: 5,516,976 bytes |
-| eza 0.23.5 (Cargo) | No: 2,577,496 and 2,579,192 bytes | Yes: 2,574,488 bytes |
-| delta 0.25.0 (Cargo) | No: 24,513,032 and 24,521,040 bytes | Yes: 24,496,192 bytes |
+| tokei 15.0.0 (Cargo) | No: 5,523,528 and 5,527,768 bytes | Yes: 5,520,152 bytes |
+| eza 0.23.5 (Cargo) | No: 2,577,496 and 2,579,192 bytes | Yes: 2,573,976 bytes |
+| delta 0.25.0 (Cargo) | No: 24,513,032 and 24,521,040 bytes | Yes: 24,496,624 bytes |
 
-The programs of FERRO 0.39 hold the path of the FERRO home of who built them. Both builds
+The programs of FERRO 0.39 hold the path of the FERRO home of who built them. `ferro
+reproduce` says the same of the four: two more builds agree, and the installed package is
+what they give. Both builds
 were made on the same day, on the same machine, with the same tools: another day, another
 compiler or another system was not measured, nor was a Mac.
+
+What a Cargo cache of its own costs each build, for tokei (`cargo fetch` brings 205
+crates, those of other systems included), its crates downloaded before, three builds each,
+on a machine that was busy with other work:
+
+| | One cache for all | One for each build |
+|---|---|---|
+| `cargo fetch` | 0.2 to 0.3 s | 1.7 to 1.9 s: the index is asked again, the crates are unpacked again |
+| The whole installation | 56 to 79 s | 67 to 86 s: the noise of the machine is larger than the difference |
+| Disk, during the build | 438 MB | 438 MB |
+| Disk, kept after it | 438 MB | 40 MB: the crates alone |
 
 ### 0.36: the shell hook
 
