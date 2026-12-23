@@ -205,7 +205,7 @@ is_there() {
 }
 
 # What FERRO says of files that are not there any more, or not known any more.
-lost="not all as they were installed|its files are missing|is not recorded: it stays there"
+lost="not all as they were installed|the files of .* are not there|its files are missing|is not recorded: it stays there"
 
 # What happens to the disk before the next command, once the machine has started.
 edited=
@@ -238,6 +238,10 @@ of_the_user() {
         broken "$1" "$2, the file of the user is lost"
     fi
 }
+
+# By the command that put it back in order; by the history, if that one was cut after it had
+# closed the operation.
+was_said() { grep -qE "$lost" "$work/settled" || "$ferro" history | grep -E "$lost" >/dev/null; }
 
 # What the copy $1 holds after the restart. $2: when it was cut; $3: whether the
 # command had said that it was done.
@@ -279,7 +283,7 @@ judge() {
         state=old
     elif cmp -s "$work/found" "$work/new" && [ "$list" = "$(cat "$work/new.said")" ]; then
         state=new
-    elif [ "$way" = older ] && grep -qE "$lost" "$work/settled"; then
+    elif [ "$way" = older ] && was_said; then
         # What it had deleted cannot come back: it is enough that it is said. What it
         # had left must all be there.
         state=said

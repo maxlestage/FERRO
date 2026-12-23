@@ -87,7 +87,7 @@ the catalog of Homebrew; `homebrew/<name>` always means that one (see
 | Option | Effect |
 |---|---|
 | `--dry-run` | Show what would be installed, change nothing |
-| `--force` | Install again what is installed; replace files FERRO does not know in `bin/` |
+| `--force` | Install again what is installed; replace files FERRO does not know in `bin/` (they are kept in `~/.ferro/recovered`, and it says where) |
 | `--no-dependencies` | Install without the dependencies; the missing ones are reported, never silent |
 | `--build-from-source` | Build the packages named from source, even when there is a binary for this platform |
 | `-y`, `--yes` | Accept the builds from source without being asked |
@@ -326,7 +326,12 @@ nor `ferro rollback` of one of the last 20 operations (the version an installati
 replaced, a removed package). `--all` also removes the cached artifacts of installed
 packages (they are downloaded again if needed, as long as they are still published).
 `--dry-run` shows what would go and the space it would free. What an operation that could
-not be put right yet left stays, and so does what is in `~/.ferro/recovered`.
+not be put right yet left stays, and so does what is in `~/.ferro/recovered`. On a full
+disk, it makes room even if the history cannot be written: the operation it put back in
+order is then closed by a later command, and it says so.
+
+A dry run, of this command or of another, changes nothing, not even what an interruption
+left. Only FERRO's log, its lock and its copy of Homebrew's catalog may be written.
 
 ## `ferro cache info|list|clean|clear`
 
@@ -1224,7 +1229,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | leftovers | directories of packages FERRO no longer has, service files of packages that are gone | removed |
 | disk | space left where FERRO lives (under 1 GB: warning, under 200 MB: failure) | advice (`ferro cleanup --all`) |
 | transactions | operations that never finished, leftovers in `tmp/` | `ferro cleanup` |
-| recovered | files an interruption left that could not be put back, kept in `~/.ferro/recovered` | advice (they are yours to look at) |
+| recovered | files an interruption left that could not be put back, or that `install --force` took the place of, kept in `~/.ferro/recovered` | advice (they are yours to look at) |
 | build tools, build isolation, services, cache | what builds and services need | advice |
 
 `--fix` shows every correction FERRO can apply, asks once (`--yes` does not ask),
