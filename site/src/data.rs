@@ -622,6 +622,27 @@ pub const BUNDLE_COMMANDS: [&str; 3] = [
     "ferro bundle sync --prune",
 ];
 
+/// The other sites of the author.
+pub const SAME_AUTHOR: [(&str, &str); 6] = [
+    ("Rythme", "https://maxlestage.github.io/Rythme/"),
+    ("Facile", "https://maxlestage.github.io/Facile/"),
+    ("RYVEX", "https://maxlestage.github.io/RYVEX/"),
+    ("VYRON", "https://maxlestage.github.io/VYRON/"),
+    ("HOSTRIX", "https://maxlestage.github.io/HOSTRIX/"),
+    ("RUNIX", "https://maxlestage.github.io/RUNIX/"),
+];
+
+/// The anchors of the paragraphs of the legal page, in their order.
+pub const LEGAL_IDS: [&str; 7] = [
+    "publisher",
+    "hosting",
+    "privacy",
+    "storage",
+    "property",
+    "licence",
+    "project",
+];
+
 /// What this site is built with: the other projects of the author, and egui for the
 /// interactive demo. Without an address, the name alone: its site is not online.
 pub const BUILT_WITH: [(&str, &str); 6] = [

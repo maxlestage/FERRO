@@ -1,5 +1,5 @@
-//! The URLs of the site: `/{lang}/`, `/{lang}/install/`, `/{lang}/guide/`, `/{lang}/demo/` and `/{lang}/legal/`, behind an optional base path
-//! (`/FERRO` when the site is published on GitHub Pages).
+//! The URLs of the site: `/{lang}/`, `/{lang}/install/`, `/{lang}/guide/`, `/{lang}/demo/` and `/{lang}/legal/`
+//! (and `/{lang}/offline/`, shown without network), behind an optional base path (`/FERRO` when the site is published on GitHub Pages).
 
 use std::sync::OnceLock;
 
@@ -40,6 +40,8 @@ pub enum Page {
     Guide,
     Demo,
     Legal,
+    /// What the installed app shows without network, for a page never opened.
+    Offline,
     NotFound,
 }
 
@@ -65,6 +67,7 @@ impl Route {
             ["guide"] => Page::Guide,
             ["demo"] => Page::Demo,
             ["legal"] => Page::Legal,
+            ["offline"] => Page::Offline,
             _ => Page::NotFound,
         };
         Some(Route { lang, page })
@@ -79,6 +82,7 @@ impl Route {
             Page::Guide => format!("/{l}/guide/"),
             Page::Demo => format!("/{l}/demo/"),
             Page::Legal => format!("/{l}/legal/"),
+            Page::Offline => format!("/{l}/offline/"),
             Page::NotFound => format!("/{l}/404/"),
         }
     }
