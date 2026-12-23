@@ -104,8 +104,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   installed packages, FERRO's and Homebrew's, with the version that corrects them. It
   asks [OSV](https://osv.dev), and only when it is run: the service is told the names of
   the public projects of the packages, not the versions installed, and nothing of what
-  comes from your own registries, taps or files. What cannot be looked up is said not to
-  be checked, what could not be compared is counted and said, and a failure of the network is an error, never a good answer. See [the
+  comes from your own registries, taps or files. A version is said not to have a
+  vulnerability only when something proves it; what cannot be told is counted and said,
+  with the reason, as is what cannot be looked up; and a failure of the network is an
+  error, never a good answer. See [the
   command](../commands/README.md#ferro-audit---vulnerabilities-package).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
@@ -205,10 +207,12 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
   is compared with the database only: builds are not reproduced bit for bit.
-- **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does, and a third
-  of the most installed packages cannot be checked. It compares versions: it does not
-  know whether you use what is vulnerable, does not see libraries copied into a package,
-  and may list an old branch that was corrected too. The answers are not signed: they are
+- **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does: almost half of
+  the most installed packages cannot be checked, and most of the vulnerabilities known of
+  the others are neither proved nor ruled out, because their entries do not say enough.
+  It compares versions: it does not know whether you use what is vulnerable, does not see
+  libraries copied into a package, and may list an old branch that was corrected too. An
+  entry that is wrong gives a wrong answer. The answers are not signed: they are
   trusted as the HTTPS server they come from, are limited in size (32 MB each, 1 GB
   received and 256 MB kept in memory for a run), and their control and invisible
   characters are removed before they are shown. A redirection of the service is refused:
