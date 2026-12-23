@@ -132,7 +132,10 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   finding stops the merge into `master`.
 - **No root.** Everything lives under `~/.ferro`, with the permissions of the user.
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
-  version back; an interrupted one is reported by `ferro doctor`.
+  version back. An interrupted one, by a power cut included, is reported by `ferro
+  doctor`, and undone or finished by the next command that changes something: what is
+  said installed is whole on the disk
+  ([how it is tried, and where it is not](../development/README.md#power-cuts)).
 - **Rollbacks verify too.** Undoing an operation installs the previous version from
   the formula that was kept, with its digest: from the cache after a fresh check, or
   downloaded again over HTTPS.

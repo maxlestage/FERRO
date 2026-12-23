@@ -110,7 +110,11 @@ pub fn stage(
     origin: &Origin<'_>,
 ) -> Result<Staged, BrewError> {
     let directory = operation(prefix, &formula.name);
-    let result = prepare(prefix, tag, formula, archive, origin, &directory);
+    let result = ferro_platform::flushing(
+        &prefix.staging(),
+        || prepare(prefix, tag, formula, archive, origin, &directory),
+        failed("write to the disk", &directory),
+    );
     if result.is_err() {
         let _ = remove_any(&directory);
     }
@@ -171,8 +175,18 @@ fn prepare(
     })
 }
 
+/// Writes prepared packages to the disk, all at once, before the first is put in place:
+/// what is in the `Cellar` is an installed package, whatever happens to the machine.
+pub fn flush(staged: &[Staged]) -> Result<(), BrewError> {
+    let Some(first) = staged.first() else {
+        return Ok(());
+    };
+    let paths: Vec<&Path> = staged.iter().map(|s| s.path.as_path()).collect();
+    ferro_platform::flush(&paths, &[]).map_err(failed("write to the disk", &first.path))
+}
+
 /// Puts a prepared package in place and links it. If it fails, everything is as it
-/// was.
+/// was. After [`flush`].
 pub fn place(
     prefix: &Prefix,
     mut staged: Staged,
@@ -189,7 +203,9 @@ pub fn place(
         &keg,
         previous.as_ref(),
         &mut journal,
-    ) {
+    )
+    .and_then(|poured| finished(&mut journal, poured))
+    {
         Ok(poured) => {
             journal.commit();
             Ok(poured)
@@ -235,15 +251,9 @@ fn put(
     journal
         .create_dir_all(&rack)
         .map_err(failed("create", &rack))?;
-    // The same version again, or what an interruption left.
-    if present(&keg.path) {
-        let old = staged.directory.join("old");
-        journal
-            .rename(&keg.path, &old)
-            .map_err(failed("move", &keg.path))?;
-    }
+    // The same version may be there already, or what an interruption left.
     journal
-        .rename(&staged.path, &keg.path)
+        .replace(&keg.path, &staged.path, &staged.directory.join("old"))
         .map_err(failed("move", &staged.path))?;
 
     let (mut links, mut conflict) = (None, None);
@@ -446,6 +456,14 @@ pub fn remove_version(prefix: &Prefix, keg: &Keg) -> Result<(), BrewError> {
     })
 }
 
+/// `value`, once it is on the disk that the work is done.
+pub(crate) fn finished<T>(journal: &mut Journal, value: T) -> Result<T, BrewError> {
+    journal
+        .finish()
+        .map_err(failed("write to the disk", journal.directory()))?;
+    Ok(value)
+}
+
 fn in_a_journal<T>(
     prefix: &Prefix,
     name: &str,
@@ -453,7 +471,7 @@ fn in_a_journal<T>(
 ) -> Result<T, BrewError> {
     let directory = operation(prefix, name);
     let mut journal = Journal::open(&directory, name)?;
-    match work(&mut journal) {
+    match work(&mut journal).and_then(|value| finished(&mut journal, value)) {
         Ok(value) => {
             journal.commit();
             let _ = remove_any(&directory);
@@ -527,6 +545,10 @@ pub fn recover(prefix: &Prefix) -> Result<Vec<Recovered>, BrewError> {
                     problems,
                 });
             }
+            link::sweep_lost(prefix, &name);
+            // Before the journal goes away.
+            ferro_platform::flush_disks([directory.as_path()])
+                .map_err(failed("write to the disk", &directory))?;
             recovered.push(Recovered {
                 version: prefix.active(&name).map(|k| k.version).or_else(|| {
                     // The casks are prepared in the same place.
@@ -897,5 +919,25 @@ mod tests {
             }
             assert!(after > 3, "{what}: {after}");
         }
+    }
+
+    /// A power cut may keep a link and not the journal that said it was coming.
+    #[test]
+    fn links_to_what_never_came_go_away() {
+        let dir = TempDir::new("brew-pour-lost");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        let link = |target: &str, path: &str| {
+            std::os::unix::fs::symlink(target, prefix.root().join(path)).unwrap();
+        };
+        // The user's own, which leads nowhere either.
+        link("../gone", "bin/mine");
+        let before = picture(prefix.root());
+        drop(Journal::open(&operation(&prefix, "tool"), "tool").unwrap());
+        link("../Cellar/tool/2.0/bin/tool", "bin/tool2");
+        link("../Cellar/tool/2.0", "opt/tool@2");
+        let recovered = recover(&prefix).unwrap();
+        assert_eq!(recovered[0].version.as_deref(), Some("1.0"));
+        assert_eq!(picture(prefix.root()), before);
     }
 }

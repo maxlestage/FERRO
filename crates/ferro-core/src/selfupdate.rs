@@ -328,6 +328,9 @@ pub fn replace_executable(new: &Path, target: &Path) -> Result<Option<PathBuf>, 
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| io("change the permissions of", &staged, e))?;
     }
+    // On the disk before it takes the place of the other: a power cut leaves a FERRO
+    // that starts.
+    ferro_platform::flush_alone([&*staged]).map_err(|e| io("write to the disk", &staged, e))?;
     let previous = if target.is_file() {
         let kept = directory.join(format!("{name}.previous"));
         let _ = std::fs::remove_file(&kept);

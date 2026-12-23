@@ -184,7 +184,8 @@ fn write(file: &Path, text: &str, name: &str, want: Option<&Want>) -> Result<(),
         return Err(cannot());
     }
     let temporary = file.with_extension("toml.tmp");
-    fs::write(&temporary, text).map_err(io("write", file))?;
+    // On the disk before it takes the place of the other.
+    ferro_platform::write_flushed(&temporary, text).map_err(io("write", file))?;
     fs::rename(&temporary, file).map_err(io("write", file))
 }
 

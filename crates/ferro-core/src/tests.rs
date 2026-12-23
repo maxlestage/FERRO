@@ -542,6 +542,40 @@ fn autoremove_takes_the_dependencies_nothing_needs() {
     assert_eq!(left, ["kept"], "a package asked for stays");
 }
 
+/// Only looking changes nothing; the first command that changes something puts back in
+/// order what an interruption left.
+#[test]
+fn the_next_command_puts_back_in_order_what_was_interrupted() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let link = ferro.paths().bin().join("tool");
+    let interrupt = |ferro: &Ferro| {
+        ferro.db.begin("install", "tool", "2.0.0").unwrap();
+        std::fs::remove_file(&link).unwrap();
+    };
+
+    interrupt(&ferro);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    assert_eq!(ferro.cleanup(false, true).unwrap().interrupted, 1);
+    assert!(std::fs::symlink_metadata(&link).is_err());
+    drop(ferro);
+    let mut ferro = world.ferro();
+    assert_eq!(ferro.cleanup(false, false).unwrap().interrupted, 1);
+    assert!(link.exists());
+    assert_eq!(ferro.cleanup(false, false).unwrap().interrupted, 0);
+    let last = ferro.history(1).unwrap().remove(0);
+    assert_eq!(last.status, TransactionStatus::Failed);
+
+    interrupt(&ferro);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    ferro.pin("tool").unwrap();
+    assert!(link.exists());
+}
+
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
     let world = World::new();
