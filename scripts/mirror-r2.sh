@@ -1,12 +1,12 @@
 #!/bin/sh
-# Copies the installation script and the binaries of FERRO to its second mirror,
+# Copies the installation script and the binaries of FERRO to its mirror,
 # a Cloudflare R2 bucket served at https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev
-# (`/install.sh`, `/dl/...`): used by install.sh and `ferro self update` when Heroku
-# and GitHub Pages do not answer.
+# (`/install.sh`, `/dl/...`): used by install.sh and `ferro self update` when
+# GitHub Pages does not answer.
 #
 #   scripts/mirror-r2.sh <directory of the binaries (dl/)>
 #
-# The script uploaded is scripts/install.sh as it is: Heroku first, then the mirrors.
+# The script uploaded is scripts/install.sh as it is: GitHub Pages first, then this mirror.
 #
 # Settings: CLOUDFLARE_API_TOKEN (a token allowed to edit R2 objects),
 # CLOUDFLARE_ACCOUNT_ID, and R2_BUCKET (default: ferro). The files are checked by

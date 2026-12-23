@@ -97,7 +97,7 @@ impl Site {
 /// The installation script (`scripts/install.sh`), and the address of the binaries
 /// it downloads by default.
 const INSTALL_SCRIPT: &str = include_str!("../../../scripts/install.sh");
-const INSTALL_ORIGIN: &str = "https://ferro-bqd2.onrender.com";
+const INSTALL_ORIGIN: &str = "https://maxlestage.github.io/FERRO";
 
 /// `/install.sh`: the script, downloading from this very site (`/dl`).
 fn install_script(site: &Site, req: &Request) -> Response {
@@ -271,7 +271,7 @@ pub fn app(site: Arc<Site>) -> App {
     app
 }
 
-/// `cargo run`: the server, on `PORT` (Heroku) or 3000.
+/// `cargo run`: the server, on `PORT` or 3000.
 pub fn run() -> io::Result<()> {
     routes::set_base(&std::env::var("BASE_PATH").unwrap_or_default());
     // Paquets serves `pkg/` from the current directory.

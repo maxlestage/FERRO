@@ -1,6 +1,6 @@
 //! `ferro self update`: FERRO replaces itself with the binary its CI built and
-//! signed. The binary is downloaded from where `install.sh` downloads it (Heroku
-//! first, then its mirrors), and nothing is replaced unless:
+//! signed. The binary is downloaded from where `install.sh` downloads it (GitHub
+//! Pages first, then its mirror), and nothing is replaced unless:
 //!
 //! - its SHA-256 is the one published next to it;
 //! - its build attestation (a Sigstore bundle, `<archive>.sigstore.json`) is genuine,
@@ -20,10 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Ferro};
 
-/// Where the binaries of FERRO are published, in order: Heroku, then its mirrors
-/// (GitHub Pages, Cloudflare R2).
-pub const PUBLISHED_AT: [&str; 3] = [
-    "https://ferro-bqd2.onrender.com/dl",
+/// Where the binaries of FERRO are published, in order: GitHub Pages, then its mirror
+/// (Cloudflare R2).
+pub const PUBLISHED_AT: [&str; 2] = [
     "https://maxlestage.github.io/FERRO/dl",
     "https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/dl",
 ];
@@ -114,7 +113,7 @@ impl Ferro {
     }
 
     /// Where to look for the binaries: `FERRO_DOWNLOAD_URL` alone when it is set
-    /// (as for `install.sh`), otherwise Heroku and its mirrors.
+    /// (as for `install.sh`), otherwise GitHub Pages and its mirror.
     pub fn self_sources() -> Vec<String> {
         match std::env::var("FERRO_DOWNLOAD_URL") {
             Ok(base) if !base.trim().is_empty() => {

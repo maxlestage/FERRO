@@ -244,6 +244,9 @@ fn footer(ctx: &Ctx) -> Element {
     let built: Vec<Element> = BUILT_WITH
         .iter()
         .map(|(name, href)| {
+            if href.is_empty() {
+                return span().class("footer__plain").text(*name);
+            }
             external(a().href(*href))
                 .text(*name)
                 .child(icon("external"))

@@ -1082,8 +1082,8 @@ tests the four platforms before the new catalog reaches `master`.
 ## `ferro self update [--check] [--force] [--yes]`
 
 FERRO replaces itself with the newest binary its CI built and signed, downloaded
-from where `install.sh` downloads it (Heroku first, then its mirrors, GitHub Pages and
-Cloudflare R2; or
+from where `install.sh` downloads it (GitHub Pages first, then its mirror, Cloudflare
+R2; or
 `FERRO_DOWNLOAD_URL` alone when it is set).
 
 ```sh
@@ -1116,7 +1116,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | Variable | Effect |
 |---|---|
 | `FERRO_HOME` | The directory FERRO uses, instead of `~/.ferro` |
-| `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of Heroku and its mirrors |
+| `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of GitHub Pages and its mirror |
 | `FERRO_HOMEBREW` | `0`: without the packages of Homebrew, as `homebrew.enabled = false` |
 | `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global` |
 | `NO_COLOR` | No colors |

@@ -784,8 +784,8 @@ pub enum EnvCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SelfCommand {
-    /// Replace this ferro with the newest binary published (Heroku, then its
-    /// mirrors), after checking its SHA-256 and that FERRO's CI signed it
+    /// Replace this ferro with the newest binary published (GitHub Pages, then its
+    /// mirror), after checking its SHA-256 and that FERRO's CI signed it
     Update {
         /// Only say whether a newer FERRO is published
         #[arg(long)]
