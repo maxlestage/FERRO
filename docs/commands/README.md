@@ -330,10 +330,36 @@ not be put right yet left stays, and so does what is in `~/.ferro/recovered`.
 
 ## `ferro cache info|list|clean|clear`
 
-`info`: how many artifacts and how much space. `list`: each artifact, its size and
-the installed package it belongs to, the version a rollback would install again
-(`(rollback)`), or `unused`. `clean`: the same as
-`ferro cleanup`. `clear`: removes every cached artifact.
+`info`: how many artifacts and how much space; then how many files of the packages of
+FERRO installed in this environment were cloned from another copy instead of written
+([below](#files-already-on-the-disk)), and their size (`cloned` in `--json`). `list`:
+each artifact, its size and the installed package it belongs to, the version a rollback
+would install again (`(rollback)`), or `unused`. `clean`: the same as `ferro cleanup`.
+`clear`: removes every cached artifact.
+
+### Files already on the disk
+
+The same package in two [profiles](#ferro-profile-isolated-profiles), or two versions of
+it [side by side](#versions-side-by-side), have files in common. On a disk that can
+(APFS on macOS; Btrfs and XFS on Linux), FERRO clones those of 32 KB and more instead of
+writing them again: each copy is a file of its own, which can be changed or removed
+without anything happening to the other, and the disk keeps once what is the same in
+both. There is nothing to set. The other copy is not trusted: what it holds is compared,
+to the last byte, with what the verified artifact holds, and a file that was changed is
+written. It is the same for the packages of Homebrew, from one version to the next and
+between profiles whose prefixes are apart; those of its files that hold the path of the
+prefix differ, and are written.
+
+Elsewhere (ext4, another disk, a file of another user), files are written as before. It
+saves room, not time: [figures](../development/README.md#files-cloned-between-profiles),
+on Linux; it was not tried on a Mac yet.
+
+What `ferro cache info` counts is what was cloned when the packages were installed. How
+much of it the disk still has only once, FERRO does not know: if one of the copies was
+changed or removed since, the other keeps all of its own. For the same reason, removing
+one of two copies frees less than the size of its files. An executable published alone,
+not in an archive, is copied from the cache, and not counted: the system clones it by
+itself where it can.
 
 ## `ferro tap`
 
@@ -711,8 +737,9 @@ its packages and their versions, its settings (`config.toml`, security included)
 its registries, its policy, its history and snapshots, its services (named
 `<profile>-<package>` for the service manager, so two profiles can run the same
 package). Only the cache of verified artifacts is shared: an artifact is known by its
-SHA-256. The default environment is `~/.ferro` itself. The profile in use is
-remembered; `~/.ferro/active` points at it, so that `~/.ferro/active/bin` on the
+SHA-256. On [a disk that can clone files](#files-already-on-the-disk), the large files of
+a package that two profiles have take their room once. The default environment is
+`~/.ferro` itself. The profile in use is remembered; `~/.ferro/active` points at it, so that `~/.ferro/active/bin` on the
 `PATH` (instead of `~/.ferro/bin`) gives the commands of whichever profile is in use,
 and `ferro doctor` accepts either. The profile in use and the default environment
 cannot be deleted. `FERRO_PROFILE` does what `--profile` does.

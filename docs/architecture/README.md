@@ -23,7 +23,7 @@ understood, tested and replaced on its own.
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), the same conditions for every build, the record of its toolchain, logs, collecting the artifacts; two builds compared and their differences explained |
 | `ferro-downloader` | HTTPS downloads: time limits, retries, resume |
 | `ferro-cache` | Verified artifacts, kept by SHA-256 |
-| `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip` |
+| `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip`; files already on the disk cloned |
 | `ferro-security` | SHA-256 digests, Ed25519 keys and signatures, the policy for addresses |
 | `ferro-attest` | Build attestations (Sigstore bundles of GitHub, npm and PyPI), verified offline: certificates, signatures, the transparency log, where they are published |
 | `ferro-platform` | What depends on the operating system |
@@ -52,6 +52,7 @@ flowchart TD
     CORE --> BREW["ferro-brew"]
     BREW --> DOWN
     BREW --> ARC
+    ARC --> PLATFORM
     CORE --> SERV["ferro-services"]
     CORE --> ATTEST["ferro-attest"]
     INST --> DB
@@ -75,7 +76,7 @@ flowchart TD
     A["ferro install ripgrep"] --> B["Plan: the resolver chooses versions, dependencies first, each once"]
     B --> C["Artifact: from the cache, or downloaded"]
     C --> D["Verify the SHA-256, then the build attestation where published"]
-    D --> E["Extract into tmp/txn-N (staging)"]
+    D --> E["Extract into tmp/txn-N (staging); clone the files another copy has already"]
     E --> F["Validate: every declared command is there; write it all to the disk"]
     F --> G["Commit: move to packages/name/version, link into bin/"]
     G --> H["Record in the database, in one step"]
@@ -105,6 +106,29 @@ file is asked, then the disk itself (`F_FULLFSYNC`, which SQLite is told to use 
 steps that count). A disk that has no such request is taken as it is. An artifact of the
 cache is not written this way: its SHA-256 is checked each time it is
 used, and a damaged one is downloaded again.
+
+**Files already on the disk are cloned.** The installed packages are the source: there is
+no store of files beside them, to fill, to clean or to repair. Before a file of 32 KB or
+more is written, FERRO looks for one of that name and that size in the other copies of the
+package: the same version in another environment first, then the latest other versions.
+Whoever owns it may have changed it since, or be changing it, so the order is:
+
+1. open it (an ordinary file, of this user, not a link) and clone it into the
+   staging directory: from then on, nobody else changes the clone;
+2. as the content comes out of the verified artifact, compare it with the clone, byte by
+   byte, and write from the first difference on.
+
+The file holds what the artifact does, whatever the other copy held; its SHA-256 is then
+computed from the disk and recorded, as for any file. The artifact is decompressed all the
+same: what is saved is the room and the writing, not that. Only the content comes from the
+other copy. On Linux a clone (`FICLONE`) is that; on macOS it (`clonefile`) brings
+everything, and a file that has flags or attributes (a quarantine, a signature) is written
+instead. A clone is never a hard link, which would have one copy change with the other. It
+is flushed as the others are, before anything leads to it, and it is in the staging
+directory like them: putting things back in order knows nothing of clones. A disk that
+refuses is asked once for each package, and everything is written. The part for macOS
+compiles, but was not tried on a Mac yet; whether a clone brings the access control list
+of the other copy there is not known.
 
 Putting things back in order never deletes the last copy of anything. If the files of a
 recorded version are not in their place, they are looked for wherever the operation, or
@@ -172,4 +196,5 @@ SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
 | `transactions` | The history: action, package, version, status, dates, reason of a failure; since schema 4, a snapshot (the formula installed or removed, and the version replaced) and the links between an operation and its rollback |
 | `pins` | Packages held at a version (schema 2) |
 | `files` | What each file of an installed package held at installation: SHA-256, or the target of a link (`ferro audit`, schema 6) |
+| `cloned` | How many files, and bytes, the installation of each version cloned (schema 15) |
 | `taps` | Registries added with `ferro tap add`: kind, source, dates (schema 3); the public key of a signed one and the highest manifest version seen (schema 5); its trust policy, builds allowed and hosts (schema 7) |

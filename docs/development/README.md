@@ -43,6 +43,7 @@ At every change, 23 December 2026:
 | A package changed since its installation: upgrade, install again, remove | 729 | 0 | 0 |
 | A full disk, ten operations | 634 | 0 | 0 |
 | What 0.39 leaves, nine operations | 1,162 | 102 | 0 |
+| XFS, files cloned from another profile: install, install again, remove | 1,719 | 0 | 0 |
 
 The eleven operations are install, upgrade, install again, remove, and switch, for
 FERRO's own packages and for Homebrew's, and keep a version beside another. On the full
@@ -54,6 +55,12 @@ and says that it is not all there; the script checks that nothing else is lost. 
 others left a version that nothing recorded: it stays, and FERRO says where. So do the
 files of an upgrade that 0.39 had not finished: the script leaves them out when it
 compares with the state of before.
+
+On Btrfs (`FS=btrfs`), one change in six was tried, and one thing found, with or without
+clones, and in the FERRO of before them too: cut right after an installation is done, the
+empty file that marks it (`.ferro-txn-N`) may come back in the directory of the package,
+and stays. Nothing else differs, and `ferro verify` finds nothing wrong. It is not put
+right yet.
 
 What it costs, from a warm cache, nothing downloaded, the median of 60 installations (15
 for go), one version of FERRO after the other in turn, Linux x86_64, 4 processors, a cloud
@@ -351,7 +358,7 @@ order, and what is there already is built upon, not made again:
 | Autonomy | Homebrew needed less: programs taken from their vendors themselves, for the four platforms | The official registry, `ferro formula bump` | First part done: 31 packages more (Node.js, CMake, the Docker client, kubectl, tmux…), each run by the CI without Homebrew; their versions followed where each vendor gives them, a file for another processor refused; the files of installed Homebrew packages kept by `ferro cleanup`. Then: Homebrew's last catalogs for Intel Macs saved, the catalog entry of what is installed kept, `ferro mirror`, more vendors (Python, JDK, Rust, .NET), and what no vendor publishes compiled by the CI |
 | 35. Security Intelligence (0.41) | Known vulnerabilities (OSV) of what is installed, dependencies included; the version that corrects each; asked for, as it tells a service what is installed | `ferro audit`, `verify`, `quarantine`, `watch`, `policy` | To do |
 | 36. Dependency graph (0.42) | The whole graph, drawn and exported; dependencies shared, deprecated or abandoned; what an upgrade changes for the others | `ferro why`, `conflict` (before an installation too), `autoremove`, `--explain` | **Done**: `ferro graph` draws FERRO's packages, those of Homebrew and its applications, or sums them up when there are many, and writes them for Graphviz, Mermaid or as JSON; what is shared, no longer needed, missing, refused, in a circle, or on its way out according to Homebrew's catalog and the registries; `ferro graph --upgrade` and `upgrade --explain` tell what an upgrade changes for the packages that use it. One model, which the trees of `ferro why` are drawn from |
-| 37. Cache Engine 2.0 (0.43) | Files stored once by content and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | To do |
+| 37. Cache Engine 2.0 (0.43) | Files stored once and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | **Done** for the files: those another profile or another version has already are [cloned](../architecture/README.md#an-installation), once compared with the artifact, on APFS, Btrfs and XFS; `ferro cache info` counts them; [measured](#files-cloned-between-profiles) on Btrfs and XFS, not on a Mac yet. A store by content was measured on 24 packages of Homebrew and left out: inside one environment, 1 % of what is installed is there twice. Differential downloads are left out for now: patches would save 17 % of the downloads on the same packages, but no server offers any, and making and hosting them is for the owner of the project to decide |
 | 38. Reproducible builds (0.44) | The same formula built twice and compared, file by file; the toolchain written down; differences explained | Isolated builds, verified sources, attestations | Done: [`ferro reproduce`](../commands/README.md#ferro-reproduce-package), [the same conditions for every build](../formulas/README.md#the-same-conditions-for-every-build), [measured](#reproducible-builds) on Linux; not on a Mac yet |
 | 39. SBOM (0.44) | What is installed, as SPDX and CycloneDX | The licence, version, source and SHA-256 of each package | **Done**: `ferro sbom` writes FERRO's packages, those of Homebrew and its applications, or those named with all they need, as SPDX 2.3 or CycloneDX 1.6: address downloaded and SHA-256 checked, licence declared, purl, the dependencies of `ferro graph`, and the sources and patches Homebrew compiled each from. What is not known, or not complete, is said to be; neither the login nor the name of the machine; the same state gives the same file (`SOURCE_DATE_EPOCH`). Accepted by the official schemas, the tools of both projects, syft and osv-scanner |
 | 40. Registry platform (0.45) | Several maintainers, publication and validation of formulas made automatic, history, replication | Signed registries, private or not, delegated keys, `ferro formula check` and `bump` | To do |
@@ -398,6 +405,62 @@ on a machine that was busy with other work:
 | The whole installation | 56 to 79 s | 67 to 86 s: the noise of the machine is larger than the difference |
 | Disk, during the build | 438 MB | 438 MB |
 | Disk, kept after it | 438 MB | 40 MB: the crates alone |
+
+### Files cloned between profiles
+
+Measured with [`scripts/bench-clones.sh`](../../scripts/bench-clones.sh), which anyone can
+run again as root: ripgrep (14 files, one of 5 MB), node (4,744 files, one of 154 MB) and
+go (15,674 files), installed from the cache in the default environment, then in two
+isolated profiles, without looking for attestations, which would measure the network. 23
+December 2026, Linux 6.18 x86_64, 4 processors, a cloud container that other programs were
+using too; new disks made in a file, 5 rounds, FERRO as it was before and as it is now
+taking turns. Medians of the 10 installations in the second and the third environment,
+with the shortest and the longest:
+
+| | Room, before | Room, now | Time, before | Time, now |
+|---|---|---|---|---|
+| Btrfs, ripgrep | 5.7 MB | 0.2 MB | 0.09 s (0.06–0.15) | 0.11 s (0.05–0.17) |
+| Btrfs, node | 245 MB | 48 MB | 3.27 s (2.33–3.89) | 2.92 s (2.42–3.17) |
+| Btrfs, go | 287 MB | 93 MB | 2.17 s (1.99–2.56) | 2.31 s (1.75–2.46) |
+| XFS, ripgrep | 5.7 MB | 0.2 MB | 0.04 s (0.03–0.05) | 0.04 s (0.03–0.06) |
+| XFS, node | 245 MB | 49 MB | 2.27 s (2.09–2.74) | 2.41 s (2.21–3.28) |
+| XFS, go | 301 MB | 108 MB | 1.45 s (1.18–1.78) | 1.64 s (1.52–2.99) |
+| ext4, ripgrep | 5.7 MB | 5.7 MB | 0.08 s (0.06–0.16) | 0.08 s (0.04–0.12) |
+| ext4, node | 245 MB | 245 MB | 2.91 s (2.66–3.23) | 2.70 s (2.31–3.20) |
+| ext4, go | 299 MB | 299 MB | 1.48 s (1.26–1.63) | 1.49 s (1.37–1.75) |
+
+The first environment, which has nothing to clone, takes the same room as before, and a
+time within the same limits. The three packages take, in two environments, 680 MB instead
+of 1,077 on Btrfs and 708 MB instead of 1,104 on XFS; in three, 822 MB instead of 1,615
+and 865 MB instead of 1,656.
+
+**The gain is room, not time.** The artifact is decompressed all the same, and a clone has
+to be read back from the disk to be compared, while what was just written is still in
+memory: 0.1 to 0.2 s more for node and go on XFS. On Btrfs the times vary too much from
+one round to the next to tell, and on ext4, which has no clones, no difference was found.
+A disk that writes much more slowly than it reads was not tried.
+
+What follows was measured the same day on the same machine, with other scripts, which are
+not kept.
+
+Files under 32 KB are written. In a trial build (5 rounds on XFS, go in a second
+environment), cloning all those of 4 KB and more took 2.05 s instead of 1.33 s, for 60 MB
+instead of 303; of 16 KB, 1.76 s and 89 MB; of 32 KB, 1.60 s and 109 MB; of 64 KB, 1.53 s
+and 127 MB.
+
+From one version to the next (go 1.27.4 to 1.27.5, node 26.15.0 to 26.15.1; 3 rounds, too
+few for the times, which overlap): kept beside the other, go takes 192 MB instead of 286
+on Btrfs and 210 MB instead of 303 on XFS; node, whose program changed, 202 MB instead of
+244, and 200 instead of 242. An upgrade that replaces the version leaves as much as before
+once the old one is gone.
+
+Homebrew's packages, in two environments with a prefix each (one round): the second time,
+go with what it needs takes 107 MB instead of 301 on XFS and 92 instead of 286 on Btrfs;
+node with what it needs, 302 instead of 442, and 319 instead of 457; `jq`, 21 instead of
+23 on both. Files that hold the path of the prefix differ, and are written.
+
+Not tried: macOS (APFS). The code compiles for it and has tests of its own, which did not
+run on a Mac yet.
 
 ### 0.36: the shell hook
 
