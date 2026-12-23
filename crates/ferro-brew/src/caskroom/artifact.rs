@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::run::{Answer, Call, find, quoted, system_path};
-use super::{Context, Work, container, record, uninstall};
+use super::{Context, Work, approval, container, record, uninstall};
 use crate::fs::{failed, is_executable, is_link, is_real_dir, normalize, present, resolved};
 use crate::{BrewError, glob};
 
@@ -662,6 +662,22 @@ impl Work<'_> {
                     self.make_parent(target)?;
                     let moved = self.journal.rename(source, target);
                     moved.map_err(|e| self.context.denied(target, "move", e))?;
+                }
+                let allowed = self.allowed.iter().find(|(path, _)| path == target);
+                let known = allowed.map(|(_, requirement)| requirement.as_deref());
+                let problem = match known {
+                    None => None,
+                    Some(None) => Some("the older version has no signature to compare it with"),
+                    Some(Some(requirement)) => {
+                        let same = approval::inherit(self.context, target, requirement);
+                        (!same).then_some("its signature is not that of the older version")
+                    }
+                };
+                if let Some(problem) = problem {
+                    self.notes.push(format!(
+                        "macOS asks again before it opens {}: {problem}",
+                        target.display()
+                    ));
                 }
                 self.link(target, source)?;
                 self.placed.push((kind.stanza, target.clone()));

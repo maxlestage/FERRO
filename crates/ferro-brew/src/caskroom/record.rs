@@ -255,6 +255,73 @@ pub(super) fn directory(context: &Context<'_>, token: &str) -> PathBuf {
     context.room(token).join(".metadata")
 }
 
+/// Whether an application that shows a version and a build has updated itself to what
+/// `published` is, or further. `recorded` is what it showed once installed, as version
+/// `installed` of the cask.
+pub(super) fn is_ahead(
+    (shown, build): (&str, Option<&str>),
+    recorded: (Option<&str>, Option<&str>),
+    installed: &str,
+    published: &str,
+) -> bool {
+    /// `1.2.0` is `1.2`.
+    fn numbers(version: &str) -> Option<Vec<u64>> {
+        let numbers = version.split('.').map(|part| {
+            let digits = part.bytes().all(|b| b.is_ascii_digit());
+            digits.then(|| part.parse().ok()).flatten()
+        });
+        let mut numbers = numbers.collect::<Option<Vec<u64>>>()?;
+        while numbers.last() == Some(&0) {
+            numbers.pop();
+        }
+        // `0` and `0.0` are those of an application that has none.
+        (!numbers.is_empty()).then_some(numbers)
+    }
+    let unchanged = (Some(shown), build) == recorded;
+    // Those of JetBrains: `IU-253.29346.138`.
+    let build = build.map(|build| match build.split_once('-') {
+        Some((product, number)) if product.bytes().all(|b| b.is_ascii_uppercase()) => number,
+        _ => build,
+    });
+    let whole = |separator: &str| format!("{shown}{separator}{}", build.unwrap_or_default());
+    if [shown, &whole(","), &whole("-")].contains(&published) {
+        return true;
+    }
+    // As it was installed: it did not update itself.
+    if unchanged {
+        return false;
+    }
+    let mut parts = published.split(',');
+    let first = parts.next().unwrap_or_default();
+    let builds: Vec<Vec<u64>> = parts.filter_map(numbers).collect();
+    let build = build.and_then(numbers);
+    if shown == first {
+        let build = build.unwrap_or_default();
+        let mut alike = builds.iter().filter(|b| b.len() == build.len()).peekable();
+        // Without a build one can compare: it is that version if it was not at first.
+        return match alike.peek() {
+            Some(_) => alike.any(|published| build >= *published),
+            None => recorded.0.is_some_and(|recorded| recorded != shown),
+        };
+    }
+    // Homebrew's number is another one, but the build is the same.
+    if build.is_some_and(|build| build.len() > 1 && builds.contains(&build)) {
+        return true;
+    }
+    // Both number it in the same way if they did when it was installed.
+    let before = installed.split(',').next().unwrap_or_default();
+    let (Some(now), Some(then), Some(next)) = (numbers(shown), numbers(before), numbers(first))
+    else {
+        return false;
+    };
+    let alike = match recorded.0 {
+        Some(recorded) => numbers(recorded).is_some_and(|recorded| recorded == then),
+        // Not written by an older Homebrew: at least it goes on from there.
+        None => now[0] == then[0] || now[0] == next[0],
+    };
+    alike && now > next
+}
+
 /// The definition of the cask, as little as Homebrew keeps of it. Before anything is
 /// installed: what has no definition is not an installed cask.
 pub(super) fn definition(

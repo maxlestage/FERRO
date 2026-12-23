@@ -1,0 +1,275 @@
+#!/bin/bash
+# Tries FERRO on a real Mac that has a real Homebrew: FERRO works, then Homebrew itself
+# (`brew linkage`, `brew list`, `brew missing`) and Apple's own tools (`codesign`,
+# `spctl`, `launchctl`) say whether what it did is right.
+#
+#   FERRO=target/release/ferro scripts/validate-macos.sh [part...]
+#
+# Parts: survey packages upgrade casks installers services retire (default: all).
+# It installs and removes packages and applications, one with an administrator's
+# installer: for a machine made for tests, not for yours. It refuses to run elsewhere
+# than in CI unless VALIDATE_ANYWAY=1.
+set -u
+
+[ "$(uname -s)" = Darwin ] || { echo "this is for macOS" >&2; exit 2; }
+if [ -z "${CI:-}" ] && [ -z "${VALIDATE_ANYWAY:-}" ]; then
+    echo "this installs and removes software: set VALIDATE_ANYWAY=1 to run it here" >&2
+    exit 2
+fi
+ferro=$(cd "$(dirname "${FERRO:-target/release/ferro}")" && pwd)/ferro
+prefix=$(brew --prefix)
+export HOMEBREW_NO_COLOR=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+work=$(mktemp -d)
+export FERRO_HOME="$work/ferro"
+# Homebrew no longer compiles new versions for Intel Macs: few packages are left there.
+intel=false
+[ "$(uname -m)" = x86_64 ] && intel=true
+passed=0
+failed=()
+
+# check <what> <command...>: says ok, or shows what the command said.
+check() {
+    local what=$1 start=$SECONDS
+    shift
+    if "$@" > "$work/out" 2>&1; then
+        passed=$((passed + 1))
+        echo "ok    $what ($((SECONDS - start)) s)"
+    else
+        failed+=("$what")
+        echo "FAIL  $what: $*"
+        tail -n 25 "$work/out" | sed 's/^/        /'
+    fi
+}
+not() { ! "$@"; }
+part() { echo; echo "== $1"; }
+# Every program and library of a package has a signature macOS accepts.
+signed() {
+    local bad=0 file
+    while IFS= read -r file; do
+        case "$(file -b "$file")" in
+            *Mach-O*) codesign --verify "$file" 2>> "$work/signed" || { echo "$file"; bad=1; } ;;
+        esac
+    done < <(find "$1/" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \))
+    return $bad
+}
+versions() { brew list --formula --versions | sort; }
+
+survey() {
+    part "What FERRO finds of this Homebrew"
+    sw_vers -productVersion
+    brew --version | head -n 1
+    check "status" "$ferro" brew status
+    "$ferro" brew list --formula --versions 2> /dev/null | sort > "$work/ours"
+    versions > "$work/theirs"
+    check "the same packages as brew list" diff "$work/theirs" "$work/ours"
+    brew list --cask --versions | sort > "$work/theirs"
+    "$ferro" brew list --cask --versions 2> /dev/null | sort > "$work/ours"
+    check "the same applications as brew list" diff "$work/theirs" "$work/ours"
+    brew leaves | sort > "$work/theirs"
+    "$ferro" brew leaves 2> /dev/null | sort > "$work/ours"
+    check "the same leaves" diff "$work/theirs" "$work/ours"
+}
+
+packages() {
+    part "Packages: compiled by Homebrew, put in place by FERRO"
+    # Programs, libraries, one in several languages, one with steps after it.
+    local list="tree ripgrep imagemagick ffmpeg postgresql@17 glib" name
+    $intel && list="tree jq htop automake vorbis-tools timidity"
+    versions | cut -d ' ' -f 1 > "$work/before"
+    check "install $list" "$ferro" brew install $list
+    for name in $list; do
+        check "$name: Homebrew sees it" brew list --versions "$name"
+        check "$name: no library is missing (brew linkage)" brew linkage --test "$name"
+        check "$name: signatures" signed "$prefix/opt/$name"
+    done
+    check "tree runs" "$prefix/bin/tree" --version
+    if $intel; then
+        check "automake runs" "$prefix/bin/automake" --version
+        check "vorbis-tools runs" "$prefix/bin/oggenc" --version
+        # Homebrew no longer compiles for these Macs: said, and nothing half done.
+        "$ferro" brew install ripgrep > "$work/refused" 2>&1
+        check "ripgrep is refused, and why" grep "for Intel Macs" "$work/refused"
+        check "nothing of it is here" not test -e "$prefix/opt/ripgrep"
+    else
+        check "ripgrep runs" "$prefix/bin/rg" --version
+        check "imagemagick draws" "$prefix/bin/magick" -size 8x8 xc:red "$work/red.png"
+        check "ffmpeg reads it" "$prefix/bin/ffmpeg" -v error -y -i "$work/red.png" "$work/red.jpg"
+        check "postgresql has its first database" test -f "$prefix/var/postgresql@17/PG_VERSION"
+    fi
+    check "nothing is missing, says Homebrew" brew missing
+    check "verify" "$ferro" verify
+    check "Homebrew reinstalls over it" brew reinstall tree
+    check "FERRO reinstalls over that" "$ferro" brew reinstall tree
+    local theirs=ripgrep ours="tree imagemagick ffmpeg" command=magick
+    $intel && theirs=htop ours="tree vorbis-tools timidity" command=oggenc
+    check "Homebrew removes what FERRO installed" brew uninstall $theirs
+    check "FERRO no longer lists it" not "$ferro" brew list --versions $theirs
+    check "uninstall" "$ferro" brew uninstall $ours
+    check "its commands are gone" not test -e "$prefix/bin/$command"
+    check "nothing is missing afterwards" brew missing
+}
+
+# older <name>: installs the version before the current one, as Homebrew compiled it then.
+# It comes from a formula of the past, in a tap of this machine that goes at once; the
+# receipt then says what it said on the day this version was the current one.
+older() {
+    local name=$1 now commit tap="$prefix/Library/Taps/ferro/homebrew-past"
+    [ "$prefix" = /usr/local ] && tap=/usr/local/Homebrew/Library/Taps/ferro/homebrew-past
+    now=$(brew info --json=v2 "$name" | jq -r '.formulae[0].versions.stable')
+    commit=$(curl -fsS ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} \
+        "https://api.github.com/repos/Homebrew/homebrew-core/commits?per_page=60&path=Formula/${name:0:1}/$name.rb" |
+        jq -r --arg name "$name" --arg now "$now" '[.[]
+            | (.commit.message | split("\n")[0]) as $said
+            | select($said | startswith($name + ": update ") and endswith(" bottle."))
+            | select($said != ($name + ": update " + $now + " bottle.")) | .sha][0] // empty')
+    [ -n "$commit" ] || { echo "no older version of $name"; return 1; }
+    mkdir -p "$tap/Formula"
+    curl -fsS -o "$tap/Formula/$name.rb" \
+        "https://raw.githubusercontent.com/Homebrew/homebrew-core/$commit/Formula/${name:0:1}/$name.rb" || return
+    brew uninstall --ignore-dependencies "$name" 2> /dev/null
+    brew trust ferro/past 2> /dev/null
+    brew install "ferro/past/$name" || return
+    local receipt
+    receipt=$(echo "$prefix/opt/$name/INSTALL_RECEIPT.json")
+    jq '.source.tap = "homebrew/core"' "$receipt" > "$work/receipt" && cat "$work/receipt" > "$receipt"
+    rm -r "$tap"
+}
+
+upgrade() {
+    part "Upgrades"
+    local name some past="tree jq ripgrep"
+    $intel && past="tree jq"
+    for name in $past; do check "$name as it was before" older "$name"; done
+    # Each: what Homebrew says of it now.
+    brew list --versions $past
+    brew outdated --formula --json=v2 | jq -r '.formulae[].name' | sort > "$work/theirs"
+    "$ferro" brew outdated --formula --json=v2 2> /dev/null |
+        jq -r '.formulae[].name' | sort > "$work/ours"
+    echo "outdated: Homebrew $(wc -l < "$work/theirs"), FERRO $(wc -l < "$work/ours")"
+    # A few: the image has large ones.
+    some=$(comm -12 "$work/theirs" "$work/ours" | grep -Ev 'gcc|llvm|python|openssl' | head -n 4)
+    # On Intel, Homebrew also counts what it no longer compiles.
+    if $intel; then
+        check "FERRO sees nothing to upgrade that Homebrew does not" \
+            test -z "$(comm -13 "$work/theirs" "$work/ours")"
+        echo "        only for Homebrew: $(comm -23 "$work/theirs" "$work/ours" | tr '\n' ' ')"
+    else
+        check "Homebrew and FERRO see the same to upgrade" diff "$work/theirs" "$work/ours"
+    fi
+    check "there is something to upgrade" test -n "$some"
+    [ -n "$some" ] || return
+    check "upgrade $(echo $some)" "$ferro" brew upgrade $some
+    for name in $some; do
+        check "$name: linkage" brew linkage --test "$name"
+        check "$name: signatures" signed "$prefix/opt/$name"
+        check "$name: up to date for Homebrew" not grep -qx "$name" <(brew outdated --formula --quiet)
+    done
+    check "nothing is missing" brew missing
+}
+
+# What an application must be once in place: sealed, notarised, and marked as coming from
+# the Internet, so that macOS checks it.
+application() {
+    check "$1: Homebrew sees it" brew list --cask --versions "$1"
+    check "$1: signature" codesign --verify --deep --strict "$2"
+    check "$1: accepted by Gatekeeper" spctl --assess --type execute "$2"
+    check "$1: marked as downloaded" xattr -p com.apple.quarantine "$2"
+}
+
+casks() {
+    part "Applications"
+    check "a disk image (rectangle)" "$ferro" brew install --cask rectangle
+    application rectangle /Applications/Rectangle.app
+    check "a zip (hiddenbar)" "$ferro" brew install --cask hiddenbar
+    application hiddenbar "/Applications/Hidden Bar.app"
+    check "a font (font-hack)" "$ferro" brew install --cask font-hack
+    check "the font is there" test -f "$HOME/Library/Fonts/Hack-Regular.ttf"
+    check "no disk image stays mounted" not grep -qi rectangle <(hdiutil info)
+    # Its user agreed to open it.
+    local mark
+    mark=$(xattr -p com.apple.quarantine /Applications/Rectangle.app)
+    xattr -w com.apple.quarantine "01c1;${mark#*;}" /Applications/Rectangle.app
+    check "reinstall" "$ferro" brew reinstall --cask rectangle
+    application rectangle /Applications/Rectangle.app
+    check "what its user allowed stays" grep -q '^01c1;' \
+        <(xattr -p com.apple.quarantine /Applications/Rectangle.app)
+    check "it opens" open -g -a /Applications/Rectangle.app
+    sleep 5
+    check "it runs" pgrep -x Rectangle
+    check "uninstall closes and removes it" "$ferro" brew uninstall --cask rectangle
+    check "it is gone" not test -e /Applications/Rectangle.app
+    check "it runs no longer" not pgrep -x Rectangle
+    check "Homebrew removes what FERRO installed" brew uninstall --cask hiddenbar
+    check "Homebrew installs one" brew install --cask hiddenbar
+    check "FERRO removes what Homebrew installed" "$ferro" brew uninstall --cask hiddenbar
+    check "it is gone too" not test -e "/Applications/Hidden Bar.app"
+    check "the font goes" "$ferro" brew uninstall --cask font-hack
+    check "it is gone as well" not test -e "$HOME/Library/Fonts/Hack-Regular.ttf"
+}
+
+installers() {
+    part "An installer of a vendor, as the administrator"
+    check "without a yes, refused" not "$ferro" brew install --cask blackhole-2ch < /dev/null
+    check "nothing was done" not test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+    check "install --yes" "$ferro" brew install --cask --yes blackhole-2ch
+    check "it is there" test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+    check "macOS knows it" pkgutil --pkg-info audio.existential.BlackHole2ch
+    check "Homebrew sees it" brew list --cask --versions blackhole-2ch
+    check "uninstall --yes" "$ferro" brew uninstall --cask --yes blackhole-2ch
+    check "it is gone" not test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+    check "macOS no longer knows it" not pkgutil --pkg-info audio.existential.BlackHole2ch
+}
+
+services() {
+    part "Services"
+    # Redis, or on Intel one that Homebrew still compiles for it.
+    local name=redis port=6379 ask='PING' answer=PONG
+    $intel && name=beanstalkd port=11300 ask=stats answer=OK
+    says() { printf '%s\r\n' "$ask" | nc -w 2 127.0.0.1 "$port" | grep -q "$answer"; }
+    check "install $name" "$ferro" brew install $name
+    check "start" "$ferro" brew services start $name
+    sleep 3
+    check "it answers" says
+    running() { brew services info "$name"; brew services list | tee "$work/list"; grep -Eq "^$name +started" "$work/list"; }
+    check "Homebrew sees it running" running
+    check "restart" "$ferro" brew services restart $name
+    sleep 3
+    check "it answers again" says
+    # It ends by accident: macOS starts it again, as its formula asks.
+    check "it is killed" pkill -9 -f "$name"
+    sleep 12
+    check "it came back" says
+    check "stop" "$ferro" brew services stop $name
+    sleep 1
+    check "it answers no longer" not says
+    check "Homebrew starts what FERRO installed" brew services start $name
+    sleep 3
+    check "it answers Homebrew too" says
+    check "FERRO stops what Homebrew started" "$ferro" brew services stop $name
+    check "uninstall" "$ferro" brew uninstall $name
+}
+
+retire() {
+    part "Homebrew put aside, then back"
+    versions > "$work/theirs"
+    check "retire" "$ferro" brew retire --yes
+    check "brew is FERRO" grep -qi ferro <("$prefix/bin/brew" --version)
+    check "the packages are still there" "$prefix/bin/brew" list --versions
+    check "brew install still works" "$prefix/bin/brew" install tree
+    check "and uninstall" "$prefix/bin/brew" uninstall tree
+    check "restore" "$ferro" brew restore
+    check "brew is Homebrew" grep -q '^Homebrew [0-9]' <(brew --version)
+    check "with the same packages" diff "$work/theirs" <(versions)
+    check "in order for itself" git -C "$(brew --repository)" status --porcelain
+}
+
+[ $# -gt 0 ] || set -- survey packages upgrade casks installers services retire
+for name in "$@"; do
+    case $name in
+        survey | packages | upgrade | casks | installers | services | retire) $name ;;
+        *) echo "unknown part: $name" >&2; exit 2 ;;
+    esac
+done
+echo
+echo "$passed checks passed, ${#failed[@]} failed"
+[ ${#failed[@]} -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

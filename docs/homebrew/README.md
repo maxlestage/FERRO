@@ -79,13 +79,17 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `--cask`, `--formula` | Only the applications, only the packages |
 | `install --adopt` | Take over an application already there, when it is the same |
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
-| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, and those without a version |
+| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
 | `install --yes`, `uninstall --yes` | Let the vendors' own installers, and their removal, run without asking |
 
 - **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
   vendors publish no fixed file, and the catalog then has no digest: FERRO says so before
   it installs. `security.require_signatures = true` refuses them.
+- **Asked once.** macOS asks before it opens for the first time an application that comes
+  from the Internet. A new version does not ask again when its signature fulfills what the
+  one of the older version requires, which means the same author; else FERRO says that it
+  will.
 - **Nothing half done.** Files are put in place through the journal used for packages: a
   failure puts the previous version back.
 - **Vendors' own installers** (`.pkg`) run programs of the vendor as the administrator.
@@ -157,6 +161,11 @@ finished. After an upgrade, the previous version is kept: `ferro switch <package
   in Ruby, which only Homebrew runs. Those already installed are listed and left alone.
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
+- **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will
+  stop running there in or after September 2027. On 23 December 2026, 2,526 of its 8,802
+  packages could still be installed there with everything they need, at the version last
+  compiled; FERRO installs those, and says of the others that Homebrew no longer has them
+  for these Macs. FERRO's own registry still has packages for them.
 - **`audit`, `watch`, `quarantine`, `snapshot`, `use`** are about the packages of FERRO's
   own registries only.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is

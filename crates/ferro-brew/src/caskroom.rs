@@ -9,6 +9,7 @@
 //!
 //! The caller holds [`crate::pour::lock`], and [`crate::survey::casks_locked`].
 
+mod approval;
 mod artifact;
 mod container;
 mod protected;
@@ -243,6 +244,9 @@ struct Work<'a> {
     settled: bool,
     /// The applications that were closed.
     reopen: Vec<String>,
+    /// Those of the older version its user allowed, by the place of the new one, and what
+    /// their signature requires, if it can be used.
+    allowed: Vec<(PathBuf, Option<String>)>,
 }
 
 /// Whether `version` can be the name of a directory of the Caskroom.
@@ -312,6 +316,15 @@ fn read_installed<'a>(
             .ok()
     });
     (artifacts.collect(), notes)
+}
+
+/// Where the applications go.
+fn applications(artifacts: &[Artifact<'_>]) -> Vec<PathBuf> {
+    let applications = artifacts.iter().filter_map(|artifact| match artifact {
+        Artifact::Moved { kind, target, .. } if kind.stanza == "app" => Some(target.clone()),
+        _ => None,
+    });
+    applications.collect()
 }
 
 /// Refuses, before anything is touched, to remove a cask that could only be in part.
@@ -407,6 +420,13 @@ impl<'a> Old<'a> {
             )));
         }
         Ok(old)
+    }
+
+    /// Where its applications are, as it was installed: `context` has its places.
+    fn applications(&self, context: &Context<'_>) -> Vec<PathBuf> {
+        let only_path = self.only_path.as_deref();
+        let (artifacts, _) = read_installed(context, self.cask, self.version, only_path);
+        applications(&artifacts)
     }
 
     fn site(&self) -> Site<'_> {
@@ -581,6 +601,14 @@ fn put(
             work.notes = notes;
             let mut kept = Vec::new();
             if let Some(old) = old {
+                // Before they go. The name of an application can change with the version.
+                let (theirs, ours) = (old.applications(&before), applications(&artifacts));
+                if theirs.len() == ours.len() {
+                    let pairs = theirs.iter().zip(ours);
+                    work.allowed = pairs
+                        .filter_map(|(theirs, ours)| Some((ours, approval::given(&new, theirs)?)))
+                        .collect();
+                }
                 kept = work.leave(&before, old, &artifacts)?;
             }
             work.arrive(order, &artifacts, source, &kept)
@@ -625,6 +653,41 @@ pub fn uninstall(context: &Context<'_>, cask: &Cask) -> Result<Done, BrewError> 
     })?;
     done.previous = Some(old.version.to_owned());
     Ok(done)
+}
+
+/// The version the application of an installed cask brought itself to, when it is the one
+/// Homebrew publishes, `version`, or a later one: to replace it would be to go back.
+/// Only when that is sure: many applications number their versions in their own way.
+pub fn ahead(context: &Context<'_>, cask: &Cask, version: &str) -> Option<String> {
+    // Whether it is kept at a version changes nothing to the one it has.
+    let cask = Cask {
+        pinned: None,
+        ..cask.clone()
+    };
+    let old = Old::of(context, &cask).ok()?;
+    let before = Context {
+        places: &old.places,
+        ..*context
+    };
+    let applications = old.applications(&before);
+    let [application] = applications.as_slice() else {
+        return None;
+    };
+    let (shown, build) = artifact::versions(&before, application);
+    let receipt =
+        survey::read_json(&record::directory(context, &cask.token).join(crate::receipt::FILE));
+    let recorded = |key: &str| {
+        let text = receipt.get("source")?.get(key)?.as_str()?;
+        Some(text.to_owned())
+    };
+    let recorded = (recorded("bundle_short_version"), recorded("bundle_version"));
+    let is_ahead = record::is_ahead(
+        (shown.as_deref()?, build.as_deref()),
+        (recorded.0.as_deref(), recorded.1.as_deref()),
+        old.version,
+        version,
+    );
+    is_ahead.then_some(shown?)
 }
 
 /// What the applications of a cask wrote for the user, that its vendor says can go: what
@@ -675,6 +738,7 @@ fn journaled<'a>(
         unlinked: Vec::new(),
         settled: false,
         reopen: Vec::new(),
+        allowed: Vec::new(),
     };
     let result = work(&mut state, &staged.path).and_then(|()| state.authorize());
     let reopen = std::mem::take(&mut state.reopen);

@@ -60,8 +60,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if git diff --quiet -- registry; then exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "Maxime Lestage"
+          git config user.email "maxlestage@icloud.com"
           updated=$(grep -- ' → ' "$RUNNER_TEMP/bump.txt" | grep -v available | sed 's/^[^a-z0-9]*//' || true)
           git commit -q -a -m "Catalogue : paquets mis à jour" -m "$updated"
           git push origin HEAD:dev

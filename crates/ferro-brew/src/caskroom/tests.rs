@@ -515,6 +515,243 @@ fn app_artifacts() -> Vec<Value> {
 }
 
 #[test]
+fn an_application_that_updated_itself_does_not_go_back() {
+    let world = World::new(false);
+    let artifacts = app_artifacts();
+    let order = Order {
+        auto_updates: true,
+        ..order("x", "1.9.0,77", &artifacts)
+    };
+    world
+        .install(&order, &bundle("1.9.0", "com.example.x"))
+        .unwrap();
+    let file = world.path("Applications/X.app/Contents/Info.plist");
+    let info = fs::read_to_string(&file).unwrap();
+    let ahead = |shown: &str, version: &str| {
+        fs::write(&file, info.replace(">1.9.0<", &format!(">{shown}<"))).unwrap();
+        let cask = installed(world.context().prefix, "x").unwrap();
+        super::ahead(&world.context(), &cask, version)
+    };
+    // As it was installed.
+    assert_eq!(ahead("1.9.0", "1.10.0,80"), None);
+    // It brought itself to the one Homebrew has, or further.
+    assert_eq!(ahead("1.10.0", "1.10.0,80").as_deref(), Some("1.10.0"));
+    assert_eq!(ahead("1.11.0", "1.10.0,80").as_deref(), Some("1.11.0"));
+    assert_eq!(ahead("1.9.5", "1.10.0,80"), None);
+    assert_eq!(ahead("2026.1", "1.10.0").as_deref(), Some("2026.1"));
+    // Versions one cannot compare say nothing.
+    assert_eq!(ahead("1.11.0-beta", "1.10.0"), None);
+    fs::remove_file(&file).unwrap();
+    let cask = installed(world.context().prefix, "x").unwrap();
+    assert_eq!(super::ahead(&world.context(), &cask, "1.9.0"), None);
+}
+
+/// Signed by a team, as `codesign` tells it: the file `team` of the bundle.
+fn signed(
+    approved: std::rc::Rc<std::cell::Cell<Option<bool>>>,
+) -> impl Fn(&Call) -> Option<Answer> {
+    move |call| {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        let team = || {
+            let application = Path::new(call.args.last().unwrap());
+            fs::read_to_string(application.join("Contents/team")).unwrap_or_default()
+        };
+        match (call.program.file_name()?.to_str()?, args[0].as_ref()) {
+            ("codesign", "-d") if team().is_empty() => fails(""),
+            ("codesign", "-d") => says(&format!("designated => anchor apple and {}\n", team())),
+            ("codesign", "--verify") => {
+                let wanted = args.iter().find_map(|a| a.strip_prefix("-R="))?;
+                match wanted == format!("anchor apple and {}", team()) {
+                    true => says(""),
+                    false => fails(""),
+                }
+            }
+            ("xattr", "-p") if args[2].ends_with(".app") => says(match approved.get() {
+                Some(true) => "01c1;694a6d25;FERRO;ID\n",
+                _ => "0181;694a6d25;FERRO;ID\n",
+            }),
+            ("xattr", path) if path.ends_with(".app") => says(match approved.get() {
+                None => "com.apple.provenance\n",
+                Some(_) => "com.apple.provenance\ncom.apple.quarantine\n",
+            }),
+            ("open", _) => says(""),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn what_the_user_allowed_stays_with_the_same_author() {
+    let artifacts = app_artifacts();
+    let of = |team: &str| {
+        zip(&[
+            Entry::file("X.app/Contents/team", team),
+            Entry::bin("X.app/Contents/MacOS/x", "x"),
+        ])
+    };
+    let (yes, no, unmarked) = (Some(true), Some(false), None);
+    for (approved, old, new, inherits, warns) in [
+        (yes, "A", "A", true, false),
+        // It has no mark since it replaced itself.
+        (unmarked, "A", "A", true, false),
+        (yes, "A", "B", false, true),
+        (yes, "A", "", false, true),
+        // Never opened: macOS asks, as it did.
+        (no, "A", "A", false, false),
+        (no, "", "", false, false),
+        (yes, "", "", false, true),
+    ] {
+        let state = std::rc::Rc::new(std::cell::Cell::new(approved));
+        let world = World::with(false, signed(state.clone()));
+        world
+            .install(&order("x", "1.0", &artifacts), &of(old))
+            .unwrap();
+        // The new one has a mark, whatever the old one had.
+        world.mac.calls.borrow_mut().clear();
+        let next = order("x", "2.0", &artifacts);
+        let staged = stage(&world.context(), &next, &world.download(&of(new))).unwrap();
+        let done = upgrade(&world.context(), &next, staged).unwrap();
+        let case = format!("{approved:?} {old} {new}");
+        let marks = world.mac.ran("xargs");
+        let given = marks.iter().filter(|mark| mark.contains(" 01c1\\;"));
+        assert_eq!(given.count(), usize::from(inherits), "{case}: {marks:?}");
+        let warned = done
+            .notes
+            .iter()
+            .any(|note| note.contains("macOS asks again"));
+        assert_eq!(warned, warns, "{case}: {:?}", done.notes);
+    }
+}
+
+#[test]
+fn what_an_application_brought_itself_to_is_known_when_it_is_sure() {
+    // Shown, recorded at the installation, version of the cask then, and now.
+    type Case<'a> = (
+        (&'a str, &'a str),
+        Option<(&'a str, &'a str)>,
+        &'a str,
+        &'a str,
+    );
+    let ahead = |(shown, recorded, installed, published): Case<'_>| {
+        let recorded = recorded.map_or((None, None), |(short, build)| (Some(short), Some(build)));
+        record::is_ahead((shown.0, Some(shown.1)), recorded, installed, published)
+    };
+    for case in [
+        (("1.2", "9"), Some(("1.0", "7")), "1.0", "1.2"),
+        (
+            ("1.0", "1790"),
+            Some(("1.0", "1700")),
+            "1.0,1700",
+            "1.0,1790",
+        ),
+        (
+            ("1.0", "1800"),
+            Some(("1.0", "1700")),
+            "1.0,1700",
+            "1.0,1790",
+        ),
+        // One number more, or less.
+        (("9.7.2", "3"), Some(("9.7", "1")), "9.7", "9.7.1"),
+        (("5.0", "3"), Some(("4.9.1", "1")), "4.9.1", "4.9.2"),
+        // Brave, which updated itself: only the build is the one of Homebrew.
+        (
+            ("159.1.101.68", "201.68"),
+            Some(("158.1.100.90", "200.90")),
+            "1.100.90.0,200.90",
+            "1.101.68.0,201.68",
+        ),
+        (
+            ("2025.3.1", "IU-253.29346.138"),
+            Some(("2025.3", "IU-253.28294.334")),
+            "2025.3,253.28294.334",
+            "2025.3.1,253.29346.138",
+        ),
+        // Without what an older Homebrew did not write.
+        (("1.11.0", "3"), None, "1.9.0", "1.10.0"),
+    ] {
+        assert!(ahead(case), "{case:?}");
+    }
+    for case in [
+        // Untouched, and only the build is new.
+        (
+            ("1.0", "1700"),
+            Some(("1.0", "1700")),
+            "1.0,1700",
+            "1.0,1790",
+        ),
+        (("1.0", "1700"), None, "1.0,1700", "1.0,1790"),
+        (
+            ("164.0a1", "16426.12.1"),
+            Some(("164.0a1", "16426.12.1")),
+            "164.0a1,2026-12-01-09-42-46",
+            "164.0a1,2026-12-22-21-42-46",
+        ),
+        // Untouched, and numbered in its own way, written at the installation or not.
+        (
+            ("158.1.100.90", "200.90"),
+            Some(("158.1.100.90", "200.90")),
+            "1.100.90.0,200.90",
+            "1.101.68.0,201.68",
+        ),
+        (
+            ("158.1.100.90", "200.90"),
+            None,
+            "1.100.90.0,200.90",
+            "1.101.68.0,201.68",
+        ),
+        // Another one than at the installation, but which.
+        (
+            ("164.0a1", "16426.12.9"),
+            Some(("164.0a1", "16426.12.1")),
+            "164.0a1,2026-12-01-09-42-46",
+            "164.0a1,2026-12-22-21-42-46",
+        ),
+        // It updated itself, but not as far.
+        (("1.1", "8"), Some(("1.0", "7")), "1.0", "1.2"),
+        (
+            ("1.0", "1750"),
+            Some(("1.0", "1700")),
+            "1.0,1700",
+            "1.0,1790",
+        ),
+        // Nothing one can compare.
+        (("1.2-beta", "8"), Some(("1.0", "7")), "1.0", "1.1"),
+        (("0.0", "0"), None, "1.0", "1.1"),
+    ] {
+        assert!(!ahead(case), "{case:?}");
+    }
+}
+
+#[test]
+fn an_application_that_changes_its_name_stays_allowed() {
+    let state = std::rc::Rc::new(std::cell::Cell::new(Some(true)));
+    let world = World::with(false, signed(state));
+    let of = |name: &str| {
+        zip(&[
+            Entry::file(&format!("{name}/Contents/team"), "A"),
+            Entry::bin(&format!("{name}/Contents/MacOS/x"), "x"),
+        ])
+    };
+    let artifacts = |name: &str| vec![json!({"app": [name]})];
+    let (five, six) = (artifacts("X 5.app"), artifacts("X 6.app"));
+    world
+        .install(&order("x", "5.0", &five), &of("X 5.app"))
+        .unwrap();
+    world.mac.calls.borrow_mut().clear();
+    let next = order("x", "6.0", &six);
+    let staged = stage(&world.context(), &next, &world.download(&of("X 6.app"))).unwrap();
+    let done = upgrade(&world.context(), &next, staged).unwrap();
+    assert_eq!(done.notes, Vec::<String>::new());
+    assert!(!world.path("Applications/X 5.app").exists());
+    assert!(world.path("Applications/X 6.app").exists());
+    let marks = world.mac.ran("xargs");
+    assert!(
+        marks.iter().any(|mark| mark.contains(" 01c1\\;")),
+        "{marks:?}"
+    );
+}
+
+#[test]
 fn an_application_is_moved_and_keeps_its_directory() {
     // Open once, then closed.
     let open = std::cell::Cell::new(true);

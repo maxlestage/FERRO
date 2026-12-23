@@ -534,17 +534,15 @@ fn formula(ctx: &Ctx) -> Element {
         if value.is_empty() {
             row.child(span().class("tok-section").text(*key))
         } else if *key == "sha256" {
+            // Its beginning: the line is long enough.
+            let digest = value.trim_matches('"').get(..16).unwrap_or_default();
             row.child(span().class("tok-key").text(*key))
                 .text(" = ")
                 .child(
                     span()
                         .class("tok-string")
                         .text("\"")
-                        .child(
-                            span()
-                                .attr("data-scramble", "9f2c41d07ab35e68")
-                                .text("9f2c41d07ab35e68"),
-                        )
+                        .child(span().attr("data-scramble", digest).text(digest))
                         .text("…\""),
                 )
         } else {
@@ -570,7 +568,7 @@ fn formula(ctx: &Ctx) -> Element {
                                         .child(i())
                                         .child(i()),
                                 )
-                                .child(span().class("window__title").text("ripgrep.toml")),
+                                .child(span().class("window__title").text("go.toml")),
                         )
                         .child(
                             pre()

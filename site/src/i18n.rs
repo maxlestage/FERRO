@@ -644,7 +644,7 @@ pub const EN: Texts = Texts {
         "Service",
         "Tests",
     ],
-    formula_note: "The real formula of ripgrep, as in the official registry (one of its four binaries shown).",
+    formula_note: "The real formula of Go, as in the official registry (one of its four binaries shown).",
     taps: Head {
         label: "Registries",
         title: "Tap into any source of packages.",
@@ -1818,7 +1818,7 @@ pub const FR: Texts = Texts {
         "Service",
         "Tests",
     ],
-    formula_note: "La vraie formule de ripgrep, telle qu'elle figure dans le registre officiel (un binaire montré sur quatre).",
+    formula_note: "La vraie formule de Go, telle qu'elle figure dans le registre officiel (un binaire montré sur quatre).",
     taps: Head {
         label: "Registres",
         title: "Branchez-vous sur n'importe quelle source de paquets.",
@@ -3000,7 +3000,7 @@ pub const ES: Texts = Texts {
         "Servicio",
         "Pruebas",
     ],
-    formula_note: "La fórmula real de ripgrep, tal como está en el registro oficial (un binario mostrado de cuatro).",
+    formula_note: "La fórmula real de Go, tal como está en el registro oficial (un binario mostrado de cuatro).",
     taps: Head {
         label: "Registros",
         title: "Conéctate a cualquier fuente de paquetes.",

@@ -1,0 +1,48 @@
+name: macOS validation
+
+# FERRO on real Macs that have a real Homebrew: see scripts/validate-macos.sh. Apart from
+# the CI, which it would slow down: when what it tries changes, each week (Homebrew and
+# macOS change too), and by hand.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - scripts/validate-macos.sh
+      - .github/workflows/macos.yml
+  schedule:
+    - cron: "41 3 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: ${{ matrix.name }}, ${{ matrix.parts.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+        parts:
+          - { name: packages, run: survey packages upgrade }
+          - { name: applications, run: casks installers services retire }
+        include:
+          - { os: macos-latest, name: Apple Silicon }
+          - { os: macos-15-intel, name: Intel }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: validate-${{ matrix.os }}
+      - run: cargo build --locked --release --bin ferro
+      - run: scripts/validate-macos.sh ${{ matrix.parts.run }}
+        env:
+          # To read the formulas of the past without the limit of anonymous requests.
+          GH_TOKEN: ${{ github.token }}

@@ -1,6 +1,6 @@
 # Security
 
-What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability, see
+What FERRO guarantees today, and what it does not yet. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## What is verified today

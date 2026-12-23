@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ferro_site::data::COMMANDS;
+use ferro_site::data::{COMMANDS, FORMULA};
 use ferro_site::routes::{Lang, Page, Route};
 use ferro_site::server::{Site, app};
 use paquets::securite::headers::ContentSecurityPolicy;
@@ -430,4 +430,29 @@ async fn the_app_is_installable() {
     }
     let favicon = client.get("/icons/favicon.svg").await;
     assert_eq!(favicon.header("content-type"), Some("image/svg+xml"));
+}
+
+/// Only the legal notice names GitHub, which serves the site and must be named there.
+#[tokio::test]
+async fn no_page_sends_to_github() {
+    let client = client().await;
+    for route in Route::all() {
+        let path = route.path();
+        let page = client.get(&path).header("host", "example.com").await;
+        let html = page.text().replace("maxlestage.github.io", "");
+        assert!(!html.contains("github.com"), "{path}");
+        let named = html.to_lowercase().contains("github");
+        assert_eq!(named, route.page == Page::Legal, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_formula_shown_is_the_one_of_the_registry() {
+    let client = client().await;
+    let page = client.get("/fr/").header("host", "example.com").await;
+    let html = page.text();
+    let mut digests = FORMULA.iter().filter(|(key, _)| *key == "sha256");
+    let (_, digest) = digests.next().unwrap();
+    assert!(html.contains(&format!(">{}<", &digest[1..17])));
+    assert!(digests.next().is_none(), "one binary is shown");
 }

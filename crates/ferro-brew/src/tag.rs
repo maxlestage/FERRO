@@ -62,6 +62,10 @@ impl Tag {
         self.0.ends_with("_linux")
     }
 
+    pub fn is_intel_mac(&self) -> bool {
+        !self.is_linux() && !self.0.starts_with("arm64_")
+    }
+
     /// The major version of macOS it names.
     pub fn macos(&self) -> Option<u32> {
         macos_major(self.0.strip_prefix("arm64_").unwrap_or(&self.0))
