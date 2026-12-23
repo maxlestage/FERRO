@@ -104,9 +104,23 @@ jobs:
           packages=$(printf '%s\n' registry/official/formulas/*/*.toml | cut -d / -f 4 | sort -u)
           # On failure: the end of the build logs.
           FERRO_HOMEBREW=0 $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
-      # The test commands of each formula, with the installed commands: FERRO's own
-      # packages alone, and only the directories of the system beside them. Homebrew,
-      # which the runners have, cannot answer in their place.
+      # Whether the official registry can be published; then the test commands of each
+      # formula, with the installed commands: FERRO's own packages alone, isolated, and
+      # only the directories of the system beside them. Homebrew, which the runners have,
+      # cannot answer in their place. Every program is for the processor of this machine.
+      - name: The test commands
+        env:
+          FERRO_HOMEBREW: "0"
+        run: |
+          export FERRO_HOME="$RUNNER_TEMP/ferro"
+          ferro="./target/$TARGET/release/ferro"
+          $ferro formula check registry/official
+          # On failure: the same, as a person reads it.
+          $ferro verify --run --json > "$RUNNER_TEMP/verify.json" || { $ferro verify --run; exit 1; }
+          jq -r '.tests[].tests[] | "$ \(.command)\n\(.said)"' "$RUNNER_TEMP/verify.json"
+          jq -e '[.tests[].programs] | add | . > 100' "$RUNNER_TEMP/verify.json"
+      # The loop that `ferro verify --run` replaces, kept until both have agreed once on the
+      # four platforms: to remove then.
       - name: Without Homebrew
         env:
           FERRO_HOMEBREW: "0"
@@ -117,6 +131,7 @@ jobs:
             sed -n 's/^commands = \[\(.*\)\]$/\1/p' "$formula" | tr ',' '\n' | sed 's/^ *"//; s/" *$//' |
               while read -r command; do
                 echo "\$ $command"
+                echo "$command" >> "$RUNNER_TEMP/commands.txt"
                 program=$(PATH="$alone" sh -c 'command -v "$1"' sh "${command%% *}" || true)
                 if [ "$program" != "$FERRO_HOME/bin/${command%% *}" ]; then
                   echo "::error::${command%% *} is \`$program\`, not the one of FERRO"; exit 1
@@ -138,6 +153,8 @@ jobs:
             done
             echo "$seen programs for $(uname -m)" && test "$seen" -gt 100
           fi
+          jq -r '.tests[].tests[].command' "$RUNNER_TEMP/verify.json" | sort > "$RUNNER_TEMP/by-ferro.txt"
+          sort "$RUNNER_TEMP/commands.txt" | diff - "$RUNNER_TEMP/by-ferro.txt"
       - name: The other operations
         run: |
           export FERRO_HOME="$RUNNER_TEMP/ferro"
