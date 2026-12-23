@@ -159,7 +159,7 @@ impl Settings {
 }
 
 /// The configuration of a Cargo home. The name without an extension wins, as for Cargo.
-fn config_in(home: &Path) -> Option<PathBuf> {
+pub(crate) fn config_in(home: &Path) -> Option<PathBuf> {
     ["config", "config.toml"]
         .map(|name| home.join(name))
         .into_iter()
@@ -184,7 +184,7 @@ fn merge(wins: &mut Table, other: Table) {
     }
 }
 
-fn insert(table: &mut Table, place: &[String], value: Value) {
+pub(crate) fn insert(table: &mut Table, place: &[String], value: Value) {
     match place {
         [] => {}
         [key] => {
@@ -305,7 +305,7 @@ fn short_digest(text: &str) -> String {
 }
 
 /// The relative paths of a configuration, which is copied elsewhere, made whole.
-fn whole_paths(table: &mut Table, base: &Path) {
+pub(crate) fn whole_paths(table: &mut Table, base: &Path) {
     let join = |value: &mut Value| {
         if let Value::String(text) = value {
             // An absolute path stays as it is.

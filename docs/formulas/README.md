@@ -171,6 +171,20 @@ the source archive.
 
 #### Cargo
 
+**Fetching.** `cargo fetch` is the only step with the network, and nothing the source
+chooses runs then: it is run from a directory of FERRO, where Cargo and `rustup` do not
+see the `.cargo/config.toml` and the `rust-toolchain.toml` of the source. FERRO takes
+from them only what says where the dependencies are, and which versions:
+
+| | |
+|---|---|
+| Taken from the source to fetch | `[source]` (vendored or mirrored dependencies), `index` and `protocol` of `[registries]`, `[patch]`, `paths`, `net.offline`, `net.retry`, `resolver.incompatible-rust-versions`, of `[unstable]` what a manifest or `build-std` needs; the toolchain of `rust-toolchain.toml`, by the name of one that is installed |
+| Not used to fetch | all the rest: `build.rustc` and its wrappers, flags, `[target]`, `[env]`, `[alias]`, `[http]`, `include`, credential providers, `net.git-fetch-with-cli`, a toolchain given by its `path` or that would have to be downloaded |
+
+The build itself, without the network, runs in the source and follows all of its
+settings. The log lists what was used and what was not; when `cargo fetch` fails, the
+error names what the source set and did not get.
+
 **What builds share.** Nothing a build wrote. FERRO keeps the crates that were downloaded
 (`~/.ferro/build-cache/crates/`), and copies those of the `Cargo.lock` of the source into
 the new Cargo cache of each build. It copies new ones back itself, once they are fetched

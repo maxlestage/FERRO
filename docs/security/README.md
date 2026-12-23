@@ -39,7 +39,12 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   away with it: its sources, its temporary files, its Cargo cache and its home (on
   macOS, also the private temporary directories of the user under `/var/folders`, where
   the developer tools keep their caches). Only `cargo fetch` gets the network, and the
-  proxy variables. Where builds cannot be isolated
+  proxy variables. It runs outside of the source, with nothing the source chooses: no
+  program, toolchain or credential provider of its `.cargo/config.toml` or
+  `rust-toolchain.toml` runs then ([what is taken from
+  them](../formulas/README.md#cargo)). No code of the package has the network, on
+  condition that builds are isolated. FERRO 0.40 and older ran `cargo fetch` in the
+  source: a package could have a program of its own run at that moment. Where builds cannot be isolated
   (Linux without bubblewrap), nothing is built: `build.sandbox` is `required` unless
   you choose `auto` or `off`.
 - **A build cannot change what another one compiles.** The only thing builds share is

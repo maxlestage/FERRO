@@ -33,6 +33,7 @@ use ferro_model::Build;
 mod causes;
 mod compare;
 mod downloads;
+mod fetch;
 mod settings;
 mod stable;
 mod toolchain;
@@ -41,6 +42,7 @@ pub use causes::{Cause, Explanation, Location};
 pub use compare::{Difference, Side, compare, count, hidden, only_unstable};
 use downloads::Downloads;
 pub use downloads::shared_downloads;
+use fetch::Fetch;
 use settings::Settings;
 pub use settings::cargo_homes;
 use stable::Place;
@@ -67,6 +69,14 @@ pub enum BuildError {
     Credential {
         step: String,
         registry: String,
+        log: String,
+    },
+    #[error(
+        "the build failed at `{step}`, which has the network and runs nothing the source chooses. It did without what the source sets for Cargo there, which may be why: {left}. See {log}"
+    )]
+    Fetch {
+        step: String,
+        left: String,
         log: String,
     },
     #[error("the settings of Cargo cannot be read: {0}")]
@@ -196,8 +206,9 @@ pub fn steps(build: &Build, jobs: usize) -> Result<Vec<Step>, BuildError> {
     }
     let jobs = jobs.max(1).to_string();
     Ok(match system {
-        // The dependencies are fetched first (no code of the package runs then), so
-        // that the build itself runs without network.
+        // The dependencies are fetched first, so that the build itself runs without
+        // network. No code of the package runs then, nor a program it chooses: this
+        // step runs outside of its directory (`fetch`).
         System::Cargo => vec![
             Step::new("cargo", &["fetch"]).online(),
             Step::new(
@@ -368,6 +379,8 @@ pub struct View {
     pub masked: Vec<PathBuf>,
     /// What the build may read, and not write, in a directory it may write.
     fixed: Vec<Place>,
+    /// Where a step that has the network runs, instead of the directory of the build.
+    outside: Option<Place>,
     /// Files whose metadata only can be read: the log the build writes to through
     /// its output, which tools inspect (`fstat`).
     pub metadata: Vec<PathBuf>,
@@ -424,6 +437,7 @@ impl View {
             readable,
             masked: Vec::new(),
             fixed: Vec::new(),
+            outside: None,
             metadata: Vec::new(),
         };
         let credentials: Vec<PathBuf> = view
@@ -554,6 +568,9 @@ impl Isolation {
                 for place in &view.fixed {
                     command.arg("--ro-bind").arg(&place.real).arg(&place.seen);
                 }
+                if let Some(place) = view.outside.as_ref().filter(|_| step.network) {
+                    command.arg("--ro-bind").arg(&place.real).arg(&place.seen);
+                }
                 for file in &view.masked {
                     command.arg("--ro-bind").arg("/dev/null").arg(file);
                 }
@@ -565,7 +582,8 @@ impl Isolation {
                 if step.network {
                     command.arg("--share-net");
                 }
-                if let Some(directory) = writable.first() {
+                let outside = view.outside.as_ref().filter(|_| step.network);
+                if let Some(directory) = outside.or(writable.first()) {
                     command.arg("--chdir").arg(&directory.seen);
                 }
                 command.arg("--").arg(&step.program).args(&step.args);
@@ -605,6 +623,9 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
         .chain(writable)
         .cloned()
         .collect();
+    if let Some(place) = view.outside.as_ref().filter(|_| network) {
+        allowed.push(place.real.clone());
+    }
     if let Some(home) = &view.home {
         // The text encoding of the user, which Apple's tools read at start.
         allowed.push(home.join(".CFUserTextEncoding"));
@@ -737,8 +758,13 @@ pub fn run(
     if let Some(downloads) = downloads.filter(|_| uses_cargo) {
         downloads.give();
     }
+    let fetch = match steps.iter().any(|step| step.network) {
+        true => Fetch::of(&writable[0], toolchains().as_deref()),
+        false => Fetch::default(),
+    };
+    view.outside = Some(outside(&fetch, options)?);
     let runner = Runner {
-        directory,
+        fetch: &fetch,
         options,
         writable: &writable,
         owned: &writable[..owned],
@@ -760,6 +786,14 @@ pub fn run(
         ),
         ("credentials not given", settings.withheld.clone()),
         ("settings of Cargo left out", settings.ignored.clone()),
+        (
+            "settings of Cargo of the source, used to fetch",
+            fetch.used.clone(),
+        ),
+        (
+            "of the source too, and not used to fetch: nothing it chooses runs with the network",
+            fetch.left.clone(),
+        ),
     ] {
         let names: Vec<String> = names;
         if !names.is_empty() {
@@ -848,6 +882,26 @@ fn give_settings(
     }))
 }
 
+/// The directory a step that has the network runs in, outside of the source, with the
+/// settings of the source that say where its dependencies are.
+fn outside(fetch: &Fetch, options: &Options) -> Result<Place, BuildError> {
+    let directory = options.temp.join("fetch");
+    let settings = directory.join(".cargo");
+    fs::create_dir_all(&settings).map_err(|e| io("create", &settings, e))?;
+    if !fetch.table.is_empty() {
+        let text =
+            toml::to_string(&fetch.table).map_err(|e| BuildError::Settings(e.to_string()))?;
+        let file = settings.join("config.toml");
+        fs::write(&file, text).map_err(|e| io("write", &file, e))?;
+    }
+    let real = directory.canonicalize();
+    let mut place = Place::at(real.map_err(|e| io("open", &directory, e))?);
+    if let Some(Isolation::Bubblewrap { .. }) = &options.isolation {
+        place.seen = PathBuf::from(stable::OUTSIDE);
+    }
+    Ok(place)
+}
+
 /// Seconds since the Unix epoch.
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -857,7 +911,7 @@ fn now() -> u64 {
 
 /// Runs the commands of a build, all in the same conditions.
 struct Runner<'a> {
-    directory: &'a Path,
+    fetch: &'a Fetch,
     options: &'a Options,
     /// What the build may write; its directory, then its temporary one, come first.
     writable: &'a [Place],
@@ -871,7 +925,14 @@ struct Runner<'a> {
 impl Runner<'_> {
     fn command(&self, step: &Step) -> Command {
         let online = step.network || self.options.isolation.is_none();
-        let step = stable::with_umask(step);
+        let outside = self.view.outside.as_ref().filter(|_| step.network);
+        let mut step = step.clone();
+        if outside.is_some() {
+            let manifest = self.owned[0].seen.join("Cargo.toml");
+            step.args.push("--manifest-path".to_owned());
+            step.args.push(manifest.display().to_string());
+        }
+        let step = stable::with_umask(&step);
         let mut command = match &self.options.isolation {
             Some(isolation) => isolation.command(&step, self.writable, self.view),
             None => {
@@ -881,7 +942,7 @@ impl Runner<'_> {
             }
         };
         command
-            .current_dir(self.directory)
+            .current_dir(&outside.unwrap_or(&self.owned[0]).real)
             .env_clear()
             .stdin(Stdio::null());
         let proxies = PROXIES.iter().filter(|_| online);
@@ -909,6 +970,13 @@ impl Runner<'_> {
         }
         if online {
             command.envs(self.settings.proxies.iter().cloned());
+        }
+        if outside.is_some() {
+            // By its name, one that is there: `rustup` downloads nothing.
+            command.env("RUSTUP_AUTO_INSTALL", "0");
+            if let Some(toolchain) = &self.fetch.toolchain {
+                command.env("RUSTUP_TOOLCHAIN", toolchain);
+            }
         }
         command
     }
@@ -977,6 +1045,13 @@ impl Runner<'_> {
                         log: self.options.log.display().to_string(),
                     });
                 }
+                if step.network && !self.fetch.left.is_empty() {
+                    return Err(BuildError::Fetch {
+                        step: step.to_string(),
+                        left: self.fetch.left.join(", "),
+                        log: self.options.log.display().to_string(),
+                    });
+                }
                 return Err(BuildError::Failed {
                     step: step.to_string(),
                     code: status
@@ -1011,6 +1086,11 @@ fn rustup_home() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(home)
         .filter(|directory| directory.is_dir())
+}
+
+/// Where `rustup` has the toolchains of the user.
+fn toolchains() -> Option<PathBuf> {
+    rustup_home().map(|home| home.join("toolchains"))
 }
 
 /// The first executable file named `name` in the `PATH`.
