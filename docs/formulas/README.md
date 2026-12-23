@@ -229,9 +229,11 @@ ferro tap add community https://github.com/example/ferro-registry.git
 the newest that matches is used. When two registries have a package of the same name,
 FERRO asks you to choose: `ferro install community/tool`.
 
-`<package>` is the `package.name` of the formula, letter for letter: a signed registry is
-used without the formulas that are elsewhere, and `ferro formula check` refuses them. Files
-in other places than `formulas/<package>/<file>.toml` are not read.
+`<package>` is the `package.name` of the formula, letter for letter. A signed registry that
+[delegates](#delegations) packages is used without the formulas that are in the directory of
+another package, and `ferro formula check` refuses them; in the other registries they are
+used, and `check` points them out. Files in other places than
+`formulas/<package>/<file>.toml` are not read.
 
 ## Signed registries
 
@@ -257,8 +259,9 @@ links are refused. Files outside `formulas/` (a README, the CI) are not covered.
 version goes from 1 to 9223372036854775807; another one is refused.
 
 `tap sign` and `tap delegate`, `--add` included, first read the formulas about to be
-signed. They list all that is wrong and write nothing when a formula is not valid, is not
-in the directory of its name, or has the version of another one of the same package.
+signed. They list all that is wrong and write nothing when a formula is not valid, has the
+version of another one of the same package or, in a registry that delegates packages, is
+not in the directory of its name. Without a delegation, the last case is a warning.
 
 Since each formula carries the SHA-256 of its artifacts, the signature covers the
 artifacts too: a signed registry says who published the formulas and, through them,

@@ -176,29 +176,32 @@ A key delegated `tool` and `lib*` can:
   FERRO then keeps the previous copy, or uses none.
 
 It cannot publish a package of another name. The manifests say by directory who signs for
-what, and a formula is used only if its `package.name` is its directory, letter for letter:
-in `formulas/tool/`, a formula named `other` is left out with a warning, and the rest of the
-registry is used. This is checked in one place, for everything that reads the formulas of a
-signed registry: installing, upgrading, dependencies, versions side by side, bundles,
-search.
+what, and in a registry that has a delegation, a formula is used only if its `package.name`
+is its directory, letter for letter: in `formulas/tool/`, a formula named `other` is left
+out with a warning, whoever signed it, and the rest of the registry is used. This is checked
+in one place, for everything that reads the formulas of a registry: installing, upgrading,
+dependencies, versions side by side, bundles, search. Whether there is a delegation is read
+in the signed manifest: nobody can hide one by removing files.
+
+Without a delegation, or without a key, there is nothing to get round: the same keys sign
+for every name, or nobody does. A formula out of its place is used there, as before; `tap
+sign` warns the maintainer, who has to move it before delegating anything.
 
 **FERRO 0.40.0 and earlier did not check this.** With them, a key that has any delegation
 can publish a package of any name, a newer version of one that the registry's keys sign
 included, and `ferro info` and `ferro audit` say that the registry's keys signed it. The
 correction is in FERRO itself: the registry has nothing to sign again, and whoever keeps an
 earlier FERRO stays exposed until `ferro self update`. Registries without a delegation are
-not concerned, nor is the official registry.
+not concerned, nor is the official registry: nothing changes for them.
 
 If you added a signed registry that delegates packages, update FERRO, then run `ferro
-update` and `ferro audit`. The audit points out a package whose signed registry has nothing
-of that name, neither this version nor a later one, or another artifact for this version. It
-does not tell a package installed this way from one that was withdrawn since, and says
-nothing when the registry has a later version: `ferro upgrade` then replaces it. It looks at
-the version in use, not at those kept beside it. `ferro install --force
-<registry>/<package>` puts back the one that the registry has, `ferro uninstall` removes it.
-
-A registry added without a key has no delegation to get round: a formula out of its place is
-used there, as before.
+update` and `ferro audit`. In such a registry, the audit points out every package, versions
+kept beside included, whose exact version the registry does not offer today with the same
+artifact, and gives the command that remedies: `ferro upgrade`, `ferro install --force
+<registry>/<package>` or `ferro uninstall`. It cannot tell a package installed this way from
+an old version that was withdrawn since: in both cases nothing shows any more who may sign
+it. The registry is asked before the key recorded at the installation: after a rotation,
+what it still offers is not a warning.
 
 ## What is not there yet
 
