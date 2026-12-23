@@ -40,7 +40,7 @@ pub fn without_installation(
                 path: "ferro".to_owned(),
                 source,
             })?;
-            print!("{}", shell.script(&ferro));
+            crate::output::say(&shell.script(&ferro));
             // Read by a person, not by a shell: say where it goes.
             if std::io::stdout().is_terminal() {
                 let (line, file) = shell.activation();

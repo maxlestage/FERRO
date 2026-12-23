@@ -6,7 +6,8 @@
 //! - absolute paths and `..` are refused;
 //! - a symbolic link may only point inside the destination, and nothing is ever
 //!   written through a link;
-//! - hard links, devices and named pipes are refused;
+//! - devices and named pipes are refused, and hard links unless they are asked for
+//!   (then copied, from a file of the archive only);
 //! - permissions are reduced to "executable or not" (no setuid, no world-writable);
 //! - the number of entries and the total size are limited (decompression bombs).
 
@@ -14,6 +15,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use ferro_model::ArchiveFormat;
 
@@ -68,7 +70,33 @@ pub struct Options {
     /// Leading directories of each entry to leave out.
     pub strip_components: u32,
     pub limits: Limits,
+    /// For the packages of Homebrew, made to live in a prefix.
+    pub prefix: Option<InPrefix>,
 }
+
+/// An archive whose destination is a directory of a prefix: `Cellar` in
+/// `Cellar/<name>/<version>`. Its links may lead to the shared directories of that
+/// prefix (`../../../opt/python/bin/python3`), it may have hard links, and its files
+/// keep their dates (Guile compares them) and their permissions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InPrefix {
+    /// How many directories above the destination the prefix is.
+    pub levels: u32,
+}
+
+/// The directories of a prefix a package may link to.
+const SHARED: [&str; 10] = [
+    "bin",
+    "sbin",
+    "lib",
+    "libexec",
+    "include",
+    "share",
+    "etc",
+    "var",
+    "opt",
+    "Frameworks",
+];
 
 /// What was extracted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -84,19 +112,8 @@ pub fn extract(
     destination: &Path,
     options: &Options,
 ) -> Result<Summary, ArchiveError> {
-    fs::create_dir_all(destination).map_err(|e| io_error("create", destination, e))?;
-    let root = destination
-        .canonicalize()
-        .map_err(|e| io_error("open", destination, e))?;
     let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
-    let mut extractor = Extractor {
-        root,
-        options: *options,
-        entries: 0,
-        summary: Summary::default(),
-        directories: HashSet::new(),
-        buffer: vec![0; 64 * 1024],
-    };
+    let mut extractor = Extractor::new(destination, options)?;
     match format {
         ArchiveFormat::TarGz => {
             extractor.tar(flate2::read::MultiGzDecoder::new(file), "tar.gz")?;
@@ -106,6 +123,88 @@ pub fn extract(
         ArchiveFormat::Binary => return Err(ArchiveError::NotAnArchive),
     }
     Ok(extractor.summary)
+}
+
+/// Extracts an archive `.tar` that is not compressed, or whose content is read as it is
+/// decompressed, into the directory `destination`, created if needed.
+pub fn extract_tar(
+    archive: impl Read,
+    destination: &Path,
+    options: &Options,
+) -> Result<Summary, ArchiveError> {
+    let mut extractor = Extractor::new(destination, options)?;
+    extractor.tar(archive, "tar")?;
+    Ok(extractor.summary)
+}
+
+/// How a file is compressed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Compression {
+    Gzip,
+    Xz,
+}
+
+/// What a compressed file holds, whatever it is.
+pub fn decompress(archive: &Path, compression: Compression) -> Result<Box<dyn Read>, ArchiveError> {
+    let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
+    Ok(match compression {
+        Compression::Gzip => Box::new(flate2::read::MultiGzDecoder::new(file)),
+        Compression::Xz => Box::new(liblzma::read::XzDecoder::new(file)),
+    })
+}
+
+/// An entry of an archive that is only looked at.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Listed {
+    pub path: PathBuf,
+    pub link: bool,
+}
+
+/// The entries of a `.zip`, for what another program will extract.
+pub fn list_zip(archive: &Path) -> Result<Vec<Listed>, ArchiveError> {
+    let corrupt = |e: zip::result::ZipError| ArchiveError::Corrupt {
+        format: "zip",
+        message: e.to_string(),
+    };
+    let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(corrupt)?;
+    (0..archive.len())
+        .map(|index| {
+            // Not decompressed: the method may be one that is not known here.
+            let entry = archive.by_index_raw(index).map_err(corrupt)?;
+            Ok(Listed {
+                path: PathBuf::from(entry.name().map_err(corrupt)?.into_owned()),
+                link: entry.is_symlink(),
+            })
+        })
+        .collect()
+}
+
+/// The entries of a `.tar`, see [`extract_tar`].
+pub fn list_tar(archive: impl Read) -> Result<Vec<Listed>, ArchiveError> {
+    let corrupt = |e: io::Error| ArchiveError::Corrupt {
+        format: "tar",
+        message: e.to_string(),
+    };
+    let mut listed = Vec::new();
+    for entry in tar::Archive::new(archive).entries().map_err(corrupt)? {
+        let entry = entry.map_err(corrupt)?;
+        let kind = entry.header().entry_type();
+        // The file a hard link is another name of has to be in the archive too.
+        if kind.is_hard_link()
+            && let Some(path) = entry.link_name().map_err(corrupt)?
+        {
+            listed.push(Listed {
+                path: path.into_owned(),
+                link: false,
+            });
+        }
+        listed.push(Listed {
+            path: entry.path().map_err(corrupt)?.into_owned(),
+            link: kind.is_symlink(),
+        });
+    }
+    Ok(listed)
 }
 
 /// Writes a `.tar.gz` holding each file of `entries` under its name: regular files
@@ -155,11 +254,30 @@ struct Extractor {
     /// directories, never links. An entry can neither remove nor replace one (a file
     /// or a link cannot be written over a directory), so they need no new check.
     directories: HashSet<PathBuf>,
+    /// The files written, relative to the destination: those a hard link may name.
+    /// Kept only when hard links are accepted.
+    written: HashSet<PathBuf>,
     /// For copying the data of the files.
     buffer: Vec<u8>,
 }
 
 impl Extractor {
+    fn new(destination: &Path, options: &Options) -> Result<Extractor, ArchiveError> {
+        fs::create_dir_all(destination).map_err(|e| io_error("create", destination, e))?;
+        let root = destination
+            .canonicalize()
+            .map_err(|e| io_error("open", destination, e))?;
+        Ok(Extractor {
+            root,
+            options: *options,
+            entries: 0,
+            summary: Summary::default(),
+            directories: HashSet::new(),
+            written: HashSet::new(),
+            buffer: vec![0; 64 * 1024],
+        })
+    }
+
     /// Counts an entry and returns where it goes, relative to the destination; `None`
     /// when the stripped components are all it had.
     fn place(&mut self, raw: &Path) -> Result<Option<PathBuf>, ArchiveError> {
@@ -169,6 +287,10 @@ impl Extractor {
                 self.options.limits.max_entries,
             ));
         }
+        self.locate(raw)
+    }
+
+    fn locate(&self, raw: &Path) -> Result<Option<PathBuf>, ArchiveError> {
         let unsafe_path = || ArchiveError::UnsafePath(raw.display().to_string());
         let mut parts = Vec::new();
         for component in raw.components() {
@@ -181,8 +303,8 @@ impl Extractor {
             }
         }
         // A backslash is an ordinary character here, and a separator elsewhere:
-        // refuse the doubt.
-        if raw.as_os_str().as_encoded_bytes().contains(&b'\\') {
+        // refuse the doubt (systemd has such names, in the packages of Homebrew).
+        if self.options.prefix.is_none() && raw.as_os_str().as_encoded_bytes().contains(&b'\\') {
             return Err(unsafe_path());
         }
         let kept: PathBuf = parts
@@ -244,14 +366,17 @@ impl Extractor {
         relative: &Path,
         mut data: impl Read,
         mode: Option<u32>,
+        modified: Option<u64>,
     ) -> Result<(), ArchiveError> {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let path = self.prepare(relative)?;
-        // Executable or not: nothing else of the archive's permissions is kept.
-        let mode = if mode.is_some_and(|m| m & 0o111 != 0) {
-            0o755
-        } else {
-            0o644
+        let mode = match mode {
+            // As Homebrew leaves them: a configuration that holds a password (`redis.conf`)
+            // is only for its owner. What others could write, or run as someone else, is not.
+            Some(mode) if self.options.prefix.is_some() => mode & 0o755 | 0o400,
+            // Executable or not: nothing else of the archive's permissions is kept.
+            Some(mode) if mode & 0o111 != 0 => 0o755,
+            _ => 0o644,
         };
         let mut file = OpenOptions::new()
             .write(true)
@@ -282,6 +407,12 @@ impl Extractor {
         // created with.
         file.set_permissions(fs::Permissions::from_mode(mode))
             .map_err(|e| io_error("write", &path, e))?;
+        if self.options.prefix.is_some() {
+            if let Some(seconds) = modified {
+                let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds));
+            }
+            self.written.insert(relative.to_path_buf());
+        }
         self.summary.files += 1;
         self.summary.bytes += written;
         Ok(())
@@ -292,32 +423,85 @@ impl Extractor {
             entry: relative.display().to_string(),
             target: target.display().to_string(),
         };
+        // A program of the system (`/bin/dash`), said in full: nothing is ever written
+        // through a link, here or later.
+        if self.options.prefix.is_some()
+            && target.is_absolute()
+            && target.components().all(|c| c != Component::ParentDir)
+        {
+            return self.write_link(relative, target);
+        }
         // Followed step by step from the directory of the link, the target must
         // never leave the destination.
         let mut depth = relative.components().count() as i64 - 1;
+        let prefix = self.options.prefix.map(|p| -i64::from(p.levels));
+        // How deep it is in a shared directory of the prefix, once there.
+        let mut shared: Option<u32> = None;
         for component in target.components() {
-            match component {
-                Component::Normal(_) => depth += 1,
-                Component::CurDir => {}
-                Component::ParentDir => {
+            match (component, shared) {
+                (Component::CurDir, _) => {}
+                (Component::Normal(_), Some(below)) => shared = Some(below + 1),
+                (Component::ParentDir, Some(below)) if below > 0 => shared = Some(below - 1),
+                // Above the destination: only a directory the prefix shares.
+                (Component::Normal(part), None) if depth < 0 => {
+                    if Some(depth) != prefix || !SHARED.iter().any(|name| part == *name) {
+                        return Err(escapes());
+                    }
+                    shared = Some(0);
+                }
+                (Component::Normal(_), None) => depth += 1,
+                (Component::ParentDir, None) => {
                     depth -= 1;
-                    if depth < 0 {
+                    if depth < prefix.unwrap_or(0) {
                         return Err(escapes());
                     }
                 }
-                Component::RootDir | Component::Prefix(_) => return Err(escapes()),
+                _ => return Err(escapes()),
             }
         }
-        if target.as_os_str().is_empty() {
+        if target.as_os_str().is_empty() || (depth < 0 && shared.is_none()) {
             return Err(escapes());
         }
+        self.write_link(relative, target)
+    }
+
+    fn write_link(&mut self, relative: &Path, target: &Path) -> Result<(), ArchiveError> {
         let path = self.prepare(relative)?;
         if fs::symlink_metadata(&path).is_ok() {
             fs::remove_file(&path).map_err(|e| io_error("replace", &path, e))?;
+            self.written.remove(relative);
         }
         std::os::unix::fs::symlink(target, &path).map_err(|e| io_error("link", &path, e))?;
         self.summary.files += 1;
         Ok(())
+    }
+
+    /// A hard link, as a copy of the file it names, which this archive must have
+    /// written before.
+    fn hard_link(&mut self, relative: &Path, target: &Path) -> Result<(), ArchiveError> {
+        use std::os::unix::fs::PermissionsExt;
+        let source = self.locate(target)?.filter(|t| self.written.contains(t));
+        let Some(source) = source else {
+            return Err(ArchiveError::UnsupportedEntry {
+                entry: relative.display().to_string(),
+                kind: "hard link to a file that is not in the archive",
+            });
+        };
+        if source == relative {
+            return Ok(());
+        }
+        // Checked again: nothing on the way to it became a link.
+        let source = self.prepare(&source)?;
+        let file = File::open(&source).map_err(|e| io_error("open", &source, e))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| io_error("inspect", &source, e))?;
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        self.file(relative, file, Some(meta.permissions().mode()), modified)
     }
 
     fn tar(&mut self, reader: impl Read, format: &'static str) -> Result<(), ArchiveError> {
@@ -348,7 +532,8 @@ impl Extractor {
             match kind {
                 tar::EntryType::Regular | tar::EntryType::Continuous => {
                     let mode = entry.header().mode().ok();
-                    self.file(&relative, &mut entry, mode)?;
+                    let modified = entry.header().mtime().ok();
+                    self.file(&relative, &mut entry, mode, modified)?;
                 }
                 tar::EntryType::Directory => self.directory(&relative)?,
                 tar::EntryType::Symlink => {
@@ -358,6 +543,14 @@ impl Extractor {
                         .ok_or_else(|| unsupported("symbolic link without a target"))?
                         .into_owned();
                     self.symlink(&relative, &target)?;
+                }
+                tar::EntryType::Link if self.options.prefix.is_some() => {
+                    let target = entry
+                        .link_name()
+                        .map_err(corrupt)?
+                        .ok_or_else(|| unsupported("hard link without a target"))?
+                        .into_owned();
+                    self.hard_link(&relative, &target)?;
                 }
                 tar::EntryType::Link => return Err(unsupported("hard link")),
                 tar::EntryType::Char | tar::EntryType::Block => return Err(unsupported("device")),
@@ -395,7 +588,7 @@ impl Extractor {
                 self.symlink(&relative, Path::new(&target))?;
             } else {
                 let mode = entry.unix_mode();
-                self.file(&relative, &mut entry, mode)?;
+                self.file(&relative, &mut entry, mode, None)?;
             }
         }
         Ok(())
@@ -430,6 +623,39 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn an_archive_is_looked_at_before_another_program_opens_it() {
+        let entries = [
+            Entry::file("a/b", "b"),
+            Entry::symlink("a/c", "b"),
+            Entry::file("../d", ""),
+        ];
+        let listed = [("a/b", false), ("a/c", true), ("../d", false)].map(|(path, link)| Listed {
+            path: path.into(),
+            link,
+        });
+        let dir = TempDir::new("archive-list");
+        let path = dir.path().join("archive");
+        fs::write(&path, zip(&entries)).unwrap();
+        assert_eq!(list_zip(&path).unwrap(), listed);
+        for (bytes, compression) in [
+            (tar_gz(&entries), Compression::Gzip),
+            (tar_xz(&entries), Compression::Xz),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(
+                list_tar(decompress(&path, compression).unwrap()).unwrap(),
+                listed
+            );
+            let out = dir.path().join("out");
+            let tar = decompress(&path, compression).unwrap();
+            let error = extract_tar(tar, &out, &Options::default()).unwrap_err();
+            assert!(matches!(error, ArchiveError::UnsafePath(_)));
+            assert_eq!(fs::read_to_string(out.join("a/b")).unwrap(), "b");
+            fs::remove_dir_all(&out).unwrap();
+        }
     }
 
     #[test]
@@ -644,6 +870,105 @@ mod tests {
         }
     }
 
+    /// An entry of a `.tar.gz` made here: its kind, its name, its target or content.
+    fn packed(entries: &[(tar::EntryType, &str, &str)]) -> Vec<u8> {
+        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        for (kind, name, text) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(*kind);
+            header.set_mode(0o444);
+            header.set_mtime(1_000_000);
+            if *kind == tar::EntryType::Regular {
+                header.set_size(text.len() as u64);
+                builder
+                    .append_data(&mut header, name, text.as_bytes())
+                    .unwrap();
+            } else {
+                header.set_size(0);
+                builder.append_link(&mut header, name, text).unwrap();
+            }
+        }
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn a_package_of_a_prefix_may_link_to_what_the_prefix_shares() {
+        use tar::EntryType::{Link, Regular, Symlink};
+        let options = Options {
+            prefix: Some(InPrefix { levels: 1 }),
+            ..Options::default()
+        };
+        let bytes = packed(&[
+            (Regular, "perl/5/bin/perl", "#!perl"),
+            (Link, "perl/5/bin/perl5", "perl/5/bin/perl"),
+            (Regular, "perl/5/lib/a\\x2db.unit", "x"),
+            (Symlink, "perl/5/sh", "/bin/dash"),
+            (Symlink, "perl/5/etc", "../../../etc/perl"),
+            (
+                Symlink,
+                "perl/5/libexec/python",
+                "../../../../opt/python/bin/../bin/python3",
+            ),
+        ]);
+        let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &options);
+        result.unwrap();
+        let root = dir.path().join("out/perl/5");
+        assert_eq!(
+            fs::read_to_string(root.join("bin/perl5")).unwrap(),
+            "#!perl"
+        );
+        // A copy: changing one, which is made writable first, leaves the other alone.
+        let program = root.join("bin/perl");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(&program, "changed").unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("bin/perl5")).unwrap(),
+            "#!perl"
+        );
+        let date = fs::metadata(root.join("bin/perl5"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(date, UNIX_EPOCH + Duration::from_secs(1_000_000));
+        assert!(root.join("lib/a\\x2db.unit").exists());
+
+        // The same archive, for an ordinary package.
+        let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &Options::default());
+        assert!(matches!(result, Err(ArchiveError::UnsupportedEntry { .. })));
+
+        for target in [
+            "../../..",
+            "../../../..",
+            "../../../Cellar/other/1/bin/x",
+            "../../../db/ferro.db",
+            "../../../etc/../../x",
+            "../../../etc/../../etc/passwd",
+            "../../../../etc/passwd",
+            "/usr/../etc/passwd",
+        ] {
+            let bytes = packed(&[(Symlink, "perl/5/link", target)]);
+            let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &options);
+            assert!(
+                matches!(result, Err(ArchiveError::LinkEscapes { .. })),
+                "{target}: {result:?}"
+            );
+        }
+        // A hard link to what the archive did not write, or replaced by a link.
+        for entries in [
+            &[(Link, "perl/5/x", "/etc/passwd")][..],
+            &[(Link, "perl/5/x", "perl/5/none")],
+            &[
+                (Regular, "perl/5/a", "x"),
+                (Symlink, "perl/5/a", "b"),
+                (Link, "perl/5/x", "perl/5/a"),
+            ],
+        ] {
+            let (_dir, result) = unpack(&packed(entries), ArchiveFormat::TarGz, &options);
+            assert!(result.is_err(), "{entries:?}");
+        }
+    }
+
     #[test]
     fn dangerous_permissions_are_dropped() {
         let entries = [
@@ -662,6 +987,21 @@ mod tests {
         result.unwrap();
         assert_eq!(mode(&dir.path().join("out/setuid")), 0o755);
         assert_eq!(mode(&dir.path().join("out/writable")), 0o644);
+
+        let secret = Entry::File {
+            path: "secret".into(),
+            data: b"x".to_vec(),
+            mode: 0o600,
+        };
+        let options = Options {
+            prefix: Some(InPrefix { levels: 1 }),
+            ..Options::default()
+        };
+        let entries = [&entries[..], &[secret]].concat();
+        let (dir, result) = unpack(&tar_gz(&entries), ArchiveFormat::TarGz, &options);
+        result.unwrap();
+        let modes = ["setuid", "writable", "secret"].map(|f| mode(&dir.path().join("out").join(f)));
+        assert_eq!(modes, [0o755, 0o644, 0o600]);
     }
 
     #[test]

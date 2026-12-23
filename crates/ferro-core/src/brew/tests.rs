@@ -1,0 +1,342 @@
+//! The packages of Homebrew from a catalog and a server made here: no network.
+
+use std::fs;
+
+use ferro_brew::{Bottle, Catalog};
+use ferro_config::Paths;
+use ferro_installer::Silent;
+use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
+
+use super::*;
+use crate::ServiceAction;
+
+mod finishing;
+mod locks;
+
+struct World {
+    dir: TempDir,
+    server: TestServer,
+}
+
+/// A package, with its bottle on the server.
+fn formula(server: &TestServer, name: &str, version: &str, needs: &[&str]) -> BrewFormula {
+    let run = format!("#!/bin/sh\necho {version}\n");
+    let archive = tar_gz(&[Entry::bin(&format!("{name}/{version}/bin/{name}"), &run)]);
+    let digest = sha256(&archive);
+    let image = name.replace('@', "/");
+    server.serve(&format!("/bottles/{image}/blobs/sha256:{digest}"), archive);
+    BrewFormula {
+        name: name.into(),
+        version: version.into(),
+        dependencies: needs.iter().map(|n| (*n).to_owned()).collect(),
+        bottle: Some(Bottle {
+            sha256: digest,
+            cellar: ":any".into(),
+            tag: None,
+        }),
+        ..BrewFormula::default()
+    }
+}
+
+impl World {
+    /// `None` on a system whose C library is too old for the packages of Homebrew.
+    fn new() -> Option<World> {
+        let world = World {
+            dir: TempDir::new("brew-core"),
+            server: TestServer::start(),
+        };
+        (cfg!(target_os = "macos") || !missing_runtime().any()).then_some(world)
+    }
+
+    fn formula(&self, name: &str, version: &str, needs: &[&str]) -> BrewFormula {
+        formula(&self.server, name, version, needs)
+    }
+
+    fn prefix(&self) -> PathBuf {
+        self.dir.path().join("prefix")
+    }
+
+    fn ferro(&self) -> Ferro {
+        let mut ferro = Ferro::open(Paths::at(self.dir.path().join("ferro"))).unwrap();
+        let bottles = self.server.url("/bottles");
+        ferro.set_config("homebrew.bottles", &bottles).unwrap();
+        let api = "http://127.0.0.1:9";
+        ferro.set_config("homebrew.api", api).unwrap();
+        ferro.set_config("download.retries", "0").unwrap();
+        let prefix = self.prefix().display().to_string();
+        ferro.set_config("homebrew.prefix", &prefix).unwrap();
+        ferro
+    }
+}
+
+/// The catalog of Homebrew, just downloaded.
+fn publish(ferro: &Ferro, formulas: Vec<BrewFormula>, renames: &[(&str, &str)]) {
+    let owned = |(a, b): &(&str, &str)| ((*a).to_owned(), (*b).to_owned());
+    let catalog = Catalog {
+        formulas,
+        homebrew_version: "7.0.0".into(),
+        renames: renames.iter().map(owned).collect(),
+        ..Catalog::default()
+    };
+    let tag = ferro.brew_tag().unwrap();
+    let file = ferro.brew_store(&tag).index_file();
+    Index::write(&file, &catalog, &tag).unwrap();
+    fs::write(file.with_extension("etag"), "").unwrap();
+}
+
+fn install(ferro: &mut Ferro, names: &[&str], mode: Mode) -> Result<Vec<String>, Error> {
+    let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+    let plan = ferro.brew_plan(&names, mode)?;
+    let done = ferro.brew_install(&plan, false, &mut Silent)?;
+    Ok(done
+        .into_iter()
+        .map(|d| format!("{} {}", d.name, d.version))
+        .collect())
+}
+
+fn listed(ferro: &Ferro) -> Vec<String> {
+    let all = ferro.brew_list().unwrap();
+    all.into_iter().map(|p| p.keg.name).collect()
+}
+
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| (*n).to_owned()).collect()
+}
+
+#[test]
+fn one_package_that_cannot_be_upgraded_keeps_only_its_own_back() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let all = |version: &str| {
+        vec![
+            world.formula("engine", version, &[]),
+            world.formula("library", version, &[]),
+            world.formula("one", version, &["engine", "library"]),
+            world.formula("two", version, &["engine"]),
+            world.formula("free", version, &["library"]),
+            world.formula("refused", version, &[]),
+        ]
+    };
+    publish(&ferro, all("1"), &[]);
+    install(
+        &mut ferro,
+        &["one", "two", "free", "refused"],
+        Mode::Install,
+    )
+    .unwrap();
+    ferro.brew_pin("engine", true).unwrap();
+    publish(&ferro, all("2"), &[]);
+    ferro.policy.packages.deny = vec!["refused".into()];
+
+    let plan = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
+    let steps: Vec<&str> = plan.steps.iter().map(|s| s.formula.name.as_str()).collect();
+    assert_eq!(steps, ["library", "free"]);
+    let said = plan.warnings.join("\n");
+    for expected in [
+        "engine is pinned at 1",
+        "one, two stay as they are: engine cannot be installed",
+        "refused stays as it is",
+    ] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+    let done = install(&mut ferro, &[], Mode::Upgrade).unwrap();
+    assert_eq!(done, ["library 2", "free 2"]);
+}
+
+#[test]
+fn what_was_done_before_a_failure_is_said() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish(
+        &ferro,
+        vec![world.formula("a", "1", &[]), world.formula("b", "1", &[])],
+        &[],
+    );
+    let cellar = world.prefix().join("Cellar");
+    fs::create_dir_all(&cellar).unwrap();
+    fs::write(cellar.join("b"), "in the way").unwrap();
+    let error = install(&mut ferro, &["a", "b"], Mode::Install).unwrap_err();
+    assert_eq!(error.to_string(), "only a part was done: a 1 installed");
+    assert_eq!(listed(&ferro), ["a"]);
+    let error = install(&mut ferro, &["b"], Mode::Install).unwrap_err();
+    assert!(!matches!(error, Error::BrewPartly { .. }), "{error}");
+}
+
+#[test]
+fn nothing_to_do_writes_nothing() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish(&ferro, vec![world.formula("a", "1", &[])], &[]);
+    assert!(install(&mut ferro, &[], Mode::Upgrade).unwrap().is_empty());
+    ferro.brew_plan(&owned(&["a"]), Mode::Install).unwrap();
+    assert!(ferro.brew_cleanup(false).unwrap().is_empty());
+    let report = ferro.brew_verify(&[], true, &mut Silent).unwrap();
+    assert!(report.packages.is_empty());
+    assert!(!world.prefix().exists());
+}
+
+#[test]
+fn a_package_that_changed_its_name_is_followed() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish(
+        &ferro,
+        vec![
+            world.formula("former", "1", &[]),
+            world.formula("tool", "1", &["former"]),
+        ],
+        &[],
+    );
+    install(&mut ferro, &["tool"], Mode::Install).unwrap();
+    publish(
+        &ferro,
+        vec![
+            world.formula("current", "2", &[]),
+            world.formula("tool", "1", &["current"]),
+        ],
+        &[("former", "current")],
+    );
+    // Under its former name it still is what `tool` needs.
+    assert!(ferro.brew_orphans().unwrap().is_empty());
+    let outdated = ferro.brew_outdated().unwrap();
+    assert_eq!((outdated.len(), outdated[0].name.as_str()), (1, "former"));
+    assert_eq!(
+        install(&mut ferro, &[], Mode::Upgrade).unwrap(),
+        ["current 2"]
+    );
+    assert_eq!(listed(&ferro), ["current", "tool"]);
+    assert!(ferro.brew_outdated().unwrap().is_empty());
+    assert!(ferro.brew_orphans().unwrap().is_empty());
+    let former = ferro.brew_installed("former").unwrap().unwrap();
+    assert_eq!(former.keg.name, "current");
+    let error = ferro.brew_uninstall(&owned(&["current"]), false);
+    assert!(matches!(error, Err(Error::BrewNeeded { .. })));
+    let report = ferro.brew_verify(&[], false, &mut Silent).unwrap();
+    let issues: Vec<_> = report.packages.iter().flat_map(|p| &p.issues).collect();
+    assert!(issues.is_empty(), "{issues:?}");
+
+    ferro.brew_uninstall(&owned(&["tool"]), false).unwrap();
+    let orphans = ferro.brew_orphans().unwrap();
+    assert_eq!(orphans[0].keg.name, "current");
+}
+
+#[test]
+fn a_missing_network_is_waited_for_once() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let first = ferro.brew_index().unwrap_err().to_string();
+    assert!(ferro.brew_unreachable.borrow().is_some());
+    assert_eq!(ferro.brew_index().unwrap_err().to_string(), first);
+    // The catalog that is there still serves, however old.
+    publish(&ferro, vec![world.formula("a", "1", &[])], &[]);
+    let file = ferro.brew_store(&ferro.brew_tag().unwrap()).index_file();
+    let etag = fs::File::options()
+        .write(true)
+        .open(file.with_extension("etag"));
+    let old = std::time::SystemTime::now() - 3 * FRESH;
+    etag.unwrap().set_modified(old).unwrap();
+    assert_eq!(ferro.brew_index().unwrap().len().unwrap(), 1);
+}
+
+#[test]
+fn a_version_ferro_does_not_have_is_homebrews() {
+    let Some(world) = World::new() else { return };
+    let registries = Paths::at(world.dir.path().join("ferro")).registries();
+    publish_tool(&world.server, &registries, "test", "tool", "3.0.0", &[]);
+    let mut ferro = world.ferro();
+    let formulas = ["tool", "tool@2", "tool@3", "other"];
+    let formulas = formulas.map(|name| world.formula(name, "1", &[]));
+    publish(&ferro, formulas.to_vec(), &[]);
+    let takes = |ferro: &Ferro, name: &str| ferro.brew_takes(name).unwrap();
+    for _ in 0..2 {
+        assert_eq!(takes(&ferro, "tool"), None);
+        assert_eq!(takes(&ferro, "tool@3"), None);
+        assert_eq!(takes(&ferro, "tool@2").as_deref(), Some("tool@2"));
+        assert_eq!(takes(&ferro, "other").as_deref(), Some("other"));
+        assert_eq!(takes(&ferro, "homebrew/tool").as_deref(), Some("tool"));
+        assert_eq!(takes(&ferro, "homebrew/core/tool").as_deref(), Some("tool"));
+        // The same once FERRO's own is installed.
+        let own = [crate::Target::parse("tool").unwrap()];
+        let plan = ferro.plan_install(&own, crate::InstallOptions::default());
+        ferro.install(&plan.unwrap(), &mut Silent).unwrap();
+    }
+}
+
+#[test]
+fn another_ferro_at_work_is_waited_for() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish(&ferro, vec![world.formula("a", "1", &[])], &[]);
+    install(&mut ferro, &["a"], Mode::Install).unwrap();
+    let _other = pour::lock(&Prefix::new(&world.prefix())).unwrap();
+    let busy = |result: Result<(), Error>| match result {
+        Err(Error::Homebrew(error)) => matches!(*error, BrewError::Working),
+        _ => false,
+    };
+    assert!(busy(ferro.brew_postinstall("a").map(drop)));
+    assert!(busy(ferro.brew_pin("a", true).map(drop)));
+    assert!(busy(ferro.brew_retire().map(drop)));
+    assert!(busy(ferro.brew_restore().map(drop)));
+    assert!(busy(ferro.brew_verify(&[], true, &mut Silent).map(drop)));
+    // Reading does not wait.
+    assert!(ferro.brew_verify(&[], false, &mut Silent).is_ok());
+    assert!(ferro.brew_cleanup(true).is_ok());
+    assert!(ferro.brew_service("a", ServiceAction::Start).is_err());
+}
+
+#[test]
+fn only_the_packages_in_ferros_own_directory_move() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let formulas = |version: &str| {
+        vec![
+            world.formula("a", version, &["b"]),
+            world.formula("b", version, &[]),
+        ]
+    };
+    publish(&ferro, formulas("1"), &[]);
+    install(&mut ferro, &["a"], Mode::Install).unwrap();
+    let elsewhere = world.dir.path().join("elsewhere");
+    let error = ferro.brew_move(&elsewhere, &mut Silent).unwrap_err();
+    assert!(error.to_string().contains("they do not move"), "{error}");
+    assert_eq!(listed(&ferro), ["a", "b"]);
+
+    let own = ferro.paths().root.display().to_string();
+    ferro.set_config("homebrew.prefix", &own).unwrap();
+    install(&mut ferro, &["a"], Mode::Install).unwrap();
+    ferro.brew_pin("b", true).unwrap();
+    // Its version is no longer published: it could not be the same there.
+    publish(&ferro, formulas("2"), &[]);
+    let error = ferro.brew_move(&elsewhere, &mut Silent).unwrap_err();
+    assert!(error.to_string().contains("ferro unpin b"), "{error}");
+    publish(&ferro, formulas("1"), &[]);
+    ferro.brew_move(&elsewhere, &mut Silent).unwrap();
+    let there = Prefix::new(&elsewhere);
+    assert_eq!(there.names(), ["a", "b"]);
+    assert_eq!(there.pinned("b").as_deref(), Some("1"));
+    assert!(Prefix::new(Path::new(&own)).names().is_empty());
+}
+
+#[test]
+fn a_bundle_goes_on_without_what_cannot_be() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let formulas = vec![
+        world.formula("good", "1", &[]),
+        world.formula("above", "1", &["source"]),
+        BrewFormula {
+            bottle: None,
+            ..world.formula("source", "1", &[])
+        },
+    ];
+    publish(&ferro, formulas, &[]);
+    let path = world.dir.path().join("Brewfile");
+    fs::write(&path, "brew \"above\"\nbrew \"good\"\n").unwrap();
+    let file = ferro.brewfile(&path).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, true).unwrap();
+    assert_eq!(needs.packages, ["good"]);
+    let possible: Vec<bool> = needs.gaps.iter().map(|g| g.possible).collect();
+    assert_eq!(possible, [false, true]);
+    let plan = ferro.brew_bundle_plan(&file, &needs).unwrap();
+    assert_eq!(plan.steps.len(), 1);
+}

@@ -1,0 +1,846 @@
+//! What a cask says is to be done when it is removed (`uninstall`), besides taking away
+//! what was put in place: close the application, stop its services, remove the files it
+//! made. What cannot be undone comes last, once the rest is done.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::artifact::{Artifact, Attempt, Script, executable, texts};
+use super::run::{Call, quoted};
+use super::{Context, Work, protected, record};
+use crate::fs::{failed, is_real_dir, present, remove_any};
+use crate::{BrewError, Prefix, glob};
+
+/// Homebrew's order, but for the last two: they are done when all the rest is.
+const BEFORE: [&str; 9] = [
+    "early_script",
+    "launchctl",
+    "quit",
+    "signal",
+    "login_item",
+    "kext",
+    "script",
+    "pkgutil",
+    "delete",
+];
+
+const RUNNING: &str = "'use strict';
+ObjC.import('stdlib')
+function run(argv) {
+  try {
+    if (Application(argv[0]).running()) { $.exit(0) }
+  } catch (err) { }
+  $.exit(1)
+}";
+
+const QUIT: &str = "'use strict';
+ObjC.import('stdlib')
+function run(argv) {
+  var app = Application(argv[0])
+  try {
+    app.quit()
+  } catch (err) {
+    if (app.running()) { $.exit(1) }
+  }
+  $.exit(0)
+}";
+
+const ALL_RUNNING: &str = "'use strict';
+ObjC.import('AppKit')
+function run() {
+  var apps = $.NSWorkspace.sharedWorkspace.runningApplications
+  var ids = []
+  for (var i = 0; i < apps.count; i++) {
+    var id = apps.objectAtIndex(i).bundleIdentifier
+    if (!id.isNil()) { ids.push(ObjC.unwrap(id)) }
+  }
+  return ids.join('\\n')
+}";
+
+const TRASH: &str = "'use strict';
+ObjC.import('Foundation')
+ObjC.import('stdlib')
+function run(argv) {
+  var url = $.NSURL.fileURLWithPath(argv[0])
+  var manager = $.NSFileManager.defaultManager
+  $.exit(manager.trashItemAtURLResultingItemURLError(url, null, null) ? 0 : 1)
+}";
+
+fn script(text: &str, argument: &str) -> Call {
+    Call::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", text, argument])
+        .within(Duration::from_secs(30))
+}
+
+/// The directives of a stanza, whatever their form.
+fn groups(value: &Value) -> impl Iterator<Item = &serde_json::Map<String, Value>> {
+    let list = value
+        .as_array()
+        .map_or(std::slice::from_ref(value), Vec::as_slice);
+    list.iter().filter_map(Value::as_object)
+}
+
+fn values<'a>(value: &'a Value, directive: &str) -> Vec<&'a Value> {
+    groups(value)
+        .filter_map(|group| group.get(directive))
+        .collect()
+}
+
+/// The scripts of a stanza; there may be several in a list.
+fn scripts(context: &Context<'_>, value: &Value, directive: &str) -> Vec<Script> {
+    values(value, directive)
+        .into_iter()
+        .filter_map(|script| Script::read(context, script))
+        .collect()
+}
+
+/// Refuses, before anything is touched, a removal that could only be done in part:
+/// what is left would no longer have what removes it.
+pub(super) fn check(
+    context: &Context<'_>,
+    token: &str,
+    staged: &Path,
+    value: &Value,
+) -> Result<(), BrewError> {
+    for script in ["early_script", "script"]
+        .iter()
+        .flat_map(|directive| scripts(context, value, directive))
+    {
+        let Some(path) = script.path(context, staged) else {
+            continue;
+        };
+        if script.sudo && !context.administrator {
+            return Err(BrewError::Refused(format!(
+                "{token} is removed by a program of its own, as the administrator, which was \
+                 not allowed: {}",
+                script.call(context, &path).shown()
+            )));
+        }
+        if !context.vendor_programs {
+            return Err(BrewError::Refused(format!(
+                "{token} is removed by a program of its own, which was not allowed to run: {}",
+                script.call(context, &path).shown()
+            )));
+        }
+    }
+    if context.linux || context.administrator {
+        return Ok(());
+    }
+    let packages: Vec<String> = values(value, "pkgutil")
+        .into_iter()
+        .flat_map(texts)
+        .map(|pattern| packages(context, pattern))
+        .collect::<Result<Vec<_>, _>>()?
+        .concat();
+    if packages.is_empty() {
+        return Ok(());
+    }
+    Err(BrewError::Refused(format!(
+        "{token} was installed by a package of macOS ({}): only an administrator can remove \
+         it, which was not allowed",
+        packages.join(", ")
+    )))
+}
+
+/// Whether a pattern says something, and is not about everything.
+fn precise(pattern: &str) -> bool {
+    pattern.contains(char::is_alphanumeric)
+}
+
+/// The installed packages of macOS an expression matches.
+fn packages(context: &Context<'_>, pattern: &str) -> Result<Vec<String>, BrewError> {
+    if !precise(pattern) {
+        return Ok(Vec::new());
+    }
+    let call = Call::new("/usr/sbin/pkgutil").args([format!("--pkgs={pattern}")]);
+    // It fails when there is none.
+    let answer = context
+        .runner
+        .run(&call)
+        .map_err(failed("run", &call.program))?;
+    Ok(answer.stdout.lines().map(str::to_owned).collect())
+}
+
+/// `pattern` with its `*`, as a regular expression for whole names.
+fn wildcard(pattern: &str) -> Option<regex::Regex> {
+    if !precise(pattern) {
+        return None;
+    }
+    let pattern = regex::escape(pattern).replace("\\*", ".*");
+    regex::Regex::new(&format!("(?i)^{pattern}$")).ok()
+}
+
+impl Work<'_> {
+    /// Does what a stanza says, up to what cannot be undone.
+    pub(super) fn directives(
+        &mut self,
+        value: &Value,
+        artifacts: &[Artifact<'_>],
+    ) -> Result<(), BrewError> {
+        // An application that is named here too is taken away with the rest, through the
+        // journal, and not once the next one is in its place.
+        let own = |path: &PathBuf| {
+            let mut artifacts = artifacts.iter();
+            artifacts.any(|a| matches!(a, Artifact::Moved { target, .. } if target == path))
+        };
+        for directive in BEFORE {
+            let found = values(value, directive);
+            let words = || found.iter().flat_map(|value| texts(value));
+            let mac = !self.context.linux;
+            match directive {
+                "early_script" | "script" => {
+                    for script in scripts(self.context, value, directive) {
+                        self.script(&script)?;
+                    }
+                }
+                "launchctl" if mac => {
+                    for service in words() {
+                        self.stop_service(service)?;
+                    }
+                }
+                "quit" if mac => {
+                    for application in words() {
+                        self.quit(application)?;
+                    }
+                }
+                "signal" if mac => {
+                    // A signal only says to end: an application is about to start again.
+                    let asked = values(value, "on_upgrade");
+                    if self.upgrade && !asked.into_iter().flat_map(texts).any(|d| d == "signal") {
+                        continue;
+                    }
+                    let words: Vec<&str> = words().collect();
+                    for [signal, application] in words.as_chunks().0 {
+                        self.signal(signal, application)?;
+                    }
+                }
+                "login_item" if mac && !self.upgrade && !found.is_empty() => {
+                    let apps = artifacts.iter().filter_map(|artifact| match artifact {
+                        Artifact::Moved { kind, target, .. } if kind.stanza == "app" => {
+                            Some(("path", target.display().to_string()))
+                        }
+                        _ => None,
+                    });
+                    let names = words().map(|name| ("name", name.to_owned()));
+                    for (kind, item) in apps.chain(names).collect::<Vec<_>>() {
+                        self.login_item(kind, &item);
+                    }
+                }
+                "kext" if mac => {
+                    for extension in words() {
+                        self.extension(extension)?;
+                    }
+                }
+                "pkgutil" if mac => {
+                    for pattern in words() {
+                        for package in packages(self.context, pattern)? {
+                            self.package(&package)?;
+                        }
+                    }
+                }
+                "delete" => {
+                    let mut paths = self.paths(&words().collect::<Vec<_>>());
+                    paths.retain(|path| !own(path));
+                    for path in paths {
+                        self.delete(&path)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let trash = values(value, "trash").into_iter().flat_map(texts);
+        let mut trash = self.paths(&trash.collect::<Vec<_>>());
+        trash.retain(|path| !own(path));
+        self.trash.extend(trash);
+        let directories = values(value, "rmdir").into_iter().flat_map(texts);
+        self.empty.extend(directories.map(str::to_owned));
+        Ok(())
+    }
+
+    fn script(&mut self, script: &Script) -> Result<(), BrewError> {
+        let Some(path) = script.path(self.context, &self.staged) else {
+            self.notes.push(format!(
+                "`{}`, which should remove a part of {}, is not there",
+                script.executable, self.token
+            ));
+            return Ok(());
+        };
+        if path.starts_with(&self.staged) {
+            executable(&path)?;
+        }
+        let call = script.call(self.context, &path);
+        match self.context.must(&call) {
+            Ok(_) => Ok(()),
+            Err(error) if script.must_succeed => Err(error),
+            Err(error) => {
+                self.notes.push(error.to_string());
+                Ok(())
+            }
+        }
+    }
+
+    /// The running services: their number, and their name.
+    fn services(&self) -> Result<Vec<(String, String)>, BrewError> {
+        let listed = self
+            .context
+            .must(&Call::new("/bin/launchctl").args(["list"]))?;
+        let line = |line: &str| {
+            let mut fields = line.split_whitespace();
+            let (process, name) = (fields.next()?, fields.nth(1)?);
+            let running = process.parse::<u32>().is_ok_and(|p| p != 0);
+            running.then(|| (process.to_owned(), name.to_owned()))
+        };
+        Ok(listed.stdout.lines().skip(1).filter_map(line).collect())
+    }
+
+    fn stop_service(&mut self, service: &str) -> Result<(), BrewError> {
+        if service.contains('*') {
+            let Some(pattern) = wildcard(service) else {
+                return Ok(());
+            };
+            for (_, name) in self.services()? {
+                if pattern.is_match(&name) {
+                    self.stop_service(&name)?;
+                }
+            }
+            return Ok(());
+        }
+        let launchctl = |args: &[&str]| Call::new("/bin/launchctl").args(args);
+        // By its file: some casks give that.
+        if service.contains('/') {
+            let own = self.paths(&[service]);
+            for path in own {
+                let unload = launchctl(&["unload", "-w", "--"]).args([&path]);
+                let _ = self.context.runner.run(&unload);
+                self.delete(&path)?;
+            }
+            return Ok(());
+        }
+        let succeeds = |call: &Call| self.context.runner.run(call).is_ok_and(|a| a.success);
+        if succeeds(&launchctl(&["list", service])) && succeeds(&launchctl(&["remove", service])) {
+            self.context.runner.wait(Duration::from_secs(1));
+        }
+        let file = format!("{service}.plist");
+        let places = ["Library/LaunchAgents", "Library/LaunchDaemons"];
+        for place in places {
+            let path = self.context.home.join(place).join(&file);
+            if present(&path) {
+                self.take_away(&path)?;
+            }
+        }
+        // The same, for all the users.
+        let files: Vec<PathBuf> = places
+            .iter()
+            .map(|place| Path::new("/").join(place).join(&file))
+            .filter(|path| present(path))
+            .collect();
+        if !files.is_empty() || succeeds(&launchctl(&["print", &format!("system/{service}")])) {
+            self.later(launchctl(&["remove", service]), true);
+        }
+        for path in files {
+            self.later(remove(&path), false);
+        }
+        Ok(())
+    }
+
+    /// Whether the user is at the screen, not in a remote session: nothing answers there.
+    fn at_the_screen(&self) -> bool {
+        let who = self.context.runner.run(&Call::new("/usr/bin/who"));
+        let user = self.context.user;
+        who.is_ok_and(|answer| {
+            answer.stdout.lines().any(|line| {
+                let mut fields = line.split_whitespace();
+                fields.next() == Some(user) && fields.next() == Some("console")
+            })
+        })
+    }
+
+    fn running(&self, application: &str) -> bool {
+        let answer = self.context.runner.run(&script(RUNNING, application));
+        answer.is_ok_and(|answer| answer.success)
+    }
+
+    fn quit(&mut self, application: &str) -> Result<(), BrewError> {
+        if application.contains('*') {
+            let Some(pattern) = wildcard(application).filter(|_| self.at_the_screen()) else {
+                return Ok(());
+            };
+            let mut call = script(ALL_RUNNING, "");
+            call.args.pop();
+            let running = self.context.must(&call)?.stdout;
+            for name in running
+                .lines()
+                .map(str::trim)
+                .filter(|n| pattern.is_match(n))
+            {
+                self.quit(name)?;
+            }
+            return Ok(());
+        }
+        if !self.running(application) {
+            return Ok(());
+        }
+        if self
+            .context
+            .host
+            .is_some_and(|host| host.eq_ignore_ascii_case(application))
+        {
+            self.notes.push(format!(
+                "{application} was not closed: this command runs in it. Close it when you can"
+            ));
+            return Ok(());
+        }
+        if !self.at_the_screen() {
+            self.notes.push(format!(
+                "{application} is open, and could not be closed from here"
+            ));
+            return Ok(());
+        }
+        // Ten seconds: it may ask what to do with a document.
+        for _ in 0..20 {
+            let asked = self.context.runner.run(&script(QUIT, application));
+            if asked.is_ok_and(|answer| answer.success) && !self.running(application) {
+                if self.upgrade {
+                    self.reopen.push(application.to_owned());
+                }
+                return Ok(());
+            }
+            self.context.runner.wait(Duration::from_millis(500));
+        }
+        self.notes.push(format!(
+            "{application} did not close: close it yourself. (System Settings > Privacy & \
+             Security > Automation says whether the terminal may do it)"
+        ));
+        Ok(())
+    }
+
+    fn signal(&mut self, signal: &str, application: &str) -> Result<(), BrewError> {
+        let name = signal.trim_start_matches('-').trim_start_matches("SIG");
+        let known = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());
+        let pattern = regex::escape(application).replace("\\*", ".*");
+        let pattern = regex::Regex::new(&format!(r"^(?:application\.)?{pattern}(?:\.\d+){{0,2}}$"));
+        let (Ok(pattern), true) = (pattern, known) else {
+            return Ok(());
+        };
+        if self
+            .context
+            .host
+            .is_some_and(|host| host.eq_ignore_ascii_case(application))
+        {
+            return Ok(());
+        }
+        let processes: Vec<String> = self
+            .services()?
+            .into_iter()
+            .filter(|(_, name)| pattern.is_match(name))
+            .map(|(process, _)| process)
+            .collect();
+        if processes.is_empty() {
+            return Ok(());
+        }
+        let kill = Call::new("/bin/kill").args([format!("-{name}")]);
+        // One of them may have ended by itself.
+        let _ = self.context.runner.run(&kill.args(&processes));
+        self.context.runner.wait(Duration::from_secs(3));
+        Ok(())
+    }
+
+    fn login_item(&mut self, kind: &str, item: &str) {
+        let quoted = item.replace('\\', "\\\\").replace('"', "\\\"");
+        let text = format!(
+            "tell application \"System Events\" to delete every login item whose {kind} is \"{quoted}\""
+        );
+        let call = Call::new("/usr/bin/osascript")
+            .args(["-e", &text])
+            .within(Duration::from_secs(30));
+        if !self
+            .context
+            .runner
+            .run(&call)
+            .is_ok_and(|answer| answer.success)
+        {
+            self.notes.push(format!(
+                "`{item}` may still be opened when you log in: see System Settings > General > Login Items"
+            ));
+        }
+    }
+
+    fn extension(&mut self, name: &str) -> Result<(), BrewError> {
+        let list = Call::new("/usr/sbin/kextstat").args(["-l", "-b", name]);
+        if !self.context.must(&list)?.stdout.trim().is_empty() {
+            self.later(Call::new("/sbin/kextunload").args(["-b", name]), false);
+        }
+        let find = Call::new("/usr/sbin/kextfind").args(["-b", name]);
+        for path in self.context.must(&find)?.stdout.lines() {
+            let path = Path::new(path);
+            if path.starts_with("/Library/Extensions") && !self.context.protected(path) {
+                self.later(remove(path), false);
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes what a package of macOS installed, from the list the system kept.
+    fn package(&mut self, id: &str) -> Result<(), BrewError> {
+        let pkgutil = |args: [&str; 2]| Call::new("/usr/sbin/pkgutil").args(args);
+        let info = self
+            .context
+            .must(&pkgutil(["--pkg-info-plist", id]))?
+            .stdout;
+        let list = self.context.must(&pkgutil(["--files", id]))?.stdout;
+        let place = plist_string(&info, "volume").zip(plist_string(&info, "install-location"));
+        let Some((volume, location)) = place else {
+            return Err(BrewError::Refused(format!(
+                "macOS does not say where the package {id} is installed"
+            )));
+        };
+        let root = Path::new(&volume).join(location.trim_start_matches('/'));
+        let (mut files, mut directories) = (Vec::new(), Vec::new());
+        for line in list.lines().filter(|line| !line.is_empty()) {
+            let path = root.join(line);
+            if line.split('/').any(|part| part == "..") || self.context.protected(&path) {
+                continue;
+            }
+            if is_real_dir(&path) {
+                files.extend(Some(path.join(".DS_Store")).filter(|noise| present(noise)));
+                directories.push(path);
+            } else if present(&path) {
+                files.push(path);
+            }
+        }
+        if !self.context.protected(&root) && is_real_dir(&root) {
+            directories.push(root);
+        }
+        directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+        let each = |paths: &[PathBuf], args: &[&str]| {
+            use std::os::unix::ffi::OsStrExt;
+            let mut input = Vec::new();
+            for path in paths {
+                input.extend_from_slice(path.as_os_str().as_bytes());
+                input.push(0);
+            }
+            Call::new("/usr/bin/xargs").args(args).input(input)
+        };
+        if !files.is_empty() {
+            let call = each(&files, &["-0", "--", "/bin/rm", "-f", "--"]);
+            self.later(call, false);
+        }
+        if !directories.is_empty() {
+            // Those that other packages use are not empty: they stay.
+            let call = each(&directories, &["-0", "-n", "1", "--", "/bin/rmdir", "--"]);
+            self.later(call, true);
+        }
+        self.later(pkgutil(["--forget", id]), false);
+        Ok(())
+    }
+
+    /// Something to do as the administrator, when all the rest is done. `quiet`: that
+    /// it fails says nothing.
+    pub(super) fn later(&mut self, call: Call, quiet: bool) {
+        self.later.push((call.root(true), quiet));
+    }
+
+    fn delete(&mut self, path: &Path) -> Result<(), BrewError> {
+        match self.journal.remove(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                self.later(remove(path), false);
+                self.leaving.push(path.to_path_buf());
+                Ok(())
+            }
+            result => result.map_err(failed("remove", path)),
+        }
+    }
+
+    /// The paths of a directive that are there and that may go.
+    fn paths(&mut self, patterns: &[&str]) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for pattern in patterns {
+            match paths(self.context, pattern) {
+                Ok((paths, kept)) => {
+                    found.extend(paths);
+                    self.notes.extend(kept.iter().map(|path| {
+                        format!(
+                            "{} stays: it is not only for {}",
+                            path.display(),
+                            self.token
+                        )
+                    }));
+                }
+                Err(problem) => self.notes.push(problem),
+            }
+        }
+        found
+    }
+
+    /// Has the password asked while everything can still be as it was.
+    pub(super) fn authorize(&self) -> Result<(), BrewError> {
+        if !self.context.administrator || self.later.iter().all(|(_, quiet)| *quiet) {
+            return Ok(());
+        }
+        let nothing = Call::new("/usr/bin/true").root(true);
+        self.context.must(&nothing).map(drop)
+    }
+
+    /// Whether what is left of the older version is where something is to be put.
+    pub(super) fn in_the_way(&self, target: &Path) -> bool {
+        let mut places = self.leaving.iter().chain(&self.trash);
+        places.any(|place| target.starts_with(place))
+    }
+
+    /// Removes the older version up to its end, as Homebrew does, before the new one
+    /// has a program put its files in the same places. There is no way back from it.
+    pub(super) fn settle(&mut self) -> Result<(), BrewError> {
+        if !self.context.administrator && !self.later.is_empty() {
+            let commands = std::mem::take(&mut self.later);
+            return Err(BrewError::NeedsRoot {
+                reason: format!(
+                    "the older version of {} has files that only an administrator can remove",
+                    self.token
+                ),
+                commands: commands.iter().map(|(call, _)| typed(call)).collect(),
+            });
+        }
+        self.authorize()?;
+        self.settled |= !(self.later.is_empty() && self.trash.is_empty());
+        for (call, quiet) in std::mem::take(&mut self.later) {
+            let done = self.context.must(&call);
+            if !quiet {
+                done?;
+            }
+        }
+        self.leaving.clear();
+        self.unlinked.clear();
+        self.throw_away();
+        Ok(())
+    }
+
+    /// What is done once there is no way back: what needs the administrator, then the
+    /// files of the user go to the trash and empty directories go away. Returns the
+    /// commands left for the user to type.
+    pub(super) fn finish(&mut self) -> Vec<String> {
+        let mut left = Vec::new();
+        for (call, quiet) in std::mem::take(&mut self.later) {
+            if !self.context.administrator {
+                left.push(typed(&call));
+                continue;
+            }
+            if let Err(error) = self.context.must(&call)
+                && !quiet
+            {
+                self.notes.push(error.to_string());
+                left.push(typed(&call));
+            }
+        }
+        self.throw_away();
+        left
+    }
+
+    fn throw_away(&mut self) {
+        for path in std::mem::take(&mut self.trash) {
+            if present(&path) && !trash(self.context, &path) {
+                self.notes
+                    .push(format!("{} could not be put in the trash", path.display()));
+            }
+        }
+        let patterns = std::mem::take(&mut self.empty);
+        for path in self.paths(&patterns.iter().map(String::as_str).collect::<Vec<_>>()) {
+            remove_empty(&path);
+        }
+    }
+}
+
+/// A command as the user types it, with the paths it is given to read.
+fn typed(call: &Call) -> String {
+    if call.input.is_empty() {
+        return call.shown();
+    }
+    let paths = call.input.split(|byte| *byte == 0);
+    let paths = paths.filter(|path| !path.is_empty());
+    let paths: Vec<String> = paths
+        .map(|path| quoted(&String::from_utf8_lossy(path)))
+        .collect();
+    format!("printf '%s\\0' {} | {}", paths.join(" "), call.shown())
+}
+
+fn remove(path: &Path) -> Call {
+    Call::new("/bin/rm").args(["-r".as_ref(), "-f".as_ref(), "--".as_ref(), path])
+}
+
+/// What a path of a cask, `~` and `*` included, is on this machine; apart, what is
+/// protected.
+pub(super) fn paths(context: &Context<'_>, pattern: &str) -> Attempt<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let pattern = context.replaced(pattern);
+    let strange = || format!("`{pattern}` is not a whole path: nothing was done to it");
+    let home = context.home.to_str().ok_or_else(strange)?;
+    let full = match pattern.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            format!("{}{rest}", glob::escape(home))
+        }
+        _ => pattern.clone(),
+    };
+    let relative = full.split('/').any(|part| part == "." || part == "..");
+    if !full.starts_with('/') || relative || full.contains('\0') {
+        return Err(strange());
+    }
+    let mut found = if glob::is_pattern(&pattern) {
+        glob::glob(&full)
+    } else {
+        vec![record::expand(&pattern, context.home)]
+    };
+    found.retain(|path| present(path));
+    // `~/Library/Caches/*` is what all the applications have, not this one.
+    let last = pattern.trim_end_matches('/').rsplit('/').next();
+    let all = glob::is_pattern(&pattern) && last.is_some_and(|name| !precise(name));
+    let shared = |path: &Path| all && path.parent().is_none_or(|dir| context.protected(dir));
+    Ok(found
+        .into_iter()
+        .partition(|path| !context.protected(path) && !shared(path)))
+}
+
+/// What the `zap` of a cask would put in the trash: what the user did with it.
+pub(super) fn zapped(context: &Context<'_>, value: &Value) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = ["trash", "delete"]
+        .iter()
+        .flat_map(|directive| values(value, directive))
+        .flat_map(texts)
+        .filter_map(|pattern| paths(context, pattern).ok())
+        .flat_map(|(paths, _)| paths)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+pub(super) fn system_directory(path: &Path) -> bool {
+    protected::SYSTEM.iter().any(|dir| Path::new(dir) == path)
+}
+
+/// Whether `path` is of the system, of the user or of the prefix rather than of a cask.
+pub(super) fn is_protected(context: &Context<'_>, path: &Path) -> bool {
+    // On most Macs `/applications` is `/Applications`.
+    let same = |a: &Path, b: &Path| a.as_os_str().eq_ignore_ascii_case(b.as_os_str());
+    let real = |path: &Path| -> Option<PathBuf> {
+        Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+    };
+    let home = context.home;
+    let root = context.prefix.root();
+    let held = [home, root, context.prefix.cellar(), &root.join("Caskroom")]
+        .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+    let homes = [home, held[0].as_path()];
+    std::iter::once(path.to_path_buf())
+        .chain(real(path))
+        .any(|path| {
+            system_directory(&path)
+            || protected::SYSTEM.iter().any(|dir| same(Path::new(dir), &path))
+            || homes.iter().any(|home| {
+                protected::HOME.iter().any(|dir| same(&home.join(dir), &path))
+                    || protected::CONTAINERS.iter().any(|dir| {
+                        let place = home.join(dir);
+                        path.ancestors().any(|above| same(&place, above))
+                    })
+            })
+            // Where the user has all the applications, or all the fonts.
+            || context.places.directories().any(|dir| dir.starts_with(&path) || same(dir, &path))
+            || Prefix::directories().any(|dir| root.join(dir) == path)
+            // One that holds the user's files, or all the packages.
+            || held.iter().any(|dir| dir.starts_with(&path))
+            || [home, root].iter().any(|dir| dir.starts_with(&path))
+        })
+}
+
+/// Puts something in the trash of the user; whether it could be.
+pub(super) fn trash(context: &Context<'_>, path: &Path) -> bool {
+    if !context.linux {
+        let call = script(TRASH, &path.display().to_string());
+        return context.runner.run(&call).is_ok_and(|answer| answer.success);
+    }
+    let directory = context.places.data(context.home).join("Trash");
+    let (files, notes) = (directory.join("files"), directory.join("info"));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let put = || -> std::io::Result<()> {
+        fs::create_dir_all(&files)?;
+        fs::create_dir_all(&notes)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let ([y, m, d], [h, min, s]) = record::date(now.unwrap_or_default().as_secs());
+        let note = format!(
+            "[Trash Info]\nPath={}\nDeletionDate={y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}\n",
+            percent(&path.to_string_lossy())
+        );
+        for number in 0.. {
+            let name = match number {
+                0 => name.to_string(),
+                number => format!("{name}.{number}"),
+            };
+            let (to, info) = (files.join(&name), notes.join(format!("{name}.trashinfo")));
+            if present(&to) || present(&info) {
+                continue;
+            }
+            fs::write(&info, note)?;
+            return crate::fs::move_any(path, &to).inspect_err(|_| {
+                let _ = fs::remove_file(&info);
+            });
+        }
+        Ok(())
+    };
+    put().is_ok()
+}
+
+/// A path as in the address of a file.
+fn percent(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~/!$&'()*+,;=:@".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Removes a directory that has nothing but empty ones; whether it could be.
+fn remove_empty(path: &Path) -> bool {
+    if !is_real_dir(path) {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return false;
+    };
+    let noise = path.join(".DS_Store");
+    let mut children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    children.retain(|child| *child != noise);
+    // Nothing goes when something stays.
+    children.iter().all(|child| is_real_dir(child))
+        && children.iter().all(|child| remove_empty(child))
+        && remove_any(&noise).is_ok()
+        && fs::remove_dir(path).is_ok()
+}
+
+/// The text after `key` in a property list, as macOS writes it.
+pub(super) fn plist_string(text: &str, key: &str) -> Option<String> {
+    plist_strings(text, key).into_iter().next()
+}
+
+/// All of them, for a key that is there several times.
+pub(super) fn plist_strings(text: &str, key: &str) -> Vec<String> {
+    let mark = format!("<key>{key}</key>");
+    text.match_indices(&mark)
+        .filter_map(|(at, _)| {
+            let value = text[at + mark.len()..]
+                .trim_start()
+                .strip_prefix("<string>")?;
+            let (value, _) = value.split_once("</string>")?;
+            Some(
+                value
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&apos;", "'")
+                    .replace("&amp;", "&"),
+            )
+        })
+        .collect()
+}

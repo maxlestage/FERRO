@@ -1,0 +1,845 @@
+//! The casks of Homebrew: applications, fonts and commands that their vendors publish,
+//! installed, upgraded and removed as Homebrew does, in its `Caskroom`. What is on disk
+//! is what it would have written, so that either program can go on from the other.
+//!
+//! As for the packages ([`crate::pour`]), what was downloaded is prepared aside
+//! ([`stage`]) and put in place through a journal: a failure or an interruption leaves
+//! everything as it was ([`crate::pour::recover`]). Except what only the vendor's own
+//! programs or the administrator do, which nothing can undo.
+//!
+//! The caller holds [`crate::pour::lock`], and [`crate::survey::casks_locked`].
+
+mod artifact;
+mod container;
+mod protected;
+mod record;
+mod run;
+mod steps;
+mod uninstall;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::fs::{Journal, failed, is_link, is_real_dir, present, remove_any, resolved};
+use crate::survey::{self, Cask};
+use crate::{BrewError, Prefix, valid_name};
+use artifact::{Artifact, Phase, Site};
+
+pub use container::needs;
+pub use record::Places;
+pub use run::{Answer, Call, Runner, System};
+
+/// A cask to install, as the catalog has it for this machine.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Order<'a> {
+    pub token: &'a str,
+    pub version: &'a str,
+    /// As Homebrew publishes them (`{"app": ["X.app"]}`), in their order, their
+    /// placeholders (`$APPDIR`) not replaced.
+    pub artifacts: &'a [Value],
+    /// Names to change in what was downloaded: from, to.
+    pub rename: &'a [(String, String)],
+    /// The archive to open that is in the one that was downloaded.
+    pub container_nested: Option<&'a str>,
+    /// `naked`, `zip`, `dmg`: the format, when it is not to be found out.
+    pub container_type: Option<&'a str>,
+    /// The name of the downloaded file.
+    pub file_name: &'a str,
+    /// The only directory of a repository that matters.
+    pub only_path: Option<&'a str>,
+    /// Whether the application updates itself.
+    pub auto_updates: bool,
+    /// The SHA-256 of what was downloaded, kept for the casks whose version is `latest`.
+    pub digest: Option<&'a str>,
+    /// `homebrew/cask`.
+    pub tap: &'a str,
+    pub tap_git_head: Option<&'a str>,
+    /// The version of Homebrew the catalog comes from.
+    pub homebrew_version: &'a str,
+    /// Asked for by name, not only needed by another cask.
+    pub on_request: bool,
+    /// `arm64` or `x86_64`.
+    pub arch: &'a str,
+    /// Since 1970.
+    pub now: Duration,
+    /// The casks it needs, as installed: name, version, asked for directly.
+    pub casks: &'a [(String, String, bool)],
+    /// The formulas it needs: name, version with revision, asked for directly.
+    pub formulas: &'a [(String, String, bool)],
+    /// Take over an application that is there already, when it is the same.
+    pub adopt: bool,
+}
+
+/// Where and for whom casks are installed, and what they may do.
+#[derive(Clone, Copy, Debug)]
+pub struct Context<'a> {
+    pub prefix: &'a Prefix,
+    pub places: &'a Places,
+    /// The user's home directory, and name.
+    pub home: &'a Path,
+    pub user: &'a str,
+    pub linux: bool,
+    pub runner: &'a dyn Runner,
+    /// The user accepts that `sudo` asks for their password. Otherwise what needs it is
+    /// refused, or left for them to type when the rest does without.
+    pub administrator: bool,
+    /// The user accepts that programs of the vendor are run to install or remove.
+    pub vendor_programs: bool,
+    /// The application this runs in (`__CFBundleIdentifier`): never closed.
+    pub host: Option<&'a str>,
+}
+
+/// What was done, for the user.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Done {
+    /// The version there was before.
+    pub previous: Option<String>,
+    /// What to know.
+    pub notes: Vec<String>,
+    /// The commands that are left to type, as the administrator.
+    pub remaining: Vec<String>,
+}
+
+/// A cask ready to be put in place.
+#[derive(Debug)]
+pub struct Staged {
+    /// The directory of this operation in [`Prefix::staging`].
+    directory: PathBuf,
+    /// What was downloaded, opened.
+    path: PathBuf,
+    /// What to know about it.
+    pub notes: Vec<String>,
+    /// What it could not undo is still in it.
+    keep: bool,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = remove_any(&self.directory);
+        }
+    }
+}
+
+impl<'a> Context<'a> {
+    /// `Caskroom/<token>`.
+    fn room(&self, token: &str) -> PathBuf {
+        self.prefix.root().join("Caskroom").join(token)
+    }
+
+    /// Where Homebrew keeps what was downloaded, and links to where it went.
+    fn staged(&self, token: &str, version: &str) -> PathBuf {
+        self.room(token).join(version)
+    }
+
+    fn appdir(&self) -> &'a Path {
+        self.places.directory("appdir")
+    }
+
+    /// The placeholders of the catalog, in the order Homebrew replaces them.
+    fn replaced(&self, text: &str) -> String {
+        if !text.contains('$') {
+            return text.to_owned();
+        }
+        let path = |path: &Path| path.display().to_string();
+        text.replace("/$HOME", &path(self.home))
+            .replace("$HOMEBREW_PREFIX", &path(self.prefix.root()))
+            .replace("$HOMEBREW_CELLAR", &path(self.prefix.cellar()))
+            .replace("$APPDIR", &path(self.appdir()))
+    }
+
+    fn protected(&self, path: &Path) -> bool {
+        uninstall::is_protected(self, path)
+    }
+
+    /// What put `path` there, and whether it is a cask.
+    fn owner(&self, path: &Path) -> Option<(String, bool)> {
+        let caskroom = self.prefix.root().join("Caskroom");
+        let of = |path: &Path| -> Option<(String, bool)> {
+            let homes = [
+                (self.prefix.cellar().to_path_buf(), false),
+                (self.prefix.root().join("opt"), false),
+                (caskroom.clone(), true),
+            ];
+            homes.iter().find_map(|(home, cask)| {
+                let real = home.canonicalize().unwrap_or_else(|_| home.clone());
+                let rest = path
+                    .strip_prefix(home)
+                    .or_else(|_| path.strip_prefix(&real));
+                let name = rest.ok()?.components().next()?.as_os_str().to_str()?;
+                Some((name.to_owned(), *cask))
+            })
+        };
+        if is_link(path) {
+            return of(&resolved(path)).or_else(|| of(&path.canonicalize().ok()?));
+        }
+        // A cask has a link to what it moved elsewhere, not deep in what it downloaded.
+        fn leads(directory: &Path, to: &Path, depth: u32) -> bool {
+            let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+            entries.map(|entry| entry.path()).any(|path| {
+                (is_link(&path) && resolved(&path) == to)
+                    || (depth > 0 && is_real_dir(&path) && leads(&path, to, depth - 1))
+            })
+        }
+        let rooms = std::fs::read_dir(&caskroom).into_iter().flatten().flatten();
+        rooms
+            .filter(|room| leads(&room.path(), path, 4))
+            .find_map(|room| Some((room.file_name().into_string().ok()?, true)))
+    }
+
+    /// Runs a program that must succeed.
+    fn must(&self, call: &Call) -> Result<Answer, BrewError> {
+        let failed =
+            |problem: String| BrewError::Refused(format!("`{}` failed: {problem}", call.shown()));
+        match self.runner.run(call) {
+            Ok(answer) if answer.success => Ok(answer),
+            Ok(answer) => Err(failed(answer.problem())),
+            Err(error) => Err(failed(error.to_string())),
+        }
+    }
+
+    /// Why something could not be done to `path`: macOS protects the applications from
+    /// the programs the user did not allow.
+    fn denied(&self, path: &Path, action: &'static str, error: std::io::Error) -> BrewError {
+        const NOT_PERMITTED: i32 = 1;
+        if !self.linux && error.raw_os_error() == Some(NOT_PERMITTED) {
+            return BrewError::Refused(format!(
+                "macOS does not let the terminal {action} {}: allow it in System Settings > \
+                 Privacy & Security > App Management, then try again",
+                path.display()
+            ));
+        }
+        failed(action, path)(error)
+    }
+}
+
+/// What is being done to a cask.
+struct Work<'a> {
+    context: &'a Context<'a>,
+    token: &'a str,
+    /// The directory of the version at hand.
+    staged: PathBuf,
+    journal: Journal,
+    /// A directory of this operation.
+    aside: PathBuf,
+    upgrade: bool,
+    notes: Vec<String>,
+    /// What went where, by stanza.
+    placed: Vec<(&'static str, PathBuf)>,
+    /// What was there already, and is now of the cask.
+    adopted: Vec<PathBuf>,
+    /// The places the older version had.
+    replaced: Vec<PathBuf>,
+    /// For the end: see [`Work::finish`].
+    trash: Vec<PathBuf>,
+    empty: Vec<String>,
+    later: Vec<(Call, bool)>,
+    /// What `later` removes: files, and links.
+    leaving: Vec<PathBuf>,
+    unlinked: Vec<PathBuf>,
+    /// The older version was removed up to its end: see [`Work::settle`].
+    settled: bool,
+    /// The applications that were closed.
+    reopen: Vec<String>,
+}
+
+/// Whether `version` can be the name of a directory of the Caskroom.
+fn valid_version(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 200
+        && !version.starts_with('.')
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".,:-_+ ".contains(&b))
+}
+
+/// The cask `token` as it is installed, whoever installed it.
+pub fn installed(prefix: &Prefix, token: &str) -> Option<Cask> {
+    let room = prefix.root().join("Caskroom").join(token);
+    // A link is the former name of a cask.
+    let there = valid_name(token) && is_real_dir(&room) && is_real_dir(&room.join(".metadata"));
+    there.then(|| survey::cask(prefix, &room))
+}
+
+/// Everything of an order, read; an error says what FERRO cannot do.
+fn read<'a>(context: &Context<'_>, order: &Order<'a>) -> Result<Vec<Artifact<'a>>, BrewError> {
+    let refused = |reason: String| BrewError::Unavailable {
+        name: order.token.to_owned(),
+        reason,
+    };
+    if !valid_name(order.token) || !valid_version(order.version) {
+        return Err(refused(format!(
+            "`{}` cannot be the name of a directory",
+            order.version
+        )));
+    }
+    let site = Site {
+        token: order.token,
+        version: order.version,
+        only_path: order.only_path,
+    };
+    let artifacts = order.artifacts.iter();
+    let artifacts: Vec<Artifact<'a>> = artifacts
+        .map(|artifact| Artifact::read(context, site, artifact))
+        .collect::<Result<_, _>>()
+        .map_err(refused)?;
+    for artifact in &artifacts {
+        if let Artifact::Steps { phase, steps } = artifact {
+            steps::check(context, site, *phase, steps).map_err(refused)?;
+        }
+    }
+    Ok(artifacts)
+}
+
+/// What an installed cask has, and what could not be understood of it.
+fn read_installed<'a>(
+    context: &Context<'_>,
+    cask: &'a Cask,
+    version: &str,
+    only_path: Option<&str>,
+) -> (Vec<Artifact<'a>>, Vec<String>) {
+    let site = Site {
+        token: &cask.token,
+        version,
+        only_path,
+    };
+    let mut notes = Vec::new();
+    let artifacts = cask.artifacts.iter().filter_map(|artifact| {
+        Artifact::read(context, site, artifact)
+            .map_err(|problem| notes.push(format!("a part of {} may stay: {problem}", cask.token)))
+            .ok()
+    });
+    (artifacts.collect(), notes)
+}
+
+/// Refuses, before anything is touched, to remove a cask that could only be in part.
+fn removable(
+    context: &Context<'_>,
+    site: Site<'_>,
+    artifacts: &[Artifact<'_>],
+) -> Result<(), BrewError> {
+    let staged = context.staged(site.token, site.version);
+    for artifact in artifacts {
+        match artifact {
+            Artifact::Uninstall(value) => uninstall::check(context, site.token, &staged, value)?,
+            Artifact::Steps {
+                phase: phase @ (Phase::UninstallPreflight | Phase::UninstallPostflight),
+                steps,
+            } => steps::check(context, site, *phase, steps).map_err(|problem| {
+                BrewError::Refused(format!("{} cannot be removed: {problem}", site.token))
+            })?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The directory of a repository an installed cask was made from.
+fn only_path(context: &Context<'_>, token: &str, version: &str) -> Option<String> {
+    let versioned = record::directory(context, token).join(version);
+    let latest = std::fs::read_dir(versioned)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .max()?;
+    let text = std::fs::read(latest.join("Casks").join(format!("{token}.json"))).ok()?;
+    let saved: Value = serde_json::from_slice(&text).ok()?;
+    let only = saved.get("url_specs")?.get("only_path")?.as_str()?;
+    Some(only.to_owned())
+}
+
+fn targets(artifacts: &[Artifact<'_>]) -> Vec<PathBuf> {
+    artifacts
+        .iter()
+        .filter_map(|artifact| match artifact {
+            Artifact::Moved { target, .. } | Artifact::Linked { target, .. } => {
+                Some(target.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The version that is there, and what it has.
+struct Old<'a> {
+    cask: &'a Cask,
+    version: &'a str,
+    places: Places,
+    only_path: Option<String>,
+}
+
+impl<'a> Old<'a> {
+    fn of(context: &Context<'_>, cask: &'a Cask) -> Result<Old<'a>, BrewError> {
+        let token = &cask.token;
+        if let Some(pinned) = &cask.pinned {
+            return Err(BrewError::Refused(format!(
+                "{token} is kept at version {pinned}: unpin it first"
+            )));
+        }
+        let version = cask.version.as_deref();
+        let version = version
+            .filter(|v| valid_version(v) && valid_name(token))
+            .ok_or_else(|| {
+                BrewError::Refused(format!(
+                    "what Homebrew wrote about {token} is damaged, in {}: what it installed is not \
+                 known",
+                    record::directory(context, token).display()
+                ))
+            })?;
+        let old = Old {
+            cask,
+            version,
+            places: context.places.installed(&cask.directories),
+            only_path: only_path(context, token, version),
+        };
+        let staged = context.staged(token, version);
+        let entries = std::fs::read_dir(&staged).into_iter().flatten().flatten();
+        let moved = entries
+            .map(|entry| entry.path())
+            .find(|path| is_link(path) && !resolved(path).starts_with(&staged) && path.exists());
+        if let Some(path) = moved.filter(|_| cask.artifacts.is_empty()) {
+            return Err(BrewError::Refused(format!(
+                "what {token} installed is not written in its receipt, but it put {} there: \
+                 remove it by hand first",
+                resolved(&path).display()
+            )));
+        }
+        Ok(old)
+    }
+
+    fn site(&self) -> Site<'_> {
+        Site {
+            token: &self.cask.token,
+            version: self.version,
+            only_path: self.only_path.as_deref(),
+        }
+    }
+}
+
+/// Whether a cask can be installed, or upgraded, before it is downloaded: what it has
+/// is understood and allowed, and its places are free.
+pub fn check(context: &Context<'_>, order: &Order<'_>) -> Result<(), BrewError> {
+    let cask = installed(context.prefix, order.token);
+    let old = cask
+        .as_ref()
+        .map(|cask| Old::of(context, cask))
+        .transpose()?;
+    let places = match &cask {
+        Some(cask) => context.places.keeping(&cask.chosen),
+        None => context.places.clone(),
+    };
+    let new = Context {
+        places: &places,
+        ..*context
+    };
+    let artifacts = read(&new, order)?;
+    let mut replaced = Vec::new();
+    if let Some(old) = &old {
+        let before = Context {
+            places: &old.places,
+            ..*context
+        };
+        let (removed, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
+        removable(&before, old.site(), &removed)?;
+        // Not what the user put there since.
+        let theirs = removed.iter().filter(|artifact| match artifact {
+            Artifact::Moved { source, target, .. } => {
+                (is_link(source) && resolved(source) == *target) || resolved(target) == *source
+            }
+            Artifact::Linked { source, target, .. } => {
+                (is_link(target) && resolved(target) == *source)
+                    || matches!(context.owner(target), Some((name, true)) if name == order.token)
+            }
+            _ => false,
+        });
+        replaced = theirs
+            .flat_map(|artifact| targets(std::slice::from_ref(artifact)))
+            .collect();
+    }
+    for artifact in &artifacts {
+        artifact::check(&new, order.token, artifact, order.adopt, &replaced)?;
+    }
+    Ok(())
+}
+
+/// Opens what was downloaded, whose digest was verified, as `order` says: a file, or
+/// the directory of a copied repository. Nothing is installed yet; several can be
+/// prepared at a time.
+pub fn stage(
+    context: &Context<'_>,
+    order: &Order<'_>,
+    archive: &Path,
+) -> Result<Staged, BrewError> {
+    if !valid_name(order.token) || !valid_version(order.version) {
+        read(context, order)?;
+    }
+    let directory = crate::pour::operation(context.prefix, order.token);
+    let mut staged = Staged {
+        path: directory.join("new"),
+        directory,
+        notes: Vec::new(),
+        keep: false,
+    };
+    let scratch = staged.directory.join("parts");
+    staged.notes = container::open(context, order, archive, &staged.path, &scratch)?;
+    remove_any(&scratch).map_err(failed("remove", &scratch))?;
+    let mut sources: Vec<&str> = order
+        .artifacts
+        .iter()
+        .filter(|artifact| {
+            let made = [
+                "command_wrapper",
+                "generated_script",
+                "generate_completions_from_executable",
+            ];
+            made.iter().all(|kind| artifact.get(kind).is_none())
+        })
+        .filter_map(|artifact| {
+            let (_, value) = artifact
+                .as_object()?
+                .iter()
+                .find(|(key, _)| *key != "target")?;
+            value.as_array()?.first()?.as_str()
+        })
+        .filter(|source| !source.starts_with(['$', '/', '~']))
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    if let ([source], None) = (sources.as_slice(), order.only_path) {
+        container::only_file(&staged.path, source)?;
+    }
+    container::quarantine(context, archive, &staged.path, order.now)?;
+    Ok(staged)
+}
+
+/// Puts a prepared cask in place. If it fails, everything is as it was.
+pub fn install(
+    context: &Context<'_>,
+    order: &Order<'_>,
+    staged: Staged,
+) -> Result<Done, BrewError> {
+    if let Some(cask) = installed(context.prefix, order.token)
+        && let Some(version) = cask.version
+    {
+        return Err(BrewError::Refused(format!(
+            "{} is installed already, in version {version}",
+            order.token
+        )));
+    }
+    put(context, order, staged, None)
+}
+
+/// Replaces the version that is installed, whatever it is, by a prepared one. If it
+/// fails, the old one is back.
+pub fn upgrade(
+    context: &Context<'_>,
+    order: &Order<'_>,
+    staged: Staged,
+) -> Result<Done, BrewError> {
+    let cask = installed(context.prefix, order.token);
+    let cask = cask.ok_or_else(|| BrewError::NotInstalled {
+        name: order.token.to_owned(),
+    })?;
+    let order = Order {
+        // Who asked for it does not change with the version.
+        on_request: cask.on_request,
+        ..*order
+    };
+    let old = Old::of(context, &cask)?;
+    put(context, &order, staged, Some(&old))
+}
+
+fn put(
+    context: &Context<'_>,
+    order: &Order<'_>,
+    mut staged: Staged,
+    old: Option<&Old<'_>>,
+) -> Result<Done, BrewError> {
+    check(context, order)?;
+    let places = match old {
+        Some(old) => context.places.keeping(&old.cask.chosen),
+        None => context.places.clone(),
+    };
+    let new = Context {
+        places: &places,
+        ..*context
+    };
+    let before = Context {
+        places: old.map_or(context.places, |old| &old.places),
+        ..*context
+    };
+    let artifacts = read(&new, order)?;
+    let notes = std::mem::take(&mut staged.notes);
+    let result = journaled(
+        &new,
+        order.token,
+        &mut staged,
+        old.is_some(),
+        |work, source| {
+            work.notes = notes;
+            let mut kept = Vec::new();
+            if let Some(old) = old {
+                kept = work.leave(&before, old, &artifacts)?;
+            }
+            work.arrive(order, &artifacts, source, &kept)
+        },
+    );
+    let mut done = result?;
+    done.previous = old.map(|old| old.version.to_owned());
+    Ok(done)
+}
+
+/// Removes an installed cask, whoever installed it. The files of the user stay: see
+/// [`zap`].
+pub fn uninstall(context: &Context<'_>, cask: &Cask) -> Result<Done, BrewError> {
+    let old = Old::of(context, cask)?;
+    let before = Context {
+        places: &old.places,
+        ..*context
+    };
+    let room = context.room(&cask.token);
+    let mut staged = Staged {
+        directory: crate::pour::operation(context.prefix, &cask.token),
+        path: PathBuf::new(),
+        notes: Vec::new(),
+        keep: false,
+    };
+    let mut done = journaled(&before, &cask.token, &mut staged, false, |work, _| {
+        work.leave(&before, &old, &[])?;
+        work.journal
+            .remove(&room)
+            .map_err(|e| context.denied(&room, "remove", e))?;
+        // The former names of the cask.
+        let caskroom = context.prefix.root().join("Caskroom");
+        for entry in std::fs::read_dir(caskroom).into_iter().flatten().flatten() {
+            let link = entry.path();
+            if is_link(&link) && resolved(&link) == room {
+                work.journal
+                    .remove(&link)
+                    .map_err(failed("remove", &link))?;
+            }
+        }
+        Ok(())
+    })?;
+    done.previous = Some(old.version.to_owned());
+    Ok(done)
+}
+
+/// What the applications of a cask wrote for the user, that its vendor says can go: what
+/// `--zap` puts in the trash. Only what is there, and never a place that is shared.
+pub fn zap(context: &Context<'_>, cask: &Cask) -> Vec<PathBuf> {
+    let places = context.places.installed(&cask.directories);
+    let context = Context {
+        places: &places,
+        ..*context
+    };
+    let stanzas = cask
+        .artifacts
+        .iter()
+        .filter_map(|artifact| artifact.get("zap"));
+    stanzas
+        .flat_map(|value| uninstall::zapped(&context, value))
+        .collect()
+}
+
+/// Puts in the trash of the user what [`zap`] found.
+pub fn discard(context: &Context<'_>, path: &Path) -> bool {
+    uninstall::trash(context, path)
+}
+
+/// Does `work` in the directory of an operation: whole, or not at all.
+fn journaled<'a>(
+    context: &'a Context<'a>,
+    token: &'a str,
+    staged: &mut Staged,
+    upgrade: bool,
+    work: impl FnOnce(&mut Work<'a>, &Path) -> Result<(), BrewError>,
+) -> Result<Done, BrewError> {
+    let mut state = Work {
+        context,
+        token,
+        staged: PathBuf::new(),
+        journal: Journal::open(&staged.directory, token)?,
+        aside: staged.directory.clone(),
+        upgrade,
+        notes: Vec::new(),
+        placed: Vec::new(),
+        adopted: Vec::new(),
+        replaced: Vec::new(),
+        trash: Vec::new(),
+        empty: Vec::new(),
+        later: Vec::new(),
+        leaving: Vec::new(),
+        unlinked: Vec::new(),
+        settled: false,
+        reopen: Vec::new(),
+    };
+    let result = work(&mut state, &staged.path).and_then(|()| state.authorize());
+    let reopen = std::mem::take(&mut state.reopen);
+    let reopened = || {
+        for application in &reopen {
+            let open = Call::new("/usr/bin/open").args(["-g", "-b", application]);
+            let _ = context.runner.run(&open);
+        }
+    };
+    if let Err(mut error) = result {
+        if state.settled {
+            error = BrewError::Refused(format!(
+                "{error}. The files of the older version are gone already: install {token} again"
+            ));
+        }
+        let problems = state.journal.undo();
+        reopened();
+        if problems.is_empty() {
+            return Err(error);
+        }
+        staged.keep = true;
+        return Err(BrewError::NotUndone {
+            error: error.to_string(),
+            problems,
+        });
+    }
+    state.journal.finish();
+    let remaining = state.finish();
+    state.announce();
+    state.journal.commit();
+    reopened();
+    Ok(Done {
+        previous: None,
+        notes: state.notes,
+        remaining,
+    })
+}
+
+impl<'a> Work<'a> {
+    /// Takes the installed version away; the directories of bundles that `next` fills
+    /// again stay, empty, and are returned.
+    fn leave(
+        &mut self,
+        context: &'a Context<'a>,
+        old: &Old<'_>,
+        next: &[Artifact<'_>],
+    ) -> Result<Vec<PathBuf>, BrewError> {
+        // Where it was put, which may not be where the next one goes.
+        let new = std::mem::replace(&mut self.context, context);
+        let site = old.site();
+        let (artifacts, notes) = read_installed(context, old.cask, old.version, site.only_path);
+        self.notes.extend(notes);
+        self.staged = context.staged(self.token, old.version);
+        removable(context, site, &artifacts)?;
+        // The directory of a bundle that comes again.
+        let mut kept = Vec::new();
+        for artifact in &artifacts {
+            if let Artifact::Moved { kind, target, .. } = artifact
+                && next.iter().any(|new| {
+                    matches!(new, Artifact::Moved { kind: k, target: t, .. } if (k, t) == (kind, target))
+                })
+                && is_real_dir(target)
+            {
+                kept.push(target.clone());
+            }
+        }
+        for artifact in &artifacts {
+            if let Artifact::Steps { phase, steps } = artifact {
+                match phase {
+                    Phase::Preflight => self.undo_links(site, steps)?,
+                    Phase::UninstallPreflight => self.steps(site, *phase, steps)?,
+                    _ => {}
+                }
+            }
+        }
+        for artifact in &artifacts {
+            if let Artifact::Uninstall(value) = artifact {
+                self.directives(value, &artifacts)?;
+            }
+        }
+        for artifact in &artifacts {
+            match artifact {
+                Artifact::Steps {
+                    phase: Phase::Postflight,
+                    steps,
+                } => self.undo_links(site, steps)?,
+                Artifact::Steps {
+                    phase: phase @ Phase::UninstallPostflight,
+                    steps,
+                } => self.steps(site, *phase, steps)?,
+                artifact => self.remove(artifact, &kept)?,
+            }
+        }
+        // Only those it really emptied.
+        kept.retain(|target| self.placed.iter().any(|(_, placed)| placed == target));
+        self.placed.clear();
+        self.replaced = targets(&artifacts);
+        if self.upgrade {
+            let metadata = record::directory(context, self.token);
+            for path in [self.staged.clone(), metadata.join(old.version)] {
+                self.journal
+                    .remove(&path)
+                    .map_err(failed("remove", &path))?;
+            }
+        }
+        self.context = new;
+        Ok(kept)
+    }
+
+    /// Puts the new version in place, from `source`.
+    fn arrive(
+        &mut self,
+        order: &Order<'_>,
+        artifacts: &[Artifact<'_>],
+        source: &Path,
+        kept: &[PathBuf],
+    ) -> Result<(), BrewError> {
+        let context = self.context;
+        let site = Site {
+            token: order.token,
+            version: order.version,
+            only_path: order.only_path,
+        };
+        self.staged = context.staged(order.token, order.version);
+        let room = context.room(order.token);
+        self.journal
+            .create_dir_all(&room)
+            .map_err(failed("create", &room))?;
+        // What an interruption left, or a version whose definition was lost.
+        let metadata = record::directory(context, order.token);
+        for path in [self.staged.clone(), metadata.join(order.version)] {
+            if present(&path) {
+                self.journal
+                    .remove(&path)
+                    .map_err(failed("remove", &path))?;
+            }
+        }
+        self.journal
+            .rename(source, &self.staged)
+            .map_err(failed("move", source))?;
+        record::definition(context, order, &mut self.journal)?;
+        for artifact in artifacts {
+            match artifact {
+                Artifact::Steps {
+                    phase: phase @ (Phase::Preflight | Phase::Postflight),
+                    steps,
+                } => self.steps(site, *phase, steps)?,
+                artifact => self.install(artifact, order.adopt, order.auto_updates, kept)?,
+            }
+        }
+        // While the application says these, it did not update itself.
+        let mut apps = self.placed.iter().filter(|(stanza, _)| *stanza == "app");
+        let versions = match (apps.next(), apps.next()) {
+            (Some((_, app)), None)
+                if order.auto_updates
+                    && order.version != "latest"
+                    && !self.adopted.contains(app) =>
+            {
+                Some(artifact::versions(context, app))
+            }
+            _ => None,
+        };
+        record::receipt(context, order, versions, &mut self.journal)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -4,6 +4,10 @@
 
 mod attest;
 mod audit;
+mod brew;
+mod brewbundle;
+mod brewcask;
+mod brewproof;
 mod bump;
 mod bundle;
 mod clean;
@@ -24,6 +28,7 @@ mod rollback;
 mod selfupdate;
 mod services;
 mod snapshot;
+mod takeover;
 mod taps;
 mod tools;
 mod verify;
@@ -43,6 +48,9 @@ use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, Tran
 use ferro_registry::{RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
+pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
+pub use brewbundle::{BundleGap, BundleNeeds};
+pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
 pub use bump::{Bump, tag_version};
 pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
@@ -58,6 +66,8 @@ pub use environ::{
 pub use envs::EnvironmentInfo;
 pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
+/// The packages of Homebrew.
+pub use ferro_brew as homebrew;
 pub use ferro_build::Isolation;
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
@@ -74,6 +84,7 @@ pub use rollback::{Rollback, RollbackAction};
 pub use selfupdate::{PUBLISHED_AT, Published, SelfCheck, SelfUpdated, Signer};
 pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
+pub use takeover::{BrewService, BrewStatus, ServiceAction, Setup};
 pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
@@ -126,6 +137,8 @@ pub struct Ferro {
     lock: Option<File>,
     /// The rules of the environment (`policy.toml`).
     policy: policy::Policy,
+    /// Why Homebrew's catalog could not be refreshed: it is asked for once.
+    brew_unreachable: std::cell::RefCell<Option<String>>,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
@@ -179,6 +192,7 @@ impl Ferro {
             platform,
             lock: None,
             policy,
+            brew_unreachable: std::cell::RefCell::default(),
         })
     }
 
@@ -531,5 +545,7 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
     path.starts_with(directory)
 }
 
+#[cfg(test)]
+mod brewtests;
 #[cfg(test)]
 mod tests;

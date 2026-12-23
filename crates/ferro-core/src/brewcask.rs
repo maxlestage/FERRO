@@ -1,0 +1,1045 @@
+//! The casks of Homebrew: applications, fonts and commands published by their vendors.
+//!
+//! As for the packages, nothing is kept in FERRO's database: a cask is installed when
+//! its directory in the `Caskroom` says so, whoever installed it.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ferro_brew::cask::{self, CaskEntry, CaskSystem};
+use ferro_brew::caskroom::{self, Context, Done, Order, Places, System as Machine};
+use ferro_brew::plan::{Mode, Plan};
+use ferro_brew::survey::{self, Cask};
+use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, pour};
+use ferro_cache::ArtifactCache;
+use ferro_downloader::{Answer, Ask};
+use ferro_installer::{Progress, Step};
+use ferro_model::{Arch, Os, TransactionStatus};
+use ferro_security::Sha256Hex;
+
+use crate::brew::{Place, home, today};
+use crate::{Error, Ferro};
+
+/// What the user accepts, and wants, for casks.
+#[derive(Clone, Debug, Default)]
+pub struct CaskOptions {
+    /// `sudo` may ask for their password.
+    pub administrator: bool,
+    /// The programs of the vendor may be run.
+    pub vendor_programs: bool,
+    /// Take over an application that is there already, when it is the same.
+    pub adopt: bool,
+    /// Also those that update themselves, or have no version.
+    pub greedy: bool,
+    /// Directories to use (`appdir`, `fontdir`).
+    pub places: Vec<(String, String)>,
+}
+
+/// A cask to install or upgrade.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CaskStep {
+    /// In the language of the user.
+    pub cask: CaskEntry,
+    pub replaces: Option<String>,
+    pub on_request: bool,
+}
+
+/// What installing or upgrading casks comes to.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct CaskPlan {
+    /// The packages they need, first.
+    pub packages: Plan,
+    pub steps: Vec<CaskStep>,
+    /// Asked for, and there already.
+    pub already: Vec<(String, String)>,
+    pub warnings: Vec<String>,
+}
+
+impl CaskPlan {
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+}
+
+/// A cask that has a newer version.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct CaskOutdated {
+    pub name: String,
+    pub installed: String,
+    pub available: String,
+    pub pinned: bool,
+}
+
+/// A cask put in place.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct CaskDone {
+    pub name: String,
+    pub version: String,
+    pub replaces: Option<String>,
+    pub notes: Vec<String>,
+    /// The commands left to type, as the administrator.
+    pub remaining: Vec<String>,
+    pub caveats: Option<String>,
+}
+
+/// What is known about a cask.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CaskInfo {
+    pub cask: CaskEntry,
+    pub installed: Option<Cask>,
+    /// Why it cannot be installed here.
+    pub refusal: Option<String>,
+}
+
+/// Where casks are installed, and for whom.
+struct Ground {
+    prefix: Prefix,
+    places: Places,
+    home: PathBuf,
+    user: String,
+    linux: bool,
+    host: Option<String>,
+    options: CaskOptions,
+}
+
+impl Ground {
+    fn context(&self) -> Context<'_> {
+        Context {
+            prefix: &self.prefix,
+            places: &self.places,
+            home: &self.home,
+            user: &self.user,
+            linux: self.linux,
+            runner: &Machine,
+            administrator: self.options.administrator,
+            vendor_programs: self.options.vendor_programs,
+            host: self.host.as_deref(),
+        }
+    }
+}
+
+/// What was downloaded for a cask.
+struct Fetched {
+    path: PathBuf,
+    /// Whether it goes once the cask is prepared.
+    temporary: bool,
+    name: String,
+    digest: Option<String>,
+}
+
+impl Drop for Fetched {
+    fn drop(&mut self) {
+        if self.temporary {
+            let _ = match self.path.is_dir() {
+                true => std::fs::remove_dir_all(&self.path),
+                false => std::fs::remove_file(&self.path),
+            };
+        }
+    }
+}
+
+/// The languages of the user, as macOS names them, best first.
+fn languages(linux: bool) -> Vec<String> {
+    if linux {
+        let names = ["LC_ALL", "LC_MESSAGES", "LANG"];
+        let set = names.iter().filter_map(|name| std::env::var(name).ok());
+        let first = set.into_iter().find(|value| !value.is_empty());
+        return first
+            .map(|value| {
+                value
+                    .split(['.', '@'])
+                    .next()
+                    .unwrap_or("")
+                    .replace('_', "-")
+            })
+            .filter(|language| !matches!(language.as_str(), "" | "C" | "POSIX"))
+            .into_iter()
+            .collect();
+    }
+    let answer = std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "-g", "AppleLanguages"])
+        .output();
+    let answer = answer.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    // ( "fr-FR", "en-US" ), one a line, with quotes or not.
+    answer
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            line.trim_matches([' ', ',', '"', '(', ')', '\t'])
+                .to_owned()
+        })
+        .filter(|language| !language.is_empty())
+        .collect()
+}
+
+/// The name of what `from` gives, as Homebrew finds it: the artifacts of a cask that is
+/// not an archive are named after it.
+fn file_name(from: &str, disposition: Option<&str>) -> String {
+    let base = |name: &str| {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+        (!matches!(name, "" | "." | "..") && !name.contains('\0')).then(|| name.to_owned())
+    };
+    if let Some(name) = disposition.and_then(presented).and_then(|n| base(&n)) {
+        return name;
+    }
+    let from = from.split('#').next().unwrap_or(from);
+    let (address, query) = from.split_once('?').unwrap_or((from, ""));
+    let path = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let path = path.split_once('/').map_or("", |(_, path)| path);
+    let query: Vec<(&str, String)> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(key, value)| (key, decoded(&value.replace('+', " "))))
+        .collect();
+    let given = query
+        .iter()
+        .find(|(key, _)| *key == "response-content-disposition");
+    if let Some(name) = given.and_then(|(_, v)| presented(v)).and_then(|n| base(&n)) {
+        return name;
+    }
+    let segments: Vec<String> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(decoded)
+        .collect();
+    let all = segments.iter().chain(query.iter().map(|(_, value)| value));
+    let named = all
+        .rev()
+        .filter_map(|part| base(part))
+        .find(|name| has_extension(name));
+    named
+        .or_else(|| segments.last().and_then(|last| base(last)))
+        .unwrap_or_else(|| "download".to_owned())
+}
+
+/// Whether what follows the last dot is an extension, and not the end of a version.
+fn has_extension(name: &str) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if stem.is_empty() || extension.is_empty() {
+        return false;
+    }
+    let digits = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+    let version =
+        digits(extension) && stem.ends_with(|c: char| c.is_ascii_digit()) && extension != "7z";
+    !version
+}
+
+/// The name in a `Content-Disposition`.
+fn presented(header: &str) -> Option<String> {
+    let mut plain = None;
+    for part in header.split(';').skip(1) {
+        let (key, value) = part.split_once('=')?;
+        let value = value.trim().trim_matches('"');
+        match key.trim().to_ascii_lowercase().as_str() {
+            // `UTF-8''name`
+            "filename*" => return Some(decoded(value.rsplit('\'').next().unwrap_or(value))),
+            "filename" => plain = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+    plain
+}
+
+/// Without its `%20`.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        if let [b'%', high, low, ..] = bytes[i..]
+            && let (Some(high), Some(low)) = (hex(high), hex(low))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A path for an address, each part of it protected.
+fn encoded(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
+            out.push(byte.into());
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// What some vendors want to be told by a browser; the others are told who asks.
+fn agent(cask: &CaskEntry) -> Option<String> {
+    match cask.url_specs.user_agent.as_deref()? {
+        ":fake" | ":browser" => Some(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like \
+             Gecko) Version/27.0 Safari/605.1.15"
+                .to_owned(),
+        ),
+        ":curl" => Some("curl/8.7.1".to_owned()),
+        other => Some(other.to_owned()),
+    }
+}
+
+impl Ferro {
+    fn cask_ground(&self, options: CaskOptions) -> Result<Ground, Error> {
+        let place = self.brew_place()?;
+        let (home, linux) = (home(), place.tag.is_linux());
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+        let data = data.filter(|data| data.is_absolute());
+        let mut places = Places::new(&home, linux, data.as_deref()).languages(&languages(linux));
+        if let Ok(set) = std::env::var("HOMEBREW_CASK_OPTS") {
+            places = places.options(&set);
+        }
+        for (key, path) in &options.places {
+            places = places.choose(key, path)?;
+        }
+        Ok(Ground {
+            prefix: place.prefix,
+            places,
+            home,
+            user: std::env::var("USER").unwrap_or_default(),
+            linux,
+            host: std::env::var("__CFBundleIdentifier").ok(),
+            options,
+        })
+    }
+
+    /// Does `work` with what decides whether a cask can be installed here.
+    fn cask_system<T>(
+        &self,
+        place: &Place,
+        administrator: bool,
+        work: impl FnOnce(&CaskSystem<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let today = today();
+        let version = self.macos_version();
+        let version = version.as_deref().and_then(|text| {
+            let mut numbers = text.trim().split('.').map(str::parse);
+            let major = numbers.next()?.ok()?;
+            Some((major, numbers.next().and_then(Result::ok).unwrap_or(0)))
+        });
+        work(&CaskSystem {
+            linux: self.platform.os == Os::Linux,
+            macos: version,
+            arm: self.platform.arch == Arch::Aarch64,
+            can_sudo: administrator,
+            prefix: &place.prefix,
+            today: &today,
+        })
+    }
+
+    /// The casks installed here, by FERRO or by Homebrew.
+    pub fn cask_list(&self) -> Result<Vec<Cask>, Error> {
+        let place = self.brew_place()?;
+        let rooms = std::fs::read_dir(place.prefix.root().join("Caskroom"));
+        let mut casks: Vec<Cask> = rooms
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|room| room.file_name().into_string().ok())
+            .filter_map(|token| caskroom::installed(&place.prefix, &token))
+            .collect();
+        casks.sort_by(|a, b| a.token.cmp(&b.token));
+        Ok(casks)
+    }
+
+    /// The installed cask `name`, under its name of today or a former one.
+    pub fn cask_installed(&self, name: &str) -> Result<Option<Cask>, Error> {
+        if !self.brew_enabled() {
+            return Ok(None);
+        }
+        let token = name.strip_prefix("homebrew/cask/").unwrap_or(name);
+        let place = self.brew_place()?;
+        if let Some(cask) = caskroom::installed(&place.prefix, token) {
+            return Ok(Some(cask));
+        }
+        let Some(index) = self.brew_known()? else {
+            return Ok(None);
+        };
+        Ok(match index.resolve_cask(token)? {
+            CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
+                std::iter::once(&cask.token)
+                    .chain(&cask.old_tokens)
+                    .find_map(|token| caskroom::installed(&place.prefix, token))
+            }
+            _ => None,
+        })
+    }
+
+    fn cask_need(&self, name: &str) -> Result<Cask, Error> {
+        let missing = || BrewError::NotInstalled {
+            name: name.to_owned(),
+        };
+        Ok(self.cask_installed(name)?.ok_or_else(missing)?)
+    }
+
+    /// Whether Homebrew has a cask of this name, and no package.
+    pub fn cask_has(&self, name: &str) -> Result<bool, Error> {
+        let found = self.brew_index()?.resolve_cask(name)?;
+        Ok(matches!(
+            found,
+            CaskLookup::Cask(_) | CaskLookup::Renamed { .. }
+        ))
+    }
+
+    pub fn cask_search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, Error> {
+        Ok(self.brew_index()?.search_casks(query, limit)?)
+    }
+
+    fn cask_entry(index: &Index, name: &str) -> Result<CaskEntry, Error> {
+        match index.resolve_cask(name)? {
+            CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => Ok(*cask),
+            CaskLookup::Formula(formula) => Err(BrewError::Unavailable {
+                name: name.to_owned(),
+                reason: format!("it is the package {formula} now"),
+            }
+            .into()),
+            CaskLookup::Unknown => Err(BrewError::Missing {
+                name: name.to_owned(),
+                needed_by: None,
+            }
+            .into()),
+        }
+    }
+
+    pub fn cask_info(&self, name: &str) -> Result<CaskInfo, Error> {
+        let place = self.brew_place()?;
+        let index = self.brew_index()?;
+        let cask = Self::cask_entry(&index, name)?;
+        let cask = cask.localised(&languages(place.tag.is_linux()))?;
+        let refusal = self.cask_system(&place, true, |system| Ok(cask::refusal(&cask, system)))?;
+        Ok(CaskInfo {
+            installed: self.cask_installed(&cask.token)?,
+            refusal: refusal.map(|error| error.to_string()),
+            cask,
+        })
+    }
+
+    /// The installed casks that have a newer version. `greedy`: also those that update
+    /// themselves, and those whose vendor gives no version.
+    pub fn cask_outdated(&self, greedy: bool) -> Result<Vec<CaskOutdated>, Error> {
+        let index = self.brew_index()?;
+        let today = today();
+        let mut outdated = Vec::new();
+        for installed in self.cask_list()? {
+            // Those of another source are not compared with Homebrew's.
+            let ours = installed.tap.as_deref();
+            if ours.is_some_and(|tap| tap != "homebrew/cask") {
+                continue;
+            }
+            let entry = match index.resolve_cask(&installed.token)? {
+                CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => cask,
+                _ => continue,
+            };
+            if entry.is_disabled(&today) || !cask::is_outdated(&installed, &entry, greedy) {
+                continue;
+            }
+            outdated.push(CaskOutdated {
+                name: installed.token,
+                installed: installed.version.unwrap_or_else(|| "?".to_owned()),
+                available: entry.version,
+                pinned: installed.pinned.is_some(),
+            });
+        }
+        Ok(outdated)
+    }
+
+    /// What installing or upgrading `names` comes to. For an upgrade, no name means all
+    /// that is outdated and not pinned.
+    pub fn cask_plan(
+        &self,
+        names: &[String],
+        mode: Mode,
+        options: &CaskOptions,
+    ) -> Result<CaskPlan, Error> {
+        let place = self.brew_place()?;
+        let index = self.brew_index()?;
+        let ground = self.cask_ground(options.clone())?;
+        let languages = languages(ground.linux);
+        let mut plan = CaskPlan::default();
+        let mut wanted: Vec<String> = names.to_vec();
+        let all = names.is_empty() && mode == Mode::Upgrade;
+        if all {
+            for cask in self.cask_outdated(options.greedy)? {
+                match cask.pinned {
+                    true => plan.warnings.push(format!(
+                        "{} is pinned at {}: left alone",
+                        cask.name, cask.installed
+                    )),
+                    false => wanted.push(cask.name),
+                }
+            }
+        }
+        for name in &wanted {
+            match self.cask_steps(&place, &index, &ground, &languages, name, mode, &mut plan) {
+                Err(error) if all => plan.warnings.push(error.to_string()),
+                result => result?,
+            }
+        }
+        // The packages they need that are not there.
+        let mut needed: Vec<String> = Vec::new();
+        for step in &plan.steps {
+            for name in &step.cask.depends_on.formulas {
+                if !needed.contains(name) && self.brew_installed(name)?.is_none() {
+                    needed.push(name.clone());
+                }
+            }
+        }
+        plan.packages = self.brew_plan_needed(&needed)?;
+        Ok(plan)
+    }
+
+    /// Packages that something needs: not asked for by name.
+    fn brew_plan_needed(&self, names: &[String]) -> Result<Plan, Error> {
+        if names.is_empty() {
+            return Ok(Plan::default());
+        }
+        let mut plan = self.brew_plan(names, Mode::Install)?;
+        for step in &mut plan.steps {
+            step.on_request = false;
+        }
+        plan.to_keep.clear();
+        Ok(plan)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cask_steps(
+        &self,
+        place: &Place,
+        index: &Index,
+        ground: &Ground,
+        languages: &[String],
+        name: &str,
+        mode: Mode,
+        plan: &mut CaskPlan,
+    ) -> Result<(), Error> {
+        let token = Self::cask_entry(index, name)?.token;
+        let present = self.cask_installed(&token)?;
+        let upgrade = match (&present, mode) {
+            (None, Mode::Upgrade) => {
+                return Err(BrewError::NotInstalled { name: token }.into());
+            }
+            (Some(cask), Mode::Upgrade) => {
+                let entry = Self::cask_entry(index, &token)?;
+                // Named: also when it updates itself.
+                if !cask::is_outdated(cask, &entry, true) {
+                    let version = cask.version.clone().unwrap_or_default();
+                    plan.already.push((token, version));
+                    return Ok(());
+                }
+                true
+            }
+            (Some(cask), Mode::Install) => {
+                let version = cask.version.clone().unwrap_or_default();
+                plan.already.push((token, version));
+                return Ok(());
+            }
+            (Some(_), Mode::Reinstall) => true,
+            (None, _) => false,
+        };
+        let administrator = ground.options.administrator;
+        let casks = self.cask_system(place, administrator, |system| {
+            let casks = cask::installable(index, &token, system)?;
+            let localised = casks.iter().map(|cask| cask.localised(languages));
+            let casks = localised.collect::<Result<Vec<_>, _>>()?;
+            // The one of this language can ask for something else.
+            match casks.iter().find_map(|cask| cask::refusal(cask, system)) {
+                Some(error) => Err(error.into()),
+                None => Ok(casks),
+            }
+        })?;
+        for cask in casks {
+            let asked = cask.token == token;
+            if let Some(step) = plan.steps.iter_mut().find(|s| s.cask.token == cask.token) {
+                step.on_request |= asked;
+                continue;
+            }
+            if let Some(reason) = self.brew_refusal(&cask.token, &cask.version) {
+                let name = cask.token;
+                return Err(BrewError::Unavailable { name, reason }.into());
+            }
+            for other in &cask.conflicts {
+                if self.cask_installed(other)?.is_some() {
+                    return Err(BrewError::Unavailable {
+                        name: cask.token,
+                        reason: format!("it cannot be there together with {other}"),
+                    }
+                    .into());
+                }
+            }
+            if cask.is_deprecated(&today()) {
+                let why = cask.deprecated.as_ref().or(cask.disabled.as_ref());
+                let because = why.map(|w| w.because.as_str()).unwrap_or_default();
+                plan.warnings.push(format!(
+                    "{} is on its way out of Homebrew: it {because}",
+                    cask.token
+                ));
+            }
+            if !has_digest(&cask) {
+                if self.config.security.require_signatures {
+                    return Err(BrewError::Unavailable {
+                        name: cask.token,
+                        reason: "its vendor gives no digest to check it by, and \
+                                 security.require_signatures is on"
+                            .to_owned(),
+                    }
+                    .into());
+                }
+                plan.warnings.push(format!(
+                    "{}: no digest is published for it, so only its address (HTTPS) says that it \
+                     is the right file",
+                    cask.token
+                ));
+            }
+            let step = CaskStep {
+                replaces: match (&present, asked && upgrade) {
+                    (Some(cask), true) => cask.version.clone(),
+                    _ => None,
+                },
+                on_request: asked,
+                cask,
+            };
+            let order = self.cask_order(&step, ground);
+            caskroom::check(&ground.context(), &order)?;
+            plan.steps.push(step);
+        }
+        Ok(())
+    }
+
+    /// The order of a step, but for what is only known once it is downloaded.
+    fn cask_order<'a>(&self, step: &'a CaskStep, ground: &Ground) -> Order<'a> {
+        let cask = &step.cask;
+        let arch = match self.platform.arch {
+            Arch::Aarch64 => "arm64",
+            Arch::X86_64 => "x86_64",
+        };
+        let container = cask.container.as_ref();
+        Order {
+            token: &cask.token,
+            version: &cask.version,
+            artifacts: &cask.artifacts,
+            rename: &cask.rename,
+            container_nested: container.and_then(|c| c.nested.as_deref()),
+            container_type: container.and_then(|c| c.kind.as_deref()),
+            only_path: cask.url_specs.only_path.as_deref(),
+            auto_updates: cask.auto_updates,
+            tap: "homebrew/cask",
+            on_request: step.on_request,
+            arch,
+            now: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or(Duration::ZERO),
+            adopt: ground.options.adopt,
+            ..Order::default()
+        }
+    }
+
+    /// Installs what a plan says: the packages it needs, then each cask, downloaded and
+    /// checked before anything changes for any of them.
+    pub fn cask_install(
+        &mut self,
+        plan: &CaskPlan,
+        options: &CaskOptions,
+        progress: &mut dyn Progress,
+    ) -> Result<Vec<CaskDone>, Error> {
+        if plan.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !plan.packages.steps.is_empty() {
+            self.brew_install(&plan.packages, false, progress)?;
+        }
+        self.lock()?;
+        let ground = self.cask_ground(options.clone())?;
+        let mut fetched = Vec::new();
+        for step in &plan.steps {
+            fetched.push(self.cask_fetch(&step.cask, progress)?);
+        }
+        // Some archives need a program that this system does not have.
+        let mut tools: Vec<String> = Vec::new();
+        for (step, file) in plan.steps.iter().zip(&fetched) {
+            let kind = step.cask.container.as_ref().and_then(|c| c.kind.as_deref());
+            let context = ground.context();
+            if let Some(formula) = caskroom::needs(&context, &file.path, kind)
+                && !tools.iter().any(|tool| tool == formula)
+            {
+                tools.push(formula.to_owned());
+            }
+        }
+        if !tools.is_empty() {
+            let tools = self.brew_plan_needed(&tools)?;
+            self.brew_install(&tools, false, progress)?;
+        }
+        let place = self.brew_place()?;
+        place.prefix.prepare()?;
+        let _alone = pour::lock(&place.prefix)?;
+        self.brew_recover(&place)?;
+        let tokens: Vec<String> = plan.steps.iter().map(|s| s.cask.token.clone()).collect();
+        let _locks = survey::casks_locked(&place.prefix, &tokens)?;
+        let index = self.brew_known()?.ok_or(Error::NoHomebrew)?;
+        let mut done = Vec::new();
+        for (step, file) in plan.steps.iter().zip(fetched) {
+            let cask = &step.cask;
+            let (action, title) = match step.replaces {
+                Some(_) => ("brew-upgrade", "upgraded"),
+                None => ("brew-install", "installed"),
+            };
+            let id = self.db.begin(action, &cask.token, &cask.version)?;
+            tracing::debug!("{}: about to be {title}", cask.token);
+            match self.cask_put(&place, &index, &ground, step, &file, progress) {
+                Ok(result) => {
+                    let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
+                    let status = TransactionStatus::Committed;
+                    self.db.finish(id, status, detail.as_deref())?;
+                    done.push(CaskDone {
+                        name: cask.token.clone(),
+                        version: cask.version.clone(),
+                        replaces: result.previous,
+                        notes: result.notes,
+                        remaining: result.remaining,
+                        caveats: cask.caveats.as_ref().map(|text| {
+                            let prefix = place.prefix.root().to_string_lossy();
+                            text.replace("$HOMEBREW_PREFIX", &prefix)
+                        }),
+                    });
+                }
+                Err(error) => {
+                    let detail = error.to_string();
+                    let status = TransactionStatus::Failed;
+                    self.db.finish(id, status, Some(&detail))?;
+                    return Err(error);
+                }
+            }
+        }
+        if !self.brew_adopted()? {
+            self.brew_adopt()?;
+        }
+        if let Err(error) = self.trim_cache() {
+            tracing::warn!("the cache could not be trimmed: {error}");
+        }
+        Ok(done)
+    }
+
+    fn cask_put(
+        &self,
+        place: &Place,
+        index: &Index,
+        ground: &Ground,
+        step: &CaskStep,
+        file: &Fetched,
+        progress: &mut dyn Progress,
+    ) -> Result<Done, Error> {
+        let cask = &step.cask;
+        let context = ground.context();
+        // What it needs, as it is installed.
+        let mut casks = Vec::new();
+        for token in &cask.depends_on.casks {
+            if let Some(needed) = self.cask_installed(token)? {
+                casks.push((needed.token, needed.version.unwrap_or_default(), true));
+            }
+        }
+        // Under the names they have: a cask can say `icu4c` for `icu4c@79`.
+        let mut direct = Vec::new();
+        for name in &cask.depends_on.formulas {
+            direct.extend(self.brew_installed(name)?.map(|needed| needed.keg.name));
+        }
+        let mut formulas = Vec::new();
+        for formula in index.closure(&direct)? {
+            if let Some(needed) = place.prefix.installed(&formula.name) {
+                let direct = direct.contains(&formula.name);
+                formulas.push((formula.name, needed.keg.version, direct));
+            }
+        }
+        let order = Order {
+            file_name: &file.name,
+            digest: file.digest.as_deref(),
+            homebrew_version: index.homebrew_version(),
+            casks: &casks,
+            formulas: &formulas,
+            ..self.cask_order(step, ground)
+        };
+        progress.step(&cask.token, Step::Extract);
+        let staged = caskroom::stage(&context, &order, &file.path)?;
+        progress.step(&cask.token, Step::Install);
+        Ok(match self.cask_installed(&cask.token)? {
+            Some(_) => caskroom::upgrade(&context, &order, staged)?,
+            None => caskroom::install(&context, &order, staged)?,
+        })
+    }
+
+    /// Downloads a cask and checks it against its digest, when it has one.
+    fn cask_fetch(&self, cask: &CaskEntry, progress: &mut dyn Progress) -> Result<Fetched, Error> {
+        let token = &cask.token;
+        let refused = |reason: String| BrewError::Unavailable {
+            name: token.clone(),
+            reason,
+        };
+        let url = cask.urls.first();
+        let url = url.ok_or_else(|| refused("it has no address".to_owned()))?;
+        let downloads = self.paths.downloads();
+        if cask.url_specs.branch.is_some() {
+            return self.cask_fetch_files(cask, url, progress);
+        }
+        let digest = cask.sha256.as_deref().map(Sha256Hex::parse).transpose();
+        let digest = digest.map_err(|_| refused("its digest cannot be read".to_owned()))?;
+        let cache = self.config.cache.enabled;
+        let cache = cache.then(|| ArtifactCache::new(self.paths.cache()));
+        if let (Some(digest), Some(cache)) = (&digest, &cache)
+            && let Some(path) = cache.lookup(digest)
+        {
+            progress.step(token, Step::Cached);
+            return Ok(Fetched {
+                path,
+                temporary: false,
+                name: file_name(url, None),
+                digest: Some(digest.to_string()),
+            });
+        }
+        progress.step(token, Step::Download);
+        let specs = &cask.url_specs;
+        let mut headers = vec![("Accept-Language", "en".to_owned())];
+        headers.extend(agent(cask).map(|agent| ("User-Agent", agent)));
+        headers.extend(specs.referer.clone().map(|referer| ("Referer", referer)));
+        if !specs.cookies.is_empty() {
+            let cookies = specs
+                .cookies
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"));
+            headers.push(("Cookie", cookies.collect::<Vec<_>>().join(";")));
+        }
+        let own: Vec<(&str, &str)> = specs
+            .headers
+            .iter()
+            .filter_map(|header| header.split_once(':'))
+            .map(|(name, value)| (name.trim(), value.trim()))
+            .collect();
+        headers.extend(own.iter().map(|(name, value)| (*name, (*value).to_owned())));
+        let ask = Ask {
+            headers: &headers,
+            ..Ask::default()
+        };
+        let path = downloads.join(match &digest {
+            Some(digest) => digest.to_string(),
+            None => format!("{token}.{}", std::process::id()),
+        });
+        let downloader = self.downloader()?;
+        let answer = downloader.ask(url, &ask, &path, &mut |received, total| {
+            progress.downloading(token, received, total);
+        })?;
+        let Answer::File {
+            file,
+            from,
+            disposition,
+            ..
+        } = answer
+        else {
+            return Err(refused("its server sent nothing".to_owned()).into());
+        };
+        let fetched = Fetched {
+            path: path.clone(),
+            temporary: true,
+            name: file_name(&from, disposition.as_deref()),
+            digest: Some(file.sha256.to_string()),
+        };
+        progress.step(token, Step::Verify);
+        if let Some(digest) = &digest {
+            if file.sha256 != *digest {
+                return Err(BrewError::Bottle {
+                    name: token.clone(),
+                    problem: format!(
+                        "its SHA-256 is {}, and Homebrew signed {digest}",
+                        file.sha256
+                    ),
+                }
+                .into());
+            }
+            if let Some(cache) = &cache
+                && let Err(error) = cache.store(&path, digest)
+            {
+                tracing::warn!("{token} is not kept: {error}");
+            }
+        }
+        Ok(fetched)
+    }
+
+    /// The files of a cask that are in a repository of GitHub, one by one: no need of
+    /// Git, nor of the rest of the repository.
+    fn cask_fetch_files(
+        &self,
+        cask: &CaskEntry,
+        url: &str,
+        progress: &mut dyn Progress,
+    ) -> Result<Fetched, Error> {
+        let token = &cask.token;
+        let refused = |reason: &str| BrewError::Unavailable {
+            name: token.clone(),
+            reason: reason.to_owned(),
+        };
+        let repository = url
+            .strip_prefix("https://github.com/")
+            .and_then(|rest| rest.strip_suffix(".git"))
+            .ok_or_else(|| refused("it is in a repository that is not on GitHub"))?;
+        let branch = cask.url_specs.branch.as_deref().unwrap_or("HEAD");
+        let within = cask.url_specs.only_path.as_deref().unwrap_or_default();
+        let mut files: Vec<&str> = Vec::new();
+        for (stanza, value) in cask.stanzas() {
+            if matches!(stanza, "zap" | "uninstall") {
+                continue;
+            }
+            let source = value.as_array().and_then(|v| v.first()?.as_str());
+            let source = source.filter(|s| !s.starts_with(['/', '$', '~', ':']));
+            let source = source.filter(|s| s.split('/').all(|part| part != ".."));
+            files.push(source.ok_or_else(|| refused("its files are not all named"))?);
+        }
+        let directory = self.paths.downloads();
+        let directory = directory.join(format!("{token}.{}", std::process::id()));
+        let fetched = Fetched {
+            path: directory.clone(),
+            temporary: true,
+            name: repository.rsplit('/').next().unwrap_or(token).to_owned(),
+            digest: None,
+        };
+        let downloader = self.downloader()?;
+        progress.step(token, Step::Download);
+        for file in files {
+            let path = Path::new(within).join(file);
+            let address = format!(
+                "https://raw.githubusercontent.com/{repository}/{}/{}",
+                encoded(branch),
+                encoded(&path.to_string_lossy())
+            );
+            downloader.download(&address, &directory.join(&path), &mut |received, total| {
+                progress.downloading(token, received, total);
+            })?;
+        }
+        Ok(fetched)
+    }
+
+    /// Removes installed casks. `zap`: what they wrote for the user goes to the trash
+    /// too.
+    pub fn cask_uninstall(
+        &mut self,
+        names: &[String],
+        zap: bool,
+        force: bool,
+        options: &CaskOptions,
+    ) -> Result<Vec<CaskDone>, Error> {
+        self.lock()?;
+        let ground = self.cask_ground(options.clone())?;
+        let _alone = pour::lock(&ground.prefix)?;
+        self.brew_recover(&self.brew_place()?)?;
+        let mut casks: Vec<Cask> = Vec::new();
+        for name in names {
+            let cask = self.cask_need(name)?;
+            if !casks.iter().any(|c| c.token == cask.token) {
+                casks.push(cask);
+            }
+        }
+        let going: Vec<String> = casks.iter().map(|c| c.token.clone()).collect();
+        if !force && let Some(index) = self.brew_known()? {
+            for other in self.cask_list()? {
+                let needs = index.cask(&other.token)?.map(|c| c.depends_on.casks);
+                let needs = needs.unwrap_or_default();
+                let needed = going.iter().find(|token| needs.contains(token));
+                if let Some(name) = needed.filter(|_| !going.contains(&other.token)) {
+                    return Err(Error::BrewNeeded {
+                        name: name.clone(),
+                        needed_by: vec![other.token],
+                    });
+                }
+            }
+        }
+        let _locks = survey::casks_locked(&ground.prefix, &going)?;
+        let context = ground.context();
+        let mut done = Vec::new();
+        for cask in &casks {
+            let version = cask.version.clone().unwrap_or_default();
+            let extra = match zap {
+                true => caskroom::zap(&context, cask),
+                false => Vec::new(),
+            };
+            let id = self.db.begin("brew-uninstall", &cask.token, &version)?;
+            let removed = caskroom::uninstall(&context, cask);
+            let (status, detail) = match &removed {
+                Ok(_) => (TransactionStatus::Committed, None),
+                Err(error) => (TransactionStatus::Failed, Some(error.to_string())),
+            };
+            self.db.finish(id, status, detail.as_deref())?;
+            let mut removed = removed?;
+            for path in extra {
+                removed
+                    .notes
+                    .push(match caskroom::discard(&context, &path) {
+                        true => format!("{} is in the trash", path.display()),
+                        false => format!("{} could not be put in the trash", path.display()),
+                    });
+            }
+            done.push(CaskDone {
+                name: cask.token.clone(),
+                version,
+                replaces: None,
+                notes: removed.notes,
+                remaining: removed.remaining,
+                caveats: None,
+            });
+        }
+        Ok(done)
+    }
+
+    /// What `--zap` would put in the trash.
+    pub fn cask_leftovers(&self, name: &str) -> Result<Vec<PathBuf>, Error> {
+        let ground = self.cask_ground(CaskOptions::default())?;
+        Ok(caskroom::zap(&ground.context(), &self.cask_need(name)?))
+    }
+}
+
+fn has_digest(cask: &CaskEntry) -> bool {
+    cask.sha256.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_named_as_homebrew_does() {
+        for (from, disposition, name) in [
+            ("https://a.org/x/Tool-1.2.dmg", None, "Tool-1.2.dmg"),
+            ("https://a.org/x/Tool%20Pro.zip?a=b#c", None, "Tool Pro.zip"),
+            ("https://a.org/get?file=Tool.dmg&os=mac", None, "Tool.dmg"),
+            (
+                "https://a.org/bin.macosx12arm64/p4",
+                None,
+                "bin.macosx12arm64",
+            ),
+            ("https://a.org/v/1.2.3", None, "1.2.3"),
+            ("https://a.org/", None, "download"),
+            (
+                "https://a.org/x",
+                Some("attachment; filename=\"A b.pkg\""),
+                "A b.pkg",
+            ),
+            ("https://a.org/x", Some("attachment; filename=../../b"), "b"),
+            (
+                "https://a.org/x",
+                Some("attachment; filename=a; filename*=UTF-8''%C3%A9.dmg"),
+                "é.dmg",
+            ),
+            (
+                "https://a.org/f/1?response-content-disposition=attachment%3B%20filename%3DB.dmg",
+                None,
+                "B.dmg",
+            ),
+        ] {
+            assert_eq!(file_name(from, disposition), name, "{from}");
+        }
+        assert_eq!(encoded("ofl/a/A[wght].ttf"), "ofl/a/A%5Bwght%5D.ttf");
+    }
+}

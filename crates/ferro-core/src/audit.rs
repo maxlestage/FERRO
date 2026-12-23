@@ -6,9 +6,9 @@
 //! its digest, built from source or not. An audit compares the files on disk with
 //! what was recorded, and the provenance with the trust given today.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use ferro_model::InstalledPackage;
+use ferro_model::{InstalledFile, InstalledPackage};
 use ferro_registry::OFFICIAL_REGISTRY;
 use serde::Serialize;
 
@@ -205,25 +205,18 @@ impl Ferro {
         } else {
             BTreeMap::new()
         };
-        let push = |list: &mut Vec<String>, path: &str| {
-            if !list.iter().any(|p| p == path) {
-                list.push(path.to_owned());
-            }
-        };
         for file in &reference {
             match present.get(&file.path) {
-                None => push(&mut audit.missing, &file.path),
-                Some(digest) if *digest != file.digest => push(&mut audit.changed, &file.path),
+                None => audit.missing.push(file.path.clone()),
+                Some(digest) if *digest != file.digest => audit.changed.push(file.path.clone()),
                 Some(_) => {}
             }
         }
-        for path in present.keys() {
-            if reference.iter().all(|file| file.path != *path) {
-                push(&mut audit.added, path);
-            }
-        }
+        audit.added.extend(unknown(&present, &reference));
+        // Some were found by the comparison with the database already.
         for list in [&mut audit.changed, &mut audit.missing, &mut audit.added] {
             list.sort();
+            list.dedup();
         }
         if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
             audit.status = Status::Failure;
@@ -292,11 +285,7 @@ impl Ferro {
                     Some(_) => {}
                 }
             }
-            audit.added = present
-                .keys()
-                .filter(|path| recorded.iter().all(|file| file.path != **path))
-                .cloned()
-                .collect();
+            audit.added = unknown(&present, &recorded);
             if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
                 audit.status = Status::Failure;
                 audit.notes.push(format!(
@@ -364,6 +353,13 @@ impl Ferro {
         }
         Ok(audit)
     }
+}
+
+/// The files present that are not in the list.
+fn unknown(present: &BTreeMap<String, String>, known: &[InstalledFile]) -> Vec<String> {
+    let known: HashSet<&str> = known.iter().map(|file| file.path.as_str()).collect();
+    let added = present.keys().filter(|path| !known.contains(path.as_str()));
+    added.cloned().collect()
 }
 
 /// Whether the keys a package was signed with (`ed25519:…, ed25519:…`, or

@@ -145,6 +145,13 @@ What FERRO 0.13 guarantees, and what it does not yet. To report a vulnerability,
   runs there, and nothing else; `ferro current` shows it. A version in quarantine
   is not put back on the `PATH` by a `ferro.toml`.
 
+- **The packages of Homebrew.** Their catalog is used only if Homebrew's signature on it
+  is genuine (its public key is in FERRO), and each package only if it has the SHA-256
+  this catalog gives. No formula is executed: the steps that follow an installation
+  come from the signed catalog, and FERRO carries out the ones it knows, without a
+  sandbox, with your rights and an environment without your variables. See
+  [the packages of Homebrew](../homebrew/README.md#what-is-checked).
+
 ## What is not there yet
 
 - **Authenticity, beyond signed registries.** The official formulas are embedded in

@@ -1,6 +1,7 @@
-# Publishes the website on GitHub Pages: the same pages as the server, exported to
-# static files by the site itself (`ferro-site export`), behind the path of the
-# repository (https://<owner>.github.io/<repository>/).
+# Publishes the website, the installation script and the binaries on GitHub Pages, their
+# main address: the same pages as the server, exported to static files by the site
+# itself (`ferro-site export`), behind the path of the repository
+# (https://<owner>.github.io/<repository>/).
 #
 # Setup, once (works from a phone): Settings → Pages → Build and deployment →
 # Source: "GitHub Actions". Nothing else: no secret, no branch.
@@ -88,10 +89,10 @@ jobs:
           BASE_PATH: ${{ steps.pages.outputs.base_path }}
           SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: cargo run --locked --release -- export dist
-      # The second mirror, on Cloudflare R2 (scripts/mirror-r2.sh): the same binaries
+      # The mirror, on Cloudflare R2 (scripts/mirror-r2.sh): the same binaries
       # and the installation script, once the secrets CLOUDFLARE_API_TOKEN and
       # CLOUDFLARE_ACCOUNT_ID are set.
-      - name: Second mirror (Cloudflare R2)
+      - name: Mirror (Cloudflare R2)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

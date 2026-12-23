@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "croc"
-version = "11.6.7"
+version = "11.6.9"
 description = "Send files between two computers, easily and securely"
 homepage = "https://github.com/schollz/croc"
 repository = "https://github.com/schollz/croc"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/schollz/croc/releases/download/v11.6.7/croc_v11.6.7_macOS-ARM64.tar.gz"
-sha256 = "3933971f25c70230cb0330ea398c4952b425314e825471c50b07591670541bc4"
+url = "https://github.com/schollz/croc/releases/download/v11.6.9/croc_v11.6.9_macOS-ARM64.tar.gz"
+sha256 = "ddbdec3883a27af4a788b3b54aef0f134347e4ecfad0a8792a9f4973c9625839"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/schollz/croc/releases/download/v11.6.7/croc_v11.6.7_macOS-64bit.tar.gz"
-sha256 = "47b0fd2ac4c7754e7a6ce4ebec545f7d8ed4be83ca7e45d717d1214fe99f8892"
+url = "https://github.com/schollz/croc/releases/download/v11.6.9/croc_v11.6.9_macOS-64bit.tar.gz"
+sha256 = "7de01d705aae80b9698ef5cd3531221b3564ee35d5b80be435b636b1dfc6f90d"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/schollz/croc/releases/download/v11.6.7/croc_v11.6.7_Linux-64bit.tar.gz"
-sha256 = "575a7b4fe53e7b8f2143e30c0f4971b7eb4573af0f921bb5e2db1e703a3bc180"
+url = "https://github.com/schollz/croc/releases/download/v11.6.9/croc_v11.6.9_Linux-64bit.tar.gz"
+sha256 = "a494d3efacb33cf4f80144f6cba8d60a6e97301a333206195ced2eeccf8bb3a4"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/schollz/croc/releases/download/v11.6.7/croc_v11.6.7_Linux-ARM64.tar.gz"
-sha256 = "5af04506c30f525eaf0979a5ab2c84ec5289531d2a95edcb2ae804f7be7eea0d"
+url = "https://github.com/schollz/croc/releases/download/v11.6.9/croc_v11.6.9_Linux-ARM64.tar.gz"
+sha256 = "1ec8cb663340aebf61cbf2bc761b04561ac269fe5dc54f1fb9aabcdfb26dc336"
 
 [install]
 bin = ["croc"]

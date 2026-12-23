@@ -1,0 +1,163 @@
+# The packages of Homebrew
+
+FERRO installs the packages Homebrew publishes, with all they need, and can take over
+from a Homebrew that is already there. It runs neither Homebrew nor Ruby.
+
+```sh
+ferro install wget              # not in FERRO's own registry: Homebrew's
+ferro install homebrew/jq       # Homebrew's jq, although FERRO has one
+ferro install font-fira-code    # its fonts and applications too (its "casks")
+ferro upgrade                   # everything, of every kind
+ferro brew status               # what FERRO finds of Homebrew here, and what it does with it
+ferro brew bundle               # what a Brewfile lists
+ferro brew retire               # put Homebrew itself aside: `brew` then calls FERRO
+ferro brew restore              # … and put it back
+```
+
+## Which package a name is
+
+FERRO's own registries come first, then Homebrew's catalog. `homebrew/<name>` always
+means Homebrew's. Once FERRO takes care of a Homebrew, what it installed stays its own:
+`ferro install jq` then says it is there, and `ferro upgrade jq` upgrades that one. Until
+then that Homebrew is left alone: `ferro install jq` installs FERRO's. What a package of Homebrew needs is always taken from
+Homebrew.
+
+The general commands are about both kinds: `install`, `uninstall`, `list`, `info`,
+`search`, `outdated`, `upgrade`, `pin`, `unpin`, `pins`, `autoremove`, `cleanup --all`,
+`update`, `why`, `versions`, `switch`, `services`, `verify`. With `--json`, lists hold
+both (`"source": "homebrew"` marks Homebrew's), and the other answers have a
+`homebrew` key.
+
+`ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
+`reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
+`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `autoremove`,
+`cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
+`tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
+`--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
+`--json=v2`), for the scripts that read it.
+
+## Where they go
+
+FERRO works in a prefix laid out exactly as Homebrew's: `Cellar`, `opt`, the links in
+`bin`, `lib` and `share`, and the same receipt in each package. What is on the disk is
+the only truth: FERRO keeps no list of its own, so that Homebrew and FERRO can work on
+the same packages, one after the other.
+
+The prefix is, in this order:
+
+1. the one `homebrew.prefix` names (`ferro config set homebrew.prefix /opt/homebrew`);
+2. FERRO's own directory, if packages of Homebrew are in it already;
+3. the Homebrew of this machine, if it is made for this processor and this user can
+   write in it;
+4. the place Homebrew uses by default, if `ferro brew setup` prepared it;
+5. FERRO's own directory, `~/.ferro`.
+
+Most packages work anywhere. Some have their path written in their programs and work
+only in the default place (`/opt/homebrew`, `/usr/local` or
+`/home/linuxbrew/.linuxbrew`), or in a prefix whose path is short enough. FERRO says so
+instead of installing a program that would not start. `ferro brew setup` prepares the
+default place: it shows the one command that needs `sudo`, runs it if you accept, and
+moves the packages there.
+
+`eval "$(ferro brew shellenv)"`, in the file of your shell, puts the commands on the
+`PATH`.
+
+A command of FERRO's own registry keeps its name: if FERRO's `jq` is installed,
+Homebrew's `jq` is reached through `opt/jq/bin/jq`.
+
+## Applications and fonts
+
+Homebrew's *casks* are what vendors publish themselves: applications for macOS, fonts,
+commands. FERRO installs them where Homebrew does (`/Applications`, `~/Library/Fonts`; on
+Linux `~/.local/share/fonts`), with the same records in the `Caskroom`, so that either can
+go on from the other. `ferro install`, `upgrade`, `uninstall`, `list`, `info`, `search`
+and `outdated` are about them too. A name that is both a package and an application is the
+package; `--cask` and `--formula`, in `ferro brew …`, choose.
+
+| Option of `ferro brew` | Effect |
+|---|---|
+| `--cask`, `--formula` | Only the applications, only the packages |
+| `install --adopt` | Take over an application already there, when it is the same |
+| `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
+| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, and those without a version |
+| `uninstall --zap` | Also put in the trash what the application wrote for you |
+| `install --yes`, `uninstall --yes` | Let the vendors' own installers, and their removal, run without asking |
+
+- **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
+  vendors publish no fixed file, and the catalog then has no digest: FERRO says so before
+  it installs. `security.require_signatures = true` refuses them.
+- **Nothing half done.** Files are put in place through the journal used for packages: a
+  failure puts the previous version back.
+- **Vendors' own installers** (`.pkg`) run programs of the vendor as the administrator.
+  FERRO cannot see nor undo what they do: it says so and asks first. Without a terminal,
+  it refuses and gives the command to type. The same goes for an application whose
+  removal needs a program of its own: refused before anything is touched, if not allowed.
+- **Not installed**, with the reason: what only instructions in Ruby could install, what
+  needs a form to be filled in, keyboard layouts, and what writes outside the places of
+  the user.
+
+## Taking over from Homebrew
+
+Nothing has to be installed again. On a machine that has a Homebrew, `ferro brew
+status` shows its packages, those that have another name now, and those FERRO leaves as
+they are, with the reason. From the first `ferro brew install` or `upgrade`, `ferro
+list` and `ferro upgrade` include them.
+
+`ferro brew retire` puts Homebrew's own code aside, in one directory of the prefix. The
+packages do not move. The `brew` command stays and calls FERRO, so that scripts go on.
+Before that, FERRO says what it knows would stop working. `ferro brew restore` puts
+everything back.
+
+`ferro brew bundle` reads a `Brewfile`: `install` (the default), `check` (exit code 1
+when something is missing), `dump` and `list`; `--file`, `--global`, `--no-upgrade`.
+FERRO reads the files that are lists, conditions on the system included. It refuses,
+with the line, a file that is a program. A command the file wants run (`postinstall:`)
+is shown first and run only if you accept it, or with `--yes`.
+
+### What FERRO never does
+
+- It does not upgrade a database across versions that cannot read its files
+  (PostgreSQL, MySQL, MariaDB). The package is held, and FERRO names the one that
+  continues it.
+- It does not upgrade a pinned package, nor touch one compiled here or that comes from
+  another source.
+- It does not work as root in a prefix that belongs to another user, and never runs
+  `sudo` without showing the command.
+- It does not remove a package that others need, unless `ferro uninstall --force` or
+  `ferro brew uninstall --ignore-dependencies` is given.
+
+### If it is interrupted
+
+Every change is written in a journal before it is made. If FERRO is killed or the
+machine stops, the next command that changes something first undoes what was not
+finished. After an upgrade, the previous version is kept: `ferro switch <package>
+<version>` goes back to it, `ferro brew cleanup` removes it.
+
+## What is checked
+
+- **The catalog** is the one Homebrew signs. FERRO verifies its signature (PS512)
+  with the public key of Homebrew, which is in FERRO, before reading it.
+- **Every package** is checked against the SHA-256 of that signed catalog before it is
+  unpacked, then unpacked like FERRO's own: nothing can be written outside of it, and its links
+  may lead only inside the prefix.
+- **The formulas are never executed.** What has to be done after an installation comes
+  from the signed catalog as a list of simple steps, which FERRO carries out itself. A
+  step FERRO does not know is an error, never skipped in silence.
+- **`ferro verify`** compares every file with what was put in place, and `--deep` with
+  the archive Homebrew signed, prepared again. A package that Homebrew installed has no
+  such record: FERRO says so.
+  Applications are not covered: some change themselves.
+- **`policy.toml`** applies: `homebrew` is the name of the registry.
+
+`homebrew.enabled = false` (or `FERRO_HOMEBREW=0`) turns all of this off.
+
+## What it does not do
+
+- **Other sources of packages** (`brew tap someone/tools`): their packages are programs
+  in Ruby, which only Homebrew runs. Those already installed are listed and left alone.
+- **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
+  A formula without a compiled package for your system is refused, with the reason.
+- **`audit`, `watch`, `quarantine`, `snapshot`, `use`** are about the packages of FERRO's
+  own registries only.
+- **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is
+  `ferro switch`.

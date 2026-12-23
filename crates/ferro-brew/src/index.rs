@@ -1,0 +1,618 @@
+//! The catalog as FERRO keeps it: a small database, made once when a catalog is
+//! downloaded and verified, where one formula or cask is found without reading the
+//! others. It holds nothing that cannot be downloaded again.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
+
+use crate::api::{BrewFormula, Catalog};
+use crate::{BrewError, CaskEntry, Tag};
+
+/// Changes with the tables below, or with what a formula or a cask holds.
+const FORMAT: i64 = 3;
+
+/// What a name leads to.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Lookup {
+    Formula(Box<BrewFormula>),
+    /// The formula has another name now.
+    Renamed {
+        formula: Box<BrewFormula>,
+        former: String,
+    },
+    /// It is no longer a formula: an application for macOS (`cask`), by this name.
+    Cask(String),
+    Unknown,
+}
+
+/// What the name of a cask leads to.
+#[derive(Clone, PartialEq, Debug)]
+pub enum CaskLookup {
+    Cask(Box<CaskEntry>),
+    /// The cask has another name now.
+    Renamed {
+        cask: Box<CaskEntry>,
+        former: String,
+    },
+    /// It is no longer a cask: a formula, by this name (which can be one of its other
+    /// names, see [`Index::resolve`]).
+    Formula(String),
+    Unknown,
+}
+
+/// A formula or a cask found by a search.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Hit {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+}
+
+#[derive(Debug)]
+pub struct Index {
+    db: Connection,
+    generated_at: i64,
+    homebrew_version: String,
+}
+
+fn failed(error: &rusqlite::Error) -> BrewError {
+    BrewError::Index(error.to_string())
+}
+
+/// `query` for a `LIKE`: `%` and `_` are ordinary characters of it.
+fn escaped(query: &str) -> String {
+    query
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn hit(row: &Row<'_>) -> rusqlite::Result<Hit> {
+    Ok(Hit {
+        name: row.get(0)?,
+        version: row.get(1)?,
+        description: row.get(2)?,
+    })
+}
+
+impl Index {
+    /// Writes a catalog to `path`, in one step: a reader sees the old one or the new
+    /// one.
+    pub fn write(path: &Path, catalog: &Catalog, tag: &Tag) -> Result<(), BrewError> {
+        let aside = path.with_extension(format!("{}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&aside);
+        let io = |source| BrewError::Io {
+            action: "write",
+            path: path.display().to_string(),
+            source,
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(io)?;
+        }
+        let result = fill(&aside, catalog, tag)
+            .map_err(|e| failed(&e))
+            .and_then(|()| std::fs::rename(&aside, path).map_err(io));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&aside);
+        }
+        result
+    }
+
+    /// Opens the catalog of `tag`; `None` when there is none yet, or when it is not
+    /// one this FERRO reads.
+    pub fn open(path: &Path, tag: &Tag) -> Result<Option<Index>, BrewError> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let read = || -> rusqlite::Result<Option<Index>> {
+            let db = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            let format: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if format != FORMAT {
+                return Ok(None);
+            }
+            let (found, generated_at, homebrew_version): (String, i64, String) =
+                db.query_row("SELECT tag, generated_at, homebrew FROM catalog", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?;
+            Ok((found == tag.as_str()).then_some(Index {
+                db,
+                generated_at,
+                homebrew_version,
+            }))
+        };
+        // Damaged: as if it were not there, it is downloaded again.
+        Ok(read().unwrap_or_else(|error| {
+            tracing::warn!("the catalog of Homebrew cannot be read again: {error}");
+            None
+        }))
+    }
+
+    /// When Homebrew made this catalog (seconds since 1970).
+    pub fn generated_at(&self) -> i64 {
+        self.generated_at
+    }
+
+    /// The version of Homebrew that made this catalog.
+    pub fn homebrew_version(&self) -> &str {
+        &self.homebrew_version
+    }
+
+    pub fn len(&self) -> Result<usize, BrewError> {
+        self.db
+            .query_row("SELECT count(*) FROM formula", [], |r| r.get::<_, i64>(0))
+            .map(|n| usize::try_from(n).unwrap_or(0))
+            .map_err(|e| failed(&e))
+    }
+
+    pub fn is_empty(&self) -> Result<bool, BrewError> {
+        Ok(self.len()? == 0)
+    }
+
+    /// The formula of exactly this name.
+    pub fn get(&self, name: &str) -> Result<Option<BrewFormula>, BrewError> {
+        let data: Option<String> = self
+            .db
+            .prepare_cached("SELECT data FROM formula WHERE name = ?1")
+            .and_then(|mut s| s.query_row([name], |r| r.get(0)).optional())
+            .map_err(|e| failed(&e))?;
+        data.map(|text| {
+            serde_json::from_str(&text).map_err(|e| BrewError::Index(format!("{name}: {e}")))
+        })
+        .transpose()
+    }
+
+    /// What `name` leads to: a formula, one of its other names, its former name.
+    /// `homebrew/core/<name>` is `<name>`.
+    pub fn resolve(&self, name: &str) -> Result<Lookup, BrewError> {
+        let name = name.trim().to_lowercase();
+        let name = name
+            .strip_prefix("homebrew/core/")
+            .or_else(|| name.strip_prefix("homebrew/"))
+            .unwrap_or(&name);
+        if let Some(formula) = self.get(name)? {
+            return Ok(Lookup::Formula(Box::new(formula)));
+        }
+        let other: Option<(String, String)> = self
+            .db
+            .prepare_cached("SELECT kind, target FROM other_name WHERE name = ?1")
+            .and_then(|mut s| {
+                s.query_row([name], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()
+            })
+            .map_err(|e| failed(&e))?;
+        let Some((kind, target)) = other else {
+            return Ok(Lookup::Unknown);
+        };
+        if kind == "moved" {
+            // `homebrew/cask` (same name) or `homebrew/cask/<name>`.
+            let token = target.split('/').nth(2).unwrap_or(name);
+            return Ok(Lookup::Cask(token.to_owned()));
+        }
+        Ok(match self.get(&target)? {
+            Some(formula) if kind == "renamed" => Lookup::Renamed {
+                formula: Box::new(formula),
+                former: name.to_owned(),
+            },
+            Some(formula) => Lookup::Formula(Box::new(formula)),
+            None => Lookup::Unknown,
+        })
+    }
+
+    /// Those named and everything they need to run, dependencies first: the order
+    /// they are installed in.
+    pub fn closure(&self, names: &[String]) -> Result<Vec<BrewFormula>, BrewError> {
+        enum Visit {
+            Enter(String, Option<String>),
+            Leave(Box<BrewFormula>),
+        }
+        let mut order = Vec::new();
+        let mut seen = HashSet::new();
+        // A stack of its own: the graph is as deep as Homebrew makes it.
+        let mut stack: Vec<Visit> = names
+            .iter()
+            .rev()
+            .map(|n| Visit::Enter(n.clone(), None))
+            .collect();
+        while let Some(visit) = stack.pop() {
+            match visit {
+                Visit::Leave(formula) => order.push(*formula),
+                Visit::Enter(name, needed_by) => {
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    let formula = self.get(&name)?.ok_or_else(|| BrewError::Missing {
+                        name: name.clone(),
+                        needed_by,
+                    })?;
+                    let dependencies = formula.dependencies.clone();
+                    stack.push(Visit::Leave(Box::new(formula)));
+                    for dependency in dependencies.into_iter().rev() {
+                        stack.push(Visit::Enter(dependency, Some(name.clone())));
+                    }
+                }
+            }
+        }
+        Ok(order)
+    }
+
+    /// The formulas matching `query` in their name, their other names or their
+    /// description: names first. Those that no longer install are left out.
+    pub fn search(&self, query: &str, today: &str, limit: usize) -> Result<Vec<Hit>, BrewError> {
+        let query = query.trim().to_lowercase();
+        let escaped = escaped(&query);
+        self.db
+            .prepare_cached(
+                "SELECT name, version, description FROM formula
+                 WHERE (disabled_on IS NULL OR disabled_on > ?3) AND usable
+                   AND (name LIKE ?1 ESCAPE '\\' OR lower(description) LIKE ?1 ESCAPE '\\'
+                        OR name IN (SELECT target FROM other_name
+                                    WHERE kind = 'alias' AND name LIKE ?1 ESCAPE '\\'))
+                 ORDER BY CASE
+                     WHEN name = ?2 THEN 0
+                     WHEN name IN (SELECT target FROM other_name WHERE name = ?2) THEN 1
+                     WHEN name LIKE ?4 ESCAPE '\\' THEN 2
+                     WHEN name LIKE ?1 ESCAPE '\\' THEN 3
+                     ELSE 4 END, length(name), name
+                 LIMIT ?5",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(
+                        rusqlite::params![
+                            format!("%{escaped}%"),
+                            query,
+                            today,
+                            format!("{escaped}%"),
+                            i64::try_from(limit).unwrap_or(i64::MAX)
+                        ],
+                        hit,
+                    )?
+                    .collect()
+            })
+            .map_err(|e| failed(&e))
+    }
+
+    /// The cask of exactly this name.
+    pub fn cask(&self, token: &str) -> Result<Option<CaskEntry>, BrewError> {
+        let data: Option<String> = self
+            .db
+            .prepare_cached("SELECT data FROM cask WHERE token = ?1")
+            .and_then(|mut s| s.query_row([token], |r| r.get(0)).optional())
+            .map_err(|e| failed(&e))?;
+        data.map(|text| {
+            serde_json::from_str(&text).map_err(|e| BrewError::Index(format!("{token}: {e}")))
+        })
+        .transpose()
+    }
+
+    /// What `name` leads to: a cask, its former name, a formula it became.
+    /// `homebrew/cask/<token>` is `<token>`.
+    pub fn resolve_cask(&self, name: &str) -> Result<CaskLookup, BrewError> {
+        let name = name.trim().to_lowercase();
+        let name = name.strip_prefix("homebrew/cask/").unwrap_or(&name);
+        if let Some(cask) = self.cask(name)? {
+            return Ok(CaskLookup::Cask(Box::new(cask)));
+        }
+        let other: Option<(String, String)> = self
+            .db
+            .prepare_cached("SELECT kind, target FROM cask_other_name WHERE name = ?1")
+            .and_then(|mut s| {
+                s.query_row([name], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()
+            })
+            .map_err(|e| failed(&e))?;
+        let Some((kind, target)) = other else {
+            return Ok(CaskLookup::Unknown);
+        };
+        if kind == "renamed" {
+            return Ok(match self.cask(&target)? {
+                Some(cask) => CaskLookup::Renamed {
+                    cask: Box::new(cask),
+                    former: name.to_owned(),
+                },
+                None => CaskLookup::Unknown,
+            });
+        }
+        // `homebrew/core` (same name) or `homebrew/core/<name>`.
+        Ok(match target.strip_prefix("homebrew/core") {
+            Some("") => CaskLookup::Formula(name.to_owned()),
+            Some(rest) if rest.starts_with('/') => CaskLookup::Formula(rest[1..].to_owned()),
+            _ => CaskLookup::Unknown,
+        })
+    }
+
+    /// The casks matching `query` in their token, their names or their description:
+    /// tokens first. Those that are not for this system or that Homebrew disabled are
+    /// left out.
+    pub fn search_casks(&self, query: &str, limit: usize) -> Result<Vec<Hit>, BrewError> {
+        let query = query.trim().to_lowercase();
+        let escaped = escaped(&query);
+        self.db
+            .prepare_cached(
+                "SELECT token, version, description FROM cask
+                 WHERE (disabled_on IS NULL OR disabled_on > date('now')) AND usable
+                   AND (token LIKE ?1 ESCAPE '\\' OR lower(names) LIKE ?1 ESCAPE '\\'
+                        OR lower(description) LIKE ?1 ESCAPE '\\')
+                 ORDER BY CASE
+                     WHEN token = ?2 THEN 0
+                     WHEN lower(names) = ?2 THEN 1
+                     WHEN token LIKE ?3 ESCAPE '\\' THEN 2
+                     WHEN token LIKE ?1 ESCAPE '\\' THEN 3
+                     WHEN lower(names) LIKE ?1 ESCAPE '\\' THEN 4
+                     ELSE 5 END, length(token), token
+                 LIMIT ?4",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(
+                        rusqlite::params![
+                            format!("%{escaped}%"),
+                            query,
+                            format!("{escaped}%"),
+                            i64::try_from(limit).unwrap_or(i64::MAX)
+                        ],
+                        hit,
+                    )?
+                    .collect()
+            })
+            .map_err(|e| failed(&e))
+    }
+
+    /// The formulas that provide `command`.
+    pub fn providers(&self, command: &str) -> Result<Vec<String>, BrewError> {
+        self.db
+            .prepare_cached(
+                "SELECT formula FROM command WHERE name = ?1 ORDER BY length(formula), formula",
+            )
+            .and_then(|mut s| s.query_map([command], |r| r.get(0))?.collect())
+            .map_err(|e| failed(&e))
+    }
+
+    /// Every name, for suggestions.
+    pub fn names(&self) -> Result<Vec<String>, BrewError> {
+        self.db
+            .prepare_cached("SELECT name FROM formula ORDER BY name")
+            .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+            .map_err(|e| failed(&e))
+    }
+}
+
+fn fill(path: &Path, catalog: &Catalog, tag: &Tag) -> rusqlite::Result<()> {
+    let mut db = Connection::open(path)?;
+    // Written aside then moved: nothing to protect from a crash while it is made.
+    db.execute_batch(
+        "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;
+         CREATE TABLE catalog (tag TEXT NOT NULL, generated_at INTEGER NOT NULL,
+                               homebrew TEXT NOT NULL);
+         CREATE TABLE formula (
+             name TEXT PRIMARY KEY, version TEXT NOT NULL, description TEXT NOT NULL,
+             usable INTEGER NOT NULL, disabled_on TEXT, data TEXT NOT NULL
+         ) WITHOUT ROWID;
+         CREATE TABLE other_name (
+             name TEXT PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL
+         ) WITHOUT ROWID;
+         CREATE TABLE command (
+             name TEXT NOT NULL, formula TEXT NOT NULL, PRIMARY KEY (name, formula)
+         ) WITHOUT ROWID;
+         CREATE TABLE cask (
+             token TEXT PRIMARY KEY, version TEXT NOT NULL, names TEXT NOT NULL,
+             description TEXT NOT NULL, usable INTEGER NOT NULL, disabled_on TEXT,
+             data TEXT NOT NULL
+         ) WITHOUT ROWID;
+         CREATE TABLE cask_other_name (
+             name TEXT PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL
+         ) WITHOUT ROWID;",
+    )?;
+    let transaction = db.transaction()?;
+    {
+        transaction.execute(
+            "INSERT INTO catalog VALUES (?1, ?2, ?3)",
+            rusqlite::params![tag.as_str(), catalog.generated_at, catalog.homebrew_version],
+        )?;
+        let mut formula = transaction.prepare("INSERT INTO formula VALUES (?1,?2,?3,?4,?5,?6)")?;
+        let mut command = transaction.prepare("INSERT OR IGNORE INTO command VALUES (?1,?2)")?;
+        for f in &catalog.formulas {
+            let data = serde_json::to_string(f)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            formula.execute(rusqlite::params![
+                f.name,
+                f.version,
+                f.description,
+                f.bottle.is_some() && !f.incompatible,
+                f.disabled.as_ref().map(|d| &d.date),
+                data
+            ])?;
+            for executable in &f.executables {
+                command.execute([executable, &f.name])?;
+            }
+        }
+        let mut other =
+            transaction.prepare("INSERT OR IGNORE INTO other_name VALUES (?1,?2,?3)")?;
+        let kinds: [(&str, &BTreeMap<String, String>); 3] = [
+            ("alias", &catalog.aliases),
+            ("renamed", &catalog.renames),
+            ("moved", &catalog.migrations),
+        ];
+        for (kind, names) in kinds {
+            for (name, target) in names {
+                other.execute([name.as_str(), kind, target])?;
+            }
+        }
+        let mut cask = transaction.prepare("INSERT INTO cask VALUES (?1,?2,?3,?4,?5,?6,?7)")?;
+        for c in &catalog.casks {
+            let data = serde_json::to_string(c)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            cask.execute(rusqlite::params![
+                c.token,
+                c.version,
+                c.names.join("\n"),
+                c.description,
+                !c.incompatible,
+                c.disabled.as_ref().map(|d| &d.date),
+                data
+            ])?;
+        }
+        let mut other =
+            transaction.prepare("INSERT OR IGNORE INTO cask_other_name VALUES (?1,?2,?3)")?;
+        for (kind, names) in [
+            ("renamed", &catalog.cask_renames),
+            ("moved", &catalog.cask_migrations),
+        ] {
+            for (name, target) in names {
+                other.execute([name.as_str(), kind, target])?;
+            }
+        }
+    }
+    transaction.commit()?;
+    db.pragma_update(None, "user_version", FORMAT)?;
+    db.close().map_err(|(_, e)| e)
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_model::{Arch, Os, Platform};
+    use ferro_testkit::TempDir;
+
+    use super::*;
+
+    fn index() -> (TempDir, Index) {
+        let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+        let catalog = Catalog::read(
+            include_str!("../tests/fixtures/packages.x86_64_linux.json"),
+            &tag,
+        )
+        .unwrap();
+        let dir = TempDir::new("brew-index");
+        let path = dir.path().join("catalog/linux.db");
+        assert!(Index::open(&path, &tag).unwrap().is_none());
+        Index::write(&path, &catalog, &tag).unwrap();
+        let index = Index::open(&path, &tag).unwrap().unwrap();
+        // Another system's, or not a database: none.
+        let mac = Tag::of(Platform::new(Os::Macos, Arch::Aarch64), Some("26")).unwrap();
+        assert!(Index::open(&path, &mac).unwrap().is_none());
+        std::fs::write(
+            dir.path().join("broken.db"),
+            "not a database at all, really",
+        )
+        .unwrap();
+        assert!(
+            Index::open(&dir.path().join("broken.db"), &tag)
+                .unwrap()
+                .is_none()
+        );
+        (dir, index)
+    }
+
+    #[test]
+    fn a_formula_is_found_by_any_of_its_names() {
+        let (_dir, index) = index();
+        assert_eq!(index.len().unwrap(), 14);
+        let name = |lookup| match lookup {
+            Lookup::Formula(f) => f.name,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(name(index.resolve("jq").unwrap()), "jq");
+        assert_eq!(name(index.resolve("homebrew/core/jq").unwrap()), "jq");
+        assert_eq!(name(index.resolve("openssl").unwrap()), "openssl@4");
+        assert_eq!(name(index.resolve("Python3").unwrap()), "python@3.15");
+        assert!(matches!(
+            index.resolve("wcurl").unwrap(),
+            Lookup::Renamed { formula, former } if formula.name == "curl" && former == "wcurl"
+        ));
+        assert_eq!(
+            index.resolve("azure-cli").unwrap(),
+            Lookup::Cask("azure-cli".into())
+        );
+        assert_eq!(index.resolve("nothing").unwrap(), Lookup::Unknown);
+    }
+
+    #[test]
+    fn dependencies_come_first_and_once() {
+        let (_dir, index) = index();
+        let order: Vec<String> = index
+            .closure(&["jq".into(), "openssl@4".into(), "oniguruma".into()])
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(order, ["oniguruma", "jq", "ca-certificates", "openssl@4"]);
+        // One that the catalog lacks is said, with what needs it.
+        let error = index.closure(&["curl".into()]).unwrap_err().to_string();
+        assert!(error.contains("curl needs"), "{error}");
+    }
+
+    #[test]
+    fn a_search_puts_names_first() {
+        let (_dir, index) = index();
+        let names = |query: &str| -> Vec<String> {
+            index
+                .search(query, "2026-12-23", 10)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.name)
+                .collect()
+        };
+        assert_eq!(names("jq"), ["jq"]);
+        assert_eq!(names("python"), ["python@3.15"]);
+        assert_eq!(names("json"), ["jq"]);
+        assert!(names("%").is_empty());
+        assert_eq!(index.providers("psql").unwrap(), ["postgresql@18"]);
+    }
+
+    #[test]
+    fn a_cask_is_found_by_any_of_its_names() {
+        let tag = Tag::of(Platform::new(Os::Macos, Arch::Aarch64), Some("26")).unwrap();
+        let text = include_str!("../tests/fixtures/casks.arm64_tahoe.json");
+        let mut catalog = Catalog::read(text, &tag).unwrap();
+        // The search looks at the calendar: days that are past, or to come, for long.
+        for cask in &mut catalog.casks {
+            if let Some(disabled) = &mut cask.disabled {
+                let past = cask.token != "dotnet-sdk@10";
+                disabled.date = if past { "2001-01-01" } else { "2999-01-01" }.to_owned();
+            }
+        }
+        let dir = TempDir::new("brew-index-casks");
+        let path = dir.path().join("mac.db");
+        Index::write(&path, &catalog, &tag).unwrap();
+        let index = Index::open(&path, &tag).unwrap().unwrap();
+
+        // Nothing is lost on the way.
+        for cask in &catalog.casks {
+            assert_eq!(index.cask(&cask.token).unwrap().as_ref(), Some(cask));
+        }
+        assert!(matches!(
+            index.resolve_cask("Homebrew/cask/firefox").unwrap(),
+            CaskLookup::Cask(cask) if cask.token == "firefox"
+        ));
+        assert!(matches!(
+            index.resolve_cask("docker").unwrap(),
+            CaskLookup::Renamed { cask, former }
+                if cask.token == "docker-desktop" && former == "docker"
+        ));
+        let formula = |name: &str| CaskLookup::Formula(name.to_owned());
+        assert_eq!(index.resolve_cask("pandoc").unwrap(), formula("pandoc"));
+        assert_eq!(
+            index.resolve_cask("openshift-client").unwrap(),
+            formula("openshift-cli")
+        );
+        assert_eq!(index.resolve_cask("jq").unwrap(), CaskLookup::Unknown);
+
+        let tokens = |query: &str| -> Vec<String> {
+            let hits = index.search_casks(query, 10).unwrap();
+            hits.into_iter().map(|h| h.name).collect()
+        };
+        assert_eq!(tokens("VS Code"), ["visual-studio-code"]);
+        assert_eq!(tokens("fira"), ["font-fira-code"]);
+        assert_eq!(tokens("dotnet"), ["dotnet-sdk@10"]);
+        // Disabled, for another system, not a pattern.
+        assert!(tokens("7777").is_empty() && tokens("koreader").is_empty());
+        assert!(tokens("%").is_empty());
+        // Formulas are not mixed with them.
+        assert_eq!(index.len().unwrap(), 0);
+    }
+}

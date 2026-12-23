@@ -1,0 +1,1284 @@
+{
+ "metadata": {
+  "homebrew_version": "7.0.22-46-ga697335",
+  "bottle_tag": "arm64_tahoe",
+  "generated_at": 1798019180
+ },
+ "formulae": {
+  "jq": {
+   "bottle_rebuild": 1,
+   "compatibility_version": 1,
+   "desc": "Lightweight and flexible command-line JSON processor",
+   "executables": [
+    "jq"
+   ],
+   "homepage": "https://jqlang.github.io/jq/",
+   "license": "MIT",
+   "stable_dependencies": [
+    "oniguruma"
+   ],
+   "stable_version": "1.8.2",
+   "bottle_cellar": ":any",
+   "bottle_checksum": "ca67c64d0aaf1e5472790ec2cc081ff7972316f27095d8a8aab81b3321247036",
+   "bottle_manifest_checksum": "a72d7e644b114c37f287a77201f6f02f4d5bc402e466fc45215e25cfba0149e9"
+  },
+  "oniguruma": {
+   "compatibility_version": 1,
+   "desc": "Regular expressions library",
+   "executables": [
+    "onig-config"
+   ],
+   "homepage": "https://github.com/kkos/oniguruma/",
+   "license": "BSD-2-Clause",
+   "stable_dependencies": [
+    {
+     "autoconf": ":build"
+    },
+    {
+     "automake": ":build"
+    },
+    {
+     "libtool": ":build"
+    }
+   ],
+   "stable_version": "6.9.10",
+   "bottle_cellar": ":any",
+   "bottle_checksum": "eb6bda3b333f497b5d294388f39fd0902a5c79a52ae16858eff711d2d104cc4d",
+   "bottle_manifest_checksum": "69c95f8832e4b05adefac23f33e404edb79045a42ca3355d22e756a257685517"
+  },
+  "curl": {
+   "compatibility_version": 1,
+   "desc": "Get a file from an HTTP, HTTPS or FTP server",
+   "executables": [
+    "curl",
+    "curl-config",
+    "wcurl"
+   ],
+   "homepage": "https://curl.se",
+   "keg_only_args": [
+    ":provided_by_macos"
+   ],
+   "license": "curl",
+   "oldnames": [
+    "wcurl"
+   ],
+   "stable_dependencies": [
+    "brotli",
+    "libnghttp2",
+    "libnghttp3",
+    "libngtcp2",
+    "libpsl",
+    "libssh2",
+    "openssl@4",
+    "zstd",
+    {
+     "pkgconf": [
+      ":build",
+      ":test"
+     ]
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     "krb5"
+    ],
+    [
+     "openldap"
+    ]
+   ],
+   "stable_version": "8.24.0",
+   "bottle_cellar": ":any",
+   "bottle_checksum": "3a70383ebdb6e616d75167c96694c1ed497ce7eba11b811cfeee62360f12f5ab",
+   "bottle_manifest_checksum": "e0ae20206ab43761adfb7632aa18b864540243c8df8434542b185b12ff5d9783"
+  },
+  "openssl@4": {
+   "aliases": [
+    "openssl"
+   ],
+   "caveats": "To add additional certificates, place .pem, .crt, .cer, or .crl files in\n  $HOMEBREW_PREFIX/etc/openssl@4/certs\n\nand run\n  $HOMEBREW_CELLAR/openssl@4/4.1.1/bin/openssl rehash $HOMEBREW_PREFIX/etc/openssl@4/certs\n",
+   "compatibility_version": 1,
+   "desc": "Cryptography and SSL/TLS Toolkit",
+   "executables": [
+    "openssl"
+   ],
+   "homepage": "https://openssl-library.org",
+   "license": "Apache-2.0",
+   "link_overwrite_paths": [
+    "bin/openssl",
+    "include/openssl/*",
+    "share/man/man*/*ssl.gz",
+    "lib/libcrypto*",
+    "lib/libssl*",
+    "lib/ossl-modules/legacy.*",
+    "lib/cmake/OpenSSL/OpenSSLConfig.cmake",
+    "lib/cmake/OpenSSL/OpenSSLConfigVersion.cmake",
+    "lib/pkgconfig/libcrypto.pc",
+    "lib/pkgconfig/libssl.pc",
+    "lib/pkgconfig/openssl.pc"
+   ],
+   "post_install_steps": [
+    {
+     "source": {
+      "path": "{{etc}}/ca-certificates/cert.pem"
+     },
+     "target": {
+      "path": "{{pkgetc}}/cert.pem"
+     },
+     "force": true,
+     "type": "symlink"
+    }
+   ],
+   "stable_dependencies": [
+    {
+     "ca-certificates": ":no_linkage"
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     {
+      "perl": ":build"
+     }
+    ]
+   ],
+   "stable_version": "4.1.1",
+   "versioned_formulae": [
+    "openssl@3.6",
+    "openssl@3",
+    "openssl@3.0"
+   ],
+   "bottle_cellar": "/opt/homebrew/Cellar",
+   "bottle_checksum": "6d57611572fb35a691f9ed59e1b1c40901e5db16b7db2d644b69803583444959",
+   "bottle_manifest_checksum": "d5c330aa17f5ef1a139ffee5d902e84d0665f146416023e24a3376e07fb60ff5"
+  },
+  "ca-certificates": {
+   "compatibility_version": 1,
+   "desc": "Mozilla CA certificate store",
+   "homepage": "https://curl.se/docs/caextract.html",
+   "license": "MPL-2.0",
+   "post_install_steps": [
+    {
+     "command": {
+      "base": "libexec",
+      "path": "post-install"
+     },
+     "type": "run",
+     "args": [
+      "{{pkgshare}}/cacert.pem",
+      "{{pkgetc}}/cert.pem"
+     ]
+    }
+   ],
+   "stable_version": "2026-12-03",
+   "bottle_tag": ":all",
+   "bottle_checksum": "e1aab6afe1de59785c1f8ae904b26146abab439ff21954bc3bca35002c5b2eac",
+   "bottle_manifest_checksum": "ed467f155b187fd6a5565131df6eda50f593cb59371ae20830c6e934ed52c95c"
+  },
+  "postgresql@18": {
+   "caveats": "This formula has created a default database cluster with:\n  initdb --locale=en_US.UTF-8 -E UTF-8 $HOMEBREW_PREFIX/var/postgresql@18\n\nWhen uninstalling, some dead symlinks are left behind so you may want to run:\n  brew cleanup --prune-prefix\n\nIf the service fails to start with a \"postmaster.pid\" lock file error after\nan unclean shutdown, and no postgres is running, remove the stale file:\n  rm $HOMEBREW_PREFIX/var/postgresql@18/postmaster.pid\n",
+   "deprecate_args": {
+    ":date": "2030-11-14",
+    ":because": ":unsupported"
+   },
+   "desc": "Object-relational database system",
+   "disable_args": {
+    ":date": "2031-11-14",
+    ":because": ":unsupported"
+   },
+   "executables": [
+    "clusterdb",
+    "createdb",
+    "createuser",
+    "dropdb",
+    "dropuser",
+    "ecpg",
+    "initdb",
+    "oid2name",
+    "pg_amcheck",
+    "pg_archivecleanup",
+    "pg_basebackup",
+    "pg_checksums",
+    "pg_combinebackup",
+    "pg_config",
+    "pg_controldata",
+    "pg_createsubscriber",
+    "pg_ctl",
+    "pg_dump",
+    "pg_dumpall",
+    "pg_isready",
+    "pg_receivewal",
+    "pg_recvlogical",
+    "pg_resetwal",
+    "pg_restore",
+    "pg_rewind",
+    "pg_test_fsync",
+    "pg_test_timing",
+    "pg_upgrade",
+    "pg_verifybackup",
+    "pg_waldump",
+    "pg_walsummary",
+    "pgbench",
+    "postgres",
+    "psql",
+    "reindexdb",
+    "vacuumdb",
+    "vacuumlo"
+   ],
+   "homepage": "https://www.postgresql.org/",
+   "keg_only_args": [
+    ":versioned_formula"
+   ],
+   "license": "PostgreSQL",
+   "post_install_steps": [
+    {
+     "path": {
+      "base": "var",
+      "path": "log"
+     },
+     "type": "mkdir_p"
+    },
+    {
+     "source": {
+      "base": "prefix",
+      "path": "include/postgresql"
+     },
+     "target": {
+      "base": "homebrew_prefix",
+      "path": "include/{{formula_name}}"
+     },
+     "type": "link_dir"
+    },
+    {
+     "source": {
+      "base": "prefix",
+      "path": "lib/postgresql"
+     },
+     "target": {
+      "base": "homebrew_prefix",
+      "path": "lib/{{formula_name}}"
+     },
+     "type": "link_dir"
+    },
+    {
+     "source": {
+      "base": "prefix",
+      "path": "share/postgresql"
+     },
+     "target": {
+      "base": "homebrew_prefix",
+      "path": "share/{{formula_name}}"
+     },
+     "type": "link_dir"
+    },
+    {
+     "source": {
+      "base": "prefix",
+      "path": "bin"
+     },
+     "target": {
+      "base": "homebrew_prefix",
+      "path": "bin"
+     },
+     "suffix": "-{{version.major}}",
+     "type": "link_children"
+    },
+    {
+     "path": {
+      "base": "var",
+      "path": "{{formula_name}}"
+     },
+     "using": "postgresql_initdb",
+     "type": "init_data_dir"
+    }
+   ],
+   "service_args": [
+    [
+     ":environment_variables",
+     {
+      ":LC_ALL": "en_US.UTF-8"
+     }
+    ],
+    [
+     ":run_type",
+     ":immediate"
+    ],
+    [
+     ":working_dir",
+     "$HOMEBREW_PREFIX"
+    ],
+    [
+     ":log_path",
+     "$HOMEBREW_PREFIX/var/log/postgresql@18.log"
+    ],
+    [
+     ":error_log_path",
+     "$HOMEBREW_PREFIX/var/log/postgresql@18.log"
+    ],
+    [
+     ":stop_timeout",
+     120
+    ],
+    [
+     ":keep_alive",
+     {
+      ":crashed": true
+     }
+    ]
+   ],
+   "service_run_args": [
+    [
+     "$HOMEBREW_PREFIX/opt/postgresql@18/bin/postgres",
+     "-D",
+     "$HOMEBREW_PREFIX/var/postgresql@18"
+    ]
+   ],
+   "stable_dependencies": [
+    "icu4c@79",
+    "krb5",
+    "lz4",
+    "openssl@4",
+    "readline",
+    "zstd",
+    "gettext",
+    {
+     "docbook": ":build"
+    },
+    {
+     "docbook-xsl": ":build"
+    },
+    {
+     "gettext": ":build"
+    },
+    {
+     "pkgconf": ":build"
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     {
+      "bison": ":build"
+     }
+    ],
+    [
+     {
+      "flex": ":build"
+     }
+    ],
+    [
+     "curl"
+    ],
+    [
+     "libxml2"
+    ],
+    [
+     "libxslt"
+    ],
+    [
+     "openldap"
+    ],
+    [
+     "perl"
+    ]
+   ],
+   "stable_version": "18.7",
+   "versioned_formulae": [
+    "postgresql@19",
+    "postgresql@17",
+    "postgresql@16",
+    "postgresql@15",
+    "postgresql@14",
+    "postgresql@13"
+   ],
+   "bottle_cellar": "/opt/homebrew/Cellar",
+   "bottle_checksum": "72bb84ae1958f25cfdec65e4add6688429b910bb6553aed7449403bf1b5aca87",
+   "bottle_manifest_checksum": "b0352024bff7fda6f30ea9496e64664a2d3fb00d4aeffb70d7af87fb1ad2a93e"
+  },
+  "python@3.15": {
+   "aliases": [
+    "python",
+    "python3",
+    "python@3"
+   ],
+   "caveats": "Python is installed as\n  $HOMEBREW_PREFIX/bin/python3\n\nUnversioned symlinks `python`, `python-config`, `pip` etc. pointing to\n`python3`, `python3-config`, `pip3` etc., respectively, are installed into\n  $HOMEBREW_PREFIX/opt/python@3.15/libexec/bin\n\n`idle3.15` requires tkinter, which is available separately:\n  brew install python-tk@3.15\n\n`dbm.gnu` is available separately:\n  brew install python-gdbm@3.15\n\nFor more information about Homebrew and Python, see: https://docs.brew.sh/Homebrew-and-Python\n",
+   "compatibility_version": 1,
+   "deprecate_args": {
+    ":date": "2031-11-01",
+    ":because": ":deprecated_upstream"
+   },
+   "desc": "Interpreted, interactive, object-oriented programming language",
+   "disable_args": {
+    ":date": "2032-11-01",
+    ":because": ":deprecated_upstream"
+   },
+   "executables": [
+    "idle3",
+    "idle3.15",
+    "pip3",
+    "pip3.15",
+    "pydoc3",
+    "pydoc3.15",
+    "python3",
+    "python3-config",
+    "python3.15",
+    "python3.15-config"
+   ],
+   "homepage": "https://www.python.org/",
+   "license": "Python-2.0",
+   "link_overwrite_paths": [
+    "bin/idle3",
+    "bin/pip3",
+    "bin/pydoc3",
+    "bin/python3",
+    "bin/python3-config",
+    "share/man/man1/python3.1",
+    "lib/libpython3.so",
+    "lib/pkgconfig/python3.pc",
+    "lib/pkgconfig/python3-embed.pc",
+    "lib/python3.15/site-packages/pip*",
+    "Frameworks/Python.framework/Headers",
+    "Frameworks/Python.framework/Python",
+    "Frameworks/Python.framework/Resources",
+    "Frameworks/Python.framework/Versions/Current"
+   ],
+   "post_install_steps": [
+    {
+     "paths": [
+      {
+       "base": "frameworks",
+       "path": "Python.framework/Versions/{{version.major_minor}}/lib/python{{version.major_minor}}/venv/scripts/**/*"
+      }
+     ],
+     "permissions": "u+w",
+     "non_recursive": true,
+     "guards": [
+      {
+       "condition": "on",
+       "value": "macos",
+       "id": "1"
+      }
+     ],
+     "type": "set_permissions"
+    },
+    {
+     "paths": [
+      {
+       "base": "lib",
+       "path": "python{{version.major_minor}}/venv/scripts/**/*"
+      }
+     ],
+     "permissions": "u+w",
+     "non_recursive": true,
+     "guards": [
+      {
+       "condition": "on",
+       "value": "linux",
+       "id": "2"
+      }
+     ],
+     "type": "set_permissions"
+    }
+   ],
+   "stable_dependencies": [
+    {
+     "ca-certificates": ":no_linkage"
+    },
+    "mpdecimal",
+    "openssl@4",
+    "sqlite",
+    "xz",
+    "zstd",
+    {
+     "pkgconf": ":build"
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     "bzip2"
+    ],
+    [
+     "expat",
+     {
+      ":since": ":sequoia"
+     }
+    ],
+    [
+     "libedit"
+    ],
+    [
+     "libffi"
+    ],
+    [
+     "ncurses"
+    ]
+   ],
+   "stable_version": "3.15.3",
+   "versioned_formulae": [
+    "python@3.14",
+    "python@3.13",
+    "python@3.12",
+    "python@3.11",
+    "python@3.10",
+    "python@3.9"
+   ],
+   "bottle_cellar": "/opt/homebrew/Cellar",
+   "bottle_checksum": "210e043617fa584a405e6f0cb6b555655291d3e903a19feef5c3428d4ccc793e",
+   "bottle_manifest_checksum": "444e393fda5a4d8e12c2f59828e48529154fa8e1a8437b34a2b1fba4134f017c"
+  },
+  "bazel": {
+   "aliases": [
+    "bazel@9"
+   ],
+   "compatibility_version": 1,
+   "conflicts": [
+    [
+     "bazelisk",
+     {
+      ":because": "Bazelisk replaces the bazel binary"
+     }
+    ]
+   ],
+   "desc": "Google's own build tool",
+   "executables": [
+    "bazel",
+    "bazel-9.4.0"
+   ],
+   "homepage": "https://bazel.build/",
+   "license": "Apache-2.0",
+   "post_install_steps": [
+    {
+     "source": {
+      "base": "libexec",
+      "path": "bin/bazel-real.gz"
+     },
+     "target": {
+      "base": "libexec",
+      "path": "bin/bazel-real"
+     },
+     "type": "install_gzipped_executable"
+    }
+   ],
+   "stable_dependencies": [
+    "openjdk@21"
+   ],
+   "stable_uses_from_macos": [
+    [
+     {
+      "python": ":build"
+     }
+    ],
+    [
+     "unzip"
+    ],
+    [
+     "zip"
+    ]
+   ],
+   "stable_version": "9.4.0",
+   "versioned_formulae": [
+    "bazel@8",
+    "bazel@7"
+   ],
+   "bottle_checksum": "cf606f1d14ec66f4ab8aa3f977795cb5e47c009ddf824d474b4313bcb97dc16b",
+   "bottle_manifest_checksum": "2de93453fa7a8f0e6a2036aa2a4c5b5696a6fb6daa779714d282776eba264bf7"
+  },
+  "glib": {
+   "compatibility_version": 1,
+   "desc": "Core application library for C",
+   "executables": [
+    "gapplication",
+    "gdbus",
+    "gdbus-codegen",
+    "gi-compile-repository",
+    "gi-decompile-typelib",
+    "gi-inspect-typelib",
+    "gio",
+    "gio-querymodules",
+    "glib-compile-resources",
+    "glib-compile-schemas",
+    "glib-genmarshal",
+    "glib-gettextize",
+    "glib-mkenums",
+    "gobject-query",
+    "gresource",
+    "gsettings",
+    "gtester",
+    "gtester-report"
+   ],
+   "homepage": "https://docs.gtk.org/glib/",
+   "license": "LGPL-2.1-or-later",
+   "link_overwrite_paths": [
+    "bin/gdbus-codegen",
+    "bin/glib-genmarshal",
+    "bin/glib-mkenums",
+    "bin/gtester-report",
+    "share/glib-2.0/codegen",
+    "share/glib-2.0/gdb",
+    "lib/girepository-1.0/GLib-2.0.typelib",
+    "lib/girepository-1.0/GModule-2.0.typelib",
+    "lib/girepository-1.0/GObject-2.0.typelib",
+    "lib/girepository-1.0/Gio-2.0.typelib",
+    "share/gir-1.0/GLib-2.0.gir",
+    "share/gir-1.0/GModule-2.0.gir",
+    "share/gir-1.0/GObject-2.0.gir",
+    "share/gir-1.0/Gio-2.0.gir"
+   ],
+   "oldnames": [
+    "glib-utils"
+   ],
+   "post_install_steps": [
+    {
+     "path": {
+      "path": "{{HOMEBREW_PREFIX}}/lib/gio/modules"
+     },
+     "type": "mkdir_p"
+    }
+   ],
+   "stable_dependencies": [
+    "pcre2",
+    "gettext",
+    {
+     "bison": ":build"
+    },
+    {
+     "gettext": ":build"
+    },
+    {
+     "meson": ":build"
+    },
+    {
+     "ninja": ":build"
+    },
+    {
+     "pkgconf": [
+      ":build",
+      ":test"
+     ]
+    },
+    {
+     "python-setuptools": ":build"
+    },
+    {
+     "python@3.15": ":build"
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     {
+      "flex": ":build"
+     }
+    ],
+    [
+     "libffi"
+    ],
+    [
+     "python"
+    ]
+   ],
+   "stable_version": "2.90.3",
+   "bottle_cellar": "/opt/homebrew/Cellar",
+   "bottle_checksum": "3cc289a3035f676a2964cd4a274725068411bfab0c7c630b753930d1a6dcfcb3",
+   "bottle_manifest_checksum": "065c19012707103cb44a30c40504a79e8e38bc8b4374a5fe8fb382b8d961b3f9"
+  },
+  "openssh": {
+   "caveats": "Default host keys in $HOMEBREW_PREFIX/etc/ssh are regenerated once to replace keys\npreviously distributed in bottles. This also replaces locally generated keys.\n\nPrevious host keys are backed up in:\n  $HOMEBREW_PREFIX/var/lib/openssh/host-keys-backup\nRestore them only if you generated them yourself.\n\nRestart any running Homebrew sshd to use the new host keys.\nSSH clients may report changed host keys. Verify the new fingerprints\nbefore updating their known_hosts entries.\n",
+   "compatibility_version": 1,
+   "desc": "OpenBSD freely-licensed SSH connectivity tools",
+   "executables": [
+    "scp",
+    "sftp",
+    "slogin",
+    "ssh",
+    "ssh-add",
+    "ssh-agent",
+    "ssh-keygen",
+    "ssh-keyscan",
+    "sshd"
+   ],
+   "homepage": "https://www.openssh.com/",
+   "license": "SSH-OpenSSH",
+   "post_install_steps": [
+    {
+     "path": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      }
+     ],
+     "type": "mkdir_p"
+    },
+    {
+     "paths": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-backup"
+      }
+     ],
+     "permissions": "0700",
+     "non_recursive": true,
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      }
+     ],
+     "type": "set_permissions"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_dsa_key"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_dsa_key",
+       "condition": "if_exists",
+       "id": "2"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_dsa_key.pub"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_dsa_key.pub",
+       "condition": "if_exists",
+       "id": "3"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_ecdsa_key"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_ecdsa_key",
+       "condition": "if_exists",
+       "id": "4"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_ecdsa_key.pub"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_ecdsa_key.pub",
+       "condition": "if_exists",
+       "id": "5"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_ed25519_key"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_ed25519_key",
+       "condition": "if_exists",
+       "id": "6"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_ed25519_key.pub"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_ed25519_key.pub",
+       "condition": "if_exists",
+       "id": "7"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_mldsa44_ed25519_key"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_mldsa44_ed25519_key",
+       "condition": "if_exists",
+       "id": "8"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_mldsa44_ed25519_key.pub"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_mldsa44_ed25519_key.pub",
+       "condition": "if_exists",
+       "id": "9"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_rsa_key"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_rsa_key",
+       "condition": "if_exists",
+       "id": "10"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "source": {
+      "base": "etc",
+      "path": "ssh/ssh_host_rsa_key.pub"
+     },
+     "target": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-backup"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      },
+      {
+       "base": "etc",
+       "path": "ssh/ssh_host_rsa_key.pub",
+       "condition": "if_exists",
+       "id": "11"
+      }
+     ],
+     "type": "move"
+    },
+    {
+     "path": {
+      "base": "var",
+      "path": "lib/openssh/host-keys-migrated-v1"
+     },
+     "guards": [
+      {
+       "base": "var",
+       "path": "lib/openssh/host-keys-migrated-v1",
+       "condition": "unless_exists",
+       "id": "1"
+      }
+     ],
+     "type": "touch"
+    },
+    {
+     "command": {
+      "base": "bin",
+      "path": "ssh-keygen"
+     },
+     "type": "run",
+     "args": [
+      "-A"
+     ]
+    }
+   ],
+   "stable_dependencies": [
+    "ldns",
+    "libfido2",
+    "openssl@4",
+    {
+     "pkgconf": ":build"
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     {
+      "mandoc": ":build"
+     }
+    ],
+    [
+     {
+      "lsof": ":test"
+     }
+    ],
+    [
+     "krb5"
+    ],
+    [
+     "libedit"
+    ],
+    [
+     "libxcrypt"
+    ]
+   ],
+   "stable_version": "10.6p2",
+   "bottle_cellar": "/opt/homebrew/Cellar",
+   "bottle_checksum": "5686aec4f22f807d68dc4cba6b22d32e86f0f41b5e93391a533b04bdb65ffb45",
+   "bottle_manifest_checksum": "ca11914d94051b41adf10ded7c9c887b7891367295139f1f501973e7c534a788"
+  },
+  "gcc": {
+   "aliases": [
+    "gcc@16",
+    "gfortran"
+   ],
+   "bottle_rebuild": 1,
+   "compatibility_version": 2,
+   "desc": "GNU compiler collection",
+   "executables": [
+    "c++-16",
+    "cpp-16",
+    "g++-16",
+    "gcc-16",
+    "gcc-ar-16",
+    "gcc-nm-16",
+    "gcc-ranlib-16",
+    "gcov-16",
+    "gcov-dump-16",
+    "gcov-tool-16",
+    "gfortran",
+    "gfortran-16",
+    "gm2",
+    "gm2-16",
+    "lto-dump-16",
+    "x86_64-pc-linux-gnu-c++-16",
+    "x86_64-pc-linux-gnu-g++-16",
+    "x86_64-pc-linux-gnu-gcc-16",
+    "x86_64-pc-linux-gnu-gcc-ar-16",
+    "x86_64-pc-linux-gnu-gcc-nm-16",
+    "x86_64-pc-linux-gnu-gcc-ranlib-16",
+    "x86_64-pc-linux-gnu-gfortran-16",
+    "x86_64-pc-linux-gnu-gm2-16"
+   ],
+   "homepage": "https://gcc.gnu.org/",
+   "license": {
+    "GPL-3.0-or-later": {
+     ":with": "GCC-exception-3.1"
+    }
+   },
+   "post_install_steps": [
+    {
+     "type": "configure_gcc_runtime"
+    }
+   ],
+   "pour_bottle_args": {
+    ":only_if": ":clt_installed"
+   },
+   "stable_dependencies": [
+    "gmp",
+    "isl",
+    "libmpc",
+    "mpfr",
+    "zstd",
+    {
+     "make": ":build"
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     {
+      "flex": ":build"
+     }
+    ],
+    [
+     {
+      "m4": ":build"
+     }
+    ]
+   ],
+   "stable_version": "16.2.0",
+   "versioned_formulae": [
+    "gcc@15",
+    "gcc@14",
+    "gcc@13",
+    "gcc@12",
+    "gcc@11",
+    "gcc@10",
+    "gcc@9"
+   ],
+   "bottle_cellar": "/opt/homebrew/Cellar",
+   "bottle_checksum": "add0ca0614da1d0047af8a71be683be40957096851f4c98ccd89e95b0c4f4fde",
+   "bottle_manifest_checksum": "bb3fe37119acff0561032af545f3077cd3486ac075b89fc88f1d45759ac6a669"
+  },
+  "glibc": {
+   "aliases": [
+    "glibc@2.39"
+   ],
+   "caveats": "The Homebrew's Glibc has been installed with the following executables:\n  $HOMEBREW_PREFIX/opt/glibc/bin/ldd\n  $HOMEBREW_PREFIX/opt/glibc/bin/ld.so\n  $HOMEBREW_PREFIX/opt/glibc/sbin/ldconfig\n\nBy default, Homebrew's linker will not search for the system's libraries. If you\nwant Homebrew to do so, run:\n\n  cp \"$HOMEBREW_PREFIX/etc/ld.so.conf.d/99-system-ld.so.conf.example\" \"$HOMEBREW_PREFIX/etc/ld.so.conf.d/99-system-ld.so.conf\"\n  brew postinstall glibc\n\nto append the system libraries to Homebrew's ld search paths. This is risky and\n**highly not recommended**, because it may cause linkage to Homebrew libraries\nmixed with system libraries.\n",
+   "desc": "GNU C Library",
+   "executables": [
+    "gencat",
+    "getconf",
+    "getent",
+    "iconv",
+    "iconvconfig",
+    "ld.so",
+    "ldconfig",
+    "ldd",
+    "locale",
+    "localedef",
+    "makedb",
+    "mtrace",
+    "nscd",
+    "pcprofiledump",
+    "pldd",
+    "sln",
+    "sotruss",
+    "sprof",
+    "tzselect",
+    "xtrace",
+    "zdump",
+    "zic"
+   ],
+   "homepage": "https://www.gnu.org/software/libc/",
+   "incompatible": true,
+   "keg_only_args": [
+    "it can shadow system glibc if linked"
+   ],
+   "license": {
+    ":all_of": [
+     "GPL-2.0-or-later",
+     "LGPL-2.1-or-later"
+    ]
+   },
+   "post_install_steps": [
+    {
+     "source": {
+      "path": "{{prefix}}/etc/ld.so.conf"
+     },
+     "target": {
+      "path": "{{etc}}/ld.so.conf"
+     },
+     "force": true,
+     "type": "symlink"
+    },
+    {
+     "paths": [
+      {
+       "path": "{{etc}}/ld.so.cache"
+      }
+     ],
+     "type": "remove"
+    },
+    {
+     "command": {
+      "base": "sbin",
+      "path": "ldconfig"
+     },
+     "type": "run"
+    },
+    {
+     "type": "configure_glibc_runtime"
+    }
+   ],
+   "revision": 2,
+   "stable_dependencies": [
+    "linux-headers@6.8",
+    ":linux"
+   ],
+   "stable_version": "2.39",
+   "versioned_formulae": [
+    "glibc@2.17",
+    "glibc@2.13"
+   ]
+  },
+  "git": {
+   "caveats": "The Tcl/Tk GUIs (e.g. gitk, git-gui) are now in the `git-gui` formula.\nSubversion interoperability (git-svn) is now in the `git-svn` formula.\n",
+   "compatibility_version": 1,
+   "desc": "Distributed revision control system",
+   "executables": [
+    "git",
+    "git-cvsserver",
+    "git-receive-pack",
+    "git-shell",
+    "git-upload-archive",
+    "git-upload-pack",
+    "scalar"
+   ],
+   "homepage": "https://git-scm.com",
+   "license": {
+    ":all_of": [
+     "GPL-2.0-only",
+     "GPL-2.0-or-later",
+     "LGPL-2.1-or-later",
+     "BSD-3-Clause",
+     "MIT"
+    ]
+   },
+   "stable_dependencies": [
+    "pcre2",
+    "gettext",
+    {
+     "gettext": ":build"
+    },
+    {
+     "pkgconf": ":build"
+    }
+   ],
+   "stable_uses_from_macos": [
+    [
+     "curl"
+    ],
+    [
+     "expat"
+    ]
+   ],
+   "stable_version": "2.98.0",
+   "bottle_cellar": "/opt/homebrew/Cellar",
+   "bottle_checksum": "ec38d88dcd5033785acda12e1f02c5615adebf77ddda8b7db01ef4bcef399666",
+   "bottle_manifest_checksum": "2f35d5c5cd67491303319d451cf37ccf35339c798508d5d6b4dee4a309d6ad06"
+  },
+  "hello": {
+   "bottle_rebuild": 1,
+   "desc": "Program providing model for GNU coding standards and practices",
+   "executables": [
+    "hello"
+   ],
+   "homepage": "https://www.gnu.org/software/hello/",
+   "license": "GPL-3.0-or-later",
+   "stable_version": "2.12.3",
+   "bottle_checksum": "ae6237e3001bd354783f469d754cee875ee9828910461b85a5803f5990213dde",
+   "bottle_manifest_checksum": "209bb271c16915ba08043303f55f4aa58b57c45c58be9af62c1d59b9fff1808a"
+  }
+ },
+ "formula_aliases": {
+  "bazel@9": "bazel",
+  "gcc@16": "gcc",
+  "gfortran": "gcc",
+  "glibc@2.39": "glibc",
+  "openssl": "openssl@4",
+  "python": "python@3.15",
+  "python3": "python@3.15",
+  "python@3": "python@3.15"
+ },
+ "formula_renames": {
+  "glib-utils": "glib",
+  "wcurl": "curl"
+ },
+ "formula_tap_migrations": {
+  "azure-cli": "homebrew/cask"
+ }
+}

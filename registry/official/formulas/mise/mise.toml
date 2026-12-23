@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "mise"
-version = "2026.11.16"
+version = "2026.12.5"
 description = "Dev tools, environment variables and tasks in one tool"
 homepage = "https://mise.jdx.dev"
 repository = "https://github.com/jdx/mise"
@@ -16,29 +16,29 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/jdx/mise/releases/download/v2026.11.16/mise-v2026.11.16-macos-arm64.tar.gz"
-sha256 = "17c8444be468dae723e2f795fb34fa4ee5b6c047971b5698823ba0d9fa1b6694"
+url = "https://github.com/jdx/mise/releases/download/v2026.12.5/mise-v2026.12.5-macos-arm64.tar.gz"
+sha256 = "9cef44fe9ea5941a6374e189cecfc805c0017ddf871fea138bb0e6f658e3978a"
 strip_components = 1
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/jdx/mise/releases/download/v2026.11.16/mise-v2026.11.16-macos-x64.tar.gz"
-sha256 = "9de9a3036a8e662748e8874c0c1b2db5daf716bfaeddd50135ac68aa9c95a4bb"
+url = "https://github.com/jdx/mise/releases/download/v2026.12.5/mise-v2026.12.5-macos-x64.tar.gz"
+sha256 = "542f7eb2c9d25b66895bb19d2c885fa0af4e4a4b599e2d500522e56bf89a3ac0"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/jdx/mise/releases/download/v2026.11.16/mise-v2026.11.16-linux-x64-musl.tar.gz"
-sha256 = "ff11b3841eee23256bbb957da0dcfa6bbba99fac81db38f34ce8de5baf0d0733"
+url = "https://github.com/jdx/mise/releases/download/v2026.12.5/mise-v2026.12.5-linux-x64-musl.tar.gz"
+sha256 = "1a1413b809cc756184053f8e589b3d92acbcae04e447946fc217b64d5d46ea1f"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/jdx/mise/releases/download/v2026.11.16/mise-v2026.11.16-linux-arm64-musl.tar.gz"
-sha256 = "016f262537e1dbef4802650153084cfc669a15119f60edb5cf7125969508a543"
+url = "https://github.com/jdx/mise/releases/download/v2026.12.5/mise-v2026.12.5-linux-arm64-musl.tar.gz"
+sha256 = "257420de4374d9ff6510f7994517e5c89a49d9b70535e75890e3a4feef5681c8"
 strip_components = 1
 
 [install]

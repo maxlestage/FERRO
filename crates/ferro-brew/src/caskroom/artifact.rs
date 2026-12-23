@@ -1,0 +1,1323 @@
+//! What a cask puts on the machine, read from what Homebrew publishes (`{"app":
+//! ["X.app"]}`) or from its receipt, and put in its place.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::run::{Answer, Call, find, quoted, system_path};
+use super::{Context, Work, container, record, uninstall};
+use crate::fs::{failed, is_executable, is_link, is_real_dir, normalize, present, resolved};
+use crate::{BrewError, glob};
+
+/// A kind of file with a place of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Kind {
+    pub stanza: &'static str,
+    /// For the user.
+    pub name: &'static str,
+    /// The entry of `config.json` that says where they go.
+    place: Option<&'static str>,
+}
+
+const fn kind(stanza: &'static str, name: &'static str, place: &'static str) -> Kind {
+    Kind {
+        stanza,
+        name,
+        place: Some(place),
+    }
+}
+
+/// Those that are moved to their place.
+const MOVED: [Kind; 18] = [
+    kind("app", "application", "appdir"),
+    kind("suite", "suite of applications", "appdir"),
+    kind("app_image", "AppImage", "appimagedir"),
+    kind("font", "font", "fontdir"),
+    kind("qlplugin", "Quick Look plugin", "qlplugindir"),
+    kind("mdimporter", "Spotlight plugin", "mdimporterdir"),
+    kind("prefpane", "preference pane", "prefpanedir"),
+    kind("screen_saver", "screen saver", "screen_saverdir"),
+    kind("service", "service", "servicedir"),
+    kind("dictionary", "dictionary", "dictionarydir"),
+    kind("colorpicker", "color picker", "colorpickerdir"),
+    kind("input_method", "input method", "input_methoddir"),
+    kind("internet_plugin", "Internet plugin", "internet_plugindir"),
+    kind(
+        "audio_unit_plugin",
+        "Audio Unit plugin",
+        "audio_unit_plugindir",
+    ),
+    kind("vst_plugin", "VST plugin", "vst_plugindir"),
+    kind("vst3_plugin", "VST3 plugin", "vst3_plugindir"),
+    kind("keyboard_layout", "keyboard layout", "keyboard_layoutdir"),
+    Kind {
+        stanza: "artifact",
+        name: "file",
+        place: None,
+    },
+];
+
+/// Those a link leads to, with the directory of the prefix the link is in.
+const LINKED: [Kind; 6] = [
+    kind("binary", "command", "bin"),
+    kind("manpage", "manual page", "share/man"),
+    kind(
+        "bash_completion",
+        "completion for Bash",
+        "etc/bash_completion.d",
+    ),
+    kind(
+        "zsh_completion",
+        "completion for Zsh",
+        "share/zsh/site-functions",
+    ),
+    kind(
+        "fish_completion",
+        "completion for fish",
+        "share/fish/vendor_completions.d",
+    ),
+    kind(
+        "pwsh_completion",
+        "completion for PowerShell",
+        "share/pwsh/completions",
+    ),
+];
+
+const WRAPPER: Kind = kind("command_wrapper", "command", "bin");
+
+/// When the steps of a cask are done.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Phase {
+    Preflight,
+    Postflight,
+    UninstallPreflight,
+    UninstallPostflight,
+}
+
+/// A program a cask has run, to install or remove something.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Script {
+    pub executable: String,
+    pub args: Vec<String>,
+    pub input: String,
+    pub sudo: bool,
+    pub must_succeed: bool,
+}
+
+/// Completions a program writes itself.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Generated {
+    command: Vec<String>,
+    base_name: String,
+    format: Option<String>,
+    shells: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum Artifact<'a> {
+    /// At `target`; at `source`, in the Caskroom, a link to it.
+    Moved {
+        kind: Kind,
+        source: PathBuf,
+        target: PathBuf,
+    },
+    Linked {
+        kind: Kind,
+        source: PathBuf,
+        target: PathBuf,
+        /// Of a command written by the cask, which is then at `source`.
+        content: Option<(String, u32)>,
+    },
+    Written {
+        path: PathBuf,
+        content: String,
+    },
+    Completions(Generated),
+    Pkg {
+        path: PathBuf,
+        untrusted: bool,
+        choices: Option<&'a Value>,
+    },
+    Installer(Script),
+    /// One the user has to open.
+    Manual(PathBuf),
+    Steps {
+        phase: Phase,
+        steps: Vec<&'a Value>,
+    },
+    Uninstall(&'a Value),
+    Zap(&'a Value),
+    Nothing,
+}
+
+/// Where the files of a cask are and are read from.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Site<'a> {
+    pub token: &'a str,
+    pub version: &'a str,
+    pub only_path: Option<&'a str>,
+}
+
+/// What went wrong, for the user.
+pub(super) type Attempt<T = ()> = Result<T, String>;
+
+/// A value of the catalog that is a text or a list of them.
+pub(super) fn texts(value: &Value) -> Vec<&str> {
+    match value {
+        Value::String(text) => vec![text],
+        Value::Array(items) => items.iter().flat_map(texts).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn odd(artifact: &Value) -> String {
+    format!("this version of FERRO does not understand `{artifact}`")
+}
+
+/// The name without what follows its last dot.
+fn stem(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
+}
+
+/// The section of a manual page: `x.1`, `x.1.gz`.
+fn section(name: &str) -> Option<&str> {
+    let name = name.strip_suffix(".gz").unwrap_or(name);
+    let (_, section) = name.rsplit_once('.')?;
+    let known = matches!(section.as_bytes(), [b'1'..=b'8' | b'n' | b'l']);
+    known.then_some(section)
+}
+
+/// The name of a completion where the shell looks for it.
+fn completion(stanza: &str, name: &str) -> String {
+    match stanza {
+        "bash_completion" => stem(name).to_owned(),
+        "zsh_completion" if !name.starts_with('_') => format!("_{}", stem(name)),
+        "fish_completion" if !name.ends_with(".fish") => format!("{}.fish", stem(name)),
+        "pwsh_completion" if !(name.starts_with('_') && name.ends_with(".ps1")) => {
+            format!("_{}.ps1", stem(name))
+        }
+        _ => name.to_owned(),
+    }
+}
+
+/// Whether a path of the catalog stays where it says.
+fn straight(path: &str) -> bool {
+    !path.is_empty() && !path.contains('\0') && path.split('/').all(|part| part != "..")
+}
+
+impl<'a> Artifact<'a> {
+    /// Reads one, with its paths. An unknown one is an error: what is installed would
+    /// not be all there is.
+    pub(super) fn read(
+        context: &Context<'_>,
+        site: Site<'_>,
+        artifact: &'a Value,
+    ) -> Attempt<Artifact<'a>> {
+        let map = artifact.as_object().ok_or_else(|| odd(artifact))?;
+        let mut stanzas = map.iter().filter(|(key, _)| *key != "target");
+        let (stanza, value) = stanzas.next().ok_or_else(|| odd(artifact))?;
+        if stanzas.next().is_some() {
+            return Err(odd(artifact));
+        }
+        let staged = context.staged(site.token, site.version);
+        let steps = |phase| {
+            let groups = value.as_array().into_iter().flatten();
+            let steps = groups.flat_map(|g| g.get("steps").and_then(Value::as_array).into_iter());
+            Ok(Artifact::Steps {
+                phase,
+                steps: steps.flatten().collect(),
+            })
+        };
+        let items = value.as_array().map_or(&[][..], Vec::as_slice);
+        let options = items.iter().find(|item| item.is_object());
+        let option = |key: &str| options.and_then(|o| o.get(key)?.as_str());
+        let first = items.first().and_then(Value::as_str);
+        match stanza.as_str() {
+            "uninstall" => return Ok(Artifact::Uninstall(value)),
+            "zap" => return Ok(Artifact::Zap(value)),
+            "stage_only" => return Ok(Artifact::Nothing),
+            "preflight_steps" => return steps(Phase::Preflight),
+            "postflight_steps" => return steps(Phase::Postflight),
+            "uninstall_preflight_steps" => return steps(Phase::UninstallPreflight),
+            "uninstall_postflight_steps" => return steps(Phase::UninstallPostflight),
+            "preflight" | "postflight" | "uninstall_preflight" | "uninstall_postflight" => {
+                return Err("it has code only Homebrew can run".to_owned());
+            }
+            "installer" => {
+                let value = options.ok_or_else(|| odd(artifact))?;
+                if let Some(manual) = value.get("manual").and_then(Value::as_str) {
+                    let manual = context.replaced(manual);
+                    return match straight(&manual) {
+                        true => Ok(Artifact::Manual(staged.join(manual))),
+                        false => Err(odd(artifact)),
+                    };
+                }
+                let script = value.get("script").and_then(|script| match script {
+                    // `script: "x", args: […]`
+                    Value::String(_) if value.get("args").is_some() => {
+                        let mut script = Script::read(context, value)?;
+                        script.executable = context.replaced(value.get("script")?.as_str()?);
+                        Some(script)
+                    }
+                    script => Script::read(context, script),
+                });
+                return script.map(Artifact::Installer).ok_or_else(|| odd(artifact));
+            }
+            _ => {}
+        }
+        let first = context.replaced(first.ok_or_else(|| odd(artifact))?);
+        let target = option("target")
+            .filter(|t| !t.is_empty())
+            .map(|t| context.replaced(t));
+        if !straight(&first) || target.as_deref().is_some_and(|t| !straight(t)) {
+            return Err(format!("the path in `{artifact}` is not one it may use"));
+        }
+        let base = match site.only_path {
+            Some(only) => staged.join(only),
+            None => staged.clone(),
+        };
+        let source = normalize(&base.join(&first));
+        let name = |path: &str| -> String {
+            let path = path.trim_end_matches('/');
+            path.rsplit('/').next().unwrap_or(path).to_owned()
+        };
+        // `home` and absolute targets win over the directory of the kind.
+        let at = |directory: &Path, name: &str| {
+            normalize(&directory.join(record::expand(name, context.home)))
+        };
+        if let Some(kind) = MOVED.iter().find(|kind| kind.stanza == stanza) {
+            let target = target.unwrap_or_else(|| name(&first));
+            let directory = match kind.place {
+                Some(place) => context.places.get(place).ok_or_else(|| {
+                    format!("it has a {}, which this system has no place for", kind.name)
+                })?,
+                None => PathBuf::new(),
+            };
+            let target = at(&directory, &target);
+            let inside = source != staged && source.starts_with(&staged);
+            if !target.is_absolute() || !(inside || source.starts_with(context.appdir())) {
+                return Err(odd(artifact));
+            }
+            if context.protected(&target) {
+                return Err(format!("it would replace {}", target.display()));
+            }
+            return Ok(Artifact::Moved {
+                kind: *kind,
+                source,
+                target,
+            });
+        }
+        if let Some(kind) = LINKED.iter().find(|kind| kind.stanza == stanza) {
+            let mut directory = context.prefix.root().join(kind.place.unwrap_or_default());
+            let target = match kind.stanza {
+                "binary" => target.unwrap_or_else(|| name(&first)),
+                "manpage" => {
+                    let page = name(&first);
+                    let section = section(&page)
+                        .ok_or_else(|| format!("`{page}` does not say its section"))?;
+                    directory.push(format!("man{section}"));
+                    page
+                }
+                stanza => completion(stanza, &name(&target.unwrap_or(first))),
+            };
+            return Ok(Artifact::Linked {
+                kind: *kind,
+                source,
+                target: at(&directory, &target),
+                content: None,
+            });
+        }
+        match stanza.as_str() {
+            "command_wrapper" => {
+                let command = name(&first);
+                if command != first {
+                    return Err(odd(artifact));
+                }
+                let content = wrapper(context, options).ok_or_else(|| odd(artifact))?;
+                let bin = context.prefix.root().join("bin");
+                Ok(Artifact::Linked {
+                    kind: WRAPPER,
+                    source: staged.join(".homebrew-command-wrappers").join(&command),
+                    target: at(&bin, &target.unwrap_or(command)),
+                    content: Some(content),
+                })
+            }
+            "generated_script" => match option("content") {
+                Some(content) if source.starts_with(&staged) => Ok(Artifact::Written {
+                    path: source,
+                    content: context.replaced(content),
+                }),
+                _ => Err(odd(artifact)),
+            },
+            "generate_completions_from_executable" => {
+                let command: Vec<String> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|word| context.replaced(word))
+                    .collect();
+                let shells = options.and_then(|o| o.get("shells")).map(texts);
+                let format = option("shell_parameter_format").map(str::to_owned);
+                if option("base_name").is_some_and(|name| name.contains('/')) {
+                    return Err(odd(artifact));
+                }
+                Ok(Artifact::Completions(Generated {
+                    base_name: option("base_name").map_or_else(|| name(&first), str::to_owned),
+                    shells: match shells {
+                        Some(shells) => shells.into_iter().map(str::to_owned).collect(),
+                        None => ["bash", "zsh", "fish"].map(str::to_owned).to_vec(),
+                    },
+                    command,
+                    format,
+                }))
+            }
+            "pkg" => Ok(Artifact::Pkg {
+                path: source,
+                untrusted: options.and_then(|o| o.get("allow_untrusted")) == Some(&true.into()),
+                choices: options.and_then(|o| o.get("choices")),
+            }),
+            unknown => Err(format!(
+                "it has a `{unknown}`, which this version of FERRO does not know"
+            )),
+        }
+    }
+}
+
+impl Script {
+    /// `{"executable": "x", "args": ["y"], "sudo": true}`, or its name alone.
+    pub(super) fn read(context: &Context<'_>, value: &Value) -> Option<Script> {
+        let flag = |key: &str, default| value.get(key).map_or(default, |v| *v == Value::Bool(true));
+        let list = |key: &str| -> Vec<String> {
+            let words = value.get(key).map(texts).unwrap_or_default();
+            words
+                .into_iter()
+                .map(|word| context.replaced(word))
+                .collect()
+        };
+        let executable = value
+            .as_str()
+            .or_else(|| value.get("executable")?.as_str())
+            .or_else(|| value.get("script")?.as_str())?;
+        Some(Script {
+            executable: context.replaced(executable),
+            args: list("args"),
+            input: list("input").concat(),
+            sudo: flag("sudo", false),
+            must_succeed: flag("must_succeed", true),
+        })
+    }
+
+    /// Where it is: in what the cask has, or on the machine.
+    pub(super) fn path(&self, context: &Context<'_>, staged: &Path) -> Option<PathBuf> {
+        let path = record::expand(&self.executable, context.home);
+        let own = staged.join(&path);
+        if own.exists() {
+            return Some(own);
+        }
+        let name = self.executable.as_str();
+        (!name.contains('/')).then(|| find(name, system_path()))?
+    }
+
+    pub(super) fn call(&self, context: &Context<'_>, path: &Path) -> Call {
+        let root = context.prefix.root().display();
+        Call {
+            env: vec![(
+                "PATH".to_owned(),
+                format!("{root}/bin:{root}/sbin:/usr/bin:/bin:/usr/sbin:/sbin"),
+            )],
+            ..Call::new(path)
+                .args(&self.args)
+                .input(self.input.as_str())
+                .root(self.sudo)
+        }
+    }
+}
+
+/// The text of a command that starts another, and its mode.
+fn wrapper(context: &Context<'_>, options: Option<&Value>) -> Option<(String, u32)> {
+    let options = options?;
+    if let Some(content) = options.get("content").and_then(Value::as_str) {
+        return Some((context.replaced(content), 0o755));
+    }
+    let executable = context.replaced(options.get("executable")?.as_str()?);
+    let mut text = "#!/bin/bash\n".to_owned();
+    for (name, value) in options
+        .get("env")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let value = match value {
+            Value::String(value) => context.replaced(value),
+            value => value.to_string(),
+        };
+        text.push_str(&format!("{name}=\"{value}\" "));
+    }
+    let args = options.get("args").map(texts).unwrap_or_default();
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| quoted(&context.replaced(arg)))
+        .collect();
+    text.push_str(&format!(
+        "exec \"{executable}\" {} \"$@\"\n",
+        args.join(" ")
+    ));
+    Some((text, 0o555))
+}
+
+/// What is where something is to go.
+enum Found {
+    Nothing,
+    /// Already as it should be.
+    Same,
+    /// Of this cask, but another one.
+    Ours,
+    /// Of a formula, which keeps it: as Homebrew does, the cask is installed without.
+    Formula(String),
+    /// Nobody said it could be replaced.
+    Other(Option<String>),
+}
+
+fn found(context: &Context<'_>, token: &str, source: &Path, target: &Path) -> Found {
+    if !present(target) {
+        return Found::Nothing;
+    }
+    let owner = context.owner(target);
+    if is_link(target) {
+        let leads = resolved(target);
+        if leads == source {
+            return Found::Same;
+        }
+        match owner {
+            Some((name, true)) if name == token => return Found::Ours,
+            Some((name, false)) if leads.exists() => return Found::Formula(name),
+            _ => {}
+        }
+    }
+    Found::Other(context.owner(target).map(|(name, _)| name))
+}
+
+fn occupied(token: &str, target: &Path, owner: Option<String>) -> BrewError {
+    BrewError::Occupied {
+        name: token.to_owned(),
+        path: target.display().to_string(),
+        owner,
+    }
+}
+
+/// Whether the place of each thing is free, before anything is downloaded; the same is
+/// looked at again when it is installed. `replaced`: what an older version put there,
+/// which will leave.
+pub(super) fn check(
+    context: &Context<'_>,
+    token: &str,
+    artifact: &Artifact<'_>,
+    adopt: bool,
+    replaced: &[PathBuf],
+) -> Result<(), BrewError> {
+    let unavailable = |reason: String| BrewError::Unavailable {
+        name: token.to_owned(),
+        reason,
+    };
+    match artifact {
+        Artifact::Moved {
+            source,
+            target,
+            kind,
+        } => {
+            if !replaced.contains(target) && present(target) && !adopt {
+                let owner = match found(context, token, source, target) {
+                    Found::Other(owner) => owner,
+                    Found::Formula(name) => Some(name),
+                    _ => None,
+                };
+                return Err(occupied(token, target, owner));
+            }
+            if !writable(target.parent().unwrap_or(target)) {
+                return Err(unavailable(format!(
+                    "its {} goes in {}, which only an administrator can change",
+                    kind.name,
+                    target.parent().unwrap_or(target).display()
+                )));
+            }
+            Ok(())
+        }
+        Artifact::Linked { source, target, .. } if !replaced.contains(target) => {
+            match found(context, token, source, target) {
+                Found::Other(owner) => Err(occupied(token, target, owner)),
+                _ => Ok(()),
+            }
+        }
+        Artifact::Pkg { path, .. } if !context.administrator => Err(BrewError::NeedsRoot {
+            reason: format!("{token} has a package of macOS, which only an administrator installs"),
+            commands: vec![pkg(path, false).shown()],
+        }),
+        Artifact::Installer(script) if !context.vendor_programs => Err(unavailable(format!(
+            "it is installed by a program of its own (`{}`), which was not allowed to run",
+            script.executable
+        ))),
+        Artifact::Installer(script) if script.sudo && !context.administrator => {
+            Err(unavailable(format!(
+                "its installer (`{}`) must run as the administrator",
+                script.executable
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether something can be put in a directory, or in the one it will be made in.
+pub(super) fn writable(directory: &Path) -> bool {
+    let mut at = directory;
+    while !at.is_dir() {
+        match at.parent() {
+            Some(parent) if !present(at) => at = parent,
+            _ => return false,
+        }
+    }
+    // What the mode says is not enough: access lists, a disk that is read-only.
+    // One name, so that what an interruption leaves is removed by the next one.
+    let probe = at.join(".ferro-write-test");
+    let made = match fs::File::create_new(&probe) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => return false,
+        made => made.is_ok(),
+    };
+    fs::remove_file(&probe).map_or_else(
+        |error| made || error.kind() == ErrorKind::NotFound,
+        |()| true,
+    )
+}
+
+/// Removes a link as the administrator.
+fn unlink(path: &Path) -> Call {
+    Call::new("/bin/rm").args(["-f".as_ref(), "--".as_ref(), path])
+}
+
+fn pkg(path: &Path, untrusted: bool) -> Call {
+    let call = Call::new("/usr/sbin/installer")
+        .args(["-pkg".as_ref(), path, "-target".as_ref(), "/".as_ref()])
+        .root(true);
+    if untrusted {
+        call.args(["-allowUntrusted"])
+    } else {
+        call
+    }
+}
+
+impl Work<'_> {
+    /// Puts one thing in place. The bundles whose directory an older version left, to
+    /// be filled again, are in `kept`.
+    pub(super) fn install(
+        &mut self,
+        artifact: &Artifact<'_>,
+        adopt: bool,
+        updates_itself: bool,
+        kept: &[PathBuf],
+    ) -> Result<(), BrewError> {
+        let early = match artifact {
+            Artifact::Pkg { .. } | Artifact::Installer(_) => true,
+            Artifact::Moved { target, .. } | Artifact::Linked { target, .. } => {
+                self.in_the_way(target)
+            }
+            _ => false,
+        };
+        if early && self.upgrade {
+            self.settle()?;
+        }
+        match artifact {
+            Artifact::Moved {
+                kind,
+                source,
+                target,
+            } => {
+                if !present(source) {
+                    return Err(self.refused(format!(
+                        "the {} `{}` is not in what was downloaded",
+                        kind.name,
+                        source
+                            .strip_prefix(&self.staged)
+                            .unwrap_or(source)
+                            .display()
+                    )));
+                }
+                if kind.stanza == "app" {
+                    open_to_all(source, !target.starts_with(self.context.home))
+                        .map_err(failed("change the permissions of", source))?;
+                }
+                if kind.stanza == "app_image" {
+                    executable(source)?;
+                }
+                if kept.contains(target) && is_real_dir(target) {
+                    self.refill(source, target)?;
+                } else if present(target) {
+                    self.adopt(source, target, adopt, updates_itself)?;
+                } else {
+                    self.make_parent(target)?;
+                    let moved = self.journal.rename(source, target);
+                    moved.map_err(|e| self.context.denied(target, "move", e))?;
+                }
+                self.link(target, source)?;
+                self.placed.push((kind.stanza, target.clone()));
+                Ok(())
+            }
+            Artifact::Linked {
+                kind,
+                source,
+                target,
+                content,
+            } => {
+                if let Some((content, mode)) = content {
+                    self.write(source, content, *mode)?;
+                }
+                if !source.exists() {
+                    return Err(self.refused(format!(
+                        "the {} `{}` is not in what was downloaded",
+                        kind.name,
+                        source
+                            .strip_prefix(&self.staged)
+                            .unwrap_or(source)
+                            .display()
+                    )));
+                }
+                if kind.stanza == "binary" && source.is_file() && !is_executable(source) {
+                    executable(source)?;
+                }
+                self.link_command(kind, source, target)
+            }
+            Artifact::Written { path, content } => self.write(path, content, 0o755),
+            Artifact::Completions(generated) => {
+                self.generate(generated);
+                Ok(())
+            }
+            Artifact::Pkg {
+                path,
+                untrusted,
+                choices,
+            } => {
+                let mut call = pkg(path, *untrusted);
+                if !path.exists() {
+                    return Err(self.refused(format!(
+                        "the package `{}` is not in what was downloaded",
+                        path.strip_prefix(&self.staged).unwrap_or(path).display()
+                    )));
+                }
+                if let Some(choices) =
+                    choices.filter(|c| c.as_array().is_none_or(|c| !c.is_empty()))
+                {
+                    let file = self.aside.join("choices.xml");
+                    fs::write(&file, plist(choices)).map_err(failed("write", &file))?;
+                    call = call.args(["-applyChoiceChangesXML".as_ref(), file.as_path()]);
+                }
+                let user = self.context.user.to_owned();
+                let names = ["LOGNAME", "USER", "USERNAME"];
+                call.env = names.map(|name| (name.to_owned(), user.clone())).to_vec();
+                self.context.must(&call).map(drop)
+            }
+            Artifact::Installer(script) => {
+                let path = script.path(self.context, &self.staged).ok_or_else(|| {
+                    self.refused(format!(
+                        "its installer `{}` is not there",
+                        script.executable
+                    ))
+                })?;
+                if path.starts_with(&self.staged) {
+                    executable(&path)?;
+                }
+                self.context
+                    .must(&script.call(self.context, &path))
+                    .map(drop)
+            }
+            Artifact::Manual(path) => {
+                self.notes.push(format!(
+                    "{} only has an installer to open yourself:\n  {}",
+                    self.token,
+                    Call::new("open").args([path]).shown()
+                ));
+                Ok(())
+            }
+            Artifact::Steps { .. }
+            | Artifact::Uninstall(_)
+            | Artifact::Zap(_)
+            | Artifact::Nothing => Ok(()),
+        }
+    }
+
+    pub(super) fn refused(&self, reason: String) -> BrewError {
+        BrewError::Unavailable {
+            name: self.token.to_owned(),
+            reason,
+        }
+    }
+
+    fn make_parent(&mut self, target: &Path) -> Result<(), BrewError> {
+        let parent = target.parent().unwrap_or(target);
+        self.journal
+            .create_dir_all(parent)
+            .map_err(failed("create", parent))
+    }
+
+    fn write(&mut self, path: &Path, content: &str, mode: u32) -> Result<(), BrewError> {
+        self.make_parent(path)?;
+        self.journal
+            .write(path, content.as_bytes())
+            .and_then(|()| fs::set_permissions(path, fs::Permissions::from_mode(mode)))
+            .map_err(failed("write", path))
+    }
+
+    fn link(&mut self, source: &Path, target: &Path) -> Result<(), BrewError> {
+        self.journal
+            .symlink(source, target)
+            .map_err(failed("link", target))
+    }
+
+    /// Puts the content of a bundle in the directory an older version had: macOS
+    /// forgets what the user allowed an application whose directory goes away.
+    fn refill(&mut self, source: &Path, target: &Path) -> Result<(), BrewError> {
+        let mut children: Vec<PathBuf> = fs::read_dir(source)
+            .and_then(|entries| entries.map(|e| e.map(|e| e.path())).collect())
+            .map_err(failed("read", source))?;
+        children.sort();
+        for child in children {
+            let to = target.join(child.file_name().unwrap_or_default());
+            let moved = self.journal.rename(&child, &to);
+            moved.map_err(|e| self.context.denied(target, "change", e))?;
+        }
+        if !self.context.linux {
+            container::copy_quarantine(self.context, source, target);
+        }
+        self.journal
+            .remove(source)
+            .map_err(failed("remove", source))
+    }
+
+    /// Takes over what the user had installed by hand, when it is the same.
+    fn adopt(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        adopt: bool,
+        updates_itself: bool,
+    ) -> Result<(), BrewError> {
+        let owner = self.context.owner(target).map(|(name, _)| name);
+        if !adopt || is_link(target) || owner.is_some() {
+            return Err(occupied(self.token, target, owner));
+        }
+        if let Err(difference) = same(self.context, source, target, updates_itself) {
+            return Err(BrewError::Refused(format!(
+                "{} cannot be taken over by {}: {difference}",
+                target.display(),
+                self.token
+            )));
+        }
+        self.adopted.push(target.to_path_buf());
+        self.journal
+            .remove(source)
+            .map_err(failed("remove", source))
+    }
+
+    fn link_command(&mut self, kind: &Kind, source: &Path, target: &Path) -> Result<(), BrewError> {
+        // The link of the older version, which the administrator is to remove.
+        let leaving = self.unlinked.iter().any(|path| path == target);
+        let parent = target.parent().unwrap_or(target);
+        // `/usr/local/bin`, which belongs to the administrator.
+        let closed = !target.starts_with(self.context.prefix.root()) && !writable(parent);
+        match found(self.context, self.token, source, target) {
+            Found::Same if leaving => {
+                let removal = unlink(target).root(true);
+                self.later.retain(|(call, _)| *call != removal);
+                self.unlinked.retain(|path| path != target);
+                return Ok(());
+            }
+            Found::Same => return Ok(()),
+            _ if leaving => {}
+            Found::Ours if closed => self.later(unlink(target), false),
+            Found::Formula(name) => {
+                self.notes.push(format!(
+                    "the {} {} stays the one of {name}",
+                    kind.name,
+                    target.display()
+                ));
+                return Ok(());
+            }
+            Found::Other(owner) => return Err(occupied(self.token, target, owner)),
+            Found::Ours => self
+                .journal
+                .remove(target)
+                .map_err(failed("remove", target))?,
+            Found::Nothing => {}
+        }
+        if closed {
+            if !parent.is_dir() {
+                let make = Call::new("/bin/mkdir").args(["-p".as_ref(), parent]);
+                self.later(make, false);
+            }
+            let link = Call::new("/bin/ln").args(["-n", "-s", "--"]);
+            self.later(link.args([source, target]), false);
+            return Ok(());
+        }
+        self.make_parent(target)?;
+        self.link(source, target)
+    }
+
+    /// Has a program of the cask write its completions. Without them it works as well:
+    /// a failure is only told.
+    fn generate(&mut self, generated: &Generated) {
+        let program = generated.command.first().map_or("", String::as_str);
+        let own = self.staged.join(program);
+        for shell in &generated.shells {
+            let stanza = format!("{shell}_completion");
+            let Some(kind) = LINKED.iter().find(|kind| kind.stanza == stanza) else {
+                continue;
+            };
+            let place = kind.place.unwrap_or_default();
+            let name = completion(kind.stanza, &generated.base_name);
+            let target = self.context.prefix.root().join(place).join(name);
+            let mut call = Call::new(if own.exists() {
+                &own
+            } else {
+                Path::new(program)
+            })
+            .args(&generated.command[1..])
+            .within(Duration::from_secs(10));
+            call.clean = true;
+            call.env = vec![
+                (
+                    "PATH".to_owned(),
+                    "/usr/bin:/bin:/usr/sbin:/sbin".to_owned(),
+                ),
+                // Not the user's: nothing of theirs is to be read or written.
+                ("HOME".to_owned(), self.aside.display().to_string()),
+                ("SHELL".to_owned(), shell.clone()),
+            ];
+            parameter(&mut call, generated.format.as_deref(), shell, program);
+            let answer = match self.context.runner.run(&call) {
+                Ok(answer) if answer.success && !answer.stdout.trim().is_empty() => Ok(answer),
+                Ok(Answer { success: true, .. }) => Err("it wrote nothing".to_owned()),
+                Ok(answer) => Err(answer.problem()),
+                Err(error) => Err(error.to_string()),
+            };
+            let free = !present(&target) || self.replaced.contains(&target);
+            let result = answer.and_then(|answer| match free {
+                true => self
+                    .write(&target, &answer.stdout, 0o644)
+                    .map_err(|e| e.to_string()),
+                false => Err(format!("{} is there already", target.display())),
+            });
+            if let Err(problem) = result {
+                self.notes
+                    .push(format!("no {} for `{program}`: {problem}", kind.name));
+            }
+        }
+    }
+
+    /// Takes one thing away, before the directory of the cask is. `keep`: directories of
+    /// bundles that the next version fills again.
+    pub(super) fn remove(
+        &mut self,
+        artifact: &Artifact<'_>,
+        keep: &[PathBuf],
+    ) -> Result<(), BrewError> {
+        match artifact {
+            Artifact::Moved {
+                source,
+                target,
+                kind,
+            } => {
+                if kind.stanza == "app_image" {
+                    self.remove_desktop_entries()?;
+                }
+                if !present(target) {
+                    self.notes
+                        .push(format!("{} was not there any more", target.display()));
+                    return Ok(());
+                }
+                // Older versions of Homebrew linked an AppImage instead of moving it.
+                let theirs = is_link(target) && resolved(target) == *source;
+                if !theirs && !(is_link(source) && resolved(source) == *target) {
+                    self.notes.push(format!(
+                        "{} stays: it is not what {} put there",
+                        target.display(),
+                        self.token
+                    ));
+                    return Ok(());
+                }
+                if self.context.protected(target) {
+                    return Err(BrewError::Refused(format!(
+                        "{} is a place of the system: {} cannot be what put it there",
+                        target.display(),
+                        self.token
+                    )));
+                }
+                if !keep.contains(target) || !is_real_dir(target) || !writable(target) {
+                    return self.take_away(target);
+                }
+                let aside = self.aside.join(format!("bundle-{}", self.placed.len()));
+                self.placed.push((kind.stanza, target.clone()));
+                fs::create_dir_all(&aside).map_err(failed("create", &aside))?;
+                let children: Vec<PathBuf> = fs::read_dir(target)
+                    .and_then(|entries| entries.map(|e| e.map(|e| e.path())).collect())
+                    .map_err(failed("read", target))?;
+                for child in children {
+                    let to = aside.join(child.file_name().unwrap_or_default());
+                    let moved = self.journal.rename(&child, &to);
+                    moved.map_err(|e| self.context.denied(target, "change", e))?;
+                }
+                Ok(())
+            }
+            Artifact::Linked { source, target, .. } => {
+                let ours = is_link(target)
+                    && (resolved(target) == *source
+                        || matches!(self.context.owner(target), Some((name, true)) if name == self.token));
+                if !ours {
+                    if present(target) && !matches!(self.context.owner(target), Some((_, false))) {
+                        self.notes.push(format!(
+                            "{} stays: it is not what {} put there",
+                            target.display(),
+                            self.token
+                        ));
+                    }
+                    return Ok(());
+                }
+                if !target.starts_with(self.context.prefix.root())
+                    && !writable(target.parent().unwrap_or(target))
+                {
+                    self.later(unlink(target), false);
+                    self.unlinked.push(target.clone());
+                    return Ok(());
+                }
+                self.journal
+                    .remove(target)
+                    .map_err(failed("remove", target))
+            }
+            Artifact::Completions(generated) => {
+                for shell in &generated.shells {
+                    let stanza = format!("{shell}_completion");
+                    let Some(kind) = LINKED.iter().find(|kind| kind.stanza == stanza) else {
+                        continue;
+                    };
+                    let name = completion(kind.stanza, &generated.base_name);
+                    let directory = self
+                        .context
+                        .prefix
+                        .root()
+                        .join(kind.place.unwrap_or_default());
+                    let target = directory.join(name);
+                    if target.is_file() && !is_link(&target) {
+                        self.journal
+                            .remove(&target)
+                            .map_err(failed("remove", &target))?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes something away through the journal. What belongs to the administrator is
+    /// first given to the user, when that is allowed.
+    pub(super) fn take_away(&mut self, path: &Path) -> Result<(), BrewError> {
+        let error = match self.journal.remove(path) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        if error.kind() != ErrorKind::PermissionDenied || error.raw_os_error() == Some(1) {
+            return Err(self.context.denied(path, "remove", error));
+        }
+        let own = Call::new("/usr/sbin/chown")
+            .args([
+                "-R".as_ref(),
+                "--".as_ref(),
+                Path::new(self.context.user),
+                path,
+            ])
+            .root(true);
+        if !self.context.administrator {
+            return Err(BrewError::NeedsRoot {
+                reason: format!("{} belongs to the administrator", path.display()),
+                commands: vec![own.shown()],
+            });
+        }
+        self.context.must(&own)?;
+        self.journal
+            .remove(path)
+            .map_err(|e| self.context.denied(path, "remove", e))
+    }
+
+    /// The entries Homebrew makes in the menu of a Linux desktop for an AppImage.
+    fn remove_desktop_entries(&mut self) -> Result<(), BrewError> {
+        let entries = fs::read_dir(&self.staged).into_iter().flatten().flatten();
+        for entry in entries {
+            let link = entry.path();
+            let target = resolved(&link);
+            let menu = target.extension().is_some_and(|e| e == "desktop")
+                && target
+                    .parent()
+                    .is_some_and(|dir| dir.ends_with("applications"));
+            if is_link(&link) && menu && present(&target) {
+                self.journal
+                    .remove(&target)
+                    .map_err(failed("remove", &target))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells the system about what was put in place. It finds out by itself in the end:
+    /// a failure does not matter.
+    pub(super) fn announce(&self) {
+        let placed = |stanza: &str| self.placed.iter().any(|(kind, _)| *kind == stanza);
+        let quiet = |call: Call| {
+            let call = call.within(Duration::from_secs(60));
+            if let Err(error) = self.context.runner.run(&call) {
+                tracing::debug!("`{}`: {error}", call.shown());
+            }
+        };
+        if self.context.linux {
+            if placed("font")
+                && let Some(cache) = find("fc-cache", system_path())
+            {
+                quiet(Call::new(cache));
+            }
+            return;
+        }
+        if placed("qlplugin") {
+            quiet(Call::new("/usr/bin/qlmanage").args(["-r"]));
+        }
+        for (_, target) in self.placed.iter().filter(|(kind, _)| *kind == "mdimporter") {
+            quiet(Call::new("/usr/bin/mdimport").args(["-r".as_ref(), target.as_path()]));
+        }
+    }
+}
+
+/// What a shell is called for a program that writes completions, in its own manner.
+fn parameter(call: &mut Call, format: Option<&str>, shell: &str, program: &str) {
+    let named = if shell == "pwsh" { "powershell" } else { shell };
+    let mut add = |words: &[&str]| call.args.extend(words.iter().map(Into::into));
+    match format {
+        None => add(&[named]),
+        Some("arg") => add(&[&format!("--shell={named}")]),
+        Some("clap") => call.env.push(("COMPLETE".to_owned(), named.to_owned())),
+        Some("click") => {
+            let name = program.rsplit('/').next().unwrap_or(program);
+            let name = name.to_uppercase().replace('-', "_");
+            call.env
+                .push((format!("_{name}_COMPLETE"), format!("{named}_source")));
+        }
+        Some("cobra") => add(&["completion", named]),
+        Some("flag") => add(&[&format!("--{named}")]),
+        Some("none") => {}
+        Some("typer") => {
+            add(&["--show-completion", named]);
+            let name = "_TYPER_COMPLETE_TEST_DISABLE_SHELL_DETECTION";
+            call.env.push((name.to_owned(), "1".to_owned()));
+        }
+        Some(prefix) => add(&[&format!("{prefix}{shell}")]),
+    }
+}
+
+/// `chmod +x`.
+pub(super) fn executable(path: &Path) -> Result<(), BrewError> {
+    let change = || {
+        let mode = fs::metadata(path)?.permissions().mode();
+        if mode & 0o111 == 0o111 {
+            return Ok(());
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o111))
+    };
+    change().map_err(failed("change the permissions of", path))
+}
+
+/// What others may do with an application: nothing to it, and use it when it is where
+/// all the users look.
+fn open_to_all(path: &Path, shared: bool) -> std::io::Result<()> {
+    let meta = path.symlink_metadata()?;
+    if meta.is_symlink() {
+        return Ok(());
+    }
+    let mode = meta.permissions().mode() & 0o7777;
+    let mut new = mode & !0o022;
+    if shared {
+        new |= 0o444;
+        if meta.is_dir() || mode & 0o111 != 0 {
+            new |= 0o111;
+        }
+    }
+    if new != mode {
+        fs::set_permissions(path, fs::Permissions::from_mode(new))?;
+    }
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            open_to_all(&entry?.path(), shared)?;
+        }
+    }
+    Ok(())
+}
+
+/// The versions of a bundle: the one that is shown, and the number of its build.
+pub(super) fn versions(context: &Context<'_>, bundle: &Path) -> (Option<String>, Option<String>) {
+    let read = |key| info(context, bundle, key);
+    (read("CFBundleShortVersionString"), read("CFBundleVersion"))
+}
+
+/// A text of the `Info.plist` of a bundle.
+fn info(context: &Context<'_>, bundle: &Path, key: &str) -> Option<String> {
+    let file = bundle.join("Contents/Info.plist");
+    let bytes = fs::read(&file).ok()?;
+    let text = if bytes.starts_with(b"bplist") {
+        let call = Call::new("/usr/bin/plutil").args(["-convert", "xml1", "-o", "-", "--"]);
+        context.must(&call.args([&file])).ok()?.stdout
+    } else {
+        String::from_utf8(bytes).ok()?
+    };
+    uninstall::plist_string(&text, key)
+}
+
+/// Whether what is at `target` is what `source` would put there; else why not.
+fn same(
+    context: &Context<'_>,
+    source: &Path,
+    target: &Path,
+    updates_itself: bool,
+) -> Result<(), String> {
+    let name = |bundle| info(context, bundle, "CFBundleIdentifier");
+    let (new, old) = (name(source), name(target));
+    if new != old {
+        return Err("it is another application".to_owned());
+    }
+    // One that updates itself is of any version.
+    if updates_itself && new.is_some() {
+        return Ok(());
+    }
+    let ((new, new_build), (old, old_build)) =
+        (versions(context, source), versions(context, target));
+    if let (Some(new), Some(old)) = (&new, &old) {
+        return match new == old && new_build == old_build {
+            true => Ok(()),
+            false => Err(format!("it is version {old}, not {new}")),
+        };
+    }
+    match differs(source, target) {
+        Ok(None) => Ok(()),
+        Ok(Some(path)) => Err(format!("{} is not the same", path.display())),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The first difference between two files or directories.
+fn differs(a: &Path, b: &Path) -> std::io::Result<Option<PathBuf>> {
+    let different = Ok(Some(b.to_path_buf()));
+    let (first, second) = (
+        a.symlink_metadata()?,
+        match b.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(_) => return different,
+        },
+    );
+    if first.file_type() != second.file_type() {
+        return different;
+    }
+    if first.is_symlink() {
+        return if fs::read_link(a)? == fs::read_link(b)? {
+            Ok(None)
+        } else {
+            different
+        };
+    }
+    if first.is_dir() {
+        let names = |dir: &Path| -> std::io::Result<Vec<_>> {
+            let mut names = fs::read_dir(dir)?
+                .map(|entry| entry.map(|e| e.file_name()))
+                .filter(|name| !name.as_ref().is_ok_and(|n| n == ".DS_Store"))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            names.sort();
+            Ok(names)
+        };
+        let list = names(a)?;
+        if list != names(b)? {
+            return different;
+        }
+        for name in list {
+            if let Some(path) = differs(&a.join(&name), &b.join(&name))? {
+                return Ok(Some(path));
+            }
+        }
+        return Ok(None);
+    }
+    if first.len() != second.len() || !same_content(a, b)? {
+        return different;
+    }
+    Ok(None)
+}
+
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
+    let (mut one, mut two) = (Vec::new(), Vec::new());
+    loop {
+        one.clear();
+        two.clear();
+        (&mut a).take(1 << 20).read_to_end(&mut one)?;
+        (&mut b).take(1 << 20).read_to_end(&mut two)?;
+        if one != two {
+            return Ok(false);
+        }
+        if one.is_empty() {
+            return Ok(true);
+        }
+    }
+}
+
+/// A value as the XML of a property list, for the choices of an installer.
+fn plist(value: &Value) -> String {
+    fn escaped(text: &str) -> String {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+    fn write(value: &Value, out: &mut String) {
+        match value {
+            Value::Null => {}
+            Value::Bool(true) => out.push_str("<true/>\n"),
+            Value::Bool(false) => out.push_str("<false/>\n"),
+            Value::Number(n) if n.is_f64() => out.push_str(&format!("<real>{n}</real>\n")),
+            Value::Number(n) => out.push_str(&format!("<integer>{n}</integer>\n")),
+            Value::String(text) => {
+                out.push_str(&format!("<string>{}</string>\n", escaped(text)));
+            }
+            Value::Array(items) => {
+                out.push_str("<array>\n");
+                items.iter().for_each(|item| write(item, out));
+                out.push_str("</array>\n");
+            }
+            Value::Object(map) => {
+                out.push_str("<dict>\n");
+                for (key, value) in map {
+                    out.push_str(&format!("<key>{}</key>\n", escaped(key)));
+                    write(value, out);
+                }
+                out.push_str("</dict>\n");
+            }
+        }
+    }
+    let mut out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \
+                   \"-//Apple//DTD PLIST 1.0//EN\" \
+                   \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n"
+        .to_owned();
+    write(value, &mut out);
+    out.push_str("</plist>\n");
+    out
+}
+
+/// The path of the first file that matches, for a name with `*`.
+pub(super) fn matching(directory: &Path, pattern: &str) -> Vec<PathBuf> {
+    let root = glob::escape(&directory.display().to_string());
+    glob::glob(&format!("{root}/{pattern}"))
+}

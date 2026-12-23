@@ -8,7 +8,7 @@ Forgez votre environnement. Rapide. Fiable. Sécurisé. Natif.
 
 [English](README.md) · **Français** · [Español](README.es.md)
 
-[Site](https://ferro-bqd2.onrender.com/fr/) · [Démo interactive](https://ferro-bqd2.onrender.com/fr/demo/) · [Miroir](https://maxlestage.github.io/FERRO/fr/) · [Documentation](docs/README.md) (en anglais)
+[Site](https://maxlestage.github.io/FERRO/fr/) · [Démo interactive](https://maxlestage.github.io/FERRO/fr/demo/) · [Documentation](docs/README.md) (en anglais)
 
 </div>
 
@@ -40,11 +40,13 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.38.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.39.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
-> compilation là où les projets les publient, et audite ce qu'il a installé. Tout le
+> compilation là où les projets les publient, et audite ce qu'il a installé. Il installe
+> aussi les paquets de Homebrew et peut
+> [prendre la suite](docs/homebrew/README.md) d'un Homebrew déjà là. Tout le
 > cahier des charges est réalisé ; son catalogue officiel compte 92 paquets, tenus à jour par la CI, et il
 > prépare plusieurs paquets à la fois ([mesuré](docs/development/README.md#measurements) ;
 > voir la [feuille de route](docs/development/README.md#roadmap-from-015)).
@@ -55,6 +57,7 @@ Installing ripgrep...
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord et les paquets téléchargés et extraits plusieurs à la fois (`download.parallel`) |
 | **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, toujours isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, lecture du système et des chaînes d'outils seulement : rien du dossier personnel ni du reste de la machine) ; commandes affichées et acceptées d'abord (`--yes`) |
+| **Prend la suite de Homebrew** | `ferro install wget` installe n'importe quel paquet compilé de Homebrew avec tout ce qu'il lui faut, sans Homebrew ni Ruby : catalogue signé et vérifié, empreintes contrôlées ; `ferro brew install --cask zed`, ses applications et ses polices. Sur une machine qui a déjà Homebrew, FERRO reprend ses paquets là où ils sont, sans rien réinstaller ; `ferro brew retire` met Homebrew de côté (`brew` appelle alors FERRO) et `ferro brew restore` le remet ; les `Brewfile` sont lus ([en détail](docs/homebrew/README.md)) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
 | **Suit le dossier** | `ferro use go@1.26` choisit la version d'un paquet pour un dossier (écrite dans son `ferro.toml`) et l'installe au besoin ; avec le hook du shell (`ferro activate`, une ligne), les commandes suivent quand on change de dossier, sans rien entre le shell et la commande ; `ferro exec` lance une commande avec ces versions, partout |
@@ -86,12 +89,11 @@ Plateformes : macOS (Apple Silicon et Intel) et Linux (x86_64 et ARM64).
 
 ## Installer FERRO
 
-Ni Rust, ni Cargo, ni root (ensuite le [guide d'utilisation](https://ferro-bqd2.onrender.com/fr/guide/) ; pas à pas, avec les binaires à la main : la
-[page Installer](https://ferro-bqd2.onrender.com/fr/install/), aussi sur son
-[miroir](https://maxlestage.github.io/FERRO/fr/install/)) :
+Ni Rust, ni Cargo, ni root (ensuite le [guide d'utilisation](https://maxlestage.github.io/FERRO/fr/guide/) ; pas à pas, avec les binaires à la main : la
+[page Installer](https://maxlestage.github.io/FERRO/fr/install/)) :
 
 ```sh
-curl -fsSL https://ferro-bqd2.onrender.com/install.sh | sh
+curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh
 echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # ferro, et les commandes qu'il installe
 ferro doctor
 ```
@@ -101,10 +103,9 @@ Le [script](scripts/install.sh) télécharge le binaire construit pour votre mac
 `~/.ferro/bin`. Ensuite,
 `ferro self update` met FERRO à jour, après avoir vérifié que la CI de FERRO a signé le
 nouveau binaire (Sigstore). Les binaires sont ceux que la CI a
-construits et testés sur les quatre plateformes. Si Heroku ne répond pas, le script se
-replie sur le miroir GitHub Pages, puis sur un second miroir sur Cloudflare R2 ; le script
-se trouve aussi sur GitHub Pages :
-`curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`. Depuis les sources, avec Rust :
+construits et testés sur les quatre plateformes. Si GitHub Pages ne répond
+pas, le script se replie sur un miroir sur Cloudflare R2, où il se trouve aussi :
+`curl -fsSL https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/install.sh | sh`. Depuis les sources, avec Rust :
 `cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.
 
 ## L'utiliser
@@ -122,6 +123,8 @@ ferro tap add communaute https://example.org/ferro-registry.git && ferro update
 ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep
+ferro install wget               # un paquet de Homebrew
+ferro brew status                # le Homebrew de cette machine, et comment en prendre la suite
 ferro history
 ferro rollback                   # annuler la dernière opération
 ferro doctor
@@ -135,7 +138,7 @@ formule : [docs/formulas](docs/formulas/README.md).
 
 | Dossier | Contenu |
 |---|---|
-| [`crates/`](crates) | Le gestionnaire de paquets : 21 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
+| [`crates/`](crates) | Le gestionnaire de paquets : 22 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
 | [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire |
 | [`docs/`](docs/README.md) | Commandes, formules, architecture, sécurité, développement |
 | [`site/`](site) | Le site, écrit uniquement en Rust avec [Paquets](https://github.com/maxlestage/Paquets), et sa démo interactive ([egui](https://github.com/emilk/egui)) |
@@ -154,10 +157,9 @@ et exécutés, et le site. Quand tout est vert, `dev` (et seulement `dev`) est
 
 | Où | Comment | Réglage, une seule fois |
 |---|---|---|
-| **Heroku** (en premier) | [`heroku.yml`](.github/workflows/heroku.yml) envoie `master` et les binaires à Heroku, qui compile le site avec le buildpack [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) et sert `/install.sh` et `/dl` | secret `HEROKU_API_KEY` |
-| **GitHub Pages** (miroir) | [`pages.yml`](.github/workflows/pages.yml) exporte le site en fichiers statiques et les publie avec le même script et les mêmes binaires | aucun |
-| **Cloudflare R2** (second miroir) | [`pages.yml`](.github/workflows/pages.yml) copie le script d'installation et les binaires dans un bucket R2 servi à `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` avec [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
-| **Nuage DB** (téléchargements) | le site compte chaque archive de FERRO qu'il sert (archive, script d'installation ou `self update`, heure ; aucune adresse) dans l'application `ferro` d'un serveur Nuage DB ; `/api/downloads` donne les totaux | variables Heroku `NUAGE_URL`, `NUAGE_TOKEN` |
+| **GitHub Pages** (en premier) | [`pages.yml`](.github/workflows/pages.yml) exporte le site en fichiers statiques et les publie avec le script d'installation et les binaires (`/install.sh`, `/dl`), après chaque fusion dans `master` | aucun |
+| **Cloudflare R2** (miroir) | [`pages.yml`](.github/workflows/pages.yml) copie le script d'installation et les binaires dans un bucket R2 servi à `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` avec [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| **Nuage DB** (téléchargements) | pas sur GitHub Pages, dont les fichiers sont statiques : lancé comme serveur, le site compte chaque archive de FERRO qu'il sert (archive, script d'installation ou `self update`, heure ; aucune adresse) dans l'application `ferro` d'un serveur Nuage DB ; `/api/downloads` donne les totaux | variables d'environnement du serveur `NUAGE_URL`, `NUAGE_TOKEN` |
 | **Binaires** | [`ci.yml`](.github/workflows/ci.yml) construit `ferro` sur les quatre plateformes (statique sous Linux), le teste en installant les paquets officiels et l'empaquette avec son SHA-256 ; les déploiements publient ces fichiers-là. Aucun tag, aucune release numérotée | aucun |
 
 ## Licence

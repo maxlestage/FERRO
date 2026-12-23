@@ -14,13 +14,22 @@ struct Route {
     /// Cut the connection after that many bytes of the body, once.
     cut_after: Option<usize>,
     redirect: Option<String>,
+    /// More headers to answer with, by name.
+    headers: Vec<(String, String)>,
+}
+
+/// One request: its path, without the query string, and its headers.
+#[derive(Clone, Debug)]
+struct Request {
+    path: String,
+    headers: Vec<(String, String)>,
 }
 
 #[derive(Debug, Default)]
 struct State {
     routes: HashMap<String, Route>,
-    /// The path and the `Range` header of every request, in order.
-    requests: Vec<(String, Option<String>)>,
+    /// Every request, in order.
+    requests: Vec<Request>,
 }
 
 /// A server that lives as long as the value.
@@ -102,20 +111,33 @@ impl TestServer {
         self.url(path)
     }
 
+    /// Every answer for `path` also has the header `name`.
+    pub fn answer_with(&self, path: &str, name: &str, value: &str) {
+        let header = (name.to_owned(), value.to_owned());
+        self.route(path, |route| route.headers.push(header));
+    }
+
     /// How many requests `path` received.
     pub fn hits(&self, path: &str) -> usize {
         let state = self.state.lock().expect("state");
-        state.requests.iter().filter(|(p, _)| p == path).count()
+        state.requests.iter().filter(|r| r.path == path).count()
     }
 
     /// The `Range` headers `path` was asked with.
     pub fn ranges(&self, path: &str) -> Vec<String> {
+        self.asked_with(path, "range")
+    }
+
+    /// The values of the header `name` in the requests for `path`.
+    pub fn asked_with(&self, path: &str, name: &str) -> Vec<String> {
         let state = self.state.lock().expect("state");
         state
             .requests
             .iter()
-            .filter(|(p, _)| p == path)
-            .filter_map(|(_, range)| range.clone())
+            .filter(|request| request.path == path)
+            .flat_map(|request| &request.headers)
+            .filter(|(header, _)| header.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
             .collect()
     }
 }
@@ -133,23 +155,28 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
     // Routed without the query string (`info/refs?service=…` is `info/refs`).
     let target = line.split_whitespace().nth(1).unwrap_or("/");
     let path = target.split('?').next().unwrap_or(target).to_owned();
-    let mut range = None;
+    let mut headers = Vec::new();
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
             break;
         }
-        if let Some((name, value)) = header.split_once(':')
-            && name.eq_ignore_ascii_case("range")
-        {
-            range = Some(value.trim().to_owned());
+        if let Some((name, value)) = header.split_once(':') {
+            headers.push((name.trim().to_owned(), value.trim().to_owned()));
         }
     }
+    let range = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("range"))
+        .map(|(_, value)| value.clone());
 
     // Decide the answer while holding the state, send it afterwards.
     let (route, fail, cut) = {
         let mut state = state.lock().expect("state");
-        state.requests.push((path.clone(), range.clone()));
+        state.requests.push(Request {
+            path: path.clone(),
+            headers,
+        });
         match state.routes.get_mut(&path) {
             None => (None, false, None),
             Some(route) => {
@@ -198,8 +225,13 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
         ),
         None => ("200 OK".to_owned(), &route.body[..]),
     };
+    let more: String = route
+        .headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect();
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{more}Connection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(head.as_bytes());

@@ -1,0 +1,516 @@
+{
+ "metadata": {
+  "homebrew_version": "7.0.22-46-ga697335",
+  "bottle_tag": "x86_64_linux",
+  "generated_at": 1798019292
+ },
+ "formulae": {},
+ "casks": {
+  "0-ad": {
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Real-time strategy game",
+   "homepage": "https://play0ad.com/",
+   "incompatible": true,
+   "names": [
+    "0 A.D."
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "dbf6f51fe02743a4e3d1ddf71f57acbd1e2c6c84d89a0687e702c8a056ec8edc"
+   },
+   "ruby_source_path": "Casks/0/0-ad.rb",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://releases.wildfiregames.com/0ad-0.28.0-macos-x86_64.dmg"
+   ],
+   "version": "0.28.0",
+   "raw_artifacts": [
+    [
+     ":app",
+     [
+      "0 A.D..app"
+     ]
+    ],
+    [
+     ":zap",
+     {
+      ":trash": "~/Library/Saved Application State/com.wildfiregames.0ad.savedState"
+     }
+    ]
+   ]
+  },
+  "1password-cli": {
+   "conflicts_with_args": {
+    ":cask": [
+     "1password-cli@1",
+     "1password-cli@beta"
+    ]
+   },
+   "desc": "Command-line interface for 1Password",
+   "homepage": "https://developer.1password.com/docs/cli",
+   "names": [
+    "1Password CLI"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "e3165432e20d50b0a20bd499eabf5a3e0f8e9652fccf4df69c5dec24f9c726b3"
+   },
+   "ruby_source_path": "Casks/1/1password-cli.rb",
+   "sha256": "1a4ee124f17d306bb280916be7cb51b0ff897944f776f2110d2d19b05b54824c",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/op_linux_amd64_v2.44.0.zip"
+   ],
+   "version": "2.44.0",
+   "raw_artifacts": [
+    [
+     ":binary",
+     [
+      "op"
+     ]
+    ],
+    [
+     ":generate_completions_from_executable",
+     [
+      "op",
+      "completion"
+     ],
+     {
+      ":shells": [
+       ":bash",
+       ":zsh",
+       ":fish"
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": "~/.config/op"
+     }
+    ]
+   ]
+  },
+  "font-fira-code": {
+   "desc": "Monospaced coding typeface with ligatures for programming operators",
+   "homepage": "https://github.com/tonsky/FiraCode",
+   "names": [
+    "Fira Code"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "48402487db4f1b3529258d0464bf132a2ac5d6b6ead2c898500379b3c34eed2c"
+   },
+   "ruby_source_path": "Casks/font/font-f/font-fira-code.rb",
+   "sha256": "0949915ba8eb24d89fd93d10a7ff623f42830d7c5ffc3ecbf960e4ecad3e3e79",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/tonsky/FiraCode/releases/download/6.2/Fira_Code_v6.2.zip"
+   ],
+   "version": "6.2",
+   "raw_artifacts": [
+    [
+     ":font",
+     [
+      "ttf/FiraCode-Bold.ttf"
+     ]
+    ],
+    [
+     ":font",
+     [
+      "ttf/FiraCode-Light.ttf"
+     ]
+    ],
+    [
+     ":font",
+     [
+      "ttf/FiraCode-Medium.ttf"
+     ]
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "gcloud-cli": {
+   "auto_updates": true,
+   "desc": "Set of tools to manage resources and applications hosted on Google Cloud",
+   "homepage": "https://cloud.google.com/cli/",
+   "names": [
+    "Google Cloud CLI"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "594116223fb8a2ecf33359baad9ac965d6ab9dada090192e25f05d728b579735"
+   },
+   "ruby_source_path": "Casks/g/gcloud-cli.rb",
+   "sha256": "75a98e5fd27078170a9ad33ff87a630d1248595cacf91b464a9c341b2213de61",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-596.0.1-linux-x86_64.tar.gz"
+   ],
+   "version": "596.0.1",
+   "raw_artifacts": [
+    [
+     ":preflight_steps",
+     {
+      ":steps": [
+       {
+        ":source": {
+         ":base": "staged_path",
+         ":path": "google-cloud-sdk/."
+        },
+        ":target": {
+         ":base": "homebrew_prefix",
+         ":path": "share/google-cloud-sdk"
+        },
+        ":recursive": true,
+        ":type": "copy"
+       },
+       {
+        ":paths": [
+         {
+          ":base": "staged_path",
+          ":path": "google-cloud-sdk"
+         }
+        ],
+        ":recursive": true,
+        ":type": "remove"
+       },
+       {
+        ":source": {
+         ":path": "{{HOMEBREW_PREFIX}}/share/google-cloud-sdk"
+        },
+        ":target": {
+         ":base": "staged_path",
+         ":path": "google-cloud-sdk"
+        },
+        ":type": "symlink"
+       }
+      ]
+     }
+    ],
+    [
+     ":uninstall",
+     {
+      ":trash": "$HOMEBREW_PREFIX/Caskroom/gcloud-cli/latest"
+     }
+    ],
+    [
+     ":installer",
+     {
+      ":script": {
+       ":executable": "google-cloud-sdk/install.sh",
+       ":args": [
+        "--quiet",
+        "--usage-reporting",
+        "false",
+        "--bash-completion",
+        "false",
+        "--path-update",
+        "false",
+        "--rc-path",
+        "false",
+        "--update-installed-components"
+       ]
+      }
+     }
+    ],
+    [
+     ":binary",
+     [
+      "google-cloud-sdk/bin/git-credential-gcloud.sh"
+     ],
+     {
+      ":target": "git-credential-gcloud"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "google-cloud-sdk/bin/gsutil"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "google-cloud-sdk/bin/bq"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "google-cloud-sdk/bin/docker-credential-gcloud"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "google-cloud-sdk/bin/gcloud"
+     ]
+    ],
+    [
+     ":bash_completion",
+     [
+      "google-cloud-sdk/completion.bash.inc"
+     ],
+     {
+      ":target": "google-cloud-sdk"
+     }
+    ],
+    [
+     ":zsh_completion",
+     [
+      "google-cloud-sdk/completion.zsh.inc"
+     ],
+     {
+      ":target": "_google_cloud_sdk"
+     }
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":source": {
+         ":path": "{{staged_path}}"
+        },
+        ":target": {
+         ":path": "{{caskroom_path}}/latest"
+        },
+        ":force": true,
+        ":guards": [
+         {
+          ":path": "{{caskroom_path}}/latest",
+          ":condition": "unless_exists",
+          ":id": "1"
+         }
+        ],
+        ":type": "symlink"
+       },
+       {
+        ":command": {
+         ":base": "homebrew_prefix",
+         ":path": "share/google-cloud-sdk/bin/gcloud"
+        },
+        ":guards": [
+         {
+          ":condition": "on",
+          ":value": "macos",
+          ":id": "2"
+         },
+         {
+          ":path": "~/.config/gcloud/virtenv",
+          ":condition": "if_exists",
+          ":id": "3"
+         }
+        ],
+        ":type": "run",
+        ":args": [
+         "config",
+         "virtualenv",
+         "delete",
+         "-q"
+        ],
+        ":env": {
+         ":CLOUDSDK_PYTHON": "{{HOMEBREW_PREFIX}}/opt/python@3.14/libexec/bin/python"
+        }
+       },
+       {
+        ":command": {
+         ":base": "homebrew_prefix",
+         ":path": "share/google-cloud-sdk/bin/gcloud"
+        },
+        ":network_access": true,
+        ":guards": [
+         {
+          ":condition": "on",
+          ":value": "macos",
+          ":id": "2"
+         }
+        ],
+        ":type": "run",
+        ":args": [
+         "config",
+         "virtualenv",
+         "create",
+         "--python-to-use",
+         "{{HOMEBREW_PREFIX}}/opt/python@3.14/libexec/bin/python"
+        ],
+        ":env": {
+         ":CLOUDSDK_PYTHON": "{{HOMEBREW_PREFIX}}/opt/python@3.14/libexec/bin/python"
+        }
+       },
+       {
+        ":command": {
+         ":base": "homebrew_prefix",
+         ":path": "share/google-cloud-sdk/bin/gcloud"
+        },
+        ":guards": [
+         {
+          ":condition": "on",
+          ":value": "macos",
+          ":id": "2"
+         }
+        ],
+        ":type": "run",
+        ":args": [
+         "config",
+         "virtualenv",
+         "enable"
+        ],
+        ":env": {
+         ":CLOUDSDK_PYTHON": "{{HOMEBREW_PREFIX}}/opt/python@3.14/libexec/bin/python"
+        }
+       },
+       {
+        ":command": {
+         ":base": "homebrew_prefix",
+         ":path": "share/google-cloud-sdk/bin/gcloud"
+        },
+        ":guards": [
+         {
+          ":condition": "on",
+          ":value": "macos",
+          ":id": "2"
+         }
+        ],
+        ":type": "run",
+        ":args": [
+         "version"
+        ],
+        ":env": {
+         ":CLOUDSDK_PYTHON": "{{HOMEBREW_PREFIX}}/opt/python@3.14/libexec/bin/python"
+        }
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "$HOMEBREW_PREFIX/share/google-cloud-sdk.staging",
+       "$HOMEBREW_PREFIX/share/google-cloud-sdk"
+      ]
+     }
+    ]
+   ],
+   "raw_caveats": "To use additional binary components installed via gcloud, add the \"$HOMEBREW_PREFIX/share/google-cloud-sdk/bin\"\ndirectory to your PATH environment variable, e.g., (for Bash shell):\n   export PATH=$HOMEBREW_PREFIX/share/google-cloud-sdk/bin:\"$PATH\"\n"
+  },
+  "koreader": {
+   "depends_on_args": {
+    ":linux": ":any"
+   },
+   "desc": "Document viewer for e-ink devices",
+   "homepage": "https://koreader.rocks/",
+   "names": [
+    "KOReader"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "9a3ae3fa8b6d7510d12eb23e3294b3d5a353f0c20122f5c14ed16bb68bf87328"
+   },
+   "ruby_source_path": "Casks/k/koreader.rb",
+   "sha256": "e60ed106cf4e824d50394a259b3aa6c46fb1daee189df73a1734e5732b5dc245",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/koreader/koreader/releases/download/v2026.07.1/koreader-v2026.07.1-x86_64.AppImage"
+   ],
+   "version": "2026.07.1",
+   "raw_artifacts": [
+    [
+     ":app_image",
+     [
+      "koreader-v2026.07.1-x86_64.AppImage"
+     ],
+     {
+      ":target": "KOReader.AppImage"
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": "~/.config/koreader"
+     }
+    ]
+   ]
+  },
+  "zotero": {
+   "auto_updates": true,
+   "desc": "Collect, organise, cite, and share research sources",
+   "homepage": "https://www.zotero.org/",
+   "names": [
+    "Zotero"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "fcafb9a4b7ce6b93762381cb3287b4e691d666a0ff2231c56b45c651844247d1"
+   },
+   "ruby_source_path": "Casks/z/zotero.rb",
+   "sha256": "b701b3a1c2350098211724a87dc39dcb15e37046ae818b5ff7010d7b545407ba",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://download.zotero.org/client/release/11.0/Zotero-11.0_linux-x86_64.tar.xz"
+   ],
+   "version": "11.0",
+   "raw_artifacts": [
+    [
+     ":preflight_steps",
+     {
+      ":steps": [
+       {
+        ":path": {
+         ":base": "staged_path",
+         ":path": "Zotero_linux-{{arch}}/zotero.desktop"
+        },
+        ":regexp": true,
+        ":type": "inreplace",
+        ":after": "Exec={{staged_path}}/Zotero_linux-{{arch}}/zotero -url %U",
+        ":before": "^Exec=.+$"
+       },
+       {
+        ":path": {
+         ":base": "staged_path",
+         ":path": "Zotero_linux-{{arch}}/zotero.desktop"
+        },
+        ":regexp": true,
+        ":type": "inreplace",
+        ":after": "Icon={{staged_path}}/Zotero_linux-{{arch}}/icons/icon128.png",
+        ":before": "^Icon=.+$"
+       }
+      ]
+     }
+    ],
+    [
+     ":artifact",
+     [
+      "Zotero_linux-x86_64/zotero.desktop"
+     ],
+     {
+      ":target": "~/.local/share/applications/zotero.desktop"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "Zotero_linux-x86_64/zotero"
+     ]
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/.cache/zotero",
+       "~/.zotero"
+      ],
+      ":rmdir": "~/Zotero"
+     }
+    ]
+   ]
+  }
+ },
+ "cask_renames": {
+  "google-cloud-sdk": "gcloud-cli"
+ },
+ "cask_tap_migrations": {
+  "openshift-client": "homebrew/core/openshift-cli",
+  "pandoc": "homebrew/core"
+ }
+}

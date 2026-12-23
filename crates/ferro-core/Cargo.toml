@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 ferro-model.workspace = true
 ferro-attest.workspace = true
+ferro-brew.workspace = true
 ferro-config.workspace = true
 ferro-platform.workspace = true
 ferro-project.workspace = true

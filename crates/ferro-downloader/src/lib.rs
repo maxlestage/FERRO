@@ -12,7 +12,10 @@ use std::time::Duration;
 
 use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
 use reqwest::StatusCode;
-use reqwest::header::RANGE;
+use reqwest::header::{
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, ETAG,
+    IF_NONE_MATCH, RANGE,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
@@ -59,6 +62,52 @@ pub struct Downloaded {
     pub sha256: Sha256Hex,
 }
 
+/// What to ask for, and how, when an address alone is not enough.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Ask<'a> {
+    /// The kind of document wanted (`Accept`).
+    pub accept: Option<&'a str>,
+    /// The `ETag` of the copy there is already: nothing is downloaded if it is still
+    /// the current one.
+    pub etag: Option<&'a str>,
+    /// Accept a file compressed for the way: `compressed` says if it was.
+    pub gzip: bool,
+    /// What else to say (`User-Agent`, `Referer`), by name.
+    pub headers: &'a [(&'a str, String)],
+}
+
+/// The answer to an [`Ask`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Answer {
+    /// The copy there is already is the current one.
+    Unchanged,
+    File {
+        file: Downloaded,
+        etag: Option<String>,
+        compressed: bool,
+        /// Where it came from in the end, its redirections followed.
+        from: String,
+        /// How the server presents it (`Content-Disposition`), which can name the file.
+        disposition: Option<String>,
+    },
+}
+
+/// What the headers of an answer say.
+#[derive(Debug)]
+struct Said {
+    etag: Option<String>,
+    compressed: bool,
+    from: String,
+    disposition: Option<String>,
+}
+
+/// Homebrew's packages are public, but their server wants a token; this is the one it
+/// gives to everybody. Sent to that server alone: not to where it redirects.
+fn public_token(url: &str) -> Option<&'static str> {
+    url.starts_with("https://ghcr.io/v2/homebrew/")
+        .then_some("Bearer QQ==")
+}
+
 /// Why an attempt failed, and whether another one may succeed.
 enum Failure {
     Retry(DownloadError),
@@ -91,6 +140,9 @@ impl Downloader {
             .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(options.timeout)
             .read_timeout(options.timeout)
+            // Where a file came from is nobody's business, and a `Referer` that is asked
+            // for must stay the same through the redirections.
+            .referer(false)
             .redirect(redirects)
             .build()
             .map_err(|e| DownloadError::Setup(e.to_string()))?;
@@ -152,15 +204,41 @@ impl Downloader {
         destination: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Downloaded, DownloadError> {
+        match self.ask(url, &Ask::default(), destination, progress)? {
+            Answer::File { file, .. } => Ok(file),
+            Answer::Unchanged => Err(DownloadError::Status {
+                url: url.to_owned(),
+                status: StatusCode::NOT_MODIFIED.as_u16(),
+            }),
+        }
+    }
+
+    /// Like [`download`](Self::download), with the conditions of `ask`.
+    pub fn ask(
+        &self,
+        url: &str,
+        ask: &Ask<'_>,
+        destination: &Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Answer, DownloadError> {
         check_url(url)?;
         let part = part_path(destination);
+        if *ask != Ask::default() {
+            // What was received of another document, or of another form of this one,
+            // cannot be continued.
+            let _ = fs::remove_file(&part);
+        }
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
         }
         let mut attempt = 0;
-        loop {
-            match self.runtime.block_on(self.attempt(url, &part, progress)) {
-                Ok(()) => break,
+        let said = loop {
+            match self
+                .runtime
+                .block_on(self.attempt(url, ask, &part, progress))
+            {
+                Ok(Some(received)) => break received,
+                Ok(None) => return Ok(Answer::Unchanged),
                 Err(Failure::Fatal(error)) => {
                     let _ = fs::remove_file(&part);
                     return Err(error);
@@ -176,7 +254,7 @@ impl Downloader {
                     std::thread::sleep(self.backoff * 2u32.pow(attempt - 1));
                 }
             }
-        }
+        };
         fs::rename(&part, destination).map_err(|e| io_error(destination, e))?;
         let sha256 = hash_file(destination).map_err(|e| DownloadError::Io {
             path: destination.display().to_string(),
@@ -186,20 +264,28 @@ impl Downloader {
             .map_err(|e| io_error(destination, e))?
             .len();
         tracing::debug!(%url, bytes, %sha256, "downloaded");
-        Ok(Downloaded {
-            path: destination.to_path_buf(),
-            bytes,
-            sha256,
+        Ok(Answer::File {
+            file: Downloaded {
+                path: destination.to_path_buf(),
+                bytes,
+                sha256,
+            },
+            etag: said.etag,
+            compressed: said.compressed,
+            from: said.from,
+            disposition: said.disposition,
         })
     }
 
-    /// One request: continues the `.part` file when there is one.
+    /// One request: continues the `.part` file when there is one. Returns what its
+    /// answer says; `None` when the file did not change.
     async fn attempt(
         &self,
         url: &str,
+        ask: &Ask<'_>,
         part: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<(), Failure> {
+    ) -> Result<Option<Said>, Failure> {
         let network = |e: reqwest::Error| {
             // The redirect policy's refusal travels inside the error.
             let mut source: Option<&dyn std::error::Error> = Some(&e);
@@ -224,9 +310,35 @@ impl Downloader {
         if have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
         }
+        if let Some(token) = public_token(url) {
+            request = request.header(AUTHORIZATION, token);
+        }
+        if let Some(accept) = ask.accept {
+            request = request.header(ACCEPT, accept);
+        }
+        if let Some(etag) = ask.etag {
+            request = request.header(IF_NONE_MATCH, etag);
+        }
+        if ask.gzip {
+            request = request.header(ACCEPT_ENCODING, "gzip");
+        }
+        for (name, value) in ask.headers {
+            request = request.header(*name, value);
+        }
         let mut response = request.send().await.map_err(network)?;
         let status = response.status();
+        let header = |name| {
+            let value = response.headers().get(name)?;
+            value.to_str().ok().map(str::to_owned)
+        };
+        let said = Said {
+            etag: header(ETAG),
+            compressed: header(CONTENT_ENCODING).is_some_and(|e| e.eq_ignore_ascii_case("gzip")),
+            from: response.url().to_string(),
+            disposition: header(CONTENT_DISPOSITION),
+        };
         let (mut received, mut file) = match status {
+            StatusCode::NOT_MODIFIED if ask.etag.is_some() => return Ok(None),
             // The server continues where the file stops.
             StatusCode::PARTIAL_CONTENT if have > 0 => (
                 have,
@@ -280,7 +392,7 @@ impl Downloader {
                 message: "the connection closed before the end of the file".to_owned(),
             }));
         }
-        Ok(())
+        Ok(Some(said))
     }
 }
 
@@ -358,6 +470,58 @@ mod tests {
         assert!(!part_path(&destination).exists());
         assert_eq!(seen.last(), Some(&(done.bytes, Some(done.bytes))));
         assert!(seen.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    }
+
+    #[test]
+    fn says_what_is_asked_and_reads_how_the_file_is_presented() {
+        let (server, dir) = (TestServer::start(), TempDir::new("ask"));
+        server.serve("/files/42", "content");
+        server.answer_with(
+            "/files/42",
+            "Content-Disposition",
+            "attachment; filename=\"Tool 1.2.zip\"",
+        );
+        server.answer_with("/files/42", "ETag", "\"one\"");
+        let url = server.redirect("/latest", "/files/42");
+        // The first answer is cut: what is asked must be the same when it goes on.
+        server.cut_once_after("/files/42", 3);
+        let ask = Ask {
+            accept: Some("application/zip"),
+            headers: &[
+                ("User-Agent", "Mozilla/5.0".to_owned()),
+                ("Referer", "https://example.com/download".to_owned()),
+            ],
+            ..Ask::default()
+        };
+        let answer = downloader(1)
+            .ask(&url, &ask, &dir.path().join("tool"), &mut |_, _| {})
+            .unwrap();
+        let Answer::File {
+            file,
+            etag,
+            compressed,
+            from,
+            disposition,
+        } = answer
+        else {
+            panic!("a file");
+        };
+        assert_eq!(file.sha256.as_str(), sha256(b"content"));
+        assert_eq!(etag.as_deref(), Some("\"one\""));
+        assert!(!compressed);
+        assert_eq!(from, server.url("/files/42"));
+        assert_eq!(
+            disposition.as_deref(),
+            Some("attachment; filename=\"Tool 1.2.zip\"")
+        );
+        assert_eq!(server.hits("/files/42"), 2);
+        for (name, value) in [
+            ("Accept", "application/zip"),
+            ("User-Agent", "Mozilla/5.0"),
+            ("Referer", "https://example.com/download"),
+        ] {
+            assert_eq!(server.asked_with("/files/42", name), [value; 2], "{name}");
+        }
     }
 
     #[test]

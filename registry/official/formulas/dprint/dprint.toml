@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "dprint"
-version = "0.65.0"
+version = "0.66.2"
 description = "A pluggable and configurable code formatting platform"
 homepage = "https://dprint.dev"
 repository = "https://github.com/dprint/dprint"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/dprint/dprint/releases/download/0.65.0/dprint-aarch64-apple-darwin.zip"
-sha256 = "5e57a5e75f5d29d1f9dcc10255fccb9815031f4720fe6759643d0ee12cf201f2"
+url = "https://github.com/dprint/dprint/releases/download/0.66.2/dprint-aarch64-apple-darwin.zip"
+sha256 = "40207235e18a3f23eb11a4c2b213d9febc0ee24aeefc5cea1363ff488e264a25"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/dprint/dprint/releases/download/0.65.0/dprint-x86_64-apple-darwin.zip"
-sha256 = "b94e2ede59904f34f8047ee9f069767acf19df389b3983f4b97a4fd64f5fcf15"
+url = "https://github.com/dprint/dprint/releases/download/0.66.2/dprint-x86_64-apple-darwin.zip"
+sha256 = "e5da382d1aaa0485ef98aa8c12abe01fb83427b6db38d6a49e09d0fe9c7292a9"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/dprint/dprint/releases/download/0.65.0/dprint-x86_64-unknown-linux-musl.zip"
-sha256 = "61707303f4305891fecffec1f92ec8243b07e9d3ba8a7e81f7543fc77fb0002d"
+url = "https://github.com/dprint/dprint/releases/download/0.66.2/dprint-x86_64-unknown-linux-musl.zip"
+sha256 = "31df5d6a369c478582ca83b4a64fb3eb9bb592a5c2fd8416969c3c5eb55137e3"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/dprint/dprint/releases/download/0.65.0/dprint-aarch64-unknown-linux-musl.zip"
-sha256 = "a427ef844b300d896b3f836706bb77d8df6b77f8f2627103c4a34ded94cf6ae1"
+url = "https://github.com/dprint/dprint/releases/download/0.66.2/dprint-aarch64-unknown-linux-musl.zip"
+sha256 = "3c03ae80c6bc8a9da576af3b86435faa7aef952b165ef4b7c5808772470d3816"
 
 [install]
 bin = ["dprint"]

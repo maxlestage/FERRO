@@ -120,7 +120,7 @@ pub async fn totals(req: Request) -> Response {
             "total": total,
             "archives": files,
             "clients": clients,
-            "counted": "archives served by the site itself (Heroku); the mirrors are not counted",
+            "counted": "archives served by the site itself, run as a server; GitHub Pages and its mirror are not counted",
         }))
         .header("cache-control", "no-cache")
 }
@@ -133,7 +133,7 @@ mod tests {
     fn the_client_is_told_by_its_user_agent() {
         assert_eq!(client(Some("curl/8.11.1")), "install.sh");
         assert_eq!(client(Some("Wget/1.25")), "install.sh");
-        assert_eq!(client(Some("ferro/0.38.0")), "self update");
+        assert_eq!(client(Some("ferro/0.39.0")), "self update");
         assert_eq!(client(Some("Mozilla/5.0")), "other");
         assert_eq!(client(None), "other");
     }

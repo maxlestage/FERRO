@@ -197,6 +197,31 @@ pub struct SecuritySettings {
     pub attestations: Attestations,
 }
 
+/// The packages of Homebrew.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HomebrewSettings {
+    /// Look for a package there when FERRO's registries do not have it.
+    pub enabled: bool,
+    /// The prefix they are installed in; empty: chosen by FERRO.
+    pub prefix: String,
+    /// Where its catalog is published.
+    pub api: String,
+    /// Where its compiled packages are (the registry of Homebrew, or a mirror of it).
+    pub bottles: String,
+}
+
+impl Default for HomebrewSettings {
+    fn default() -> Self {
+        HomebrewSettings {
+            enabled: true,
+            prefix: String::new(),
+            api: "https://formulae.brew.sh/api".to_owned(),
+            bottles: "https://ghcr.io/v2/homebrew/core".to_owned(),
+        }
+    }
+}
+
 /// The configuration, with its defaults.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -208,6 +233,7 @@ pub struct Config {
     pub security: SecuritySettings,
     pub services: ServicesSettings,
     pub snapshots: SnapshotsSettings,
+    pub homebrew: HomebrewSettings,
     pub ui: Ui,
 }
 
@@ -221,6 +247,7 @@ impl Default for Config {
             security: SecuritySettings::default(),
             services: ServicesSettings::default(),
             snapshots: SnapshotsSettings::default(),
+            homebrew: HomebrewSettings::default(),
             ui: Ui::default(),
         }
     }
@@ -228,7 +255,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 14] = [
+    pub const KEYS: [(&'static str, &'static str); 18] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -280,6 +307,22 @@ impl Config {
         (
             "snapshots.keep",
             "how many snapshots `ferro clean` keeps, the most recent (0: all)",
+        ),
+        (
+            "homebrew.enabled",
+            "install from Homebrew what FERRO's registries do not have (true or false)",
+        ),
+        (
+            "homebrew.prefix",
+            "where Homebrew's packages are installed (an absolute path); empty: Homebrew's own place if there is one, else FERRO's",
+        ),
+        (
+            "homebrew.api",
+            "where Homebrew's signed catalog is downloaded from (an https address)",
+        ),
+        (
+            "homebrew.bottles",
+            "where Homebrew's compiled packages are downloaded from (an https address)",
         ),
         ("ui.color", "colors in the terminal (auto, always or never)"),
     ];
@@ -356,6 +399,10 @@ impl Config {
             }
             .to_owned(),
             "snapshots.keep" => self.snapshots.keep.to_string(),
+            "homebrew.enabled" => self.homebrew.enabled.to_string(),
+            "homebrew.prefix" => self.homebrew.prefix.clone(),
+            "homebrew.api" => self.homebrew.api.clone(),
+            "homebrew.bottles" => self.homebrew.bottles.clone(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
                 Color::Always => "always",
@@ -467,6 +514,37 @@ impl Config {
             "snapshots.keep" => {
                 self.snapshots.keep = value.parse().map_err(|_| invalid("a number (0: all)"))?;
             }
+            "homebrew.enabled" => {
+                self.homebrew.enabled = value.parse().map_err(|_| invalid("true or false"))?;
+            }
+            "homebrew.prefix" => {
+                let path = value.trim_end_matches('/');
+                let usable = path.starts_with('/')
+                    && !path.contains(|c: char| c == ':' || c.is_whitespace() || c.is_control())
+                    && !path.split('/').any(|part| part == ".." || part == ".");
+                if !path.is_empty() && !usable {
+                    return Err(invalid(
+                        "an absolute path without space nor `:`, or nothing for FERRO to choose",
+                    ));
+                }
+                self.homebrew.prefix = path.to_owned();
+            }
+            "homebrew.api" | "homebrew.bottles" => {
+                let address = value.trim_end_matches('/');
+                // On this machine, a mirror may do without https (the downloader has
+                // the same rule).
+                let accepted = ["https://", "http://127.0.0.1:", "http://localhost:"]
+                    .iter()
+                    .any(|start| address.len() > start.len() && address.starts_with(start));
+                if !accepted || address.contains(char::is_whitespace) {
+                    return Err(invalid("an https address"));
+                }
+                if key == "homebrew.api" {
+                    self.homebrew.api = address.to_owned();
+                } else {
+                    self.homebrew.bottles = address.to_owned();
+                }
+            }
             "ui.color" => {
                 self.ui.color = match value {
                     "auto" => Color::Auto,
@@ -536,6 +614,12 @@ mod tests {
             ("cache.max_size_mb", "1000001"),
             ("build.enabled", "maybe"),
             ("build.jobs", "300"),
+            ("homebrew.enabled", "maybe"),
+            ("homebrew.prefix", "brew"),
+            ("homebrew.prefix", "/a b"),
+            ("homebrew.prefix", "/a/../b"),
+            ("homebrew.api", "http://example.com"),
+            ("homebrew.bottles", ""),
             ("ui.color", "blue"),
         ] {
             assert!(

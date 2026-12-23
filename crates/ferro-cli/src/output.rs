@@ -1,5 +1,6 @@
 //! What the user sees: plain lines, with colors on a terminal, or JSON.
 
+use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
@@ -8,7 +9,7 @@ use ferro_core::{
     SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const ORANGE: &str = "\x1b[1;38;5;208m";
 const GREEN: &str = "\x1b[32m";
@@ -17,6 +18,17 @@ const RED: &str = "\x1b[1;31m";
 const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
+
+/// Writes on the standard output. Whoever reads it may stop before the end (`| head`,
+/// `| grep -q`): the work goes on, and that is not an error.
+pub fn say(text: &str) {
+    let mut out = std::io::stdout().lock();
+    if let Err(error) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        eprintln!("error: the result cannot be written: {error}");
+    }
+}
 
 #[derive(Debug)]
 pub struct Output {
@@ -28,6 +40,41 @@ pub struct Output {
     /// Packages whose artifact was downloaded ahead: their installation does not say
     /// again that it comes from the cache.
     prefetched: Vec<String>,
+    /// The JSON of a command made of several parts, kept to be printed as one.
+    parts: Option<RefCell<Vec<Value>>>,
+}
+
+fn joined(own: Value, homebrew: Value) -> Value {
+    match (own, homebrew) {
+        (Value::Array(mut own), Value::Array(more)) => {
+            own.extend(more);
+            Value::Array(own)
+        }
+        (Value::Array(mut own), more) => {
+            own.push(more);
+            Value::Array(own)
+        }
+        (Value::Object(mut own), more) => {
+            own.insert("homebrew".to_owned(), more);
+            Value::Object(own)
+        }
+        (_, more) => more,
+    }
+}
+
+/// Prints a line. Nobody may be there to read it (`| head`): what is being done, an
+/// installation for instance, goes on all the same.
+macro_rules! say {
+    ($($text:tt)*) => {{
+        say(&(format!($($text)*) + "\n"));
+    }};
+}
+
+/// The same on standard error.
+macro_rules! complain {
+    ($($text:tt)*) => {{
+        let _ = writeln!(std::io::stderr(), $($text)*);
+    }};
 }
 
 impl Output {
@@ -38,7 +85,23 @@ impl Output {
             color: colors_wanted(Color::Auto),
             downloading: None,
             prefetched: Vec::new(),
+            parts: None,
         }
+    }
+
+    /// Keeps the JSON printed from now on, until [`Output::join`].
+    pub fn split(&mut self) {
+        self.parts = Some(RefCell::default());
+    }
+
+    /// Prints as one answer what FERRO's own packages gave and what Homebrew's did:
+    /// one list, or the second under `homebrew` in the first.
+    pub fn join(&mut self) {
+        let parts = self.parts.take().map(RefCell::into_inner);
+        let Some(whole) = parts.unwrap_or_default().into_iter().reduce(joined) else {
+            return;
+        };
+        self.json(&whole);
     }
 
     pub fn configure(&mut self, config: &Config) {
@@ -56,28 +119,46 @@ impl Output {
     /// A line of the result: shown unless JSON was asked for.
     pub fn line(&self, text: &str) {
         if !self.json {
-            println!("{text}");
+            say!("{text}");
+        }
+    }
+
+    /// The same, only with `--json`.
+    pub fn json_only(&self, value: &impl serde::Serialize) {
+        if self.json {
+            self.json(value);
         }
     }
 
     /// A line about what is going on: left out with `--quiet` and `--json`.
-    fn note(&self, text: &str) {
+    pub fn note(&self, text: &str) {
         if !self.quiet && !self.json {
-            println!("{text}");
+            say!("{text}");
+        }
+    }
+
+    /// Something to know, on standard error.
+    pub fn warning(&self, text: &str) {
+        if !self.json {
+            complain!("{} {text}", self.paint(YELLOW, "warning:"));
         }
     }
 
     /// A hint for a person, on standard error: the output stays usable by a script.
     pub fn hint(&self, text: &str) {
         if !self.quiet && !self.json {
-            eprintln!("{text}");
+            complain!("{text}");
         }
     }
 
     pub fn json(&self, value: &impl serde::Serialize) {
+        if let Some(parts) = &self.parts {
+            parts.borrow_mut().extend(serde_json::to_value(value));
+            return;
+        }
         match serde_json::to_string_pretty(value) {
-            Ok(text) => println!("{text}"),
-            Err(error) => eprintln!("error: {error}"),
+            Ok(text) => say!("{text}"),
+            Err(error) => complain!("error: {error}"),
         }
     }
 
@@ -90,16 +171,16 @@ impl Output {
                 causes.push(cause.to_string());
                 source = cause.source();
             }
-            eprintln!(
+            complain!(
                 "{}",
                 json!({ "error": error.to_string(), "causes": causes })
             );
             return;
         }
-        eprintln!("{} {error}", self.paint(RED, "error:"));
+        complain!("{} {error}", self.paint(RED, "error:"));
         let mut source = error.source();
         while let Some(cause) = source {
-            eprintln!("  {} {cause}", self.paint(DIM, "caused by:"));
+            complain!("  {} {cause}", self.paint(DIM, "caused by:"));
             source = cause.source();
         }
     }
@@ -151,7 +232,7 @@ impl Output {
         }
         if !plan.missing_dependencies.is_empty() && !self.json {
             // Never silent: the packages will be installed without what they need.
-            eprintln!(
+            complain!(
                 "{} installed without these dependencies, which are missing: {}",
                 self.paint(YELLOW, "warning:"),
                 plan.missing_dependencies.join(", ")
@@ -180,27 +261,32 @@ impl Output {
             return;
         }
         match isolation {
-            Some(isolation) => eprintln!(
+            Some(isolation) => complain!(
                 "{} these packages are built from source. Their build runs these commands, isolated with {isolation}: no network (but to fetch Cargo dependencies), writes only in its build directory, reads only the system and its toolchains (nothing of your home directory):",
                 self.paint(YELLOW, "note:")
             ),
-            None => eprintln!(
+            None => complain!(
                 "{} these packages are built from source. Their build runs these commands with your rights, without a sandbox:",
                 self.paint(YELLOW, "warning:")
             ),
         }
         for (name, version, steps) in builds {
-            eprintln!("  {name} {version}:");
+            complain!("  {name} {version}:");
             for step in steps {
-                eprintln!("    $ {step}");
+                complain!("    $ {step}");
             }
         }
+    }
+
+    /// Whether there is a terminal to ask questions on.
+    pub fn can_ask(&self) -> bool {
+        !self.json && std::io::stdin().is_terminal()
     }
 
     /// A yes/no question on the terminal; `false` when there is no terminal to ask.
     pub fn ask(&self, question: &str) -> bool {
         use std::io::BufRead;
-        if self.json || !std::io::stdin().is_terminal() {
+        if !self.can_ask() {
             return false;
         }
         eprint!("{question} [y/N] ");
@@ -398,7 +484,7 @@ impl Output {
             &format!("added, {} formula(s){signed}", info.formulas),
         );
         for warning in &info.warnings {
-            eprintln!(
+            complain!(
                 "{} {}",
                 self.paint(YELLOW, "warning:"),
                 warning.replace('\n', " ")
@@ -977,8 +1063,22 @@ impl Output {
                 "unexpected files",
             ));
         }
+        // The same note about many packages is said once.
+        let mut same: std::collections::BTreeMap<&[String], Vec<&str>> = Default::default();
+        for package in report.packages.iter().filter(|p| p.issues.is_empty()) {
+            let names = same.entry(&package.notes).or_default();
+            names.push(&package.name);
+        }
+        same.retain(|notes, names| !notes.is_empty() && names.len() > 3);
+        for (notes, names) in &same {
+            self.line(&format!("\n{} packages: {}", names.len(), names.join(", ")));
+            for note in *notes {
+                self.line(&format!("  {} {note}", self.paint(DIM, "note:")));
+            }
+        }
         for package in &report.packages {
-            if package.issues.is_empty() && package.notes.is_empty() {
+            let said = same.contains_key(package.notes.as_slice());
+            if package.issues.is_empty() && (package.notes.is_empty() || said) {
                 continue;
             }
             self.line("");
@@ -1231,15 +1331,12 @@ impl Progress for Output {
             return;
         }
         self.downloading = Some((package.to_owned(), tenth));
-        print!(
-            "\r  {:>5.1} / {:.1} MB",
+        say(&format!(
+            "\r  {:>5.1} / {:.1} MB{}",
             received as f64 / 1_048_576.0,
-            total as f64 / 1_048_576.0
-        );
-        if received >= total {
-            println!();
-        }
-        let _ = std::io::stdout().flush();
+            total as f64 / 1_048_576.0,
+            if received >= total { "\n" } else { "" }
+        ));
     }
 }
 
