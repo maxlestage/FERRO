@@ -59,7 +59,7 @@ pub struct Location {
 }
 
 /// Seconds since the Unix epoch, from the start of a build to its end.
-type Window = Range<u64>;
+pub(crate) type Window = Range<u64>;
 
 /// What a cause leaves in a content: the places of it, in the first (`false`) or in the
 /// second one.
@@ -72,6 +72,13 @@ struct Pair {
     /// Nothing moved: a place in them is a place in the files.
     in_place: bool,
 }
+
+/// What takes the place of a cause in both files: not the same for each cause, nor for
+/// each directory of a build, so that one never stands for another.
+const PATH: u8 = 1;
+const TIME: u8 = 0x10;
+const NAME: u8 = 0x11;
+const ID: u8 = 0x12;
 
 /// Explains the difference between two contents, from the records of their builds.
 pub fn explain(
@@ -87,19 +94,34 @@ pub fn explain(
     let mut causes = Vec::new();
     if let (Some(one), Some(other)) = records {
         let windows = (window(one), window(other));
-        pair.aside(Cause::Path, &mut causes, &|data, side| {
-            paths(data, &if side { other } else { one }.paths)
+        // Before the paths: they are known by the directory they are in.
+        pair.aside(Cause::TemporaryName, NAME, &mut causes, &|data, side| {
+            let record = if side { other } else { one };
+            temporary_names(data, record.paths.get(1).map(String::as_str))
         });
-        pair.aside(Cause::Time, &mut causes, &|data, side| {
+        // Each directory with its counterpart: one in the place of another is something
+        // else, that the place of the build does not explain.
+        for (marker, (mine, theirs)) in (PATH..).zip(one.paths.iter().zip(&other.paths)) {
+            pair.aside(Cause::Path, marker, &mut causes, &|data, side| {
+                let mut found = places(data, if side { theirs } else { mine }.as_bytes());
+                // `/tmp/build-2` is not in `/tmp/build`.
+                let goes_on = |b: &u8| b.is_ascii_alphanumeric() || b"-_".contains(b);
+                found.retain(|place| !data.get(place.end).is_some_and(goes_on));
+                found
+            });
+        }
+        pair.aside(Cause::Time, TIME, &mut causes, &|data, side| {
             times(data, if side { &windows.1 } else { &windows.0 })
         });
         pair.binary_times(&windows, &mut causes);
     }
-    pair.aside(Cause::TemporaryName, &mut causes, &|data, _| {
-        temporary_names(data)
+    pair.aside(Cause::BuildId, ID, &mut causes, &|data, _| {
+        identifiers(data)
     });
-    pair.aside(Cause::BuildId, &mut causes, &|data, _| identifiers(data));
-    if pair.first != pair.second && same_pieces(&pair.first, &pair.second) {
+    // In a text only: the bytes of a program between two zeros are not lines, and two
+    // numbers that trade places change what it does.
+    let text = is_text(first) && is_text(second);
+    if text && pair.first != pair.second && same_lines(&pair.first, &pair.second) {
         causes.push(Cause::Order);
         return Explanation {
             causes,
@@ -131,7 +153,7 @@ pub fn explain(
 
 impl Pair {
     /// Takes out of both contents what `find` finds, when that is not the same in both.
-    fn aside(&mut self, cause: Cause, causes: &mut Vec<Cause>, find: Find<'_>) {
+    fn aside(&mut self, cause: Cause, marker: u8, causes: &mut Vec<Cause>, find: Find<'_>) {
         if self.first == self.second {
             return;
         }
@@ -139,7 +161,11 @@ impl Pair {
         let texts = |data: &[u8], found: &[Range<usize>]| -> Vec<Vec<u8>> {
             found.iter().map(|r| data[r.clone()].to_vec()).collect()
         };
-        if texts(&self.first, &one) == texts(&self.second, &other) {
+        let (mine, theirs) = (texts(&self.first, &one), texts(&self.second, &other));
+        // Each has its counterpart, written the same way: otherwise nothing says that
+        // what is in one file stands for what is in the other.
+        let alike = |(a, b): (&Vec<u8>, &Vec<u8>)| cause != Cause::Time || shape(a) == shape(b);
+        if mine == theirs || mine.len() != theirs.len() || !mine.iter().zip(&theirs).all(alike) {
             return;
         }
         // Replaced by as many bytes when both have the same lengths: nothing moves.
@@ -148,8 +174,8 @@ impl Pair {
         };
         let keep = lengths(&one) == lengths(&other);
         self.in_place &= keep;
-        self.first = replaced(&self.first, &one, keep);
-        self.second = replaced(&self.second, &other, keep);
+        self.first = replaced(&self.first, &one, marker, keep);
+        self.second = replaced(&self.second, &other, marker, keep);
         if !causes.contains(&cause) {
             causes.push(cause);
         }
@@ -181,8 +207,8 @@ impl Pair {
                 })
             });
             if let Some(start) = date {
-                self.first[start..start + 4].fill(1);
-                self.second[start..start + 4].fill(1);
+                self.first[start..start + 4].fill(TIME);
+                self.second[start..start + 4].fill(TIME);
                 at = start + 4;
                 if !causes.contains(&Cause::Time) {
                     causes.push(Cause::Time);
@@ -193,12 +219,12 @@ impl Pair {
 }
 
 /// `data` without the ranges found, each replaced by one byte, or by as many as it had.
-fn replaced(data: &[u8], found: &[Range<usize>], keep: bool) -> Vec<u8> {
+fn replaced(data: &[u8], found: &[Range<usize>], marker: u8, keep: bool) -> Vec<u8> {
     let mut result = Vec::with_capacity(data.len());
     let mut end = 0;
     for range in found {
         result.extend(&data[end..range.start]);
-        result.resize(result.len() + if keep { range.len() } else { 1 }, 1);
+        result.resize(result.len() + if keep { range.len() } else { 1 }, marker);
         end = range.end;
     }
     result.extend(&data[end..]);
@@ -206,7 +232,7 @@ fn replaced(data: &[u8], found: &[Range<usize>], keep: bool) -> Vec<u8> {
 }
 
 /// The moments of a build, a little wider: clocks are read before and after.
-fn window(record: &Record) -> Window {
+pub(crate) fn window(record: &Record) -> Window {
     record.started_at.saturating_sub(1)..record.finished_at + 2
 }
 
@@ -241,13 +267,18 @@ fn in_order(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
     found
 }
 
-fn paths(data: &[u8], paths: &[String]) -> Vec<Range<usize>> {
-    in_order(
-        paths
-            .iter()
-            .flat_map(|p| places(data, p.as_bytes()))
-            .collect(),
-    )
+/// How a moment is written: `0:0:0` for `16:24:05`, `a 0 0` for `Dec 23 2026`.
+fn shape(moment: &[u8]) -> Vec<u8> {
+    let mut shape: Vec<u8> = moment
+        .iter()
+        .map(|b| match b {
+            b if b.is_ascii_digit() => b'0',
+            b if b.is_ascii_alphabetic() => b'a',
+            b => *b,
+        })
+        .collect();
+    shape.dedup();
+    shape
 }
 
 /// The dates of `day` (days since the Unix epoch) as programs write them.
@@ -289,7 +320,7 @@ pub(crate) fn dates(day: u64) -> Vec<String> {
 }
 
 /// The moments of a build written as text: seconds since 1970, times of the day, dates.
-fn times(data: &[u8], window: &Window) -> Vec<Range<usize>> {
+pub(crate) fn times(data: &[u8], window: &Window) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     // Not every day of a long life: a record that is wrong would find any date.
     for day in (window.start / 86_400..=window.end / 86_400).take(3) {
@@ -379,17 +410,58 @@ fn times(data: &[u8], window: &Window) -> Vec<Range<usize>> {
     in_order(found)
 }
 
-/// `cc7Qx2Lp.o` of GCC, `rustc4dF9kQ/` of rustc: six letters taken at random.
-fn temporary_names(data: &[u8]) -> Vec<Range<usize>> {
+/// `cc7Qx2Lp.o` of GCC, `rustc4dF9kQ/` of rustc: six letters taken at random. Only where
+/// a compiler puts them: right after the temporary directory of the build, or as the
+/// whole name of a file among the symbols of a program. `ccserver.example.com` is not one.
+fn temporary_names(data: &[u8], directory: Option<&str>) -> Vec<Range<usize>> {
+    // What GCC makes on its way.
+    const KINDS: [&str; 13] = [
+        "o",
+        "s",
+        "i",
+        "ii",
+        "c",
+        "cc",
+        "res",
+        "ld",
+        "le",
+        "lto.o",
+        "ltrans0.o",
+        "ltrans0.ltrans.o",
+        "wpa.o",
+    ];
     let mut found = Vec::new();
-    for (prefix, after) in [("cc", b'.'), ("rustc", b'/')] {
+    for (prefix, compiler) in [("cc", true), ("rustc", false)] {
         for start in places(data, prefix.as_bytes()) {
             let name = start.end..start.end + 6;
             let random = data
                 .get(name.clone())
                 .is_some_and(|n| n.iter().all(u8::is_ascii_alphanumeric));
-            let alone = start.start == 0 || !data[start.start - 1].is_ascii_alphanumeric();
-            if random && alone && data.get(name.end) == Some(&after) {
+            if !random {
+                continue;
+            }
+            let (before, after) = (&data[..start.start], &data[name.end..]);
+            let end = after
+                .iter()
+                .position(|b| !b.is_ascii_alphanumeric() && *b != b'.')
+                .unwrap_or(after.len());
+            let whole = |kind: &&str| after[..end].strip_prefix(b".") == Some(kind.as_bytes());
+            let exact = match compiler {
+                true => KINDS.iter().any(whole),
+                false => after.first() == Some(&b'/'),
+            };
+            let in_directory = directory.is_some_and(|directory| {
+                before
+                    .strip_suffix(b"/")
+                    .is_some_and(|before| before.ends_with(directory.as_bytes()))
+            });
+            let symbol = || {
+                compiler
+                    && before.last() == Some(&0)
+                    && after.get(end) == Some(&0)
+                    && section(data, start.start).as_deref() == Some(".strtab")
+            };
+            if exact && (in_directory || symbol()) {
                 found.push(name);
             }
         }
@@ -441,17 +513,14 @@ fn word(data: &[u8], at: usize) -> Option<usize> {
     usize::try_from(u32::from_le_bytes(bytes)).ok()
 }
 
-/// Whether both hold the same lines (or the same texts ended by a zero), in any order.
-fn same_pieces(first: &[u8], second: &[u8]) -> bool {
-    let pieces = |data: &'_ [u8]| -> Vec<Vec<u8>> {
-        let mut pieces: Vec<Vec<u8>> = data
-            .split(|b| matches!(b, b'\n' | 0))
-            .map(<[u8]>::to_vec)
-            .collect();
-        pieces.sort_unstable();
-        pieces
-    };
-    first.len() == second.len() && pieces(first) == pieces(second)
+/// Whether both hold the same lines, in any order.
+fn same_lines(first: &[u8], second: &[u8]) -> bool {
+    fn sorted(data: &[u8]) -> Vec<&[u8]> {
+        let mut lines: Vec<&[u8]> = data.split(|b| *b == b'\n').collect();
+        lines.sort_unstable();
+        lines
+    }
+    first.len() == second.len() && sorted(first) == sorted(second)
 }
 
 fn first_difference(first: &[u8], second: &[u8]) -> Option<usize> {
@@ -570,24 +639,28 @@ mod tests {
     /// 23 December 2026, 16:24:05 UTC.
     const NOON: u64 = 1_798_043_045;
 
-    fn record(path: &str, started_at: u64) -> Record {
+    fn record(paths: &[&str], started_at: u64) -> Record {
         Record {
             ferro: String::new(),
             system: String::new(),
             builder: "make".to_owned(),
             tools: Vec::new(),
             variables: BTreeMap::new(),
+            settings: BTreeMap::new(),
+            packages: Vec::new(),
+            executables: None,
             isolation: None,
             jobs: 1,
             source_date: 0,
-            paths: vec![path.to_owned()],
+            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
             started_at,
             finished_at: started_at + 5,
         }
     }
 
     fn explained(first: &[u8], second: &[u8]) -> Explanation {
-        let (one, other) = (record("/tmp/one", NOON), record("/tmp/two-b", NOON + 60));
+        let one = record(&["/tmp/one", "/tmp/one-tmp"], NOON);
+        let other = record(&["/tmp/two-b", "/tmp/two-b-tmp"], NOON + 60);
         explain(first, second, (Some(&one), Some(&other)))
     }
 
@@ -615,7 +688,16 @@ mod tests {
                 "/tmp/two-b at 16:25:07",
                 &[Cause::Path, Cause::Time],
             ),
-            ("cca1B2c3.o", "ccZ9y8X7.o", &[Cause::TemporaryName]),
+            (
+                "/tmp/one-tmp/cca1B2c3.o",
+                "/tmp/two-b-tmp/ccZ9y8X7.o",
+                &[Cause::TemporaryName, Cause::Path],
+            ),
+            (
+                "/tmp/one-tmp/rustca1B2c3/list",
+                "/tmp/two-b-tmp/rustcZ9y8X7/list",
+                &[Cause::TemporaryName, Cause::Path],
+            ),
             ("b\na\nc\n", "a\nb\nc\n", &[Cause::Order]),
         ] {
             let found = explained(first.as_bytes(), second.as_bytes());
@@ -666,6 +748,61 @@ mod tests {
             (place.first.as_str(), place.second.as_str()),
             ("(the end of the file)", "03")
         );
+    }
+
+    /// What looks like a cause and is not: said to be nothing known.
+    #[test]
+    fn what_only_looks_like_a_cause_is_not_one() {
+        let program = |one: u32, other: u32| {
+            let mut data = b"\x7fELF\x02\x01\0\0".to_vec();
+            for number in [one, 7, other, 9] {
+                data.extend(number.to_le_bytes());
+            }
+            data
+        };
+        let elf = |kind: &str| [b"\x7fELF\x02\x01\0", kind.as_bytes(), b"\0"].concat();
+        for (first, second) in [
+            // Two numbers of a program that trade places.
+            (program(1, 2), program(2, 1)),
+            // Lines of a program, which may be numbers of it.
+            (elf("\nx\ny\n"), elf("\ny\nx\n")),
+            // Names that begin like those of a compiler.
+            (
+                b"url=https://ccserver.example.com/x".to_vec(),
+                b"url=https://ccmalice.example.com/x".to_vec(),
+            ),
+            (b"cca1B2c3.o".to_vec(), b"ccZ9y8X7.o".to_vec()),
+            (
+                b"/tmp/one-tmp/ccserver.example".to_vec(),
+                b"/tmp/one-tmp/ccmalice.example".to_vec(),
+            ),
+            (elf("ccserver.o"), elf("ccmalice.o")),
+            // The build directory in one, the temporary one in the other.
+            (
+                b"in /tmp/one/plugins".to_vec(),
+                b"in /tmp/two-b-tmp/plugins".to_vec(),
+            ),
+            (
+                b"/tmp/one then /tmp/one-tmp".to_vec(),
+                b"/tmp/two-b-tmp then /tmp/two-b".to_vec(),
+            ),
+            // Two moments that are not written the same way.
+            (b"at 16:24:06".to_vec(), b"at 1798043107".to_vec()),
+        ] {
+            let found = explained(&first, &second);
+            let shown = String::from_utf8_lossy(&first).into_owned();
+            assert!(!found.complete, "{shown}: {found:?}");
+            assert!(found.place.is_some(), "{shown}");
+        }
+        // The same for two builds that saw the same paths, isolated.
+        let seen = ["/ferro/build", "/ferro/tmp"];
+        let (one, other) = (record(&seen, NOON), record(&seen, NOON + 60));
+        let found = explain(
+            b"in /ferro/build/plugins",
+            b"in /ferro/tmp/plugins",
+            (Some(&one), Some(&other)),
+        );
+        assert!(!found.complete && found.causes.is_empty(), "{found:?}");
     }
 
     #[test]
