@@ -487,6 +487,7 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
             "ferro audit",
             "ferro audit --deep",
             "ferro info ripgrep",
+            "ferro sbom --output machine.spdx.json",
         ],
     ),
     (

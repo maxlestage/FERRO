@@ -66,7 +66,7 @@ Installing ripgrep...
 | **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise |
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers ; un cache de taille bornée (`cache.max_size_mb`) qui garde ce que réinstaller et annuler demandent |
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
-| **Audite** | `audit` compare chaque fichier installé à son SHA-256 enregistré et dit d'où vient chaque paquet |
+| **Audite** | `audit` compare chaque fichier installé à son SHA-256 enregistré et dit d'où vient chaque paquet ; `sbom` écrit ce qui est installé en SPDX ou CycloneDX, pour un client, un auditeur ou un scanner |
 | **Surveille** | `watch` signale sur le moment un fichier installé modifié, disparu ou ajouté, une commande qui mène ailleurs (`--quarantine` agit aussitôt) ; `conflict` trouve et explique les conflits entre commandes, dépendances, épinglages et registres, aussi avant une installation |
 | **Explique son environnement** | `env` montre les variables que FERRO donne à un shell et pourquoi, les écrit pour sh, fish, un fichier `.env` ou en JSON, et les compare avec le shell ou un autre dossier |
 | **Marche hors ligne** | `bundle pack` écrit un bundle portable (formules, artefacts, attestations) ; `bundle import` l'installe sans réseau |

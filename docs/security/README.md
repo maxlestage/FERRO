@@ -122,6 +122,11 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   published, the default), `required` (no artifact without one) or `off`. What was
   verified (repository, workflow, commit, runner) is recorded with the package and
   shown by `ferro audit`.
+- **A bill of materials that claims no more than FERRO knows.** `ferro sbom` writes what
+  is installed as SPDX or CycloneDX: the SHA-256 are those FERRO checked, or are said to
+  be Homebrew's own word; licences are declared ones, never guessed; what is not known is
+  marked so. It leaves out who and where you are, and addresses that are not public (see
+  [`ferro sbom`](../commands/README.md#ferro-sbom-package---format-spdxcyclonedx---output-file)).
 - **Dependencies audited.** The CI checks the Rust dependencies of FERRO and of its
   website with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every
   push: known vulnerabilities (RustSec), unmaintained and yanked crates, licences
@@ -198,6 +203,11 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
   is compared with the database only: builds are not reproduced bit for bit.
+
+- **What programs are made of.** `ferro sbom` lists the packages, not the libraries
+  compiled into them: a vulnerable library inside a static program does not show there.
+  The file is not signed, and tells the state of the moment, not that files are still
+  intact: that is `ferro verify`.
 
 - **The first installation.** `install.sh` checks the SHA-256 of the binary it
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.
