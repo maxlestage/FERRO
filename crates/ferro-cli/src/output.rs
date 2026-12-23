@@ -5,8 +5,8 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, Rollback, RollbackAction,
-    SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
+    Attestation, CacheEntry, Check, Cleanup, Info, Official, Outdated, Plan, Progress, Rollback,
+    RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -510,6 +510,28 @@ impl Output {
         row("Kind:", tap.kind.as_str().to_owned());
         row("Source:", tap.source.clone());
         row("Formulas:", info.formulas.to_string());
+        if let Some(official) = &info.official {
+            if let (Some(created), Some(expires)) = (&official.created, &official.expires) {
+                row(
+                    "Published:",
+                    format!("{created} (for new downloads until {expires})"),
+                );
+            }
+            let refreshed = match official.refreshed {
+                true => "by `ferro update`",
+                false => {
+                    "with ferro itself (`ferro config set registry.official published`: by `ferro update`)"
+                }
+            };
+            row("Refreshed:", refreshed.to_owned());
+            for formula in &official.unreadable {
+                let used = match &formula.used {
+                    Some(version) => format!("{version} is used"),
+                    None => "not available".to_owned(),
+                };
+                row("Needs newer:", format!("{} ({used})", formula.package));
+            }
+        }
         if tap.kind != ferro_model::TapKind::Embedded {
             row(
                 "Policy:",
@@ -563,7 +585,17 @@ impl Output {
             None if tap.kind != ferro_model::TapKind::Embedded => {
                 row("Signature:", "none (added without --key)".to_owned())
             }
-            None => row("Signature:", "part of the ferro binary".to_owned()),
+            None => {
+                let published = info.official.as_ref().is_some_and(|o| o.published);
+                row(
+                    "Signature:",
+                    match published {
+                        true => "by FERRO's CI, checked when it was downloaded (`ferro tap verify official`: now)",
+                        false => "part of the ferro binary",
+                    }
+                    .to_owned(),
+                );
+            }
         }
         if tap.added_at > 0 {
             row("Added:", format_timestamp(tap.added_at));
@@ -752,16 +784,39 @@ impl Output {
         }
     }
 
+    pub fn official_verified(&self, official: &Official, attestation: Option<&Attestation>) {
+        match (attestation, official.version, &official.created) {
+            (Some(attestation), Some(version), Some(created)) => self.done(
+                "official",
+                &format!("catalog {version} of {created}, built and signed by {attestation}"),
+            ),
+            _ => self.done(
+                "official",
+                "the catalog embedded in ferro is used: it is part of the binary, and signed with it",
+            ),
+        }
+    }
+
     pub fn updated(&self, report: &[TapUpdate]) {
         for tap in report {
             match (&tap.formulas, &tap.error) {
-                (Some(count), _) => self.done(&tap.name, &format!("{count} formula(s)")),
+                (Some(count), _) => {
+                    let of = tap
+                        .created
+                        .as_ref()
+                        .map(|day| format!(", published on {day}"));
+                    let of = of.unwrap_or_default();
+                    self.done(&tap.name, &format!("{count} formula(s){of}"));
+                }
                 (None, Some(error)) => self.line(&format!(
                     "{} {:<12} {error}",
                     self.paint(RED, "✗"),
                     tap.name
                 )),
                 (None, None) => {}
+            }
+            for note in &tap.notes {
+                self.note(&format!("  {note}"));
             }
         }
         if report.is_empty() {

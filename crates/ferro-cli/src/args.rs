@@ -233,7 +233,7 @@ pub enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
-    /// Refresh the registries added with `ferro tap add`
+    /// Refresh the official catalog and the registries added with `ferro tap add`
     Update {
         /// One registry; none refreshes them all
         tap: Option<String>,

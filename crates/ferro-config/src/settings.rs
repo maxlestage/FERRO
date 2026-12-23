@@ -210,6 +210,42 @@ impl Default for SecuritySettings {
     }
 }
 
+/// Which official catalog is used.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OfficialCatalog {
+    /// The newer of the one embedded in FERRO and the one published. A FERRO that its CI
+    /// did not build cannot tell which is newer: it uses the one embedded.
+    #[default]
+    Auto,
+    /// The one published, that FERRO included.
+    Published,
+    /// The one embedded: nothing is asked for.
+    Embedded,
+}
+
+impl OfficialCatalog {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OfficialCatalog::Auto => "auto",
+            OfficialCatalog::Published => "published",
+            OfficialCatalog::Embedded => "embedded",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegistrySettings {
+    pub official: OfficialCatalog,
+}
+
+impl RegistrySettings {
+    fn is_default(&self) -> bool {
+        *self == RegistrySettings::default()
+    }
+}
+
 /// The packages of Homebrew.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -244,6 +280,9 @@ pub struct Config {
     pub cache: Cache,
     pub build: BuildSettings,
     pub security: SecuritySettings,
+    /// Written only once changed: the FERRO of before refuses what it does not know.
+    #[serde(skip_serializing_if = "RegistrySettings::is_default")]
+    pub registry: RegistrySettings,
     pub services: ServicesSettings,
     pub snapshots: SnapshotsSettings,
     pub homebrew: HomebrewSettings,
@@ -258,6 +297,7 @@ impl Default for Config {
             cache: Cache::default(),
             build: BuildSettings::default(),
             security: SecuritySettings::default(),
+            registry: RegistrySettings::default(),
             services: ServicesSettings::default(),
             snapshots: SnapshotsSettings::default(),
             homebrew: HomebrewSettings::default(),
@@ -268,7 +308,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 19] = [
+    pub const KEYS: [(&'static str, &'static str); 20] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -316,6 +356,10 @@ impl Config {
         (
             "security.advisories",
             "the service asked by `ferro audit --vulnerabilities`, and by it alone (an https address)",
+        ),
+        (
+            "registry.official",
+            "the official catalog: auto (the newer of the one embedded in ferro and the one `ferro update` downloads), published or embedded (nothing is asked for)",
         ),
         (
             "services.hardening",
@@ -412,6 +456,7 @@ impl Config {
             "security.require_signatures" => self.security.require_signatures.to_string(),
             "security.attestations" => self.security.attestations.as_str().to_owned(),
             "security.advisories" => self.security.advisories.clone(),
+            "registry.official" => self.registry.official.as_str().to_owned(),
             "services.hardening" => match self.services.hardening {
                 ServiceHardening::Full => "full",
                 ServiceHardening::Basic => "basic",
@@ -565,6 +610,14 @@ impl Config {
                 };
                 *setting = address.to_owned();
             }
+            "registry.official" => {
+                self.registry.official = match value {
+                    "auto" => OfficialCatalog::Auto,
+                    "published" => OfficialCatalog::Published,
+                    "embedded" => OfficialCatalog::Embedded,
+                    _ => return Err(invalid("auto, published or embedded")),
+                };
+            }
             "ui.color" => {
                 self.ui.color = match value {
                     "auto" => Color::Auto,
@@ -605,6 +658,11 @@ mod tests {
         config.set("ui.color", "never").unwrap();
         config.set("cache.enabled", "false").unwrap();
         config.save(&path).unwrap();
+        // The FERRO of before must be able to read it.
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("[registry]"), "{text}");
+        config.set("registry.official", "embedded").unwrap();
+        config.save(&path).unwrap();
         let read = Config::load(&path).unwrap();
         assert_eq!(read, config);
         assert_eq!(read.get("download.retries").unwrap(), "5");
@@ -641,6 +699,7 @@ mod tests {
             ("homebrew.api", "http://example.com"),
             ("homebrew.bottles", ""),
             ("security.advisories", "http://example.com"),
+            ("registry.official", "none"),
             ("ui.color", "blue"),
         ] {
             assert!(

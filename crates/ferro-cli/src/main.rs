@@ -902,6 +902,17 @@ fn own(
                 }
             }
             TapCommand::Update { name } => update(ferro, name.as_deref(), out)?,
+            TapCommand::Verify { name } if name == "official" => {
+                let (official, attestation) = ferro.official_verify()?;
+                if out.json {
+                    out.json(&serde_json::json!({
+                        "official": official,
+                        "attestation": attestation,
+                    }));
+                } else {
+                    out.official_verified(&official, attestation.as_ref());
+                }
+            }
             TapCommand::Verify { name } => {
                 let verified = ferro.tap_verify(name)?;
                 if out.json {

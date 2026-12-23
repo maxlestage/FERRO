@@ -10,6 +10,7 @@ mod brewcask;
 mod brewproof;
 mod bump;
 mod bundle;
+mod catalog;
 mod clean;
 mod conflict;
 mod diagnose;
@@ -62,6 +63,7 @@ pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
 };
+pub use catalog::Official;
 pub use clean::{CleanItem, CleanPlan};
 pub use conflict::Conflict;
 pub use diagnose::Fix;
@@ -72,6 +74,7 @@ pub use environ::{
 pub use envs::EnvironmentInfo;
 pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
+pub use ferro_attest::Attestation;
 /// The packages of Homebrew.
 pub use ferro_brew as homebrew;
 pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
@@ -165,7 +168,9 @@ pub struct Ferro {
 /// Reads the registries, checking the signed ones with the keys recorded for them,
 /// and notes the manifest versions seen (an older one is refused later: a rollback).
 fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<RegistrySet, Error> {
+    let (catalog, problem) = catalog::load(paths, config);
     let mut trust = Trust {
+        catalog,
         require_signatures: config.security.require_signatures,
         now: ferro_db::now(),
         ..Trust::default()
@@ -178,7 +183,8 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
             trust.keys.insert(tap.name, (keys, tap.signed_version));
         }
     }
-    let registries = RegistrySet::load_trusted(&paths.registries(), &trust);
+    let mut registries = RegistrySet::load_trusted(&paths.registries(), &trust);
+    registries.warn(problem);
     for (name, verified) in registries.verified() {
         db.saw_tap_version(name, verified.version)?;
         // The keys announced by the registry's rotations, from now on.

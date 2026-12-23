@@ -132,6 +132,8 @@ pub enum Error {
     SourceDate(String),
     #[error("portable bundle: {0}")]
     Pack(String),
+    #[error("the official catalog downloaded cannot be trusted: {0}")]
+    Catalog(String),
     #[error("ferro self update: {0}")]
     SelfUpdate(String),
     #[error("nothing was installed: the build attestation of {name} is refused: {problem}")]

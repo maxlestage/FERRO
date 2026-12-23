@@ -152,12 +152,14 @@ impl Ferro {
                 "registries",
                 Status::Warning,
                 format!(
-                    "{} formula(s) cannot be used: {}",
+                    "{} problem(s): {}",
                     self.registries.warnings().len(),
                     self.registries.warnings().join("; ").replace('\n', " ")
                 ),
             )
         });
+
+        checks.push(self.check_official());
 
         // A registry added with `ferro tap add` whose files are gone.
         let broken_taps: Vec<String> = self

@@ -628,6 +628,53 @@ fn autoremove_cleanup_and_cache() {
     );
 }
 
+/// The catalog published must be signed by the CI of FERRO: here, only what happens
+/// without one can be tried (`scripts/catalog-check.sh` does the rest, in the CI).
+#[test]
+fn the_official_catalog_is_asked_for_only_as_the_settings_say() {
+    let world = World::new();
+    let update = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .arg("update")
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("FERRO_DOWNLOAD_URL", world.server.url("/dl"))
+            .output()
+            .expect("ferro runs");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let announced = "/dl/ferro-catalog.tar.gz.json";
+    // Not built by the CI: it does not know how old its own is.
+    update();
+    world.ok(&["config", "set", "registry.official", "embedded"]);
+    update();
+    assert_eq!(world.server.hits(announced), 0);
+
+    world.ok(&["config", "set", "registry.official", "published"]);
+    let none = update();
+    assert!(!none.contains("not refreshed"), "{none}");
+    assert_eq!(world.server.hits(announced), 1);
+    // No name, no identifier: what any download says.
+    let sent = world.server.asked_with(announced, "user-agent");
+    assert_eq!(sent, [format!("ferro/{}", env!("CARGO_PKG_VERSION"))]);
+    assert!(world.server.asked_with(announced, "cookie").is_empty());
+
+    // What cannot be used never makes the command fail.
+    let digest = "0".repeat(64);
+    let json = format!("{{\"version\": 7, \"sha256\": \"{digest}\"}}");
+    world.server.serve(announced, json);
+    let refused = update();
+    assert!(
+        refused.contains("not refreshed, the one here stays"),
+        "{refused}"
+    );
+    let info = world.ok(&["tap", "info", "official"]);
+    assert!(info.contains("part of the ferro binary"), "{info}");
+    let verified = world.ok(&["tap", "verify", "official"]);
+    assert!(verified.contains("embedded in ferro is used"), "{verified}");
+}
+
 #[test]
 fn registries_are_added_refreshed_and_removed() {
     let world = World::new();
