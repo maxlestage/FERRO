@@ -70,6 +70,10 @@ pub struct BrewFormula {
     /// The vulnerabilities (`CVE-2026-1234`) its patches correct in this version.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub corrected: Vec<String>,
+    /// The compilers it is built with, among those whose programs are also in a registry
+    /// of their language: `go`, `rust`, `node`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub built_with: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -247,6 +251,18 @@ fn corrected(patches: Option<&Value>) -> Vec<String> {
             && !found.contains(&id)
         {
             found.push(id);
+        }
+    }
+    found
+}
+
+/// The languages among what a formula needs, to be built or to run.
+fn built_with(dependencies: Option<&Value>) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, _) in list(dependencies).into_iter().filter_map(dependency) {
+        let name = name.split('@').next().unwrap_or_default().to_owned();
+        if ["go", "rust", "node"].contains(&name.as_str()) && !found.contains(&name) {
+            found.push(name);
         }
     }
     found
@@ -458,6 +474,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
         source: address(get("stable_url_args")),
         head: address(get("head_url_args")),
         corrected: corrected(get("stable_patches")),
+        built_with: built_with(get("stable_dependencies")),
         license: get("license").and_then(|v| license(v, false)),
         bottle,
         dependencies,
@@ -688,6 +705,14 @@ mod tests {
                 .as_deref(),
             Some("all")
         );
+    }
+
+    #[test]
+    fn the_language_of_a_program_is_that_of_what_builds_it() {
+        let needs = serde_json::json!([{ "go@1.25": ":build" }, { "rust": [":build", ":test"] },
+                                       { ":linux": null }, "go", "openssl@4"]);
+        assert_eq!(built_with(Some(&needs)), ["go", "rust"]);
+        assert!(built_with(None).is_empty());
     }
 
     #[test]
