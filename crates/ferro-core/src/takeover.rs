@@ -424,11 +424,15 @@ impl Ferro {
 
     // ----- Relations ---------------------------------------------------------------------
 
-    /// The packages nothing else needs.
+    /// The packages nothing else needs, applications included.
     pub fn brew_leaves(&self) -> Result<Vec<Installed>, Error> {
         let prefix = self.brew_place()?.prefix;
         let all = prefix.all();
-        let needed: HashSet<String> = all.iter().flat_map(|p| prefix.dependencies(p)).collect();
+        let mut needed: HashSet<String> = all.iter().flat_map(|p| prefix.dependencies(p)).collect();
+        for cask in self.cask_list()? {
+            let names = cask.dependencies.into_iter();
+            needed.extend(names.map(|name| prefix.current_name(name)));
+        }
         Ok(all
             .into_iter()
             .filter(|p| !needed.contains(&p.keg.name))

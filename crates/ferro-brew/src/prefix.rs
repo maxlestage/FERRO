@@ -71,6 +71,16 @@ pub struct Installed {
     pub others: Vec<String>,
 }
 
+impl Installed {
+    /// Its name, with its source when that is not Homebrew's own: `acme/tools/app`.
+    pub fn full_name(&self) -> String {
+        match self.receipt.tap() {
+            Some(tap) if tap != "homebrew/core" => format!("{tap}/{}", self.keg.name),
+            _ => self.keg.name.clone(),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Prefix {
     root: PathBuf,
@@ -377,6 +387,17 @@ mod tests {
             "6.9",
             r#"{"installed_on_request":false}"#,
         );
+        keg(&prefix, "app", "1", r#"{"source":{"tap":"Acme/tools"}}"#);
+        keg(
+            &prefix,
+            "core",
+            "1",
+            r#"{"source":{"tap":"homebrew/core"}}"#,
+        );
+        let names: Vec<_> = prefix.all().iter().map(Installed::full_name).collect();
+        assert_eq!(names, ["acme/tools/app", "core", "jq", "oniguruma"]);
+        fs::remove_dir_all(prefix.rack("app")).unwrap();
+        fs::remove_dir_all(prefix.rack("core")).unwrap();
         // A former name, something being prepared, an interrupted installation.
         symlink("jq", prefix.cellar().join("jayq")).unwrap();
         fs::create_dir_all(prefix.staging().join("x/1")).unwrap();

@@ -196,7 +196,8 @@ pub fn run(
             let leaves: Vec<String> = ferro
                 .brew_leaves()?
                 .into_iter()
-                .map(|p| p.keg.name)
+                // As Homebrew says it: one from another source with its source.
+                .map(|p| p.full_name())
                 .collect();
             names(&leaves, out);
         }

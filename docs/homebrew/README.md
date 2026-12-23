@@ -161,6 +161,11 @@ finished. After an upgrade, the previous version is kept: `ferro switch <package
   in Ruby, which only Homebrew runs. Those already installed are listed and left alone.
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
+- **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will
+  stop running there in or after September 2027. On 23 December 2026, 2,526 of its 8,802
+  packages could still be installed there with everything they need, at the version last
+  compiled; FERRO installs those, and says of the others that Homebrew no longer has them
+  for these Macs. FERRO's own registry still has packages for them.
 - **`audit`, `watch`, `quarantine`, `snapshot`, `use`** are about the packages of FERRO's
   own registries only.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is

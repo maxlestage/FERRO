@@ -318,6 +318,26 @@ fn a_font_comes_is_upgraded_and_goes() {
     let again = ferro.cask_plan(&["font-test".to_owned()], Mode::Install, &options);
     assert_eq!(again.unwrap().already.len(), 1);
 
+    // What an application needs is no leaf.
+    let leaves = |ferro: &Ferro| -> Vec<String> {
+        let all = ferro.brew_leaves().unwrap().into_iter();
+        all.map(|p| p.keg.name).collect()
+    };
+    let keg = world.root().join("Cellar/base/1.0");
+    std::fs::create_dir_all(&keg).unwrap();
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), "{}").unwrap();
+    assert_eq!(leaves(&ferro), ["base"]);
+    let receipt = world
+        .root()
+        .join("Caskroom/font-test/.metadata/INSTALL_RECEIPT.json");
+    let written = std::fs::read(&receipt).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    json["runtime_dependencies"] = serde_json::json!({"formula": [{"full_name": "base"}]});
+    std::fs::write(&receipt, json.to_string()).unwrap();
+    assert!(leaves(&ferro).is_empty());
+    std::fs::write(&receipt, written).unwrap();
+    std::fs::remove_dir_all(keg.parent().unwrap()).unwrap();
+
     drop(ferro);
 
     // The place chosen for it is kept, without saying it again.
