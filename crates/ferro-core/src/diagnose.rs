@@ -266,12 +266,21 @@ impl Ferro {
             .map(|(dependency, needers)| format!("{dependency} (needed by {})", needers.join(", ")))
             .collect::<Vec<_>>()
             .join("; ");
-        Check::new(
+        let check = Check::new(
             "dependencies",
             Status::Failure,
             format!("missing: {detail}"),
-        )
-        .proposing(Fix::InstallMissing(missing.into_keys().collect()))
+        );
+        // One that was withdrawn does not keep the others from being installed.
+        let mut names: Vec<String> = missing.into_keys().collect();
+        names.retain(|name| {
+            let spec = ferro_model::PackageSpec::parse(name);
+            spec.is_ok_and(|spec| self.refuse_withdrawn(&spec, false, false).is_ok())
+        });
+        match names.is_empty() {
+            true => check,
+            false => check.proposing(Fix::InstallMissing(names)),
+        }
     }
 
     /// Commands built for another system or processor than this machine.
@@ -299,7 +308,10 @@ impl Ferro {
                         package.name,
                         built_for.describe()
                     ));
-                    names.push(package.name.clone());
+                    // What was withdrawn cannot be installed again.
+                    if self.withdrawal_of(package).is_none() {
+                        names.push(package.name.clone());
+                    }
                 }
             }
         }
@@ -311,7 +323,7 @@ impl Ferro {
                 format!("every command is built for {}", self.platform),
             )
         } else {
-            Check::new(
+            let check = Check::new(
                 "architecture",
                 Status::Failure,
                 format!(
@@ -319,8 +331,11 @@ impl Ferro {
                     self.platform,
                     wrong.join("; ")
                 ),
-            )
-            .proposing(Fix::Reinstall(names))
+            );
+            match names.is_empty() {
+                true => check,
+                false => check.proposing(Fix::Reinstall(names)),
+            }
         }
     }
 

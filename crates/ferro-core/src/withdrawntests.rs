@@ -804,6 +804,77 @@ fn a_withdrawn_dependency_does_not_stop_the_other_upgrades() {
     assert!(note.starts_with(said), "{note}");
 }
 
+/// What is there already is not refused: the environment is the same.
+#[test]
+fn an_environment_that_is_there_is_not_refused() {
+    let world = World::new();
+    installed(&world, &[]);
+    let bundle = world.ferro().bundle_export().unwrap();
+    world.publish("acme", "more", "1.0.0", &[]);
+    install(&mut world.ferro(), "more", InstallOptions::default()).unwrap();
+    let larger = world.ferro().bundle_export().unwrap();
+    world.withdraw_as(WithdrawalSeverity::Dangerous, "tool@1.1.0", Some("1.1.1"));
+    let mut ferro = world.ferro();
+    let plan = ferro.plan_bundle(&bundle).unwrap();
+    assert!(plan.steps.is_empty());
+    assert_eq!(plan.withdrawn, [world.told()], "it is told all the same");
+    ferro.uninstall("more", false).unwrap();
+    ferro.bundle_sync(&larger, true, &mut Silent).unwrap();
+    assert_eq!(world.installed(), ["more 1.0.0", "tool 1.1.0"]);
+    // The rest is refused, with the reason.
+    ferro.uninstall("tool", false).unwrap();
+    refused(ferro.plan_bundle(&bundle));
+    // As is the same number, when it is something else that is there.
+    install(&mut ferro, "tool@1.0.0", InstallOptions::default()).unwrap();
+    refused(ferro.plan_bundle(&bundle));
+}
+
+#[test]
+fn a_repair_leaves_out_what_was_withdrawn() {
+    let world = World::new();
+    world.publish("acme", "aside", "1.0.0", &[]);
+    installed(&world, &["aside"]);
+    let packages = world.paths().packages();
+    for name in ["tool", "aside"] {
+        std::fs::remove_dir_all(packages.join(name)).unwrap();
+    }
+    world.withdraw("tool@1.1.0");
+    let mut ferro = world.ferro();
+    let broken = |ferro: &Ferro| {
+        let mut checks = ferro.doctor().into_iter();
+        let check = checks.find(|check| check.name == "packages").unwrap();
+        (check.action, check.detail)
+    };
+    let (action, _) = broken(&ferro);
+    let fix = action.unwrap();
+    assert_eq!(fix, Fix::Reinstall(vec!["aside".to_owned()]));
+    ferro.apply_fix(&fix, false, &mut Silent).unwrap();
+    let (action, detail) = broken(&ferro);
+    assert_eq!(action, None);
+    assert!(
+        detail.contains("tool") && !detail.contains("--force"),
+        "{detail}"
+    );
+
+    // Nor are the other dependencies left missing.
+    let world = World::new();
+    world.publish("acme", "aside", "1.0.0", &[]);
+    world.publish("acme", "app", "1.0.0", &["tool", "aside"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, "app", InstallOptions::default()).unwrap();
+    for name in ["tool", "aside"] {
+        ferro.uninstall(name, true).unwrap();
+    }
+    drop(ferro);
+    world.withdraw("tool");
+    let mut checks = world.ferro().doctor().into_iter();
+    let check = checks.find(|check| check.name == "dependencies").unwrap();
+    assert_eq!(
+        check.action,
+        Some(Fix::InstallMissing(vec!["aside".to_owned()]))
+    );
+}
+
 // ----- `ferro update` ------------------------------------------------------------------
 
 /// The registry `acme`, written by its maintainer, signed or not, and downloaded.

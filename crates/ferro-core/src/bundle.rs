@@ -247,6 +247,17 @@ impl Ferro {
         Ok(diff)
     }
 
+    /// The formula kept with an installed package, when it is what `wanted` asks for.
+    fn as_in_the_bundle(&self, wanted: &BundlePackage) -> Result<Option<Formula>, Error> {
+        let installed = self.db.installed(&wanted.name)?;
+        let same =
+            installed.filter(|p| (&p.registry, &p.version) == (&wanted.registry, &wanted.version));
+        let formula = same
+            .and_then(|package| package.formula)
+            .and_then(|text| ferro_formula::parse(&text, &wanted.name).ok());
+        Ok(formula.filter(|formula| formula_digest(formula) == wanted.formula_sha256))
+    }
+
     /// The formulas a bundle names, each checked against its digest.
     fn bundle_formulas(
         &self,
@@ -254,6 +265,12 @@ impl Ferro {
     ) -> Result<HashMap<String, Vec<(String, Formula)>>, Error> {
         let mut fixed = HashMap::new();
         for package in &bundle.packages {
+            // What is there already is not looked for: withdrawn since or not, it stays.
+            if let Some(formula) = self.as_in_the_bundle(package)? {
+                let formula = vec![(package.registry.clone(), formula)];
+                fixed.insert(package.name.clone(), formula);
+                continue;
+            }
             let changed = |problem: String| Error::BundleChanged {
                 name: package.name.clone(),
                 version: package.version.clone(),

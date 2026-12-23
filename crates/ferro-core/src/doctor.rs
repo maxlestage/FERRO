@@ -2,7 +2,7 @@
 //! it is not.
 
 use ferro_cache::ArtifactCache;
-use ferro_model::TransactionStatus;
+use ferro_model::{InstalledPackage, TransactionStatus};
 
 use crate::{Ferro, WithdrawalSeverity, WithdrawnPackage, is_inside};
 
@@ -468,14 +468,19 @@ impl Ferro {
             broken.sort();
             broken.dedup();
             // Versions kept side by side are not reinstalled this way.
-            broken.retain(|name| packages.iter().any(|p| &p.name == name));
+            // Nor is what was withdrawn, told with what to do: the others are.
+            let again = |p: &InstalledPackage| self.withdrawal_of(p).is_none();
+            broken.retain(|name| packages.iter().any(|p| &p.name == name && again(p)));
             let check = Check::new(
                 "packages",
                 Status::Failure,
-                format!(
-                    "{} (reinstall with `ferro install --force <package>`)",
-                    problems.join("; ")
-                ),
+                match broken.is_empty() {
+                    true => problems.join("; "),
+                    false => format!(
+                        "{} (reinstall with `ferro install --force <package>`)",
+                        problems.join("; ")
+                    ),
+                },
             );
             if broken.is_empty() {
                 check
