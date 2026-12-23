@@ -4418,3 +4418,5 @@ fn an_upgrade_ends_the_quarantine_of_a_version_a_project_holds() {
     let report = ferro.verify(&["tool".to_owned()], false, &mut Silent);
     assert!(!report.unwrap().packages[0].quarantined);
 }
+
+mod cache;

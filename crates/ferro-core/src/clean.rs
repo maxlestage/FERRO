@@ -100,7 +100,7 @@ impl Ferro {
         let (count, bytes) = ArtifactCache::new(self.paths.cache())
             .entries()
             .into_iter()
-            .filter(|(digest, _, _)| deep || !kept.iter().any(|(d, _)| d == digest))
+            .filter(|(digest, _, _)| deep || kept.lets_go(digest))
             .fold((0, 0), |(c, b), (_, _, bytes)| (c + 1, b + bytes));
         push(
             &mut plan,

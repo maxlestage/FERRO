@@ -327,7 +327,9 @@ Puts back in order what was interrupted, as any command that changes something d
 removes what is left of it (staging directories, unfinished downloads), and removes the
 cached artifacts nothing needs: neither an installed package, those of Homebrew included,
 nor `ferro rollback` of one of the last 20 operations (the version an installation
-replaced, a removed package). `--all` also removes the cached artifacts of installed
+replaced, a removed package). The cache is the same for the default environment and every
+isolated profile: what any of them needs stays, and all of it does while the database of
+one cannot be read. `--all` also removes the cached artifacts of installed
 packages (they are downloaded again if needed, as long as they are still published).
 `--dry-run` shows what would go and the space it would free. What an operation that could
 not be put right yet left stays, and so does what is in `~/.ferro/recovered`. On a full
