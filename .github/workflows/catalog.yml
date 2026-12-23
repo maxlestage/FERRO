@@ -39,6 +39,9 @@ jobs:
           cargo build --locked --release --bin ferro
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           ./target/release/ferro formula bump registry/official/formulas/*/*.toml | tee "$RUNNER_TEMP/bump.txt"
+          # Go says its releases on its own site.
+          go=$(curl -fsS --retry 5 'https://go.dev/dl/?mode=json' | jq -r '[.[] | select(.stable)][0].version | ltrimstr("go")')
+          ./target/release/ferro formula bump --version "$go" registry/official/formulas/go/go.toml | tee -a "$RUNNER_TEMP/bump.txt"
       - name: Install and run what changed
         run: |
           changed=$(git diff --name-only -- registry/official/formulas | cut -d / -f 4 | sort -u)
