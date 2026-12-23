@@ -827,22 +827,20 @@ fn archives_are_told_by_their_content() {
     };
     stage(&world.context(), &out, &world.download(&bytes)).unwrap_err();
 
-    // Opened by a program that is not here.
+    // Opened by a program that is not here: one no system comes with.
     let error = stage(
         &world.context(),
         &two,
-        &world.download(b"7z\xbc\xaf\x27\x1c"),
+        &world.download(b"\x20\x00-lh5-\x00"),
     )
     .unwrap_err();
     assert!(
-        error
-            .to_string()
-            .contains("which the formula `p7zip` opens"),
+        error.to_string().contains("which the formula `lha` opens"),
         "{error}"
     );
     assert_eq!(
         needs(&world.context(), &world.path("download"), None),
-        Some("p7zip")
+        Some("lha")
     );
 }
 
