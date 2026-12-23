@@ -40,6 +40,7 @@ ferro snapshot create         # the whole environment, written down; `snapshot r
 ferro clean --dry-run         # what can go, and the space it holds
 ferro doctor                  # is the installation, and what is around it, healthy?
 ferro doctor --fix            # … and apply the corrections FERRO proposes
+ferro doctor --report         # … or write what someone who helps needs to know
 ferro why openssl             # why it is installed, what needs it, what its removal breaks
 ferro install git --explain   # what would happen, step by step and why; nothing is done
 ferro audit                   # are the installed files those FERRO installed?
@@ -314,9 +315,10 @@ too. `create` never replaces a snapshot; `ferro clean` removes those beyond
 
 Removes what interrupted operations left (staging directories, unfinished
 downloads), closes them in the history, and removes the cached artifacts nothing
-needs: neither an installed package nor `ferro rollback` of one of the last 20
-operations (the version an installation replaced, a removed package). `--all` also removes the cached artifacts of installed
-packages (they are downloaded again if needed). `--dry-run` shows what would go and
+needs: neither an installed package, those of Homebrew included, nor `ferro rollback`
+of one of the last 20 operations (the version an installation replaced, a removed
+package). `--all` also removes the cached artifacts of installed packages (they are
+downloaded again if needed, as long as they are still published). `--dry-run` shows what would go and
 the space it would free.
 
 ## `ferro cache info|list|clean|clear`
@@ -573,6 +575,9 @@ everything before anything is installed), attestations are verified again offlin
 and the installation downloads nothing. Its registries are not added: the formulas
 travel with it. Builds from source, policies and checks apply as to any
 installation; a package built from source needs its build tools on the machine.
+
+The packages and applications of Homebrew are not in it: `pack` names those it leaves
+out (`left_out` with `--json`), and says so when nothing is left to install.
 
 ## Versions side by side
 
@@ -902,7 +907,7 @@ Without packages, the installed ones are checked; with packages, also what
 installing them would meet, before anything is downloaded. Exit code 1 when there
 is a conflict.
 
-## `ferro doctor [--fix [--yes]]`
+## `ferro doctor [--fix [--yes] | --report [<file>]]`
 
 Checks FERRO and its environment, and says what to do about each problem. Exits with
 `1` when something is broken; warnings do not fail it.
@@ -927,6 +932,16 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 applies them and checks again. It never removes a file FERRO did not install, and
 packages that would be built from source are not built without `--yes`. `--json`
 gives the checks (with `fix`), and with `--fix` what was applied before and after.
+
+`--report` writes a text for someone who helps you (`ferro-report.md`, or the file you
+name; `-` shows it): the version of FERRO and of the system, the settings you changed,
+the checks, the packages of FERRO and of Homebrew with why some stay as they are, the
+last 20 operations and the last 40 warnings and errors of the log. FERRO sends it to
+nobody. Left out: your home directory, your login, the addresses (only the name of
+well-known public servers is kept), your own registries and sources, and the names of
+what comes from them. What is left can still say something of you, such as the name of
+a file FERRO does not know: read it before you give it. A file that is no report of
+FERRO is never replaced.
 
 ## `ferro why <package> [--tree | --reverse]`
 
@@ -1087,14 +1102,18 @@ supports, whether it installs a precompiled binary, builds from source, or has
 nothing to install. A formula still holding the placeholders of the template is
 refused.
 
-`bump` brings formulas to the latest release of their project on GitHub (the one
-`releases/latest` leads to: never a pre-release), or to `--version` for one formula.
+`bump` brings formulas to the latest release of their project, or to `--version` for
+one formula. The latest release is the one GitHub's `releases/latest` leads to (never a
+pre-release), or GitLab's; for artifacts on `nodejs.org` (the newest version with
+long-term support), `go.dev`, `dl.k8s.io`, `get.helm.sh` and `download.docker.com`, the
+one these sites give.
 The new version replaces the old one in the formula and in the addresses of its
 artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
 formula is checked before it is written. When an artifact is not where the new
-version should put it (the project renamed its files), the formula is left as it
-was and the reason is shown. `--check` only says which formulas have a newer
-release. A formula whose repository is not on GitHub is left as it is. The CI runs
+version should put it (the project renamed its files), does not hold the commands of
+the formula, or holds them for another system or processor than the formula says, the
+formula is left as it was and the reason is shown. `--check` only says which formulas have a newer
+release. A formula published anywhere else is left as it is. The CI runs
 it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
 the packages that changed are installed and run, then committed to `dev`, whose CI
 tests the four platforms before the new catalog reaches `master`.

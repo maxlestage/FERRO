@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "gh"
+version = "2.108.0"
+description = "GitHub on the command line: pull requests, issues, releases and workflows"
+homepage = "https://cli.github.com"
+repository = "https://github.com/cli/cli"
+license = "MIT"
+categories = ["git", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip"
+sha256 = "1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_amd64.zip"
+sha256 = "6cbee34b495083414c5d24539741b1cd0628ac96f8ee1007ca205f1a4a3f50c4"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz"
+sha256 = "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz"
+sha256 = "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+strip_components = 1
+
+[install]
+bin = ["bin/gh"]
+
+[test]
+commands = ["gh --version"]

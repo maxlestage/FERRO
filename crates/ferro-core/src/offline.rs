@@ -9,7 +9,8 @@
 //! `ferro bundle import` (and `sync`, `diff`) read it like a bundle file: each
 //! artifact is checked against its name before it joins the cache, attestations are
 //! verified again offline, and the installation downloads nothing. Its registries
-//! are not added: the formulas travel with it.
+//! are not added: the formulas travel with it. The packages of Homebrew are not in it:
+//! `ferro bundle pack` names those it leaves out.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ pub struct Packed {
     pub bytes: u64,
     /// The platforms it installs on.
     pub platforms: Vec<String>,
+    /// The installed packages and applications of Homebrew: they are not in it.
+    pub left_out: Vec<String>,
 }
 
 /// Whether a file is a portable bundle (a gzip file), rather than a bundle.
@@ -151,7 +154,22 @@ impl Ferro {
             attestations,
             bytes: std::fs::metadata(output).map(|m| m.len()).unwrap_or(0),
             platforms,
+            left_out: self.brew_left_out(),
         })
+    }
+
+    /// What is installed from Homebrew, which a portable bundle does not hold.
+    fn brew_left_out(&self) -> Vec<String> {
+        if !self.brew_enabled() {
+            return Vec::new();
+        }
+        let packages = self.brew_list().unwrap_or_default();
+        let casks = self.cask_list().unwrap_or_default();
+        packages
+            .into_iter()
+            .map(|package| package.keg.name)
+            .chain(casks.into_iter().map(|cask| cask.token))
+            .collect()
     }
 
     /// Opens a portable bundle: its artifacts checked and put in the cache, its

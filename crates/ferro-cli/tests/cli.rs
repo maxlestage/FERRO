@@ -423,6 +423,35 @@ fn doctor_and_config() {
 
     // A broken installation is a failure, with what to do.
     world.ok(&["install", "tool"]);
+
+    // What to give to someone who helps: a file of FERRO, or nothing is replaced.
+    let file = world.home().join("report.md");
+    let path = file.to_str().unwrap();
+    for _ in 0..2 {
+        assert!(world.ok(&["doctor", "--report", path]).contains("written"));
+    }
+    let report = std::fs::read_to_string(&file).unwrap();
+    assert!(report.starts_with("# FERRO report"), "{report}");
+    assert!(report.contains("## Checks") && report.contains("## Last operations"));
+    // `tool` comes from a registry of the user's: neither is named.
+    assert!(!report.contains("tool 1.0.0"), "{report}");
+    assert!(report.contains("and 1 from other registries, not named"));
+    assert!(
+        report.contains("install <private> 1.0.0: committed"),
+        "{report}"
+    );
+    assert!(
+        world
+            .ok(&["doctor", "--report", "-"])
+            .contains("## Machine")
+    );
+    std::fs::write(&file, "mine").unwrap();
+    assert!(
+        world
+            .fails(&["doctor", "--report", path])
+            .contains("no report of FERRO")
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
     std::fs::remove_file(bin.join("tool")).unwrap();
     let output = world.ferro(&["doctor"]);
     assert_eq!(output.status.code(), Some(1));
@@ -1038,6 +1067,42 @@ fn trust_policies_and_key_rotation() {
             .ok(&["tap", "key", "mine", "--remove"])
             .contains("no longer signed")
     );
+}
+
+#[test]
+fn a_portable_bundle_says_what_it_leaves_out() {
+    let world = World::new();
+    // A package of Homebrew, in the prefix.
+    let keg = world.home().join("Cellar/brewed/1.0");
+    std::fs::create_dir_all(&keg).unwrap();
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), "{}").unwrap();
+    let file = world.home().join("env.tar.gz");
+    let pack = |json: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["bundle", "pack", "-o", file.to_str().unwrap()])
+            .args(json.then_some("--json"))
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "1");
+        command.output().unwrap()
+    };
+    world.ok(&[
+        "config",
+        "set",
+        "homebrew.prefix",
+        world.home().to_str().unwrap(),
+    ]);
+    let packed = pack(false);
+    assert!(packed.status.success(), "{}", text(&packed.stderr));
+    let said = text(&packed.stderr);
+    assert!(
+        said.contains("1 package(s) of Homebrew are not in it") && said.contains(": brewed"),
+        "{said}"
+    );
+    assert!(said.contains("it holds no package"), "{said}");
+    assert!(!text(&packed.stdout).contains("installs it, without a network"));
+    let packed: Value = serde_json::from_slice(&pack(true).stdout).unwrap();
+    assert_eq!(packed["left_out"], serde_json::json!(["brewed"]));
 }
 
 #[test]

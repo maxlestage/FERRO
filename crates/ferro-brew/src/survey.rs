@@ -79,6 +79,10 @@ impl fmt::Display for Reason {
             }
             Reason::File => f.write_str("installed from a file"),
             Reason::Tap { tap } => write!(f, "from {tap}, whose formulas are in Ruby"),
+            // Homebrew stopped compiling for them: it is not one package that is missing.
+            Reason::NoBottle if cfg!(all(target_os = "macos", target_arch = "x86_64")) => {
+                f.write_str("Homebrew no longer compiles it for Intel Macs")
+            }
             Reason::NoBottle => f.write_str("no precompiled package for this system"),
             Reason::Gone => f.write_str("no longer in Homebrew"),
             Reason::Disabled {

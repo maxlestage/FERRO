@@ -1,18 +1,21 @@
 //! `ferro formula bump`: a formula brought to the latest release of its project.
 //! The latest release is the one GitHub's `releases/latest` leads to (pre-releases
-//! never are); its version replaces the old one in the formula and in the addresses
-//! of its artifacts, each artifact is downloaded and its SHA-256 recomputed, and the
-//! new formula is checked before it is written. Nothing is written when any
-//! artifact cannot be downloaded: the formula stays as it was.
+//! never are), or, for what is published elsewhere, the one its vendor says where its
+//! artifacts are (see [`VENDORS`]). Its version replaces the old one in the formula and
+//! in the addresses of its artifacts; each artifact is downloaded, its SHA-256
+//! recomputed, and its commands looked at: one made for another processor than the
+//! formula says is refused. The new formula is checked before it is written. Nothing is
+//! written when any of this fails: the formula stays as it was.
 //!
 //! The CI runs it on the official registry every week (`.github/workflows/catalog.yml`).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use ferro_model::parse_version;
+use ferro_model::{Formula, parse_version};
 use serde::Serialize;
 
+use crate::diagnose::binary_platform;
 use crate::{Error, Ferro};
 
 /// What became of a formula.
@@ -37,6 +40,114 @@ pub fn tag_version(tag: &str) -> Option<String> {
     let start = tag.find(|c: char| c.is_ascii_digit())?;
     let version = &tag[start..];
     parse_version(version).ok().map(|_| version.to_owned())
+}
+
+/// A vendor whose artifacts are not on GitHub.
+struct Vendor {
+    /// How the addresses of its artifacts start.
+    artifacts: &'static str,
+    /// Where it says its latest version.
+    versions: &'static str,
+    /// Reads it there.
+    read: fn(&str) -> Option<String>,
+}
+
+const VENDORS: [Vendor; 5] = [
+    Vendor {
+        artifacts: "https://nodejs.org/dist/",
+        versions: "https://nodejs.org/dist/index.json",
+        read: node_version,
+    },
+    Vendor {
+        artifacts: "https://go.dev/dl/",
+        versions: "https://go.dev/dl/?mode=json",
+        read: go_version,
+    },
+    Vendor {
+        artifacts: "https://dl.k8s.io/release/",
+        versions: "https://dl.k8s.io/release/stable.txt",
+        read: written_version,
+    },
+    Vendor {
+        artifacts: "https://get.helm.sh/",
+        versions: "https://get.helm.sh/helm-latest-version",
+        read: written_version,
+    },
+    // One directory for each platform, all filled together.
+    Vendor {
+        artifacts: "https://download.docker.com/",
+        versions: "https://download.docker.com/linux/static/stable/x86_64/",
+        read: docker_version,
+    },
+];
+
+/// A page that is a tag and nothing else (`v1.38.0`).
+fn written_version(page: &str) -> Option<String> {
+    page.trim()
+        .strip_prefix('v')
+        .filter(|version| parse_version(version).is_ok_and(|v| v.pre.is_empty()))
+        .map(str::to_owned)
+}
+
+/// The newest version of Node.js with long-term support that has a file for each of the
+/// four platforms.
+fn node_version(page: &str) -> Option<String> {
+    let releases: Vec<serde_json::Value> = serde_json::from_str(page).ok()?;
+    let has = |release: &serde_json::Value, file: &str| {
+        release["files"]
+            .as_array()
+            .is_some_and(|files| files.iter().any(|f| f == file))
+    };
+    releases
+        .iter()
+        .filter(|release| release["lts"].is_string())
+        .filter(|release| {
+            ["osx-arm64-tar", "osx-x64-tar", "linux-x64", "linux-arm64"]
+                .iter()
+                .all(|file| has(release, file))
+        })
+        .filter_map(|release| written_version(release["version"].as_str()?))
+        .max_by_key(|version| parse_version(version).ok())
+}
+
+/// The first stable version of the list of go.dev.
+fn go_version(page: &str) -> Option<String> {
+    let releases: Vec<serde_json::Value> = serde_json::from_str(page).ok()?;
+    let latest = releases.iter().find(|release| release["stable"] == true)?;
+    tag_version(latest["version"].as_str()?)
+}
+
+/// The newest `docker-<version>.tgz` of a directory of download.docker.com.
+fn docker_version(page: &str) -> Option<String> {
+    page.split('"')
+        .filter_map(|name| name.strip_prefix("docker-")?.strip_suffix(".tgz"))
+        .filter(|version| parse_version(version).is_ok_and(|v| v.pre.is_empty()))
+        .max_by_key(|version| parse_version(version).ok())
+        .map(str::to_owned)
+}
+
+/// The tag of the release a page is about, on GitHub or GitLab.
+fn release_tag(address: &str) -> Option<String> {
+    let address = address.split(['?', '#']).next()?;
+    let (_, tag) = address
+        .split_once("/releases/tag/")
+        .or_else(|| address.split_once("/-/releases/"))?;
+    Some(percent_decode(tag))
+}
+
+/// Where the latest release of a project on GitHub or GitLab is, from the address of its
+/// repository.
+fn latest_release(repository: &str) -> Option<String> {
+    if let Some(project) = github_repository(repository) {
+        return Some(format!("https://github.com/{project}/releases/latest"));
+    }
+    let project = repository
+        .strip_prefix("https://gitlab.com/")?
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    project
+        .contains('/')
+        .then(|| format!("https://gitlab.com/{project}/-/releases/permalink/latest"))
 }
 
 /// `owner/name` of a GitHub repository address.
@@ -77,96 +188,82 @@ fn string_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     rest.strip_prefix('"')?.strip_suffix('"')
 }
 
+/// The address `mirror` has for `address`: every host is a directory of it.
+fn at(mirror: Option<&str>, address: &str) -> String {
+    match (mirror, address.strip_prefix("https://")) {
+        (Some(mirror), Some(rest)) => format!("{}/{rest}", mirror.trim_end_matches('/')),
+        _ => address.to_owned(),
+    }
+}
+
+/// A directory that goes when it is no longer used.
+struct Work(PathBuf);
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 impl Ferro {
     /// Brings the formula in `file` to the latest release of its project (or to
-    /// `wanted`). `github` is where GitHub is (`https://github.com`). With `check`,
-    /// only says whether a newer release exists.
+    /// `wanted`). With `check`, only says whether a newer release exists. `mirror`: for
+    /// tests, where `https://<host>/<path>` is found as `<mirror>/<host>/<path>`.
     pub fn formula_bump(
         &self,
         file: &Path,
         wanted: Option<&str>,
         check: bool,
-        github: &str,
+        mirror: Option<&str>,
     ) -> Result<Bump, Error> {
-        let text = std::fs::read_to_string(file).map_err(|source| Error::Io {
-            action: "read",
-            path: file.display().to_string(),
-            source,
-        })?;
+        let io = |action: &'static str, path: &Path| {
+            let path = path.display().to_string();
+            move |source| Error::Io {
+                action,
+                path,
+                source,
+            }
+        };
+        let text = std::fs::read_to_string(file).map_err(io("read", file))?;
         let formula = ferro_formula::parse(&text, &file.display().to_string())?;
         let name = formula.package.name.as_str().to_owned();
         let old = formula.package.version.clone();
-        let skipped = |reason: String| Bump {
+        let done = |status: &'static str, to: Option<String>, reason: Option<String>| Bump {
             name: name.clone(),
             from: old.clone(),
-            to: None,
-            status: "skipped",
-            reason: Some(reason),
+            to,
+            status,
+            reason,
             artifacts: 0,
         };
+        let skipped = |reason: String| Ok(done("skipped", None, Some(reason)));
+        let work = Work(
+            self.paths
+                .tmp()
+                .join(format!("bump-{}-{name}", std::process::id())),
+        );
+        std::fs::create_dir_all(&work.0).map_err(io("create", &work.0))?;
 
-        // The latest release.
         let new = match wanted {
             Some(version) => version.to_owned(),
-            None => {
-                let Some(repository) = formula
-                    .package
-                    .repository
-                    .as_deref()
-                    .and_then(github_repository)
-                else {
-                    return Ok(skipped(
-                        "its repository is not on GitHub: its releases cannot be followed"
-                            .to_owned(),
-                    ));
-                };
-                let latest = format!(
-                    "{}/{repository}/releases/latest",
-                    github.trim_end_matches('/')
-                );
-                let page = match self.downloader()?.resolve(&latest) {
-                    Ok(page) => page,
-                    Err(error) => return Ok(skipped(format!("no latest release: {error}"))),
-                };
-                let tag = page
-                    .split(['?', '#'])
-                    .next()
-                    .and_then(|p| p.split_once("/releases/tag/"))
-                    .map(|(_, tag)| percent_decode(tag));
-                match tag.as_deref().and_then(tag_version) {
-                    Some(version) => version,
-                    None => {
-                        return Ok(skipped(format!(
-                            "its latest release ({}) names no version",
-                            tag.unwrap_or(page)
-                        )));
-                    }
-                }
-            }
+            None => match self.latest_version(&formula, &work.0, mirror)? {
+                Ok(version) => version,
+                Err(reason) => return skipped(reason),
+            },
         };
         let (Ok(old_parsed), Ok(new_parsed)) = (parse_version(&old), parse_version(&new)) else {
-            return Ok(skipped(format!("`{old}` or `{new}` is not a version")));
+            return skipped(format!("`{old}` or `{new}` is not a version"));
         };
         if new_parsed <= old_parsed && wanted.is_none() {
-            return Ok(Bump {
-                to: Some(old.clone()),
-                status: "current",
-                ..skipped(String::new())
-            }
-            .without_reason());
+            return Ok(done("current", Some(old.clone()), None));
         }
         if check {
-            return Ok(Bump {
-                to: Some(new),
-                status: "available",
-                ..skipped(String::new())
-            }
-            .without_reason());
+            return Ok(done("available", Some(new), None));
         }
 
         // The formula rewritten: its version, then each artifact and its SHA-256.
         let downloader = self.downloader()?;
-        let mut digests: HashMap<String, String> = HashMap::new();
+        let mut artifacts: HashMap<String, (PathBuf, String)> = HashMap::new();
         let mut lines: Vec<String> = Vec::new();
         let mut in_package = false;
         let mut pending: Option<String> = None;
@@ -175,7 +272,7 @@ impl Ferro {
             if trimmed.starts_with('[') {
                 in_package = trimmed == "[package]";
                 if let Some(url) = pending.take() {
-                    return Ok(skipped(format!("{url} has no sha256 line after it")));
+                    return skipped(format!("{url} has no sha256 line after it"));
                 }
             }
             if in_package && string_value(line, "version").is_some() {
@@ -184,20 +281,14 @@ impl Ferro {
             }
             if let Some(url) = string_value(line, "url") {
                 let moved = url.replace(&old, &new);
-                if !digests.contains_key(&moved) {
-                    let target = self
-                        .paths
-                        .tmp()
-                        .join(format!("bump-{name}-{}", digests.len()));
-                    let downloaded = match downloader.download(&moved, &target, &mut |_, _| {}) {
-                        Ok(downloaded) => downloaded,
-                        Err(error) => {
-                            let _ = std::fs::remove_file(&target);
-                            return Ok(skipped(format!("{new}: {error}")));
+                if !artifacts.contains_key(&moved) {
+                    let target = work.0.join(format!("artifact-{}", artifacts.len()));
+                    match downloader.download(&at(mirror, &moved), &target, &mut |_, _| {}) {
+                        Ok(downloaded) => {
+                            artifacts.insert(moved.clone(), (target, downloaded.sha256.to_string()))
                         }
+                        Err(error) => return skipped(format!("{new}: {error}")),
                     };
-                    let _ = std::fs::remove_file(&target);
-                    digests.insert(moved.clone(), downloaded.sha256.to_string());
                 }
                 lines.push(line.replace(url, &moved));
                 pending = Some(moved);
@@ -207,7 +298,7 @@ impl Ferro {
                 && let Some(url) = pending.take()
             {
                 let old_digest = string_value(line, "sha256").unwrap_or_default();
-                lines.push(line.replace(old_digest, &digests[&url]));
+                lines.push(line.replace(old_digest, &artifacts[&url].1));
                 continue;
             }
             if let Some(attestation) = string_value(line, "attestation") {
@@ -222,31 +313,97 @@ impl Ferro {
         }
         let checked = ferro_formula::parse(&rewritten, &file.display().to_string())?;
         if checked.package.version != new {
-            return Ok(skipped(format!(
-                "its version line could not be changed to {new}"
-            )));
+            return skipped(format!("its version line could not be changed to {new}"));
         }
-        std::fs::write(file, rewritten).map_err(|source| Error::Io {
-            action: "write",
-            path: file.display().to_string(),
-            source,
-        })?;
+        for binary in &checked.binaries {
+            let Some((artifact, _)) = artifacts.get(&binary.url) else {
+                continue;
+            };
+            let unpacked = Work(work.0.join("unpacked"));
+            if let Some(problem) = unfit(&checked, binary, artifact, &unpacked.0) {
+                return skipped(format!(
+                    "{new}: {} ({} {}): {problem}",
+                    binary.url, binary.os, binary.arch
+                ));
+            }
+        }
+        std::fs::write(file, rewritten).map_err(io("write", file))?;
         Ok(Bump {
-            name,
-            from: old,
-            to: Some(new),
-            status: "updated",
-            reason: None,
-            artifacts: digests.len(),
+            artifacts: artifacts.len(),
+            ..done("updated", Some(new), None)
+        })
+    }
+
+    /// The latest version of the project of `formula`, or why it cannot be known.
+    fn latest_version(
+        &self,
+        formula: &Formula,
+        work: &Path,
+        mirror: Option<&str>,
+    ) -> Result<Result<String, String>, Error> {
+        let downloader = self.downloader()?;
+        let vendor = VENDORS.iter().find(|vendor| {
+            !formula.binaries.is_empty()
+                && formula
+                    .binaries
+                    .iter()
+                    .all(|b| b.url.starts_with(vendor.artifacts))
+        });
+        if let Some(vendor) = vendor {
+            let address = vendor.versions;
+            let page = work.join("versions");
+            if let Err(error) = downloader.download(&at(mirror, address), &page, &mut |_, _| {}) {
+                return Ok(Err(format!("no latest version: {error}")));
+            }
+            let text = std::fs::read(&page).unwrap_or_default();
+            return Ok((vendor.read)(&String::from_utf8_lossy(&text))
+                .ok_or_else(|| format!("{address} names no version")));
+        }
+        let repository = formula.package.repository.as_deref();
+        let Some(latest) = repository.and_then(latest_release) else {
+            return Ok(Err(
+                "its repository is neither on GitHub nor on GitLab, and its vendor is not known: its releases cannot be followed"
+                    .to_owned(),
+            ));
+        };
+        Ok(match downloader.resolve(&at(mirror, &latest)) {
+            Ok(page) => {
+                let tag = release_tag(&page);
+                tag.as_deref().and_then(tag_version).ok_or_else(|| {
+                    format!(
+                        "its latest release ({}) names no version",
+                        tag.unwrap_or(page)
+                    )
+                })
+            }
+            Err(error) => Err(format!("no latest release: {error}")),
         })
     }
 }
 
-impl Bump {
-    fn without_reason(mut self) -> Bump {
-        self.reason = None;
-        self
+/// Why `artifact` is not what `binary` says: it cannot be extracted into `directory`, a
+/// command is missing, or is made for another system or processor.
+fn unfit(
+    formula: &Formula,
+    binary: &ferro_model::Binary,
+    artifact: &Path,
+    directory: &Path,
+) -> Option<String> {
+    let format = binary.format()?;
+    if let Err(error) =
+        ferro_installer::place_artifact(formula, binary, format, artifact, directory)
+    {
+        return Some(error.to_string());
     }
+    formula.install.bin.iter().find_map(|bin| {
+        let program = directory.join(bin);
+        if !program.is_file() {
+            return Some(format!("it does not hold `{bin}`"));
+        }
+        let built_for = binary_platform(&program)?;
+        (!built_for.runs_on(binary.os, binary.arch))
+            .then(|| format!("`{bin}` is made for {}", built_for.describe()))
+    })
 }
 
 #[cfg(test)]
@@ -263,12 +420,73 @@ mod tests {
             Some("2.3.1")
         );
         assert_eq!(tag_version("16.0.0").as_deref(), Some("16.0.0"));
+        assert_eq!(
+            tag_version("yt-dlp-2026.07.04").as_deref(),
+            Some("2026.07.04"),
+            "as it is written, zeros included"
+        );
+        assert_eq!(tag_version("v3.8a").as_deref(), Some("3.8a"));
+        assert_eq!(tag_version("kustomize/v5.8.3").as_deref(), Some("5.8.3"));
         assert_eq!(tag_version("latest"), None);
         assert_eq!(tag_version("v1.2.3.4.5"), None);
     }
 
     #[test]
-    fn only_github_repositories_are_followed() {
+    fn each_vendor_says_its_latest_version_its_own_way() {
+        let files = r#"["linux-arm64","linux-x64","osx-arm64-tar","osx-x64-tar"]"#;
+        let node = format!(
+            r#"[{{"version":"v27.0.0-alpha.0.4.0","files":["linux-x64"],"lts":false}},
+                {{"version":"v28.1.0","files":["linux-arm64","linux-x64","osx-arm64-tar"],"lts":"New"}},
+                {{"version":"v27.2.0","files":{files},"lts":false}},
+                {{"version":"v26.9.0","files":{files},"lts":"Lithium"}},
+                {{"version":"v26.15.1","files":{files},"lts":"Lithium"}}]"#
+        );
+        assert_eq!(node_version(&node).as_deref(), Some("26.15.1"));
+        let go = r#"[{"version":"go1.28rc1","stable":false},{"version":"go1.27.5","stable":true},{"version":"go1.26.9","stable":true}]"#;
+        assert_eq!(go_version(go).as_deref(), Some("1.27.5"));
+        assert_eq!(written_version("v1.38.0\n").as_deref(), Some("1.38.0"));
+        let docker = r#"<a href="docker-29.9.3.tgz">docker-29.9.3.tgz</a>
+            <a href="docker-29.10.2.tgz">docker-29.10.2.tgz</a>
+            <a href="docker-30.0.0-rc.1.tgz">docker-30.0.0-rc.1.tgz</a>
+            <a href="docker-rootless-extras-31.0.0.tgz">docker-rootless-extras-31.0.0.tgz</a>"#;
+        assert_eq!(docker_version(docker).as_deref(), Some("29.10.2"));
+        // An error page is not a version.
+        for vendor in VENDORS {
+            assert_eq!((vendor.read)("<html>Not found</html>"), None);
+            assert_eq!((vendor.read)(""), None);
+        }
+        assert_eq!(written_version("v1.39.0-alpha.0"), None);
+    }
+
+    #[test]
+    fn releases_are_followed_on_github_and_gitlab() {
+        assert_eq!(
+            latest_release("https://gitlab.com/gitlab-org/cli").as_deref(),
+            Some("https://gitlab.com/gitlab-org/cli/-/releases/permalink/latest")
+        );
+        assert_eq!(
+            latest_release("https://github.com/a/b").as_deref(),
+            Some("https://github.com/a/b/releases/latest")
+        );
+        assert_eq!(latest_release("https://gitlab.com/a"), None);
+        assert_eq!(latest_release("https://example.org/a/b"), None);
+        for (page, tag) in [
+            (
+                "https://github.com/a/b/releases/tag/kustomize%2Fv5.8.3?x",
+                "kustomize/v5.8.3",
+            ),
+            (
+                "https://gitlab.com/gitlab-org/cli/-/releases/v1.141.0",
+                "v1.141.0",
+            ),
+        ] {
+            assert_eq!(release_tag(page).as_deref(), Some(tag));
+        }
+        assert_eq!(release_tag("https://github.com/a/b/releases"), None);
+    }
+
+    #[test]
+    fn a_github_repository_has_an_owner_and_a_name() {
         assert_eq!(
             github_repository("https://github.com/BurntSushi/ripgrep").as_deref(),
             Some("BurntSushi/ripgrep")

@@ -1,0 +1,49 @@
+schema = 1
+
+[package]
+name = "git-lfs"
+version = "3.8.1"
+description = "A Git extension to version large files"
+homepage = "https://git-lfs.com"
+repository = "https://github.com/git-lfs/git-lfs"
+license = "MIT"
+categories = ["git", "files"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# `git lfs install`, once, sets it up in the configuration of Git.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-arm64-v3.8.1.zip"
+sha256 = "0ba10e897e0496412cd86eacaed4ed554c97ddc29bc5c709d28faa5eaaa2222c"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-amd64-v3.8.1.zip"
+sha256 = "4292b3518e717e53c20a6c2c0696e2069a21e97500ad14b80b06bd52de8f3b72"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-linux-amd64-v3.8.1.tar.gz"
+sha256 = "e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-linux-arm64-v3.8.1.tar.gz"
+sha256 = "67895dd77b63329796bc5efdd47b57f218e1f7b98717ebaf936a8238dbcaec0f"
+strip_components = 1
+
+[install]
+bin = ["git-lfs"]
+
+[test]
+commands = ["git-lfs version"]

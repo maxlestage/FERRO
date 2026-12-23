@@ -647,11 +647,11 @@ pub(crate) struct BuiltFor {
 }
 
 impl BuiltFor {
-    fn runs_on(&self, os: Os, arch: Arch) -> bool {
+    pub(crate) fn runs_on(&self, os: Os, arch: Arch) -> bool {
         self.os == os && self.archs.contains(&Some(arch))
     }
 
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let os = match self.os {
             Os::Macos => "macOS",
             Os::Linux => "Linux",

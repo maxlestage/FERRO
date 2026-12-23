@@ -172,6 +172,26 @@ fn an_upgrade_keeps_the_version_before() {
     );
     let root = world.root();
     assert!(run(&root, "app").starts_with("app 1.1 "));
+    // A newer version of one Homebrew disabled is none: said, and the rest goes on.
+    drop(ferro);
+    world.publish("base", "1.2", &[]);
+    let last = world.catalog.formulas.last_mut().unwrap();
+    last.disabled = Some(ferro_brew::api::Retired {
+        date: "2020-01-01".to_owned(),
+        because: "it is unmaintained".to_owned(),
+        replacement: None,
+    });
+    let mut ferro = world.ferro();
+    assert!(ferro.brew_outdated().unwrap().is_empty());
+    let plan = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
+    assert!(plan.steps.is_empty());
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.contains("base stays") && w.contains("unmaintained")),
+        "{:?}",
+        plan.warnings
+    );
     // Only asked for by name are those that were.
     let base = ferro.brew_installed("base").unwrap().unwrap();
     assert!(!base.receipt.on_request());
@@ -185,6 +205,38 @@ fn an_upgrade_keeps_the_version_before() {
         [] as [String; 0]
     );
     assert!(run(&root, "app").starts_with("app 1.0 "));
+}
+
+#[test]
+fn the_archive_of_an_installed_package_stays_in_the_cache() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &[]);
+    world.publish("other", "1.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "other"], Mode::Install).unwrap();
+    let cached = |ferro: &Ferro| -> Vec<Option<String>> {
+        let entries = ferro.cache_entries().unwrap();
+        entries.into_iter().map(|entry| entry.package).collect()
+    };
+    assert_eq!(cached(&ferro).len(), 2);
+    assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 0);
+    ferro.brew_uninstall(&["other".to_owned()], false).unwrap();
+    assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 1);
+    assert_eq!(cached(&ferro), [Some("app 1.0".to_owned())]);
+
+    // A portable bundle does not hold it, and says so.
+    let packed = ferro.bundle_pack(&world.dir.path().join("env.tar.gz"), false);
+    let packed = packed.unwrap();
+    assert_eq!(
+        (packed.packages, packed.left_out),
+        (0, vec!["app".to_owned()])
+    );
+
+    // Only `--all` removes it.
+    assert_eq!(ferro.cleanup(true, false).unwrap().cache_files, 1);
 }
 
 #[test]

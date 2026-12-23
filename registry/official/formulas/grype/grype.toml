@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "grype"
-version = "0.122.1"
+version = "0.124.0"
 description = "A vulnerability scanner for container images and filesystems"
 homepage = "https://github.com/anchore/grype"
 repository = "https://github.com/anchore/grype"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_darwin_arm64.tar.gz"
-sha256 = "8bbb3c01695d1e954875cf9f7403c5d3cdb652caf763867955fad520e3cd6c00"
+url = "https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_darwin_arm64.tar.gz"
+sha256 = "0b7a3ebc5060c8b5d45c3f888c8d51c7d07b722326618c4bd3b1cfcffc5ed2e8"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_darwin_amd64.tar.gz"
-sha256 = "8063aef11b52e6da342068aa6980e92f40b28849eff990c8375a0a8e6b6dfbc5"
+url = "https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_darwin_amd64.tar.gz"
+sha256 = "99d9e657523dd7299c7ec382ce1ee42749bbd8a1dce9f04dc4fcd4d35b83422e"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz"
-sha256 = "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538"
+url = "https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz"
+sha256 = "eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_arm64.tar.gz"
-sha256 = "819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da"
+url = "https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_arm64.tar.gz"
+sha256 = "aa47fcf12b17facbb55c7d620ce2eb819e2bc4a2fd3f1b5a67c416532cb5f145"
 
 [install]
 bin = ["grype"]

@@ -33,7 +33,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ferro_model::{Dependency, Formula, Version};
+use ferro_model::{Dependency, Formula, parse_version};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Ferro};
@@ -320,7 +320,7 @@ impl Ferro {
         if let Some(how) = policy.packages.refusal(name) {
             return Some(format!("{name} is {how} by the policy"));
         }
-        if let Ok(parsed) = Version::parse(version)
+        if let Ok(parsed) = parse_version(version)
             && !parsed.pre.is_empty()
             && !policy.versions.allow_prerelease
         {
@@ -331,7 +331,7 @@ impl Ferro {
         for rule in &policy.versions.deny {
             if let Ok(dependency) = Dependency::parse(&rule.replacen('@', " ", 1))
                 && dependency.name.as_str() == name
-                && Version::parse(version).is_ok_and(|v| dependency.accepts(&v))
+                && parse_version(version).is_ok_and(|v| dependency.accepts(&v))
             {
                 return Some(format!(
                     "{name} {version} is denied by the policy (`{rule}`)"

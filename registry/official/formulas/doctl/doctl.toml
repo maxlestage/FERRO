@@ -1,0 +1,44 @@
+schema = 1
+
+[package]
+name = "doctl"
+version = "2.20.0"
+description = "The command-line tool of DigitalOcean"
+homepage = "https://docs.digitalocean.com/reference/doctl/"
+repository = "https://github.com/digitalocean/doctl"
+license = "Apache-2.0"
+categories = ["cloud", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/digitalocean/doctl/releases/download/v2.20.0/doctl-2.20.0-darwin-arm64.tar.gz"
+sha256 = "64b3e30daac9bf4ed04afe84d6ec6ed345349bb567baf9acd2319214304c002e"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/digitalocean/doctl/releases/download/v2.20.0/doctl-2.20.0-darwin-amd64.tar.gz"
+sha256 = "4807921d85710b14c71cb1717e17cfff50d3ac5a5d6dded4850f7aebc4522502"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/digitalocean/doctl/releases/download/v2.20.0/doctl-2.20.0-linux-amd64.tar.gz"
+sha256 = "02dead5a1aa0322ab2404530d8ec1288c37b95bf88376b27cfe5d0981143b415"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/digitalocean/doctl/releases/download/v2.20.0/doctl-2.20.0-linux-arm64.tar.gz"
+sha256 = "08addff99fa25677b3ea5a88e08da3d67e8f2dfc690bd95997cb5f762b06d85d"
+
+[install]
+bin = ["doctl"]
+
+[test]
+commands = ["doctl version"]

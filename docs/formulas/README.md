@@ -43,7 +43,7 @@ commands = ["rg --version"]
 |---|---|---|
 | `schema` | yes | Version of the format: `1` |
 | `package.name` | yes | Lowercase letters, digits, `+ - _ .`; at most 64 characters |
-| `package.version` | yes | `1.2.3`; `1.2` and `1` are read as `1.2.0` and `1.0.0` |
+| `package.version` | yes | `1.2.3`; also `1.2`, `1`, `2026.07.04` or `3.8a` (see [Versions](#versions)) |
 | `package.description` | yes | One line |
 | `package.homepage` | no | An HTTPS address |
 | `package.repository` | no | The repository of its sources, an HTTPS address: where its artifacts are expected to come from (see below) |
@@ -64,6 +64,14 @@ installs the binary of your platform when there is one, and builds from source
 otherwise (or with `ferro install --build-from-source`), after showing you the
 commands and asking you to accept them: see [Builds from source](#builds-from-source).
 `test.commands` is read, not run.
+
+### Versions
+
+A version is one to three numbers: `1.2` and `1` count as `1.2.0` and `1.0.0`. Zeros
+may come first, as in a date (`2026.07.04` is after `2026.7.3` and before `2026.12.12`),
+and one lowercase letter may come last: `3.8a` is after `3.8` and before `3.8b`, `3.8.1`
+and `3.9`. A pre-release (`1.0.0-rc1`) comes before its release. The text of the formula
+is kept as it is written, in the addresses and in what FERRO shows.
 
 ### Dependencies
 
@@ -100,6 +108,10 @@ choice works, nothing is installed and FERRO says who needs what.
 
 `format = "binary"` is a bare executable, as `jq` publishes: the file is installed
 under the single name of `install.bin`.
+
+An archive may hold hard links (pnpm's does): each becomes a copy of the file it names,
+which must come before it in the same archive. A link that leads anywhere else, or
+through a symbolic link, is refused.
 
 ### `install.bin`
 
@@ -309,7 +321,9 @@ formula without one; `ferro info` and `ferro audit` show the origin of each inst
 package. A registry whose policy is `--provenance declared` refuses those packages
 (see [trust policies](../commands/README.md#trust-policies)). Every official formula
 declares its repository, and the CI checks that its artifacts come from it or from
-crates.io; the one exception is Go, whose official downloads are on `go.dev`.
+crates.io. The exceptions are the vendors that publish on a host of their own: Docker
+(`download.docker.com`), Go (`go.dev`), Helm (`get.helm.sh`), kubectl (`dl.k8s.io`) and
+Node.js (`nodejs.org`); a test holds each of them to that host.
 
 ## Build attestations
 

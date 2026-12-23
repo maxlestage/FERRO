@@ -1,0 +1,52 @@
+schema = 1
+
+[package]
+name = "colima"
+version = "0.10.3"
+description = "Container runtimes on macOS and Linux, with little to set up"
+homepage = "https://colima.run"
+repository = "https://github.com/abiosoft/colima"
+license = "MIT"
+categories = ["containers", "docker"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[dependencies]
+packages = ["lima"]
+
+# The Docker runtime needs the docker client too: ferro install docker.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-arm64"
+sha256 = "980ad8bf61a4ca370243f4cb41401a61276dcd2c2502bee7b9b86f9250169f34"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-x86_64"
+sha256 = "3082737fe8a98afda11cba7d9a20b6e56fe80c6153464beda04bec630758770b"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Linux-x86_64"
+sha256 = "54ea35f4847815d0a1445dbc2bc3dd6469518a38a9e960449e96b044d248d00d"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Linux-aarch64"
+sha256 = "ebb69208007484ac36b8a6ba72a797189b0daa88f8b31bc2b563e82b9c91cb70"
+format = "binary"
+
+[install]
+bin = ["colima"]
+
+[test]
+commands = ["colima version"]

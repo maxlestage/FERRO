@@ -256,7 +256,7 @@ impl Ferro {
     }
 
     /// The artifacts the cache keeps whatever its size: those of the installed
-    /// packages, and those `ferro rollback` would install again to undo one of the
+    /// packages (Homebrew's too), and those `ferro rollback` would install again to undo one of the
     /// last operations (the version an installation replaced, a removed package).
     pub(crate) fn kept_digests(&self) -> Result<Vec<(Sha256Hex, String)>, Error> {
         let mut kept: Vec<(Sha256Hex, String)> = self
@@ -268,6 +268,7 @@ impl Ferro {
                 let label = format!("{} {}", p.name, p.version);
                 Some((Sha256Hex::parse(&p.sha256).ok()?, label))
             })
+            .chain(self.brew_archives())
             .collect();
         for record in self.db.history(ROLLBACK_DEPTH)? {
             if record.status != TransactionStatus::Committed || record.reverted_by.is_some() {

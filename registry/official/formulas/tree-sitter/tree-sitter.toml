@@ -1,0 +1,46 @@
+schema = 1
+
+[package]
+name = "tree-sitter"
+version = "0.27.3"
+description = "Generate and test parsers for programming languages"
+homepage = "https://tree-sitter.github.io/tree-sitter/"
+repository = "https://github.com/tree-sitter/tree-sitter"
+license = "MIT"
+categories = ["code", "dev"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# On Linux, the project builds it for the GNU C library 2.39 or newer (Ubuntu 24.04,
+# Debian 13, Fedora 40): it does not start on older systems.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-cli-macos-arm64.zip"
+sha256 = "981eac97d0855bf95dec20bcd454537c015a96399efb057072e49c6e939d2212"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-cli-macos-x64.zip"
+sha256 = "e7cd16f9277b04563c66880ab18d7bad251811f2667a828ccd6c87a18915dc38"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-cli-linux-x64.zip"
+sha256 = "89ec9033f64b5880b46a15b3cc00c4683ac08f649315b79c88c43a3c65a374d2"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-cli-linux-arm64.zip"
+sha256 = "9dae6d93f89b8b436dc117e87b5cc45fbbb425b2188c24b0e70df369eebecc3b"
+
+[install]
+bin = ["tree-sitter"]
+
+[test]
+commands = ["tree-sitter --version"]

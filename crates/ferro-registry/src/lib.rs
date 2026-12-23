@@ -433,6 +433,15 @@ bin = ["{name}"]
         std::fs::write(dir.join(format!("{name}-{version}.toml")), text).unwrap();
     }
 
+    /// The packages whose vendor publishes on a host of its own, and that host.
+    const OWN_HOSTS: [(&str, &str); 5] = [
+        ("docker", "download.docker.com"),
+        ("go", "go.dev"),
+        ("helm", "get.helm.sh"),
+        ("kubectl", "dl.k8s.io"),
+        ("node", "nodejs.org"),
+    ];
+
     /// Every formula shipped with FERRO is valid and installs on the four platforms:
     /// with a binary, or built from source where there is none.
     #[test]
@@ -440,7 +449,7 @@ bin = ["{name}"]
         let set = RegistrySet::official();
         assert!(set.warnings().is_empty(), "{:?}", set.warnings());
         assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
-        assert!(OFFICIAL.len() >= 26);
+        assert!(OFFICIAL.len() >= 123);
         for (_, formula) in set.formulas() {
             let name = &formula.package.name;
             let buildable = formula.build.is_some() && formula.source.is_some();
@@ -460,8 +469,8 @@ bin = ["{name}"]
             assert!(formula.package.license.is_some(), "{name}");
             assert!(formula.package.homepage.is_some(), "{name}");
             // Provenance: every artifact comes from the repository of the project or
-            // from the package registry it publishes its sources to. Go is the one
-            // exception: its official downloads are on go.dev.
+            // from the package registry it publishes its sources to. The exceptions
+            // are the vendors that publish on a host of their own.
             let repository = formula.package.repository.as_deref();
             assert!(repository.is_some(), "{name}: package.repository");
             let artifacts = formula
@@ -471,16 +480,63 @@ bin = ["{name}"]
                 .chain(formula.source.as_ref().and_then(|s| s.url.clone()));
             for url in artifacts {
                 let origin = ferro_model::origin(&url, repository);
-                if name == "go" {
-                    assert_eq!(origin, ferro_model::Origin::Elsewhere("go.dev".to_owned()));
-                } else {
-                    assert!(origin.is_declared(), "{name}: {url} comes from {origin}");
+                match OWN_HOSTS.iter().find(|(package, _)| name == *package) {
+                    Some((_, host)) => assert_eq!(
+                        origin,
+                        ferro_model::Origin::Elsewhere((*host).to_owned()),
+                        "{name}: {url}"
+                    ),
+                    None => assert!(origin.is_declared(), "{name}: {url} comes from {origin}"),
                 }
             }
         }
         let found = set.find(&spec("ripgrep")).unwrap();
         assert_eq!(found.registry, OFFICIAL_REGISTRY);
         assert_eq!(found.formula.install.bin, ["rg"]);
+    }
+
+    /// Reading `2026.07.04` and `3.8a` changed nothing for the versions read before:
+    /// each is the same as with the function of then, so are their order and equality.
+    #[test]
+    fn versions_are_read_as_they_were() {
+        fn before(text: &str) -> Option<ferro_model::Version> {
+            let split = text.find(['-', '+']).unwrap_or(text.len());
+            let (numbers, rest) = text.split_at(split);
+            let parts: Vec<&str> = numbers.split('.').collect();
+            let padded = match parts.as_slice() {
+                [major] => format!("{major}.0.0"),
+                [major, minor] => format!("{major}.{minor}.0"),
+                [_, _, _] => numbers.to_owned(),
+                _ => return None,
+            };
+            ferro_model::Version::parse(&format!("{padded}{rest}")).ok()
+        }
+        let set = RegistrySet::official();
+        let mut new = Vec::new();
+        for (_, formula) in set.formulas() {
+            let version = &formula.package.version;
+            let now = ferro_model::parse_version(version).unwrap();
+            match before(version) {
+                Some(before) => assert_eq!(now, before, "{}", formula.package.name),
+                None => new.push(formula.package.name.to_string()),
+            }
+        }
+        assert!(new.iter().all(|name| name == "tmux"), "{new:?}");
+    }
+
+    /// The number of official packages is written in the README, in three languages.
+    #[test]
+    fn the_readmes_count_the_official_packages() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (file, words) in [
+            ("README.md", "packages"),
+            ("README.fr.md", "paquets"),
+            ("README.es.md", "paquetes"),
+        ] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            let count = format!("{} {words}", OFFICIAL.len());
+            assert!(text.contains(&count), "{file} does not say `{count}`");
+        }
     }
 
     #[test]
@@ -610,7 +666,7 @@ bin = ["{name}"]
         );
         let containing: Vec<&str> = hits[1..].iter().map(|h| h.0.as_str()).collect();
         // Then descriptions: delta is "… for git, diff and grep output".
-        assert_eq!(containing, ["ripgrep", "zgrep", "delta"]);
+        assert_eq!(containing, ["ast-grep", "ripgrep", "zgrep", "delta"]);
         // A description: ripgrep says "regex pattern".
         let hits = names(set.search("REGEX", None));
         assert_eq!(hits, [("ripgrep".to_owned(), "16.0.0".to_owned())]);
@@ -622,7 +678,7 @@ bin = ["{name}"]
             .into_iter()
             .map(|h| h.0)
             .collect();
-        assert_eq!(search, ["fd", "fzf", "ripgrep"]);
+        assert_eq!(search, ["ast-grep", "fd", "fzf", "ripgrep"]);
         assert_eq!(set.search("", None).len(), OFFICIAL.len() + 2);
         assert_eq!(
             names(set.search("json", None))[0].0,

@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "biome"
-version = "2.6.10"
+version = "2.6.12"
 description = "A fast formatter and linter for JavaScript, TypeScript, JSON and CSS"
 homepage = "https://biomejs.dev"
 repository = "https://github.com/biomejs/biome"
@@ -16,29 +16,29 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.10/biome-darwin-arm64"
-sha256 = "2021b7210f3c6325b815ad53b2dbc6a51cad3938780968b938e992039abe24a4"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-darwin-arm64"
+sha256 = "5cbf5433d99a00f836d6082067acd1d39a973a12fb726617e4e28756ad0d93ff"
 format = "binary"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.10/biome-darwin-x64"
-sha256 = "9c30ff311ce77153e89357f8149fcdaf8241290269f727250a08a334e94d4fdc"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-darwin-x64"
+sha256 = "1212a6891e8437f231862df52036447e2e91315cfa2adc8e6f8905205bdd7c5d"
 format = "binary"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.10/biome-linux-x64-musl"
-sha256 = "560c8abd9d0d3de7f38ec43dc22e34fce94201ff8fc8bde4ba62d6d599afee1c"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-x64-musl"
+sha256 = "dea43130fb7ac4e1e9621b1d351b24eaf3edd2d93ead8ed0f979a829495404aa"
 format = "binary"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.10/biome-linux-arm64-musl"
-sha256 = "a68bcddffa701c1ef6f2fb745aff09b4c9a6dfd2147aff22ed0e702c8bf1fedf"
+url = "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-arm64-musl"
+sha256 = "2007083abcbb83453f8c3c9c9e31441741863b1f5167588e542b92425a9f1af7"
 format = "binary"
 
 [install]

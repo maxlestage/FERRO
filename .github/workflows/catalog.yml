@@ -1,7 +1,8 @@
 # Keeps the official catalog up to date. Every Monday, each formula is brought to
 # the latest release of its project (`ferro formula bump`: the new version in the
 # addresses of its artifacts, each artifact downloaded and its SHA-256 recomputed;
-# a release whose artifacts are not where they were leaves its formula as it was).
+# a release whose artifacts are not where they were, or are for another processor,
+# leaves its formula as it was).
 # The packages that changed are installed and run on Linux, then the result is
 # committed to dev, whose CI tests every platform before merging into master: the
 # next binaries of FERRO, and `ferro self update`, carry the new catalog.

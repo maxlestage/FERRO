@@ -1,0 +1,51 @@
+schema = 1
+
+[package]
+name = "docker"
+version = "29.10.2"
+description = "The Docker client: build and run containers with a Docker engine"
+homepage = "https://www.docker.com"
+repository = "https://github.com/docker/cli"
+license = "Apache-2.0"
+categories = ["docker", "containers"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# The client alone: it needs an engine, on this machine or elsewhere (Colima on macOS). The
+# archives for Linux hold the engine too, which is not put on the PATH: it runs as root.
+# Docker publishes no digest of these files: they were computed from what its site serves.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://download.docker.com/mac/static/stable/aarch64/docker-29.10.2.tgz"
+sha256 = "d014808f55a299eb8f61c8c13c47fc673bf8092a92ff87c48b33dc975fe895f6"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://download.docker.com/mac/static/stable/x86_64/docker-29.10.2.tgz"
+sha256 = "9c6e016313cca6e838e902a8506e3da2aed0ebcbe0f1d40ca483e65e5523a14d"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://download.docker.com/linux/static/stable/x86_64/docker-29.10.2.tgz"
+sha256 = "6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz"
+sha256 = "99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f"
+strip_components = 1
+
+[install]
+bin = ["docker"]
+
+[test]
+commands = ["docker --version"]

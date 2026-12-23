@@ -30,6 +30,8 @@ fn main() {
             entries.push(entry(&formula));
         }
     }
+    // For the texts that say how many there are (src/i18n.rs).
+    println!("cargo:rustc-env=CATALOG_COUNT={}", entries.len());
     let mut out = String::from(
         "/// The official catalog, from `registry/official/formulas` at compile time.\n",
     );

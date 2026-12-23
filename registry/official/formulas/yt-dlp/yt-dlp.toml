@@ -1,0 +1,51 @@
+schema = 1
+
+[package]
+name = "yt-dlp"
+version = "2026.12.12"
+description = "Download audio and video from thousands of sites"
+homepage = "https://github.com/yt-dlp/yt-dlp"
+repository = "https://github.com/yt-dlp/yt-dlp"
+license = "GPL-3.0-or-later"
+categories = ["video", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# The sources of yt-dlp are under the Unlicense; these programs, which carry Python and
+# other libraries, are as a whole under the GPL (version 3 or later), as the project says.
+# ffmpeg, not installed here, is needed to merge separate audio and video files.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos"
+sha256 = "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos"
+sha256 = "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux"
+sha256 = "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux_aarch64"
+sha256 = "13bfe554bc33a4c476a57f95484ddc3003a67d57381002ce2193005b84cbb81a"
+format = "binary"
+
+[install]
+bin = ["yt-dlp"]
+
+[test]
+commands = ["yt-dlp --version"]
