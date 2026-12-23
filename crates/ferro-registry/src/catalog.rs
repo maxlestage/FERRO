@@ -7,6 +7,7 @@
 //! is left out, that one alone.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use ferro_model::{Formula, format_date, parse_date};
 use serde::{Deserialize, Serialize};
@@ -153,7 +154,14 @@ impl Catalog {
 fn read_formula(package: &str, file: &str, content: &[u8]) -> Result<Formula, String> {
     let origin = format!("official/{package}/{file}");
     let text = std::str::from_utf8(content).map_err(|e| format!("{origin}: {e}"))?;
-    ferro_formula::parse(text, &origin).map_err(|e| e.to_string())
+    let formula = ferro_formula::parse(text, &origin).map_err(|e| e.to_string())?;
+    match crate::in_its_place(Path::new(&origin), &formula) {
+        Ok(()) => Ok(formula),
+        Err(_) => Err(format!(
+            "{origin} is the formula of `{}`: not used",
+            formula.package.name
+        )),
+    }
 }
 
 /// The formulas of `package` embedded in FERRO.
@@ -247,6 +255,22 @@ mod tests {
             ]
         );
         assert!(unreadable[1].problem.contains("shared"), "{unreadable:?}");
+    }
+
+    /// Its place says which package a formula is of, as in a registry that delegates.
+    #[test]
+    fn a_formula_of_another_package_is_left_out() {
+        let as_it_is = |text: String| text;
+        let (_, text) = formula("jq", "jq.toml", as_it_is);
+        let files = vec![
+            formula("jq", "jq.toml", as_it_is),
+            ("formulas/just/jq.toml".into(), text),
+        ];
+        let (formulas, unreadable) = catalog(files).unwrap().formulas();
+        let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
+        assert_eq!(names, ["jq", "just"], "the embedded one of `just` is used");
+        assert_eq!(unreadable.len(), 1);
+        assert!(unreadable[0].problem.contains("is the formula of `jq`"));
     }
 
     #[test]

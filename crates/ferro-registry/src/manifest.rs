@@ -23,7 +23,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ferro_model::{format_date, parse_date};
+use ferro_model::{format_date, parse_date, parse_version};
 use ferro_security::{PublicKey, SecretKey, Signature, SignatureError, hash_file};
 use serde::{Deserialize, Serialize};
 
@@ -65,12 +65,37 @@ pub enum TrustError {
     Missing(String),
     #[error("{0} is a link: a signed registry holds files only")]
     Link(String),
+    #[error("{}, nothing was written\n  {}", not_valid(.0.len()), .0.join("\n  "))]
+    Formulas(Vec<String>),
     #[error("cannot {action} {path}: {message}")]
     Io {
         action: &'static str,
         path: String,
         message: String,
     },
+}
+
+fn not_valid(formulas: usize) -> String {
+    match formulas {
+        1 => "1 formula is not valid".to_owned(),
+        _ => format!("{formulas} formulas are not valid"),
+    }
+}
+
+/// The highest version of a manifest: the versions seen are kept as `i64`.
+const LAST_VERSION: u64 = i64::MAX as u64;
+
+/// The version that follows the one of `previous`.
+fn next_version(previous: Option<&Manifest>) -> Result<u64, TrustError> {
+    let version = previous.map_or(0, |manifest| manifest.version);
+    version
+        .checked_add(1)
+        .filter(|next| *next <= LAST_VERSION)
+        .ok_or_else(|| {
+            TrustError::Invalid(format!(
+                "its version is {version}, and there is none after {LAST_VERSION}"
+            ))
+        })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -305,6 +330,12 @@ pub struct VerifiedDelegation {
 }
 
 impl Verified {
+    /// Whether it delegates packages, as its manifest says: a delegation whose own manifest
+    /// is not there yet, or no longer, counts.
+    pub fn delegates(&self) -> bool {
+        !self.delegations.is_empty()
+    }
+
     /// The delegation a package belongs to, the innermost one, if any.
     pub fn delegation_of(&self, package: &str) -> Option<&VerifiedDelegation> {
         self.delegations.iter().rev().find(|d| {
@@ -444,6 +475,7 @@ pub fn cosign_delegation(
         !delegation.covers(package) || manifest.delegations.iter().any(|d| d.covers(package))
     };
     compare(directory, &mut listed, &outside)?;
+    check_formulas(directory, listed.keys(), true)?;
     append_signature(&directory.join(&signature_file), &key.sign(&context, &text))?;
     let mut verified = verified(&[public], &manifest);
     verified.delegations = vec![VerifiedDelegation {
@@ -477,15 +509,16 @@ fn write_delegation(
         )));
     }
     let previous = delegated_manifest(directory, name)?;
-    let version = previous.as_ref().map_or(0, |m| m.version);
+    let version = next_version(previous.as_ref())?;
     let delegations =
         delegations.unwrap_or_else(|| previous.map_or_else(Vec::new, |m| m.delegations));
     let files = digests(directory, |package| {
         delegation.covers(package) && !delegations.iter().any(|d| d.covers(package))
     })?;
+    check_formulas(directory, files.iter().map(|file| &file.path), true)?;
     let manifest = Manifest {
         schema: SCHEMA,
-        version: version + 1,
+        version,
         signed_at: format_date(now),
         expires: format_date(now + i64::from(days.max(1)) * 86_400),
         files,
@@ -747,6 +780,88 @@ fn digests(
     Ok(files)
 }
 
+/// Whether the registry in `directory` delegates packages, as its manifest says
+/// (unverified: for whoever writes and signs it).
+pub fn delegates(directory: &Path) -> bool {
+    matches!(previous_manifest(directory), Ok(Some(manifest)) if !manifest.delegations.is_empty())
+}
+
+/// The formulas that are not in their place in the registry in `directory`, when it
+/// delegates nothing: they are used, and would not be if it did.
+pub fn out_of_place(directory: &Path) -> Vec<String> {
+    if delegates(directory) {
+        return Vec::new();
+    }
+    let files = files_of(directory).unwrap_or_default();
+    look_at(directory, files.iter().map(|(path, _)| path)).0
+}
+
+/// Checks the formulas among `files`, about to be signed: each can be used, is alone with
+/// its version and, in a registry that `delegates` packages, is in its place.
+fn check_formulas<'a>(
+    directory: &Path,
+    files: impl Iterator<Item = &'a String>,
+    delegates: bool,
+) -> Result<(), TrustError> {
+    let (mut problems, others) = look_at(directory, files);
+    if !delegates {
+        problems.clear();
+    }
+    problems.extend(others);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(TrustError::Formulas(problems))
+    }
+}
+
+/// Among `files`, the formulas that are not in their place, then the other problems: one
+/// that cannot be read or used, two of the same version. What FERRO does not read as a
+/// formula is not looked at.
+fn look_at<'a>(
+    directory: &Path,
+    files: impl Iterator<Item = &'a String>,
+) -> (Vec<String>, Vec<String>) {
+    let mut misplaced = Vec::new();
+    let mut problems = Vec::new();
+    let mut versions = BTreeMap::new();
+    for path in files {
+        let parts: Vec<&str> = path.split('/').collect();
+        let [_, _, _] = parts[..] else {
+            continue;
+        };
+        if Path::new(path).extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        let file = directory.join(path);
+        let formula = match fs::read_to_string(&file)
+            .map_err(|error| format!("{path}: {error}"))
+            .and_then(|text| ferro_formula::parse(&text, path).map_err(|e| e.to_string()))
+        {
+            Ok(formula) => formula,
+            Err(problem) => {
+                problems.push(problem);
+                continue;
+            }
+        };
+        let name = &formula.package.name;
+        if crate::in_its_place(Path::new(path), &formula).is_err() {
+            misplaced.push(format!(
+                "{path} is the formula of `{name}`: it belongs in formulas/{name}/"
+            ));
+        }
+        if let Ok(version) = parse_version(&formula.package.version)
+            && let Some(other) = versions.insert((name.clone(), version), path)
+        {
+            problems.push(format!(
+                "{path} is {name} {}, as {other} is: only one of them would be used",
+                formula.package.version
+            ));
+        }
+    }
+    (misplaced, problems)
+}
+
 fn sign_root(
     directory: &Path,
     key: &SecretKey,
@@ -757,16 +872,23 @@ fn sign_root(
     if !crate::is_registry(directory) {
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
-    let previous = previous_manifest(directory)
-        .ok()
-        .flatten()
-        .map_or(0, |manifest| manifest.version);
+    let version = next_version(previous_manifest(directory)?.as_ref())?;
+    let delegated = delegates(directory);
+    if !delegations.is_empty() && !delegated {
+        // The first delegation: all that would be left out from now on is said, what is
+        // handed over included.
+        let files = files_of(directory)?;
+        check_formulas(directory, files.iter().map(|(path, _)| path), true)?;
+    }
     let files = digests(directory, |package| {
         !delegations.iter().any(|d| d.covers(package))
     })?;
+    let paths = files.iter().map(|file| &file.path);
+    // The last delegation removed: what its keys put there is not taken over as it is.
+    check_formulas(directory, paths, delegated || !delegations.is_empty())?;
     let manifest = Manifest {
         schema: SCHEMA,
-        version: previous + 1,
+        version,
         signed_at: format_date(now),
         expires: format_date(now + i64::from(days.max(1)) * 86_400),
         files,
@@ -807,6 +929,8 @@ pub fn cosign(directory: &Path, key: &SecretKey, now: i64) -> Result<Verified, T
     }
     let delegated = |package: &str| manifest.delegations.iter().any(|d| d.covers(package));
     compare(directory, &mut listed, &delegated)?;
+    let delegates = !manifest.delegations.is_empty();
+    check_formulas(directory, listed.keys(), delegates)?;
     append_signature(&directory.join(SIGNATURE), &key.sign(CONTEXT, &text))?;
     Ok(verified(&[public], &manifest))
 }
@@ -1045,6 +1169,12 @@ fn check_header(text: &[u8], seen: u64, now: i64) -> Result<Manifest, TrustError
     if now >= expires {
         return Err(TrustError::Expired(manifest.expires));
     }
+    if !(1..=LAST_VERSION).contains(&manifest.version) {
+        return Err(TrustError::Invalid(format!(
+            "its version is {}, and versions go from 1 to {LAST_VERSION}",
+            manifest.version
+        )));
+    }
     if manifest.version < seen {
         return Err(TrustError::Rollback {
             found: manifest.version,
@@ -1175,6 +1305,17 @@ mod tests {
     const NOW: i64 = 1_795_896_300; // 2026-11-28
     const DAY: i64 = 86_400;
 
+    /// A formula that can be used.
+    fn formula(name: &str, version: &str) -> String {
+        ferro_testkit::tool_formula(
+            name,
+            version,
+            "https://example.org/tool.tar.gz",
+            &"0".repeat(64),
+            &[],
+        )
+    }
+
     fn registry() -> (PathBuf, SecretKey) {
         let directory = std::env::temp_dir().join(format!(
             "ferro-manifest-{}-{:?}",
@@ -1183,8 +1324,16 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(directory.join("formulas/tool")).unwrap();
-        fs::write(directory.join("formulas/tool/tool-1.0.0.toml"), "one").unwrap();
-        fs::write(directory.join("formulas/tool/tool-2.0.0.toml"), "two").unwrap();
+        fs::write(
+            directory.join("formulas/tool/tool-1.0.0.toml"),
+            formula("tool", "1.0.0"),
+        )
+        .unwrap();
+        fs::write(
+            directory.join("formulas/tool/tool-2.0.0.toml"),
+            formula("tool", "2.0.0"),
+        )
+        .unwrap();
         fs::write(directory.join("README.md"), "not covered").unwrap();
         (directory, SecretKey::generate().unwrap())
     }
@@ -1215,8 +1364,12 @@ mod tests {
                 "formulas/tool/tool-1.0.0.toml".to_owned()
             ))
         );
-        fs::write(&file, "one").unwrap();
-        fs::write(directory.join("formulas/tool/tool-3.0.0.toml"), "three").unwrap();
+        fs::write(&file, formula("tool", "1.0.0")).unwrap();
+        fs::write(
+            directory.join("formulas/tool/tool-3.0.0.toml"),
+            formula("tool", "3.0.0"),
+        )
+        .unwrap();
         assert!(matches!(
             verify(&directory, &KeySet::from(public), 0, NOW),
             Err(TrustError::Unlisted(_))
@@ -1325,7 +1478,11 @@ mod tests {
             cosign(&directory, &second, NOW),
             Err(TrustError::Changed(_))
         ));
-        fs::write(directory.join("formulas/tool/tool-1.0.0.toml"), "one").unwrap();
+        fs::write(
+            directory.join("formulas/tool/tool-1.0.0.toml"),
+            formula("tool", "1.0.0"),
+        )
+        .unwrap();
         // Signing anew starts again: only the signer's signature.
         sign(&directory, &second, 30, NOW).unwrap();
         assert!(matches!(
@@ -1339,7 +1496,11 @@ mod tests {
     fn delegated_packages_are_signed_by_their_key_only() {
         let (directory, root) = registry();
         fs::create_dir_all(directory.join("formulas/libz")).unwrap();
-        fs::write(directory.join("formulas/libz/libz-1.0.0.toml"), "z").unwrap();
+        fs::write(
+            directory.join("formulas/libz/libz-1.0.0.toml"),
+            formula("libz", "1.0.0"),
+        )
+        .unwrap();
         let team = SecretKey::generate().unwrap();
         let keys = KeySet::from(root.public());
         // The root keys delegate lib* to the team key.
@@ -1374,7 +1535,11 @@ mod tests {
         assert!(verified.delegation_of("tool").is_none());
 
         // The team changes its package and signs again: no root signature needed.
-        fs::write(directory.join("formulas/libz/libz-2.0.0.toml"), "z2").unwrap();
+        fs::write(
+            directory.join("formulas/libz/libz-2.0.0.toml"),
+            formula("libz", "2.0.0"),
+        )
+        .unwrap();
         assert!(matches!(
             verify(&directory, &keys, 0, NOW),
             Err(TrustError::Unlisted(_))
@@ -1413,7 +1578,11 @@ mod tests {
             verify(&directory, &keys, 0, NOW),
             Err(TrustError::Changed(_))
         ));
-        fs::write(directory.join("formulas/libz/libz-1.0.0.toml"), "z").unwrap();
+        fs::write(
+            directory.join("formulas/libz/libz-1.0.0.toml"),
+            formula("libz", "1.0.0"),
+        )
+        .unwrap();
 
         // Signing the root again keeps the delegation; removing it gives the
         // packages back to the root keys.
@@ -1432,6 +1601,314 @@ mod tests {
         .unwrap();
         assert!(back.delegations.is_empty());
         assert_eq!(verify(&directory, &keys, 0, NOW).unwrap().files, 4);
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// Every file of a directory, with what it holds.
+    fn every_file(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(every_file(&path));
+            } else {
+                let content = fs::read(&path).unwrap();
+                files.insert(path, content);
+            }
+        }
+        files
+    }
+
+    /// Changes a manifest and signs it with `key`, without the checks of FERRO.
+    fn forge(manifest: &Path, context: &str, key: &SecretKey, change: impl Fn(&str) -> String) {
+        let text = change(&fs::read_to_string(manifest).unwrap());
+        let signature = key.sign(context, text.as_bytes());
+        fs::write(manifest, text).unwrap();
+        fs::write(manifest.with_extension("sig"), format!("{signature}\n")).unwrap();
+    }
+
+    #[test]
+    fn formulas_that_would_not_be_used_are_not_signed() {
+        let (directory, root) = registry();
+        let new = || SecretKey::generate().unwrap();
+        let (root2, alice, bob, png) = (new(), new(), new(), new());
+        let team = KeySet::new(vec![alice.public(), bob.public()], 1).unwrap();
+        let write_in = |path: &str, text: &str| {
+            let file = directory.join("formulas").join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        };
+        write_in("libz/libz-1.0.0.toml", &formula("libz", "1.0.0"));
+        // Files that are not formulas, and what FERRO does not read, are signed as before.
+        write_in("libz/README.md", "read me");
+        write_in("libz/patches/fix.toml", "not a formula");
+        write_in("index.toml", "not a formula");
+        let lib = || vec!["lib*".to_owned()];
+        delegate(&directory, &root, "team", &team, lib(), None, 30, NOW).unwrap();
+        sign_delegation(&directory, &alice, "team", 30, NOW).unwrap();
+        verify(&directory, &KeySet::from(root.public()), 0, NOW).unwrap();
+
+        // In the packages of the root keys, then in those of the team.
+        for (package, owner) in [("tool", "root"), ("libz", "team")] {
+            let place = |file: &str| directory.join(format!("formulas/{package}/{file}.toml"));
+            let before = every_file(&directory);
+            fs::write(place("a-misplaced"), formula("other", "9.9.9")).unwrap();
+            fs::write(place("b-broken"), "schema = 9").unwrap();
+            fs::write(place("b-bytes"), b"\0\xffnot text").unwrap();
+            fs::write(place("c-again"), formula(package, "1.0")).unwrap();
+            // Listed and signed by hand: a co-signature is asked for them.
+            let files = every_file(&directory);
+            let list = |text: &str| {
+                let mut text = text.to_owned();
+                for (file, content) in files.iter().filter(|(f, _)| !before.contains_key(*f)) {
+                    let path = file.strip_prefix(&directory).unwrap().display();
+                    let digest = ferro_testkit::sha256(content);
+                    text.push_str(&format!(
+                        "\n[[file]]\npath = \"{path}\"\nsha256 = \"{digest}\"\n"
+                    ));
+                }
+                text
+            };
+            if owner == "root" {
+                forge(&directory.join(MANIFEST), CONTEXT, &root, list);
+            } else {
+                let context = delegation_context("team");
+                forge(
+                    &directory.join("delegations/team.toml"),
+                    &context,
+                    &alice,
+                    list,
+                );
+            }
+            let written = every_file(&directory);
+            let results = if owner == "root" {
+                vec![
+                    sign(&directory, &root, 30, NOW),
+                    delegate(&directory, &root, "team", &team, lib(), None, 30, NOW),
+                    cosign(&directory, &root2, NOW),
+                ]
+            } else {
+                let keys = KeySet::from(png.public());
+                let png = vec!["libpng".to_owned()];
+                vec![
+                    sign_delegation(&directory, &alice, "team", 30, NOW),
+                    delegate(&directory, &alice, "png", &keys, png, Some("team"), 30, NOW),
+                    cosign_delegation(&directory, &bob, "team", NOW),
+                    // The packages taken back by the root keys: what is wrong first.
+                    delegate(&directory, &root, "team", &team, Vec::new(), None, 30, NOW),
+                ]
+            };
+            for result in results {
+                let error = result.unwrap_err();
+                assert!(
+                    matches!(&error, TrustError::Formulas(problems) if problems.len() == 4),
+                    "{owner}: {error}"
+                );
+                let error = error.to_string();
+                for expected in [
+                    "4 formulas are not valid, nothing was written\n  formulas/".to_owned(),
+                    format!(
+                        "formulas/{package}/a-misplaced.toml is the formula of `other`: it belongs in formulas/other/"
+                    ),
+                    format!("formulas/{package}/b-broken.toml"),
+                    format!("formulas/{package}/b-bytes.toml: "),
+                    format!(
+                        "formulas/{package}/{package}-1.0.0.toml is {package} 1.0.0, as formulas/{package}/c-again.toml is"
+                    ),
+                ] {
+                    assert!(error.contains(&expected), "{expected}\n{error}");
+                }
+            }
+            assert!(
+                every_file(&directory) == written,
+                "{owner}: something was written"
+            );
+            for file in ["a-misplaced", "b-broken", "b-bytes", "c-again"] {
+                fs::remove_file(place(file)).unwrap();
+            }
+            if owner == "root" {
+                sign(&directory, &root, 30, NOW).unwrap();
+            } else {
+                sign_delegation(&directory, &alice, "team", 30, NOW).unwrap();
+            }
+        }
+        verify(&directory, &KeySet::from(root.public()), 0, NOW).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// Without a delegation the keys sign for every name, and there is nothing to get round:
+    /// a formula out of its place is signed and used, until something is delegated.
+    #[test]
+    fn a_registry_that_delegates_nothing_uses_every_formula() {
+        let (directory, root) = registry();
+        let name = directory.file_name().unwrap().to_str().unwrap().to_owned();
+        // The formulas used as `name version`, and what is said of the others.
+        let read = || {
+            let mut trust = crate::Trust {
+                now: NOW,
+                ..Default::default()
+            };
+            let keys = (KeySet::from(root.public()), 0);
+            trust.keys.insert(name.clone(), keys);
+            // Among the registries of the other tests: this one is looked at.
+            let set = crate::RegistrySet::load_trusted(directory.parent().unwrap(), &trust);
+            let used: Vec<String> = set
+                .formulas()
+                .filter(|(registry, _)| *registry == name)
+                .map(|(_, f)| format!("{} {}", f.package.name, f.package.version))
+                .collect();
+            let of_this = |w: &&String| w.contains(&name);
+            (
+                used,
+                set.warnings()
+                    .iter()
+                    .filter(of_this)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let other = directory.join("formulas/tool/other.toml");
+        fs::write(&other, formula("other", "9.9.9")).unwrap();
+        let every = ["other 9.9.9", "tool 1.0.0", "tool 2.0.0"].map(str::to_owned);
+        let in_place = &every[1..];
+        let said =
+            "formulas/tool/other.toml is the formula of `other`: it belongs in formulas/other/";
+
+        // Signed, and signed with another key too: used, and the maintainer is told.
+        sign(&directory, &root, 30, NOW).unwrap();
+        cosign(&directory, &SecretKey::generate().unwrap(), NOW).unwrap();
+        assert_eq!(read(), (every.to_vec(), Vec::new()));
+        assert_eq!(out_of_place(&directory), [said]);
+
+        // The first delegation, of another package, of that directory or of everything: what
+        // would be left out is listed, and nothing is written.
+        let team = SecretKey::generate().unwrap();
+        let to = KeySet::from(team.public());
+        let give = |packages: &[&str]| {
+            let packages = packages.iter().map(|p| (*p).to_owned()).collect();
+            delegate(&directory, &root, "team", &to, packages, None, 30, NOW)
+        };
+        let written = every_file(&directory);
+        for packages in ["libz", "tool", "*"] {
+            let error = give(&[packages]).unwrap_err();
+            assert!(
+                matches!(&error, TrustError::Formulas(problems) if problems == &[said]),
+                "{packages}: {error}"
+            );
+        }
+        assert!(every_file(&directory) == written);
+
+        // The root keys sign it anyway in a registry that delegates another package, whose
+        // keys have signed nothing yet: left out.
+        let text = fs::read_to_string(&other).unwrap();
+        let entry = format!(
+            "\n[[file]]\npath = \"formulas/tool/other.toml\"\nsha256 = \"{}\"\n",
+            ferro_testkit::sha256(text.as_bytes())
+        );
+        let list = |manifest: &str| format!("{manifest}{entry}");
+        fs::remove_file(&other).unwrap();
+        give(&["libz"]).unwrap();
+        fs::write(&other, &text).unwrap();
+        forge(&directory.join(MANIFEST), CONTEXT, &root, list);
+        assert!(!directory.join(DELEGATIONS).exists());
+        let (used, warnings) = read();
+        assert_eq!(used, in_place);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(out_of_place(&directory), [""; 0]);
+
+        // Everything is delegated, then part of it further: left out.
+        fs::remove_file(&other).unwrap();
+        give(&["*"]).unwrap();
+        sign_delegation(&directory, &team, "team", 30, NOW).unwrap();
+        let team_file = directory.join("delegations/team.toml");
+        let inner = SecretKey::generate().unwrap();
+        for nested in [false, true] {
+            let (file, context, key) = if nested {
+                let keys = KeySet::from(inner.public());
+                let tool = vec!["tool".to_owned()];
+                delegate(&directory, &team, "in", &keys, tool, Some("team"), 30, NOW).unwrap();
+                sign_delegation(&directory, &inner, "in", 30, NOW).unwrap();
+                (directory.join("delegations/in.toml"), "in", &inner)
+            } else {
+                (team_file.clone(), "team", &team)
+            };
+            fs::write(&other, &text).unwrap();
+            forge(&file, &delegation_context(context), key, list);
+            let (used, warnings) = read();
+            assert_eq!(
+                (used.as_slice(), warnings.len()),
+                (in_place, 1),
+                "{context}"
+            );
+            if !nested {
+                fs::remove_file(&other).unwrap();
+            }
+        }
+
+        // The delegation is removed: what its keys left there is not signed without a word,
+        // then the root keys sign for every name again.
+        assert!(matches!(give(&[]), Err(TrustError::Formulas(_))));
+        fs::remove_file(&other).unwrap();
+        give(&[]).unwrap();
+        fs::remove_dir_all(directory.join(DELEGATIONS)).unwrap();
+        fs::write(&other, &text).unwrap();
+        sign(&directory, &root, 30, NOW).unwrap();
+        assert_eq!(read(), (every.to_vec(), Vec::new()));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn versions_that_cannot_be_kept_are_refused() {
+        let (directory, root) = registry();
+        let team = SecretKey::generate().unwrap();
+        let keys = KeySet::from(root.public());
+        let to = KeySet::from(team.public());
+        let tool = vec!["tool".to_owned()];
+        fs::create_dir_all(directory.join("formulas/other")).unwrap();
+        fs::write(
+            directory.join("formulas/other/other.toml"),
+            formula("other", "1.0.0"),
+        )
+        .unwrap();
+        delegate(&directory, &root, "team", &to, tool, None, 30, NOW).unwrap();
+        sign_delegation(&directory, &team, "team", 30, NOW).unwrap();
+        let context = delegation_context("team");
+        let last = i64::MAX as u64;
+        for (file, context, key) in [
+            (MANIFEST, CONTEXT, &root),
+            ("delegations/team.toml", context.as_str(), &team),
+        ] {
+            let manifest = directory.join(file);
+            let text = fs::read_to_string(&manifest).unwrap();
+            let signature = fs::read_to_string(manifest.with_extension("sig")).unwrap();
+            for (version, good) in [
+                (0, false),
+                (1, true),
+                (last, true),
+                (last + 1, false),
+                (u64::MAX, false),
+            ] {
+                forge(&manifest, context, key, |_| {
+                    text.replace("\nversion = 1\n", &format!("\nversion = {version}\n"))
+                });
+                let result = verify(&directory, &keys, 0, NOW);
+                assert_eq!(result.is_ok(), good, "{file} {version}: {result:?}");
+                if version >= last {
+                    // No version follows: nothing is signed, and nothing is lost.
+                    let before = every_file(&directory);
+                    let signed = if file == MANIFEST {
+                        sign(&directory, key, 30, NOW)
+                    } else {
+                        sign_delegation(&directory, key, "team", 30, NOW)
+                    };
+                    assert!(signed.is_err(), "{file} {version}");
+                    assert!(every_file(&directory) == before);
+                }
+            }
+            fs::write(&manifest, text).unwrap();
+            fs::write(manifest.with_extension("sig"), signature).unwrap();
+        }
+        verify(&directory, &keys, 1, NOW).unwrap();
         fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -1497,11 +1974,11 @@ mod tests {
     #[test]
     fn delegations_have_key_sets_and_delegations_of_their_own() {
         let (directory, root) = registry();
-        for (package, text) in [("libz", "z"), ("libpng", "png"), ("libpng-extra", "x")] {
+        for package in ["libz", "libpng", "libpng-extra"] {
             fs::create_dir_all(directory.join(format!("formulas/{package}"))).unwrap();
             fs::write(
                 directory.join(format!("formulas/{package}/{package}.toml")),
-                text,
+                formula(package, "1.0.0"),
             )
             .unwrap();
         }

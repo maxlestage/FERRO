@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 40],
+    pub history_list: [(&'static str, &'static str); 41],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -1079,6 +1079,10 @@ pub const EN: Texts = Texts {
         (
             "0.40",
             "Tried on real Macs, Intel and Apple silicon, beside a real Homebrew that checked the result; after a power cut (tried on Linux), the old state or the new, whole; 123 packages, Node.js, CMake and kubectl among them, taken from their vendors.",
+        ),
+        (
+            "0.40.1",
+            "A security correction for signed registries: a key trusted with some packages can no longer publish others. Update FERRO if you use a registry that delegates packages.",
         ),
     ],
     faq: Head {
@@ -2420,6 +2424,10 @@ pub const FR: Texts = Texts {
             "0.40",
             "Essayé sur de vrais Mac, Intel et Apple silicon, à côté d'un vrai Homebrew qui a contrôlé le résultat ; après une coupure de courant (essayée sous Linux), l'ancien état ou le nouveau, entier ; 123 paquets, dont Node.js, CMake et kubectl, pris chez leurs éditeurs.",
         ),
+        (
+            "0.40.1",
+            "Une correction de sécurité pour les registres signés : une clé à qui l'on confie certains paquets ne peut plus en publier d'autres. Mettez FERRO à jour si vous utilisez un registre qui délègue des paquets.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
@@ -3749,6 +3757,10 @@ pub const ES: Texts = Texts {
         (
             "0.40",
             "Probado en Macs reales, Intel y Apple silicon, junto a un Homebrew real que comprobó el resultado; tras un corte de corriente (probado en Linux), el estado anterior o el nuevo, entero; 123 paquetes, entre ellos Node.js, CMake y kubectl, tomados de sus editores.",
+        ),
+        (
+            "0.40.1",
+            "Una corrección de seguridad para los registros firmados: una clave a la que se confían ciertos paquetes ya no puede publicar otros. Actualiza FERRO si usas un registro que delega paquetes.",
         ),
     ],
     faq: Head {

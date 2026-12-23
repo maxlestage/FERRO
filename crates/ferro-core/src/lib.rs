@@ -82,7 +82,7 @@ pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
-pub use ferro_registry::Verified;
+pub use ferro_registry::{Verified, manifest::out_of_place};
 pub use graph::{
     Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
 };
@@ -437,22 +437,11 @@ impl Ferro {
             .collect::<Result<Vec<_>, _>>()?;
         let mut installed = Vec::new();
         for (step, attestation) in plan.steps.iter().zip(&attestations) {
-            // Its provenance: the keys of its registry, when that one verified, or
-            // the key its package is delegated to.
+            // Its provenance: the keys that signed its formula.
             let signed_by = self
                 .registries
-                .verified()
-                .iter()
-                .find(|(name, _)| *name == step.registry)
-                .map(
-                    |(_, verified)| match verified.delegation_of(&step.formula.package.name) {
-                        Some(delegation) => format!(
-                            "{} (delegation `{}` of {})",
-                            delegation.key, delegation.name, verified.key
-                        ),
-                        None => verified.key.clone(),
-                    },
-                );
+                .signer_of(&step.registry, &step.formula)
+                .map(|signer| signer.to_string());
             let request = Request {
                 formula: &step.formula,
                 registry: &step.registry,
@@ -542,6 +531,29 @@ impl Ferro {
         let _ = std::fs::remove_file(&temporary);
         let downloaded = result?;
         Ok((downloaded.sha256.to_string(), downloaded.bytes))
+    }
+
+    /// What is wrong with the place of a formula file, when it is that of a registry
+    /// (`formulas/<package>/<file>.toml`), and whether that registry delegates packages: the
+    /// formula is not used then.
+    pub fn formula_place(file: &Path, formula: &Formula) -> Option<(String, bool)> {
+        // As it is on the disk, from whatever directory it is named.
+        let path = file.canonicalize().ok()?;
+        let formulas = path.parent()?.parent()?;
+        if formulas.file_name()? != "formulas"
+            || ferro_registry::in_its_place(&path, formula).is_ok()
+        {
+            return None;
+        }
+        let name = &formula.package.name;
+        let problem = format!(
+            "{} is the formula of `{name}`: it belongs in formulas/{name}/",
+            file.display()
+        );
+        Some((
+            problem,
+            ferro_registry::manifest::delegates(formulas.parent()?),
+        ))
     }
 
     /// What a formula file gives on each platform: `(platform, how)`, where `how` is

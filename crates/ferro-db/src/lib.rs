@@ -235,6 +235,11 @@ fn no_room(error: &rusqlite::Error) -> bool {
         .is_some_and(|code| codes.contains(&code))
 }
 
+/// The version of a manifest, as it is kept: never a negative number.
+fn stored(version: u64) -> i64 {
+    i64::try_from(version).unwrap_or(i64::MAX)
+}
+
 /// Seconds since the Unix epoch.
 pub fn now() -> i64 {
     SystemTime::now()
@@ -696,7 +701,7 @@ impl Database {
         self.connection.execute(
             "INSERT INTO taps (name, kind, source, added_at, updated_at, key, signed_version)
              VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
-            params![name, kind.as_str(), source, at, key, version as i64],
+            params![name, kind.as_str(), source, at, key, stored(version)],
         )?;
         Ok(())
     }
@@ -734,7 +739,7 @@ impl Database {
     pub fn saw_tap_version(&self, name: &str, version: u64) -> Result<(), DbError> {
         self.connection.execute(
             "UPDATE taps SET signed_version = MAX(signed_version, ?1) WHERE name = ?2",
-            params![version as i64, name],
+            params![stored(version), name],
         )?;
         Ok(())
     }
@@ -768,7 +773,7 @@ impl Database {
         self.connection.execute(
             "INSERT INTO tap_delegations (tap, name, version) VALUES (?1, ?2, ?3)
              ON CONFLICT (tap, name) DO UPDATE SET version = MAX(version, excluded.version)",
-            params![tap, name, version as i64],
+            params![tap, name, stored(version)],
         )?;
         Ok(())
     }
@@ -1342,6 +1347,29 @@ mod tests {
         assert!(db.remove_tap("mine").unwrap());
         assert!(!db.remove_tap("mine").unwrap());
         assert_eq!(db.tap("mine").unwrap(), None);
+    }
+
+    /// A version too high to be kept as it is does not become a negative one, which would
+    /// be nothing seen; a negative one already there still is nothing seen.
+    #[test]
+    fn the_versions_seen_are_never_negative() {
+        let db = Database::in_memory().unwrap();
+        let last = i64::MAX as u64;
+        db.add_tap("high", TapKind::Local, "/high", None, u64::MAX)
+            .unwrap();
+        db.add_tap("low", TapKind::Local, "/low", None, 1).unwrap();
+        let seen = |name: &str| db.tap(name).unwrap().unwrap().signed_version;
+        assert_eq!(seen("high"), last);
+        db.connection
+            .execute("UPDATE taps SET signed_version = -5 WHERE name = 'low'", [])
+            .unwrap();
+        assert_eq!(seen("low"), 0);
+        db.saw_tap_version("low", 3).unwrap();
+        assert_eq!(seen("low"), 3);
+        db.saw_tap_version("low", last + 1).unwrap();
+        assert_eq!(seen("low"), last);
+        db.saw_delegation_version("low", "team", u64::MAX).unwrap();
+        assert_eq!(db.delegation_versions("low").unwrap()["team"], last);
     }
 
     #[test]
