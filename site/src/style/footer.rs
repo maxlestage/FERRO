@@ -5,7 +5,7 @@ pub const CSS: &str = r###"
 .footer__glow{position:absolute;left:50%;top:-180px;width:min(900px,160%);height:360px;translate:-50% 0;border-radius:50%;background:radial-gradient(ellipse,rgba(255,106,31,.2),transparent 65%);pointer-events:none}
 .footer .wrap{position:relative}
 .footer__top{display:grid;gap:36px;padding-bottom:36px;border-bottom:1px solid var(--line)}
-.footer__brand{display:grid;justify-items:start;gap:12px}
+.footer__brand{display:grid;align-content:start;justify-items:start;gap:12px}
 .footer__brand .brand{font-size:20px}
 .footer__brand .mark{width:42px;height:42px;border-radius:11px}
 .footer__tagline{font-size:clamp(1.5rem,6.6vw,2.1rem);font-weight:800;line-height:1.1;letter-spacing:-.03em;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}

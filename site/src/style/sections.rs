@@ -237,7 +237,7 @@ pub const CSS: &str = r###"
 @keyframes packet{0%{left:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{left:100%;opacity:0}}
 .transfer__file{position:absolute;left:50%;top:50%;display:grid;place-items:center;width:34px;height:34px;translate:-50% -50%;border:1px solid rgba(255,178,63,.5);border-radius:10px;background:var(--panel-2);color:var(--amber);animation:float 3s ease-in-out infinite}
 .transfer__file .icon{width:18px;height:18px}
-.step{display:grid;justify-items:start;gap:4px}
+.step{display:grid;align-content:start;justify-items:start;gap:4px}
 .step__icon{display:grid;place-items:center;width:42px;height:42px;margin-bottom:8px;border-radius:12px;background:rgba(255,178,63,.1);color:var(--amber)}
 .step__cmd{margin-top:12px;padding:7px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--bg);color:var(--gold);font-size:12.5px;overflow-wrap:anywhere}
 
@@ -332,7 +332,7 @@ pub const CSS: &str = r###"
 .roadmap{display:grid;gap:14px;margin:8px 0 28px;min-width:0}
 .roadmap h3{font-size:1.2rem}
 .roadmap__list{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:0;padding:0;list-style:none}
-.roadmap__item{display:grid;gap:6px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);color:var(--muted);font-size:.95rem;min-width:0}
+.roadmap__item{display:grid;align-content:start;gap:6px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);color:var(--muted);font-size:.95rem;min-width:0}
 .roadmap__head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .roadmap__phase{color:var(--text);font-weight:800}
 .roadmap__state{padding:2px 10px;border:1px solid var(--line-2);border-radius:999px;font-family:var(--mono);font-size:12px}

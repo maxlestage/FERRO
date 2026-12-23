@@ -32,6 +32,7 @@ fn main() {
     }
     // For the texts that say how many there are (src/i18n.rs).
     println!("cargo:rustc-env=CATALOG_COUNT={}", entries.len());
+    counts(Path::new(env!("CARGO_MANIFEST_DIR")));
     let mut out = String::from(
         "/// The official catalog, from `registry/official/formulas` at compile time.\n",
     );
@@ -43,6 +44,32 @@ fn main() {
     out.push_str(&shown(&formulas.join("go/go.toml")));
     let dest = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("catalog.rs");
     std::fs::write(dest, out).expect("the generated catalog");
+}
+
+/// How many commands and crates FERRO has, from its own sources.
+fn counts(site: &Path) {
+    let crates = site.join("../crates");
+    let args = crates.join("ferro-cli/src/args.rs");
+    for source in [&crates, &args] {
+        println!("cargo:rerun-if-changed={}", source.display());
+    }
+    let has_manifest = |entry: &std::fs::DirEntry| entry.path().join("Cargo.toml").is_file();
+    let number = std::fs::read_dir(&crates).expect("the crates").flatten();
+    let number = number.filter(has_manifest).count();
+    println!("cargo:rustc-env=CRATE_COUNT={number}");
+    let args = std::fs::read_to_string(args).expect("the commands");
+    let (_, commands) = args
+        .split_once("pub enum Command {\n")
+        .expect("its commands");
+    let (commands, _) = commands.split_once("\n}\n").expect("their end");
+    let is_command = |line: &&str| {
+        let name = line.strip_prefix("    ").unwrap_or_default();
+        name.starts_with(|c: char| c.is_ascii_uppercase())
+    };
+    // Those that the hook of the shell runs are not shown.
+    let hidden = commands.matches("#[command(hide = true").count();
+    let number = commands.lines().filter(is_command).count() - hidden;
+    println!("cargo:rustc-env=COMMAND_COUNT={number}");
 }
 
 /// The formula the home page shows, line by line, with the binary of Linux x86_64 only.

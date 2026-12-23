@@ -178,8 +178,8 @@ fn vision(ctx: &Ctx) -> Element {
     let icons = ["zap", "sure", "lock", "cpu"];
     // Counted from FERRO itself: its commands, its crates, the official catalog.
     let numbers: [(String, &str); 5] = [
-        ("42".to_owned(), ""),
-        ("21".to_owned(), ""),
+        (env!("COMMAND_COUNT").to_owned(), ""),
+        (env!("CRATE_COUNT").to_owned(), ""),
         (crate::data::CATALOG.len().to_string(), ""),
         ("100".to_owned(), "%"),
         ("0".to_owned(), ""),
@@ -1017,6 +1017,7 @@ fn ecosystem(ctx: &Ctx) -> Element {
 /// The phases after the specification: their state.
 fn roadmap(ctx: &Ctx) -> Element {
     let t = ctx.t();
+    let last = t.roadmap.len();
     div()
         .class("roadmap")
         .child(h3().text(t.roadmap_title))
@@ -1029,8 +1030,8 @@ fn roadmap(ctx: &Ctx) -> Element {
                         .map(|(n, (phase, state, text))| {
                             reveal(
                                 li().class("roadmap__item")
-                                    .class_if("is-done", move || n <= 20)
-                                    .class_if("is-now", move || n == 21)
+                                    .class_if("is-done", move || n + 1 < last)
+                                    .class_if("is-now", move || n + 1 == last)
                                     .child(
                                         p().class("roadmap__head")
                                             .child(span().class("roadmap__phase").text(*phase))

@@ -363,7 +363,7 @@ prefix differ, and are written.
 
 Elsewhere (ext4, another disk, a file of another user), files are written as before. It
 saves room, not time: [figures](../development/README.md#files-cloned-between-profiles),
-on Linux; it was not tried on a Mac yet.
+measured on Linux.
 
 What `ferro cache info` counts is what was cloned when the packages were installed. How
 much of it the disk still has only once, FERRO does not know: if one of the copies was
@@ -1557,7 +1557,7 @@ ferro config path
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
-| `security.advisories` | `https://api.osv.dev` | The service `ferro audit --vulnerabilities` asks, HTTPS only |
+| `security.advisories` | `https://api.osv.dev` | The service `ferro audit --vulnerabilities` asks, HTTPS only. Once it is changed, a FERRO that does not know it (before 0.44) refuses `config.toml` |
 | `homebrew.enabled` | `true` | Install the packages of [Homebrew](../homebrew/README.md) too |
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
@@ -1694,7 +1694,9 @@ that this one would refuse it, it is said before anything is replaced, with `--c
 too, and `--json` has `refuses_database` and `no_way_back`. The databases of 0.34 and
 later are the same for all of them: going back as far as 0.34 loses nothing but what
 packages built from source were built with, for those installed again meanwhile (`ferro
-reproduce` then has no record to compare with).
+reproduce` then has no record to compare with). Before going back to a FERRO older than
+0.44, put `security.advisories` and `registry.official` back to their defaults if you
+changed them: it refuses settings it does not know.
 
 ## `ferro completions <shell>`
 
