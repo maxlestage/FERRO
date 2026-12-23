@@ -2140,6 +2140,15 @@ fn a_homebrew_not_taken_over_is_left_alone() {
     };
     let status = run(&["brew", "status"]);
     assert!(status.contains("3 packages"), "{status}");
+    // The graph and the bill of materials say that they do not show it.
+    let graph: Value = serde_json::from_str(&run(&["graph", "--json"])).unwrap();
+    assert_eq!(graph["packages"], serde_json::json!([]));
+    let left_out = &graph["homebrew_left_out"];
+    assert_eq!(left_out[0]["path"], prefix.to_str().unwrap());
+    let bill = world.dir.path().join("all.spdx.json");
+    let bill = run(&["sbom", "--json", "--output", bill.to_str().unwrap()]);
+    let bill: Value = serde_json::from_str(&bill).unwrap();
+    assert_eq!(&bill["homebrew_left_out"], left_out);
     run(&["install", "tool"]);
     assert_eq!(world.run_installed("tool"), "tool 3.0.0");
     assert_eq!(run(&["list"]), "tool\n");

@@ -1408,6 +1408,9 @@ whatever its length. What stands out follows, if there is something:
 | In a circle | Packages that need each other |
 | On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or from the registry it came from |
 
+A Homebrew whose packages are not in it is named, with the reason (`homebrew_left_out` in
+the JSON), as `ferro sbom` does.
+
 It is worked out on all that is installed, then shown for the packages named: a
 missing one is "needed by" all that need it, drawn or not.
 

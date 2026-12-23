@@ -520,17 +520,11 @@ impl Ferro {
         };
         if let Some(place) = place {
             let prefix = &place.prefix;
-            passed_over = self.brew_aside(&place);
             // Asked for by name, or taken care of by FERRO.
-            if !names.is_empty() || self.brew_adopted()? {
+            let taken = !names.is_empty() || self.brew_adopted()?;
+            passed_over = self.brew_passed_over(&place, taken)?;
+            if taken {
                 graph = graph.and(self.sbom_theirs(prefix, &private, &mut found)?);
-            } else if !prefix.names().is_empty() || !self.cask_list()?.is_empty() {
-                let root = prefix.root();
-                let why = format!(
-                    "FERRO does not take care of it (`ferro config set homebrew.prefix {}`)",
-                    root.display()
-                );
-                passed_over.insert(0, (root.to_path_buf(), why));
             }
             if !passed_over.is_empty() {
                 lacks = Some(ASIDE);

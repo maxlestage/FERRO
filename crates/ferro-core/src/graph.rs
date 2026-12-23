@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Write as _};
+use std::path::PathBuf;
 
 use ferro_brew::api::Retired;
 use ferro_brew::cask::CaskEntry;
@@ -237,6 +238,9 @@ pub struct Graph {
     /// The day Homebrew made the catalog that says what is on its way out; `None`:
     /// it was not needed, or there is none yet.
     pub catalog: Option<String>,
+    /// The Homebrews of this machine whose packages are not there, and why.
+    #[serde(skip)]
+    pub passed_over: Vec<(PathBuf, String)>,
 }
 
 /// For each package, those it leads to.
@@ -271,6 +275,7 @@ impl Graph {
             packages,
             links,
             catalog: None,
+            passed_over: Vec::new(),
         }
     }
 
@@ -347,6 +352,7 @@ impl Graph {
                 .cloned()
                 .collect(),
             catalog: self.catalog.clone(),
+            passed_over: self.passed_over.clone(),
         }
     }
 
@@ -1169,12 +1175,27 @@ impl Ferro {
         }
         let theirs = |name: &String| graph.package(name).is_none_or(|p| !p.installed);
         let adopted = self.brew_adopted()?;
-        if !self.brew_enabled() || !(adopted || named.iter().any(theirs)) {
+        if !self.brew_enabled() {
             return Ok(graph.marked(&unneeded));
         }
-        let prefix = self.brew_place()?.prefix;
+        if !(adopted || named.iter().any(theirs)) {
+            // Those named are all there.
+            if named.is_empty()
+                && let Ok(place) = self.brew_place()
+            {
+                graph.passed_over = self.brew_passed_over(&place, false)?;
+            }
+            return Ok(graph.marked(&unneeded));
+        }
+        let place = self.brew_place()?;
+        let passed_over = match named.is_empty() {
+            true => self.brew_passed_over(&place, true)?,
+            false => Vec::new(),
+        };
+        let prefix = place.prefix;
         let (installed, casks) = (prefix.all(), self.cask_list()?);
         if installed.is_empty() && casks.is_empty() {
+            graph.passed_over = passed_over;
             return Ok(graph.marked(&unneeded));
         }
         let index = self.brew_known()?;
@@ -1193,6 +1214,7 @@ impl Ferro {
         }
         let mut graph = graph.and(homebrew).marked(&unneeded);
         graph.catalog = index.map(|index| ferro_model::format_date(index.generated_at()));
+        graph.passed_over = passed_over;
         Ok(graph)
     }
 

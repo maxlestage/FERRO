@@ -154,6 +154,25 @@ impl Ferro {
         aside
     }
 
+    /// The Homebrews of this machine whose packages are not shown, and why: the others, and
+    /// the one of `place` as long as FERRO does not take care of it.
+    pub(crate) fn brew_passed_over(
+        &self,
+        place: &Place,
+        taken: bool,
+    ) -> Result<Vec<(PathBuf, String)>, Error> {
+        let mut passed_over = self.brew_aside(place);
+        if !taken && !(place.prefix.names().is_empty() && self.cask_list()?.is_empty()) {
+            let root = place.prefix.root();
+            let why = format!(
+                "FERRO does not take care of it (`ferro config set homebrew.prefix {}`)",
+                root.display()
+            );
+            passed_over.insert(0, (root.to_path_buf(), why));
+        }
+        Ok(passed_over)
+    }
+
     fn brew_directory(&self) -> PathBuf {
         self.paths.root.join("homebrew")
     }

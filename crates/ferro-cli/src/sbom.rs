@@ -2,7 +2,7 @@
 
 use std::io::{Error as IoError, ErrorKind, Write};
 use std::os::unix::fs::FileTypeExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ferro_core::homebrew::fs::write_atomically;
 use ferro_core::{Error, Ferro, SbomFormat, is_sbom};
@@ -103,15 +103,12 @@ pub fn run(
             };
             let name = file.display().to_string();
             out.done(&name, &format!("written ({title}, {count})"));
-            let left_out = sbom.passed_over.iter();
-            let left_out = left_out
-                .map(|(path, why)| json!({ "path": path.display().to_string(), "reason": why }));
             out.json_only(&json!({
                 "file": name,
                 "format": title,
                 "packages": sbom.packages,
                 "addresses_left_out": sbom.withheld,
-                "homebrew_left_out": left_out.collect::<Vec<_>>(),
+                "homebrew_left_out": left_out(&sbom.passed_over),
             }));
         }
     }
@@ -121,11 +118,22 @@ pub fn run(
             sbom.withheld.join(", ")
         ));
     }
-    for (path, why) in &sbom.passed_over {
+    hint_left_out(&sbom.passed_over, out);
+    Ok(())
+}
+
+/// The Homebrews whose packages are not shown, and why, as JSON.
+pub fn left_out(passed_over: &[(PathBuf, String)]) -> serde_json::Value {
+    let one = |(path, why): &(PathBuf, String)| json!({ "path": path.display().to_string(), "reason": why });
+    passed_over.iter().map(one).collect()
+}
+
+/// The same, in words.
+pub fn hint_left_out(passed_over: &[(PathBuf, String)], out: &Output) {
+    for (path, why) in passed_over {
         out.hint(&format!(
             "The packages of the Homebrew in {} are not in it: {why}.",
             path.display()
         ));
     }
-    Ok(())
 }
