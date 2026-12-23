@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use ferro_brew::unfinished::Task;
+use ferro_brew::written::Remote;
 use ferro_brew::{BrewError, Installed, Keg, Prefix, Receipt};
 use ferro_installer::{Progress, Step};
 use ferro_security::Sha256Hex;
@@ -197,6 +198,26 @@ impl Ferro {
             }
         }
         archives
+    }
+
+    /// What an installed package was downloaded from and checked against, if FERRO
+    /// installed it.
+    pub(crate) fn brew_archive(&self, keg: &Keg, receipt: &Receipt) -> Option<Remote> {
+        #[derive(Deserialize)]
+        struct Origin {
+            sha256: String,
+            url: String,
+            #[serde(default)]
+            time: Option<i64>,
+        }
+        let record = records(&self.paths.root, &keg.name).join(&keg.version);
+        let origin: Origin = serde_json::from_slice(&std::fs::read(record).ok()?).ok()?;
+        // Not of the one Homebrew may have put in its place since.
+        let same = origin.time.is_none() || origin.time == receipt.time();
+        same.then_some(Remote {
+            url: origin.url,
+            sha256: Some(origin.sha256),
+        })
     }
 
     pub(crate) fn brew_forget(&self, name: &str) {

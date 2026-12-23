@@ -110,6 +110,8 @@ pub enum Error {
         "{name} has no build attestation FERRO can verify ({reason}), and security.attestations is `required`"
     )]
     NotAttested { name: String, reason: String },
+    #[error("the date `{0}` of SOURCE_DATE_EPOCH is not a number of seconds since 1970")]
+    SourceDate(String),
     #[error("portable bundle: {0}")]
     Pack(String),
     #[error("ferro self update: {0}")]

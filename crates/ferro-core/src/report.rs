@@ -45,7 +45,7 @@ struct Discretion {
 }
 
 /// A character that can be part of a name: `private` is not to be found in `privates`.
-fn in_name(c: char) -> bool {
+pub(crate) fn in_name(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '-' | '_' | '@' | '+')
 }
 
