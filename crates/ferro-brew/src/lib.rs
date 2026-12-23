@@ -28,6 +28,7 @@ pub mod survey;
 pub mod tag;
 pub mod unfinished;
 pub mod version;
+pub mod written;
 
 pub use api::{Bottle, BrewFormula, Catalog, Retired};
 pub use brewfile::{Brewfile, BrewfileError};

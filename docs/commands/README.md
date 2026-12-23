@@ -48,6 +48,7 @@ ferro install git --explain   # what would happen, step by step and why; nothing
 ferro audit                   # are the installed files those FERRO installed?
 ferro audit --deep            # … and those of the artifact of their registry?
 ferro verify                  # the report: what was expected, what was found
+ferro sbom -o x.spdx.json     # what is installed, for a customer, an auditor, a scanner
 ferro quarantine tool         # keep a package that changed from running
 ferro config list             # the settings
 ferro services start web      # run a package in the background
@@ -830,6 +831,58 @@ Each package is `verified`, `modified` (exit code `1`) or `attention` (intact, b
 trust or a quarantine deserves a look). `--json` gives every expected and actual
 digest.
 
+## `ferro sbom [package]... [--format spdx|cyclonedx] [--output <file>]`
+
+What is installed, as a bill of materials (SBOM): the file a customer, an auditor or a
+scanner asks for. Everything, FERRO's packages with those of Homebrew and its
+applications when FERRO takes care of them; or the packages named (`node`, `homebrew/jq`,
+`node@22.11.0`), with all they need.
+
+```sh
+ferro sbom --output machine.spdx.json                       # SPDX 2.3
+ferro sbom --format cyclonedx --output machine.cdx.json     # CycloneDX 1.6
+ferro sbom jq                                               # shown, for jq and what it needs
+```
+
+Both are JSON. SPDX 2.3 rather than 3.0, which is another format: tools that read 2.3
+still refuse it (osv-scanner 2.8 does). CycloneDX 1.6 rather than 1.7, whose additions
+would be of no use here. Some tools choose the format by the name of the file:
+`*.spdx.json`, `*.cdx.json`.
+
+| For each package | Where it comes from |
+|---|---|
+| Name, version, asked for or not, dependencies | FERRO's database; the receipts of Homebrew. All the versions that are there |
+| Address downloaded, SHA-256 | Recorded by FERRO when it installed it, after checking it. For a package `brew` installed, what `brew` noted, if it did. For a package built here, those of its sources |
+| Licence | As its formula declares it, if it is an expression of SPDX; otherwise `NOASSERTION`, with the text as a comment (a name, in CycloneDX). FERRO reads no licence and concludes nothing |
+| Package address (purl) | `pkg:brew/…` for Homebrew; `pkg:cargo/…` or `pkg:npm/…` for a file of these registries; else `pkg:generic/…` with the address and the SHA-256: the specification has no type for FERRO's registries |
+| Supplier | Homebrew, for what it compiled itself. Not known otherwise |
+| Sources | For a package of Homebrew, the bill of materials it carries (`sbom.spdx.json`; the oldest have none): the address and SHA-256 of the sources it was compiled from, and the patches. For one of FERRO, its repository, and the commit its verified attestation names |
+
+Only what FERRO knows is there. What it does not know is said to be unknown in the way of
+each standard: `NOASSERTION` in SPDX, where `NONE` means that there is nothing;
+left out in CycloneDX, or listed in `compositions`. So a package that needs nothing, one
+that needs something that is not installed, and one whose needs are not recorded are told
+apart. An application installed by an older FERRO has no address: it was not recorded.
+
+What a package was itself made of (the libraries compiled into a program) is not
+listed, and both files say so. And few databases of vulnerabilities know packages by their
+address at Homebrew or by a file (grype and osv-scanner find nothing in a curl of 2020
+written so): a scanner that finds nothing in this file has not proved that there is
+nothing.
+
+The home directory, the login, the name of the machine and the names you gave to your
+registries are left out, and so are addresses that are not public: this machine, an
+internal server, a mirror of Homebrew, one with a password, and for what does not come
+from the registries of FERRO or Homebrew, one with a query (`?token=…`) or your login.
+FERRO says which packages lost one. The names of all your packages stay, those of a
+private registry too, and the sources of Homebrew they come from (`acme/tools`): read the
+file before you give it.
+
+The same state gives the same file, but for the date and the identifier, which is made
+from the content and the date. With `SOURCE_DATE_EPOCH` set (seconds since 1970), the
+file is identical. `--output` replaces a former bill of materials of FERRO in one step,
+and no other file; `-` shows it. Nothing is changed, and nothing asked of the network.
+
 ## `ferro quarantine <package> [--reason …]`, `inspect`, `restore`, `list`
 
 ```sh
@@ -1246,6 +1299,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of GitHub Pages and its mirror |
 | `FERRO_HOMEBREW` | `0`: without the packages of Homebrew, as `homebrew.enabled = false` |
 | `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global` |
+| `SOURCE_DATE_EPOCH` | The date `ferro sbom` writes instead of now (seconds since 1970) |
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
@@ -1255,5 +1309,5 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 `cleanup`, `autoremove`, `cache`, `pin`, `unpin`, `pins`, `tap`, `formula`, `build`
 (as `install --build-from-source`), `services`, `bundle`, `history`, `rollback`,
 `doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit`,
-`key`, `self update`, `watch`, `env`, `conflict` and `graph` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
+`key`, `self update`, `watch`, `env`, `conflict`, `graph` and `sbom` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
 versions of a directory. The [roadmap](../development/README.md#roadmap) says what comes next.

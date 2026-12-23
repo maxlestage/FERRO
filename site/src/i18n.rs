@@ -595,7 +595,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Check",
-                "ferro doctor checks the system, the directories, the database, the PATH, the registries and the installed packages. ferro audit compares the installed files with what was recorded at installation; --deep also with the artifact of their registry, checked again. ferro info shows where a package comes from: its registry, its signing key and, when its project publishes one, its verified build attestation.",
+                "ferro doctor checks the system, the directories, the database, the PATH, the registries and the installed packages. ferro audit compares the installed files with what was recorded at installation; --deep also with the artifact of their registry, checked again. ferro info shows where a package comes from: its registry, its signing key and, when its project publishes one, its verified build attestation. ferro sbom writes what is installed as a bill of materials, SPDX or CycloneDX, for a customer, an auditor or a scanner: versions, licences, addresses, SHA-256, dependencies, and neither your name nor your machine's.",
             ),
             (
                 "Prove and quarantine",
@@ -1898,7 +1898,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Vérifier",
-                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été enregistré lors de l'installation ; --deep aussi à l'artefact de leur registre, revérifié. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée.",
+                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été enregistré lors de l'installation ; --deep aussi à l'artefact de leur registre, revérifié. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée. ferro sbom écrit ce qui est installé sous forme de nomenclature logicielle, SPDX ou CycloneDX, pour un client, un auditeur ou un scanner : versions, licences, adresses, SHA-256, dépendances, sans votre nom ni celui de votre machine.",
             ),
             (
                 "Prouver et mettre en quarantaine",
@@ -3206,7 +3206,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Comprobar",
-                "ferro doctor comprueba el sistema, las carpetas, la base de datos, el PATH, los registros y los paquetes instalados. ferro audit compara los archivos instalados con lo que se instaló; --deep también con el artefacto de su registro, comprobado de nuevo. ferro info dice de dónde viene un paquete: su registro, su clave de firma y, cuando su proyecto la publica, su atestación de compilación verificada.",
+                "ferro doctor comprueba el sistema, las carpetas, la base de datos, el PATH, los registros y los paquetes instalados. ferro audit compara los archivos instalados con lo que se instaló; --deep también con el artefacto de su registro, comprobado de nuevo. ferro info dice de dónde viene un paquete: su registro, su clave de firma y, cuando su proyecto la publica, su atestación de compilación verificada. ferro sbom escribe lo instalado como lista de materiales de software, SPDX o CycloneDX, para un cliente, un auditor o un escáner: versiones, licencias, direcciones, SHA-256, dependencias, sin tu nombre ni el de tu máquina.",
             ),
             (
                 "Demostrar y poner en cuarentena",

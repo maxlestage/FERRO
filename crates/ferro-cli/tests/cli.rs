@@ -1925,3 +1925,110 @@ fn the_graph_does_not_promise_what_the_other_commands_do_not_do() {
     );
     assert!(run(&["autoremove", "--dry-run"]).contains("library"));
 }
+
+#[test]
+fn what_is_installed_is_written_for_others() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &["library"]);
+    world.publish("other", "3.0.0", &[]);
+    world.ok(&["install", "tool", "other"]);
+    let sbom = |args: &[&str]| -> Value {
+        let mut all = vec!["sbom"];
+        all.extend(args);
+        serde_json::from_str(&world.ok(&all)).unwrap()
+    };
+    let names = |list: &Value| -> Vec<String> {
+        let list = list.as_array().unwrap().iter();
+        list.map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let spdx = sbom(&[]);
+    assert_eq!(spdx["spdxVersion"], "SPDX-2.3");
+    assert_eq!(names(&spdx["packages"]), ["library", "other", "tool"]);
+    let tool = &spdx["packages"][2];
+    assert_eq!(tool["versionInfo"], "2.0.0");
+    assert_eq!(
+        tool["checksums"][0]["checksumValue"]
+            .as_str()
+            .unwrap()
+            .len(),
+        64
+    );
+    // The server of these tests is this machine: nobody else needs to know it, nor the
+    // name the user gave to their registry, nor where FERRO is.
+    assert_eq!(tool["downloadLocation"], "NOASSERTION");
+    let relations = spdx["relationships"].as_array().unwrap();
+    assert!(relations.contains(&serde_json::json!({
+        "spdxElementId": "SPDXRef-ferro-tool-2.0.0",
+        "relationshipType": "DEPENDS_ON",
+        "relatedSpdxElement": "SPDXRef-ferro-library-1.0.0",
+    })));
+    let cyclonedx = sbom(&["--format", "cyclonedx", "tool"]);
+    assert_eq!(cyclonedx["specVersion"], "1.6");
+    assert_eq!(names(&cyclonedx["components"]), ["library", "tool"]);
+    for text in [spdx.to_string(), cyclonedx.to_string()] {
+        let home = world.dir.path().to_str().unwrap();
+        assert!(
+            !text.contains("127.0.0.1") && !text.contains(home),
+            "{text}"
+        );
+        assert!(!text.contains("test"), "{text}");
+    }
+    let output = world.ferro(&["sbom"]);
+    assert!(text(&output.stderr).contains("not public were left out: library, other, tool"));
+    assert!(world.fails(&["sbom", "nope"]).contains("not installed"));
+
+    // The same state and date give the same file.
+    let dated = |date: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(["sbom", "--format", "cyclonedx"])
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("SOURCE_DATE_EPOCH", date)
+            .output()
+            .unwrap();
+        (output.status.success(), text(&output.stdout))
+    };
+    let (done, first) = dated("1700000000");
+    assert!(done && first.contains("2023-11-14T22:13:20Z"), "{first}");
+    assert_eq!(dated("1700000000"), (true, first));
+    assert!(!dated("yesterday").0 && !dated("-1").0);
+
+    // A file: over a former one, over nothing else.
+    let file = world.dir.path().join("x.spdx.json");
+    let path = file.to_str().unwrap();
+    let written = world.json(&["sbom", "--output", path]);
+    assert_eq!(written["packages"], 3);
+    let said = world.ok(&["sbom", "tool", "--output", path]);
+    assert!(said.contains("written (SPDX 2.3, 2 packages)"), "{said}");
+    std::fs::write(&file, "{}").unwrap();
+    assert!(
+        world
+            .fails(&["sbom", "--output", path])
+            .contains("no SBOM of FERRO")
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+}
+
+#[test]
+fn the_packages_of_homebrew_are_written_too() {
+    let world = World::new();
+    let output = with_homebrew(&world, &["sbom", "tool"]).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let sbom: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let packages = sbom["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 2);
+    for (package, name) in packages.iter().zip(["library", "tool"]) {
+        assert_eq!(package["name"], name);
+        // Its receipt says nothing of where it comes from.
+        for key in ["downloadLocation", "licenseDeclared", "supplier"] {
+            assert_eq!(package[key], "NOASSERTION");
+        }
+        assert_eq!(package.get("externalRefs"), None);
+    }
+    // Without them, there is nothing.
+    let nothing: Value = serde_json::from_str(&world.ok(&["sbom"])).unwrap();
+    assert_eq!(nothing["packages"], serde_json::json!([]));
+}

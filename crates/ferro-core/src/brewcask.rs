@@ -779,6 +779,7 @@ impl Ferro {
             tracing::debug!("{}: about to be {title}", cask.token);
             match self.cask_put(&place, &index, &ground, step, &file, progress) {
                 Ok(result) => {
+                    self.cask_remember(cask, file.digest.as_deref());
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
                     let status = TransactionStatus::Committed;
                     self.db.finish(id, status, detail.as_deref())?;
@@ -1057,6 +1058,7 @@ impl Ferro {
             };
             self.db.finish(id, status, detail.as_deref())?;
             let mut removed = removed?;
+            self.cask_forget(&cask.token);
             for path in extra {
                 removed
                     .notes

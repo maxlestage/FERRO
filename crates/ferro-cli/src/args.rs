@@ -383,6 +383,18 @@ pub enum Command {
         #[arg(long)]
         deep: bool,
     },
+    /// Write what is installed as a bill of materials (SBOM) that others read: every
+    /// package, version, licence, address, SHA-256 and dependency
+    Sbom {
+        /// The packages to write, with all they need; none writes everything
+        packages: Vec<String>,
+        /// The standard to follow
+        #[arg(long, value_enum, default_value = "spdx")]
+        format: crate::sbom::Format,
+        /// The file to write (`x.spdx.json`, `x.cdx.json`), instead of showing it
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<std::path::PathBuf>,
+    },
     /// Watch the installed packages: report, as it happens, a file changed, gone or
     /// added, a command that leads elsewhere, a package installed, upgraded or
     /// removed

@@ -9,6 +9,7 @@ mod general;
 mod graph;
 mod here;
 mod output;
+mod sbom;
 mod shell;
 
 use std::process::ExitCode;
@@ -1173,6 +1174,11 @@ fn own(
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Sbom {
+            packages,
+            format,
+            output,
+        } => sbom::run(ferro, packages, *format, output.as_deref(), out)?,
         Command::Why {
             package,
             tree,
