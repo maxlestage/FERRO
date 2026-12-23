@@ -27,6 +27,7 @@ use ferro_cache::ArtifactCache;
 use ferro_downloader::Downloader;
 use ferro_installer::{Progress, Step};
 use ferro_model::{Arch, Os, TransactionStatus};
+use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
 use crate::graph::Names;
@@ -987,6 +988,9 @@ impl Ferro {
             cache: cache.as_ref(),
             downloads: &downloads,
             bottles: &self.config.homebrew.bottles,
+            environments: (self.paths.environments().into_iter())
+                .map(|environment| environment.root)
+                .collect(),
         };
         let next = AtomicUsize::new(0);
         let stop = AtomicBool::new(false);
@@ -1559,6 +1563,8 @@ struct Workshop<'a> {
     cache: Option<&'a ArtifactCache>,
     downloads: &'a Path,
     bottles: &'a str,
+    /// Where each environment of FERRO is.
+    environments: Vec<PathBuf>,
 }
 
 /// A package to prepare, and what its receipt will say.
@@ -1610,7 +1616,19 @@ impl Workshop<'_> {
         };
         tell(Step::Extract);
         let place = self.place;
-        let staged = pour::stage(&place.prefix, &place.tag, formula, &archive, &job.origin)?;
+        // In this prefix, and in those FERRO made for its other environments.
+        let racks = [place.prefix.rack(&formula.name)]
+            .into_iter()
+            .chain((self.environments.iter()).map(|root| Prefix::new(root).rack(&formula.name)));
+        let twins = Twins::among(racks, &formula.version);
+        let staged = pour::stage(
+            &place.prefix,
+            &place.tag,
+            formula,
+            &archive,
+            &job.origin,
+            twins,
+        )?;
         if downloaded {
             if let Some(cache) = self.cache
                 && let Err(error) = cache.store(&archive, &digest)

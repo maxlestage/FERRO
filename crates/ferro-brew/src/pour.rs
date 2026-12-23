@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use ferro_archive::{InPrefix, Limits};
 use ferro_model::ArchiveFormat;
+use ferro_platform::Twins;
 
 use crate::fs::{Journal, failed, is_real_dir, present, relative, remove_any, resolved};
 use crate::link::{self, Conflict, Links};
@@ -101,17 +102,18 @@ pub(crate) fn operation(prefix: &Prefix, name: &str) -> PathBuf {
 }
 
 /// Unpacks the bottle `archive`, whose digest was verified, and makes it one of
-/// `prefix`.
+/// `prefix`. `twins`: other installed copies of the package.
 pub fn stage(
     prefix: &Prefix,
     tag: &Tag,
     formula: &BrewFormula,
     archive: &Path,
     origin: &Origin<'_>,
+    twins: Twins,
 ) -> Result<Staged, BrewError> {
     let directory = operation(prefix, &formula.name);
     let result = ferro_platform::flushing(&prefix.staging(), || {
-        prepare(prefix, tag, formula, archive, origin, &directory)
+        prepare(prefix, tag, formula, (archive, origin), twins, &directory)
     });
     if result.is_err() {
         let _ = remove_any(&directory);
@@ -123,8 +125,8 @@ fn prepare(
     prefix: &Prefix,
     tag: &Tag,
     formula: &BrewFormula,
-    archive: &Path,
-    origin: &Origin<'_>,
+    (archive, origin): (&Path, &Origin<'_>),
+    twins: Twins,
     directory: &Path,
 ) -> Result<Staged, BrewError> {
     let refused = |problem: String| BrewError::Bottle {
@@ -132,7 +134,8 @@ fn prepare(
         problem,
     };
     let unpacked = directory.join("new");
-    ferro_archive::extract(
+    let mut twins = twins.below(Path::new(&formula.name).join(&formula.version));
+    ferro_archive::extract_beside(
         archive,
         ArchiveFormat::TarGz,
         &unpacked,
@@ -144,6 +147,7 @@ fn prepare(
             prefix: Some(InPrefix { levels: 1 }),
             dates: true,
         },
+        &mut twins,
     )
     .map_err(|e| refused(e.to_string()))?;
     // Exactly the package it is said to be.
@@ -165,7 +169,11 @@ fn prepare(
         )));
     }
     let path = unpacked.join(&formula.name).join(&formula.version);
-    let relocation = relocate::relocate(&path, &Recipe::new(formula, prefix, tag)?)?;
+    let relocation = relocate::relocate(
+        &path,
+        &Recipe::new(formula, prefix, tag)?,
+        &mut twins.below(""),
+    )?;
     Receipt::poured(formula, origin).write(&path)?;
     Ok(Staged {
         directory: directory.to_path_buf(),
@@ -808,6 +816,15 @@ mod tests {
 
     /// A bottle of `tool`, with a command, a page of manual and a configuration.
     fn staged(dir: &Path, prefix: &Prefix, formula: &BrewFormula) -> Result<Staged, BrewError> {
+        staged_beside(dir, prefix, formula, Twins::none())
+    }
+
+    fn staged_beside(
+        dir: &Path,
+        prefix: &Prefix,
+        formula: &BrewFormula,
+        twins: Twins,
+    ) -> Result<Staged, BrewError> {
         let (name, version) = (&formula.name, &formula.version);
         let at = |path: &str| format!("{name}/{version}/{path}");
         let run = format!("#!/bin/sh\necho {version} @@HOMEBREW_PREFIX@@\n");
@@ -824,7 +841,7 @@ mod tests {
             on_request: true,
             ..Origin::default()
         };
-        stage(prefix, &tag(), formula, &path, &origin)
+        stage(prefix, &tag(), formula, &path, &origin, twins)
     }
 
     fn put_in(dir: &Path, prefix: &Prefix, name: &str, version: &str, overwrite: bool) -> Poured {
@@ -905,6 +922,48 @@ mod tests {
         assert_eq!(fs::read_dir(prefix.staging()).unwrap().count(), 0);
     }
 
+    /// From the version before, in the same prefix, or from another prefix: a file whose
+    /// paths were changed is the same only in the first case.
+    #[test]
+    fn files_of_another_copy_are_cloned_when_they_are_the_same() {
+        use std::os::unix::fs::MetadataExt;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static CLONED: AtomicU64 = AtomicU64::new(0);
+        /// What a disk that clones would do, on any disk.
+        fn copy(mut twin: &fs::File, path: &Path) -> std::io::Result<Option<fs::File>> {
+            CLONED.fetch_add(1, Ordering::Relaxed);
+            fs::write(path, "")?;
+            let mut file = fs::File::options().read(true).write(true).open(path)?;
+            std::io::copy(&mut twin, &mut file)?;
+            std::io::Seek::rewind(&mut file)?;
+            Ok(Some(file))
+        }
+        let dir = TempDir::new("brew-pour-twins");
+        let [one, other] = ["one", "another"].map(|name| Prefix::new(&dir.path().join(name)));
+        let tool = formula("tool", "1.0");
+        put_in(dir.path(), &one, "tool", "1.0", false);
+        let picture = |keg: &Path, name: &str| {
+            let meta = fs::metadata(keg.join(name)).unwrap();
+            let content = fs::read_to_string(keg.join(name)).unwrap();
+            (content, meta.mode(), meta.mtime())
+        };
+        let files = ["bin/tool", "share/man/man1/tool.1", ".bottle/etc/tool.conf"];
+        // In the archive, the command is not what it was made in the prefix: only there.
+        for (prefix, cloned) in [(&one, 3), (&other, 2)] {
+            CLONED.store(0, Ordering::Relaxed);
+            let written = staged(dir.path(), prefix, &tool).unwrap();
+            let twins = Twins::among([one.rack("tool")], "1.0").cloning(copy);
+            let made = staged_beside(dir.path(), prefix, &tool, twins).unwrap();
+            for name in files {
+                let (made, written) = (made.path(), written.path());
+                assert_eq!(picture(made, name), picture(written, name), "{name}");
+            }
+            assert_eq!(CLONED.load(Ordering::Relaxed), cloned);
+            let root = prefix.root().display().to_string();
+            assert!(picture(made.path(), "bin/tool").0.contains(&root));
+        }
+    }
+
     #[test]
     fn a_package_takes_the_name_homebrew_has_for_it_now() {
         let dir = TempDir::new("brew-pour-rename");
@@ -971,6 +1030,7 @@ mod tests {
             &formula("tool", "3.0"),
             &dir.path().join("tool-2.0.tar.gz"),
             &Origin::default(),
+            Twins::none(),
         )
         .unwrap_err();
         assert!(error.to_string().contains("it holds tool 2.0"), "{error}");
