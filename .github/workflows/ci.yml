@@ -150,18 +150,19 @@ jobs:
           PATH="$FERRO_HOME/bin:$PATH" $ferro doctor
           $ferro search grep
           $ferro outdated
-          $ferro pin jq && $ferro upgrade --dry-run && $ferro unpin jq
+          one=$(scripts/one-package.sh name)
+          $ferro pin "$one" && $ferro upgrade --dry-run && $ferro unpin "$one"
           $ferro tap add mine "$PWD/registry/official" && $ferro update && $ferro tap list
           $ferro tap remove mine --force
-          # jq last: the rollback below brings back the last removal.
-          $ferro uninstall $(printf '%s\n' $packages | grep -vx jq)
+          # That one last: the rollback below brings back the last removal.
+          $ferro uninstall $(printf '%s\n' $packages | grep -vxF "$one")
           # A portable bundle, installed elsewhere without a network.
-          $ferro bundle pack -o "$RUNNER_TEMP/jq.tar.gz"
+          $ferro bundle pack -o "$RUNNER_TEMP/one.tar.gz"
           HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 FERRO_HOME="$RUNNER_TEMP/offline" \
-            $ferro bundle import --yes "$RUNNER_TEMP/jq.tar.gz"
-          "$RUNNER_TEMP/offline/bin/jq" --version
-          $ferro uninstall jq
-          $ferro rollback && "$FERRO_HOME/bin/jq" --version && $ferro uninstall jq
+            $ferro bundle import --yes "$RUNNER_TEMP/one.tar.gz"
+          scripts/one-package.sh run "$RUNNER_TEMP/offline/bin"
+          $ferro uninstall "$one"
+          $ferro rollback && scripts/one-package.sh run "$FERRO_HOME/bin" && $ferro uninstall "$one"
           $ferro history --limit 5
           $ferro cleanup --all
           test -z "$($ferro list)"
@@ -202,8 +203,8 @@ jobs:
         run: |
           FERRO_DOWNLOAD_URL="file://$PWD/dl" FERRO_HOME="$RUNNER_TEMP/fresh" sh scripts/install.sh
           "$RUNNER_TEMP/fresh/bin/ferro" version
-          FERRO_HOME="$RUNNER_TEMP/fresh" "$RUNNER_TEMP/fresh/bin/ferro" install jq
-          "$RUNNER_TEMP/fresh/bin/jq" --version
+          FERRO_HOME="$RUNNER_TEMP/fresh" "$RUNNER_TEMP/fresh/bin/ferro" install "$(scripts/one-package.sh name)"
+          scripts/one-package.sh run "$RUNNER_TEMP/fresh/bin"
           # A damaged download is refused.
           echo "0000  $ASSET.tar.gz" > "dl/$ASSET.tar.gz.sha256.bad"
           mkdir bad && cp "dl/$ASSET.tar.gz" bad/ && cp "dl/$ASSET.tar.gz.sha256.bad" "bad/$ASSET.tar.gz.sha256"

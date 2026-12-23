@@ -166,10 +166,12 @@ fn the_same_program_under_another_name_is_known() {
     // Each name is one of FERRO's registry.
     for (ours, _) in crate::takeover::SAME {
         let spec = ferro_model::PackageSpec::parse(ours).unwrap();
-        assert_eq!(
-            world.ferro.registries.find(&spec).unwrap().registry,
-            "official"
-        );
+        // Offered, or withdrawn since.
+        match world.ferro.registries.find(&spec) {
+            Ok(found) => assert_eq!(found.registry, "official"),
+            Err(ferro_registry::RegistryError::Withdrawn { .. }) => {}
+            Err(other) => panic!("{other}"),
+        }
     }
     // Homebrew's `task` is another program than FERRO's.
     world.has("task");

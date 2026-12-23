@@ -352,30 +352,50 @@ fn installs_from_a_formula_file_and_reports_mistakes() {
             .fails(&["uninstall", "absent"])
             .contains("absent is not installed")
     );
+    world.publish("grepper", "1.0.0", &[]);
     assert!(
         world
-            .fails(&["info", "ripgrap"])
-            .contains("did you mean ripgrep?")
+            .fails(&["info", "gripper"])
+            .contains("did you mean grepper?")
     );
 }
 
 #[test]
 fn the_official_packages_are_known_without_a_network() {
     let world = World::new();
-    let info = world.ok(&["info", "ripgrep"]);
+    // Any of them can be withdrawn one day: the first ones that need no other.
+    let all = world.json(&["search"]);
+    let all = all.as_array().unwrap().iter();
+    let official = all.filter(|package| package["registry"] == "official");
+    let mut names = Vec::new();
+    for package in official {
+        let name = package["name"].as_str().unwrap().to_owned();
+        let about = world.json(&["info", &name]);
+        let needs = about["formula"]["dependencies"]["packages"].as_array();
+        if about["binary"].is_object() && needs.is_none_or(Vec::is_empty) {
+            names.push(name);
+        }
+        if names.len() == 4 {
+            break;
+        }
+    }
+    let info = world.ok(&["info", &names[0]]);
     assert!(
-        info.contains("Registry:      official") && info.contains("Commands:      rg"),
+        info.contains("Registry:      official") && info.contains("Commands:      "),
         "{info}"
     );
     assert!(info.contains("not installed"), "{info}");
-    let plan = world.json(&["install", "ripgrep", "fd", "bat", "jq", "--dry-run"]);
+    let [a, b, c, d] = &names[..] else {
+        panic!("{names:?}")
+    };
+    let plan = world.json(&["install", a, b, c, d, "--dry-run"]);
     let planned: Vec<&str> = plan["planned"]
         .as_array()
         .unwrap()
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(planned, ["ripgrep", "fd", "bat", "jq"]);
+    assert_eq!(planned, names);
     assert_eq!(plan["installed"].as_array().unwrap().len(), 0);
 }
 
@@ -519,10 +539,13 @@ fn search_outdated_upgrade_and_pins() {
     );
     let all = world.json(&["search"]);
     assert!(all.as_array().unwrap().len() >= 6, "{all}");
-    assert_eq!(
-        world.json(&["search", "--category", "json"])[0]["name"],
-        "jq"
-    );
+    let some = all.as_array().unwrap().iter();
+    let mut some =
+        some.filter_map(|package| Some((&package["name"], package["categories"].get(0)?)));
+    let (name, category) = some.next_back().unwrap();
+    let found = world.json(&["search", "--category", category.as_str().unwrap()]);
+    let mut found = found.as_array().unwrap().iter();
+    assert!(found.any(|package| package["name"] == *name), "{name}");
     assert_eq!(world.ok(&["search", "zzzz"]), "");
 
     assert_eq!(world.ok(&["outdated"]), "");
@@ -1023,6 +1046,7 @@ fn builds_from_source_are_shown_and_accepted() {
     }
     world.ok(&["config", "set", "build.sandbox", "auto"]);
 
+    world.publish("binary-only", "1.0.0", &[]);
     world.ok(&["config", "set", "build.enabled", "false"]);
     world.ok(&["uninstall", "maker"]);
     assert!(
@@ -1032,7 +1056,7 @@ fn builds_from_source_are_shown_and_accepted() {
     );
     assert!(
         world
-            .fails(&["install", "jq", "--build-from-source", "--dry-run"])
+            .fails(&["install", "binary-only", "--build-from-source", "--dry-run"])
             .contains("cannot be built")
     );
 }

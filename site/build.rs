@@ -13,6 +13,10 @@ fn main() {
         .unwrap_or_default();
     files.sort();
     let mut entries = Vec::new();
+    // What the home page shows of a formula: that of Go, or, the day it is withdrawn, the
+    // first one that does not name the site no page names (tests/site.rs).
+    let mut example = formulas.join("go/go.toml");
+    let mut withdrawn = Vec::new();
     for package in files {
         let mut tomls: Vec<_> = std::fs::read_dir(&package)
             .map(|dir| {
@@ -23,6 +27,17 @@ fn main() {
             })
             .unwrap_or_default();
         tomls.sort();
+        if !example.is_file()
+            && let Some(other) = tomls.iter().find(|file| {
+                std::fs::read_to_string(file).is_ok_and(|text| !text.contains("github"))
+            })
+        {
+            example.clone_from(other);
+        }
+        if tomls.is_empty() {
+            let name = package.file_name().unwrap_or_default();
+            withdrawn.push(name.to_string_lossy().into_owned());
+        }
         for file in tomls {
             println!("cargo:rerun-if-changed={}", file.display());
             let text = std::fs::read_to_string(&file).expect("a formula");
@@ -40,7 +55,13 @@ fn main() {
         out.push_str(&entry);
     }
     out.push_str("];\n");
-    out.push_str(&shown(&formulas.join("go/go.toml")));
+    writeln!(
+        out,
+        "/// Packages that were withdrawn whole: the texts may still speak of them.\n\
+         #[cfg(test)]\npub const WITHDRAWN: &[&str] = &{withdrawn:?};"
+    )
+    .unwrap();
+    out.push_str(&shown(&example));
     let dest = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("catalog.rs");
     std::fs::write(dest, out).expect("the generated catalog");
 }

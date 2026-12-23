@@ -763,6 +763,14 @@ bin = ["{name}"]
         ("node", "nodejs.org"),
     ];
 
+    fn root() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn official() -> std::path::PathBuf {
+        root().join("registry/official")
+    }
+
     /// A package of the official registry: any of them can be withdrawn one day.
     fn a_package() -> Formula {
         let (file, text) = OFFICIAL.first().expect("a formula");
@@ -854,21 +862,110 @@ bin = ["{name}"]
         }
     }
 
+    #[test]
+    fn what_is_embedded_is_the_official_registry() {
+        let set = RegistrySet::official();
+        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
+        assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
+        let read = read_registry(&official(), true);
+        assert_eq!(read.formulas.len(), OFFICIAL.len());
+        assert_eq!(read.withdrawals.len(), OFFICIAL_WITHDRAWN.len());
+        let package = a_package().package;
+        let found = set.find(&spec(&package.name)).unwrap();
+        assert_eq!(found.registry, OFFICIAL_REGISTRY);
+    }
+
     /// Every formula shipped with FERRO is valid and installs on the four platforms:
     /// with a binary, or built from source where there is none.
     #[test]
     fn the_official_registry_is_valid_and_complete() {
-        let set = RegistrySet::official();
-        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
-        assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
-        assert!(OFFICIAL.len() >= 123);
+        check_official(&official());
+    }
+
+    /// The day an official package has to go, it goes: withdrawn as it is said in
+    /// docs/development, without another version to put in its place, nothing else is to be
+    /// changed for the catalog to be published.
+    #[test]
+    fn an_official_package_can_be_withdrawn_with_nothing_else_to_change() {
+        let names: BTreeSet<String> = read_registry(&official(), true)
+            .formulas
+            .into_iter()
+            .map(|formula| formula.package.name)
+            .collect();
+        // One that nothing speaks of, then those that something names somewhere.
+        let first = a_package().package.name;
+        let named = ["fd", "go", "jq", "ripgrep"].map(str::to_owned);
+        for name in named
+            .into_iter()
+            .chain([first])
+            .filter(|n| names.contains(n))
+        {
+            for whole in [false, true] {
+                let copy = TempDir::new("official");
+                for (path, file) in manifest::files_of(&official()).unwrap() {
+                    let to = copy.path().join(path);
+                    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    std::fs::copy(file, to).unwrap();
+                }
+                let formulas = read_registry(copy.path(), true).formulas;
+                let versions = formulas.iter().filter(|f| f.package.name == name);
+                let versions = versions.map(|f| Some(f.package.version.as_str()));
+                let versions = match whole {
+                    true => vec![None],
+                    false => versions.collect(),
+                };
+                for version in versions {
+                    let request = withdrawn::Request {
+                        name: &name,
+                        version,
+                        severity: Severity::Dangerous,
+                        reason: "it loses files",
+                        instead: None,
+                    };
+                    withdrawn::withdraw(copy.path(), &request, 1_798_000_000).unwrap();
+                }
+                let left = check_official(copy.path());
+                assert_eq!(left + 1, names.len(), "{name}");
+            }
+        }
+    }
+
+    /// What is asked of the official registry, in `directory`. Returns how many packages
+    /// it offers.
+    fn check_official(directory: &Path) -> usize {
         // The CI signs the catalog without `ferro tap sign`: the same is checked here, the
         // withdrawn versions included.
-        let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/official");
-        let files = manifest::files_of(&official).unwrap();
-        let found = manifest::look_at(&official, files.iter().map(|(path, _)| path));
+        let files = manifest::files_of(directory).unwrap();
+        let found = manifest::look_at(directory, files.iter().map(|(path, _)| path));
         assert_eq!(found, (Vec::new(), Vec::new()));
-        for (_, formula) in set.formulas() {
+        // It follows the rule of those that delegate packages.
+        let read = read_registry(directory, true);
+        assert!(read.warnings.is_empty(), "{:?}", read.warnings);
+        let offered: BTreeSet<&str> = read
+            .formulas
+            .iter()
+            .map(|formula| formula.package.name.as_str())
+            .collect();
+        let withdrawn = read.withdrawals.iter().map(|w| w.name.as_str());
+        let gone = withdrawn.collect::<BTreeSet<_>>();
+        let gone = gone.difference(&offered).count();
+        assert!(offered.len() + gone >= 123);
+        // The number of packages is written in the README, in three languages: with those
+        // that were withdrawn, until it is written again.
+        for (file, words) in [
+            ("README.md", "packages"),
+            ("README.fr.md", "paquets"),
+            ("README.es.md", "paquetes"),
+        ] {
+            let text = std::fs::read_to_string(root().join(file)).unwrap();
+            let says = |count: usize| text.contains(&format!("{count} {words}"));
+            let count = offered.len();
+            assert!(
+                (count..=count + gone).any(says),
+                "{file} does not say `{count} {words}`"
+            );
+        }
+        for formula in &read.formulas {
             let name = &formula.package.name;
             let buildable = formula.build.is_some() && formula.source.is_some();
             for platform in Platform::ALL {
@@ -908,20 +1005,7 @@ bin = ["{name}"]
                 }
             }
         }
-        let found = set.find(&spec("ripgrep")).unwrap();
-        assert_eq!(found.registry, OFFICIAL_REGISTRY);
-        assert_eq!(found.formula.install.bin, ["rg"]);
-    }
-
-    /// The official registry follows the rule of those that delegate packages.
-    #[test]
-    fn official_formulas_are_in_their_place() {
-        let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/official");
-        let Contents {
-            formulas, warnings, ..
-        } = read_registry(&official, true);
-        assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(formulas.len(), OFFICIAL.len());
+        offered.len()
     }
 
     /// Places that are not that of a package named `tool`, as close as they may look.
@@ -1055,33 +1139,20 @@ bin = ["{name}"]
         assert!(new.iter().all(|name| name == "tmux"), "{new:?}");
     }
 
-    /// The number of official packages is written in the README, in three languages.
-    #[test]
-    fn the_readmes_count_the_official_packages() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (file, words) in [
-            ("README.md", "packages"),
-            ("README.fr.md", "paquets"),
-            ("README.es.md", "paquetes"),
-        ] {
-            let text = std::fs::read_to_string(root.join(file)).unwrap();
-            let count = format!("{} {words}", OFFICIAL.len());
-            assert!(text.contains(&count), "{file} does not say `{count}`");
-        }
-    }
-
     #[test]
     fn unknown_packages_come_with_suggestions() {
-        let set = RegistrySet::official();
-        let error = set.find(&spec("ripgrap")).unwrap_err().to_string();
-        assert!(error.contains("did you mean ripgrep?"), "{error}");
+        let dir = TempDir::new("suggestions");
+        write_formula(dir.path(), "community", "grepper", "16.0.0");
+        let set = RegistrySet::load(dir.path());
+        let error = set.find(&spec("gripper")).unwrap_err().to_string();
+        assert!(error.contains("did you mean grepper?"), "{error}");
         let error = set.find(&spec("zzzzzz")).unwrap_err().to_string();
         assert_eq!(error, "no package named `zzzzzz` is known");
         assert!(matches!(
-            set.find(&spec("nowhere/ripgrep")),
+            set.find(&spec("nowhere/grepper")),
             Err(RegistryError::UnknownRegistry(_))
         ));
-        let error = set.find(&spec("ripgrep@1")).unwrap_err().to_string();
+        let error = set.find(&spec("grepper@1")).unwrap_err().to_string();
         assert!(error.contains("no version matching `1`"), "{error}");
     }
 
@@ -1091,7 +1162,8 @@ bin = ["{name}"]
         write_formula(dir.path(), "community", "tool", "1.2.0");
         write_formula(dir.path(), "community", "tool", "1.10.0");
         write_formula(dir.path(), "community", "tool", "2.0.0");
-        write_formula(dir.path(), "community", "ripgrep", "99.0.0");
+        let both = a_package().package.name;
+        write_formula(dir.path(), "community", &both, "9999.0.0");
         std::fs::write(
             dir.path().join("community/formulas/tool/broken.toml"),
             "schema = 9",
@@ -1116,19 +1188,17 @@ bin = ["{name}"]
         );
 
         // The same name in two registries: the user chooses.
-        let error = set.find(&spec("ripgrep")).unwrap_err().to_string();
+        let error = set.find(&spec(&both)).unwrap_err().to_string();
         assert!(
             error.contains("several registries (official, community)"),
             "{error}"
         );
-        let community = set.find(&spec("community/ripgrep")).unwrap();
-        assert_eq!(community.formula.package.version, "99.0.0");
-        assert_eq!(
-            set.find(&spec("official/ripgrep")).unwrap().registry,
-            "official"
-        );
+        let find = |what: String| set.find(&spec(&what)).unwrap();
+        let community = find(format!("community/{both}"));
+        assert_eq!(community.formula.package.version, "9999.0.0");
+        assert_eq!(find(format!("official/{both}")).registry, "official");
         // A version only one of them has is not ambiguous.
-        assert_eq!(set.find(&spec("ripgrep@99")).unwrap().registry, "community");
+        assert_eq!(find(format!("{both}@9999")).registry, "community");
     }
 
     #[test]
@@ -1182,7 +1252,31 @@ bin = ["{name}"]
         write_formula(dir.path(), "community", "grepper", "1.0.0");
         write_formula(dir.path(), "community", "grepper", "1.5.0");
         write_formula(dir.path(), "community", "zgrep", "1.0.0");
-        let set = RegistrySet::load(dir.path());
+        let described = |name: &str, version: &str, description: &str, category: &str| {
+            let (url, digest) = ("https://example.org/a.tar.gz", "a".repeat(64));
+            let text = ferro_testkit::tool_formula(name, version, url, &digest, &[]);
+            let mut formula = ferro_formula::parse(&text, name).unwrap();
+            formula.package.description = description.to_owned();
+            formula.package.categories = vec![category.to_owned(), "cli".to_owned()];
+            formula
+        };
+        // Three packages in the place of the official ones.
+        let mut set = RegistrySet::load(dir.path());
+        set.registries[0].formulas = vec![
+            described(
+                "delta",
+                "0.19.2",
+                "A pager for git, diff and grep output",
+                "git",
+            ),
+            described("jq", "1.8.2", "A JSON processor", "json"),
+            described(
+                "ripgrep",
+                "16.0.0",
+                "Searches for a regex pattern",
+                "search",
+            ),
+        ];
         let names = |hits: Vec<Found>| -> Vec<(String, String)> {
             hits.into_iter()
                 .map(|f| (f.formula.package.name, f.formula.package.version))
@@ -1197,7 +1291,7 @@ bin = ["{name}"]
         );
         let containing: Vec<&str> = hits[1..].iter().map(|h| h.0.as_str()).collect();
         // Then descriptions: delta is "… for git, diff and grep output".
-        assert_eq!(containing, ["ast-grep", "ripgrep", "zgrep", "delta"]);
+        assert_eq!(containing, ["ripgrep", "zgrep", "delta"]);
         // A description: ripgrep says "regex pattern".
         let hits = names(set.search("REGEX", None));
         assert_eq!(hits, [("ripgrep".to_owned(), "16.0.0".to_owned())]);
@@ -1209,8 +1303,8 @@ bin = ["{name}"]
             .into_iter()
             .map(|h| h.0)
             .collect();
-        assert_eq!(search, ["ast-grep", "fd", "fzf", "ripgrep"]);
-        assert_eq!(set.search("", None).len(), OFFICIAL.len() + 2);
+        assert_eq!(search, ["ripgrep"]);
+        assert_eq!(set.search("", None).len(), 3 + 2);
         assert_eq!(
             names(set.search("json", None))[0].0,
             "jq",
@@ -1220,16 +1314,13 @@ bin = ["{name}"]
 
     #[test]
     fn a_published_catalog_takes_the_place_of_the_embedded_one_as_a_whole() {
-        let (_, jq) = OFFICIAL
-            .iter()
-            .find(|(file, _)| *file == "jq.toml")
-            .unwrap();
+        let url = "https://example.org/jq.tar.gz";
+        let jq = ferro_testkit::tool_formula("jq", "1.9.0", url, &"a".repeat(64), &[]);
         let header = "kind = \"ferro-catalog\"\nschema = 1\nversion = 7\n\
                       created = \"2026-12-23\"\nexpires = \"2027-02-06\"\n";
-        let jq = jq.replace("1.8.2", "1.9.0").into_bytes();
         let catalog = Catalog::read(vec![
             ("catalog.toml".to_owned(), header.as_bytes().to_vec()),
-            ("formulas/jq/jq.toml".to_owned(), jq),
+            ("formulas/jq/jq.toml".to_owned(), jq.into_bytes()),
             ("formulas/new/new.toml".to_owned(), b"schema = 2".to_vec()),
         ]);
         let trust = Trust {
@@ -1250,7 +1341,7 @@ bin = ["{name}"]
             ("official", "1.9.0")
         );
         assert!(
-            set.find(&spec("ripgrep")).is_err(),
+            set.registries()[0].1 < OFFICIAL.len(),
             "it is no longer in the catalog"
         );
         // Not a warning at each command: it is told by those that are about the catalog.

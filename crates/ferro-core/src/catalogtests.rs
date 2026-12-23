@@ -29,18 +29,23 @@ fn ci(branch: &str) -> Workflow {
     }
 }
 
+/// The official package that the tests take, called jq there: any of them can be withdrawn
+/// one day.
+fn name() -> String {
+    let (file, text) = ferro_registry::OFFICIAL.first().unwrap();
+    ferro_formula::parse(text, file).unwrap().package.name
+}
+
 /// The formula of jq embedded in FERRO, at another version.
 fn jq(version: &str) -> (String, String) {
-    let (_, text) = ferro_registry::OFFICIAL
-        .iter()
-        .find(|(file, _)| *file == "jq.toml")
-        .unwrap();
-    let there = ferro_formula::parse(text, "jq").unwrap().package.version;
+    let (file, text) = ferro_registry::OFFICIAL.first().unwrap();
+    let there = ferro_formula::parse(text, file).unwrap().package;
     let text = text.replace(
-        &format!("version = \"{there}\""),
+        &format!("version = \"{}\"", there.version),
         &format!("version = \"{version}\""),
     );
-    ("formulas/jq/jq.toml".to_owned(), text)
+    let name = there.name;
+    (format!("formulas/{name}/{name}.toml"), text)
 }
 
 fn catalog(version: u64, of_jq: &str) -> Published {
@@ -139,14 +144,14 @@ impl Site {
 /// The version of jq a FERRO started now would install.
 fn jq_of(ferro: &Ferro) -> String {
     let again = Ferro::open(ferro.paths.clone()).unwrap();
-    let spec = ferro_model::PackageSpec::parse("jq").unwrap();
+    let spec = ferro_model::PackageSpec::parse(&name()).unwrap();
     let found = again.registries().find(&spec).unwrap();
     found.formula.package.version.clone()
 }
 
 fn embedded_jq() -> String {
     let set = ferro_registry::RegistrySet::official();
-    let spec = ferro_model::PackageSpec::parse("jq").unwrap();
+    let spec = ferro_model::PackageSpec::parse(&name()).unwrap();
     set.find(&spec).unwrap().formula.package.version.clone()
 }
 
@@ -209,12 +214,13 @@ fn a_catalog_withdraws_a_version() {
     let version = embedded_jq();
     let mut withdrawn = catalog(40_101, "0.1.0");
     withdrawn.files.push((
-        format!("formulas/jq/{version}.withdrawn"),
+        format!("formulas/{0}/{version}.withdrawn", name()),
         format!(
-            "schema = 1\nname = \"jq\"\nversion = \"{version}\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"it loses data\"\n"
+            "schema = 1\nname = \"{}\"\nversion = \"{version}\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"it loses data\"\n",
+            name()
         ),
     ));
-    let asked = [crate::Target::parse(&format!("jq@{version}")).unwrap()];
+    let asked = [crate::Target::parse(&format!("{}@{version}", name())).unwrap()];
     let plan = |ferro: &Ferro| ferro.plan_install(&asked, crate::InstallOptions::default());
     plan(&ferro).unwrap();
     site.publish("dl", &withdrawn);
@@ -447,15 +453,19 @@ fn formulas_for_a_later_ferro_are_told_where_the_catalog_is_looked_at() {
     let site = Site::new();
     let mut ferro = site.ferro();
     let mut published = catalog(40_101, "1.90.0");
+    let known = {
+        let texts = ferro_registry::OFFICIAL.iter();
+        let names = texts.map(|(file, text)| ferro_formula::parse(text, file).unwrap());
+        let mut names = names.map(|formula| formula.package.name);
+        names.find(|other| *other != name()).unwrap()
+    };
     let later = |name: &str| {
         (
             format!("formulas/{name}/{name}.toml"),
             "schema = 2\n".to_owned(),
         )
     };
-    published
-        .files
-        .extend([later("ripgrep"), later("unheard-of")]);
+    published.files.extend([later(&known), later("unheard-of")]);
     site.publish("dl", &published);
     let report = site.update(&mut ferro);
     assert!(
@@ -463,7 +473,7 @@ fn formulas_for_a_later_ferro_are_told_where_the_catalog_is_looked_at() {
             && report.notes[0].contains("unheard-of"),
         "{report:?}"
     );
-    // ripgrep is still there, as this FERRO knows it.
+    // The one it embeds is still there, as this FERRO knows it.
     assert_eq!(report.formulas, Some(2));
     let again = Ferro::open(ferro.paths.clone()).unwrap();
     assert!(again.registries().warnings().is_empty());
@@ -473,7 +483,7 @@ fn formulas_for_a_later_ferro_are_told_where_the_catalog_is_looked_at() {
         .find(|c| c.name == "official catalog")
         .unwrap();
     assert_eq!(check.status, Status::Warning);
-    assert!(check.detail.contains("ripgrep"), "{check:?}");
+    assert!(check.detail.contains(&known), "{check:?}");
 }
 
 #[test]

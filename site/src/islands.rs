@@ -409,13 +409,18 @@ mod tests {
         }
     }
 
+    /// Offered, or withdrawn since: this text is not to be written again that day.
+    fn is_known(name: &str) -> bool {
+        CATALOG.iter().any(|p| p.name == name) || crate::data::WITHDRAWN.contains(&name)
+    }
+
     #[test]
     fn every_package_is_described_in_every_language() {
         for lang in crate::i18n::Lang::ALL {
             let t = lang.texts();
             // In English, only a few differ from those of the formulas.
             for (name, _) in t.catalog_descriptions {
-                assert!(CATALOG.iter().any(|p| p.name == *name), "{name}");
+                assert!(is_known(name), "{name}");
             }
             if lang == Lang::En {
                 continue;
@@ -434,10 +439,9 @@ mod tests {
 
     #[test]
     fn the_catalog_is_the_official_registry_and_can_be_searched() {
-        assert!(CATALOG.len() >= 123);
-        let names: Vec<&str> = CATALOG.iter().map(|p| p.name).collect();
+        assert!(CATALOG.len() + crate::data::WITHDRAWN.len() >= 123);
         for name in ["ripgrep", "fzf", "go", "uv", "tree"] {
-            assert!(names.contains(&name), "{name}");
+            assert!(is_known(name), "{name}");
         }
         let find = |q: &str| -> Vec<&str> {
             CATALOG
@@ -447,15 +451,22 @@ mod tests {
                 .collect()
         };
         assert_eq!(find("").len(), CATALOG.len());
-        assert!(find("python").contains(&"ruff") && find("python").contains(&"uv"));
-        assert_eq!(find("UVX"), ["uv"]);
         assert!(find("zzz-nothing").is_empty());
+        for package in &CATALOG {
+            let words = package.categories.iter().chain(package.commands);
+            for word in words {
+                let found = find(&word.to_uppercase());
+                assert!(found.contains(&package.name), "{} {word}", package.name);
+            }
+        }
         // Built from source where no binary is published.
-        let tree = CATALOG.iter().find(|p| p.name == "tree").unwrap();
-        assert_eq!(tree.built.len(), 4);
+        if let Some(tree) = CATALOG.iter().find(|p| p.name == "tree") {
+            assert_eq!(tree.built.len(), 4);
+        }
         let html = island("catalog", "fr", catalog).render();
         assert!(
-            html.contains("ferro install ripgrep") && html.contains("macOS Intel"),
+            html.contains(&format!("ferro install {}", CATALOG[0].name))
+                && html.contains("macOS Intel"),
             "catalog"
         );
         assert!(html.contains(&format!("{} / {}", CATALOG.len(), CATALOG.len())));

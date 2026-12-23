@@ -185,6 +185,17 @@ The file goes with the commit. The next published catalog has it, as the binarie
 there. Nothing is signed by hand, and the tests check what `ferro tap sign` would. The
 version is not published again under the same number: `ferro formula bump` leaves it out.
 
+A package can be withdrawn whole, or in its only version: nothing else has to change for the
+CI to pass and publish it. The number of packages in the three `README` files, the table
+below and the translated descriptions of the site can be put right later: until then the
+tests count the packages that were withdrawn with the others. They name no official package
+as if it was always there, nor does the CI ([`scripts/one-package.sh`](../../scripts/one-package.sh)
+chooses the one it tries alone): a new test takes one from the registry too.
+
+A replacement published next to a withdrawal must be readable by the versions already out
+(`schema = 1`, no new field): otherwise FERRO 0.40.1 to 0.43 go back to the formula they
+embed, which may be the withdrawn one.
+
 ### Publishing the catalog
 
 On `dev` and `master`, once the four platforms passed, the CI packages the formulas of the
