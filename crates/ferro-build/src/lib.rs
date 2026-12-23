@@ -32,14 +32,20 @@ use ferro_model::Build;
 
 mod causes;
 mod compare;
+mod downloads;
+mod settings;
 mod stable;
 mod toolchain;
 
 pub use causes::{Cause, Explanation, Location};
-pub use compare::{Difference, Side, compare, count, hidden};
+pub use compare::{Difference, Side, compare, count, hidden, only_unstable};
+use downloads::Downloads;
+pub use downloads::shared_downloads;
+use settings::Settings;
+pub use settings::cargo_homes;
 use stable::Place;
 pub use stable::{list_otherwise, source_date};
-pub use toolchain::{Change, Record, Tool};
+pub use toolchain::{Change, Package, Record, Tool};
 
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
@@ -55,6 +61,16 @@ pub enum BuildError {
         code: String,
         log: String,
     },
+    #[error(
+        "the build failed at `{step}`: {registry} wants a credential, and FERRO gives a build none of yours. The source archive of the package can hold its dependencies (`cargo vendor`), or a mirror that asks for none can be set in ~/.cargo/config.toml: see {log}"
+    )]
+    Credential {
+        step: String,
+        registry: String,
+        log: String,
+    },
+    #[error("the settings of Cargo cannot be read: {0}")]
+    Settings(String),
     #[error("the build did not produce `{0}`, which the formula declares in install.artifacts")]
     MissingArtifact(String),
     #[error("`{0}` is not a path inside the build directory")]
@@ -207,22 +223,12 @@ pub fn steps(build: &Build, jobs: usize) -> Result<Vec<Step>, BuildError> {
 
 /// The environment variables a build keeps from the shell; everything else (tokens,
 /// credentials…) is left out, or is the same for every user (`stable`).
-const KEPT: [&str; 18] = [
-    // The proxy and the certificates of the machine, for the step that fetches
-    // dependencies.
-    "HTTPS_PROXY",
-    "https_proxy",
-    "HTTP_PROXY",
-    "http_proxy",
-    "NO_PROXY",
-    "no_proxy",
+const KEPT: [&str; 9] = [
+    // The certificates of the machine, for the step that fetches dependencies.
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "CARGO_HTTP_CAINFO",
     "PATH",
-    "HOME",
-    "CARGO_HOME",
-    "RUSTUP_HOME",
     "CC",
     "CXX",
     "PKG_CONFIG_PATH",
@@ -230,18 +236,34 @@ const KEPT: [&str; 18] = [
     "MACOSX_DEPLOYMENT_TARGET",
 ];
 
+/// The proxies of the machine, which may hold a password: only for what may use the
+/// network.
+const PROXIES: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
 /// How a build runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     pub jobs: usize,
     /// Where everything the build prints goes.
     pub log: PathBuf,
     /// Shown at the top of the log: the package being built.
     pub label: String,
-    /// Its temporary directory (`TMPDIR`), created and emptied by the build.
+    /// A directory of its own, removed at the end: its temporary directory
+    /// (`TMPDIR`), its Cargo cache (`CARGO_HOME`) and its home (`HOME`).
     pub temp: PathBuf,
-    /// The `CARGO_HOME` of Cargo builds: FERRO's own, writable when isolated.
-    pub cargo_home: Option<PathBuf>,
+    /// The crates that builds share ([`shared_downloads`]); `None`: none.
+    pub downloads: Option<PathBuf>,
+    /// Where the user has settings of Cargo ([`cargo_homes`]).
+    pub cargo_homes: Vec<PathBuf>,
+    /// The FERRO packages the build uses, for its record.
+    pub packages: Vec<Package>,
     /// How the build is isolated; `None`: it is not.
     pub isolation: Option<Isolation>,
     /// Directories an isolated build may read even inside the home directory
@@ -341,8 +363,11 @@ pub struct View {
     /// directories of the `PATH`, the certificates of the machine, FERRO's tools,
     /// and what `build.readable` adds.
     pub readable: Vec<PathBuf>,
-    /// Credentials inside readable directories (`~/.cargo/credentials.toml`).
+    /// Credentials inside readable directories (`~/.cargo/credentials.toml`), and the
+    /// settings of Cargo, which may hold some.
     pub masked: Vec<PathBuf>,
+    /// What the build may read, and not write, in a directory it may write.
+    fixed: Vec<Place>,
     /// Files whose metadata only can be read: the log the build writes to through
     /// its output, which tools inspect (`fstat`).
     pub metadata: Vec<PathBuf>,
@@ -393,17 +418,37 @@ impl View {
                 readable.push(path);
             }
         }
-        let masked = readable
-            .iter()
-            .flat_map(|dir| [dir.join("credentials"), dir.join("credentials.toml")])
-            .filter(|file| file.is_file())
-            .collect();
-        View {
+        let mut view = View {
             home,
             system,
             readable,
-            masked,
+            masked: Vec::new(),
+            fixed: Vec::new(),
             metadata: Vec::new(),
+        };
+        let credentials: Vec<PathBuf> = view
+            .readable
+            .iter()
+            .flat_map(|dir| [dir.join("credentials"), dir.join("credentials.toml")])
+            .collect();
+        view.mask(&credentials);
+        view
+    }
+
+    /// Hides `files`, those the build would see: a link is followed, and leads nowhere
+    /// when its file is not shown.
+    fn mask(&mut self, files: &[PathBuf]) {
+        for file in files {
+            let Ok(path) = file.canonicalize() else {
+                continue;
+            };
+            let mut shown = self.system.iter().chain(&self.readable);
+            if path.is_file()
+                && shown.any(|directory| path.starts_with(directory))
+                && !self.masked.contains(&path)
+            {
+                self.masked.push(path);
+            }
         }
     }
 }
@@ -506,6 +551,9 @@ impl Isolation {
                 for place in writable {
                     command.arg("--bind").arg(&place.real).arg(&place.seen);
                 }
+                for place in &view.fixed {
+                    command.arg("--ro-bind").arg(&place.real).arg(&place.seen);
+                }
                 for file in &view.masked {
                     command.arg("--ro-bind").arg("/dev/null").arg(file);
                 }
@@ -603,6 +651,10 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
     profile.push_str(
         " (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\"))\n",
     );
+    for place in &view.fixed {
+        let rule = format!("(deny file-write* (literal {}))\n", quote(&place.real));
+        profile.push_str(&rule);
+    }
     profile
 }
 
@@ -639,14 +691,15 @@ pub fn run(
     );
     tool_available(build)?;
     let _ = fs::remove_dir_all(&options.temp);
-    fs::create_dir_all(&options.temp).map_err(|e| io("create", &options.temp, e))?;
-    // What the build may write: its directory, its temporary directory, the Cargo
-    // cache. Real paths: a sandbox compares them as they are on disk.
+    // What the build may write: its directory, its temporary directory, its Cargo
+    // cache and its home, all of its own: nothing goes from a build to another. Real
+    // paths: a sandbox compares them as they are on disk.
     let real = |path: &Path| path.canonicalize().map_err(|e| io("open", path, e));
-    let mut writable = vec![Place::at(real(directory)?), Place::at(real(&options.temp)?)];
-    if let Some(home) = &options.cargo_home {
-        fs::create_dir_all(home).map_err(|e| io("create", home, e))?;
-        writable.push(Place::at(real(home)?));
+    let mut writable = vec![Place::at(real(directory)?)];
+    for name in ["tmp", "cargo", "home"] {
+        let path = options.temp.join(name);
+        fs::create_dir_all(&path).map_err(|e| io("create", &path, e))?;
+        writable.push(Place::at(real(&path)?));
     }
     if let Some(Isolation::Bubblewrap { .. }) = &options.isolation {
         for (place, seen) in writable.iter_mut().zip(stable::SEEN) {
@@ -667,16 +720,51 @@ pub fn run(
     }
     let mut view = View::of_machine(&options.readable);
     view.metadata.extend(options.log.canonicalize().ok());
+    let uses_cargo = matches!(system, System::Cargo | System::Custom);
+    let settings = match Settings::read(&options.cargo_homes) {
+        Ok(settings) => settings,
+        Err(problem) if system == System::Cargo => return Err(BuildError::Settings(problem)),
+        Err(_) => Settings::default(),
+    };
+    view.mask(&settings.files);
+    let config = give_settings(&writable[0], &writable[2], &settings, options)?;
+    view.fixed.extend(config);
+    let downloads = options.downloads.as_deref().map(|directory| Downloads {
+        directory,
+        cargo_home: &writable[2].real,
+        sources: &writable[0].real,
+    });
+    if let Some(downloads) = downloads.filter(|_| uses_cargo) {
+        downloads.give();
+    }
     let runner = Runner {
         directory,
         options,
         writable: &writable,
         owned: &writable[..owned],
         view: &view,
+        settings: &settings,
+        downloads,
     };
     let mut record = runner.record(system);
+    if uses_cargo || build.command.is_some() {
+        record.settings.clone_from(&settings.names);
+    }
     for tool in &record.tools {
         let _ = writeln!(log, "# {}: {}", tool.name, tool.version);
+    }
+    for (what, names) in [
+        (
+            "settings of Cargo given",
+            settings.names.keys().cloned().collect(),
+        ),
+        ("credentials not given", settings.withheld.clone()),
+        ("settings of Cargo left out", settings.ignored.clone()),
+    ] {
+        let names: Vec<String> = names;
+        if !names.is_empty() {
+            let _ = writeln!(log, "# {what}: {}", names.join(", "));
+        }
     }
     let shown = |paths: &[PathBuf]| {
         paths
@@ -720,6 +808,46 @@ pub fn run(
     result.map(|()| record)
 }
 
+/// Writes the settings of Cargo of the user in the Cargo cache of a build: the file, or
+/// `None` when there are none to give.
+fn give_settings(
+    directory: &Place,
+    cargo_home: &Place,
+    settings: &Settings,
+    options: &Options,
+) -> Result<Option<Place>, BuildError> {
+    // Not isolated, Cargo finds by itself those of the directories above it: given
+    // again, their lists would be there twice.
+    let above = |home: &PathBuf| {
+        options.isolation.is_none()
+            && home.canonicalize().is_ok_and(|home| {
+                let mut directories = directory.real.ancestors();
+                directories.any(|directory| directory.join(".cargo") == home)
+            })
+    };
+    let table = if options.cargo_homes.iter().any(above) {
+        let homes: Vec<PathBuf> = options
+            .cargo_homes
+            .iter()
+            .filter(|h| !above(h))
+            .cloned()
+            .collect();
+        Settings::read(&homes).map_err(BuildError::Settings)?.table
+    } else {
+        settings.table.clone()
+    };
+    if table.is_empty() {
+        return Ok(None);
+    }
+    let path = cargo_home.real.join("config.toml");
+    let text = toml::to_string(&table).map_err(|e| BuildError::Settings(e.to_string()))?;
+    fs::write(&path, text).map_err(|e| io("write", &path, e))?;
+    Ok(Some(Place {
+        seen: cargo_home.seen.join("config.toml"),
+        real: path,
+    }))
+}
+
 /// Seconds since the Unix epoch.
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -736,10 +864,13 @@ struct Runner<'a> {
     /// Those of them that are its own, and not the system's.
     owned: &'a [Place],
     view: &'a View,
+    settings: &'a Settings,
+    downloads: Option<Downloads<'a>>,
 }
 
 impl Runner<'_> {
     fn command(&self, step: &Step) -> Command {
+        let online = step.network || self.options.isolation.is_none();
         let step = stable::with_umask(step);
         let mut command = match &self.options.isolation {
             Some(isolation) => isolation.command(&step, self.writable, self.view),
@@ -753,7 +884,8 @@ impl Runner<'_> {
             .current_dir(self.directory)
             .env_clear()
             .stdin(Stdio::null());
-        for name in KEPT {
+        let proxies = PROXIES.iter().filter(|_| online);
+        for name in KEPT.iter().chain(proxies) {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
@@ -765,9 +897,18 @@ impl Runner<'_> {
         // Make and friends read these for parallel jobs.
         command.env("MAKEFLAGS", format!("-j{}", self.options.jobs.max(1)));
         command.env("FERRO_BUILD", "1");
-        command.env("TMPDIR", &self.writable[1].seen);
-        if let Some(home) = self.owned.get(2) {
-            command.env("CARGO_HOME", &home.seen);
+        for (name, place) in ["TMPDIR", "CARGO_HOME", "HOME"]
+            .into_iter()
+            .zip(&self.owned[1..])
+        {
+            command.env(name, &place.seen);
+        }
+        // Found from the home of the user, which the build does not have.
+        if let Some(rustup) = rustup_home() {
+            command.env("RUSTUP_HOME", rustup);
+        }
+        if online {
+            command.envs(self.settings.proxies.iter().cloned());
         }
         command
     }
@@ -786,6 +927,9 @@ impl Runner<'_> {
             builder: system.as_str().to_owned(),
             tools: toolchain::answers(&answers),
             variables: toolchain::counted(),
+            settings: std::collections::BTreeMap::new(),
+            packages: self.options.packages.clone(),
+            executables: None,
             isolation: self.options.isolation.as_ref().map(ToString::to_string),
             jobs: self.options.jobs,
             source_date: self.options.source_date,
@@ -815,6 +959,7 @@ impl Runner<'_> {
                 log.try_clone()
                     .map_err(|e| io("write", &self.options.log, e))
             };
+            let before = fs::metadata(&self.options.log).map_or(0, |meta| meta.len());
             let status = self
                 .command(step)
                 .stdout(output()?)
@@ -822,6 +967,16 @@ impl Runner<'_> {
                 .status()
                 .map_err(|e| io("run", Path::new(&step.program), e))?;
             if !status.success() {
+                if step.network && settings::wants_credential(&self.said(before)) {
+                    return Err(BuildError::Credential {
+                        step: step.to_string(),
+                        registry: match &self.settings.registries()[..] {
+                            [] => "a registry of the package".to_owned(),
+                            names => format!("the registry {}", names.join(" or ")),
+                        },
+                        log: self.options.log.display().to_string(),
+                    });
+                }
                 return Err(BuildError::Failed {
                     step: step.to_string(),
                     code: status
@@ -830,9 +985,32 @@ impl Runner<'_> {
                     log: self.options.log.display().to_string(),
                 });
             }
+            // Before any code of the package runs.
+            if step.network
+                && let Some(downloads) = self.downloads
+            {
+                downloads.keep();
+            }
         }
         Ok(())
     }
+
+    /// What was written in the log from `start` on.
+    fn said(&self, start: u64) -> String {
+        let log = fs::read(&self.options.log).unwrap_or_default();
+        let start = usize::try_from(start).unwrap_or(0).min(log.len());
+        String::from_utf8_lossy(&log[start..]).into_owned()
+    }
+}
+
+/// Where the toolchains of `rustup` are: said by the user, or in their home directory.
+fn rustup_home() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let home = || Some(PathBuf::from(var("HOME")?).join(".rustup"));
+    var("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(home)
+        .filter(|directory| directory.is_dir())
 }
 
 /// The first executable file named `name` in the `PATH`.
@@ -869,25 +1047,27 @@ pub fn tool_available(build: &Build) -> Result<(), BuildError> {
 
 /// Copies what a build produced (`install.artifacts`, paths in the build directory)
 /// into `destination`, each under its file name; executables stay executable, and
-/// nothing else of their permissions is kept, like those of an archive.
+/// nothing else of their permissions is kept, like those of an archive. `seen` is where
+/// the build saw its directory. Returns the names of the executables.
 pub fn collect(
     directory: &Path,
+    seen: &Path,
     artifacts: &[String],
     destination: &Path,
-) -> Result<(), BuildError> {
+) -> Result<Vec<String>, BuildError> {
     fs::create_dir_all(destination).map_err(|e| io("create", destination, e))?;
     let root = directory
         .canonicalize()
         .map_err(|e| io("open", directory, e))?;
+    let mut executables = Vec::new();
     for artifact in artifacts {
         if !is_inside(artifact) {
             return Err(BuildError::UnsafeArtifact(artifact.clone()));
         }
         let missing = || BuildError::MissingArtifact(artifact.clone());
-        let path = directory
-            .join(artifact)
-            .canonicalize()
-            .map_err(|_| missing())?;
+        let path = followed(&root, seen, Path::new(artifact))
+            .and_then(|path| path.canonicalize().ok())
+            .ok_or_else(missing)?;
         if !path.starts_with(&root) || !path.is_file() {
             return Err(missing());
         }
@@ -897,11 +1077,53 @@ pub fn collect(
         let executable = path
             .metadata()
             .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0);
+        if executable {
+            executables.push(name.to_string_lossy().into_owned());
+        }
         let mode = if executable { 0o755 } else { 0o644 };
         fs::set_permissions(&target, fs::Permissions::from_mode(mode))
             .map_err(|e| io("write", &target, e))?;
     }
-    Ok(())
+    Ok(executables)
+}
+
+/// Where `artifact` is under `root`, its links followed as the build saw them: one to
+/// `/ferro/build/out` leads to `out`. `None` when it leaves the directory.
+fn followed(root: &Path, seen: &Path, artifact: &Path) -> Option<PathBuf> {
+    let mut left: Vec<PathBuf> = vec![artifact.to_path_buf()];
+    let mut path = root.to_path_buf();
+    let mut links = 0;
+    while let Some(next) = left.pop() {
+        let mut parts = next.components();
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        left.push(parts.as_path().to_path_buf());
+        match first {
+            Component::CurDir => {}
+            Component::ParentDir if path != root => {
+                path.pop();
+            }
+            Component::Normal(name) => {
+                path.push(name);
+                if !fs::symlink_metadata(&path).ok()?.is_symlink() {
+                    continue;
+                }
+                links += 1;
+                let target = fs::read_link(&path).ok().filter(|_| links <= 40)?;
+                path.pop();
+                if target.is_absolute() {
+                    let inside = target.strip_prefix(seen).or(target.strip_prefix(root));
+                    path = root.to_path_buf();
+                    left.push(inside.ok()?.to_path_buf());
+                } else {
+                    left.push(target);
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(path)
 }
 
 /// A relative path that stays inside its directory.
@@ -989,10 +1211,8 @@ mod tests {
             log: dir.path().join("logs/build.log"),
             label: "tool 1.0.0".to_owned(),
             temp: dir.path().join("tmp"),
-            cargo_home: None,
-            isolation: None,
-            readable: Vec::new(),
             source_date: source_date(None),
+            ..Options::default()
         };
         run(&custom, &source, &steps(&custom, 2).unwrap(), &options).unwrap();
         assert_eq!(
@@ -1011,6 +1231,7 @@ mod tests {
         let destination = dir.path().join("package");
         collect(
             &source,
+            &source,
             &["tool".to_owned(), "./out".to_owned()],
             &destination,
         )
@@ -1027,7 +1248,8 @@ mod tests {
             ("../src/out", true),
             ("/etc/passwd", true),
         ] {
-            let error = collect(&source, &[artifact.to_owned()], &destination).unwrap_err();
+            let error =
+                collect(&source, &source, &[artifact.to_owned()], &destination).unwrap_err();
             assert_eq!(
                 matches!(error, BuildError::UnsafeArtifact(_)),
                 unsafe_path,
@@ -1045,10 +1267,8 @@ mod tests {
             log: dir.path().join("build.log"),
             label: "broken 1.0.0".to_owned(),
             temp: dir.path().join("tmp"),
-            cargo_home: None,
-            isolation: None,
-            readable: Vec::new(),
             source_date: source_date(None),
+            ..Options::default()
         };
         let error = run(&failing, dir.path(), &steps(&failing, 1).unwrap(), &options).unwrap_err();
         assert!(
@@ -1074,10 +1294,8 @@ mod tests {
             log: dir.path().join("build.log"),
             label: "hello 1.0.0".to_owned(),
             temp: dir.path().join("tmp"),
-            cargo_home: None,
-            isolation: None,
-            readable: Vec::new(),
             source_date: source_date(None),
+            ..Options::default()
         };
         run(&make, dir.path(), &steps(&make, 2).unwrap(), &options).unwrap();
         assert!(
@@ -1254,10 +1472,9 @@ mod tests {
             log: dir.path().join("build.log"),
             label: "jail 1.0.0".to_owned(),
             temp: dir.path().join("tmp"),
-            cargo_home: None,
             isolation: Some(isolation.clone()),
-            readable: Vec::new(),
             source_date: source_date(None),
+            ..Options::default()
         };
         run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
         let log = fs::read_to_string(&options.log).unwrap();
@@ -1301,10 +1518,9 @@ mod tests {
             log: directory.join("build.log"),
             label: "tool 1.0.0".to_owned(),
             temp: directory.join("tmp"),
-            cargo_home: Some(directory.join("cargo-home")),
             isolation,
-            readable: Vec::new(),
             source_date: 1_600_000_000,
+            ..Options::default()
         }
     }
 
@@ -1313,7 +1529,7 @@ mod tests {
     #[test]
     fn every_build_runs_in_the_same_conditions() {
         let script = "umask > out; touch file; echo $SOURCE_DATE_EPOCH $TZ $USER >> out; \
-                      pwd > where; echo $TMPDIR $CARGO_HOME >> where; uname -n >> where";
+                      pwd > where; echo $TMPDIR $CARGO_HOME $HOME >> where; uname -n >> where";
         let custom = build("custom", Some(script));
         let isolation = Isolation::detect().ok();
         let dir = TempDir::new("build-same");
@@ -1329,12 +1545,18 @@ mod tests {
             );
             let where_ = fs::read_to_string(source.join("where")).unwrap();
             if let Some(Isolation::Bubblewrap { .. }) = isolation {
-                assert_eq!(where_, "/ferro/build\n/ferro/tmp /ferro/cargo\nferro\n");
+                assert_eq!(
+                    where_,
+                    "/ferro/build\n/ferro/tmp /ferro/cargo /ferro/home\nferro\n"
+                );
                 assert_eq!(record.paths, stable::SEEN);
             } else {
                 let real = source.canonicalize().unwrap();
                 assert!(where_.starts_with(&format!("{}\n", real.display())));
                 assert_eq!(record.paths[0], real.display().to_string());
+                // Its home is its own, not that of the user.
+                let home = std::env::var("HOME").unwrap_or_default();
+                assert!(where_.contains(&record.paths[3]) && record.paths[3] != home);
             }
             // What it was made with, in the record and in the log.
             assert_eq!(record.isolation, isolation.map(|i| i.to_string()));
@@ -1360,7 +1582,7 @@ mod tests {
         for name in ["one", "another-one"] {
             let place = dir.path().join(name);
             let source = place.join("src");
-            // A dependency in the Cargo cache: `rustc` is given its whole path.
+            // A dependency from a mirror of the user: `rustc` is given its whole path.
             for (path, text) in [
                 (
                     "Cargo.toml",
@@ -1370,20 +1592,13 @@ mod tests {
                     "src/main.rs",
                     "fn main() { println!(\"{}\", place::file()); }\n",
                 ),
+                ("vendor/place/.cargo-checksum.json", "{\"files\":{}}"),
                 (
-                    "../cargo-home/config.toml",
-                    "[source.crates-io]\nreplace-with = \"here\"\n[source.here]\ndirectory = \"cargo-home/vendor\"\n",
-                ),
-                (
-                    "../cargo-home/vendor/place/.cargo-checksum.json",
-                    "{\"files\":{}}",
-                ),
-                (
-                    "../cargo-home/vendor/place/Cargo.toml",
+                    "vendor/place/Cargo.toml",
                     "[package]\nname = \"place\"\nversion = \"1.0.0\"\nedition = \"2024\"\n",
                 ),
                 (
-                    "../cargo-home/vendor/place/src/lib.rs",
+                    "vendor/place/src/lib.rs",
                     "pub fn file() -> &'static str { file!() }\n",
                 ),
             ] {
@@ -1391,7 +1606,16 @@ mod tests {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, text).unwrap();
             }
-            let options = options(&place, None);
+            let mut options = options(&place, None);
+            let user = place.join("user/.cargo");
+            fs::create_dir_all(&user).unwrap();
+            let vendor = source.canonicalize().unwrap().join("vendor");
+            let config = format!(
+                "[source.crates-io]\nreplace-with = \"here\"\n[source.here]\ndirectory = \"{}\"\n",
+                vendor.display()
+            );
+            fs::write(user.join("config.toml"), config).unwrap();
+            options.cargo_homes.push(user);
             run(&cargo, &source, &steps(&cargo, 1).unwrap(), &options).unwrap_or_else(|e| {
                 panic!(
                     "{e}\n{}",
@@ -1399,11 +1623,17 @@ mod tests {
                 )
             });
             let package = place.join("package");
-            collect(&source, &["target/release/tool".to_owned()], &package).unwrap();
+            collect(
+                &source,
+                &source,
+                &["target/release/tool".to_owned()],
+                &package,
+            )
+            .unwrap();
             let output = Command::new(package.join("tool")).output().unwrap();
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout).trim(),
-                "/ferro/cargo/vendor/place/src/lib.rs"
+                "/source/vendor/place/src/lib.rs"
             );
             built.push(package);
         }
@@ -1412,6 +1642,130 @@ mod tests {
             record: None,
         };
         assert_eq!(compare(side(&built[0]), side(&built[1])).unwrap(), []);
+    }
+
+    /// Whatever a build keeps in its Cargo cache or its home, the next one does not
+    /// find: it would give it what another one made.
+    #[test]
+    fn a_build_finds_nothing_another_one_left() {
+        let script = "for d in $CARGO_HOME $HOME $TMPDIR; do ls -A $d; echo x > $d/kept; done > out; mkdir -p $CARGO_HOME/registry/src/a; echo x > $CARGO_HOME/registry/src/a/b";
+        let custom = build("custom", Some(script));
+        let dir = TempDir::new("build-apart");
+        for isolation in [None, Isolation::detect().ok()] {
+            for _ in 0..2 {
+                let source = dir.path().join("src");
+                fs::create_dir_all(&source).unwrap();
+                let mut options = options(dir.path(), isolation.clone());
+                options.downloads = Some(dir.path().join("crates"));
+                run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
+                assert_eq!(fs::read_to_string(source.join("out")).unwrap(), "");
+                assert!(!options.temp.exists() && !dir.path().join("crates").exists());
+            }
+        }
+    }
+
+    /// The settings of Cargo of the user are given, to read; their credentials are not,
+    /// and the files that hold them are hidden.
+    #[test]
+    fn a_build_has_the_settings_of_cargo_and_none_of_the_credentials() {
+        let dir = TempDir::new("build-settings");
+        let user = dir.path().join("user/.cargo");
+        fs::create_dir_all(&user).unwrap();
+        fs::write(
+            user.join("config.toml"),
+            "[registries.corp]\nindex = \"sparse+https://corp.example.com/\"\ntoken = \"s3cret\"\n[http]\nproxy = \"http://me:s3cret@proxy.example.com\"\n",
+        )
+        .unwrap();
+        fs::write(
+            user.join("credentials.toml"),
+            "[registry]\ntoken = \"s3cret\"\n",
+        )
+        .unwrap();
+        let script = format!(
+            "cat $CARGO_HOME/config.toml > config; echo x 2>/dev/null >> $CARGO_HOME/config.toml || echo kept > fixed; \
+             cat {0}/config.toml {0}/credentials.toml > user 2>/dev/null; env > env; true",
+            user.display()
+        );
+        let custom = build("custom", Some(&script));
+        for isolation in [None, Isolation::detect().ok()] {
+            let source = dir.path().join("src");
+            let _ = fs::remove_dir_all(&source);
+            fs::create_dir_all(&source).unwrap();
+            let mut options = options(dir.path(), isolation.clone());
+            options.cargo_homes.push(user.clone());
+            options.readable.push(user.clone());
+            let record = run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
+            let read = |name: &str| fs::read_to_string(source.join(name)).unwrap_or_default();
+            assert!(
+                read("config").contains("corp.example.com"),
+                "{}",
+                read("config")
+            );
+            assert!(!read("config").contains("s3cret"));
+            let names: Vec<&String> = record.settings.keys().collect();
+            assert_eq!(names, ["http.proxy", "registries.corp.index"]);
+            let log = fs::read_to_string(&options.log).unwrap();
+            assert!(log.contains("# credentials not given: registries.corp.token, registry.token"));
+            assert!(!log.contains("s3cret"), "{log}");
+            if isolation.is_some() {
+                assert_eq!(
+                    (read("user"), read("fixed")),
+                    (String::new(), "kept\n".to_owned())
+                );
+                assert!(
+                    !read("env").contains("s3cret"),
+                    "no step here needs the proxy"
+                );
+            }
+        }
+    }
+
+    /// Not isolated, Cargo reads by itself the settings above the directory: they are not
+    /// given a second time.
+    #[test]
+    fn settings_cargo_finds_by_itself_are_not_given_twice() {
+        let dir = TempDir::new("build-above");
+        let (user, source) = (dir.path().join(".cargo"), dir.path().join("src"));
+        fs::create_dir_all(&user).unwrap();
+        fs::create_dir_all(&source).unwrap();
+        fs::write(user.join("config.toml"), "[build]\nrustflags = [\"-a\"]\n").unwrap();
+        let custom = build("custom", Some("ls -A $CARGO_HOME > out"));
+        for (isolation, given) in [(None, ""), (Isolation::detect().ok(), "config.toml\n")] {
+            if given.is_empty() != isolation.is_none() {
+                continue;
+            }
+            let mut options = options(dir.path(), isolation);
+            options.cargo_homes.push(user.clone());
+            let record = run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
+            assert_eq!(fs::read_to_string(source.join("out")).unwrap(), given);
+            assert_eq!(record.settings.len(), 1);
+        }
+    }
+
+    /// A build that says where its files are by their whole path, as it sees them.
+    #[test]
+    fn an_artifact_behind_an_absolute_link_is_found() {
+        let script = "mkdir -p out/linux && echo tool > out/linux/tool && ln -s \"$(pwd)/out/linux\" dist && ln -s /etc away && ln -s ../../.. up && ln -s loop loop";
+        let custom = build("custom", Some(script));
+        let dir = TempDir::new("build-links");
+        for (name, isolation) in [("plain", None), ("isolated", Isolation::detect().ok())] {
+            let place = dir.path().join(name);
+            let source = place.join("src");
+            fs::create_dir_all(&source).unwrap();
+            let options = options(&place, isolation);
+            let record = run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
+            let seen = Path::new(&record.paths[0]);
+            let package = place.join("package");
+            let get = |artifact: &str| collect(&source, seen, &[artifact.to_owned()], &package);
+            assert_eq!(get("dist/tool").unwrap(), [""; 0]);
+            assert_eq!(fs::read_to_string(package.join("tool")).unwrap(), "tool\n");
+            for bad in ["away/passwd", "up/package/tool", "loop", "loop/x"] {
+                assert!(
+                    matches!(get(bad), Err(BuildError::MissingArtifact(_))),
+                    "{bad}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1450,34 +1804,46 @@ mod tests {
             "[package]\nname = \"hello\"\nversion = \"1.0.0\"\nedition = \"2024\"\n\n[workspace]\n",
         )
         .unwrap();
-        fs::write(
-            source.join("src/main.rs"),
-            "fn main() { println!(\"hello from cargo\"); }\n",
-        )
-        .unwrap();
         let options = Options {
             jobs: 2,
             log: dir.path().join("build.log"),
             label: "hello 1.0.0".to_owned(),
             temp: dir.path().join("tmp"),
-            cargo_home: Some(dir.path().join("cargo-home")),
             isolation: Isolation::detect().ok(),
-            readable: Vec::new(),
             source_date: source_date(None),
+            ..Options::default()
         };
-        run(&cargo, &source, &steps(&cargo, 2).unwrap(), &options).unwrap_or_else(|e| {
-            panic!(
-                "{e}\n{}",
-                fs::read_to_string(&options.log).unwrap_or_default()
-            )
-        });
-        let built = dir.path().join("package");
-        collect(&source, &["target/release/hello".to_owned()], &built).unwrap();
-        let output = Command::new(built.join("hello")).output().unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout).trim(),
-            "hello from cargo"
-        );
+        // `rustc` writes other names in the place of its directories, but not in what
+        // `env!` gives: that one is another path elsewhere, and it is noted.
+        for (program, noted) in [
+            ("fn main() { println!(\"hello from {}\", file!()); }", false),
+            (
+                "fn main() { println!(\"hello from {}\", env!(\"CARGO_MANIFEST_DIR\")); }",
+                true,
+            ),
+        ] {
+            fs::write(source.join("src/main.rs"), program).unwrap();
+            let steps = steps(&cargo, 2).unwrap();
+            let record = run(&cargo, &source, &steps, &options).unwrap_or_else(|e| {
+                panic!(
+                    "{e}\n{}",
+                    fs::read_to_string(&options.log).unwrap_or_default()
+                )
+            });
+            let built = dir.path().join("package");
+            let artifact = "target/release/hello".to_owned();
+            collect(&source, &source, &[artifact], &built).unwrap();
+            let output = Command::new(built.join("hello")).output().unwrap();
+            let said = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(said.starts_with("hello from "), "{said}");
+            let notes = hidden(Side {
+                directory: &built,
+                record: Some(&record),
+            })
+            .unwrap();
+            let path = notes.iter().any(|note| note.contains(&record.paths[0]));
+            assert_eq!(path, noted, "{said}: {notes:?}");
+        }
     }
 
     #[test]
@@ -1488,10 +1854,8 @@ mod tests {
             log: dir.path().join("build.log"),
             label: "x 1.0.0".to_owned(),
             temp: dir.path().join("tmp"),
-            cargo_home: None,
-            isolation: None,
-            readable: Vec::new(),
             source_date: source_date(None),
+            ..Options::default()
         };
         let step = Step::new("ferro-no-such-tool", &[]);
         let error = run(&build("custom", Some("x")), dir.path(), &[step], &options).unwrap_err();

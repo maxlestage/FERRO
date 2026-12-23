@@ -428,7 +428,7 @@ impl<'a> Installer<'a> {
         let mut digested = None;
         let mut made_with = None;
         let (bin_paths, source_url, digest) = if request.build {
-            let built = self.build(formula, &room, progress)?;
+            let built = self.build(db, formula, &room, progress)?;
             made_with = serde_json::to_string(&built.record).ok();
             (built.bins, built.url, built.digest)
         } else if let Some(prepared) = self.take_prepared(formula) {

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::causes::{Explanation, dates, explain};
+use crate::causes::{Explanation, dates, explain, times, window};
 use crate::toolchain::Record;
 
 /// What a build made, and how when it is known.
@@ -171,27 +171,68 @@ fn modes(path: &str, first: u32, second: u32) -> Option<Difference> {
     })
 }
 
+/// Whether what `mine` has of other than `first` in the file `path` is only what the
+/// two new builds, `first` and `second`, do not agree on either: the same causes, each
+/// time the only ones, or bytes that are not the same for them. When it cannot be shown,
+/// it is not said.
+pub fn only_unstable(
+    mine: Side<'_>,
+    first: Side<'_>,
+    second: Side<'_>,
+    path: &str,
+) -> io::Result<bool> {
+    let read = |side: Side<'_>| -> io::Result<Option<Vec<u8>>> {
+        let path = side.directory.join(path);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => fs::read(path).map(Some),
+            _ => Ok(None),
+        }
+    };
+    let (Some(a), Some(b), Some(c)) = (read(mine)?, read(first)?, read(second)?) else {
+        return Ok(false);
+    };
+    if a.len() == b.len() && b.len() == c.len() {
+        let mut bytes = a.iter().zip(&b).zip(&c);
+        if bytes.all(|((a, b), c)| a == b || b != c) {
+            return Ok(true);
+        }
+    }
+    let known = explain(&b, &c, (first.record, second.record));
+    let found = explain(&a, &b, (mine.record, first.record));
+    let same = found
+        .causes
+        .iter()
+        .all(|cause| known.causes.contains(cause));
+    Ok(known.complete && found.complete && same)
+}
+
 /// What two builds that give the same files do not show, and that another day or
 /// another machine would: the path of the build, which FERRO makes the same for every
-/// isolated build of Linux, and the date of today, which both builds share.
+/// isolated build of Linux, the date of today and the minute, which both builds share,
+/// and the directories of the user.
 pub fn hidden(side: Side<'_>) -> io::Result<Vec<String>> {
     let mut notes = Vec::new();
     let Some(record) = side.record else {
         return Ok(notes);
     };
     let today = record.started_at / 86_400;
+    let personal = personal();
     for (name, node) in nodes(side.directory)? {
         let Node::File { path, .. } = node else {
             continue;
         };
         let data = fs::read(path)?;
         let holds = |text: &String| contains(&data, text.as_bytes());
-        // Cargo is told to write the same paths everywhere.
-        if record.builder != "cargo"
-            && let Some(path) = record.paths.iter().find(|p| holds(p))
-        {
+        // `rustc` writes other names in their place, where it can: a path that is there is
+        // one it could not replace (`env!`), or that another compiler wrote.
+        if let Some(path) = record.paths.iter().find(|p| holds(p)) {
             notes.push(format!(
                 "{name} holds the path of its build ({path}): the same for every build isolated by bubblewrap, another one elsewhere"
+            ));
+        }
+        if let Some(path) = personal.iter().find(|p| holds(p)) {
+            notes.push(format!(
+                "{name} holds a directory of your home ({path}): built by another user, it may not be the same"
             ));
         }
         // With its year only: `Dec 23` alone is in many a text.
@@ -204,9 +245,35 @@ pub fn hidden(side: Side<'_>) -> io::Result<Vec<String>> {
             notes.push(format!(
                 "{name} holds the date of today ({date}): built another day, it may not be the same"
             ));
+        } else if let Some(time) = minute(&data, record) {
+            notes.push(format!(
+                "{name} holds {time}, the hour and minute of its build: built another time, it may not be the same"
+            ));
         }
     }
     Ok(notes)
+}
+
+/// The time of the build, without its seconds, in `data`.
+fn minute(data: &[u8], record: &Record) -> Option<String> {
+    times(data, &window(record))
+        .into_iter()
+        .map(|range| String::from_utf8_lossy(&data[range]).into_owned())
+        .find(|text| text.contains(':'))
+}
+
+/// The directories of the user's home a build is shown: those of its tools.
+fn personal() -> Vec<String> {
+    let var = |name: &str| std::env::var_os(name).unwrap_or_default();
+    let home = PathBuf::from(var("HOME"));
+    let mut found: Vec<String> = std::env::split_paths(&var("PATH"))
+        .chain(crate::rustup_home())
+        .filter(|path| home.parent().is_some() && *path != home && path.starts_with(&home))
+        .map(|path| path.display().to_string())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// Whether `data` holds `text`.

@@ -5,6 +5,7 @@
 //! source, with the new build.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use ferro_build::{Change, Difference, Record, Side};
@@ -37,13 +38,16 @@ pub struct Condition {
 /// The installed package, compared with a new build.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct InstalledCheck {
-    /// `same`; `modified` (since it was installed); `toolchain` (built with other
-    /// tools); `unstable` (it differs only where two builds of today differ too);
-    /// `different`.
+    /// `modified` (since it was installed, or in quarantine), before anything else;
+    /// `same`; `unstable` (it differs only by what two builds of today differ by too);
+    /// `toolchain` (what FERRO wrote down of its build is not the same); `undecided` (two
+    /// builds of today differ in the same files, and not only by that); `different`.
     pub verdict: &'static str,
     pub differences: Vec<Difference>,
-    /// The files that are no longer what was installed.
+    /// The files that are no longer what was installed, their permissions included.
     pub modified: Vec<String>,
+    /// FERRO took the permission to execute its files.
+    pub quarantined: bool,
     /// What is not the same in what both were built with.
     pub changes: Vec<Change>,
     /// What the installed package was built with, when FERRO wrote it down.
@@ -150,6 +154,8 @@ impl Ferro {
         if let Some(package) = self.db.installed(&name)? {
             let source = subject.formula.source.as_ref();
             let digest = source.and_then(|s| s.sha256.as_deref()).unwrap_or("");
+            let kept = package.formula.as_deref();
+            let kept = kept.and_then(|text| ferro_formula::parse(text, &name).ok());
             if !package.built {
                 subject.apart = Some(format!(
                     "the installed {name} {} is the one its project compiled: it is not compared with a build made here",
@@ -160,6 +166,16 @@ impl Ferro {
             {
                 subject.apart = Some(format!(
                     "the installed {name} {} comes from another source: it is not compared",
+                    package.version
+                ));
+            } else if package.registry != subject.registry {
+                subject.apart = Some(format!(
+                    "the installed {name} {} was built by the formula of {}, not by this one ({}): it is not compared",
+                    package.version, package.registry, subject.registry
+                ));
+            } else if !kept.is_some_and(|kept| builds_alike(&kept, &subject.formula)) {
+                subject.apart = Some(format!(
+                    "the installed {name} {} was not built by this formula (its commands, its files or its dependencies are others): it is not compared",
                     package.version
                 ));
             } else {
@@ -218,13 +234,13 @@ impl Ferro {
             jobs,
             reordered: number == 2,
         };
-        let first = installer.try_build(formula, &trial(1, jobs), progress)?;
+        let first = installer.try_build(&self.db, formula, &trial(1, jobs), progress)?;
         // Another second at least, for what is written with the time.
         while now() <= first.record.finished_at {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let other = if jobs == 1 { 2 } else { jobs.div_ceil(2) };
-        let second = installer.try_build(formula, &trial(2, other), progress)?;
+        let second = installer.try_build(&self.db, formula, &trial(2, other), progress)?;
 
         let io = |source| Error::Io {
             action: "compare the builds in",
@@ -233,9 +249,20 @@ impl Ferro {
         };
         let differences = ferro_build::compare(side(&first), side(&second)).map_err(io)?;
         let mut notes = ferro_build::hidden(side(&first)).map_err(io)?;
+        match first.record.isolation.as_deref() {
+            Some(how) if how.starts_with("bubblewrap") => {}
+            Some(_) => notes.push(
+                "the second build could find what the first one left in the private directories macOS gives to the user (/var/folders)".to_owned(),
+            ),
+            None => notes.push(
+                "nothing kept the second build from finding what the first one left on the disk: they were not isolated".to_owned(),
+            ),
+        }
         notes.extend(subject.apart.clone());
         let installed = match &subject.installed {
-            Some(package) => Some(self.compare_installed(package, &first, &differences)?),
+            Some(package) => {
+                Some(self.compare_installed(package, [&first, &second], &differences)?)
+            }
             None => None,
         };
         let source = formula.source.as_ref();
@@ -263,15 +290,20 @@ impl Ferro {
         })
     }
 
-    /// The installed package against a new build of its source. `unstable`: what two
-    /// new builds do not agree on.
+    /// The installed package against two new builds of its source. `unstable`: what these
+    /// do not agree on.
     fn compare_installed(
         &self,
         package: &InstalledPackage,
-        built: &Tried,
+        [first, second]: [&Tried; 2],
         unstable: &[Difference],
     ) -> Result<InstalledCheck, Error> {
         let directory = self.paths.package_dir(&package.name, &package.version);
+        let io = |source| Error::Io {
+            action: "read",
+            path: directory.display().to_string(),
+            source,
+        };
         let record: Option<Record> = package
             .made_with
             .as_deref()
@@ -280,47 +312,35 @@ impl Ferro {
             directory: &directory,
             record: record.as_ref(),
         };
-        let differences = ferro_build::compare(mine, side(built)).map_err(|source| Error::Io {
-            action: "read",
-            path: directory.display().to_string(),
-            source,
-        })?;
-        // What it holds, against what was installed: a file changed since then says
-        // nothing of its build.
-        let digest = |files: Vec<(String, String)>| files.into_iter().collect::<BTreeMap<_, _>>();
-        let recorded = digest(
-            self.db
-                .files(&package.name)?
-                .into_iter()
-                .map(|f| (f.path, f.digest))
-                .collect(),
-        );
-        let present = digest(
-            ferro_security::digest_tree(&directory)
-                .map_err(InstallError::from)?
-                .into_iter()
-                .map(|e| (e.path, e.digest))
-                .collect(),
-        );
-        let names: BTreeSet<&String> = recorded.keys().chain(present.keys()).collect();
-        let modified: Vec<String> = names
-            .into_iter()
-            .filter(|name| recorded.get(*name) != present.get(*name))
-            .cloned()
-            .collect();
+        let mut differences = ferro_build::compare(mine, side(first)).map_err(io)?;
+        // Left by an installation that was cut short, and not of the package.
+        let empty = ferro_security::Hasher::new().finish();
+        differences.retain(|d| !ferro_installer::is_mark(d.path(), empty.as_str()));
+        let modified = self.modified(package, record.as_ref(), &directory)?;
+        let quarantined = self.db.quarantine(&package.name)?.is_some();
         let changes = record
             .as_ref()
-            .map(|record| record.changes(&built.record))
+            .map(|record| record.changes(&first.record))
             .unwrap_or_default();
         let known: BTreeSet<&str> = unstable.iter().map(Difference::path).collect();
-        let verdict = if differences.is_empty() {
-            "same"
-        } else if !modified.is_empty() {
+        let mut only_unstable = true;
+        for difference in &differences {
+            only_unstable = only_unstable
+                && matches!(difference, Difference::Content { .. })
+                && known.contains(difference.path())
+                && ferro_build::only_unstable(mine, side(first), side(second), difference.path())
+                    .map_err(io)?;
+        }
+        let verdict = if !modified.is_empty() || quarantined {
             "modified"
-        } else if differences.iter().all(|d| known.contains(d.path())) {
+        } else if differences.is_empty() {
+            "same"
+        } else if only_unstable {
             "unstable"
         } else if !changes.is_empty() {
             "toolchain"
+        } else if differences.iter().any(|d| known.contains(d.path())) {
+            "undecided"
         } else {
             "different"
         };
@@ -328,10 +348,68 @@ impl Ferro {
             verdict,
             differences,
             modified,
+            quarantined,
             changes,
             made_with: record,
         })
     }
+
+    /// The files of an installed package that are not what was installed: what they
+    /// hold, or their permissions, which say nothing of its build.
+    fn modified(
+        &self,
+        package: &InstalledPackage,
+        record: Option<&Record>,
+        directory: &std::path::Path,
+    ) -> Result<Vec<String>, Error> {
+        let recorded: BTreeMap<String, String> = self
+            .db
+            .files(&package.name)?
+            .into_iter()
+            .map(|f| (f.path, f.digest))
+            .collect();
+        let present: BTreeMap<String, String> = ferro_security::digest_tree(directory)
+            .map_err(InstallError::from)?
+            .into_iter()
+            .filter(|e| !ferro_installer::is_mark(&e.path, &e.digest))
+            .map(|e| (e.path, e.digest))
+            .collect();
+        let executables = record.and_then(|r| r.executables.as_ref());
+        let names: BTreeSet<&String> = recorded.keys().chain(present.keys()).collect();
+        let mut modified = Vec::new();
+        for name in names {
+            let path = directory.join(name);
+            let mode = std::fs::symlink_metadata(&path)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .map(|meta| meta.permissions().mode() & 0o7777);
+            // FERRO gives a file it built one of two, and makes the commands executable.
+            let command = package.bins.contains(name);
+            let executable = match executables {
+                Some(executables) => Some(command || executables.contains(name)),
+                None => command.then_some(true),
+            };
+            let expected = mode.is_none_or(|mode| match executable {
+                Some(true) => mode == 0o755,
+                Some(false) => mode == 0o644,
+                None => mode == 0o755 || mode == 0o644,
+            });
+            // FERRO 0.7 and older did not write down what the files hold.
+            if !recorded.is_empty() && recorded.get(name) != present.get(name) {
+                modified.push(name.clone());
+            } else if !expected {
+                modified.push(format!("{name} (permissions)"));
+            }
+        }
+        Ok(modified)
+    }
+}
+
+/// Whether both formulas build the same package from the same source.
+fn builds_alike(one: &Formula, other: &Formula) -> bool {
+    one.build == other.build
+        && one.install == other.install
+        && one.dependencies == other.dependencies
 }
 
 fn now() -> u64 {

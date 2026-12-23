@@ -113,17 +113,30 @@ fn show(report: &Reproduction, out: &Output) {
             out.passed(&format!("{what} is what this source gives, file by file"));
             return;
         }
+        "modified" if installed.quarantined => {
+            out.failed(&format!(
+                "{what} is in quarantine: its files are not as they were installed"
+            ));
+            let content = |name: &&String| !name.ends_with(" (permissions)");
+            let content: Vec<&str> = installed.modified.iter().filter(content).map(String::as_str).collect();
+            if !content.is_empty() {
+                out.line(&format!("  their content changed too: {}", content.join(", ")));
+            }
+        }
         "modified" => out.failed(&format!(
             "{what} was changed since it was installed: {}",
             installed.modified.join(", ")
         )),
         "unstable" => out.failed(&format!(
-            "{what} cannot be proved: it differs from a new build only where two new builds differ too"
+            "{what} cannot be proved: it differs from a new build only by what two new builds differ by too"
+        )),
+        "undecided" => out.failed(&format!(
+            "{what} cannot be proved: it differs from a new build in files that two new builds do not agree on either, and not only by that"
         )),
         "toolchain" => out.failed(&format!(
-            "{what} is not what this source gives here now: it was not built with the same tools"
+            "{what} is not what this source gives here now: what FERRO wrote down of its build is not the same"
         )),
-        _ => out.failed(&format!("{what} is not what this source gives")),
+        _ => out.failed(&format!("{what} is not what this source gives here now")),
     }
     differences(
         &installed.differences,
@@ -132,7 +145,7 @@ fn show(report: &Reproduction, out: &Output) {
     );
     match &installed.made_with {
         Some(_) if installed.changes.is_empty() => {
-            out.line("  built with the same tools as the new build");
+            out.line("  what FERRO wrote down of both builds is the same (system, tools, packages, settings): what else they used is not known");
         }
         Some(_) => changes(&installed.changes, out),
         None => out.line(&format!(
@@ -212,6 +225,16 @@ fn toolchain(record: &Record, out: &Output) {
     }
     for (name, value) in &record.variables {
         out.line(&format!("    {name}={value}"));
+    }
+    for package in &record.packages {
+        out.line(&format!(
+            "    package {} {}, its files: SHA-256 {}",
+            package.name, package.version, package.digest
+        ));
+    }
+    if !record.settings.is_empty() {
+        let names: Vec<&str> = record.settings.keys().map(String::as_str).collect();
+        out.line(&format!("    your settings of Cargo: {}", names.join(", ")));
     }
     let isolation = record.isolation.as_deref().unwrap_or("none");
     out.line(&format!("    isolation: {isolation}"));

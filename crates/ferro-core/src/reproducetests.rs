@@ -1,5 +1,7 @@
 //! `ferro reproduce`: made-up sources, built twice for real.
 
+use std::os::unix::fs::PermissionsExt;
+
 use ferro_build::{Cause, Tool};
 use ferro_testkit::{Entry, TempDir, TestServer, publish_source};
 
@@ -223,4 +225,186 @@ fn what_cannot_be_built_again_is_refused_before_anything_runs() {
         subject(&ferro, "steady"),
         Err(Error::CannotReproduce { .. })
     ));
+}
+
+/// One installed package, and what a new report says of it.
+fn verdict(ferro: &mut Ferro, name: &str) -> InstalledCheck {
+    reproduce(ferro, name).installed.unwrap()
+}
+
+/// A cache is not shared: a build that keeps there what it took at random is not
+/// compared with itself.
+#[test]
+fn what_a_build_left_is_not_found_by_the_next_one() {
+    let world = World::new();
+    world.publish(
+        "cached",
+        "for d in $CARGO_HOME $HOME; do f=$d/kept; [ -f $f ] || od -An -N8 -tx1 /dev/urandom > $f; cat $f; done > data",
+    );
+    let mut ferro = world.ferro("auto");
+    let explanation = content(&reproduce(&mut ferro, "cached"));
+    assert!(!explanation.complete, "{explanation:?}");
+    // Nor by the installation, nor by the builds that follow it.
+    build(&mut ferro, "cached");
+    let left = ferro.paths().root.join("build-cache");
+    assert!(!left.exists(), "nothing was downloaded, nothing is kept");
+}
+
+#[test]
+fn a_part_that_is_not_steady_does_not_hide_the_rest() {
+    let world = World::new();
+    world.publish("mixed", "{ date +%H:%M:%S; echo same; } > data");
+    world.publish(
+        "random",
+        "od -An -N8 -tx1 /dev/urandom > data; echo same >> data",
+    );
+    let mut ferro = world.ferro("auto");
+    // Installed with another second line, that both new builds agree on.
+    for (name, line) in [("mixed", "another"), ("random", "another")] {
+        build(&mut ferro, name);
+        let file = ferro.paths().package_dir(name, "1.0.0").join("data");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let first = text.lines().next().unwrap();
+        std::fs::write(&file, format!("{first}\n{line}\n")).unwrap();
+        let mut package = ferro.installed(name).unwrap().unwrap();
+        package.files = ferro.db.files(name).unwrap();
+        let digest = ferro_security::hash_file(&file).unwrap().to_string();
+        for file in package.files.iter_mut().filter(|f| f.path == "data") {
+            file.digest.clone_from(&digest);
+        }
+        ferro.db.record_installed(&package).unwrap();
+        assert_eq!(verdict(&mut ferro, name).verdict, "undecided", "{name}");
+        // What is known to have changed is said rather than that.
+        let mut record: Record =
+            serde_json::from_str(package.made_with.as_deref().unwrap()).unwrap();
+        record.variables.insert("CC".to_owned(), "other".to_owned());
+        package.made_with = serde_json::to_string(&record).ok();
+        ferro.db.record_installed(&package).unwrap();
+        assert_eq!(verdict(&mut ferro, name).verdict, "toolchain", "{name}");
+    }
+}
+
+#[test]
+fn the_packages_a_build_uses_are_written_down() {
+    let world = World::new();
+    world.publish("gen", "echo one > data");
+    let packages = world.paths().packages();
+    world.publish(
+        "uses",
+        &format!("cat {}/gen/1.0.0/data > data", packages.display()),
+    );
+    let formula = world
+        .paths()
+        .registries()
+        .join("test/formulas/uses/uses-1.0.0.toml");
+    let text = std::fs::read_to_string(&formula).unwrap();
+    let needs = "[dependencies]\npackages = [\"gen\"]\n\n[build]";
+    std::fs::write(&formula, text.replace("[build]", needs)).unwrap();
+    let mut ferro = world.ferro("auto");
+    build(&mut ferro, "uses");
+    let same = verdict(&mut ferro, "uses");
+    assert_eq!(same.verdict, "same");
+    let used = same.made_with.unwrap().packages;
+    assert_eq!((used.len(), used[0].name.as_str()), (1, "gen"));
+    // The same version, with other files.
+    std::fs::write(packages.join("gen/1.0.0/data"), "two\n").unwrap();
+    let other = verdict(&mut ferro, "uses");
+    assert_eq!(other.verdict, "toolchain");
+    assert_eq!(other.changes[0].what, "package gen");
+}
+
+#[test]
+fn a_package_changed_since_its_installation_is_said_to_be_changed() {
+    let world = World::new();
+    world.publish("steady", "chmod +x steady; echo x > data");
+    let mut ferro = world.ferro("auto");
+    build(&mut ferro, "steady");
+    let file = ferro.paths().package_dir("steady", "1.0.0").join("data");
+    let mode = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode));
+    for changed in [0o600, 0o755] {
+        mode(changed).unwrap();
+        let found = verdict(&mut ferro, "steady");
+        assert_eq!(found.verdict, "modified");
+        assert_eq!(found.modified, ["data (permissions)"]);
+    }
+    mode(0o644).unwrap();
+    assert_eq!(verdict(&mut ferro, "steady").verdict, "same");
+    let inspected = ferro.quarantine_inspect("steady", &mut Silent).unwrap();
+    ferro.quarantine("steady", "a trial", &inspected).unwrap();
+    let found = verdict(&mut ferro, "steady");
+    assert_eq!((found.verdict, found.quarantined), ("modified", true));
+    assert_eq!(found.modified, ["steady (permissions)"]);
+}
+
+#[test]
+fn a_package_built_by_another_formula_is_not_compared() {
+    let world = World::new();
+    world.publish("steady", "echo x > data");
+    let mut ferro = world.ferro("auto");
+    build(&mut ferro, "steady");
+    let formula = world
+        .paths()
+        .registries()
+        .join("test/formulas/steady/steady-1.0.0.toml");
+    let text = std::fs::read_to_string(&formula).unwrap();
+    let file = world.dir.path().join("steady.toml");
+    let subject = |ferro: &Ferro, text: &str| {
+        std::fs::write(&file, text).unwrap();
+        let target = Target::parse(file.to_str().unwrap()).unwrap();
+        ferro.subject(&target).unwrap()
+    };
+    // A file, the same or not: the installed one came from a registry.
+    let changed = text.replace("sh build.sh", "sh build.sh; echo more >> data");
+    for text in [&text, &changed] {
+        let subject = subject(&ferro, text);
+        assert!(subject.installed.is_none());
+        assert!(
+            subject
+                .apart
+                .unwrap()
+                .contains("built by the formula of test")
+        );
+    }
+    // Installed from this file, then the file changed.
+    let targets = [Target::parse(file.to_str().unwrap()).unwrap()];
+    let options = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    let plan = ferro.plan_install(&targets, options).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    assert!(subject(&ferro, &changed).installed.is_some());
+    let other = subject(&ferro, &text);
+    assert!(other.installed.is_none());
+    assert!(other.apart.unwrap().contains("not built by this formula"));
+}
+
+#[test]
+fn what_another_moment_or_another_user_would_change_is_noted() {
+    let world = World::new();
+    world.publish("minute", "date '+%b %d %H:%M' > data");
+    world.publish("homed", "echo $HOME > data");
+    let mut ferro = world.ferro("auto");
+    let mut report = reproduce(&mut ferro, "minute");
+    if !report.reproducible {
+        // The two builds were on each side of a minute.
+        report = reproduce(&mut ferro, "minute");
+    }
+    let noted = |report: &Reproduction, text: &str| report.notes.iter().any(|n| n.contains(text));
+    assert!(
+        noted(&report, "the hour and minute of its build"),
+        "{report:?}"
+    );
+    // The home of a build is its own: another one for each, or the same for all.
+    let report = reproduce(&mut ferro, "homed");
+    let home = std::env::var("HOME").unwrap_or_default();
+    assert!(!report.made_with.paths.contains(&home));
+    match report.reproducible {
+        true => assert!(noted(&report, "/ferro/home"), "{report:?}"),
+        false => assert_eq!(content(&report).causes, [Cause::Path]),
+    }
+    ferro.set_config("build.sandbox", "off").unwrap();
+    let report = reproduce(&mut ferro, "homed");
+    assert_eq!(content(&report).causes, [Cause::Path]);
+    assert!(noted(&report, "they were not isolated"));
 }

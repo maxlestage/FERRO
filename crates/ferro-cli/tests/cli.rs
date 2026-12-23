@@ -839,6 +839,18 @@ fn a_package_is_built_twice_and_compared() {
         "{same}"
     );
 
+    // In quarantine: that is said, and not that its source gives something else.
+    world.ok(&["quarantine", "steady", "--reason", "a trial"]);
+    let output = world.ferro(&["reproduce", "steady", "--yes"]);
+    assert_eq!(output.status.code(), Some(1));
+    let shown = text(&output.stdout);
+    assert!(
+        shown.contains("the installed steady 1.0.0 is in quarantine")
+            && !shown.contains("not what this source gives"),
+        "{shown}"
+    );
+    world.ok(&["quarantine", "restore", "steady"]);
+
     let output = world.ferro(&["reproduce", "dated", "--yes"]);
     assert_eq!(output.status.code(), Some(1));
     let shown = text(&output.stdout);
@@ -852,6 +864,7 @@ fn a_package_is_built_twice_and_compared() {
     let reports: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reports[0]["reproducible"], true);
     assert_eq!(reports[0]["installed"]["verdict"], "same");
+    assert_eq!(reports[0]["installed"]["quarantined"], false);
     assert_eq!(reports[1]["differences"][0]["kind"], "content");
     assert_eq!(reports[1]["differences"][0]["causes"][0], "time");
     assert!(reports[1]["made_with"]["system"].is_string());
@@ -1839,4 +1852,155 @@ fn homebrew_turned_off_is_said() {
         let error = world.fails(&args);
         assert!(error.contains("are turned off"), "{error}");
     }
+}
+
+/// Cargo dependencies come from the mirror and the private registry the user has set,
+/// are downloaded once for all the builds, and no build gets a credential.
+#[test]
+fn a_cargo_build_uses_the_settings_of_the_user_and_none_of_their_credentials() {
+    use ferro_testkit::{Entry, publish_source, sha256, tar_gz};
+    if Command::new("cargo").arg("--version").output().is_err() {
+        eprintln!("cargo is not installed: test skipped");
+        return;
+    }
+    let world = World::new();
+    let server = &world.server;
+    // A registry with one crate, `place`.
+    let krate = tar_gz(&[
+        Entry::file(
+            "place-1.0.0/Cargo.toml",
+            "[package]\nname = \"place\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+        ),
+        Entry::file(
+            "place-1.0.0/src/lib.rs",
+            "pub fn said() -> &'static str { \"from the mirror\" }\n",
+        ),
+    ]);
+    let digest = sha256(&krate);
+    let krate_path = "/crates/place-1.0.0.crate";
+    server.serve(krate_path, krate);
+    let entry = format!(
+        "{{\"name\":\"place\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"{digest}\",\"features\":{{}},\"yanked\":false}}\n"
+    );
+    let index = |name: &str, auth: bool| {
+        let dl = server.url("/crates/{crate}-{version}.crate");
+        let config = format!("{{\"dl\":\"{dl}\",\"auth-required\":{auth}}}");
+        server.serve(&format!("/{name}/config.json"), config);
+        server.serve(&format!("/{name}/pl/ac/place"), entry.clone());
+        format!("sparse+{}/", server.url(&format!("/{name}")))
+    };
+    let (mirror, corp) = (index("mirror", false), index("corp", true));
+    let user = world.dir.path().join("user");
+    std::fs::create_dir_all(user.join(".cargo")).unwrap();
+    std::fs::write(
+        user.join(".cargo/config.toml"),
+        format!(
+            "[source.crates-io]\nreplace-with = \"mirror\"\n[source.mirror]\nregistry = \"{mirror}\"\n[registries.corp]\nindex = \"{corp}\"\ntoken = \"s3cret\"\n"
+        ),
+    )
+    .unwrap();
+    let registry = world.home().join("registries/test");
+    let publish = |name: &str, dependency: &str, lock: &str| {
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[dependencies]\nplace = {dependency}\n\n[workspace]\n"
+        );
+        let mut files = vec![
+            (Entry::file("Cargo.toml", &manifest), 0),
+            (
+                Entry::file(
+                    "src/main.rs",
+                    "fn main() { println!(\"{}\", place::said()); }\n",
+                ),
+                0,
+            ),
+        ];
+        if !lock.is_empty() {
+            files.push((Entry::file("Cargo.lock", lock), 0));
+        }
+        let artifact = format!("target/release/{name}");
+        publish_source(
+            server,
+            &registry,
+            (name, "1.0.0"),
+            &files,
+            "system = \"cargo\"",
+            &[&artifact],
+        );
+    };
+    let lock = format!(
+        "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\ndependencies = [\n \"place\",\n]\n\n[[package]]\nname = \"place\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{digest}\"\n"
+    );
+    publish("app", "\"1.0.0\"", &lock);
+    publish(
+        "private",
+        "{ version = \"1.0.0\", registry = \"corp\" }",
+        "",
+    );
+    // The toolchains of `rustup` stay where they are.
+    let rustup = std::env::var_os("RUSTUP_HOME").map_or_else(
+        || Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".rustup"),
+        Into::into,
+    );
+    let ferro = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(args)
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1")
+            .env("HOME", &user)
+            .env_remove("CARGO_HOME")
+            .env("NO_PROXY", "127.0.0.1,localhost")
+            .env("no_proxy", "127.0.0.1,localhost");
+        if rustup.is_dir() {
+            command.env("RUSTUP_HOME", &rustup);
+        }
+        let output = command.output().unwrap();
+        let shown = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        (output.status.success(), shown)
+    };
+    let log = |name: &str| {
+        let path = world.home().join(format!("logs/build-{name}-1.0.0.log"));
+        std::fs::read_to_string(path).unwrap_or_default()
+    };
+    assert!(ferro(&["config", "set", "build.sandbox", "auto"]).0);
+    let (ok, shown) = ferro(&["install", "app", "--yes"]);
+    assert!(ok, "{shown}\n{}", log("app"));
+    let app = world.home().join("bin/app");
+    let output = Command::new(app).output().unwrap();
+    assert_eq!(text(&output.stdout), "from the mirror\n");
+    let (ok, shown) = ferro(&["reproduce", "app", "--yes", "--json"]);
+    assert!(ok, "{shown}");
+    let json = &shown[shown.find('[').unwrap()..=shown.rfind(']').unwrap()];
+    let reports: Value = serde_json::from_str(json).unwrap();
+    let given = &reports[0]["made_with"]["settings"];
+    assert!(
+        given["source.crates-io.replace-with"].is_string(),
+        "{shown}"
+    );
+    // Three builds, one download: the crate is shared, and nothing else.
+    assert_eq!(server.hits(krate_path), 1);
+    let kept = world.home().join("build-cache");
+    let mut left = vec![kept.clone()];
+    let mut files = Vec::new();
+    while let Some(directory) = left.pop() {
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            match entry.path().is_dir() {
+                true => left.push(entry.path()),
+                false => files.push(entry.file_name().into_string().unwrap()),
+            }
+        }
+    }
+    assert_eq!(files, [format!("{digest}.crate")]);
+
+    // A registry that wants a credential: it is said, and the build does not get it.
+    let (ok, shown) = ferro(&["install", "private", "--yes"]);
+    assert!(!ok);
+    assert!(
+        shown.contains("the registry corp wants a credential"),
+        "{shown}\n{}",
+        log("private")
+    );
+    assert!(log("private").contains("# credentials not given: registries.corp.token"));
+    assert!(!log("private").contains("s3cret") && !shown.contains("s3cret"));
 }

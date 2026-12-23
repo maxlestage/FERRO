@@ -8,13 +8,18 @@ use std::path::{Path, PathBuf};
 
 use crate::Step;
 
-/// Where every build isolated by bubblewrap sees its directory, its temporary directory
-/// and the Cargo cache, wherever they are on the disk.
-pub(crate) const SEEN: [&str; 3] = ["/ferro/build", "/ferro/tmp", "/ferro/cargo"];
+/// Where every build isolated by bubblewrap sees its directory, its temporary directory,
+/// its Cargo cache and its home directory, wherever they are on the disk.
+pub(crate) const SEEN: [&str; 4] = ["/ferro/build", "/ferro/tmp", "/ferro/cargo", "/ferro/home"];
 
-/// The date a build is told when its source has none: 1 January 1980, the first one a
-/// `.zip` can hold.
-const NO_DATE: u64 = 315_532_800;
+/// What `rustc` writes in place of these directories, wherever they are. Not the names
+/// above: one of them left in a program is a path nothing replaced, another one
+/// elsewhere, and can be told.
+const WRITTEN: [&str; 4] = ["/source", "/build-tmp", "/cargo", "/build-home"];
+
+/// The first and the last date a `.zip` can hold: 1 January 1980, 31 December 2107. A
+/// build is told the first one when its source has none.
+const DATES: (u64, u64) = (315_532_800, 4_354_819_198);
 
 /// A directory a build may write: where it is on the disk, and where the build sees it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,9 +39,9 @@ impl Place {
 }
 
 /// The date given to a build (`SOURCE_DATE_EPOCH`): that of the newest file of its
-/// source.
+/// source, when a tool can take it.
 pub fn source_date(newest: Option<u64>) -> u64 {
-    newest.unwrap_or(0).max(NO_DATE)
+    newest.unwrap_or(0).clamp(DATES.0, DATES.1)
 }
 
 /// The variables that are the same on every machine.
@@ -65,15 +70,11 @@ pub(crate) fn variables(source_date: u64) -> Vec<(&'static str, String)> {
 
 /// The flags that keep the real paths of a build out of what `rustc` makes, for
 /// `CARGO_BUILD_RUSTFLAGS`: added to those of the package, which win when it has some
-/// for its target. `None` when the build sees the same paths everywhere already, or
-/// when a path has a space, which the variable cannot hold.
+/// for its target. `None` when a path has a space, which the variable cannot hold.
 pub(crate) fn rust_flags(places: &[Place]) -> Option<OsString> {
     let mut flags = Vec::new();
-    for (place, stable) in places.iter().zip(SEEN) {
-        if place.seen != place.real {
-            return None;
-        }
-        let path = place.real.to_str().filter(|p| !p.contains([' ', '=']))?;
+    for (place, stable) in places.iter().zip(WRITTEN) {
+        let path = place.seen.to_str().filter(|p| !p.contains([' ', '=']))?;
         flags.push(format!("--remap-path-prefix={path}={stable}"));
     }
     (!flags.is_empty()).then(|| flags.join(" ").into())
@@ -118,4 +119,21 @@ pub fn list_otherwise(directory: &Path) -> std::io::Result<bool> {
     fs::remove_dir(directory)?;
     fs::rename(&aside, directory)?;
     Ok(changed || listed(directory)? != names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_is_told_a_date_every_tool_can_take() {
+        for (newest, told) in [
+            (None, DATES.0),
+            (Some(0), DATES.0),
+            (Some(1_600_000_000), 1_600_000_000),
+            (Some(86_400_u64.wrapping_neg()), DATES.1),
+        ] {
+            assert_eq!(source_date(newest), told);
+        }
+    }
 }
