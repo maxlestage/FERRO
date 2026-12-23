@@ -98,6 +98,10 @@ pub struct Attestation {
     /// What the statement is (`https://slsa.dev/provenance/v1`); `None` for a
     /// signature of the artifact itself.
     pub predicate: Option<String>,
+    /// The name its statement gives the artifact (`ferro-linux-x86_64.tar.gz`): signed with
+    /// its digest, it tells which file of a project this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
     /// When the log recorded it (seconds since 1970).
     pub logged_at: i64,
     /// Its index in the log.
@@ -373,9 +377,12 @@ pub fn verify(
     };
 
     // 4. About this artifact.
-    let predicate = match statement {
-        Some(payload) => Some(subject_of(payload, artifact)?),
-        None => None,
+    let (predicate, subject) = match statement {
+        Some(payload) => {
+            let (predicate, subject) = subject_of(payload, artifact)?;
+            (Some(predicate), subject)
+        }
+        None => (None, None),
     };
 
     let names = certificate.alternative_names()?;
@@ -391,6 +398,7 @@ pub fn verify(
         runner: certificate.fulcio(11),
         run: certificate.fulcio(21),
         predicate,
+        subject,
         logged_at,
         log_index,
     })
@@ -466,8 +474,9 @@ fn about(
     }
 }
 
-/// The predicate of an in-toto statement, when one of its subjects is the artifact.
-fn subject_of(payload: &[u8], artifact: &Digests) -> Result<String, AttestError> {
+/// The predicate of an in-toto statement and the name it gives the artifact, when one of
+/// its subjects is the artifact.
+fn subject_of(payload: &[u8], artifact: &Digests) -> Result<(String, Option<String>), AttestError> {
     let statement: Value =
         serde_json::from_slice(payload).map_err(|e| der::bad(format!("statement: {e}")))?;
     let kind = statement.get("_type").and_then(Value::as_str).unwrap_or("");
@@ -481,8 +490,8 @@ fn subject_of(payload: &[u8], artifact: &Digests) -> Result<String, AttestError>
     let found = statement
         .get("subject")
         .and_then(Value::as_array)
-        .is_some_and(|subjects| {
-            subjects.iter().any(|subject| {
+        .and_then(|subjects| {
+            subjects.iter().find(|subject| {
                 let digest = |name: &str| {
                     subject
                         .pointer(&format!("/digest/{name}"))
@@ -493,14 +502,15 @@ fn subject_of(payload: &[u8], artifact: &Digests) -> Result<String, AttestError>
                     || (sha512.is_some() && digest("sha512") == sha512)
             })
         });
-    if !found {
+    let Some(found) = found else {
         return Err(AttestError::OtherArtifact);
-    }
-    Ok(statement
+    };
+    let predicate = statement
         .get("predicateType")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned())
+        .unwrap_or_default();
+    let name = found.get("name").and_then(Value::as_str);
+    Ok((predicate.to_owned(), name.map(str::to_owned)))
 }
 
 /// The attestations of a document that hold for an artifact: the verified ones,

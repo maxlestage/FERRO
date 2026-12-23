@@ -563,7 +563,7 @@ impl<'a> Installer<'a> {
         );
         let started = std::time::Instant::now();
         db.together(|db| {
-            db.record_cloned(name, version, cloned)?;
+            db.record_cloned(transaction, (name, version), cloned)?;
             if side_by_side {
                 return db.record_kept(&package);
             }

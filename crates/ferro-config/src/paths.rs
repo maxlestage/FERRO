@@ -151,6 +151,12 @@ impl Paths {
         self.root.join("registries")
     }
 
+    /// The official catalog as last downloaded (`ferro update`). Made when it is needed;
+    /// removing it brings back the one embedded in FERRO.
+    pub fn catalog(&self) -> PathBuf {
+        self.root.join("catalog")
+    }
+
     /// The installed packages: `packages/<name>/<version>/`.
     pub fn packages(&self) -> PathBuf {
         self.root.join("packages")

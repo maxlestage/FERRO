@@ -949,11 +949,13 @@ fn a_bill_of_materials_has_the_links_of_the_graph() {
     assert_eq!(links, [certs]);
 }
 
-/// What `ferro audit --vulnerabilities` looks at, by the names of the graph.
+/// What `ferro audit --vulnerabilities` looks at, by the names of the graph; without the
+/// packages of the Homebrew the machine of these tests may have, which it reads too.
 fn audited(ferro: &Ferro, named: &[&str]) -> BTreeMap<String, crate::Checked> {
     let report = ferro.vulnerabilities(&owned(named)).unwrap();
     let packages = report.packages.into_iter();
     packages
+        .filter(|p| p.other_homebrew.is_none())
         .map(|p| {
             let id = match p.source {
                 crate::Owner::Ferro => p.name.clone(),
@@ -1117,12 +1119,42 @@ fn the_audit_does_without_a_catalog_for_links_alone() {
     let broken = world.prefix().join("Cellar/broken/1/INSTALL_RECEIPT.json");
     fs::write(broken, "{").unwrap();
     world.room("font-old", "1", None);
-    let packages = audited(&ferro, &[]);
+    // Named: the Homebrew of the machine of these tests may have public ones.
+    let mut all = vec!["mine", "base", "broken", "font-old"];
+    let packages = audited(&ferro, &all);
     assert_eq!(packages.len(), 4);
     assert_eq!(packages["homebrew/base"].needed_by, ["mine"]);
     assert!(ferro.brew_known().unwrap().is_none());
     // One of Homebrew's own is looked up: then it is needed.
     world.keg("core", "1", &[], json!({}));
-    assert!(ferro.vulnerabilities(&[]).is_err());
+    all.push("core");
+    assert!(ferro.vulnerabilities(&owned(&all)).is_err());
     assert_eq!(audited(&ferro, &["mine"]).len(), 2);
+}
+
+/// One that cannot be removed stays, with what it needs, and the others go.
+#[test]
+fn an_orphan_that_cannot_be_removed_does_not_stop_the_others() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let orphan = || json!({ DEPENDENCY: false, "poured_from_bottle": true });
+    world.keg("base", "1", &[], orphan());
+    world.keg("tool", "1", &[("base", true)], orphan());
+    world.keg("shared", "1", &[], orphan());
+    world.keg("zed", "1", &[("shared", true)], orphan());
+    let database = rusqlite::Connection::open(ferro.paths().db_file()).unwrap();
+    let refuse = "CREATE TRIGGER no BEFORE INSERT ON transactions WHEN NEW.package = 'tool'
+                  BEGIN SELECT RAISE(ABORT, 'not this one'); END";
+    database.execute_batch(refuse).unwrap();
+    let (removed, left) = ferro.brew_autoremove().unwrap();
+    let removed: Vec<&str> = removed.iter().map(|p| p.keg.name.as_str()).collect();
+    // What needs another goes before it.
+    assert_eq!(removed, ["zed", "shared"]);
+    let names: Vec<&str> = left.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["tool", "base"]);
+    assert!(left[0].reason.contains("not this one"), "{left:?}");
+    assert!(left[1].reason.contains("tool needs it"), "{left:?}");
+    database.execute_batch("DROP TRIGGER no").unwrap();
+    assert_eq!(ferro.brew_autoremove().unwrap().0.len(), 2);
+    assert!(ferro.brew_orphans().unwrap().is_empty());
 }

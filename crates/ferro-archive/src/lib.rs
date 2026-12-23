@@ -232,6 +232,47 @@ pub fn list_tar(archive: impl Read) -> Result<Vec<Listed>, ArchiveError> {
     Ok(listed)
 }
 
+/// The files of a small `.tar.gz`, in memory, by name and in their order: nothing is
+/// written, and names are only names. Anything but files and directories is refused.
+pub fn read_tar_gz(archive: &[u8], limits: Limits) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+    let corrupt = |e: io::Error| ArchiveError::Corrupt {
+        format: "tar.gz",
+        message: e.to_string(),
+    };
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    let mut files = Vec::new();
+    let (mut entries, mut left) = (0, limits.max_bytes);
+    for entry in archive.entries().map_err(corrupt)? {
+        let entry = entry.map_err(corrupt)?;
+        entries += 1;
+        if entries > limits.max_entries {
+            return Err(ArchiveError::TooManyEntries(limits.max_entries));
+        }
+        let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+        match entry.header().entry_type() {
+            tar::EntryType::Directory | tar::EntryType::XGlobalHeader => continue,
+            tar::EntryType::Regular => {}
+            _ => {
+                return Err(ArchiveError::UnsupportedEntry {
+                    entry: name,
+                    kind: "link or special file",
+                });
+            }
+        }
+        let mut content = Vec::new();
+        // One byte more than what is left, to know that there was more.
+        entry
+            .take(left + 1)
+            .read_to_end(&mut content)
+            .map_err(corrupt)?;
+        left = left
+            .checked_sub(content.len() as u64)
+            .ok_or(ArchiveError::TooLarge(limits.max_bytes))?;
+        files.push((name, content));
+    }
+    Ok(files)
+}
+
 /// Writes a `.tar.gz` holding each file of `entries` under its name: regular files
 /// only, readable by everyone, without the owner or the time of the files.
 pub fn create_tar_gz(output: &Path, entries: &[(String, PathBuf)]) -> Result<(), ArchiveError> {
@@ -1393,5 +1434,35 @@ mod tests {
         let format = ArchiveFormat::TarGz;
         let result = extract_beside(&archive, format, &new, &options, &mut twins);
         assert!(matches!(result, Err(ArchiveError::TooLarge(9))));
+    }
+
+    #[test]
+    fn a_small_archive_is_read_in_memory() {
+        let archive = tar_gz(&[
+            Entry::file("catalog.toml", "one"),
+            Entry::file("formulas/tool/tool.toml", "two"),
+        ]);
+        let limits = |max_entries, max_bytes| Limits {
+            max_entries,
+            max_bytes,
+        };
+        let files = read_tar_gz(&archive, limits(2, 6)).unwrap();
+        assert_eq!(files[0], ("catalog.toml".to_owned(), b"one".to_vec()));
+        assert_eq!(files[1].0, "formulas/tool/tool.toml");
+        assert!(matches!(
+            read_tar_gz(&archive, limits(1, 6)),
+            Err(ArchiveError::TooManyEntries(1))
+        ));
+        assert!(matches!(
+            read_tar_gz(&archive, limits(2, 5)),
+            Err(ArchiveError::TooLarge(5))
+        ));
+        assert!(read_tar_gz(b"not an archive", Limits::default()).is_err());
+        assert!(read_tar_gz(&archive[..archive.len() / 2], Limits::default()).is_err());
+        let link = tar_gz(&[Entry::symlink("formulas", "/etc")]);
+        assert!(matches!(
+            read_tar_gz(&link, Limits::default()),
+            Err(ArchiveError::UnsupportedEntry { .. })
+        ));
     }
 }

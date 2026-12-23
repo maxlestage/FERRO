@@ -4,9 +4,11 @@
 
 mod archives;
 mod server;
+mod sigstore;
 
 pub use archives::{Entry, tar_gz, tar_gz_dated, tar_xz, zip};
 pub use server::TestServer;
+pub use sigstore::{Sigstore, Workflow};
 
 /// The SHA-256 digest of bytes, as hexadecimal.
 pub fn sha256(bytes: &[u8]) -> String {

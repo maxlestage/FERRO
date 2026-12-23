@@ -139,7 +139,7 @@ formule : [docs/formulas](docs/formulas/README.md).
 | Dossier | Contenu |
 |---|---|
 | [`crates/`](crates) | Le gestionnaire de paquets : 22 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
-| [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire |
+| [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire et publiées entre deux versions |
 | [`docs/`](docs/README.md) | Commandes, formules, architecture, sécurité, développement |
 | [`site/`](site) | Le site, écrit uniquement en Rust avec [Paquets](https://github.com/maxlestage/Paquets), et sa démo interactive ([egui](https://github.com/emilk/egui)) |
 

@@ -6,6 +6,8 @@ use super::*;
 const NPM_5: &str = include_str!("../tests/fixtures/npm-sigstore-5.0.1.json");
 const NPM_3: &str = include_str!("../tests/fixtures/npm-sigstore-3.0.0.json");
 const PYPI: &str = include_str!("../tests/fixtures/pypi-sigstore-4.6.0.tar.gz.json");
+/// What FERRO's own CI signed when it published 0.39.0 for Linux.
+const FERRO: &str = include_str!("../tests/fixtures/ferro-linux-x86_64.tar.gz.sigstore.json");
 const TARBALL_5: &[u8] = include_bytes!("../tests/fixtures/sigstore-5.0.1.tgz");
 
 fn hex(text: &str) -> Vec<u8> {
@@ -89,6 +91,68 @@ fn a_pypi_attestation_is_verified() {
     assert_eq!(
         verified[0].predicate.as_deref(),
         Some("https://docs.pypi.org/attestations/publish/v1")
+    );
+}
+
+/// The CI names the file it signs, and the name is signed with the digest: an archive of
+/// the binary cannot be passed off as another file of FERRO, nor the reverse.
+#[test]
+fn what_the_ci_of_ferro_signs_is_verified_and_named() {
+    let trust = TrustRoot::sigstore();
+    let digest = "51aac7e21463a996d9562fa153450596ee1f846ee5d000a44b7c7e64b3556c7f";
+    let artifact = Digests::sha256_hex(digest).unwrap();
+    let (verified, problems) = verify_all(FERRO, &artifact, &trust).unwrap();
+    assert_eq!(verified.len(), 1, "{problems:?}");
+    assert_eq!(
+        verified[0].subject.as_deref(),
+        Some("ferro-linux-x86_64.tar.gz")
+    );
+    assert_eq!(
+        verified[0].signer,
+        "https://github.com/maxlestage/FERRO/.github/workflows/ci.yml@refs/heads/dev"
+    );
+    // The name is part of what is signed.
+    let mut renamed: Value = serde_json::from_str(FERRO).unwrap();
+    let statement = decoded(&renamed["dsseEnvelope"]["payload"]);
+    let statement = String::from_utf8(statement)
+        .unwrap()
+        .replace("ferro-linux-x86_64", "ferro-catalog");
+    renamed["dsseEnvelope"]["payload"] = Value::String(b64(statement.as_bytes()));
+    let (verified, problems) = verify_all(&renamed.to_string(), &artifact, &trust).unwrap();
+    assert!(verified.is_empty());
+    assert!(matches!(problems.as_slice(), [AttestError::Invalid(_)]));
+}
+
+/// The Sigstore the tests of FERRO make up signs what the real one would, for those who
+/// trust it and for nobody else.
+#[test]
+fn a_sigstore_made_up_is_trusted_by_its_own_root_alone() {
+    let sigstore = ferro_testkit::Sigstore::new(1);
+    let workflow = ferro_testkit::Workflow {
+        repository: "https://github.com/someone/tool".to_owned(),
+        path: ".github/workflows/ci.yml".to_owned(),
+        branch: "main".to_owned(),
+    };
+    let bundle = sigstore.attest("tool.tar.gz", b"tool", &workflow);
+    let ask = |artifact: &[u8], root: &TrustRoot| {
+        verify_all(&bundle, &Digests::of(artifact), root).unwrap()
+    };
+    let root = TrustRoot::parse(&sigstore.trusted_root()).unwrap();
+    let (verified, problems) = ask(b"tool", &root);
+    assert_eq!(verified.len(), 1, "{problems:?}");
+    assert_eq!(verified[0].subject.as_deref(), Some("tool.tar.gz"));
+    assert_eq!(
+        verified[0].signer,
+        "https://github.com/someone/tool/.github/workflows/ci.yml@refs/heads/main"
+    );
+    assert!(verified[0].from_repository("https://github.com/someone/tool"));
+    assert!(ask(b"other", &root).0.is_empty());
+    assert!(ask(b"tool", &TrustRoot::sigstore()).0.is_empty());
+    let other = ferro_testkit::Sigstore::new(2).trusted_root();
+    assert!(
+        ask(b"tool", &TrustRoot::parse(&other).unwrap())
+            .0
+            .is_empty()
     );
 }
 

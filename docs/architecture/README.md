@@ -15,7 +15,7 @@ understood, tested and replaced on its own.
 | `ferro-project` | The versions a directory asks for: `ferro.toml` found from a directory upward, read and written; which installed version answers; the commands to put on the `PATH`; what the shell hook says. Files and links only: no database, no registry |
 | `ferro-db` | The local state in SQLite, with schema migrations |
 | `ferro-formula` | Reading and validating formulas (FFM) |
-| `ferro-registry` | Finding formulas: the embedded official registry, local registries; signed manifests (`ferro tap sign`), checked when registries are read |
+| `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
 | `ferro-tui` | `ferro ui`: the interactive interface (ratatui), its state apart from the terminal |
@@ -100,7 +100,7 @@ because the system writes names before contents: the files of a package are writ
 before anything leads to them, and the names before the database changes. On Linux that
 is one request for the whole disk (`syncfs`), where it is known to write and to say what
 went wrong: ext4, XFS, Btrfs, from Linux 5.8 on. Everywhere else (FUSE, network disks,
-older systems), and once a disk said that something was not written, each file is asked:
+older systems, the layered disk of most containers), and once a disk said that something was not written, each file is asked:
 the one request does not say which file, nor whether it was one of FERRO. On macOS each
 file is asked, then the disk itself (`F_FULLFSYNC`, which SQLite is told to use for the
 steps that count). A disk that has no such request is taken as it is. An artifact of the
@@ -134,10 +134,16 @@ Putting things back in order never deletes the last copy of anything. If the fil
 recorded version are not in their place, they are looked for wherever the operation, or
 an older FERRO, may have put them, and go back even if they changed since they were
 installed (`ferro verify` tells). If they are nowhere to be recognised, all that was
-found goes to `recovered/` and FERRO says so. What FERRO did not make (your links, a
+found goes to `recovered/` and FERRO says so; a new version that is in its place then
+stays, since there is nothing better to go back to. What FERRO did not make (your links, a
 package Homebrew installed meanwhile, a stray file) stays. An operation that cannot be put
 right waits, whole, for the next command, and keeps none of the other packages from
 being changed.
+
+The official catalog that `ferro update` downloads is one archive, never extracted: its
+files are written to the disk, under the name of their SHA-256, beside those in use;
+then `state.json`, which names them, is replaced in one step; then the older ones go.
+Whatever is missing or changed when FERRO starts, the embedded catalog is used.
 
 Every committed operation keeps a snapshot of what it changed. `ferro rollback`
 turns it into the opposite operation, run as an ordinary transaction.
@@ -153,6 +159,9 @@ possible.
 ├── tools/<key>/           links to the commands of versions a directory asks for, when they
 │                         are not the active ones (made when needed; the shell hook puts
 │                         one ahead of bin/)
+├── catalog/              the official catalog as last downloaded, signed (made when needed):
+│                         <sha256>.tar.gz, <sha256>.sigstore.json, and state.json, which
+│                         says which one is used
 ├── packages/<name>/<version>/
 ├── cache/                verified artifacts, by SHA-256
 ├── downloads/            downloads in progress (*.part resume)
@@ -160,7 +169,8 @@ possible.
 ├── registries/<name>/    formulas/<package>/*.toml (a link for a local registry)
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
-├── recovered/            what an interruption left and could not be put back (made when
+├── recovered/            what an interruption left and could not be put back, and your
+│                         files that `install --force` took the place of (made when
 │                         needed; never removed by FERRO)
 ├── state/lock
 ├── state/projects        the ferro.toml files seen in use (an upgrade keeps their versions)
@@ -186,15 +196,29 @@ and `ferro install` go through the engine, like any installation.
 
 ## Database
 
-SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
+SQLite, schema version in `PRAGMA user_version`, upgraded step by step, in one
+transaction, by the first FERRO that opens it: several can start at once.
+
+A FERRO refuses a database whose schema is above the one it knows. So the schema goes up
+only for what an older FERRO must not ignore. A column that may be empty is added without
+it, by the first write that has something to put in it, and read as empty while it is not
+there: FERRO always names the columns it reads and writes, so an older one goes on
+working and leaves it empty. `made_with` is the first. It is the same for a table that may
+be missing: `cloned` is made by the first installation that has cloned something. Each of
+its rows says which line of the history it is about: once the same version was installed
+again by an older FERRO, which writes nothing there, or removed, it counts for nothing.
+
+Where the database cannot be brought up to date (full disk, nothing can be written), a
+copy in memory is, and is only read: the commands that only read work, `ferro cleanup`,
+`clean` and `cache clear` make room, and the others are refused before they do anything.
 
 | Table | Content |
 |---|---|
-| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency, the formula it came from (schema 4), built from source or not and the key of its signed registry (schema 6), its build attestation (schema 11), what it was built with (schema 14: system, tools, packages, names of settings) |
+| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency, the formula it came from (schema 4), built from source or not and the key of its signed registry (schema 6), its build attestation (schema 11), what it was built with (`made_with`, no schema of its own: system, tools, packages, names of settings) |
 | `commands` | Which package owns each command of `bin/` |
 | `dependencies` | What each installed package needs |
 | `transactions` | The history: action, package, version, status, dates, reason of a failure; since schema 4, a snapshot (the formula installed or removed, and the version replaced) and the links between an operation and its rollback |
 | `pins` | Packages held at a version (schema 2) |
 | `files` | What each file of an installed package held at installation: SHA-256, or the target of a link (`ferro audit`, schema 6) |
-| `cloned` | How many files, and bytes, the installation of each version cloned (schema 15) |
+| `cloned` | How many files, and bytes, the installation of each version cloned (no schema of its own) |
 | `taps` | Registries added with `ferro tap add`: kind, source, dates (schema 3); the public key of a signed one and the highest manifest version seen (schema 5); its trust policy, builds allowed and hosts (schema 7) |

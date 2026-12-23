@@ -5,8 +5,9 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, Rollback, RollbackAction,
-    SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
+    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, Left, Official, Outdated, Plan,
+    Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo,
+    TapUpdate, Verified,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -379,7 +380,8 @@ impl Output {
         }
     }
 
-    pub fn autoremoved(&self, removed: &[InstalledPackage], dry_run: bool) {
+    pub fn autoremoved(&self, done: &Autoremove, dry_run: bool) {
+        let removed = &done.removed;
         for package in removed {
             if dry_run {
                 self.line(&format!("  {} {}", package.name, package.version));
@@ -387,12 +389,22 @@ impl Output {
                 self.done(&package.name, &format!("{} removed", package.version));
             }
         }
+        self.left(&done.left);
         match (removed.len(), dry_run) {
+            (0, _) if !done.left.is_empty() => self.note("No package can be removed."),
             (0, _) => self.note("No unused dependency."),
             (n, true) => self.note(&format!(
                 "Dry run: {n} package(s) would be removed, nothing was changed."
             )),
             (n, false) => self.summary(n, "removed"),
+        }
+    }
+
+    /// The dependencies nothing needs any more that stay.
+    pub fn left(&self, left: &[Left]) {
+        for package in left {
+            let Left { name, version, .. } = package;
+            self.line(&format!("  {name} {version} stays: {}", package.reason));
         }
     }
 
@@ -520,6 +532,28 @@ impl Output {
         row("Kind:", tap.kind.as_str().to_owned());
         row("Source:", tap.source.clone());
         row("Formulas:", info.formulas.to_string());
+        if let Some(official) = &info.official {
+            if let (Some(created), Some(expires)) = (&official.created, &official.expires) {
+                row(
+                    "Published:",
+                    format!("{created} (for new downloads until {expires})"),
+                );
+            }
+            let refreshed = match official.refreshed {
+                true => "by `ferro update`",
+                false => {
+                    "with ferro itself (`ferro config set registry.official published`: by `ferro update`)"
+                }
+            };
+            row("Refreshed:", refreshed.to_owned());
+            for formula in &official.unreadable {
+                let used = match &formula.used {
+                    Some(version) => format!("{version} is used"),
+                    None => "not available".to_owned(),
+                };
+                row("Needs newer:", format!("{} ({used})", formula.package));
+            }
+        }
         if tap.kind != ferro_model::TapKind::Embedded {
             row(
                 "Policy:",
@@ -573,7 +607,17 @@ impl Output {
             None if tap.kind != ferro_model::TapKind::Embedded => {
                 row("Signature:", "none (added without --key)".to_owned())
             }
-            None => row("Signature:", "part of the ferro binary".to_owned()),
+            None => {
+                let published = info.official.as_ref().is_some_and(|o| o.published);
+                row(
+                    "Signature:",
+                    match published {
+                        true => "by FERRO's CI, checked when it was downloaded (`ferro tap verify official`: now)",
+                        false => "part of the ferro binary",
+                    }
+                    .to_owned(),
+                );
+            }
         }
         if tap.added_at > 0 {
             row("Added:", format_timestamp(tap.added_at));
@@ -762,16 +806,39 @@ impl Output {
         }
     }
 
+    pub fn official_verified(&self, official: &Official, attestation: Option<&Attestation>) {
+        match (attestation, official.version, &official.created) {
+            (Some(attestation), Some(version), Some(created)) => self.done(
+                "official",
+                &format!("catalog {version} of {created}, built and signed by {attestation}"),
+            ),
+            _ => self.done(
+                "official",
+                "the catalog embedded in ferro is used: it is part of the binary, and signed with it",
+            ),
+        }
+    }
+
     pub fn updated(&self, report: &[TapUpdate]) {
         for tap in report {
             match (&tap.formulas, &tap.error) {
-                (Some(count), _) => self.done(&tap.name, &format!("{count} formula(s)")),
+                (Some(count), _) => {
+                    let of = tap
+                        .created
+                        .as_ref()
+                        .map(|day| format!(", published on {day}"));
+                    let of = of.unwrap_or_default();
+                    self.done(&tap.name, &format!("{count} formula(s){of}"));
+                }
                 (None, Some(error)) => self.line(&format!(
                     "{} {:<12} {error}",
                     self.paint(RED, "✗"),
                     tap.name
                 )),
                 (None, None) => {}
+            }
+            for note in &tap.notes {
+                self.note(&format!("  {note}"));
             }
         }
         if report.is_empty() {
@@ -1153,7 +1220,11 @@ impl Output {
     /// What `ferro clean` would remove.
     pub fn clean_plan(&self, plan: &ferro_core::CleanPlan) {
         if plan.is_empty() {
-            self.line("Nothing to clean: FERRO holds nothing it does not need.");
+            self.line(match plan.left.is_empty() {
+                true => "Nothing to clean: FERRO holds nothing it does not need.",
+                false => "Nothing can be cleaned.",
+            });
+            self.left(&plan.left);
             return;
         }
         self.line(&self.paint(BOLD, "FERRO clean"));
@@ -1166,6 +1237,7 @@ impl Output {
             ));
         }
         self.line(&self.paint(BOLD, &format!("  {:>10}  can be freed", size(plan.total()))));
+        self.left(&plan.left);
     }
 
     /// `ferro why`.
@@ -1203,6 +1275,14 @@ impl Output {
         }
         if !why.roots.is_empty() {
             row("Asked for:", why.roots.join(", "));
+        } else if !why.explicit {
+            let mut text = "nothing that needs it".to_owned();
+            if why.unneeded {
+                text.push_str(" any more: `ferro autoremove` removes it");
+            } else if let Some(reason) = &why.stays {
+                text.push_str(&format!(" any more; it stays: {reason}"));
+            }
+            row("Asked for:", text);
         }
         row(
             "Needs:",

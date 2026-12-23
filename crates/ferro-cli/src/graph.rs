@@ -250,6 +250,14 @@ fn stand_out(graph: &Graph, shown: &Graph, summary: &Summary, reverse: bool, out
             vec![names(&summary.unneeded).join(", ")],
         );
     }
+    let rows = summary.stays.iter().filter_map(|id| {
+        let reason = graph.package(id)?.stays.clone()?;
+        Some((called(graph, id), reason))
+    });
+    part(
+        "Nothing needs them any more, but they stay",
+        columns(&rows.collect::<Vec<_>>()),
+    );
     let needed_by = |by: &[String]| format!("needed by {}", few(&names(by)));
     let rows = summary.missing.iter();
     let rows = rows.map(|m| (called(graph, &m.package), needed_by(&m.needed_by)));

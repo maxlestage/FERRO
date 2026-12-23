@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use ferro_attest::{Attestation, Digests, TrustRoot};
+use ferro_config::Paths;
 use ferro_model::Version;
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +61,45 @@ impl Signer {
                 .strip_prefix(&self.workflow)
                 .is_some_and(|branch| self.branches.iter().any(|b| b == branch))
     }
+
+    /// The attestation, among those of `bundle`, that this signer made of these very bytes
+    /// under this name: a file of FERRO is not taken for another one. Why there is none
+    /// otherwise.
+    pub(crate) fn attested(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        bundle: &str,
+        trust: &TrustRoot,
+    ) -> Result<Attestation, String> {
+        let (verified, problems) = ferro_attest::verify_all(bundle, &Digests::of(bytes), trust)
+            .map_err(|e| e.to_string())?;
+        let mut made = verified.iter().filter(|a| self.made(a)).peekable();
+        if made.peek().is_none() {
+            return Err(match (verified.first(), problems.first()) {
+                (Some(other), _) => {
+                    format!(
+                        "it is signed by {other}, not by the CI of {}",
+                        self.repository
+                    )
+                }
+                (None, Some(problem)) => problem.to_string(),
+                (None, None) => "the bundle holds no signature".to_owned(),
+            });
+        }
+        let mut subjects = Vec::new();
+        for attestation in made {
+            let subject = attestation.subject.as_deref();
+            if subject == Some(name) {
+                return Ok(attestation.clone());
+            }
+            subjects.push(subject.unwrap_or("a file without a name"));
+        }
+        Err(format!(
+            "it was signed as {}, not as {name}",
+            subjects.join(", ")
+        ))
+    }
 }
 
 /// What is published for this machine (`<archive>.json`, next to the archive).
@@ -69,6 +109,9 @@ pub struct Published {
     #[serde(default)]
     pub commit: Option<String>,
     pub sha256: String,
+    /// The schema of the database it knows; 0.40 and those before do not say.
+    #[serde(default)]
+    pub schema: Option<u32>,
     /// Where it was found (filled in by FERRO).
     #[serde(default)]
     pub source: String,
@@ -84,6 +127,23 @@ pub struct SelfCheck {
     pub published: Published,
     /// `newer`, `same` or `older`.
     pub comparison: &'static str,
+    /// The published one is older than the database, here or of a profile: it would refuse
+    /// it.
+    pub refuses_database: bool,
+    /// The published one brings the database to a schema that this one refuses.
+    pub no_way_back: bool,
+}
+
+impl Published {
+    /// The schema of the database it knows.
+    fn schema(&self, version: &Version) -> u32 {
+        let before = if *version < Version::new(0, 34, 0) {
+            12
+        } else {
+            13
+        };
+        self.schema.unwrap_or(before)
+    }
 }
 
 /// What `ferro self update` did.
@@ -146,6 +206,7 @@ impl Ferro {
                     })?;
                     let current =
                         Version::parse(crate::VERSION).map_err(|_| failed("this version"))?;
+                    let schema = published.schema(&version);
                     published.source = base.clone();
                     published.archive = archive;
                     return Ok(SelfCheck {
@@ -155,6 +216,8 @@ impl Ferro {
                             std::cmp::Ordering::Equal => "same",
                             std::cmp::Ordering::Less => "older",
                         },
+                        refuses_database: self.database_schema() > schema,
+                        no_way_back: schema > ferro_db::SCHEMA,
                         published,
                     });
                 }
@@ -168,12 +231,37 @@ impl Ferro {
         )))
     }
 
+    /// The highest schema of the databases here: this one's, and those of the profiles.
+    fn database_schema(&self) -> u32 {
+        let base = &self.paths.base;
+        let profiles = std::fs::read_dir(self.paths.envs()).into_iter().flatten();
+        let profiles = profiles.flatten().map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            Paths::profile(base, &name)
+        });
+        std::iter::once(Paths::at(base.clone()))
+            .chain(profiles)
+            .filter_map(|paths| ferro_db::Database::schema_at(&paths.db_file()))
+            .max()
+            .unwrap_or_default()
+    }
+
     /// Downloads the published binary, verifies it (SHA-256, signature of FERRO's
     /// CI, version) and puts it in place of `target`.
     pub fn self_update(
         &self,
         published: &Published,
         signer: &Signer,
+        target: &Path,
+    ) -> Result<SelfUpdated, Error> {
+        self.self_update_trusting(published, signer, &TrustRoot::sigstore(), target)
+    }
+
+    pub(crate) fn self_update_trusting(
+        &self,
+        published: &Published,
+        signer: &Signer,
+        trust: &TrustRoot,
         target: &Path,
     ) -> Result<SelfUpdated, Error> {
         let downloader = self.downloader()?;
@@ -229,22 +317,13 @@ impl Ferro {
             let bytes = std::fs::read(&archive).map_err(|e| io("read", &archive, e))?;
             let text =
                 std::fs::read_to_string(&bundle_file).map_err(|e| io("read", &bundle_file, e))?;
-            let (verified, problems) =
-                ferro_attest::verify_all(&text, &Digests::of(&bytes), &TrustRoot::sigstore())
-                    .map_err(|e| failed(format!("its signature: {e}")))?;
-            let Some(attestation) = verified.iter().find(|a| signer.made(a)).cloned() else {
-                let why = match (verified.first(), problems.first()) {
-                    (Some(other), _) => format!(
-                        "it is signed by {other}, not by the CI of {}",
-                        signer.repository
-                    ),
-                    (None, Some(problem)) => problem.to_string(),
-                    (None, None) => "the bundle holds no signature".to_owned(),
-                };
-                return Err(failed(format!(
-                    "its signature is refused: {why}: nothing was replaced"
-                )));
-            };
+            let attestation = signer
+                .attested(&published.archive, &bytes, &text, trust)
+                .map_err(|why| {
+                    failed(format!(
+                        "its signature is refused: {why}: nothing was replaced"
+                    ))
+                })?;
 
             // 3. It runs here, and is the version announced.
             let unpacked = work.join("unpacked");
@@ -362,6 +441,7 @@ mod tests {
             runner: None,
             run: None,
             predicate: None,
+            subject: None,
             logged_at: 0,
             log_index: 0,
         }

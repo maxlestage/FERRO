@@ -5,6 +5,9 @@
 #   the official packages with the freshly built binary; that binary (static on
 #   Linux: musl) is then packaged with its SHA-256 and kept with the run: it is
 #   the one the installation script downloads once deployed;
+# - catalog: the official packages of this commit as `ferro update` downloads them
+#   between two versions: packaged, signed, then taken by the binary just built, as a
+#   user's would. If it fails, the binaries are published all the same, without it;
 # - audit: the dependencies of FERRO and of the site, with cargo-deny: known
 #   vulnerabilities (RustSec), unmaintained or yanked crates, licences
 #   (permissive only, but the owner's own proprietary crates) and sources, as set
@@ -31,6 +34,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # The number of a catalog is (this + the number of the run) * 100, plus the attempt:
+  # it must only grow, whatever the branch. GitHub counts the runs from 1 again if this
+  # file is renamed: put here, then, more than the last number of a run.
+  CATALOG_RUNS_BEFORE: 0
 
 jobs:
   ferro:
@@ -86,6 +93,8 @@ jobs:
       # on this platform.
       - name: Install the official packages
         run: |
+          # The binary knows which catalog it embeds: `ferro update` takes a newer one.
+          export FERRO_CATALOG_VERSION=$(((CATALOG_RUNS_BEFORE + GITHUB_RUN_NUMBER) * 100))
           cargo build --locked --release --target "$TARGET" --bin ferro
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           ferro="./target/$TARGET/release/ferro"
@@ -164,11 +173,14 @@ jobs:
           tar -czf "dl/$ASSET.tar.gz" -C package ferro LICENSE
           (cd dl && shasum -a 256 "$ASSET.tar.gz" > "$ASSET.tar.gz.sha256" && cat "$ASSET.tar.gz.sha256")
           if [ "$RUNNER_OS" = Linux ]; then file "target/$TARGET/release/ferro" | grep -q "static"; fi
-          # What `ferro self update` reads first: the version, the commit, the SHA-256.
+          # What `ferro self update` reads first: the version, the commit, the SHA-256, and
+          # the schema of the database, for a FERRO that would be replaced by an older one.
           version=$("target/$TARGET/release/ferro" version --json | jq -r .version)
+          schema=$("target/$TARGET/release/ferro" version --json | jq -r .schema)
           jq -n --arg version "$version" --arg commit "$GITHUB_SHA" \
             --arg sha256 "$(cut -d ' ' -f 1 "dl/$ASSET.tar.gz.sha256")" \
-            '{version: $version, commit: $commit, sha256: $sha256}' > "dl/$ASSET.tar.gz.json"
+            --argjson schema "$schema" \
+            '{version: $version, commit: $commit, sha256: $sha256, schema: $schema}' > "dl/$ASSET.tar.gz.json"
           cat "dl/$ASSET.tar.gz.json"
       # The binary signed by this workflow: a build attestation (SLSA provenance)
       # with Sigstore, kept next to it. `ferro self update` installs nothing that
@@ -235,6 +247,65 @@ jobs:
             grep -E '^(sh|bash|zsh|dash|make|gmake|cc|c\+\+|gcc|g\+\+|clang|clang\+\+|ld|ar|as|ranlib|strip|libtool|lipo|nm|otool|dsymutil|codesign|xcrun|xcode-select|xcodebuild|cargo|rustc|rustdoc|build_script_build|build-script-build|git|cmake|ninja|meson|python[0-9.]*|perl|ruby|pkg-config|install|cp|mv|rm|ln|mkdir|sed|awk|grep|cat|tar|env|uname|sw_vers|hello|maker|tree|tokei|eza|delta|sandbox-exec) ' |
             sort | uniq -c | sort -rn | head -n 150 || true
 
+  catalog:
+    name: Official catalog
+    # After the tests, on the four platforms, of the formulas it holds.
+    needs: [ferro]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref_name == 'dev' || github.ref_name == 'master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Every FERRO has a catalog already: this one can wait for the next run.
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ferro-linux-x86_64
+          path: binary
+      - name: Package the catalog
+        run: |
+          version=$(((CATALOG_RUNS_BEFORE + GITHUB_RUN_NUMBER) * 100 + GITHUB_RUN_ATTEMPT))
+          scripts/catalog.sh "$version" "$GITHUB_SHA" dl
+          # A number that would not be taken by those who have the one published now.
+          published=$(curl -fsSL --max-time 20 \
+            "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/dl/ferro-catalog.tar.gz.json" |
+            jq -r .version || true)
+          case "$published" in
+            "" | *[!0-9]*) echo "No catalog is published yet." ;;
+            *) if [ "$published" -ge "$version" ]; then
+                 echo "::warning::Catalog $published is published: $version is not newer (CATALOG_RUNS_BEFORE)"
+               fi ;;
+          esac
+      # Signed as the binaries are: `ferro update` takes nothing that this workflow, in
+      # this repository, on dev or master, did not sign under this name.
+      - name: Sign the catalog
+        id: attest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dl/ferro-catalog.tar.gz
+          show-summary: false
+      - name: Keep the signature with the catalog
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: tail -n 1 "$BUNDLE" > dl/ferro-catalog.tar.gz.sigstore.json
+      # `ferro update`, for real: the files just made served on this machine, to the
+      # binary of this run.
+      - name: Update the catalog
+        run: scripts/catalog-check.sh dl binary
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ferro-catalog
+          path: dl/
+          if-no-files-found: error
+          # The run started again: its number is higher than the first one.
+          overwrite: true
+
   site:
     name: Website (fmt, clippy, tests, WebAssembly, static export)
     runs-on: ubuntu-latest
@@ -288,8 +359,13 @@ jobs:
 
   merge:
     name: Merge into master
-    needs: [ferro, site, audit]
+    # The catalog is waited for, to be published with the binaries, but not required.
+    needs: [ferro, site, audit, catalog]
     if: >-
+      !cancelled() &&
+      needs.ferro.result == 'success' &&
+      needs.site.result == 'success' &&
+      needs.audit.result == 'success' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref_name == 'dev'
     runs-on: ubuntu-latest

@@ -20,7 +20,7 @@ ferro cleanup                 # remove leftovers and unused cached files
 ferro cache info              # the cache of downloaded artifacts
 ferro tap add community https://example.org/registry.git   # add a registry
 ferro tap add community https://example.org/registry.git --key ed25519:…   # a signed one
-ferro update                  # refresh the registries
+ferro update                  # refresh the official catalog and the registries
 ferro bundle export           # write the environment to Ferrofile.toml
 ferro bundle import           # reproduce it, elsewhere
 ferro profile create research  # an isolated environment: its own packages, settings, registries, services
@@ -87,7 +87,7 @@ the catalog of Homebrew; `homebrew/<name>` always means that one (see
 | Option | Effect |
 |---|---|
 | `--dry-run` | Show what would be installed, change nothing |
-| `--force` | Install again what is installed; replace files FERRO does not know in `bin/` |
+| `--force` | Install again what is installed; replace files FERRO does not know in `bin/` (they are kept in `~/.ferro/recovered`, and it says where) |
 | `--no-dependencies` | Install without the dependencies; the missing ones are reported, never silent |
 | `--build-from-source` | Build the packages named from source, even when there is a binary for this platform |
 | `-y`, `--yes` | Accept the builds from source without being asked |
@@ -234,7 +234,10 @@ package releases its pin.
 
 Removes the packages that were installed as dependencies and that no installed
 package needs any more, including dependencies of dependencies. Packages you asked
-for, and pinned ones, stay. `--dry-run` shows the list.
+for stay. So do pinned ones, those with versions kept side by side and what these
+versions need: a dependency nothing needs any more that stays is said, with the reason
+(`left` with `--json`). One that cannot be removed does not stop the others: it is said
+too, and the exit code is `1`. `--dry-run` shows the list.
 
 ## `ferro clean [--dry-run] [--deep] [--yes]`
 
@@ -250,7 +253,8 @@ does not ask; `--dry-run` only counts):
 | Crates kept for the next builds, build logs | | ✓ |
 
 Packages you asked for, versions kept side by side and files FERRO did not create are
-never touched. `--json` gives the plan and the space freed.
+never touched. A dependency that stays is said with the reason, as `autoremove` does.
+`--json` gives the plan and the space freed.
 
 ## `ferro policy show | test [--file f] | apply <file> [--force] | clear`
 
@@ -326,7 +330,14 @@ nor `ferro rollback` of one of the last 20 operations (the version an installati
 replaced, a removed package). `--all` also removes the cached artifacts of installed
 packages (they are downloaded again if needed, as long as they are still published).
 `--dry-run` shows what would go and the space it would free. What an operation that could
-not be put right yet left stays, and so does what is in `~/.ferro/recovered`.
+not be put right yet left stays, and so does what is in `~/.ferro/recovered`. On a full
+disk, it makes room even if the history cannot be written: the operation it put back in
+order is then closed by a later command, and it says so.
+
+A dry run, of this command or of another, changes nothing, not even what an interruption
+left. Only FERRO's log, its lock and its copy of Homebrew's catalog may be written. The
+database of a FERRO older than 0.34 is brought up to date by the first command, whatever
+it is.
 
 ## `ferro cache info|list|clean|clear`
 
@@ -413,7 +424,9 @@ before it is added, before a refresh replaces it, and each time FERRO reads it:
 `ferro tap verify <name>` checks it now and shows the keys that signed it, the
 version, the date of signing and the expiry. With `ferro config set security.require_signatures true`,
 registries without a key are not used at all, and `tap add` asks for `--key`. The
-official registry is part of the `ferro` binary: it is as trustworthy as the binary.
+official registry needs no key: the catalog embedded in `ferro` is as trustworthy as the
+binary, and the one [`ferro update`](#the-official-catalog) downloads is signed as the
+binary is. `ferro tap verify official` checks the file and its signature now.
 
 To publish a signed registry:
 
@@ -538,11 +551,44 @@ overwrites one), and prints its public key, `ed25519:` and 64 hexadecimal charac
 
 ## `ferro update [registry]`
 
-Refreshes the registries added with `ferro tap add` (all of them, or one): Git and
+Refreshes [the official catalog](#the-official-catalog) and the registries added with
+`ferro tap add` (all of them, or one; `ferro update official` for the first alone): Git and
 archive registries are fetched again, local ones are read again. A registry that
 cannot be refreshed keeps its previous formulas, and the command fails after
-refreshing the others. It then says how many packages can be upgraded. The official
-registry comes with `ferro` itself: it is updated by updating FERRO.
+refreshing the others. It then says how many packages can be upgraded.
+
+### The official catalog
+
+Each `ferro` has the catalog of the day it was built. Between two versions, FERRO's CI
+publishes the catalog alone, next to the binaries (at the addresses of
+[`ferro self update`](#ferro-self-update---check---force---yes), `FERRO_DOWNLOAD_URL`
+included), and `ferro update` takes it if it is newer:
+
+```
+$ ferro update
+Refreshing the registries...
+✓ official     123 formula(s), published on 2026-12-23
+```
+
+It takes the place of the whole embedded catalog, once
+[everything that is checked](../security/README.md#what-is-verified-today) holds. If anything
+fails (no network, a signature that is not the one of FERRO's CI, an older catalog), the
+one in use stays, `ferro update` says why and goes on: this alone never makes it fail.
+`ferro self update` brings a `ferro` with its own catalog, which is used if it is newer.
+
+A formula written for a newer FERRO is not guessed at: another version of the package that
+this one can read is used, or the embedded one, and `ferro update`, `ferro tap info
+official` and `ferro doctor` name it.
+
+`ferro tap info official` tells which catalog is in use, its number, its date and where it
+comes from. It is kept in `~/.ferro/catalog/`: without that directory, the embedded one is
+used again. The setting `registry.official` chooses:
+
+| `registry.official` | |
+|---|---|
+| `auto` (default) | The newer of the two. A `ferro` that FERRO's CI did not build (`cargo install`, for instance) does not know how old its own is: it uses it, and asks for nothing |
+| `published` | The one published, for these too: it is taken as newer than the one embedded |
+| `embedded` | The one embedded: `ferro update` asks for nothing |
 
 ## `ferro bundle`
 
@@ -844,35 +890,51 @@ nothing of anybody.
 ```
 less 710 (Homebrew), asked for
     CVE-2026-145754     medium    less before 713 mishandles escape sequences. less -R is intended to…
-        corrected in 713; there is no newer version here
-sqlite 3.55.0 (Homebrew), there because git → curl → openldap → util-linux → sqlite
-    CVE-2026-154740     high      SQLite through 3.55.0 Heap Buffer Overflow via FTS5 fts5MergePrefixLists()
-        in the versions up to 3.55.0 at least; there is no newer version here
-Checked in part: of the vulnerabilities known of their projects, at any version, those it cannot be told whether this version has
-    less 710 (Homebrew): 1 of 5 (the version that corrects them is not given)
-    xz 5.8.5 (Homebrew): 3 of 6 (for 2 of them, the version that corrects them is not given)
-    The most frequent reason is given; `--json` has the one of each.
+        said to be corrected in 713, which nothing proves; there is no newer version here
+    not known: 3 of 5, mostly the project does not confirm that they are corrected
+openssl@4 4.1.1 (Homebrew), there because git → openssl@4
+    CVE-2026-120664     high      Quadratic RFC 3779 Path Validation Cost on Non-Canonical IPAddrBlocks…
+        corrected in 4.1.2; there is no newer version here
+    not known: 191 of 210, mostly they are corrected in other branches
+Checked in part: how many of the vulnerabilities of their project, at any version, they may have or not (`--json` tells which, and why)
+    curl 8.24.0 (Homebrew): 253 of 272, mostly they are corrected in other branches
+    xz 5.8.5 (Homebrew): 4 of 6, mostly the version that corrects them is not given
 Not checked: nothing can be said about these
     no public project is known that has its versions: bzip2, readline
-    the service has no entry about its project, at any version: libxcrypt
-17 package(s) checked: 12 vulnerabilities known, in 5 of them. 17 checked in part: 627 vulnerabilities they may have or not. 10 not checked.
-From https://api.osv.dev, asked on 2026-12-23 14:07:39 UTC.
+    the service knows no vulnerability of its project, at any version: libxcrypt
+    none of the entries about its project tells whether its version has it: brotli, git, zstd
+9 package(s) checked: 18 vulnerabilities known, in 6 of them. 9 checked in part: 637 vulnerabilities they may have or not. 20 not checked.
+From https://api.osv.dev, asked on 2026-12-23 19:41:58 UTC.
 ```
 
-Each vulnerability has its identifier (the CVE when there is one; the others, GHSA or
-OSV, are in `--json`), its severity, a line of summary, the version that corrects it when
-that version is itself judged not to have it, what is known of the newer version there
-is, and why the package is there when nobody asked for it. A newer version may have it
-or not: "whether the upgrade to 5.8.5 has it is not known" (`corrected_by_upgrade` is
-`null` in `--json`). A package that `ferro upgrade` would not move, because it is pinned,
-disabled or refused by a policy, is said to stay at its version (`held`), and is left out
-of the command advised at the end. The severity is the word the entry gives, or else the
-one the CVSS specification gives to the vector of the entry; without either, it is
-`not rated`.
+What is affected comes first; of the other packages, one line each at most. The
+vulnerabilities on which the sources disagree are named when they are three or fewer, and
+else counted ("their sources disagree on CVE-2026-22816, CVE-2026-22865"), also for a
+package that is not checked: a page of the project often settles one. Each
+vulnerability has its identifier (the CVE when there is one; the others, GHSA or OSV, are
+in `--json`), its severity, a line of summary, and the version that corrects it when that
+version is itself proved not to have it (`fixed`). When none is, those that are given are
+told as such: "said to be corrected in 713, which nothing proves" (`said_fixed`). Then
+comes what is known of the newer version there is. It may have it or not: "whether the
+upgrade to 5.8.5 has it is not known" (`corrected_by_upgrade` is `null`, and
+`upgrade_is_said_to` is `true` when that version is not older than a correction that is
+said). The severity is the word the entry gives, or else the one the CVSS specification
+gives to the vector of the entry; without either, it is `not rated`.
+
+The command advised at the end names the packages an upgrade corrects, and apart those it
+is only said to. A package of Homebrew is written `homebrew/jq` there (`called`) when
+FERRO has a `jq` of its own, since `jq` alone is FERRO's. A package that `ferro upgrade`
+would not move, because it is pinned, disabled or refused by a policy, is said to stay at
+its version (`held`), and is not in that command. Neither is an old version kept beside
+the one in use, which no upgrade replaces: what removes it is said (`ferro brew cleanup`,
+or `ferro uninstall jq@1.7.1` for one of FERRO).
+
+RustSec also has entries that are no vulnerabilities: a crate is `unmaintained`, a part of
+it is `unsound`. They are told apart (`notices`), and do not change the exit code.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | Nothing is known against what was checked. Packages may not have been, or only in part: see `not_checked` and `checked_in_part` in `--json` |
+| `0` | No vulnerability is known of what was checked; there may be notices. Packages may not have been, or only in part: see `not_checked` and `checked_in_part` in `--json` |
 | `1` | It could not be done (no network, an answer that cannot be read, a package that is not installed): nothing is said |
 | `3` | Vulnerabilities are known |
 
@@ -893,12 +955,13 @@ answer in which something could not be read is not kept. They do not count in th
 the cache of artifacts (`cache.max_size_mb`); `ferro cache clear` removes them.
 
 **A package that is not checked is said not to be**, with the reason (`reason` in
-`--json`): no public project is known that has its versions; the service has no entry
-about its project, at any version, which may mean that nobody follows it; none of its
+`--json`): no public project is known that has its versions; the service knows no
+vulnerability of its project, at any version, which may mean that nobody follows it; none of its
 entries tells whether this version has it; its receipt is damaged, and nothing else says
 where it comes from. When Homebrew is turned off, the command says that its packages
-were not looked at (`homebrew` in `--json`). A Homebrew FERRO does not use, because it is
-of another user or for another processor, is read all the same; when it cannot be, the
+were not looked at (`homebrew` in `--json`). Every other Homebrew of the machine is read
+too: one of another user or for another processor, and one FERRO could use but does not,
+such as `/usr/local` on a Mac that has `/opt/homebrew`. When one cannot be read, the
 command says that its packages were not looked at (`other_homebrews`).
 
 **A version is said to have a vulnerability, or not to have it, only with a proof**, which
@@ -906,41 +969,70 @@ command says that its packages were not looked at (`other_homebrews`).
 
 - It **has it** (`vulnerabilities`) when an entry lists that very version (`listed`), or
   gives a range that holds it (`within`, with who gives the range: the project, another
-  advisory, the NIST, or the text of the entry).
-- It **does not have it** (`clear`) when everything the entries say of the project was
-  read, and all of it leaves the version out: it comes at or after a correction of its
-  own branch (`corrected_in`), or before the start the project itself gives
-  (`before_start`). That a version is in no list proves nothing.
-  When a project corrects its branches apart, a version of a branch its entry does not
-  name is not said to be free of the vulnerability, even when it comes after all the
-  corrections given: some entries forget a branch. Django corrected CVE-2026-15830 in
-  5.2.18, 6.0.9 and 6.1.2, and its entry leaves the last one out.
+  advisory, the NIST, or the text of the entry), and no other source ends its own range on
+  the branch of this version. Against the project, only the project does that.
+- It **does not have it** (`clear`) when all of this holds:
+  1. the project itself, or the advisory it published, gives a correction on the branch
+     of this version, and the version is that one or a later one (`corrected_in`); or it
+     says that the vulnerability came later in that branch (`before_start`);
+  2. no source, whichever it is, has the version in a list or in a range, nor the
+     correction that is the proof;
+  3. everything the entries say of the vulnerability was understood.
 - Else it is **unknown** (`undecided`), for one of these reasons:
 
 | Reason in `--json` | What it means |
 |---|---|
 | `no_correction` | The entry says "up to 1.2", and not which version corrects it |
+| `not_confirmed` | It is said to be corrected, by others than the project |
 | `other_branches` | The project corrects its branches apart, and nothing is said of this one |
 | `commits_only` | The corrections are commits: which versions have them is not said |
 | `robots` | Only OSS-Fuzz reports it, for the versions it tried |
-| `not_read` | A part of the entry is not understood |
-| `start_not_confirmed` | Somebody else than the project says that it started later |
-| `disagreement` | One source accuses the version, a better one does not |
+| `not_read` | A part of the entry is not understood, or one source says both that this version has it and that it was corrected before it |
+| `start_not_confirmed` | It is said to have started later, by others than the project; or by the project, which gives there the first version of a branch, or says that older ones were not looked at |
+| `disagreement` | One source says that this version has it, or that its correction does; another one ends its range before it, on its branch. `sides` tells who says what |
 | `other_numbers` | The numbers may be those of another product |
 | `list_only`, `nothing_stated` | Versions are listed, and may not be all; or none is given |
 
-When two sources disagree, the word of the project, or of an advisory, is enough to say
-that a version has it, never to say that it has not.
+The NIST, Bitnami, the distributions, other advisories and robots can accuse a version;
+they never clear it. At most, one that ends its range on the branch of the version makes
+the wider range of another one doubtful, and the version is unknown. The word
+of the project is an advisory in its own repository on GitHub, or an entry of the
+authority that numbers its vulnerabilities (`openssl` for OpenSSL, not for Node.js). That
+a version is in no list proves nothing: no entry of OSV says that its list is whole.
 
-Unknown is frequent, and says nothing against a package: most of these entries are old.
-Of the vulnerabilities known of the 200 packages of Homebrew installed the most, at their
-newest version, about 8 in 10 are unknown. 106 of these packages are checked, 80 of them
-in part, and 45 of the 123 of FERRO's own registry.
+Two cases show why. Django gave corrections from 5.2 on, and wrote that older series "were
+not evaluated and may also be affected": 5.1 is unknown. It corrected CVE-2026-15830 in
+5.2.18, 6.0.9 and 6.1.2, and its entry leaves the last one out: 6.1.1 is unknown, though
+it comes after 6.0.9.
+
+**When the sources disagree**, `sides` in `--json` gives the version they disagree on
+(`about`: this one, or the correction that would have cleared it) and what each says of
+it, in `affected` and `not_affected`: the entry, who says it (`by`: `project`, `advisory`,
+`nist`, `bitnami`, the `text` of the entry or its `list` of versions) and its range.
+Neither side is always the right one:
+
+- CVE-2026-7210, for Python 3.12.16. The NIST has every version before 3.13.14; Bitnami
+  ends the range of 3.12 at 3.12.14, and so does the changelog of Python.
+- CVE-2025-12781, for Python 3.13.18. The NIST ends the range at 3.13.10; Bitnami has every
+  version before 3.15.0. What the project published deprecates the behavior and does not
+  change it: 3.13.18 still has it.
+- CVE-2026-27876, for Grafana 10.0.0. The NIST has every version before 11.6.0, which are
+  those that do not have it: Grafana says "11.6.0 to 11.6.14", and that "11.5 and below are
+  not affected".
+- CVE-2026-9256, for nginx 1.24.0. Bitnami ends the range there; the NIST goes on to
+  1.30.2, and nginx.org says that 1.24.0 is vulnerable.
+
+**Unknown is the most frequent answer**, and says nothing against a package: most of these
+entries are old, and what clears them is often the word of the NIST alone. Of the
+vulnerabilities known of the 200 packages of Homebrew installed the most, at their newest
+version, about 9 in 10 are unknown. 64 of these packages are checked, 54 of them in part,
+and 35 of the 123 of FERRO's own registry.
 
 **The totals of `--json`** count each package once: `checked` is the sum of `vulnerable`,
 `checked_in_part` and `nothing_known`, and `not_checked` has the others.
 `with_entries_not_compared` counts the packages checked of which something is unknown,
-those that are vulnerable included. For a package, `known` is the number of
+those that are vulnerable included, and `with_notices` those that have a notice. For a
+package, `known` is the number of
 vulnerabilities of its project, `not_compared` how many are unknown, and `unreadable` how
 many answers were no entries.
 
@@ -948,9 +1040,9 @@ What the answer is worth depends on the entries, which are not all precise:
 
 - A vulnerability nobody described yet, or not in OSV, is not found; nor is one of a
   library copied into a package, or of the packages a language installs (npm, pip).
-- When a project keeps old branches and an entry names only the correction of the newest,
-  the old branch (`python@3.12`) is listed even if it was corrected too. So is a version
-  from before the vulnerability, when the entry does not say since when.
+- When a project keeps old branches and all the entries name only the correction of the
+  newest, the old branch is listed even if it was corrected too. So is a version from
+  before the vulnerability, when no entry says since when.
 - Which branches a project has is seen in its entries: a project that never gave the
   corrections of two branches is taken to have one.
 - OSV files an entry about several repositories under one of them only. FERRO asks about
@@ -961,6 +1053,8 @@ What the answer is worth depends on the entries, which are not all precise:
 - A program written in Rust or for Node.js may have entries under its name in the
   registry of its language. When FERRO does not know that name, it says that nothing was
   asked there (`not_asked`). It does not say it of programs written in Python.
+- `gdb` is not compared: the entries of the repository it shares with binutils have the
+  numbers of binutils.
 - The applications (casks) of a Homebrew that FERRO does not use are not listed.
 - What a patch of the Homebrew formula corrects is left out, when the formula says so
   (`patched` in `--json`).
@@ -1251,7 +1345,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | leftovers | directories of packages FERRO no longer has, service files of packages that are gone | removed |
 | disk | space left where FERRO lives (under 1 GB: warning, under 200 MB: failure) | advice (`ferro cleanup --all`) |
 | transactions | operations that never finished, leftovers in `tmp/` | `ferro cleanup` |
-| recovered | files an interruption left that could not be put back, kept in `~/.ferro/recovered` | advice (they are yours to look at) |
+| recovered | files an interruption left that could not be put back, or that `install --force` took the place of, kept in `~/.ferro/recovered` | advice (they are yours to look at) |
 | build tools, build isolation, services, cache | what builds and services need | advice |
 
 `--fix` shows every correction FERRO can apply, asks once (`--yes` does not ask),
@@ -1272,7 +1366,9 @@ FERRO is never replaced.
 ## `ferro why <package> [--tree | --reverse]`
 
 Why a package is installed: asked for or as a dependency, when and by which
-operation, its pin, what needs it directly, each chain from a package you asked for
+operation, its pin, what needs it directly, whether anything you asked for needs it
+(if not, `ferro autoremove` removes it, or the reason why it stays), each chain from a
+package you asked for, or that nothing needs any more,
 down to it (`git → curl → openssl`; for a package of Homebrew, the shortest from each,
 applications included), what it needs, every installed package its
 removal would break, where it comes from (registry, signature, origin, attestation)
@@ -1308,7 +1404,7 @@ whatever its length. What stands out follows, if there is something:
 | Part | What it holds |
 |---|---|
 | Shared | The packages that several others need directly, the most needed first |
-| Nothing needs them any more | What `ferro autoremove` removes, the same list (nothing of a Homebrew that FERRO [does not take care of](../homebrew/README.md)) |
+| Nothing needs them any more | What `ferro autoremove` removes, the same list, then what it leaves and why (nothing of a Homebrew that FERRO [does not take care of](../homebrew/README.md)) |
 | Not installed | What an installed package needs and that is not there |
 | At a version that is not accepted | A requirement (`library <2`) the installed version does not meet |
 | In a circle | Packages that need each other |
@@ -1434,6 +1530,7 @@ ferro config path
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
 | `homebrew.bottles` | Homebrew's | Where its compiled packages are downloaded from |
+| `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
@@ -1532,7 +1629,8 @@ formula is left as it was and the reason is shown. `--check` only says which for
 release. A formula published anywhere else is left as it is. The CI runs
 it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
 the packages that changed are installed and run, then committed to `dev`, whose CI
-tests the four platforms before the new catalog reaches `master`.
+tests the four platforms before the new catalog reaches `master` and is published for
+[`ferro update`](#the-official-catalog).
 
 ## `ferro self update [--check] [--force] [--yes]`
 
@@ -1555,6 +1653,16 @@ says it is the version announced. The binary in use is then replaced in one step
 rename); the one it replaces is kept next to it as `ferro.previous`. A published
 version older than this one, or the same, is not installed unless `--force`.
 
+It works whatever the state of the installation, which it does not open: a FERRO older
+than the database, which refuses it everywhere else, can always go forward again. (0.40
+and those before cannot: put `ferro.previous`, the newer one, back in its place.) When
+the published FERRO would refuse the database here or of a profile, or changes it so
+that this one would refuse it, it is said before anything is replaced, with `--check`
+too, and `--json` has `refuses_database` and `no_way_back`. The databases of 0.34 and
+later are the same for all of them: going back as far as 0.34 loses nothing but what
+packages built from source were built with, for those installed again meanwhile (`ferro
+reproduce` then has no record to compare with).
+
 ## `ferro completions <shell>`
 
 Prints the completion script of `bash`, `zsh`, `fish`, `elvish` or `powershell`:
@@ -1571,7 +1679,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | Variable | Effect |
 |---|---|
 | `FERRO_HOME` | The directory FERRO uses, instead of `~/.ferro` |
-| `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of GitHub Pages and its mirror |
+| `FERRO_DOWNLOAD_URL` | Where `ferro self update` and `install.sh` download FERRO, and `ferro update` the official catalog, instead of GitHub Pages and its mirror |
 | `FERRO_HOMEBREW` | `0`: without the packages of Homebrew, as `homebrew.enabled = false` |
 | `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global` |
 | `SOURCE_DATE_EPOCH` | The date `ferro sbom` writes instead of now (seconds since 1970) |

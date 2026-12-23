@@ -352,7 +352,13 @@ Rotations are numbered from 1 without a gap and applied in order; see
 [`registry/official/`](../../registry/official) is embedded in the `ferro` binary:
 a fresh FERRO knows these packages without a network. Every formula there is checked
 by the tests, has a binary for the four platforms, and the CI installs and runs each
-of them on each platform. The other registries are refreshed with `ferro update`.
+of them on each platform. The same catalog is then published on its own: `ferro update`
+takes [the newest one](../commands/README.md#the-official-catalog), without a new `ferro`.
+
+A FERRO already installed reads the catalogs to come. A formula with a field or a `schema`
+it does not know is left out, that one alone, and another version of the package takes its
+place if there is one: the change must be understood by a released FERRO before the formulas
+of packages people already have use it.
 
 ## Provenance
 

@@ -332,6 +332,7 @@ impl Ferro {
             self.paths.bin(),
             self.paths.packages(),
             self.paths.root.join("registries"),
+            self.paths.catalog(),
         ];
         for directory in &roots {
             use std::os::unix::fs::PermissionsExt;

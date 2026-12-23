@@ -31,6 +31,7 @@ use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
 use crate::graph::Names;
+use crate::maintain::Left;
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
@@ -1398,12 +1399,63 @@ impl Ferro {
             .collect())
     }
 
+    /// Removes them. One that cannot be removed stays, with what it needs, and the others
+    /// go all the same.
+    pub fn brew_autoremove(&mut self) -> Result<(Vec<Installed>, Vec<Left>), Error> {
+        let (mut removed, mut left) = (Vec::new(), Vec::new());
+        if self.brew_orphans()?.is_empty() {
+            return Ok((removed, left));
+        }
+        self.lock()?;
+        let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let mut waiting = self.brew_orphans()?;
+        let names: Vec<String> = waiting.iter().map(|p| p.keg.name.clone()).collect();
+        let _locks = survey::locked(&place.prefix, &names)?;
+        let index = self.brew_known()?;
+        let needs: HashMap<String, Vec<String>> = waiting
+            .iter()
+            .map(|p| (p.keg.name.clone(), place.prefix.dependencies(p)))
+            .collect();
+        let needs = |one: &str, other: &str| {
+            one != other
+                && needs
+                    .get(one)
+                    .is_some_and(|all| all.iter().any(|n| n == other))
+        };
+        while !waiting.is_empty() {
+            // What needs the others goes before them.
+            let free = |name: &str| !waiting.iter().any(|p| needs(&p.keg.name, name));
+            let next = waiting.iter().position(|p| free(&p.keg.name));
+            let package = waiting.remove(next.unwrap_or_default());
+            let name = &package.keg.name;
+            let by = left.iter().find(|stays: &&Left| needs(&stays.name, name));
+            let reason = match by {
+                Some(by) => format!("{} needs it, and stays", by.name),
+                None => match self.brew_remove(&place, &package.keg, index.as_ref()) {
+                    Ok(()) => {
+                        removed.push(package);
+                        continue;
+                    }
+                    Err(error) => error.to_string(),
+                },
+            };
+            left.push(Left {
+                name: name.clone(),
+                version: package.keg.version.clone(),
+                reason,
+                failed: true,
+            });
+        }
+        Ok((removed, left))
+    }
+
     /// Removes the versions kept to go back to; returns what they were.
     pub fn brew_cleanup(&mut self, dry_run: bool) -> Result<Vec<(String, String)>, Error> {
         if dry_run {
-            self.hold()?;
+            self.hold_to_look()?;
         } else {
-            self.lock()?;
+            self.lock_to_clean()?;
         }
         let place = self.brew_place()?;
         // No package at all: the prefix may not even be possible to write in.
