@@ -33,6 +33,7 @@ pub fn run(ferro: &Ferro, packages: &[String], out: &Output) -> Result<ExitCode,
             "vulnerable": vulnerable,
             "checked_in_part": part,
             "nothing_known": clear,
+            "with_notices": report.packages.iter().filter(|p| !p.notices.is_empty()).count(),
             "with_entries_not_compared": report.packages.iter().filter(|p| is_partial(p)).count(),
             "not_checked": skipped,
             "packages": report.packages,
@@ -41,15 +42,8 @@ pub fn run(ferro: &Ferro, packages: &[String], out: &Output) -> Result<ExitCode,
         for package in report.with(VulnerabilityStatus::Vulnerable) {
             show(package, out);
         }
-        let doubtful = report.packages.iter().filter(|p| !p.to_confirm.is_empty());
-        for (at, package) in doubtful.enumerate() {
-            if at == 0 {
-                out.line("Reported by robots (OSS-Fuzz) and confirmed by nobody:");
-            }
-            let ids: Vec<&str> = package.to_confirm.iter().map(|f| f.id.as_str()).collect();
-            out.line(&format!("    {}: {}", title(package), ids.join(", ")));
-        }
-        in_part(&report, out);
+        rest(&report, out);
+        notices(&report, out);
         not_checked(report.with(VulnerabilityStatus::NotChecked), out);
         for line in summary(&report, vulnerable, vulnerable + clear + part, skipped) {
             out.line(&line);
@@ -96,14 +90,19 @@ fn show(package: &Checked, out: &Output) {
         ));
         out.line(&format!("        {}", correction(finding, package)));
     }
-    if let Some(held) = &package.held {
-        out.line(&format!("    it stays at this version: {held}"));
+    match &package.held {
+        Some(held) if package.beside => out.line(&format!("    {held}")),
+        Some(held) => out.line(&format!("    it stays at this version: {held}")),
+        None => {}
     }
     if !package.patched.is_empty() {
         out.line(&format!(
             "    corrected by a patch of its formula: {}",
             package.patched.join(", ")
         ));
+    }
+    if let Some(unknown) = unknown(package) {
+        out.line(&format!("    not known: {unknown}"));
     }
 }
 
@@ -119,21 +118,37 @@ fn shortened(text: &str, limit: usize) -> String {
 
 /// Which version corrects it, and whether it can be had here.
 fn correction(finding: &Finding, package: &Checked) -> String {
+    let mut line = match (&finding.fixed, &finding.last_affected) {
+        (Some(fixed), _) => format!("corrected in {fixed}"),
+        (None, _) if !finding.said_fixed.is_empty() => {
+            // The next ones are enough: `--json` has them all.
+            let mut said = finding.said_fixed.clone();
+            if said.len() > 3 {
+                said.truncate(3);
+                said.push("…".to_owned());
+            }
+            format!(
+                "said to be corrected in {}, which nothing proves",
+                said.join(", ")
+            )
+        }
+        (None, Some(last)) => format!("in the versions up to {last} at least"),
+        (None, None) => "no version is known to correct it".to_owned(),
+    };
+    if package.beside {
+        return line;
+    }
     let what = match package.held {
         Some(_) => "version",
         None => "the upgrade to",
     };
-    let upgrade = match (&package.available, finding.corrected_by_upgrade) {
-        (None, _) => "there is no newer version here".to_owned(),
-        (Some(version), Some(true)) => format!("{what} {version} does not have it"),
-        (Some(version), Some(false)) => format!("{what} {version} still has it"),
-        (Some(version), None) => format!("whether {what} {version} has it is not known"),
-    };
-    match (&finding.fixed, &finding.last_affected) {
-        (Some(fixed), _) => format!("corrected in {fixed}; {upgrade}"),
-        (None, Some(last)) => format!("in the versions up to {last} at least; {upgrade}"),
-        (None, None) => format!("the version that corrects it is not given; {upgrade}"),
-    }
+    line.push_str(&match (&package.available, finding.corrected_by_upgrade) {
+        (None, _) => "; there is no newer version here".to_owned(),
+        (Some(version), Some(true)) => format!("; {what} {version} does not have it"),
+        (Some(version), Some(false)) => format!("; {what} {version} still has it"),
+        (Some(version), None) => format!("; whether {what} {version} has it is not known"),
+    });
+    line
 }
 
 /// Whether some of what is known of a package that was checked could not be compared.
@@ -141,49 +156,68 @@ fn is_partial(package: &Checked) -> bool {
     package.status != VulnerabilityStatus::NotChecked && package.is_partial()
 }
 
-/// The packages of which something could not be compared: "nothing known" would not be
-/// true of them.
-fn in_part(report: &ferro_core::Vulnerabilities, out: &Output) {
-    let mut first = true;
-    let mut shortened = false;
-    for package in report.packages.iter().filter(|p| is_partial(p)) {
-        if first {
-            out.line(&out.paint_bold(
-                "Checked in part: of the vulnerabilities known of their projects, at any version, \
-                 those it cannot be told whether this version has",
-            ));
-            first = false;
-        }
-        let mut parts = Vec::new();
-        if package.not_compared > 0 {
-            let (left, known) = (package.not_compared, package.known);
-            let mut part = format!("{left} of {known}");
-            match main_reason(package) {
-                Some((why, count)) if count == left => {
-                    part.push_str(&format!(" ({})", why.as_str()));
-                }
-                Some((why, count)) => {
-                    shortened = true;
-                    part.push_str(&format!(" (for {count} of them, {})", why.as_str()));
-                }
-                None => {}
-            }
-            parts.push(part);
-        }
-        if package.unreadable > 0 {
-            let unreadable = package.unreadable;
-            parts.push(format!("{unreadable} entries that could not be read"));
-        }
-        if !package.not_asked.is_empty() {
-            parts.push(format!(
-                "its name in {} is not known, so nothing was asked there",
-                package.not_asked.join(" and ")
-            ));
-        }
-        out.line(&format!("    {}: {}", title(package), parts.join("; ")));
+/// What is not known of a package that was checked, on one line.
+fn unknown(package: &Checked) -> Option<String> {
+    let mut parts = Vec::new();
+    if package.not_compared > 0 {
+        let (left, known) = (package.not_compared, package.known);
+        parts.push(match main_reason(package) {
+            Some((why, count)) if count == left => format!("{left} of {known}, {}", why.as_str()),
+            Some((why, _)) => format!("{left} of {known}, mostly {}", why.as_str()),
+            None => format!("{left} of {known}"),
+        });
     }
-    if shortened {
-        out.line("    The most frequent reason is given; `--json` has the one of each.");
+    if package.unreadable > 0 {
+        let unreadable = package.unreadable;
+        parts.push(format!("{unreadable} entries that could not be read"));
+    }
+    if !package.not_asked.is_empty() {
+        parts.push(format!(
+            "its name in {} is not known, so nothing was asked there",
+            package.not_asked.join(" and ")
+        ));
+    }
+    if !package.to_confirm.is_empty() {
+        let ids: Vec<&str> = package.to_confirm.iter().map(|f| f.id.as_str()).collect();
+        parts.push(format!(
+            "reported by robots and confirmed by nobody: {}",
+            ids.join(", ")
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// The other packages of which something is not known, one line each: "nothing known"
+/// would not be true of them.
+fn rest(report: &ferro_core::Vulnerabilities, out: &Output) {
+    let checked = report.packages.iter().filter(|p| {
+        !matches!(
+            p.status,
+            VulnerabilityStatus::Vulnerable | VulnerabilityStatus::NotChecked
+        )
+    });
+    let lines = checked.filter_map(|p| Some(format!("    {}: {}", title(p), unknown(p)?)));
+    for (at, line) in lines.enumerate() {
+        if at == 0 {
+            out.line(&out.paint_bold(
+                "Checked in part: how many of the vulnerabilities of their project, at any \
+                 version, they may have or not (`--json` tells which, and why)",
+            ));
+        }
+        out.line(&line);
+    }
+}
+
+/// What is said of the packages that is no vulnerability.
+fn notices(report: &ferro_core::Vulnerabilities, out: &Output) {
+    let packages = report.packages.iter().filter(|p| !p.notices.is_empty());
+    for (at, package) in packages.enumerate() {
+        if at == 0 {
+            out.line(&out.paint_bold("Notices, which are not vulnerabilities"));
+        }
+        let notices = package.notices.iter();
+        let notices: Vec<String> = notices.map(|n| format!("{} ({})", n.kind, n.id)).collect();
+        out.line(&format!("    {}: {}", title(package), notices.join(", ")));
     }
 }
 
@@ -202,7 +236,12 @@ fn main_reason(package: &Checked) -> Option<(Unknown, usize)> {
 
 fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
     let mut reasons: BTreeMap<NotChecked, Vec<String>> = BTreeMap::new();
+    let mut not_asked: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for package in packages {
+        for registry in &package.not_asked {
+            let names = not_asked.entry(registry.clone()).or_default();
+            names.push(package.name.clone());
+        }
         if let Some(reason) = package.reason {
             reasons
                 .entry(reason)
@@ -217,6 +256,14 @@ fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
     for (reason, mut names) in reasons {
         names.dedup();
         out.line(&format!("    {}: {}", reason.as_str(), names.join(", ")));
+    }
+    for (registry, mut names) in not_asked {
+        names.dedup();
+        out.line(&format!(
+            "    among them, those whose name in {registry} is not known, so nothing was asked \
+             there: {}",
+            names.join(", ")
+        ));
     }
 }
 
@@ -297,23 +344,27 @@ fn summary(
     lines
 }
 
-/// The command that corrects what can be.
+/// The commands that correct what can be.
 fn advise(report: &ferro_core::Vulnerabilities, out: &Output) {
-    let mut names: Vec<&str> = report
-        .with(VulnerabilityStatus::Vulnerable)
-        .filter(|p| !p.beside && p.held.is_none())
-        .filter(|p| {
-            p.vulnerabilities
-                .iter()
-                .any(|f| f.corrected_by_upgrade == Some(true))
-        })
-        .map(|p| p.name.as_str())
-        .collect();
-    names.dedup();
-    if !names.is_empty() {
-        out.hint(&format!(
-            "To correct some: `ferro upgrade {}`",
-            names.join(" ")
-        ));
+    let packages = report.with(VulnerabilityStatus::Vulnerable);
+    let packages: Vec<&Checked> = packages.filter(|p| !p.beside && p.held.is_none()).collect();
+    let some = |package: &Checked, is_one: fn(&Finding) -> bool| {
+        package.vulnerabilities.iter().any(is_one)
+    };
+    let (sure, others): (Vec<&Checked>, Vec<&Checked>) = packages
+        .into_iter()
+        .partition(|p| some(p, |f| f.corrected_by_upgrade == Some(true)));
+    let said = others
+        .into_iter()
+        .filter(|p| some(p, |f| f.upgrade_is_said_to));
+    for (what, packages) in [
+        ("To correct some", sure),
+        ("Said to correct some, which nothing proves", said.collect()),
+    ] {
+        let mut names: Vec<&str> = packages.iter().map(|p| p.called.as_str()).collect();
+        names.dedup();
+        if !names.is_empty() {
+            out.hint(&format!("{what}: `ferro upgrade {}`", names.join(" ")));
+        }
     }
 }

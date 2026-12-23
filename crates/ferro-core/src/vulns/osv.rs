@@ -25,7 +25,7 @@ pub const FRESH: i64 = 24 * 3600;
 /// How long one stays on the disk.
 const KEPT: i64 = 30 * 24 * 3600;
 /// Changes with what is written in the cache.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 /// How many questions fit in one request, and how many requests are made at a time.
 const BATCH: usize = 1000;
 const PARALLEL: usize = 8;
@@ -280,6 +280,8 @@ impl Service<'_> {
             .collect();
         // By their place among the names, with the page to ask for.
         let mut some = BTreeMap::new();
+        // Those it listed entries of.
+        let mut announced = BTreeSet::new();
         let mut received = 0;
         self.post("/v1/querybatch", batches, &mut received, |batch, answer| {
             let from = batch * BATCH;
@@ -291,6 +293,9 @@ impl Service<'_> {
                 let page: Page<'_> = serde_json::from_str(text.get()).map_err(|e| e.to_string())?;
                 if !page.is_empty() {
                     some.insert(from + count, String::new());
+                }
+                if page.vulns.0 > 0 {
+                    announced.insert(from + count);
                 }
                 count += 1;
                 let fits = count <= asked;
@@ -323,8 +328,10 @@ impl Service<'_> {
                     let name = asked[place].0;
                     let page: Page<'_> =
                         serde_json::from_slice(answer).map_err(|e| self.unreadable(e))?;
-                    // It said that there is something about it, or that more follows.
-                    if page.is_empty() {
+                    // The last page may be empty: it cuts an answer when its time is over,
+                    // without knowing whether more follows. The first one is not, when it
+                    // listed something.
+                    if page.is_empty() && asked[place].1.is_empty() && announced.contains(&name) {
                         return Err(self.unreadable("what it announced is missing"));
                     }
                     if let Some(entries) = page.vulns.1 {

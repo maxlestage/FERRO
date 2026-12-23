@@ -1,5 +1,5 @@
 //! What is said of versions, from answers OSV gave (recorded in December 2026, without
-//! their links).
+//! their links, but for those to the advisories of the projects).
 
 use super::bounds::{Nothing, Range, Said, Stop, names, plain};
 use super::entry::{Entry, Raw, Reading, printable};
@@ -43,13 +43,11 @@ fn says(id: &str, address: &str, expected: &[(&str, Verdict)]) {
         id,
         &Project::repository(address.trim_start_matches("https://")),
     );
-    for (version, expected) in expected {
-        assert_eq!(
-            verdict(&entry, version),
-            *expected,
-            "{id} {version}: {entry:?}"
-        );
-    }
+    let found: Vec<(&str, Verdict)> = expected
+        .iter()
+        .map(|(version, _)| (*version, judge(&[&entry], version).verdict))
+        .collect();
+    assert_eq!(found, expected, "{id}");
 }
 
 /// The entries of an answer about a project.
@@ -139,6 +137,9 @@ fn entry(id: &str, aliases: &[&str]) -> Entry {
         gaps: Vec::new(),
         foreign: Vec::new(),
         commits: false,
+        named: String::new(),
+        vague: false,
+        notice: None,
         versions: "1.0".to_owned(),
         others: String::new(),
     }
@@ -180,8 +181,10 @@ fn a_registry_of_a_language_knows_its_own_packages() {
     let known = known(&crates, entries(RIPGREP, &crates));
     let old = check(installed(&crates, "12.1.1", None), &known);
     assert_eq!(ids(&old.vulnerabilities), ["CVE-2021-3013"]);
+    // The project has published nothing about it: the others do not clear 15.1.
     let now = check(installed(&crates, "15.1.0", None), &known);
-    assert_eq!(now.status, VulnerabilityStatus::NothingKnown);
+    assert_eq!(now.status, VulnerabilityStatus::NotChecked);
+    assert_eq!(now.reason, Some(NotChecked::NoVersions));
     // The same answer says nothing of another project.
     let other = project("https://github.com/a/b");
     assert!(entries(RIPGREP, &other).is_empty());
@@ -241,13 +244,19 @@ fn a_patch_of_the_formula_corrects_the_version_it_is_in() {
     assert_eq!(patched("CVE-2000-1", None).vulnerabilities.len(), 1);
 }
 
-/// An entry about `github.com/a/tool` with this given apart, not tied to its tags.
+/// Where `github.com/a/tool` publishes its advisories.
+const PUBLISHED: &str = "https://github.com/a/tool/security/advisories/GHSA-aaaa-aaaa-aaaa";
+
+/// An entry about `github.com/a/tool` with this given apart, not tied to its tags. The
+/// project published it, as those of [`ranged`].
 fn untied(range: Value) -> Entry {
     let raw = json!({
         "id": "CVE-2026-1",
         "affected": [{ "ranges": [{ "type": "GIT", "repo": "https://github.com/a/tool" }],
                        "versions": ["0.1"] }],
-        "database_specific": { "unresolved_ranges": [{ "extracted_events": [range] }] },
+        "references": [{ "url": PUBLISHED }],
+        "database_specific": { "cna_assigner": "GitHub_M",
+                               "unresolved_ranges": [{ "extracted_events": [range] }] },
     });
     read(&raw, &project("https://github.com/a/tool")).unwrap()
 }
@@ -262,6 +271,8 @@ fn ranged(ranges: Value) -> Entry {
             "events": [{ "introduced": "0" }],
             "database_specific": { "extracted_events": ranges },
         }]}],
+        "references": [{ "url": PUBLISHED }],
+        "database_specific": { "cna_assigner": "GitHub_M" },
     });
     read(&raw, &project("https://github.com/a/tool")).unwrap()
 }
@@ -277,7 +288,7 @@ fn verdict(entry: &Entry, version: &str) -> Verdict {
 
 #[test]
 fn ranges_are_read_with_care() {
-    let range = |from: &str, kind: &str, to: &str| json!({ "source": "CPE_RANGE", "range": [{ "introduced": from }, { kind: to }] });
+    let range = |from: &str, kind: &str, to: &str| json!({ "source": "AFFECTED_FIELD", "range": [{ "introduced": from }, { kind: to }] });
     // Tags as projects write them.
     let tags = ranged(json!([range("tool-1_2_0", "fixed", "v1.3.0")]));
     for (version, expected) in [
@@ -292,13 +303,14 @@ fn ranges_are_read_with_care() {
     let letters = ranged(json!([range("1.1.1", "last_affected", "1.1.1k")]));
     assert_eq!(verdict(&letters, "1.1.1k"), Verdict::Affected);
     assert_eq!(verdict(&letters, "1.1.1w"), Verdict::Unknown);
-    // The correction of its own branch counts, unless the range starts after it.
+    // Two ends, and no start: the second may be said of 9.0 too. It accuses the versions
+    // that come before the end of their own branch, and lets none be clear.
     let branches = ranged(json!([
         range("0", "fixed", "9.0.72"),
         range("0", "fixed", "10.1.6"),
     ]));
     assert_eq!(verdict(&branches, "9.0.71"), Verdict::Affected);
-    assert_eq!(verdict(&branches, "9.0.125"), Verdict::Clear);
+    assert_eq!(verdict(&branches, "9.0.125"), Verdict::Unknown);
     // Whether 9.1 is a branch of its own is not said.
     assert_eq!(verdict(&branches, "9.1.0"), Verdict::Unknown);
     assert_eq!(verdict(&branches, "10.0.0"), Verdict::Affected);
@@ -350,13 +362,14 @@ fn what_osv_could_not_tie_to_a_tag_is_read_too() {
             ("4.1.2", OUT),
         ],
     );
-    // An advisory says "before 3.43.2", and the NIST that it starts at 3.43.0.
+    // Red Hat says "before 3.43.2", and the NIST that it starts at 3.43.0. Neither is the
+    // project.
     let sqlite = "https://github.com/sqlite/sqlite";
-    let versions = [("3.40.0", UNKNOWN), ("3.43.1", IN), ("3.43.2", OUT)];
+    let versions = [("3.40.0", UNKNOWN), ("3.43.1", IN), ("3.43.2", UNKNOWN)];
     says("CVE-2024-0232", sqlite, &versions);
     // "EIA-608 with a size of 3" is no version.
     let gstreamer = "https://gitlab.freedesktop.org/gstreamer/gstreamer";
-    let versions = [("1.24.9", IN), ("1.28.5", OUT)];
+    let versions = [("1.24.9", IN), ("1.28.5", UNKNOWN)];
     says("CVE-2024-47539", gstreamer, &versions);
     // The versions of NGINX Plus (`R36 P2`) are not those of nginx; and "all since
     // 0.6.18" is of something the entry does not name.
@@ -407,7 +420,7 @@ fn what_osv_could_not_tie_to_a_tag_may_be_a_mistake() {
 
 #[test]
 fn a_version_is_not_before_a_day() {
-    let days = ranged(json!([{ "source": "CPE_RANGE", "range": [{ "fixed": "2026.4.30" }] }]));
+    let days = ranged(json!([{ "source": "AFFECTED_FIELD", "range": [{ "fixed": "2026.4.30" }] }]));
     for (version, expected) in [("0.22.4", UNKNOWN), ("2026.4.1", IN), ("2026.5.1", OUT)] {
         assert_eq!(verdict(&days, version), expected, "{version}");
     }
@@ -467,7 +480,11 @@ fn the_portable_versions_of_openssh_are_those_of_openssh() {
         openssh,
         &[("9.8p1", IN), ("9.9p2", UNKNOWN), ("6.7p1", UNKNOWN)],
     );
-    says("CVE-2025-32728", openssh, &[("9.9p1", IN), ("10.0p1", OUT)]);
+    says(
+        "CVE-2025-32728",
+        openssh,
+        &[("9.9p1", IN), ("10.0p1", UNKNOWN)],
+    );
     says(
         "CVE-2023-51767",
         openssh,
@@ -620,7 +637,7 @@ fn a_bound_that_is_a_sentence_is_understood_or_said_not_to_be() {
     says(
         "CVE-2023-1906",
         magick,
-        &[("7.1.0-19", IN), ("7.1.1-6", OUT)],
+        &[("7.1.0-19", IN), ("7.1.1-6", UNKNOWN)],
     );
 }
 
@@ -631,7 +648,7 @@ fn a_bound_of_zero_gives_no_version() {
         says(id, gnutls, &[("3.8.9", UNKNOWN), ("3.9.0", UNKNOWN)]);
     }
     let glibc = "https://sourceware.org/git/glibc";
-    // Red Hat says "2.1 and later", which is no word of the project on 2.0.
+    // "2.1 or later" is the word of the project; but 2.1 is the first of 2.1.1, 2.1.2...
     says("CVE-2026-121757", glibc, &[("2.41", IN), ("2.0", UNKNOWN)]);
 }
 
@@ -641,7 +658,7 @@ fn an_entry_filed_under_a_copy_of_the_repository_counts() {
     says(
         "CVE-2026-73434",
         gstreamer,
-        &[("1.28.5", IN), ("1.28.6", OUT)],
+        &[("1.28.5", IN), ("1.28.6", UNKNOWN)],
     );
     for (one, other) in [
         (
@@ -696,11 +713,13 @@ fn a_version_that_is_listed_is_concerned() {
 fn a_list_of_several_repositories_is_not_of_each() {
     let of = |events: Value| {
         let ours = json!({ "type": "GIT", "repo": "https://github.com/a/tool",
-            "database_specific": { "extracted_events": [{ "source": "CPE_RANGE", "range": events }] } });
+            "database_specific": { "extracted_events": [{ "source": "AFFECTED_FIELD", "range": events }] } });
         let raw = json!({
             "id": "CVE-2026-1",
             "affected": [{ "ranges": [ours, { "type": "GIT", "repo": "https://github.com/a/b" }],
                            "versions": ["v1.22.0", "tool-1.4"] }],
+            "references": [{ "url": PUBLISHED }],
+            "database_specific": { "cna_assigner": "GitHub_M" },
         });
         read(&raw, &project("https://github.com/a/tool")).unwrap()
     };
@@ -718,7 +737,7 @@ fn a_list_of_several_repositories_is_not_of_each() {
     // Nor does it say what the commits of this one come to.
     let commit = "9b4c6e1f0a2d3b5c7e8f9a0b1c2d3e4f5a6b7c8d";
     let ranges = json!([
-        { "source": "CPE_RANGE", "range": [{ "introduced": "0" }, { "fixed": "1.3" }] },
+        { "source": "AFFECTED_FIELD", "range": [{ "introduced": "0" }, { "fixed": "1.3" }] },
         { "source": "REFERENCES", "range": [{ "introduced": "0" }, { "fixed": commit }] },
     ]);
     let raw = json!({
@@ -731,6 +750,8 @@ fn a_list_of_several_repositories_is_not_of_each() {
             ],
             "versions": ["v1.22.0"],
         }],
+        "references": [{ "url": PUBLISHED }],
+        "database_specific": { "cna_assigner": "GitHub_M" },
     });
     let both = read(&raw, &project("https://github.com/a/tool")).unwrap();
     // The version is said too: the commit is the same correction.
@@ -758,7 +779,8 @@ fn a_tag_of_another_part_of_the_repository_is_not_of_this_one() {
 
 #[test]
 fn a_letter_is_a_correction_of_its_branch() {
-    // ProFTPD: "before 1.3.10", and corrected in 1.3.9b.
+    // ProFTPD: "before 1.3.10" by an advisory, and corrected in 1.3.9b by the NIST, whose
+    // word does not clear, nor silence the other.
     let raw = json!({
         "id": "CVE-2026-53994",
         "affected": [{
@@ -770,7 +792,12 @@ fn a_letter_is_a_correction_of_its_branch() {
         }],
     });
     let entry = read(&raw, &project("https://github.com/a/b")).unwrap();
-    for (version, expected) in [("1.3.9a", IN), ("1.3.9b", OUT), ("1.3.9g", OUT)] {
+    for (version, expected) in [
+        ("1.3.9a", IN),
+        ("1.3.9b", UNKNOWN),
+        ("1.3.9g", UNKNOWN),
+        ("1.3.10", UNKNOWN),
+    ] {
         assert_eq!(verdict(&entry, version), expected, "{version}");
     }
 }
@@ -818,7 +845,7 @@ fn what_was_not_compared_is_counted() {
     let checked = check(installed(&gnutls, "3.8.9", None), &both);
     assert_eq!(checked.status, VulnerabilityStatus::NotChecked);
     assert_eq!((checked.known, checked.not_compared), (2, 2));
-    let corrected = json!([{ "source": "CPE_RANGE", "range": [{ "fixed": "3.0" }] }]);
+    let corrected = json!([{ "source": "AFFECTED_FIELD", "range": [{ "fixed": "3.0" }] }]);
     let corrected = Entry {
         id: "CVE-1".to_owned(),
         ..ranged(corrected)
@@ -895,15 +922,15 @@ fn judged(ids: &[&str], name: &str, address: &str, expected: &[(&str, Because)])
     let these: Vec<&Entry> = all.iter().copied().filter(of_these).collect();
     assert!(!these.is_empty(), "{ids:?} of {name}");
     let case = Case::new(these.clone(), Branches::of(&all));
-    for (version, expected) in expected {
-        let judgement = case.judge(version);
+    let found: Vec<(&str, Because)> = expected
+        .iter()
         // Whose word it is matters less than the range.
-        let because = match judgement.because {
-            Because::Within(statement) => within(statement.until),
-            because => because,
-        };
-        assert_eq!(because, *expected, "{name} {version}: {these:#?}");
-    }
+        .map(|(version, _)| match case.judge(version).because {
+            Because::Within(statement) => (*version, within(statement.until)),
+            because => (*version, because),
+        })
+        .collect();
+    assert_eq!(found, expected, "{ids:?} of {name}");
 }
 
 fn within(until: End) -> Because {
@@ -1002,7 +1029,7 @@ fn a_range_that_ends_before_it_starts_says_nothing() {
         "https://github.com/rclone/rclone",
         &[
             ("1.73.5", before("1.74.4")),
-            ("1.74.4", corrected("1.74.4")),
+            ("1.74.4", not(Unknown::NotConfirmed)),
         ],
     );
     judged(
@@ -1021,7 +1048,7 @@ fn of_two_corrections_of_a_branch_the_last_one_counts() {
         "https://github.com/php/php-src",
         &[
             ("8.1.31", before("8.1.32")),
-            ("8.1.32", corrected("8.1.32")),
+            ("8.1.32", not(Unknown::NotConfirmed)),
         ],
     );
 }
@@ -1032,9 +1059,10 @@ fn a_correction_is_named_only_when_it_is_judged_clear() {
     let haproxy = project("https://github.com/haproxy/haproxy");
     let all = entries(JUDGED, &haproxy);
     let case = Case::new(all.iter().collect(), Branches::of(&Vec::from_iter(&all)));
-    let fixed = case.fixed("3.4.3").unwrap();
-    assert_eq!(case.judge(&fixed).verdict, OUT);
-    assert_eq!(fixed, "3.4.10");
+    // Nor 3.4.10, which somebody else than the project gives: it is told apart.
+    let (proved, said) = case.fixed("3.4.3");
+    assert_eq!((proved, said.join(" ")), (None, "3.4.10 3.5.1".to_owned()));
+    assert_eq!(case.judge("3.4.10").verdict, UNKNOWN);
     assert_eq!(case.judge("3.4.4").verdict, IN);
 }
 
@@ -1047,7 +1075,7 @@ fn the_versions_of_a_distribution_are_not_compared() {
         "https://gitlab.gnome.org/GNOME/libxml2",
         &[
             ("2.9.14", before("2.10.0")),
-            ("2.12.7", corrected("2.10.0")),
+            ("2.12.7", not(Unknown::NotConfirmed)),
         ],
     );
 }
@@ -1062,7 +1090,7 @@ fn a_correction_of_another_branch_corrects_nothing() {
         &[
             ("16.1", not(Unknown::OtherBranches)),
             ("15.5", before("15.6.0")),
-            ("15.6", corrected("15.6.0")),
+            ("15.6", not(Unknown::NotConfirmed)),
         ],
     );
     // The NIST wrote 4.2.1 for what is corrected in 4.22 and 4.23: the other entries
@@ -1097,7 +1125,7 @@ fn the_first_version_of_a_branch_is_not_a_correction_of_the_one_before() {
     // Where the second number is the one of the correction, it stays so, with the zero
     // Bitnami adds to it.
     let ends = |ends: [&str; 2]| {
-        let range = |end| json!({ "source": "CPE_RANGE", "range": [{ "fixed": end }] });
+        let range = |end| json!({ "source": "AFFECTED_FIELD", "range": [{ "fixed": end }] });
         ranged(ends.map(range).to_vec().into())
     };
     for (entry, version) in [
@@ -1177,7 +1205,7 @@ fn a_module_of_go_speaks_of_its_own_line() {
         &[
             ("4.4.0", not(Unknown::NoCorrection)),
             ("0.6.0", before("0.6.1")),
-            ("0.6.1", corrected("0.6.1")),
+            ("0.6.1", not(Unknown::NotConfirmed)),
         ],
     );
     judged(
@@ -1231,16 +1259,19 @@ fn clear_needs_a_proof_and_every_statement() {
         not(Unknown::StartNotConfirmed)
     );
     // One part that is not read is enough to say nothing.
-    let nist = fixed("CPE_RANGE", "0", "1.5");
+    let own = fixed("AFFECTED_FIELD", "0", "1.5");
     assert_eq!(
-        judge(&[&ranged(json!([nist]))], "2.0").because,
+        judge(&[&ranged(json!([own]))], "2.0").because,
         corrected("1.5")
     );
     let unread = range("AFFECTED_FIELD", json!([{ "fixed": "see the notes" }]));
-    let both = ranged(json!([nist, unread]));
+    let both = ranged(json!([own, unread]));
     assert_eq!(judge(&[&both], "2.0").because, not(Unknown::NotRead));
     assert_eq!(verdict(&both, "1.0"), IN);
-    // An advisory that accuses wins; the NIST alone does not, against an advisory.
+    // The NIST alone clears nothing.
+    let nist = ranged(json!([fixed("CPE_RANGE", "0", "1.5")]));
+    assert_eq!(judge(&[&nist], "2.0").because, not(Unknown::NotConfirmed));
+    // The project that accuses wins; the NIST alone does not, against the project.
     let advisory = |to| fixed("AFFECTED_FIELD", "0", to);
     let accused = ranged(json!([advisory("2.5"), fixed("CPE_RANGE", "0", "1.5")]));
     assert_eq!(verdict(&accused, "2.0"), IN);
@@ -1284,7 +1315,273 @@ fn a_hostile_entry_takes_neither_memory_nor_time() {
     assert_eq!(judge(&[&entry], "9.9").because, not(Unknown::NotRead));
     let case = Case::new(vec![&entry], Branches::of(&[&entry]));
     assert_eq!(case.judge("7.0").verdict, IN);
-    assert_eq!(case.fixed("7.0"), None);
+    assert_eq!(case.fixed("7.0").0, None);
     // It takes a second without optimization; comparing each with each took minutes.
     assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+const NGINX: &str = "https://github.com/nginx/nginx";
+const OTP: &str = "https://github.com/erlang/otp";
+
+#[test]
+fn the_first_branch_that_is_supported_is_not_where_it_started() {
+    // "Earlier, unsupported Django series were not evaluated and may also be affected."
+    let ids = ["CVE-2026-111211", "CVE-2026-87975", "CVE-2026-15830"];
+    let django = project("https://github.com/django/django");
+    let all = entries(JUDGED, &django);
+    assert_eq!(all.len(), ids.len());
+    let found = all.iter().find(|entry| entry.id == ids[0]).unwrap();
+    assert!(found.vague);
+    let start = found.statements.iter().find_map(Statement::start).unwrap();
+    assert_eq!(start, "5.2");
+    let start = not(Unknown::StartNotConfirmed);
+    judged(
+        &ids[..1],
+        "django",
+        "https://github.com/django/django",
+        &[
+            ("4.2.18", start.clone()),
+            ("5.0.14", start.clone()),
+            ("5.1.8", start),
+        ],
+    );
+    // The number is enough: 5.2 is the first of a branch, whatever the text says.
+    let silent: Vec<Entry> = all
+        .iter()
+        .map(|entry| Entry {
+            vague: false,
+            ..entry.clone()
+        })
+        .collect();
+    let all = Vec::from_iter(&silent);
+    let one = all.iter().find(|entry| entry.id == ids[0]).unwrap();
+    let case = Case::new(vec![one], Branches::of(&all));
+    for version in ["4.2.18", "5.0.14", "5.1.8"] {
+        assert_eq!(case.judge(version).verdict, UNKNOWN, "{version}");
+    }
+}
+
+#[test]
+fn a_start_inside_a_branch_is_the_word_of_the_project() {
+    let range = |from: &str, to: &str| json!({ "source": "AFFECTED_FIELD", "range": [{ "introduced": from }, { "fixed": to }] });
+    let entry = ranged(json!([range("2.4.60", "2.4.69")]));
+    assert_eq!(
+        judge(&[&entry], "2.4.59").because,
+        Because::BeforeStart("2.4.60".to_owned())
+    );
+    for first in ["2.4.0", "2.4"] {
+        let entry = ranged(json!([range(first, "2.4.69")]));
+        assert_eq!(verdict(&entry, "2.3.9"), UNKNOWN, "{first}");
+    }
+    // One entry says it, and its text that it may be older.
+    let vague = Entry {
+        vague: true,
+        ..entry
+    };
+    assert_eq!(verdict(&vague, "2.4.59"), UNKNOWN);
+}
+
+#[test]
+fn bitnami_does_not_silence_a_wider_range() {
+    // nginx.org: "Vulnerable: 0.1.17-1.31.0". Bitnami starts at 1.24.0, and ends there.
+    let ids = ["CVE-2026-9256", "BIT-nginx-2026-9256"];
+    let nginx = projects("nginx", &[NGINX]);
+    let all: Vec<Entry> = nginx.iter().flat_map(|p| entries(JUDGED, p)).collect();
+    let these = all.iter().filter(|e| ids.contains(&e.id.as_str()));
+    let these = Vec::from_iter(these);
+    assert_eq!(these.len(), 2);
+    for version in ["1.18.0", "1.24.0", "1.26.3", "1.28.0"] {
+        assert_eq!(judge(&these, version).verdict, IN, "{version}");
+    }
+}
+
+#[test]
+fn bitnami_alone_clears_nothing() {
+    // nginx.org: "Vulnerable: 1.25.0-1.31.6". Bitnami leaves 1.29 out.
+    judged(
+        &["BIT-nginx-2026-95101"],
+        "nginx",
+        NGINX,
+        &[
+            ("1.29.0", not(Unknown::NotConfirmed)),
+            ("1.29.8", not(Unknown::NotConfirmed)),
+        ],
+    );
+}
+
+#[test]
+fn a_correction_that_is_accused_proves_nothing() {
+    // The NIST wrote 27.3.4 for 27.3.4.15, and the list of OSV has 27.3.4.
+    let both = ["CVE-2026-42792", "EEF-CVE-2026-42792"];
+    let otp = project(OTP);
+    let all = entries(JUDGED, &otp);
+    let these = all.iter().filter(|e| both.contains(&e.id.as_str()));
+    let mut these: Vec<Entry> = these.cloned().collect();
+    assert_eq!(these.len(), 2);
+    let unknown = |these: &[Entry]| {
+        for version in ["27.3.4.1", "27.3.4.5", "27.3.4.14"] {
+            let judged = judge(&Vec::from_iter(these), version);
+            assert_eq!(judged.verdict, UNKNOWN, "{version}: {judged:?}");
+        }
+    };
+    assert_eq!(judge(&Vec::from_iter(&these), "27.3.4").verdict, IN);
+    unknown(&these);
+    // The sentence that names 27.3.4.15 is enough, and so is the list.
+    let texts = these.clone();
+    these.iter_mut().for_each(|entry| entry.named.clear());
+    unknown(&these);
+    these = texts;
+    for entry in &mut these {
+        entry.versions.clear();
+    }
+    unknown(&these);
+    // Even when the project itself is said to give that correction.
+    let fixed = json!([{ "source": "AFFECTED_FIELD", "range": [{ "introduced": "0" }, { "fixed": "1.5" }] }]);
+    let own = ranged(fixed);
+    assert_eq!(verdict(&own, "1.5.2"), OUT);
+    let list = Entry {
+        versions: "1.5".to_owned(),
+        ..entry("GHSA-a", &["CVE-2026-1"])
+    };
+    assert_eq!(
+        judge(&[&own, &list], "1.5.2").because,
+        not(Unknown::Disagreement)
+    );
+}
+
+#[test]
+fn a_bound_that_is_cut_is_not_a_version() {
+    // "Before 0.50." is of 0.50.1.
+    judged(
+        &["CVE-2026-77358"],
+        "cpp-httplib",
+        "https://github.com/yhirose/cpp-httplib",
+        &[
+            ("0.50.0", not(Unknown::NotRead)),
+            ("0.50.1", not(Unknown::NotRead)),
+        ],
+    );
+}
+
+#[test]
+fn the_images_of_a_version_are_that_version() {
+    // `v1.19.2-elixir-slim` is an image of 1.19.2, which corrects it.
+    let gleam = "https://github.com/gleam-lang/gleam";
+    judged(
+        &["CVE-2026-103061"],
+        "gleam",
+        gleam,
+        &[
+            ("1.19.1", Because::Listed),
+            ("1.19.0", before("1.19.2")),
+            ("1.19.2", corrected("1.19.2")),
+        ],
+    );
+    let all = entries(JUDGED, &project(gleam));
+    let all = Vec::from_iter(&all);
+    let fixed = Case::new(all.clone(), Branches::of(&all)).fixed("1.19.1");
+    assert_eq!(fixed.0.as_deref(), Some("1.19.2"));
+}
+
+#[test]
+fn a_commit_that_corrects_it_is_an_end() {
+    // "All versions", and the commit of the correction: 0.65 is before the alphas of 1.0,
+    // the only ones the project says to have it.
+    let ids = ["PYSEC-2023-154", "GHSA-7ch3-7pp7-7cpq", "CVE-2023-40570"];
+    let because = |version: &str| {
+        let pypi = Project::new("PyPI", "datasette");
+        let git = project("https://github.com/simonw/datasette");
+        let all: Vec<Entry> = [pypi, git]
+            .iter()
+            .flat_map(|project| entries(JUDGED, project))
+            .collect();
+        assert!(ids.iter().all(|id| all.iter().any(|entry| entry.id == *id)));
+        judge(&Vec::from_iter(&all), version)
+    };
+    assert_eq!(because("0.65.7").verdict, UNKNOWN);
+    assert_eq!(because("1.0a3").verdict, IN);
+    // By itself, it does not say that nothing corrects it.
+    let pypi = Project::new("PyPI", "datasette");
+    let alone = entries(JUDGED, &pypi);
+    let alone = alone.iter().find(|entry| entry.id == ids[0]).unwrap();
+    assert_eq!(
+        judge(&[alone], "0.65.7").because,
+        not(Unknown::NoCorrection)
+    );
+}
+
+#[test]
+fn what_is_unmaintained_is_not_vulnerable() {
+    let component = Project::new("crates.io", "cargo-component");
+    let known = known(&component, entries(JUDGED, &component));
+    let checked = check(installed(&component, "0.21.1", None), &known);
+    assert_eq!(checked.vulnerabilities, []);
+    assert_eq!(checked.known, 0);
+    // It says nothing of its vulnerabilities either.
+    assert_eq!(checked.reason, Some(NotChecked::NothingOnProject));
+    let [notice] = checked.notices.as_slice() else {
+        panic!("{checked:?}");
+    };
+    assert_eq!(notice.id, "RUSTSEC-2025-0174");
+    assert_eq!(notice.kind, "unmaintained");
+    assert_eq!(notice.summary, "cargo-component is unmaintained");
+}
+
+#[test]
+fn a_correction_that_is_not_proved_is_told_all_the_same() {
+    let nist =
+        json!([{ "source": "CPE_RANGE", "range": [{ "introduced": "0" }, { "fixed": "8.21.0" }] }]);
+    let entry = ranged(nist);
+    let tool = project("https://github.com/a/tool");
+    let known = known(&tool, vec![entry]);
+    let found = |available: &str| {
+        let checked = check(installed(&tool, "8.10.0", Some(available)), &known);
+        checked.vulnerabilities[0].clone()
+    };
+    let after = found("8.24.0");
+    assert_eq!(after.fixed, None);
+    assert_eq!(after.said_fixed, ["8.21.0"]);
+    assert_eq!(after.corrected_by_upgrade, None);
+    assert!(after.upgrade_is_said_to);
+    let before = found("8.20.0");
+    assert!(!before.upgrade_is_said_to);
+    assert_eq!(before.corrected_by_upgrade, Some(false));
+}
+
+#[test]
+fn gdb_is_not_numbered_as_binutils() {
+    let shared = "https://sourceware.org/git/binutils-gdb.git";
+    assert_eq!(projects("gdb", &[shared]), []);
+    assert!(!projects("binutils", &[shared]).is_empty());
+}
+
+#[test]
+fn what_is_not_asked_of_a_package_of_ferro_is_known() {
+    // The repository tmux publishes its binaries in has no entry.
+    let builds = "https://github.com/tmux/tmux-builds";
+    let asked = projects("tmux", &[builds]);
+    assert_eq!(asked, [project("https://github.com/tmux/tmux")]);
+    assert_eq!(project::language("rtk"), Some("crates.io"));
+    assert_eq!(project::language("jq"), None);
+}
+
+#[test]
+fn an_authority_speaks_for_its_own_programs() {
+    // OpenSSL writes 3.0.7 of itself, in an entry also filed under Node.js.
+    let of = |repository: &str, authority: &str| {
+        let raw = json!({
+            "id": "CVE-2026-1",
+            "affected": [{ "ranges": [{ "type": "GIT", "repo": repository,
+                "database_specific": { "extracted_events": [{ "source": "AFFECTED_FIELD",
+                    "range": [{ "introduced": "0" }, { "fixed": "3.0.7" }] }] } }] }],
+            "database_specific": { "cna_assigner": authority },
+        });
+        verdict(&read(&raw, &project(repository)).unwrap(), "3.0.8")
+    };
+    assert_eq!(of("https://github.com/openssl/openssl", "openssl"), OUT);
+    assert_eq!(of("https://github.com/nodejs/node", "openssl"), UNKNOWN);
+    assert_eq!(of(OTP, "EEF"), OUT);
+    assert_eq!(of("https://github.com/benoitc/hackney", "EEF"), UNKNOWN);
+    // GitHub writes for whoever published an advisory there: which one is to be seen.
+    assert_eq!(of("https://github.com/a/tool", "GitHub_M"), UNKNOWN);
 }
