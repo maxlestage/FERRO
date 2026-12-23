@@ -93,6 +93,20 @@ fn accepts(plan: &CaskPlan, out: &Output) -> bool {
     out.ask("Go on?")
 }
 
+/// Says how to allow what was refused because nobody could be asked.
+fn how(error: Error, consent: bool) -> Error {
+    match error {
+        Error::Homebrew(refused) if !consent => match *refused {
+            BrewError::Refused(why) if why.contains("not allowed") => BrewError::Refused(format!(
+                "{why}. Type the command in a terminal, or add --yes"
+            ))
+            .into(),
+            other => other.into(),
+        },
+        other => other,
+    }
+}
+
 /// Installs the applications of a Brewfile.
 pub fn bundle(
     ferro: &mut Ferro,
@@ -141,7 +155,9 @@ pub fn install(
             out.line("Nothing was changed.");
             return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
         }
-        done = ferro.cask_install(&plan, &options, out)?;
+        done = ferro
+            .cask_install(&plan, &options, out)
+            .map_err(|error| how(error, consent))?;
         show_done(&done, "installed", out);
         if done.is_empty() && mode == Mode::Upgrade && plan.already.is_empty() {
             out.note("The applications are up to date.");
@@ -233,15 +249,18 @@ pub fn uninstall(
     names: &[String],
     zap: bool,
     force: bool,
+    yes: bool,
     out: &Output,
 ) -> Result<Vec<CaskDone>, Error> {
-    let consent = out.can_ask();
+    let consent = yes || out.can_ask();
     let options = CaskOptions {
         administrator: consent,
         vendor_programs: consent,
         ..CaskOptions::default()
     };
-    let removed = ferro.cask_uninstall(names, zap, force, &options)?;
+    let removed = ferro
+        .cask_uninstall(names, zap, force, &options)
+        .map_err(|error| how(error, consent))?;
     show_done(&removed, "uninstalled", out);
     Ok(removed)
 }

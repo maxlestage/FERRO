@@ -200,7 +200,12 @@ fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
         let _ = remove_any(to);
         return Err(error);
     }
-    remove_any(&gone)
+    // It is moved: what cannot be removed of the old place (files of another user) is
+    // not a failure, which would have the only whole one thrown away.
+    if let Err(error) = remove_any(&gone) {
+        tracing::warn!("{} could not be removed: {error}", gone.display());
+    }
+    Ok(())
 }
 
 /// Starts a program, again if it is "busy": another one, started at the same moment,
@@ -587,10 +592,11 @@ fn undo_one(step: &Undo) -> Result<(), (&Path, io::Error)> {
         }
         Undo::Move { before, now } => {
             let restore = || {
-                // An interrupted move to another disk may have left them.
+                // An interrupted move to another disk may have left them. The rest does
+                // not depend on it.
                 for path in [now, before] {
-                    remove_any(&beside(path, PARTIAL))?;
-                    remove_any(&beside(path, GONE))?;
+                    let _ = remove_any(&beside(path, PARTIAL));
+                    let _ = remove_any(&beside(path, GONE));
                 }
                 if !present(now) {
                     return Ok(());

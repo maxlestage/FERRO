@@ -143,6 +143,9 @@ pub enum Command {
         /// Remove even when other packages need it
         #[arg(long)]
         force: bool,
+        /// Let an application's own uninstallation run as the administrator, without asking
+        #[arg(long)]
+        yes: bool,
     },
     /// List the installed packages
     List {
@@ -1268,6 +1271,9 @@ pub enum BrewCommand {
         /// Also put in the trash what an application wrote for you
         #[arg(long)]
         zap: bool,
+        /// Let an application's own uninstallation run as the administrator, without asking
+        #[arg(long)]
+        yes: bool,
     },
     /// Upgrade packages to the version Homebrew publishes; none: all of them
     Upgrade {

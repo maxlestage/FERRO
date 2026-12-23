@@ -138,6 +138,7 @@ pub fn run(
             ignore_dependencies,
             force,
             zap,
+            yes,
         } => {
             let (mut packages, casks) = cask::split_installed(ferro, packages, kind)?;
             if *force {
@@ -149,7 +150,7 @@ pub fn run(
             }
             let mut removed = Vec::new();
             if !casks.is_empty() {
-                let casks = cask::uninstall(ferro, &casks, *zap, *ignore_dependencies, out)?;
+                let casks = cask::uninstall(ferro, &casks, *zap, *ignore_dependencies, *yes, out)?;
                 removed.extend(casks.iter().map(|c| json!(c)));
             }
             if !packages.is_empty() {

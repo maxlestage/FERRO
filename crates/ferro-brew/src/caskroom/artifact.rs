@@ -2,6 +2,7 @@
 //! ["X.app"]}`) or from its receipt, and put in its place.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -364,6 +365,9 @@ impl<'a> Artifact<'a> {
                     .collect();
                 let shells = options.and_then(|o| o.get("shells")).map(texts);
                 let format = option("shell_parameter_format").map(str::to_owned);
+                if option("base_name").is_some_and(|name| name.contains('/')) {
+                    return Err(odd(artifact));
+                }
                 Ok(Artifact::Completions(Generated {
                     base_name: option("base_name").map_or_else(|| name(&first), str::to_owned),
                     shells: match shells {
@@ -579,11 +583,21 @@ pub(super) fn writable(directory: &Path) -> bool {
         }
     }
     // What the mode says is not enough: access lists, a disk that is read-only.
-    let probe = at.join(format!(".ferro-write-test-{}", std::process::id()));
-    match fs::File::create_new(&probe) {
-        Ok(_) => fs::remove_file(&probe).is_ok(),
-        Err(_) => false,
-    }
+    // One name, so that what an interruption leaves is removed by the next one.
+    let probe = at.join(".ferro-write-test");
+    let made = match fs::File::create_new(&probe) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => return false,
+        made => made.is_ok(),
+    };
+    fs::remove_file(&probe).map_or_else(
+        |error| made || error.kind() == ErrorKind::NotFound,
+        |()| true,
+    )
+}
+
+/// Removes a link as the administrator.
+fn unlink(path: &Path) -> Call {
+    Call::new("/bin/rm").args(["-f".as_ref(), "--".as_ref(), path])
 }
 
 fn pkg(path: &Path, untrusted: bool) -> Call {
@@ -607,6 +621,16 @@ impl Work<'_> {
         updates_itself: bool,
         kept: &[PathBuf],
     ) -> Result<(), BrewError> {
+        let early = match artifact {
+            Artifact::Pkg { .. } | Artifact::Installer(_) => true,
+            Artifact::Moved { target, .. } | Artifact::Linked { target, .. } => {
+                self.in_the_way(target)
+            }
+            _ => false,
+        };
+        if early && self.upgrade {
+            self.settle()?;
+        }
         match artifact {
             Artifact::Moved {
                 kind,
@@ -799,8 +823,21 @@ impl Work<'_> {
     }
 
     fn link_command(&mut self, kind: &Kind, source: &Path, target: &Path) -> Result<(), BrewError> {
+        // The link of the older version, which the administrator is to remove.
+        let leaving = self.unlinked.iter().any(|path| path == target);
+        let parent = target.parent().unwrap_or(target);
+        // `/usr/local/bin`, which belongs to the administrator.
+        let closed = !target.starts_with(self.context.prefix.root()) && !writable(parent);
         match found(self.context, self.token, source, target) {
+            Found::Same if leaving => {
+                let removal = unlink(target).root(true);
+                self.later.retain(|(call, _)| *call != removal);
+                self.unlinked.retain(|path| path != target);
+                return Ok(());
+            }
             Found::Same => return Ok(()),
+            _ if leaving => {}
+            Found::Ours if closed => self.later(unlink(target), false),
             Found::Formula(name) => {
                 self.notes.push(format!(
                     "the {} {} stays the one of {name}",
@@ -816,9 +853,7 @@ impl Work<'_> {
                 .map_err(failed("remove", target))?,
             Found::Nothing => {}
         }
-        let parent = target.parent().unwrap_or(target);
-        if !target.starts_with(self.context.prefix.root()) && !writable(parent) {
-            // `/usr/local/bin`, which belongs to the administrator.
+        if closed {
             if !parent.is_dir() {
                 let make = Call::new("/bin/mkdir").args(["-p".as_ref(), parent]);
                 self.later(make, false);
@@ -920,7 +955,7 @@ impl Work<'_> {
                         self.token
                     )));
                 }
-                if !keep.contains(target) || !is_real_dir(target) {
+                if !keep.contains(target) || !is_real_dir(target) || !writable(target) {
                     return self.take_away(target);
                 }
                 let aside = self.aside.join(format!("bundle-{}", self.placed.len()));
@@ -950,9 +985,11 @@ impl Work<'_> {
                     }
                     return Ok(());
                 }
-                if !writable(target.parent().unwrap_or(target)) {
-                    let remove = Call::new("/bin/rm").args(["-f", "--"]).args([target]);
-                    self.later(remove, false);
+                if !target.starts_with(self.context.prefix.root())
+                    && !writable(target.parent().unwrap_or(target))
+                {
+                    self.later(unlink(target), false);
+                    self.unlinked.push(target.clone());
                     return Ok(());
                 }
                 self.journal
@@ -991,7 +1028,7 @@ impl Work<'_> {
             Ok(()) => return Ok(()),
             Err(error) => error,
         };
-        if error.kind() != std::io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(1) {
+        if error.kind() != ErrorKind::PermissionDenied || error.raw_os_error() == Some(1) {
             return Err(self.context.denied(path, "remove", error));
         }
         let own = Call::new("/usr/sbin/chown")
@@ -1087,7 +1124,7 @@ fn parameter(call: &mut Call, format: Option<&str>, shell: &str, program: &str) 
 }
 
 /// `chmod +x`.
-fn executable(path: &Path) -> Result<(), BrewError> {
+pub(super) fn executable(path: &Path) -> Result<(), BrewError> {
     let change = || {
         let mode = fs::metadata(path)?.permissions().mode();
         if mode & 0o111 == 0o111 {

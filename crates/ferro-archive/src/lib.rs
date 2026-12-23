@@ -186,17 +186,25 @@ pub fn list_tar(archive: impl Read) -> Result<Vec<Listed>, ArchiveError> {
         format: "tar",
         message: e.to_string(),
     };
-    tar::Archive::new(archive)
-        .entries()
-        .map_err(corrupt)?
-        .map(|entry| {
-            let entry = entry.map_err(corrupt)?;
-            Ok(Listed {
-                path: entry.path().map_err(corrupt)?.into_owned(),
-                link: entry.header().entry_type().is_symlink(),
-            })
-        })
-        .collect()
+    let mut listed = Vec::new();
+    for entry in tar::Archive::new(archive).entries().map_err(corrupt)? {
+        let entry = entry.map_err(corrupt)?;
+        let kind = entry.header().entry_type();
+        // The file a hard link is another name of has to be in the archive too.
+        if kind.is_hard_link()
+            && let Some(path) = entry.link_name().map_err(corrupt)?
+        {
+            listed.push(Listed {
+                path: path.into_owned(),
+                link: false,
+            });
+        }
+        listed.push(Listed {
+            path: entry.path().map_err(corrupt)?.into_owned(),
+            link: kind.is_symlink(),
+        });
+    }
+    Ok(listed)
 }
 
 /// Writes a `.tar.gz` holding each file of `entries` under its name: regular files

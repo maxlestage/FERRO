@@ -167,6 +167,13 @@ impl Places {
         self.find(key).unwrap_or(Path::new("/Applications"))
     }
 
+    /// All of them.
+    pub(super) fn directories(&self) -> impl Iterator<Item = &Path> {
+        let levels = [&self.explicit, &self.env, &self.default].into_iter();
+        let places = levels.flatten().filter(|(key, _)| key != LANGUAGES);
+        places.map(|(_, path)| Path::new(path))
+    }
+
     pub fn get(&self, key: &str) -> Option<PathBuf> {
         self.find(key).map(Path::to_path_buf)
     }

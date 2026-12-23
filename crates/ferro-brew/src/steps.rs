@@ -514,6 +514,12 @@ impl<'a> Runner<'a> {
         self.expand(&location)
     }
 
+    /// The path a location of a step is about, which is not a pattern.
+    pub(crate) fn path(&self, location: &Value) -> Attempt<PathBuf> {
+        let location = Location::deserialize(location).map_err(|e| unreadable(&e))?;
+        self.resolve(&location)
+    }
+
     /// Whether the conditions of a step are met.
     pub(crate) fn allowed(&mut self, guards: &[Value]) -> Attempt<bool> {
         for value in guards {

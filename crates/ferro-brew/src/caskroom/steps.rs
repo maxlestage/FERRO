@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::artifact::{Attempt, Phase, Site, texts, writable};
 use super::run::{Call, find, system_path};
 use super::{Context, Work};
-use crate::fs::{copy_all, failed, is_link, is_real_dir, present};
+use crate::fs::{copy_all, failed, is_real_dir, present};
 use crate::steps::{self, Runner};
 use crate::{BrewError, Keg, glob};
 
@@ -169,11 +169,17 @@ pub(super) fn check(
                     "it runs a program, which was not allowed".to_owned(),
                 ));
             }
-            "run" | "set_ownership" if flag(&step, "sudo") && !context.administrator => {
-                return Err(problem("only an administrator can do it".to_owned()));
+            // Not done for a removal, see below.
+            "set_ownership" if removal => {}
+            "run" if flag(&step, "sudo") && !context.administrator => {
+                return Err(problem(
+                    "only an administrator can do it, which was not allowed".to_owned(),
+                ));
             }
-            "set_ownership" if !removal && !context.administrator => {
-                return Err(problem("only an administrator can do it".to_owned()));
+            "set_ownership" if !context.administrator => {
+                return Err(problem(
+                    "only an administrator can do it, which was not allowed".to_owned(),
+                ));
             }
             "run"
             | "set_ownership"
@@ -184,6 +190,7 @@ pub(super) fn check(
                 let mut plain = step.clone();
                 if let Some(map) = plain.as_object_mut() {
                     map.remove("sudo");
+                    map.remove("content_contains");
                 }
                 steps::check(&[plain], context.linux).map_err(|e| problem(e.problem))?;
             }
@@ -191,14 +198,13 @@ pub(super) fn check(
         if let Some(location) = written(&step).filter(|_| !flag(&step, "sudo")) {
             let own = [context.home, context.prefix.root(), context.appdir()];
             let temporary = std::env::temp_dir();
-            for path in runner.paths(location).map_err(problem)? {
-                let inside = |dir: &Path| path != dir && path.starts_with(dir);
-                if !own.iter().any(|dir| inside(dir)) && !inside(&temporary) {
-                    return Err(problem(format!(
-                        "it changes {}, which is not a place for casks",
-                        path.display()
-                    )));
-                }
+            let path = runner.path(location).map_err(problem)?;
+            let inside = |dir: &Path| path != dir && path.starts_with(dir);
+            if !own.iter().any(|dir| inside(dir)) && !inside(&temporary) {
+                return Err(problem(format!(
+                    "it changes {}, which is not a place for casks",
+                    path.display()
+                )));
             }
         }
     }
@@ -247,10 +253,15 @@ impl Work<'_> {
             let location = step
                 .get(key)
                 .ok_or_else(|| format!("it does not say its {key}"))?;
+            if key != "source" || !flag(step, "source_glob") {
+                return runner.path(location);
+            }
             let mut paths = runner.paths(location)?;
-            paths
-                .pop()
-                .ok_or_else(|| format!("nothing matches its {key}"))
+            match (paths.pop(), paths.is_empty()) {
+                (Some(path), true) => Ok(path),
+                (Some(_), false) => Err(format!("several files match its {key}")),
+                (None, _) => Err(format!("nothing matches its {key}")),
+            }
         };
         let all = |key: &str| -> Attempt<Vec<PathBuf>> {
             let mut found = Vec::new();
@@ -265,15 +276,39 @@ impl Work<'_> {
             found.retain(|path| present(path));
             Ok(found)
         };
-        // What it makes goes away if the rest fails.
-        if let Some(location) = written(step) {
-            for path in runner.paths(location)? {
-                if !present(&path) {
-                    self.journal.created(&path);
-                }
-            }
+        if let Some(location) = written(step).filter(|_| kind(step) != "move") {
+            self.keep(step, &runner.path(location)?)?;
         }
         match kind(step) {
+            // Through the journal: it may be what the user has made with the cask.
+            "move" => {
+                let (source, target) = (one("source")?, one("target")?);
+                let target = match source.file_name() {
+                    Some(name) if target.is_dir() => target.join(name),
+                    _ => target,
+                };
+                if target == source {
+                    return Ok(());
+                }
+                if present(&target) {
+                    if !flag(step, "overwrite") {
+                        return Err(format!("{} is there already", target.display()));
+                    }
+                    if self.context.protected(&target) {
+                        return Err(format!("{} is not only for it", target.display()));
+                    }
+                    self.journal
+                        .remove(&target)
+                        .map_err(because("remove", &target))?;
+                }
+                let parent = target.parent().unwrap_or(&target);
+                self.journal
+                    .create_dir_all(parent)
+                    .map_err(because("create", parent))?;
+                self.journal
+                    .rename(&source, &target)
+                    .map_err(because("move", &source))
+            }
             "run" => {
                 let command = one("command")?;
                 let known = command.components().count() > 1 || step["command"]["base"].is_string();
@@ -351,19 +386,11 @@ impl Work<'_> {
             }
             "delete_keychain_certificate" => {
                 let name = step.get("name").and_then(Value::as_str);
-                self.certificates(name.unwrap_or_default());
-                Ok(())
-            }
-            "remove" if flag(step, "sudo") => {
-                let wanted = step.get("symlink_target_contains").and_then(Value::as_str);
-                for path in all("paths")? {
-                    let target = fs::read_link(&path).unwrap_or_default();
-                    let ours = wanted
-                        .is_none_or(|w| is_link(&path) && target.to_string_lossy().contains(w));
-                    if ours && !self.context.protected(&path) {
-                        self.unlink(&path)?;
-                    }
-                }
+                let file = match step.get("matching_certificate") {
+                    Some(location) => Some(runner.path(location)?),
+                    None => None,
+                };
+                self.certificates(name.unwrap_or_default(), file.as_deref());
                 Ok(())
             }
             "symlink" if flag(step, "sudo") => {
@@ -376,14 +403,60 @@ impl Work<'_> {
                 Ok(())
             }
             "remove" => {
-                let paths = all("paths")?;
+                let mut paths = all("paths")?;
+                paths.retain(|path| {
+                    meant(step, path) && (flag(step, "recursive") || !is_real_dir(path))
+                });
                 if let Some(path) = paths.iter().find(|path| self.context.protected(path)) {
                     return Err(format!("{} is not only for it", path.display()));
                 }
-                self.plain(runner, index, step)
+                for path in paths {
+                    if flag(step, "sudo") {
+                        self.unlink(&path)?;
+                        continue;
+                    }
+                    match self.journal.remove(&path) {
+                        // As Homebrew: this does not keep the rest from being removed.
+                        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => self
+                            .notes
+                            .push(format!("{} could not be removed: {e}", path.display())),
+                        result => result.map_err(because("remove", &path))?,
+                    }
+                }
+                Ok(())
             }
             _ => self.plain(runner, index, step),
         }
+    }
+
+    /// Prepares what a step writes at `path` to be as it was if the rest fails.
+    fn keep(&mut self, step: &Value, path: &Path) -> Attempt {
+        if !present(path) {
+            self.journal.created(path);
+            return Ok(());
+        }
+        // That leaves whole.
+        if path.starts_with(&self.staged) {
+            return Ok(());
+        }
+        match kind(step) {
+            "symlink" if flag(step, "force") && !is_real_dir(path) => {
+                self.journal.remove(path).map_err(because("remove", path))?;
+                self.journal.created(path);
+            }
+            "inreplace" | "write"
+                if path.is_file() && (kind(step) == "inreplace" || flag(step, "overwrite")) =>
+            {
+                // The file a link leads to is the one that changes.
+                let real = path.canonicalize().map_err(because("read", path))?;
+                let content = fs::read(&real).map_err(because("read", &real))?;
+                self.journal
+                    .write(&real, &content)
+                    .map_err(because("write", &real))?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// A step that formulas have too.
@@ -414,6 +487,10 @@ impl Work<'_> {
                 .into_iter()
                 .map(str::to_owned),
         );
+        // Without a name, it would be about every program.
+        if text("name").trim().is_empty() {
+            return;
+        }
         let call = if text("match") == "full" {
             Call::new("/usr/bin/pkill").args(["-f", text("name")])
         } else {
@@ -441,13 +518,38 @@ impl Work<'_> {
         }
     }
 
-    /// The certificates it had the system trust.
-    fn certificates(&mut self, name: &str) {
+    /// The certificates it had the system trust. `file`: only that one, since others
+    /// may have the same name.
+    fn certificates(&mut self, name: &str, file: Option<&Path>) {
+        // Without a name, it would be all of them.
+        if name.trim().is_empty() || file.is_some_and(|file| !file.exists()) {
+            return;
+        }
+        let print = |file: &Path| -> Option<String> {
+            let call = Call::new("/usr/bin/openssl").args([
+                "x509",
+                "-fingerprint",
+                "-sha256",
+                "-noout",
+                "-in",
+            ]);
+            let answer = self.context.runner.run(&call.args([file])).ok()?;
+            let (_, print) = answer.stdout.lines().next()?.split_once('=')?;
+            Some(print.trim().replace(':', ""))
+        };
+        let wanted = match file.map(print) {
+            Some(None) => return,
+            wanted => wanted.flatten(),
+        };
         let security = || Call::new("/usr/bin/security");
         let find = security().args(["find-certificate", "-a", "-c", name, "-Z"]);
         let listed = self.context.runner.run(&find).unwrap_or_default();
         for line in listed.stdout.lines() {
-            if let Some(hash) = line.trim().strip_prefix("SHA-256 hash:") {
+            if let Some(hash) = line.trim().strip_prefix("SHA-256 hash:")
+                && wanted
+                    .as_ref()
+                    .is_none_or(|w| w.eq_ignore_ascii_case(hash.trim()))
+            {
                 let delete = security().args(["delete-certificate", "-Z", hash.trim()]);
                 self.later(delete, false);
             }
@@ -468,7 +570,7 @@ impl Work<'_> {
             if kind(&step) != "symlink" || !flag(&step, "uninstall") {
                 continue;
             }
-            let one = |key: &str| runner.paths(step.get(key)?).ok()?.pop();
+            let one = |key: &str| runner.path(step.get(key)?).ok();
             let (Some(source), Some(target)) = (one("source"), one("target")) else {
                 continue;
             };
@@ -478,6 +580,19 @@ impl Work<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether a file is one that a step removes, from what it leads to or has.
+fn meant(step: &Value, path: &Path) -> bool {
+    let text = |key: &str| step.get(key).and_then(Value::as_str);
+    let leads = |wanted: &str| {
+        fs::read_link(path).is_ok_and(|target| target.to_string_lossy().contains(wanted))
+    };
+    let has = |wanted: &str| {
+        path.is_file()
+            && fs::read(path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(wanted))
+    };
+    text("symlink_target_contains").is_none_or(leads) && text("content_contains").is_none_or(has)
 }
 
 /// Whether everything there belongs to a user.

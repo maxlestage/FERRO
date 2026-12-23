@@ -172,7 +172,8 @@ Removes the links, the files and the record of a package. A package that others 
 is kept, unless `--force`. A file you put in `bin/` under the name of a command is
 yours: FERRO leaves it. `ferro uninstall tool@1.2.0` removes a version kept side by
 side; a package with kept versions is uninstalled once they are gone (or after
-`ferro switch`).
+`ferro switch`). `--yes` lets an application of Homebrew run its own removal, as the
+administrator if it needs to, without asking.
 
 ## `ferro list`
 

@@ -80,7 +80,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
-| `install --yes` | Let the vendors' own installers run without asking |
+| `install --yes`, `uninstall --yes` | Let the vendors' own installers, and their removal, run without asking |
 
 - **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
   vendors publish no fixed file, and the catalog then has no digest: FERRO says so before
@@ -89,7 +89,8 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   failure puts the previous version back.
 - **Vendors' own installers** (`.pkg`) run programs of the vendor as the administrator.
   FERRO cannot see nor undo what they do: it says so and asks first. Without a terminal,
-  it refuses and gives the command to type.
+  it refuses and gives the command to type. The same goes for an application whose
+  removal needs a program of its own: refused before anything is touched, if not allowed.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
   needs a form to be filled in, keyboard layouts, and what writes outside the places of
   the user.

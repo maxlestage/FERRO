@@ -1625,6 +1625,47 @@ fn a_command_about_homebrew_has_one_answer_in_json() {
 }
 
 #[test]
+fn an_application_runs_its_own_removal_only_if_accepted() {
+    let world = World::new();
+    let room = world.dir.path().join("prefix/Caskroom/app");
+    let mark = world.dir.path().join("removed");
+    std::fs::create_dir_all(room.join("1.0")).unwrap();
+    let saved = room.join(".metadata/1.0/20260101000000.000/Casks");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(saved.join("app.json"), r#"{"token":"app","version":"1.0"}"#).unwrap();
+    let script = room.join("1.0/remove.sh");
+    std::fs::write(&script, format!("#!/bin/sh\n: > '{}'\n", mark.display())).unwrap();
+    let receipt = serde_json::json!({
+        "source": { "version": "1.0" },
+        "uninstall_artifacts": [{ "uninstall": [{ "script": { "executable": "remove.sh" } }] }],
+    });
+    std::fs::write(
+        room.join(".metadata/INSTALL_RECEIPT.json"),
+        receipt.to_string(),
+    )
+    .unwrap();
+
+    // Nobody can be asked: nothing is touched, and the way to go on is said.
+    for args in [
+        &["uninstall", "app"][..],
+        &["brew", "uninstall", "--cask", "app"],
+    ] {
+        let output = with_homebrew(&world, args).output().unwrap();
+        let error = text(&output.stderr);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            error.contains("--yes") && error.contains("remove.sh"),
+            "{error}"
+        );
+        assert!(script.exists() && !mark.exists());
+    }
+    let output = with_homebrew(&world, &["uninstall", "--yes", "app"]).output();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(mark.exists() && !room.exists());
+}
+
+#[test]
 fn an_output_nobody_reads_stops_nothing() {
     let world = World::new();
     let (reader, writer) = std::io::pipe().unwrap();

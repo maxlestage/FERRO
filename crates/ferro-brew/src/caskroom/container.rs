@@ -539,10 +539,21 @@ impl Opener<'_> {
                     continue;
                 }
                 let own = [self.context.home, self.context.prefix.root()];
+                // Where it really leads, through other links.
+                let through = || {
+                    let real = |path: &Path| path.canonicalize().ok();
+                    let (Some(end), Some(root)) = (real(&path), real(root)) else {
+                        return false;
+                    };
+                    !end.starts_with(root)
+                        && own
+                            .iter()
+                            .any(|dir| real(dir).is_some_and(|d| end.starts_with(d)))
+                };
                 let leaves = if target.is_absolute() {
-                    full.exists() && own.iter().any(|dir| full.starts_with(dir))
+                    (full.exists() && own.iter().any(|dir| full.starts_with(dir))) || through()
                 } else {
-                    !full.starts_with(root)
+                    !full.starts_with(root) || through()
                 };
                 if leaves {
                     return Err(BrewError::Bottle {

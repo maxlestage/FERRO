@@ -124,7 +124,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)
             })
         }
-        Command::Uninstall { packages, force } => {
+        Command::Uninstall {
+            packages,
+            force,
+            yes,
+        } => {
             let (own, theirs) = split(packages, |name| owns(ferro, name))?;
             if theirs.is_empty() {
                 return Ok(None);
@@ -132,9 +136,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             if cli.explain {
                 return Err(not_for_homebrew("--explain", &theirs));
             }
+            let yes = *yes;
             let own = (!own.is_empty()).then_some(Command::Uninstall {
                 packages: own,
                 force: *force,
+                yes,
             });
             if own.is_some() {
                 ferro.brew_removal(&theirs, *force)?;
@@ -145,6 +151,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                     ignore_dependencies: *force,
                     force: false,
                     zap: false,
+                    yes,
                 };
                 brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             })

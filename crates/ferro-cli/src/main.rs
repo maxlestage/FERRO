@@ -337,7 +337,9 @@ fn own(
                 out.installed(&installed, &plan);
             }
         }
-        Command::Uninstall { packages, force } => {
+        Command::Uninstall {
+            packages, force, ..
+        } => {
             if cli.explain {
                 let names: Vec<String> = packages
                     .iter()

@@ -236,6 +236,11 @@ struct Work<'a> {
     trash: Vec<PathBuf>,
     empty: Vec<String>,
     later: Vec<(Call, bool)>,
+    /// What `later` removes: files, and links.
+    leaving: Vec<PathBuf>,
+    unlinked: Vec<PathBuf>,
+    /// The older version was removed up to its end: see [`Work::settle`].
+    settled: bool,
     /// The applications that were closed.
     reopen: Vec<String>,
 }
@@ -307,6 +312,28 @@ fn read_installed<'a>(
             .ok()
     });
     (artifacts.collect(), notes)
+}
+
+/// Refuses, before anything is touched, to remove a cask that could only be in part.
+fn removable(
+    context: &Context<'_>,
+    site: Site<'_>,
+    artifacts: &[Artifact<'_>],
+) -> Result<(), BrewError> {
+    let staged = context.staged(site.token, site.version);
+    for artifact in artifacts {
+        match artifact {
+            Artifact::Uninstall(value) => uninstall::check(context, site.token, &staged, value)?,
+            Artifact::Steps {
+                phase: phase @ (Phase::UninstallPreflight | Phase::UninstallPostflight),
+                steps,
+            } => steps::check(context, site, *phase, steps).map_err(|problem| {
+                BrewError::Refused(format!("{} cannot be removed: {problem}", site.token))
+            })?,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The directory of a repository an installed cask was made from.
@@ -415,19 +442,15 @@ pub fn check(context: &Context<'_>, order: &Order<'_>) -> Result<(), BrewError> 
             ..*context
         };
         let (removed, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
-        let staged = context.staged(order.token, old.version);
-        for artifact in &removed {
-            if let Artifact::Uninstall(value) = artifact {
-                uninstall::check(&before, order.token, &staged, value)?;
-            }
-        }
+        removable(&before, old.site(), &removed)?;
         // Not what the user put there since.
         let theirs = removed.iter().filter(|artifact| match artifact {
             Artifact::Moved { source, target, .. } => {
                 (is_link(source) && resolved(source) == *target) || resolved(target) == *source
             }
-            Artifact::Linked { target, .. } => {
-                matches!(context.owner(target), Some((name, true)) if name == order.token)
+            Artifact::Linked { source, target, .. } => {
+                (is_link(target) && resolved(target) == *source)
+                    || matches!(context.owner(target), Some((name, true)) if name == order.token)
             }
             _ => false,
         });
@@ -648,9 +671,12 @@ fn journaled<'a>(
         trash: Vec::new(),
         empty: Vec::new(),
         later: Vec::new(),
+        leaving: Vec::new(),
+        unlinked: Vec::new(),
+        settled: false,
         reopen: Vec::new(),
     };
-    let result = work(&mut state, &staged.path);
+    let result = work(&mut state, &staged.path).and_then(|()| state.authorize());
     let reopen = std::mem::take(&mut state.reopen);
     let reopened = || {
         for application in &reopen {
@@ -658,7 +684,12 @@ fn journaled<'a>(
             let _ = context.runner.run(&open);
         }
     };
-    if let Err(error) = result {
+    if let Err(mut error) = result {
+        if state.settled {
+            error = BrewError::Refused(format!(
+                "{error}. The files of the older version are gone already: install {token} again"
+            ));
+        }
         let problems = state.journal.undo();
         reopened();
         if problems.is_empty() {
@@ -697,11 +728,7 @@ impl<'a> Work<'a> {
         let (artifacts, notes) = read_installed(context, old.cask, old.version, site.only_path);
         self.notes.extend(notes);
         self.staged = context.staged(self.token, old.version);
-        for artifact in &artifacts {
-            if let Artifact::Uninstall(value) = artifact {
-                uninstall::check(context, self.token, &self.staged, value)?;
-            }
-        }
+        removable(context, site, &artifacts)?;
         // The directory of a bundle that comes again.
         let mut kept = Vec::new();
         for artifact in &artifacts {

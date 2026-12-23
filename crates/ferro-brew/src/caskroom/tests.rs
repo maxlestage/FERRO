@@ -73,7 +73,7 @@ impl Runner for Mac {
                 crate::fs::copy_all(from, to)?;
                 says("").unwrap()
             }
-            ("xargs", _) => says("").unwrap(),
+            ("xargs" | "true", _) => says("").unwrap(),
             _ => fails("").unwrap(),
         })
     }
@@ -1255,4 +1255,416 @@ fn programs_are_run_with_what_they_are_given() {
         clean.root(true).shown(),
         "sudo /bin/sh -c echo\\ \\$HOME\\$A"
     );
+}
+
+/// Makes a directory one that only an administrator can change, for whoever runs this.
+fn close(directory: &Path) {
+    fs::create_dir_all(directory.join(".ferro-write-test")).unwrap();
+}
+
+#[test]
+fn a_package_leaves_before_the_next_one_arrives() {
+    let system = TempDir::new("caskroom-system");
+    let root = system.path().to_path_buf();
+    let volume = root.display().to_string();
+    let mut world = World::with(false, move |call| {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        match call.program.file_name()?.to_str()? {
+            // The vendor puts the same file in the same place.
+            "installer" => {
+                fs::write(root.join("helper"), "installed").unwrap();
+                says("")
+            }
+            "pkgutil" if args[0].starts_with("--pkgs=") => says("com.example.pkg\n"),
+            "pkgutil" if args[0] == "--pkg-info-plist" => says(&format!(
+                "<key>volume</key><string>{volume}</string>\
+                 <key>install-location</key><string>/</string>"
+            )),
+            "pkgutil" if args[0] == "--files" => says("helper\n"),
+            "xargs" if args.iter().any(|a| a == "/bin/rm") => {
+                let expected = root.join("helper").display().to_string() + "\0";
+                assert_eq!(call.input, expected.as_bytes());
+                fs::remove_file(root.join("helper")).unwrap();
+                says("")
+            }
+            "pkgutil" | "true" => says(""),
+            _ => None,
+        }
+    });
+    world.administrator = true;
+    let artifacts = [
+        json!({"uninstall": [{"pkgutil": "com.example.pkg"}]}),
+        json!({"pkg": ["x.pkg"]}),
+    ];
+    let package = |version| Order {
+        file_name: "x.pkg",
+        ..order("x", version, &artifacts)
+    };
+    world.install(&package("1"), b"xar!").unwrap();
+    world.upgrade(&package("2"), b"xar!").unwrap();
+    assert!(system.path().join("helper").exists());
+
+    // Without the password, nothing is forgotten.
+    let known = std::mem::replace(&mut world.mac.reply, Box::new(|_| None));
+    world.mac.reply = Box::new(move |call| if call.root { fails("") } else { known(call) });
+    world.uninstall("x").unwrap_err();
+    assert!(installed(&world.prefix, "x").is_some());
+}
+
+#[test]
+fn what_the_new_version_brings_is_not_thrown_away() {
+    let mut world = World::new(true);
+    let nvs = world.home.join(".nvs");
+    let made = nvs.clone();
+    world.mac.reply = Box::new(move |call| {
+        if !call.program.ends_with("install.sh") {
+            return None;
+        }
+        fs::create_dir_all(&made).unwrap();
+        fs::write(made.join("nvs.sh"), "new").unwrap();
+        says("")
+    });
+    world.vendor_programs = true;
+    let artifacts = [
+        json!({"uninstall": [{"trash": "~/.nvs"}]}),
+        json!({"installer": [{"script": {"executable": "install.sh"}}]}),
+    ];
+    let archive = zip(&[Entry::file("install.sh", ""), Entry::file("x", "")]);
+    let first = order("nvs", "1", &artifacts);
+    world.install(&first, &archive).unwrap();
+    let second = order("nvs", "2", &artifacts);
+    world.upgrade(&second, &archive).unwrap();
+    assert!(nvs.join("nvs.sh").exists());
+
+    // Nor an application that its cask also names there.
+    let artifacts = [
+        json!({"uninstall": [{"trash": "$APPDIR/X.app"}]}),
+        json!({"app": ["X.app"]}),
+    ];
+    let first = order("x", "1.0", &artifacts);
+    world
+        .install(&first, &bundle("1.0", "com.example.x"))
+        .unwrap();
+    let second = order("x", "2.0", &artifacts);
+    world
+        .upgrade(&second, &bundle("2.0", "com.example.x"))
+        .unwrap();
+    let app = world.path("Applications/X.app");
+    assert!(app.join("Contents/only-2.0").exists());
+}
+
+#[test]
+fn a_link_of_the_administrator_stays_when_it_is_the_same() {
+    let world = World::new(false);
+    let local = world.path("local/bin");
+    fs::create_dir_all(&local).unwrap();
+    let target = local.join("x").display().to_string();
+    let linking = |source: &str| {
+        [
+            json!({"app": ["X.app"]}),
+            json!({"binary": [format!("$APPDIR/X.app/Contents/{source}"), {"target": target}]}),
+        ]
+    };
+    let same = linking("MacOS/x");
+    let first = order("x", "1.0", &same);
+    world
+        .install(&first, &bundle("1.0", "com.example.x"))
+        .unwrap();
+    close(&local);
+    let second = order("x", "2.0", &same);
+    let done = world.upgrade(&second, &bundle("2.0", "com.example.x"));
+    assert_eq!(done.unwrap().remaining, [""; 0]);
+
+    // One that leads elsewhere is made again.
+    let other = linking("Info.plist");
+    let third = order("x", "3.0", &other);
+    let done = world.upgrade(&third, &bundle("3.0", "com.example.x"));
+    let remaining = done.unwrap().remaining;
+    let commands: Vec<_> = remaining
+        .iter()
+        .filter_map(|c| c.split(' ').nth(1))
+        .collect();
+    assert_eq!(commands, ["/bin/rm", "/bin/ln"]);
+}
+
+#[test]
+fn what_steps_move_comes_back() {
+    let mut world = World::new(true);
+    let broken = std::rc::Rc::new(std::cell::Cell::new(false));
+    let base = world.path("brew/Caskroom/conda/base");
+    let (fail, made) = (broken.clone(), base.clone());
+    world.mac.reply = Box::new(move |call| {
+        if !call.program.ends_with("conda.sh") {
+            return None;
+        }
+        fs::create_dir_all(made.join("envs")).unwrap();
+        if fail.get() { fails("") } else { says("") }
+    });
+    world.vendor_programs = true;
+    // As `miniconda` does, for the environments the user made.
+    let aside = world.home.join("envs").display().to_string();
+    let guards = |path: &str| json!([{"path": path, "condition": "if_exists", "id": "1"}]);
+    let artifacts = [
+        json!({"uninstall_preflight_steps": [{"steps": [
+            {"type": "move", "source": {"base": "caskroom_path", "path": "base/envs"},
+                "target": {"path": aside}, "overwrite": true,
+                "guards": guards("{{caskroom_path}}/base/envs")},
+        ]}]}),
+        json!({"uninstall": [{"delete": "$HOMEBREW_PREFIX/Caskroom/conda/base"}]}),
+        json!({"installer": [{"script": {"executable": "conda.sh"}}]}),
+        json!({"postflight_steps": [{"steps": [
+            {"type": "remove", "paths": [{"base": "caskroom_path", "path": "base/envs"}],
+                "recursive": true, "guards": guards(&aside)},
+            {"type": "move", "source": {"path": aside}, "overwrite": true,
+                "target": {"base": "caskroom_path", "path": "base/envs"}, "guards": guards(&aside)},
+        ]}]}),
+    ];
+    let archive = zip(&[Entry::file("conda.sh", ""), Entry::file("x", "")]);
+    let first = order("conda", "1", &artifacts);
+    world.install(&first, &archive).unwrap();
+    fs::write(base.join("envs/mine"), "work").unwrap();
+    let before = world.state();
+    broken.set(true);
+    let second = order("conda", "2", &artifacts);
+    world.upgrade(&second, &archive).unwrap_err();
+    assert_eq!(world.state(), before);
+    broken.set(false);
+    world.upgrade(&second, &archive).unwrap();
+    assert_eq!(fs::read_to_string(base.join("envs/mine")).unwrap(), "work");
+}
+
+#[test]
+fn a_removal_does_only_what_was_allowed() {
+    let world = World::new(false);
+    let steps = |step: Value| json!({"uninstall_preflight_steps": [{"steps": [step]}]});
+    // As Homebrew installed them, with everything allowed.
+    let put = |token: &str, artifact: Value| {
+        let artifacts = [artifact];
+        let mut context = world.context();
+        (context.administrator, context.vendor_programs) = (true, true);
+        let order = order(token, "1", &artifacts);
+        let staged = stage(&context, &order, &world.download(b"x")).unwrap();
+        install(&context, &order, staged).unwrap();
+        world.mac.calls.borrow_mut().clear();
+    };
+    let run = json!({"type": "run", "command": {"path": "/bin/zpool"}, "sudo": true});
+    put("zfs", steps(run));
+    let error = world.uninstall("zfs").unwrap_err();
+    assert!(error.to_string().contains("not allowed"), "{error}");
+    assert_eq!(*world.mac.calls.borrow(), []);
+
+    // What names nothing in particular would be about everything.
+    let end = json!({"type": "terminate_process", "name": "", "match": "full"});
+    put("a", steps(end));
+    let forget = json!({"type": "delete_keychain_certificate", "name": ""});
+    put("b", steps(forget));
+    put(
+        "c",
+        json!({"uninstall": [{"pkgutil": ".*", "launchctl": "*", "quit": "*"}]}),
+    );
+    for token in ["a", "b", "c"] {
+        world.uninstall(token).unwrap();
+        assert_eq!(*world.mac.calls.borrow(), [], "{token}");
+    }
+
+    // A file that has something else.
+    let mine = world.home.join("mine");
+    fs::write(&mine, "text").unwrap();
+    let paths = json!([{"path": mine.display().to_string()}]);
+    let remove = |text: &str| json!({"type": "remove", "paths": paths, "content_contains": text});
+    put("charm", steps(remove("other")));
+    world.uninstall("charm").unwrap();
+    assert!(mine.exists());
+    put("charm", steps(remove("ex")));
+    world.uninstall("charm").unwrap();
+    assert!(!mine.exists());
+}
+
+#[test]
+fn only_the_certificate_of_the_cask_goes() {
+    let world = World::with(false, |call| match call.program.file_name()?.to_str()? {
+        "openssl" => says("sha256 Fingerprint=AA:01\n"),
+        "security" => says("SHA-256 hash: AA01\nSHA-256 hash: BB02\n"),
+        _ => None,
+    });
+    let certificate = world.home.join("ca.pem");
+    let file = json!({"path": certificate.display().to_string()});
+    let artifacts = [json!({"uninstall_postflight_steps": [{"steps": [
+        {"type": "delete_keychain_certificate", "name": "127.0.0.1", "matching_certificate": file},
+    ]}]})];
+    for there in [false, true] {
+        world.install(&order("x", "1", &artifacts), b"x").unwrap();
+        if there {
+            fs::write(&certificate, "").unwrap();
+        }
+        let remaining = world.uninstall("x").unwrap().remaining;
+        let expected = "sudo /usr/bin/security delete-certificate -Z AA01".to_owned();
+        assert_eq!(remaining, Vec::from_iter(there.then_some(expected)));
+    }
+}
+
+#[test]
+fn a_file_that_steps_change_comes_back() {
+    let world = World::new(true);
+    let settings = world.home.join("settings");
+    fs::write(&settings, "mine").unwrap();
+    let link = world.home.join("link");
+    symlink("settings", &link).unwrap();
+    let before = world.state();
+    let path = |path: &Path| json!({"path": path.display().to_string()});
+    let artifacts = [
+        json!({"preflight_steps": [{"steps": [
+            {"type": "inreplace", "path": path(&settings), "before": "mine", "after": "theirs"},
+            {"type": "write", "path": path(&settings), "content": "all", "overwrite": true},
+            {"type": "symlink", "source": path(Path::new("/x")), "target": path(&link), "force": true},
+        ]}]}),
+        json!({"binary": ["none"]}),
+    ];
+    let archive = zip(&[Entry::file("a", ""), Entry::file("b", "")]);
+    let broken = order("x", "1", &artifacts);
+    world.install(&broken, &archive).unwrap_err();
+    let mut after = world.state();
+    after.retain(|path, what| before.contains_key(path) || what != "/");
+    assert_eq!(after, before);
+    let whole = order("x", "1", &artifacts[..1]);
+    world.install(&whole, &archive).unwrap();
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "all");
+}
+
+#[test]
+fn names_do_not_lead_elsewhere() {
+    let world = World::new(false);
+    let artifacts = [json!({"generate_completions_from_executable":
+        ["x", {"base_name": "../../../home/x", "shells": ["bash"]}]})];
+    check(&world.context(), &order("x", "1", &artifacts)).unwrap_err();
+
+    // The characters of a pattern are only those of a name.
+    let artifacts = [
+        json!({"preflight_steps": [{"steps": [
+            {"type": "move_contents", "source": {"base": "staged_path", "path": "."},
+                "target": {"base": "staged_path", "path": "Virtual ]["}},
+        ]}]}),
+        json!({"suite": ["Virtual ]["]}),
+    ];
+    let suite = order("v", "1", &artifacts);
+    let archive = zip(&[Entry::file("a", ""), Entry::file("b", "")]);
+    world.install(&suite, &archive).unwrap();
+    assert!(world.path("Applications/Virtual ][/a").exists());
+
+    // A link that climbs out through another one.
+    let archive = world.download(&zip(&[
+        Entry::file("a/b/c/file", ""),
+        Entry::symlink("a/b/c/top", "../../.."),
+        Entry::symlink("out", "a/b/c/top/../../.."),
+    ]));
+    let error = stage(&world.context(), &suite, &archive).unwrap_err();
+    assert!(error.to_string().contains("leads out of it"), "{error}");
+}
+
+#[test]
+fn a_pattern_of_everything_finds_nothing() {
+    // Only looked at: nothing is removed here.
+    let world = World::new(true);
+    for dir in ["home/Library/Caches/x/1", "home/work", "Applications/X.app"] {
+        fs::create_dir_all(world.path(dir)).unwrap();
+    }
+    let context = world.context();
+    let found = |pattern: &str| {
+        let (paths, _) = uninstall::paths(&context, pattern).unwrap_or_default();
+        paths.len()
+    };
+    for pattern in [
+        "",
+        "~",
+        "~/*",
+        "~/.*",
+        "~/Library/Caches/*",
+        "~/Library/Caches/?",
+        "$APPDIR",
+        "$APPDIR/",
+        "$APPDIR/*",
+        "Library",
+        "~/work/../Library",
+    ] {
+        assert_eq!(found(pattern), 0, "{pattern}");
+    }
+    for pattern in ["~/work", "~/Library/Caches/x*", "~/Library/Caches/x/*"] {
+        assert_eq!(found(pattern), 1, "{pattern}");
+    }
+
+    // The home directory may be a link, and what is there called by its real name.
+    let link = world.path("link");
+    symlink(&world.home, &link).unwrap();
+    let context = Context {
+        home: &link,
+        ..context
+    };
+    for path in ["Library", "Library/Keychains/x", "Library/Caches"] {
+        assert!(context.protected(&world.home.join(path)), "{path}");
+    }
+}
+
+#[test]
+fn a_hard_link_is_to_a_file_of_the_archive() {
+    let world = World::new(false);
+    let artifacts = [json!({"app": ["X.app"]})];
+    let archive = world.download(&tar_gz(&[
+        Entry::file("X.app/a", ""),
+        Entry::Hardlink {
+            path: "X.app/b".into(),
+            target: "../../../home/key".into(),
+        },
+    ]));
+    let error = stage(&world.context(), &order("x", "1", &artifacts), &archive).unwrap_err();
+    assert!(error.to_string().contains("out of it"), "{error}");
+    assert_eq!(world.mac.ran("tar"), [""; 0]);
+}
+
+#[test]
+fn what_holds_the_application_leaves_before_the_next_one_arrives() {
+    let world = World::new(true);
+    let artifacts = [
+        json!({"uninstall": [{"trash": "$APPDIR/Suite"}]}),
+        json!({"app": ["X.app", {"target": "Suite/X.app"}]}),
+    ];
+    let first = order("x", "1.0", &artifacts);
+    let bytes = bundle("1.0", "com.example.x");
+    world.install(&first, &bytes).unwrap();
+    let second = order("x", "2.0", &artifacts);
+    let bytes = bundle("2.0", "com.example.x");
+    world.upgrade(&second, &bytes).unwrap();
+    let app = world.path("Applications/Suite/X.app");
+    assert!(app.join("Contents/only-2.0").exists());
+}
+
+#[test]
+fn a_program_that_removes_is_made_executable() {
+    let mut world = World::with(true, |call| {
+        call.program.ends_with("remove.sh").then(Answer::default)?;
+        let mode = fs::metadata(&call.program).unwrap().permissions().mode();
+        if mode & 0o111 == 0 { None } else { says("") }
+    });
+    world.vendor_programs = true;
+    let artifacts = [json!({"uninstall": [{"script": {"executable": "remove.sh"}}]})];
+    let archive = zip(&[Entry::file("remove.sh", ""), Entry::file("x", "")]);
+    let order = order("x", "1", &artifacts);
+    world.install(&order, &archive).unwrap();
+    world.uninstall("x").unwrap();
+    assert_eq!(world.mac.ran("remove.sh").len(), 1);
+}
+
+#[test]
+fn an_application_that_is_closed_to_the_user_is_replaced_whole() {
+    let world = World::new(false);
+    let artifacts = [json!({"app": ["X.app"]})];
+    let first = order("x", "1.0", &artifacts);
+    let bytes = bundle("1.0", "com.example.x");
+    world.install(&first, &bytes).unwrap();
+    let app = world.path("Applications/X.app");
+    close(&app);
+    let second = order("x", "2.0", &artifacts);
+    let bytes = bundle("2.0", "com.example.x");
+    world.upgrade(&second, &bytes).unwrap();
+    assert!(app.join("Contents/only-2.0").exists());
+    assert!(!app.join(".ferro-write-test").exists());
 }

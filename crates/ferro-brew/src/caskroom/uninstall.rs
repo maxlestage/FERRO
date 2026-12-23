@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::artifact::{Artifact, Attempt, Script, texts};
-use super::run::Call;
+use super::artifact::{Artifact, Attempt, Script, executable, texts};
+use super::run::{Call, quoted};
 use super::{Context, Work, protected, record};
 use crate::fs::{failed, is_real_dir, present, remove_any};
 use crate::{BrewError, Prefix, glob};
@@ -145,8 +145,16 @@ pub(super) fn check(
     )))
 }
 
+/// Whether a pattern says something, and is not about everything.
+fn precise(pattern: &str) -> bool {
+    pattern.contains(char::is_alphanumeric)
+}
+
 /// The installed packages of macOS an expression matches.
 fn packages(context: &Context<'_>, pattern: &str) -> Result<Vec<String>, BrewError> {
+    if !precise(pattern) {
+        return Ok(Vec::new());
+    }
     let call = Call::new("/usr/sbin/pkgutil").args([format!("--pkgs={pattern}")]);
     // It fails when there is none.
     let answer = context
@@ -158,6 +166,9 @@ fn packages(context: &Context<'_>, pattern: &str) -> Result<Vec<String>, BrewErr
 
 /// `pattern` with its `*`, as a regular expression for whole names.
 fn wildcard(pattern: &str) -> Option<regex::Regex> {
+    if !precise(pattern) {
+        return None;
+    }
     let pattern = regex::escape(pattern).replace("\\*", ".*");
     regex::Regex::new(&format!("(?i)^{pattern}$")).ok()
 }
@@ -169,6 +180,12 @@ impl Work<'_> {
         value: &Value,
         artifacts: &[Artifact<'_>],
     ) -> Result<(), BrewError> {
+        // An application that is named here too is taken away with the rest, through the
+        // journal, and not once the next one is in its place.
+        let own = |path: &PathBuf| {
+            let mut artifacts = artifacts.iter();
+            artifacts.any(|a| matches!(a, Artifact::Moved { target, .. } if target == path))
+        };
         for directive in BEFORE {
             let found = values(value, directive);
             let words = || found.iter().flat_map(|value| texts(value));
@@ -225,21 +242,19 @@ impl Work<'_> {
                     }
                 }
                 "delete" => {
-                    for path in self.paths(&words().collect::<Vec<_>>()) {
+                    let mut paths = self.paths(&words().collect::<Vec<_>>());
+                    paths.retain(|path| !own(path));
+                    for path in paths {
                         self.delete(&path)?;
                     }
                 }
                 _ => {}
             }
         }
-        for path in self.paths(
-            &values(value, "trash")
-                .into_iter()
-                .flat_map(texts)
-                .collect::<Vec<_>>(),
-        ) {
-            self.trash.push(path);
-        }
+        let trash = values(value, "trash").into_iter().flat_map(texts);
+        let mut trash = self.paths(&trash.collect::<Vec<_>>());
+        trash.retain(|path| !own(path));
+        self.trash.extend(trash);
         let directories = values(value, "rmdir").into_iter().flat_map(texts);
         self.empty.extend(directories.map(str::to_owned));
         Ok(())
@@ -253,6 +268,9 @@ impl Work<'_> {
             ));
             return Ok(());
         };
+        if path.starts_with(&self.staged) {
+            executable(&path)?;
+        }
         let call = script.call(self.context, &path);
         match self.context.must(&call) {
             Ok(_) => Ok(()),
@@ -529,6 +547,7 @@ impl Work<'_> {
         match self.journal.remove(path) {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 self.later(remove(path), false);
+                self.leaving.push(path.to_path_buf());
                 Ok(())
             }
             result => result.map_err(failed("remove", path)),
@@ -556,10 +575,70 @@ impl Work<'_> {
         found
     }
 
-    /// What is done once there is no way back: the files of the user go to the trash,
-    /// empty directories go away, then what needs the administrator. Returns the
+    /// Has the password asked while everything can still be as it was.
+    pub(super) fn authorize(&self) -> Result<(), BrewError> {
+        if !self.context.administrator || self.later.iter().all(|(_, quiet)| *quiet) {
+            return Ok(());
+        }
+        let nothing = Call::new("/usr/bin/true").root(true);
+        self.context.must(&nothing).map(drop)
+    }
+
+    /// Whether what is left of the older version is where something is to be put.
+    pub(super) fn in_the_way(&self, target: &Path) -> bool {
+        let mut places = self.leaving.iter().chain(&self.trash);
+        places.any(|place| target.starts_with(place))
+    }
+
+    /// Removes the older version up to its end, as Homebrew does, before the new one
+    /// has a program put its files in the same places. There is no way back from it.
+    pub(super) fn settle(&mut self) -> Result<(), BrewError> {
+        if !self.context.administrator && !self.later.is_empty() {
+            let commands = std::mem::take(&mut self.later);
+            return Err(BrewError::NeedsRoot {
+                reason: format!(
+                    "the older version of {} has files that only an administrator can remove",
+                    self.token
+                ),
+                commands: commands.iter().map(|(call, _)| typed(call)).collect(),
+            });
+        }
+        self.authorize()?;
+        self.settled |= !(self.later.is_empty() && self.trash.is_empty());
+        for (call, quiet) in std::mem::take(&mut self.later) {
+            let done = self.context.must(&call);
+            if !quiet {
+                done?;
+            }
+        }
+        self.leaving.clear();
+        self.unlinked.clear();
+        self.throw_away();
+        Ok(())
+    }
+
+    /// What is done once there is no way back: what needs the administrator, then the
+    /// files of the user go to the trash and empty directories go away. Returns the
     /// commands left for the user to type.
     pub(super) fn finish(&mut self) -> Vec<String> {
+        let mut left = Vec::new();
+        for (call, quiet) in std::mem::take(&mut self.later) {
+            if !self.context.administrator {
+                left.push(typed(&call));
+                continue;
+            }
+            if let Err(error) = self.context.must(&call)
+                && !quiet
+            {
+                self.notes.push(error.to_string());
+                left.push(typed(&call));
+            }
+        }
+        self.throw_away();
+        left
+    }
+
+    fn throw_away(&mut self) {
         for path in std::mem::take(&mut self.trash) {
             if present(&path) && !trash(self.context, &path) {
                 self.notes
@@ -570,21 +649,20 @@ impl Work<'_> {
         for path in self.paths(&patterns.iter().map(String::as_str).collect::<Vec<_>>()) {
             remove_empty(&path);
         }
-        let mut left = Vec::new();
-        for (call, quiet) in std::mem::take(&mut self.later) {
-            if !self.context.administrator {
-                left.push(call.shown());
-                continue;
-            }
-            if let Err(error) = self.context.must(&call)
-                && !quiet
-            {
-                self.notes.push(error.to_string());
-                left.push(call.shown());
-            }
-        }
-        left
     }
+}
+
+/// A command as the user types it, with the paths it is given to read.
+fn typed(call: &Call) -> String {
+    if call.input.is_empty() {
+        return call.shown();
+    }
+    let paths = call.input.split(|byte| *byte == 0);
+    let paths = paths.filter(|path| !path.is_empty());
+    let paths: Vec<String> = paths
+        .map(|path| quoted(&String::from_utf8_lossy(path)))
+        .collect();
+    format!("printf '%s\\0' {} | {}", paths.join(" "), call.shown())
 }
 
 fn remove(path: &Path) -> Call {
@@ -593,7 +671,7 @@ fn remove(path: &Path) -> Call {
 
 /// What a path of a cask, `~` and `*` included, is on this machine; apart, what is
 /// protected.
-fn paths(context: &Context<'_>, pattern: &str) -> Attempt<(Vec<PathBuf>, Vec<PathBuf>)> {
+pub(super) fn paths(context: &Context<'_>, pattern: &str) -> Attempt<(Vec<PathBuf>, Vec<PathBuf>)> {
     let pattern = context.replaced(pattern);
     let strange = || format!("`{pattern}` is not a whole path: nothing was done to it");
     let home = context.home.to_str().ok_or_else(strange)?;
@@ -613,7 +691,13 @@ fn paths(context: &Context<'_>, pattern: &str) -> Attempt<(Vec<PathBuf>, Vec<Pat
         vec![record::expand(&pattern, context.home)]
     };
     found.retain(|path| present(path));
-    Ok(found.into_iter().partition(|path| !context.protected(path)))
+    // `~/Library/Caches/*` is what all the applications have, not this one.
+    let last = pattern.trim_end_matches('/').rsplit('/').next();
+    let all = glob::is_pattern(&pattern) && last.is_some_and(|name| !precise(name));
+    let shared = |path: &Path| all && path.parent().is_none_or(|dir| context.protected(dir));
+    Ok(found
+        .into_iter()
+        .partition(|path| !context.protected(path) && !shared(path)))
 }
 
 /// What the `zap` of a cask would put in the trash: what the user did with it.
@@ -645,16 +729,21 @@ pub(super) fn is_protected(context: &Context<'_>, path: &Path) -> bool {
     let root = context.prefix.root();
     let held = [home, root, context.prefix.cellar(), &root.join("Caskroom")]
         .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+    let homes = [home, held[0].as_path()];
     std::iter::once(path.to_path_buf())
         .chain(real(path))
         .any(|path| {
             system_directory(&path)
             || protected::SYSTEM.iter().any(|dir| same(Path::new(dir), &path))
-            || protected::HOME.iter().any(|dir| same(&home.join(dir), &path))
-            || protected::CONTAINERS.iter().any(|dir| {
-                let place = home.join(dir);
-                path.ancestors().any(|above| same(&place, above))
+            || homes.iter().any(|home| {
+                protected::HOME.iter().any(|dir| same(&home.join(dir), &path))
+                    || protected::CONTAINERS.iter().any(|dir| {
+                        let place = home.join(dir);
+                        path.ancestors().any(|above| same(&place, above))
+                    })
             })
+            // Where the user has all the applications, or all the fonts.
+            || context.places.directories().any(|dir| dir.starts_with(&path) || same(dir, &path))
             || Prefix::directories().any(|dir| root.join(dir) == path)
             // One that holds the user's files, or all the packages.
             || held.iter().any(|dir| dir.starts_with(&path))
