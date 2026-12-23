@@ -172,6 +172,26 @@ fn an_upgrade_keeps_the_version_before() {
     );
     let root = world.root();
     assert!(run(&root, "app").starts_with("app 1.1 "));
+    // A newer version of one Homebrew disabled is none: said, and the rest goes on.
+    drop(ferro);
+    world.publish("base", "1.2", &[]);
+    let last = world.catalog.formulas.last_mut().unwrap();
+    last.disabled = Some(ferro_brew::api::Retired {
+        date: "2020-01-01".to_owned(),
+        because: "it is unmaintained".to_owned(),
+        replacement: None,
+    });
+    let mut ferro = world.ferro();
+    assert!(ferro.brew_outdated().unwrap().is_empty());
+    let plan = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
+    assert!(plan.steps.is_empty());
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.contains("base stays") && w.contains("unmaintained")),
+        "{:?}",
+        plan.warnings
+    );
     // Only asked for by name are those that were.
     let base = ferro.brew_installed("base").unwrap().unwrap();
     assert!(!base.receipt.on_request());

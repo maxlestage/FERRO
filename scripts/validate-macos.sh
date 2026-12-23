@@ -42,12 +42,18 @@ check() {
 }
 not() { ! "$@"; }
 part() { echo; echo "== $1"; }
-# Every program and library of a package has a signature macOS accepts.
+# Every program and library of a package has a signature macOS accepts. On Intel a program
+# may have none, as those Homebrew compiled there: a wrong one is refused there too.
 signed() {
     local bad=0 file
     while IFS= read -r file; do
         case "$(file -b "$file")" in
-            *Mach-O*) codesign --verify "$file" 2>> "$work/signed" || { echo "$file"; bad=1; } ;;
+            *Mach-O*)
+                codesign --verify "$file" 2> "$work/signed" && continue
+                $intel && grep -q "not signed at all" "$work/signed" && continue
+                cat "$work/signed"
+                bad=1
+                ;;
         esac
     done < <(find "$1/" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \))
     return $bad
@@ -148,6 +154,8 @@ upgrade() {
     echo "outdated: Homebrew $(wc -l < "$work/theirs"), FERRO $(wc -l < "$work/ours")"
     # A few: the image has large ones.
     some=$(comm -12 "$work/theirs" "$work/ours" | grep -Ev 'gcc|llvm|python|openssl' | head -n 4)
+    # Those made old above can come; most others can no longer, on Intel.
+    $intel && some=$past
     # On Intel, Homebrew also counts what it no longer compiles.
     if $intel; then
         check "FERRO sees nothing to upgrade that Homebrew does not" \
@@ -165,6 +173,9 @@ upgrade() {
         check "$name: up to date for Homebrew" not grep -qx "$name" <(brew outdated --formula --quiet)
     done
     check "nothing is missing" brew missing
+    # All of it at once, prepared and not done: what cannot come does not stop the rest.
+    check "a general upgrade is possible" "$ferro" brew upgrade --explain
+    tail -n 6 "$work/out" | cut -c 1-160 | sed 's/^/        /'
 }
 
 # What an application must be once in place: sealed, notarised, and marked as coming from
