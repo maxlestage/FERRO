@@ -121,7 +121,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                     ..Asked::default()
                 };
                 let kind = BrewKind::default();
-                brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)
+                brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)?;
+                match theirs.is_empty() {
+                    true => brew::say_not_followed(ferro, out),
+                    false => Ok(()),
+                }
             })
         }
         Command::Uninstall {
@@ -230,6 +234,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             }
             let outdated = ferro.brew_outdated()?;
             let casks = ferro.cask_outdated(false)?;
+            brew::say_not_followed(ferro, out)?;
             if outdated.is_empty() && casks.is_empty() {
                 return Ok(None);
             }

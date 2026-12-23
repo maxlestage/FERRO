@@ -158,7 +158,8 @@ finished. After an upgrade, the previous version is kept: `ferro switch <package
 ## What it does not do
 
 - **Other sources of packages** (`brew tap someone/tools`): their packages are programs
-  in Ruby, which only Homebrew runs. Those already installed are listed and left alone.
+  in Ruby, which only Homebrew runs. Those already installed are listed and left alone;
+  `ferro outdated` and `ferro upgrade` name them, as not compared with a newer version.
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will

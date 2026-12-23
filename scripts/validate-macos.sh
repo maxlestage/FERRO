@@ -149,7 +149,13 @@ upgrade() {
     # The same catalog for both: the one of the machine can be of last week.
     brew update --quiet
     brew list --versions $past
-    brew outdated --formula --json=v2 | jq -r '.formulae[].name' | sort > "$work/theirs"
+    brew outdated --formula --json=v2 | jq -r '.formulae[].name' | sort > "$work/all"
+    # Those of other sources, with their source in their name, FERRO names apart.
+    grep -v / "$work/all" > "$work/theirs"
+    for name in $(grep / "$work/all"); do
+        check "$name: said not to be compared" \
+            grep -q "$name" <("$ferro" brew outdated --formula 2>&1)
+    done
     "$ferro" brew outdated --formula --json=v2 2> /dev/null |
         jq -r '.formulae[].name' | sort > "$work/ours"
     echo "outdated: Homebrew $(wc -l < "$work/theirs"), FERRO $(wc -l < "$work/ours")"
