@@ -145,6 +145,10 @@ pub struct Ferro {
     platform: Platform,
     /// Held while this FERRO changes the installation.
     lock: Option<File>,
+    /// Interrupted operations put back in order, that no cleaning up has counted yet.
+    recovered: u64,
+    /// The interrupted operations that could not be put right yet: what they left stays.
+    open: Vec<i64>,
     /// The rules of the environment (`policy.toml`).
     policy: policy::Policy,
     /// Why Homebrew's catalog could not be refreshed: it is asked for once.
@@ -201,6 +205,8 @@ impl Ferro {
             registries,
             platform,
             lock: None,
+            recovered: 0,
+            open: Vec::new(),
             policy,
             brew_unreachable: std::cell::RefCell::default(),
         })
@@ -218,8 +224,42 @@ impl Ferro {
         &self.registries
     }
 
-    /// Makes this FERRO the only one changing the installation, until it is dropped.
+    /// Makes this FERRO the only one changing the installation, until it is dropped, and
+    /// puts back in order what an interruption left.
     fn lock(&mut self) -> Result<(), Error> {
+        if self.lock.is_some() {
+            return Ok(());
+        }
+        self.hold()?;
+        for recovered in ferro_installer::recover(&self.paths, &mut self.db)? {
+            let name = &recovered.name;
+            self.recovered += 1;
+            if recovered.open {
+                self.open.push(recovered.id);
+            }
+            tracing::warn!(
+                "an operation on {name} ({}) had been interrupted: {}",
+                recovered.action,
+                match &recovered.version {
+                    Some(version) if recovered.missing.contains(version) =>
+                        format!("{version} was in use, but its files are missing"),
+                    Some(version) => format!("{version} is in use"),
+                    None => "it is not installed".to_owned(),
+                }
+            );
+            for note in &recovered.notes {
+                tracing::warn!("{name}: {note}");
+            }
+            // What follows an operation that was done.
+            if recovered.version.is_none() && !recovered.open {
+                self.db.unpin(name)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes this FERRO the only one changing the installation, and nothing more.
+    fn hold(&mut self) -> Result<(), Error> {
         if self.lock.is_some() {
             return Ok(());
         }
@@ -233,6 +273,8 @@ impl Ferro {
         match file.try_lock() {
             Ok(()) => {
                 self.lock = Some(file);
+                let (packages, tmp) = (self.paths.packages(), self.paths.tmp());
+                ferro_platform::watch([&*self.paths.root, &packages, &tmp, &self.paths.bin()]);
                 Ok(())
             }
             Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
@@ -355,10 +397,6 @@ impl Ferro {
             } else {
                 installer.install(&mut self.db, request, progress)?
             };
-            // Its files replaced by those just verified: a quarantine ends.
-            if self.db.quarantine_remove(&package.name)? {
-                tracing::info!(package = package.name, "installed again: out of quarantine");
-            }
             self.refresh_service_of(&package);
             installed.push(package);
         }

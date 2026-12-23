@@ -56,7 +56,7 @@ impl Unfinished {
             line.push(b'\n');
             let mut file = fs::File::create(&path)?;
             file.write_all(&line)?;
-            file.sync_data()?;
+            ferro_platform::flush_file(&file)?;
             Ok(file)
         };
         match start() {

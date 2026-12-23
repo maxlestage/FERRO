@@ -609,6 +609,9 @@ fn put(
     };
     let artifacts = read(&new, order)?;
     let notes = std::mem::take(&mut staged.notes);
+    // What is in the `Caskroom` is installed, whatever happens to the machine.
+    ferro_platform::flush(&[&staged.path], &[])
+        .map_err(failed("write to the disk", &staged.path))?;
     let result = journaled(
         &new,
         order.token,
@@ -757,7 +760,9 @@ fn journaled<'a>(
         reopen: Vec::new(),
         allowed: Vec::new(),
     };
-    let result = work(&mut state, &staged.path).and_then(|()| state.authorize());
+    let result = work(&mut state, &staged.path)
+        .and_then(|()| state.authorize())
+        .and_then(|()| crate::pour::finished(&mut state.journal, ()));
     let reopen = std::mem::take(&mut state.reopen);
     let reopened = || {
         for application in &reopen {
@@ -782,7 +787,6 @@ fn journaled<'a>(
             problems,
         });
     }
-    state.journal.finish();
     let remaining = state.finish();
     state.announce();
     state.journal.commit();

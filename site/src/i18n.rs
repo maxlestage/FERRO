@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 39],
+    pub history_list: [(&'static str, &'static str); 40],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.39 · ",
+        "Version 0.40 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -795,7 +795,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "Thirty-three phases done: FERRO takes over from Homebrew, explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.39: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.40: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1076,11 +1076,15 @@ pub const EN: Texts = Texts {
             "0.39",
             "The packages of Homebrew: installed without Homebrew or Ruby, from its signed catalog; ferro brew takes over from a Homebrew already there, and can put it back.",
         ),
+        (
+            "0.40",
+            "Tried on real Macs, Intel and Apple silicon, beside a real Homebrew that checked the result; after a power cut (tried on Linux), the old state or the new, whole; 123 packages, Node.js, CMake and kubectl among them, taken from their vendors.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.39.",
+        lead: "Short answers, true to FERRO 0.40.",
     },
     faq_list: [
         (
@@ -1218,7 +1222,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.39 · ",
+        "Version 0.40 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2122,7 +2126,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "Trente-trois phases réalisées : FERRO prend la suite de Homebrew, explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.39 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.40 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2412,11 +2416,15 @@ pub const FR: Texts = Texts {
             "0.39",
             "Les paquets de Homebrew : installés sans Homebrew ni Ruby, depuis son catalogue signé ; ferro brew prend la suite d'un Homebrew déjà là, et sait le remettre.",
         ),
+        (
+            "0.40",
+            "Essayé sur de vrais Mac, Intel et Apple silicon, à côté d'un vrai Homebrew qui a contrôlé le résultat ; après une coupure de courant (essayée sous Linux), l'ancien état ou le nouveau, entier ; 123 paquets, dont Node.js, CMake et kubectl, pris chez leurs éditeurs.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.39.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.40.",
     },
     faq_list: [
         (
@@ -2562,7 +2570,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.39 · ",
+        "Versión 0.40 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3451,7 +3459,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "Treinta y tres fases hechas: FERRO toma el relevo de Homebrew, explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.39: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.40: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -3738,11 +3746,15 @@ pub const ES: Texts = Texts {
             "0.39",
             "Los paquetes de Homebrew: instalados sin Homebrew ni Ruby, desde su catálogo firmado; ferro brew toma el relevo de un Homebrew ya presente, y sabe devolverlo.",
         ),
+        (
+            "0.40",
+            "Probado en Macs reales, Intel y Apple silicon, junto a un Homebrew real que comprobó el resultado; tras un corte de corriente (probado en Linux), el estado anterior o el nuevo, entero; 123 paquetes, entre ellos Node.js, CMake y kubectl, tomados de sus editores.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.39.",
+        lead: "Respuestas breves, fieles a FERRO 0.40.",
     },
     faq_list: [
         (

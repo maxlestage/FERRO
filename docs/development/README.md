@@ -18,6 +18,74 @@ Intel, Linux x86_64 and ARM64), then installs and runs the official packages wit
 the freshly built binary, and audits the dependencies with cargo-deny
 (`deny.toml`, `site/deny.toml`). The website (`site/`) is a separate Cargo workspace.
 
+## Power cuts
+
+[`scripts/power-cut.sh`](../../scripts/power-cut.sh) cuts the power under FERRO, on Linux,
+as root, in a disk made in a file (ext4). It stops `ferro` at one of its changes, copies
+the disk as it is at that moment, without unmounting nor flushing it, mounts the copy in
+the same place, and checks that `ferro list` and `ferro verify` tell the truth, that the
+next command leaves the package of before or the one of after, whole, and that the
+operation can be done again. Each cut is tried twice: at once, and after another program
+had a file of its own written, which on ext4 writes the names of new files before what
+they hold.
+
+And a third time: the FERRO that puts it back in order is stopped too, at a later one of
+its changes each time. Other scenarios start from a package whose files changed since it
+was installed, fill the disk from one of the changes on, and have this FERRO put in order
+what 0.39 leaves when it is stopped (`OLDER` is its binary).
+
+At every change, 23 December 2026:
+
+| | Cuts | Neither the state of before nor the one of after | Problems found |
+|---|---|---|---|
+| Eleven operations, before the files were flushed | 1,414 | 223 | 609 |
+| Eleven operations, now, the second cut included | 1,966 | 0 | 0 |
+| A package changed since its installation: upgrade, install again, remove | 729 | 0 | 0 |
+| A full disk, ten operations | 634 | 0 | 0 |
+| What 0.39 leaves, nine operations | 1,162 | 102 | 0 |
+
+The eleven operations are install, upgrade, install again, remove, and switch, for
+FERRO's own packages and for Homebrew's, and keep a version beside another. On the full
+disk, the thousands of writes of an extraction are not tried one by one.
+
+0.39 deleted the files of a package before it forgot it: of those 102 cuts, all but two
+stopped it in the middle, and what is gone cannot come back. FERRO puts back what is left
+and says that it is not all there; the script checks that nothing else is lost. The two
+others left a version that nothing recorded: it stays, and FERRO says where. So do the
+files of an upgrade that 0.39 had not finished: the script leaves them out when it
+compares with the state of before.
+
+What it costs, from a warm cache, nothing downloaded, the median of 60 installations (15
+for go), one version of FERRO after the other in turn, Linux x86_64, 4 processors, a cloud
+container on which other programs were compiling:
+
+| Installed | 0.39 | Now |
+|---|---|---|
+| `tree`, from Homebrew | 32 ms | 33 ms |
+| `jq`, from Homebrew | 41 ms | 45 ms |
+| `go`, from Homebrew | 1,464 ms | 1,588 ms |
+| `jq`, from the official registry | 27 ms | 25 ms |
+| `go`, from the official registry | 1,268 ms | 1,413 ms |
+
+What is left is the time the disk takes to write the files. That container's disk is
+fast, and mounted so that it does not wait for its own cache to be emptied (`nobarrier`):
+a slower disk costs more. The request is for the whole disk, so that FERRO also waits for
+what other programs were writing to it.
+
+The request for the whole disk is trusted only where it is known to answer: ext4, XFS,
+Btrfs and tmpfs, on Linux 5.8 and later. Elsewhere each file is asked for by itself. On a
+FUSE disk (bindfs), tried by hand by copying it right after `ferro brew install jq`, 28 of
+its 35 files were empty with 0.39; now they are all there (one is empty in the package
+too). That costs little for a small package and much for one of thousands of files: 81 ms
+then 83 ms for `jq` (10 installations), 4.3 s then 14.9 s for `go` (3 installations).
+
+Not tried: macOS, where the requests are others; disks other than ext4 and that FUSE;
+applications (*casks*), `ferro self update` and the update of a registry, which are
+written to the disk first too but are not in the script; the services and the steps after
+an installation. On a disk that is asked file by file, what those steps write is handed to
+the disk, but what it could not write is not known. A disk that says something is written
+when it is not cannot be helped.
+
 ## Rules
 
 - One crate per responsibility; no circular dependencies; the engine does not know
@@ -26,6 +94,7 @@ the freshly built binary, and audits the dependencies with cargo-deny
 - A dependency is added with its reason, next to it in `Cargo.toml`.
 - Nothing is installed in place: every change goes through a transaction that can be
   undone.
+- What is said to be done is on the disk, not only in memory (`ferro_platform::flush`).
 - An error says what happened and, when FERRO knows, what to do.
 
 ## Adding a package to the official registry
@@ -267,7 +336,7 @@ The four ideas the owner of the project kept in reserve, done in 0.38:
 
 | Phase | Content | State |
 |---|---|---|
-| 33. Homebrew | Every package of Homebrew installed with all it needs, and a Homebrew already there taken over without a problem | **Done (0.39)** for the compiled packages, and for the applications and fonts (*casks*): the signed catalog verified, a prefix laid out as Homebrew's, paths rewritten in ELF and Mach-O programs, the steps after an installation carried out without Ruby, services, `Brewfile`, `ferro brew` with the words of `brew`; the general commands about both kinds; `ferro brew retire` and `restore`; casks put in place through the journal, vendors' own installers shown and accepted first; Homebrew's JSON for the scripts that read it. The parts for macOS are checked by tests with stand-ins for its tools, not yet by hand on a Mac. 484 packages (the 200 most installed, with all they need) installed on Linux x86_64: no missing library in their 5,768 programs and libraries. In [detail](../homebrew/README.md), with what it does not do |
+| 33. Homebrew | Every package of Homebrew installed with all it needs, and a Homebrew already there taken over without a problem | **Done (0.39)** for the compiled packages, and for the applications and fonts (*casks*): the signed catalog verified, a prefix laid out as Homebrew's, paths rewritten in ELF and Mach-O programs, the steps after an installation carried out without Ruby, services, `Brewfile`, `ferro brew` with the words of `brew`; the general commands about both kinds; `ferro brew retire` and `restore`; casks put in place through the journal, vendors' own installers shown and accepted first; Homebrew's JSON for the scripts that read it. The parts for macOS were checked by tests with stand-ins for its tools, then on real Macs (phase 34). 484 packages (the 200 most installed, with all they need) installed on Linux x86_64: no missing library in their 5,768 programs and libraries. In [detail](../homebrew/README.md), with what it does not do |
 
 ## Roadmap from 0.40
 
@@ -278,7 +347,7 @@ order, and what is there already is built upon, not made again:
 
 | Phase | Content | There already | State |
 |---|---|---|---|
-| 34. macOS validation (0.40) | FERRO tried on real Macs, Intel and Apple silicon, beside a real Homebrew, which judges the result with Apple's own tools ([`scripts/validate-macos.sh`](../../scripts/validate-macos.sh)); an operation that survives a power cut | The tests of the CI on both kinds of Mac; interrupted operations undone | In progress |
+| 34. macOS validation (0.40) | FERRO tried on real Macs, Intel and Apple silicon, beside a real Homebrew, which judges the result with Apple's own tools ([`scripts/validate-macos.sh`](../../scripts/validate-macos.sh)); an operation that survives a power cut | The tests of the CI on both kinds of Mac; interrupted operations undone | Done: 233 checks on the Macs of the CI, macOS 15 (Intel) and macOS 26 (Apple silicon), packages, applications, services, upgrades, Homebrew put aside and back; [power cuts](#power-cuts) tried on Linux only |
 | Autonomy | Homebrew needed less: programs taken from their vendors themselves, for the four platforms | The official registry, `ferro formula bump` | First part done: 31 packages more (Node.js, CMake, the Docker client, kubectl, tmux…), each run by the CI without Homebrew; their versions followed where each vendor gives them, a file for another processor refused; the files of installed Homebrew packages kept by `ferro cleanup`. Then: Homebrew's last catalogs for Intel Macs saved, the catalog entry of what is installed kept, `ferro mirror`, more vendors (Python, JDK, Rust, .NET), and what no vendor publishes compiled by the CI |
 | 35. Security Intelligence (0.41) | Known vulnerabilities (OSV) of what is installed, dependencies included; the version that corrects each; asked for, as it tells a service what is installed | `ferro audit`, `verify`, `quarantine`, `watch`, `policy` | To do |
 | 36. Dependency graph (0.42) | The whole graph, drawn and exported; dependencies shared, deprecated or abandoned; what an upgrade changes for the others | `ferro why`, `conflict` (before an installation too), `autoremove`, `--explain` | **Done**: `ferro graph` draws FERRO's packages, those of Homebrew and its applications, or sums them up when there are many, and writes them for Graphviz, Mermaid or as JSON; what is shared, no longer needed, missing, refused, in a circle, or on its way out according to Homebrew's catalog and the registries; `ferro graph --upgrade` and `upgrade --explain` tell what an upgrade changes for the packages that use it. One model, which the trees of `ferro why` are drawn from |
