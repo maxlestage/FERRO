@@ -269,12 +269,19 @@ does not:
 - **It cannot be used to push a version.** `instead` is only shown if it is a version of the
   same package that the same registry offers, and FERRO never installs, replaces, goes back
   or removes anything because of a withdrawal: it gives the command. That command stays
-  within the registry the package came from. A package of the same name of another registry,
-  or of Homebrew, is not put in its place.
+  within the registry the package came from. A package of the same name of another registry is
+  not put in its place: when nothing says which one you want, FERRO refuses and gives the
+  command that names it. Otherwise, making a registry withdraw a package would be a way to
+  have yours installed.
+- **It cannot be used to block the others.** A registry can withdraw `git` without ever
+  having had it. This does not stop the official `git`, nor what the packages of another
+  registry need of it: they are installed, with a warning. Between two registries that you
+  added, it makes FERRO ask which one is meant, and no more: a registry can do the same
+  by publishing a package of that name, and `ferro install other/tool` always answers.
 - **Its text is the text of others.** Characters that a terminal obeys, that are not seen or
   that turn the text around are removed, the reason is cut at 300 characters, shown between
   quotes, and its addresses are left out (`https://…`, `www.…`, `host.org/path`,
-  `name@host.org`). A bare name such as `example.org` is not told from a file name and stays:
+  `host.org:8080/…`, `192.0.2.7/…`, `name@host.org`, in letters of full width too). A bare name such as `example.org` is not told from a file name and stays:
   do not follow what a reason would have you do beyond the command that FERRO gives.
 - **A mirror can hide it, for a time.** Whoever serves the registry cannot remove the
   withdrawal alone, which would break the signature, nor give back an older copy to a FERRO
@@ -289,7 +296,9 @@ does not:
   not there, and a copy under another registry name are not concerned.
 
 `ferro update` also warns when a version comes back with other files after it was withdrawn,
-or changes files without a word, when it has a copy of before to compare with. The change of
+or changes files without a word, when it has a copy of before to compare with. A withdrawal
+keeps the SHA-256 of what it takes away, version by version; where one does not, those of the
+installed version are used, and FERRO says which versions it could not compare. The change of
 keys it tells is not recorded in `ferro history`.
 
 ## What is not there yet

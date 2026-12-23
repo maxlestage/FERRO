@@ -223,6 +223,9 @@ impl Output {
             self.note(&format!("  {name} is pinned at {version}: left alone"));
         }
         crate::withdrawn::warn(self, &plan.withdrawn);
+        for note in &plan.notes {
+            self.warning(note);
+        }
         for step in &plan.steps {
             let package = &step.formula.package;
             let mut line = format!("  {} {} ({})", package.name, package.version, step.registry);
@@ -1588,6 +1591,7 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
         })).collect::<Vec<_>>(),
         "up_to_date": plan.up_to_date,
         "withdrawn": plan.withdrawn,
+        "notes": plan.notes,
         "installed": installed,
     })
 }

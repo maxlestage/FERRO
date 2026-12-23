@@ -35,6 +35,16 @@ impl World {
     }
 
     fn withdraw_as(&self, severity: WithdrawalSeverity, what: &str, instead: Option<&str>) {
+        self.withdraw_from("acme", severity, what, instead);
+    }
+
+    fn withdraw_from(
+        &self,
+        registry: &str,
+        severity: WithdrawalSeverity,
+        what: &str,
+        instead: Option<&str>,
+    ) {
         let (name, version) = match what.split_once('@') {
             Some((name, version)) => (name, Some(version)),
             None => (what, None),
@@ -46,7 +56,7 @@ impl World {
             reason: WHY,
             instead,
         };
-        withdraw_version(&self.paths().registries().join("acme"), &request).unwrap();
+        withdraw_version(&self.paths().registries().join(registry), &request).unwrap();
     }
 
     fn withdraw(&self, what: &str) {
@@ -72,8 +82,46 @@ impl World {
     /// The only installed version that was withdrawn.
     fn told(&self) -> WithdrawnPackage {
         let mut told = self.ferro().withdrawn().unwrap();
+        told.retain(|w| !w.kept || w.version == "1.1.0");
         assert_eq!(told.len(), 1, "{told:?}");
         told.remove(0)
+    }
+}
+
+/// The commands between backquotes in what is told.
+fn commands(told: &str) -> Vec<String> {
+    let quoted = told.split('`').skip(1).step_by(2);
+    quoted
+        .filter(|text| text.starts_with("ferro "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Runs a command that was proposed, as it is written.
+fn run(ferro: &mut Ferro, command: &str) -> Result<(), Error> {
+    let words: Vec<&str> = command.split(' ').skip(1).collect();
+    match words[..] {
+        ["upgrade", ref names @ ..] => {
+            let names: Vec<String> = names.iter().map(|&n| n.to_owned()).collect();
+            let plan = ferro.plan_upgrade(&names)?;
+            assert!(!plan.steps.is_empty(), "`{command}` does nothing");
+            ferro.install(&plan, &mut Silent).map(drop)
+        }
+        ["install", "--force", what] => install(ferro, what, FORCE),
+        ["install", "--side-by-side", what] => beside(ferro, what),
+        ["install", what] => install(ferro, what, InstallOptions::default()),
+        ["switch", name, version] => ferro.switch(name, version).map(drop),
+        ["unpin", name] => ferro.unpin(name).map(drop),
+        ["uninstall", ref targets @ ..] => {
+            for target in targets {
+                match target.split_once('@') {
+                    Some((name, version)) => ferro.remove_kept(name, version)?,
+                    None => ferro.uninstall(target, false)?,
+                };
+            }
+            Ok(())
+        }
+        _ => panic!("`{command}`"),
     }
 }
 
@@ -409,6 +457,353 @@ fn a_signed_registry_is_audited_with_one_reason() {
     assert!(note.contains(WHY), "{note}");
 }
 
+// ----- The same name in another registry --------------------------------------------------
+
+fn plan(world: &World, what: &str) -> Result<Plan, Error> {
+    let what = [Target::parse(what).unwrap()];
+    world.ferro().plan_install(&what, InstallOptions::default())
+}
+
+/// Not installed yet: the user chooses, and the command that is given does it.
+#[test]
+fn a_withdrawn_package_is_not_taken_from_another_registry_in_silence() {
+    let world = World::new();
+    world.publish("other", "tool", "9.0.0", &[]);
+    world.withdraw("tool");
+    for what in ["tool", "tool@9.0.0"] {
+        let refused = plan(&world, what).unwrap_err().to_string();
+        assert!(refused.contains("registry `acme` withdrew it"), "{refused}");
+        assert!(refused.contains(WHY), "{refused}");
+        let command = what.replace("tool", "ferro install other/tool");
+        assert_eq!(commands(&refused), [command.as_str()]);
+        let mut ferro = world.ferro();
+        run(&mut ferro, &command).unwrap();
+        assert_eq!(ferro.installed("tool").unwrap().unwrap().registry, "other");
+        ferro.uninstall("tool", false).unwrap();
+    }
+
+    // The same for the version a directory asks for, and for one put beside another.
+    let mut ferro = world.ferro();
+    let want = ferro_project::Want::parse("9").unwrap();
+    let refused = ferro
+        .plan_tool(None, "tool", &want)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(commands(&refused), ["ferro install other/tool@9"]);
+    // With nothing to put it beside, it is the one.
+    install(&mut ferro, "other/tool@9.0.0", InstallOptions::default()).unwrap();
+    ferro.uninstall("tool", false).unwrap();
+    let refused = ferro.plan_side_by_side("tool@9.0.0").unwrap_err();
+    let refused = refused.to_string();
+    assert_eq!(commands(&refused), ["ferro install other/tool@9.0.0"]);
+    drop(ferro);
+    let world = World::new();
+    installed(&world, &[]);
+    world.publish("other", "tool", "9.0.0", &[]);
+    world.withdraw("tool");
+    let mut ferro = world.ferro();
+    let refused = ferro.plan_side_by_side("tool@9.0.0").unwrap_err();
+    let command = "ferro install --side-by-side other/tool@9.0.0";
+    assert_eq!(commands(&refused.to_string()), [command]);
+    run(&mut ferro, command).unwrap();
+    let refused = ferro.plan_tool(None, "tool", &ferro_project::Want::parse("1.0").unwrap());
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("`acme` withdrew it")
+    );
+
+    // One that cannot be installed here is not proposed.
+    let world = World::new();
+    let file = world.publish("other", "tool", "9.0.0", &[]);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let elsewhere = text.replace("os = \"linux\"", "os = \"macos\"");
+    let elsewhere = match cfg!(target_os = "linux") {
+        true => elsewhere.replace("[\"macos\", \"linux\"]", "[\"macos\"]"),
+        false => return,
+    };
+    let once = elsewhere.find("[[binary]]").unwrap();
+    let half = elsewhere[once..]
+        .match_indices("[[binary]]")
+        .nth(2)
+        .unwrap()
+        .0;
+    let install = elsewhere.find("[install]").unwrap();
+    let elsewhere = format!("{}{}", &elsewhere[..once + half], &elsewhere[install..]);
+    std::fs::write(&file, elsewhere).unwrap();
+    world.withdraw("tool");
+    let refused = plan(&world, "tool").unwrap_err().to_string();
+    assert!(refused.contains("`acme` withdrew it"), "{refused}");
+    assert_eq!(commands(&refused), Vec::<String>::new());
+}
+
+#[test]
+fn a_dependency_is_not_taken_from_another_registry_in_silence() {
+    let world = World::new();
+    world.publish("acme", "app", "1.0.0", &["tool"]);
+    world.publish("other", "tool", "9.0.0", &[]);
+    world.publish("other", "theirs", "1.0.0", &["tool"]);
+    world.withdraw("tool");
+    let refused = plan(&world, "app").unwrap_err().to_string();
+    let said = "app cannot be installed: it needs tool, and registry `acme` withdrew it on ";
+    assert!(refused.starts_with(said), "{refused}");
+    // What `other` needs of itself is its own: told, and not refused.
+    let own = plan(&world, "theirs").unwrap();
+    assert_eq!(own.steps.len(), 2);
+    assert!(own.notes[0].contains("registry `acme` withdrew its own tool"));
+    // The command that is given, then the first one again.
+    let mut ferro = world.ferro();
+    for command in commands(&refused) {
+        run(&mut ferro, &command).unwrap();
+    }
+    install(&mut ferro, "app", InstallOptions::default()).unwrap();
+    assert_eq!(world.installed().len(), 2);
+}
+
+/// A registry that was added cannot keep anybody from FERRO's own packages, whatever it
+/// withdraws: this is said, and that is all.
+#[test]
+fn a_registry_cannot_withdraw_an_official_package() {
+    let world = World::new();
+    let official = ferro_registry::RegistrySet::official();
+    let platform = world.ferro().platform;
+    let mut names = official.formulas().map(|(_, f)| f);
+    let theirs = names.find(|f| f.binary_for(platform).is_some()).unwrap();
+    let name = theirs.package.name.as_str();
+    world.withdraw(name);
+    world.publish("acme", "app", "1.0.0", &[name]);
+    world.publish("other", "app2", "1.0.0", &[name]);
+    for what in [name.to_owned(), "app2".to_owned()] {
+        let plan = plan(&world, &what).unwrap();
+        let step = plan.steps.iter().find(|s| s.formula.package.name == name);
+        assert_eq!(step.unwrap().registry, "official");
+        let said = format!("registry `acme` withdrew its own {name}");
+        assert!(plan.notes[0].contains(&said), "{:?}", plan.notes);
+    }
+    // For its own package, it withdrew its own.
+    let refused = plan(&world, "app").unwrap_err().to_string();
+    let command = format!("`ferro install official/{name}`");
+    assert!(refused.contains(&command), "{refused}");
+}
+
+#[test]
+fn info_is_about_the_package_that_is_installed() {
+    let world = World::new();
+    let mut ferro = world.ferro();
+    install(&mut ferro, "acme/tool@1.1.0", InstallOptions::default()).unwrap();
+    drop(ferro);
+    world.publish("other", "tool", "9.0.0", &[]);
+    world.withdraw("tool@1.1.0");
+    // What its registry has now, while another one has the name too.
+    let about = world.ferro().info(&Target::parse("tool").unwrap()).unwrap();
+    assert_eq!(about.registry, "acme");
+    assert_eq!(about.formula.package.version, "1.1.1");
+    assert_eq!(about.withdrawn.len(), 1);
+    world.withdraw("tool");
+    let about = world.ferro().info(&Target::parse("tool").unwrap()).unwrap();
+    assert_eq!(about.registry, "acme");
+    assert_eq!(about.withdrawn.len(), 2);
+}
+
+// ----- What is proposed --------------------------------------------------------------------
+
+/// Each command told for `tool`, run in a copy of its own of what `prepare` makes.
+fn every_command_works(prepare: impl Fn() -> World) -> Vec<String> {
+    let remedy = prepare().told().remedy;
+    let mut done = Vec::new();
+    // `ferro unpin` goes with the one that follows it.
+    let ways: Vec<Vec<String>> = {
+        let mut ways: Vec<Vec<String>> = Vec::new();
+        for command in commands(&remedy) {
+            match ways.last_mut() {
+                Some(last) if last.iter().all(|c| c.starts_with("ferro unpin")) => {
+                    last.push(command);
+                }
+                _ => ways.push(vec![command]),
+            }
+        }
+        ways
+    };
+    assert!(!ways.is_empty(), "{remedy}");
+    for way in ways {
+        let world = prepare();
+        let mut ferro = world.ferro();
+        for command in &way {
+            let ran = run(&mut ferro, command);
+            assert!(ran.is_ok(), "`{command}` of \"{remedy}\": {ran:?}");
+        }
+        let left = ferro.withdrawn().unwrap();
+        assert!(left.iter().all(|w| w.kept), "{way:?}: {left:?}");
+        done.extend(way);
+    }
+    done
+}
+
+/// With `tool` 1.1.0, asked for as `names` too, and withdrawn after that.
+fn installed(world: &World, names: &[&str]) {
+    let mut ferro = world.ferro();
+    install(&mut ferro, "acme/tool@1.1.0", InstallOptions::default()).unwrap();
+    for name in names {
+        install(&mut ferro, name, InstallOptions::default()).unwrap();
+    }
+}
+
+#[test]
+fn what_needs_a_withdrawn_package_is_removed_with_it() {
+    let ran = every_command_works(|| {
+        let world = World::new();
+        world.publish("acme", "app", "1.0.0", &["tool"]);
+        world.publish("acme", "over", "1.0.0", &["app"]);
+        installed(&world, &["app", "over"]);
+        beside(&mut world.ferro(), "tool@1.0.0").unwrap();
+        world.withdraw("tool");
+        world
+    });
+    assert_eq!(ran, ["ferro uninstall over app tool@1.0.0 tool"]);
+}
+
+#[test]
+fn a_good_version_kept_beside_is_the_way_back() {
+    for pinned in [false, true] {
+        let ran = every_command_works(|| {
+            let world = World::new();
+            installed(&world, &[]);
+            let mut ferro = world.ferro();
+            beside(&mut ferro, "tool@1.0.0").unwrap();
+            if pinned {
+                ferro.pin("tool").unwrap();
+            }
+            world.withdraw("tool@1.1.0");
+            world.remove("1.1.1");
+            world
+        });
+        assert!(
+            ran.contains(&"ferro switch tool 1.0.0".to_owned()),
+            "{ran:?}"
+        );
+        assert_eq!(ran[0] == "ferro unpin tool", pinned, "{ran:?}");
+    }
+}
+
+/// `ferro upgrade tool` does not tell to run `ferro upgrade tool`.
+#[test]
+fn what_keeps_the_next_version_out_is_named() {
+    let prepare = |requirement: &'static str| {
+        move || {
+            let world = World::new();
+            world.publish("acme", "app", "1.0.0", &[requirement]);
+            installed(&world, &["app"]);
+            world.withdraw("tool@1.1.0");
+            world
+        }
+    };
+    let world = prepare("tool <1.1.1")();
+    let told = world.told();
+    assert_eq!(told.newer, None);
+    let said = "app 1.0.0 needs tool <1.1.1, which keeps 1.1.1 out: `ferro install --force acme/tool@1.0.0`";
+    assert!(told.remedy.starts_with(said), "{}", told.remedy);
+    let plan = world.ferro().plan_upgrade(&["tool".to_owned()]).unwrap();
+    assert!(plan.steps.is_empty());
+    assert_eq!(plan.withdrawn, [told]);
+    assert!(plan.up_to_date.is_empty(), "{:?}", plan.up_to_date);
+    every_command_works(prepare("tool <1.1.1"));
+    // Nor is an older one proposed that it does not accept.
+    let ran = every_command_works(prepare("tool >=1.1.0, <1.1.1"));
+    assert_eq!(ran, ["ferro uninstall app tool"]);
+    // Where all go up together.
+    let ran = every_command_works(|| {
+        let world = prepare("tool <1.1.1")();
+        world.publish("acme", "app", "2.0.0", &["tool"]);
+        world
+    });
+    assert_eq!(ran, ["ferro upgrade"]);
+}
+
+/// Leaves nothing in a formula for the processor of this machine.
+fn for_other_machines(file: &Path) {
+    let text = std::fs::read_to_string(file).unwrap();
+    let (this, other) = match cfg!(target_arch = "x86_64") {
+        true => ("x86_64", "aarch64"),
+        false => ("aarch64", "x86_64"),
+    };
+    let (head, rest) = text.split_once("\n[[binary]]").unwrap();
+    let (binaries, install) = rest.split_once("\n[install]").unwrap();
+    let mut kept = head.replace(&format!("\"{this}\""), &format!("\"{other}\""));
+    kept = kept.replace(
+        &format!("[\"{other}\", \"{other}\"]"),
+        &format!("[\"{other}\"]"),
+    );
+    for binary in binaries.split("\n[[binary]]") {
+        if binary.contains(other) {
+            kept.push_str("\n[[binary]]");
+            kept.push_str(binary);
+        }
+    }
+    kept.push_str("\n[install]");
+    kept.push_str(install);
+    std::fs::write(file, kept).unwrap();
+}
+
+/// The advice of the registry may be for other machines, or a version above.
+#[test]
+fn the_advice_of_the_registry_is_followed_where_it_can_be() {
+    let prepare = |instead: &'static str, here: bool| {
+        move || {
+            let world = World::new();
+            world.publish("acme", "tool", "0.9.0", &[]);
+            installed(&world, &[]);
+            world.remove("1.1.1");
+            let severity = WithdrawalSeverity::Broken;
+            world.withdraw_as(severity, "tool@1.1.0", Some(instead));
+            if !here {
+                let tool = world.paths().registries().join("acme/formulas/tool");
+                for_other_machines(&tool.join(format!("tool-{instead}.toml")));
+            }
+            world
+        }
+    };
+    let ran = every_command_works(prepare("0.9.0", true));
+    assert_eq!(ran[0], "ferro install --force acme/tool@0.9.0");
+    let ran = every_command_works(prepare("1.0.0", false));
+    assert_eq!(ran[0], "ferro install --force acme/tool@0.9.0");
+    let ran = every_command_works(prepare("0.9.0", false));
+    assert_eq!(ran[0], "ferro install --force acme/tool@1.0.0");
+
+    // Nor is a later version that this machine cannot have spoken of.
+    let world = World::new();
+    installed(&world, &[]);
+    world.withdraw("tool@1.1.0");
+    let tool = world.paths().registries().join("acme/formulas/tool");
+    for_other_machines(&tool.join("tool-1.1.1.toml"));
+    let remedy = world.told().remedy;
+    let said = "There is no version after it for this machine: `ferro install --force";
+    assert!(remedy.starts_with(said), "{remedy}");
+}
+
+/// One package that was withdrawn does not keep the others where they are.
+#[test]
+fn a_withdrawn_dependency_does_not_stop_the_other_upgrades() {
+    let world = World::new();
+    world.publish("acme", "app", "1.0.0", &[]);
+    world.publish("acme", "aside", "1.0.0", &[]);
+    installed(&world, &["app", "aside"]);
+    world.publish("acme", "app", "1.1.0", &[]);
+    world.publish("acme", "app", "2.0.0", &["dep"]);
+    world.publish("acme", "aside", "2.0.0", &[]);
+    world.publish("acme", "dep", "1.0.0", &[]);
+    world.withdraw("dep");
+    let plan = world.ferro().plan_upgrade(&[]).unwrap();
+    let steps = plan.steps.iter().map(|s| &s.formula.package);
+    let steps: Vec<_> = steps.map(|p| format!("{} {}", p.name, p.version)).collect();
+    assert_eq!(steps, ["app 1.1.0", "aside 2.0.0", "tool 1.1.1"]);
+    let [note] = &plan.notes[..] else {
+        panic!("{:?}", plan.notes)
+    };
+    let said = "app 2.0.0 is left out: it needs dep, and registry `acme` withdrew it";
+    assert!(note.starts_with(said), "{note}");
+}
+
 // ----- `ferro update` ------------------------------------------------------------------
 
 /// The registry `acme`, written by its maintainer, signed or not, and downloaded.
@@ -658,6 +1053,41 @@ fn update_compares_each_version_that_comes_back() {
     let (other_versions, not_compared) = back(false);
     assert_eq!(other_versions, ["1.1.0"]);
     assert_eq!(not_compared, ["1.0.0", "1.1.1", "2.0.0"]);
+}
+
+/// A registry whose signature expired is not one that has nothing else.
+#[test]
+fn what_an_expired_registry_has_is_not_known() {
+    let mut acme = Published::new(Some("key"));
+    install(&mut acme.ferro, "tool@1.1.0", InstallOptions::default()).unwrap();
+    acme.withdraw("1.1.0");
+    acme.update(Some("key"));
+    let key = std::fs::read_to_string(acme.world.dir.path().join("key")).unwrap();
+    let key = ferro_security::SecretKey::parse(&key).unwrap();
+    let there = acme.world.paths().registries().join("acme");
+    let past = ferro_db::now() - 40 * 86_400;
+    ferro_registry::manifest::sign(&there, &key, 30, past).unwrap();
+    let ferro = acme.world.ferro();
+    assert!(ferro.registries().warnings()[0].contains("expired"));
+    let told = acme.world.told();
+    assert_eq!(told.newer, None);
+    let remedy = &told.remedy;
+    assert!(!remedy.contains("no other version"), "{remedy}");
+    assert_eq!(
+        commands(remedy),
+        [
+            "ferro tap verify acme",
+            "ferro update acme",
+            "ferro uninstall tool"
+        ]
+    );
+    // Said by the first, put right by the second once the registry is signed again.
+    assert!(ferro.tap_verify("acme").is_err());
+    sign_registry(&acme.source, &acme.world.dir.path().join("key"), 30).unwrap();
+    sign_registry(&acme.source, &acme.world.dir.path().join("key"), 30).unwrap();
+    drop(ferro);
+    acme.update(Some("key"));
+    assert!(acme.world.told().remedy.contains("`ferro upgrade tool`"));
 }
 
 #[test]

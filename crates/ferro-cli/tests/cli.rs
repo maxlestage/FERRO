@@ -3821,6 +3821,96 @@ fn a_version_is_withdrawn_and_those_who_have_it_are_told() {
     assert!(world.run_installed("tool").contains("1.1.0"));
 }
 
+/// What a registry withdrew, and what only another one has: the user says which one.
+#[test]
+fn the_same_name_in_another_registry_is_not_taken_in_silence() {
+    let world = World::new();
+    let registries = world.home().join("registries");
+    let publish = |registry: &str, name: &str, version: &str, needs: &[&str]| {
+        ferro_testkit::publish_tool(&world.server, &registries, registry, name, version, needs);
+    };
+    publish("acme", "app", "1.0.0", &["tool"]);
+    publish("other", "tool", "9.0.0", &[]);
+    publish("other", "theirs", "1.0.0", &["tool"]);
+    let acme = registries.join("acme");
+    let withdraw = |what: &str| {
+        let directory = acme.to_str().unwrap();
+        world.ok(&["tap", "withdraw", directory, what, "--reason", "it harms"])
+    };
+    withdraw("tool");
+    let refused = world.fails(&["install", "tool"]);
+    assert!(refused.contains("registry `acme` withdrew it"), "{refused}");
+    assert!(
+        refused.contains("`ferro install other/tool` installs"),
+        "{refused}"
+    );
+    // Its own packages have their own: it is told.
+    let taken = world.ferro(&["install", "theirs"]);
+    assert!(taken.status.success());
+    let said = "warning: registry `acme` withdrew its own tool";
+    assert!(
+        text(&taken.stderr).contains(said),
+        "{}",
+        text(&taken.stderr)
+    );
+    world.ok(&["uninstall", "theirs"]);
+    world.ok(&["autoremove"]);
+    let plan = world.json(&["install", "theirs", "--dry-run"]);
+    assert_eq!(plan["notes"].as_array().unwrap().len(), 1);
+
+    // Held back by another package: one row, and one reason.
+    publish("acme", "part", "1.0.0", &[]);
+    publish("acme", "uses", "1.0.0", &["part <2"]);
+    world.ok(&["install", "uses", "part"]);
+    publish("acme", "part", "2.0.0", &[]);
+    withdraw("part@1.0.0");
+    let outdated = world.json(&["outdated"]);
+    assert_eq!(outdated.as_array().unwrap().len(), 1, "{outdated}");
+    let remedy = outdated[0]["remedy"].as_str().unwrap();
+    assert!(remedy.contains("uses 1.0.0 needs part <2"), "{remedy}");
+
+    // Taken back, one of two ways it is written.
+    let directory = acme.to_str().unwrap();
+    withdraw("part");
+    let undone = world.ferro(&["tap", "withdraw", directory, "part@1.0.0", "--undo"]);
+    assert!(!text(&undone.stdout).contains("no longer withdrawn"));
+    assert!(text(&undone.stderr).contains("still withdrawn, with the whole package"));
+}
+
+/// Its files, and their names, are those of others: nothing of them moves the cursor.
+#[test]
+fn what_a_registry_writes_does_not_command_the_terminal() {
+    let world = World::new();
+    let registries = world.home().join("registries");
+    ferro_testkit::publish_tool(&world.server, &registries, "acme", "tool", "1.0.0", &[]);
+    let tool = registries.join("acme/formulas/tool");
+    let version = "schema = 1\nname = \"tool\"\nversion = \"\\u001b[2J1.0\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"x\"\n";
+    std::fs::write(tool.join("1.0.withdrawn"), version).unwrap();
+    std::fs::write(tool.join("\u{1b}[31mred.toml"), "?").unwrap();
+    std::fs::write(tool.join("\u{1b}[31mred.withdrawn"), "?").unwrap();
+    let directory = registries.join("acme");
+    let directory = directory.to_str().unwrap();
+    let key = world.dir.path().join("signing.key");
+    let key = key.to_str().unwrap();
+    world.ok(&["key", "generate", key]);
+    for command in [
+        &["doctor"][..],
+        &["tap", "info", "acme"],
+        &["tap", "list"],
+        &["tap", "sign", directory, "--key", key],
+        &["tap", "add", "copy", directory],
+        &["tap", "info", "copy"],
+        &["update"],
+        &["search", "tool"],
+        &["install", "acme/tool", "--dry-run"],
+        &["formula", "check", directory],
+    ] {
+        let output = world.ferro(command);
+        let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        assert!(!said.contains('\u{1b}'), "{command:?}: {said:?}");
+    }
+}
+
 /// More than ten changes of a kind are counted.
 #[test]
 fn update_is_brief_when_much_changes() {

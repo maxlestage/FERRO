@@ -132,8 +132,10 @@ impl Ferro {
         if !self.brew_enabled() || text.contains('/') || text.ends_with(".toml") {
             return Ok(None);
         }
-        let ours = ferro_model::PackageSpec::parse(text)
-            .is_ok_and(|spec| self.registries.find(&spec).is_ok() || self.is_withdrawn(&spec));
+        let ours = match ferro_model::PackageSpec::parse(text) {
+            Ok(spec) => self.registries.find(&spec).is_ok() || self.is_withdrawn(&spec)?,
+            Err(_) => false,
+        };
         let base = text.split('@').next().unwrap_or(text);
         // FERRO's own `node` is installed: `node@22` is one of its versions if it has
         // it, else the package of Homebrew that has this name.
@@ -145,11 +147,17 @@ impl Ferro {
             .as_ref()
             .and_then(|spec| self.registries.find(spec).ok());
         // What FERRO's registries withdrew is refused, not taken from Homebrew instead.
-        let ours = found.is_some() || spec.is_some_and(|spec| self.is_withdrawn(&spec));
+        let ours = found.is_some()
+            || match &spec {
+                Some(spec) => self.is_withdrawn(spec)?,
+                None => false,
+            };
         if ours && !self.brew_adopted()? {
             return Ok(None);
         }
-        if found.is_some_and(|found| found.registry == OFFICIAL_REGISTRY)
+        // The official one, offered or withdrawn.
+        if ours
+            && found.is_none_or(|found| found.registry == OFFICIAL_REGISTRY)
             && let Some((_, theirs)) = SAME.iter().find(|(ours, _)| *ours == text)
         {
             return Ok(self.brew_installed(theirs)?.map(|p| p.keg.name));

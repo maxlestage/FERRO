@@ -15,10 +15,12 @@ impl Ferro {
     /// machine (which must be accepted, like any build).
     pub fn plan_side_by_side(&self, spec: &str) -> Result<Plan, Error> {
         let parsed = PackageSpec::parse(spec)?;
+        let named = parsed.registry.is_some();
         if parsed.version.is_none() {
             return Err(Error::NoVersion(spec.to_owned()));
         }
-        let found = self.registries.find(&parsed)?;
+        let found = self.find(&parsed);
+        let found = found.map_err(|e| self.withdrawn_beside(&parsed, e))?;
         let formula = found.formula.clone();
         let registry = found.registry.to_owned();
         let name = formula.package.name.clone();
@@ -38,7 +40,12 @@ impl Ferro {
         if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
             return Err(Error::Policy { name, reason });
         }
+        let elsewhere = match named {
+            true => Vec::new(),
+            false => self.withdrawn_elsewhere(&name, &registry),
+        };
         Ok(Plan {
+            notes: elsewhere,
             steps: vec![PlanStep {
                 formula,
                 registry,

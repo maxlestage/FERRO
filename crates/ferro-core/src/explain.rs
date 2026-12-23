@@ -191,6 +191,7 @@ impl Ferro {
         for (name, version) in &plan.held {
             notes.push(format!("{name} is pinned at {version}: left as it is"));
         }
+        notes.extend(plan.notes.iter().cloned());
         for dependency in &plan.missing_dependencies {
             notes.push(format!(
                 "{dependency} is needed but not installed (--no-dependencies)"

@@ -210,7 +210,7 @@ available versions, `(major)` when the major version changes, and the pin when t
 is one. Packages installed from a formula file are not compared.
 
 An installed version that its registry [withdrew](#withdrawn-versions) is listed too, with
-the reason and the command to run, even when there is no newer one: `available` is then
+the reason and the command to run, even when there is no newer one it can go to: `available` is then
 `null` with `--json`, and `withdrawn` and `remedy` tell the rest.
 
 ## `ferro upgrade [package]...`
@@ -224,7 +224,9 @@ the previous version is put back. Unlike `install --force`, an upgrade never
 replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
 New versions built from source are shown and accepted as with `install` (`--yes`).
 When an installed version was [withdrawn](#withdrawn-versions) and there is none after it,
-`upgrade` says what to run, and does not go down by itself.
+or something installed keeps it out, `upgrade` says so and what to run, and does not go down
+by itself. A new version that needs a withdrawn package is left out, and said: the rest is
+upgraded.
 An upgrade does not take away a version a directory still asks for in its
 `ferro.toml`: the new version becomes the active one, and the one it would have
 replaced stays beside it (see [versions per directory](#versions-per-directory)).
@@ -488,26 +490,52 @@ work as it should) or `dangerous` (it harms who has it). The reason is one line 
 text, 300 characters at most, without any address. `--instead` names a version of the same
 package that the registry still has. When the package is
 [delegated](#delegations), its delegate signs: the command says so. A version already deleted
-can still be withdrawn.
+can still be withdrawn. If an earlier withdrawal of the package advised the version that goes
+now, its advice becomes the new one, or goes, and the command says it.
 
 For those who use the registry, once `ferro update` has refreshed it:
 
 | Command | A withdrawn version |
 |---|---|
-| `install`, with `--force` too, `install --side-by-side`, `bundle import`, `rollback`, `reproduce`, `switch`, or as a dependency | Refused, with the registry, the date, the reason and the version to use instead |
+| `install`, with `--force` too, `install --side-by-side`, `rollback`, `reproduce`, `switch`, or as a dependency | Refused, with the registry, the date, the reason and the version to use instead |
+| `bundle import`, `snapshot restore`, a profile | Refused if it has to be installed; when it is there already, as the bundle has it, it stays, and is told |
 | `outdated`, `list`, `versions` | Told, with the command to run |
 | `upgrade` | Goes to a later version if there is one; otherwise gives the command that goes back to an earlier one or removes the package, and changes nothing |
 | `audit`, `doctor` | Failure when it is dangerous, warning when it is broken |
 | `info`, `tap info`, `graph`, `update` | Told |
 
 **What is installed keeps working**, versions kept beside included: FERRO never removes it,
-replaces it or stops it by itself. A package is concerned by its own registry only: the
-package of the same name of another one is as before, and is not put in its place, no more
-than the one of Homebrew, unless you name it (`other/tool`, `homebrew/tool`).
+replaces it or stops it by itself. The command that is told was tried first, as `--dry-run`
+does: it goes up if something newer can be had, says which installed package keeps it out
+otherwise, and then goes to a good version kept beside, back to an earlier one, or removes the
+package with what needs it. `doctor --fix` installs again the other broken packages, not a
+withdrawn one.
+
+**Another registry is not used in its place in silence.** When `acme` withdrew `tool` and
+only `other` has one:
+
+```
+$ ferro install tool
+error: tool cannot be installed: registry `acme` withdrew it on 2026-12-23 as dangerous: "sends the environment to its author". `ferro install other/tool` installs the one of `other`, which is another package
+```
+
+The same goes for a dependency, a version put beside another, and one that a `ferro.toml`
+asks for. But a registry has no say about the packages of the others: what it withdraws does
+not keep you from
+
+- FERRO's own packages (`official`);
+- those that the packages of a registry need of this same registry;
+- Homebrew's, when FERRO takes a name there (what `official` withdrew is refused, with
+  `ferro install homebrew/tool` as the command).
+
+They are then installed, and a warning says that another registry withdrew its own. The one
+exception is what only the packages of the registry that withdrew it need: it was its own.
 
 `ferro tap withdraw <directory> tool@1.1.0 --undo` takes a withdrawal back. The formula is to
-be put back from the history of the registry, then the registry signed. If the version comes
-back with other files, `ferro update` warns: a new number is better.
+be put back from the history of the registry, then the registry signed. When the whole package
+is withdrawn too, the command says so: the version is still refused. If a version comes back
+with other files, `ferro update` warns, and says so when it cannot compare them: a new number
+is better.
 
 What Homebrew disables or deprecates is told by Homebrew's own catalog, with its date, its
 reason and what replaces it: `ferro tap withdraw` is for the registries of FERRO.

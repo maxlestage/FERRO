@@ -424,12 +424,19 @@ fn split(
 /// Whether `text` is to be looked for at Homebrew. Without its catalog (no network),
 /// only FERRO's own registries answer, unless it was named.
 fn takes(ferro: &Ferro, text: &str, out: &Output) -> Result<Option<String>, Error> {
-    ferro.brew_takes(text).or_else(|error| {
+    let taken = ferro.brew_takes(text).or_else(|error| {
         out.warning(&format!(
             "{text} is not looked for among Homebrew's packages: {error}"
         ));
-        Ok(None)
-    })
+        Ok::<_, Error>(None)
+    })?;
+    // A registry had it, and says why it has it no more: Homebrew's is not the same one.
+    if taken.is_some() && !text.contains('/') && ferro.brew_owns(text)?.is_none() {
+        for told in ferro.withdrawn_elsewhere(text, "homebrew") {
+            out.warning(&told);
+        }
+    }
+    Ok(taken)
 }
 
 /// Like [`Ferro::brew_owns`], but `go@1.26` kept beside FERRO's own `go` is that one.

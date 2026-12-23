@@ -6,7 +6,7 @@
 //! enough, and refuses conflicts and circles of dependencies with their reasons.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ferro_model::{Dependency, Formula, PackageName, PackageSpec, Platform, parse_version};
 use ferro_registry::RegistryError;
@@ -56,6 +56,26 @@ pub struct Plan {
     pub up_to_date: Vec<String>,
     /// Installed versions that were withdrawn, and that this leaves in place.
     pub withdrawn: Vec<WithdrawnPackage>,
+    /// What withdrawals have to do with the rest: versions left out as they need one, names
+    /// another registry withdrew.
+    pub notes: Vec<String>,
+}
+
+/// How what an installation or an upgrade would do is asked.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Asking<'a> {
+    /// For someone, who is told what else to run. Otherwise it is to know whether a command
+    /// that is about to be told would work.
+    pub told: bool,
+    /// A package taken as if it was not pinned.
+    pub unpinned: Option<&'a str>,
+}
+
+impl Asking<'_> {
+    const REALLY: Asking<'static> = Asking {
+        told: true,
+        unpinned: None,
+    };
 }
 
 impl Plan {
@@ -87,6 +107,10 @@ struct Planner<'a> {
     requested: HashSet<String>,
     /// The formulas handed to the resolver; a candidate's key is its index here.
     handed: RefCell<Vec<(String, Formula)>>,
+    /// Dependencies that were withdrawn: they have no candidate, so that another version of
+    /// what needs them is looked for.
+    withheld: RefCell<BTreeMap<String, RegistryError>>,
+    asking: Asking<'a>,
 }
 
 impl Planner<'_> {
@@ -123,7 +147,21 @@ impl Planner<'_> {
             }
             .into());
         }
+        if !self.requested.contains(name) && !registries.is_empty() {
+            // Which of them is meant depends on what needs it.
+            let registries = &self.ferro.registries;
+            registries.find_from(&PackageSpec::parse(name)?, &self.origins(name)?)?;
+        }
         Ok(all)
+    }
+
+    /// The registries of the packages that need `name`.
+    fn origins(&self, name: &str) -> Result<BTreeSet<String>, Error> {
+        let mut origins = self.ferro.origins(name)?;
+        let handed = self.handed.borrow();
+        let needing = handed.iter().filter(|(_, formula)| needs(formula, name));
+        origins.extend(needing.map(|(registry, _)| registry.clone()));
+        Ok(origins)
     }
 
     /// The package that needs `name`, among the formulas handed out.
@@ -131,38 +169,49 @@ impl Planner<'_> {
         self.handed
             .borrow()
             .iter()
-            .find(|(_, formula)| {
-                formula
-                    .dependencies
-                    .packages
-                    .iter()
-                    .filter_map(|d| Dependency::parse(d).ok())
-                    .any(|d| d.name.as_str() == name)
-            })
+            .find(|(_, formula)| needs(formula, name))
             .map_or_else(|| "a package".to_owned(), |(_, f)| f.package.name.clone())
     }
+
+    /// `name`, which another package needs, was withdrawn.
+    fn withhold(&self, name: &str, why: RegistryError) -> Vec<Candidate> {
+        self.withheld.borrow_mut().insert(name.to_owned(), why);
+        Vec::new()
+    }
+}
+
+fn needs(formula: &Formula, name: &str) -> bool {
+    let needed = formula.dependencies.packages.iter();
+    needed
+        .filter_map(|d| Dependency::parse(d).ok())
+        .any(|d| d.name.as_str() == name)
 }
 
 impl Provider for Planner<'_> {
     type Error = Error;
 
     fn candidates(&self, name: &str) -> Result<Vec<Candidate>, Error> {
-        let pool = self.pool(name)?;
+        let pool = match self.pool(name) {
+            Err(Error::Registry(why @ RegistryError::Withdrawn { .. }))
+                if !self.requested.contains(name) =>
+            {
+                return Ok(self.withhold(name, why));
+            }
+            pool => pool?,
+        };
         let installed = self.ferro.db.installed(name)?.is_some();
         if pool.is_empty() {
             if installed {
                 // Installed from a formula file, or a registry that is gone.
                 return Ok(Vec::new());
             }
-            let found = self.ferro.registries.find(&PackageSpec::parse(name)?);
+            let spec = PackageSpec::parse(name)?;
+            let found = self.ferro.registries.find_from(&spec, &self.origins(name)?);
             if self.requested.contains(name) {
                 // The registry says why, with suggestions.
                 found?;
-            } else if let Err(RegistryError::Withdrawn { told, .. }) = found {
-                return Err(Error::Policy {
-                    name: self.needed_by(name),
-                    reason: format!("it needs {name}, and {told}"),
-                });
+            } else if let Err(why @ RegistryError::Withdrawn { .. }) = found {
+                return Ok(self.withhold(name, why));
             }
             return Err(Error::MissingDependency {
                 name: self.needed_by(name),
@@ -232,7 +281,8 @@ impl Provider for Planner<'_> {
         let dependencies = dependencies.into_iter().map(|(_, wanted)| wanted).collect();
         Some(Installed {
             version,
-            pinned: self.ferro.db.pinned(name).ok().flatten().is_some(),
+            pinned: self.asking.unpinned != Some(name)
+                && self.ferro.db.pinned(name).ok().flatten().is_some(),
             dependencies,
         })
     }
@@ -248,8 +298,19 @@ impl Provider for Planner<'_> {
 
 /// What the resolver could not do. A version that was withdrawn is not among those it
 /// says are available: it is told apart.
-fn failure(ferro: &Ferro, failure: Failure<Error>) -> Error {
+fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
+    let ferro = planner.ferro;
     match failure {
+        Failure::Conflict { ref package, .. }
+            if planner.withheld.borrow().contains_key(package) =>
+        {
+            let why = planner.withheld.borrow_mut().remove(package);
+            let needed_by = planner.needed_by(package);
+            Error::Policy {
+                reason: ferro.withheld(package, why.expect("a reason"), planner.asking.told),
+                name: needed_by,
+            }
+        }
         Failure::Provider(error) => error,
         Failure::Cycle(chain) => Error::Cycle { chain },
         Failure::Conflict { ref package, .. } => {
@@ -272,8 +333,25 @@ impl Ferro {
         }
     }
 
-    fn planner(&self) -> Planner<'_> {
+    /// What a package needs and cannot have, with the command that installs another
+    /// registry's.
+    fn withheld(&self, name: &str, why: RegistryError, told: bool) -> String {
+        let mut why = Error::from(why);
+        if told && let Ok(spec) = PackageSpec::parse(name) {
+            why = self.with_the_others(&spec, why, "");
+        }
+        let reason = match why {
+            Error::Policy { reason, .. } => reason,
+            Error::Registry(RegistryError::Withdrawn { told, .. }) => told,
+            other => other.to_string(),
+        };
+        format!("it needs {name}, and {reason}")
+    }
+
+    fn planner<'a>(&'a self, asking: Asking<'a>) -> Planner<'a> {
         Planner {
+            withheld: RefCell::default(),
+            asking,
             ferro: self,
             fixed: HashMap::new(),
             requested: HashSet::new(),
@@ -321,18 +399,53 @@ impl Ferro {
                 },
             });
         }
+        if planner.asking.told {
+            self.notes(planner, plan);
+        }
         Ok(())
+    }
+
+    /// What was left out, or passed over, because of a withdrawal.
+    fn notes(&self, planner: &Planner<'_>, plan: &mut Plan) {
+        for (name, why) in planner.withheld.take() {
+            let handed = planner.handed.borrow();
+            let chosen = |formula: &Formula| plan.steps.iter().any(|s| s.formula == *formula);
+            let mut left = handed.iter().map(|(_, formula)| formula);
+            let left = left.find(|f| needs(f, &name) && !chosen(f));
+            if let Some(formula) = left {
+                let (package, why) = (&formula.package, self.withheld(&name, why, true));
+                let note = format!("{} {} is left out: {why}", package.name, package.version);
+                plan.notes.push(note);
+            }
+        }
+        for step in &plan.steps {
+            let name = &step.formula.package.name;
+            // Not where the user said which one, or has it.
+            if step.replaces.is_none() && !planner.fixed.contains_key(name) {
+                plan.notes
+                    .extend(self.withdrawn_elsewhere(name, &step.registry));
+            }
+        }
     }
 
     /// Decides what installing `targets` means. Fails before anything is downloaded
     /// when a package is unknown, does not support this machine, has no binary, or
     /// when the requirements cannot all hold.
     pub fn plan_install(&self, targets: &[Target], options: InstallOptions) -> Result<Plan, Error> {
+        self.install_plan(targets, options, Asking::REALLY)
+    }
+
+    pub(crate) fn install_plan(
+        &self,
+        targets: &[Target],
+        options: InstallOptions,
+        asking: Asking<'_>,
+    ) -> Result<Plan, Error> {
         let mut plan = Plan {
             force: options.force,
             ..Plan::default()
         };
-        let mut planner = self.planner();
+        let mut planner = self.planner(asking);
         let mut requests = Vec::new();
         let mode = if options.force {
             Mode::Reinstall
@@ -342,7 +455,7 @@ impl Ferro {
         for target in targets {
             let (name, req) = match target {
                 Target::Package(spec) => {
-                    self.refuse_withdrawn(spec, options.force)?;
+                    self.refuse_withdrawn(spec, options.force, asking.told)?;
                     if spec.registry.is_some() {
                         // The registry the user named, and only it.
                         let found = self.registries.find(spec)?;
@@ -379,9 +492,9 @@ impl Ferro {
             requests.push(Request { name, req, mode });
         }
         let resolution = resolve(&planner, &requests, !options.no_dependencies)
-            .map_err(|failed| failure(self, failed))?;
+            .map_err(|failed| failure(&planner, failed))?;
         for decision in &resolution.decisions {
-            if decision.requested && decision.action == Action::Keep {
+            if decision.requested && decision.action == Action::Keep && asking.told {
                 plan.withdrawn.extend(self.withdrawn_named(&decision.name)?);
                 plan.already_installed
                     .push((decision.name.clone(), decision.version.to_string()));
@@ -438,7 +551,7 @@ impl Ferro {
         requested: &[String],
     ) -> Result<Plan, Error> {
         let mut plan = Plan::default();
-        let mut planner = self.planner();
+        let mut planner = self.planner(Asking::REALLY);
         planner.fixed = fixed;
         let mut requests = Vec::new();
         for name in requested {
@@ -454,9 +567,10 @@ impl Ferro {
             });
         }
         let resolution =
-            resolve(&planner, &requests, true).map_err(|failed| failure(self, failed))?;
+            resolve(&planner, &requests, true).map_err(|failed| failure(&planner, failed))?;
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
+                plan.withdrawn.extend(self.withdrawn_named(&decision.name)?);
                 plan.already_installed
                     .push((decision.name.clone(), decision.version.to_string()));
             }
@@ -468,6 +582,10 @@ impl Ferro {
     /// What upgrading `names` means (every installed package when empty): the newest
     /// versions every requirement allows, and what they need. Pinned packages are held.
     pub fn plan_upgrade(&self, names: &[String]) -> Result<Plan, Error> {
+        self.upgrade_plan(names, Asking::REALLY)
+    }
+
+    pub(crate) fn upgrade_plan(&self, names: &[String], asking: Asking<'_>) -> Result<Plan, Error> {
         let mut plan = Plan {
             upgrade: true,
             asked: names.to_vec(),
@@ -489,7 +607,7 @@ impl Ferro {
                 })
                 .collect::<Result<Vec<_>, Error>>()?
         };
-        let mut planner = self.planner();
+        let mut planner = self.planner(asking);
         let requests: Vec<Request> = packages
             .iter()
             .map(|package| {
@@ -502,23 +620,27 @@ impl Ferro {
             })
             .collect();
         let resolution =
-            resolve(&planner, &requests, true).map_err(|failed| failure(self, failed))?;
+            resolve(&planner, &requests, true).map_err(|failed| failure(&planner, failed))?;
+        self.plan_from(&planner, &resolution, &mut plan, false)?;
+        if !asking.told {
+            return Ok(plan);
+        }
         let outdated: Vec<String> = self.outdated()?.into_iter().map(|o| o.name).collect();
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
                 let withdrawn = self.withdrawn_named(&decision.name)?;
-                let stuck = withdrawn.as_ref().is_some_and(|w| w.newer.is_none());
+                let stuck = withdrawn.is_some();
                 plan.withdrawn.extend(withdrawn);
                 match self.db.pinned(&decision.name)? {
-                    _ if stuck => {}
                     Some(pinned) if outdated.contains(&decision.name) => {
                         plan.held.push((decision.name.clone(), pinned));
                     }
+                    // What was withdrawn is not up to date.
+                    _ if stuck => {}
                     _ => plan.up_to_date.push(decision.name.clone()),
                 }
             }
         }
-        self.plan_from(&planner, &resolution, &mut plan, false)?;
         Ok(plan)
     }
 }

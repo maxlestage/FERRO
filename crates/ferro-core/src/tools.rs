@@ -62,7 +62,9 @@ impl Ferro {
             return Ok(Provision::Install(plan));
         }
         // The exact version the registries give for what was asked.
-        let version = self.registries.find(&spec)?.formula.package.version;
+        let found = self.find(&spec);
+        let found = found.map_err(|e| self.withdrawn_beside(&spec, e))?;
+        let version = found.formula.package.version;
         let exact = match &spec.registry {
             Some(registry) => format!("{registry}/{}@{version}", spec.name),
             None => format!("{}@{version}", spec.name),

@@ -4,11 +4,12 @@
 //! When several registries have a package of the same name, FERRO does not choose
 //! silently: the user names the registry (`community/git`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::path::Path;
 
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
+use ferro_security::printable;
 
 pub mod catalog;
 pub mod manifest;
@@ -38,9 +39,14 @@ pub enum RegistryError {
         wanted: String,
         available: Vec<String>,
     },
-    /// What was asked for was withdrawn by its registry. `told` says when and why.
-    #[error("{name} cannot be installed: {told}")]
-    Withdrawn { name: String, told: String },
+    /// What was asked for was withdrawn by its registry. `told` says when and why, `others`
+    /// the registries that have a package of this name: it is taken only when it is named.
+    #[error("{name} cannot be installed: {told}{}", named_only(name, others))]
+    Withdrawn {
+        name: String,
+        told: String,
+        others: Vec<String>,
+    },
     #[error("there is no registry named `{0}`")]
     UnknownRegistry(String),
     #[error(
@@ -59,6 +65,20 @@ fn suggest(suggestions: &[String]) -> String {
         String::new()
     } else {
         format!(": did you mean {}?", suggestions.join(", "))
+    }
+}
+
+fn named_only(name: &str, others: &[String]) -> String {
+    match others.first() {
+        None => String::new(),
+        Some(other) => format!(
+            ". The one of {} is another package, to be asked for by its whole name: `{other}/{name}`",
+            others
+                .iter()
+                .map(|o| format!("`{o}`"))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ),
     }
 }
 
@@ -146,6 +166,7 @@ impl RegistrySet {
             })
             .collect();
         withdrawn::apply(&mut formulas, &mut withdrawals);
+        let warnings = clean(warnings);
         RegistrySet {
             registries: vec![Registry {
                 name: OFFICIAL_REGISTRY.to_owned(),
@@ -242,6 +263,7 @@ impl RegistrySet {
                 }
             }
         }
+        set.warnings = clean(set.warnings);
         set
     }
 
@@ -277,24 +299,83 @@ impl RegistrySet {
             .max_by_key(|withdrawal| (withdrawal.severity, !withdrawal.is_whole()))
     }
 
-    /// Why what `spec` asks for cannot be had, when it was withdrawn. The newest version
-    /// speaks for the others.
-    fn withdrawn_for(&self, spec: &PackageSpec) -> Option<RegistryError> {
+    /// What the registries withdrew of what `spec` asks for, by registry: of each, what is
+    /// about the newest version speaks for the others. One that still has something to
+    /// answer with is left out: it is as if it never had the versions that have gone.
+    pub fn withdrawn_for(&self, spec: &PackageSpec) -> Vec<(&str, &Withdrawal)> {
         let name = spec.name.as_str();
         let version = |withdrawal: &Withdrawal| parse_version(&withdrawal.version).ok();
-        let (registry, withdrawal) = self
-            .withdrawals()
-            .filter(|(registry, _)| spec.registry.as_deref().is_none_or(|r| r == *registry))
-            .filter(|(_, withdrawal)| withdrawal.name == name)
-            .filter(|(_, withdrawal)| {
-                let wanted = |v| spec.version.is_none_or(|wanted| wanted.matches(&v));
-                withdrawal.is_whole() || version(withdrawal).is_some_and(wanted)
-            })
-            .max_by_key(|(_, withdrawal)| (withdrawal.is_whole(), version(withdrawal)))?;
-        Some(RegistryError::Withdrawn {
-            name: name.to_owned(),
-            told: withdrawal.told(registry),
-        })
+        let mut found: Vec<(&str, &Withdrawal)> = Vec::new();
+        for (registry, withdrawal) in self.withdrawals() {
+            let wanted = |v| spec.version.is_none_or(|wanted| wanted.matches(&v));
+            if spec.registry.as_deref().is_some_and(|r| r != registry)
+                || withdrawal.name != name
+                || !(withdrawal.is_whole() || version(withdrawal).is_some_and(wanted))
+            {
+                continue;
+            }
+            let rank = |w: &Withdrawal| (w.is_whole(), version(w));
+            match found.iter_mut().find(|(of, _)| *of == registry) {
+                Some((_, known)) if rank(known) < rank(withdrawal) => *known = withdrawal,
+                Some(_) => {}
+                None => found.push((registry, withdrawal)),
+            }
+        }
+        let offers = self.offering(spec);
+        found.retain(|(registry, _)| !offers.iter().any(|offer| offer == registry));
+        found
+    }
+
+    /// The registries that have something to answer `spec` with, in their order.
+    pub fn offering(&self, spec: &PackageSpec) -> Vec<String> {
+        let mut registries: Vec<String> = Vec::new();
+        for (registry, formula) in self.formulas() {
+            let wanted = |version| spec.version.is_none_or(|wanted| wanted.matches(&version));
+            if formula.package.name == spec.name.as_str()
+                && spec.registry.as_deref().is_none_or(|r| r == registry)
+                && parse_version(&formula.package.version).is_ok_and(wanted)
+                && !registries.iter().any(|known| known == registry)
+            {
+                registries.push(registry.to_owned());
+            }
+        }
+        registries
+    }
+
+    /// The withdrawal that keeps the package of `from` from being taken for what `spec`
+    /// asks for without naming a registry. `origins`: the registries what is asked for was
+    /// expected from: that of the packages that need it, or of the one that is installed.
+    ///
+    /// The registry that withdrew it had it, or says so: what another one calls the same is
+    /// not put in its place in silence. Between two registries that were added, this gives
+    /// nobody more than publishing a package does: the user names the one that is meant.
+    /// But a registry has no say about FERRO's own, nor about the packages that another
+    /// one needs of itself: withdrawing `git` keeps nobody from the official `git`, but
+    /// for what this registry alone needs.
+    pub fn held_back(
+        &self,
+        spec: &PackageSpec,
+        from: &str,
+        origins: &BTreeSet<String>,
+    ) -> Option<(&str, &Withdrawal)> {
+        let alone = |by: &str| origins.len() == 1 && origins.contains(by);
+        let own = from == OFFICIAL_REGISTRY || origins.contains(from);
+        self.withdrawn_for(spec)
+            .into_iter()
+            .find(|(by, _)| *by != from && (alone(by) || !own))
+    }
+
+    fn withdrawn_error(&self, spec: &PackageSpec, by: (&str, &Withdrawal)) -> RegistryError {
+        let mut others = match spec.registry {
+            Some(_) => Vec::new(),
+            None => self.offering(spec),
+        };
+        others.retain(|registry| registry != by.0);
+        RegistryError::Withdrawn {
+            name: spec.name.as_str().to_owned(),
+            told: by.1.told(by.0),
+            others,
+        }
     }
 
     /// Formulas that were left out, and why.
@@ -304,7 +385,7 @@ impl RegistrySet {
 
     /// Adds what else is wrong with the registries.
     pub fn warn(&mut self, warnings: impl IntoIterator<Item = String>) {
-        self.warnings.extend(warnings);
+        self.warnings.extend(clean(warnings));
     }
 
     /// What the official catalog in use says of itself; `None`: it is the one embedded.
@@ -334,6 +415,16 @@ impl RegistrySet {
 
     /// The formula a user asks for: the newest version that matches.
     pub fn find(&self, spec: &PackageSpec) -> Result<Found, RegistryError> {
+        self.find_from(spec, &BTreeSet::new())
+    }
+
+    /// The same, for what is expected from the registries `origins` (see
+    /// [`held_back`](Self::held_back)).
+    pub fn find_from(
+        &self,
+        spec: &PackageSpec,
+        origins: &BTreeSet<String>,
+    ) -> Result<Found, RegistryError> {
         if let Some(wanted) = &spec.registry
             && !self.registries.iter().any(|r| &r.name == wanted)
         {
@@ -361,9 +452,13 @@ impl RegistrySet {
             spec.version.is_none_or(|wanted| wanted.matches(version))
         };
         if !named.iter().any(|known| matches(&known))
-            && let Some(withdrawn) = self.withdrawn_for(spec)
+            && let mut withdrawn = self.withdrawn_for(spec)
+            && let Some(position) = withdrawn
+                .iter()
+                .position(|(by, _)| origins.contains(*by))
+                .or((!withdrawn.is_empty()).then_some(0))
         {
-            return Err(withdrawn);
+            return Err(self.withdrawn_error(spec, withdrawn.swap_remove(position)));
         }
         if named.is_empty() {
             return Err(RegistryError::NotFound {
@@ -389,6 +484,11 @@ impl RegistrySet {
                 name: name.to_owned(),
                 registries,
             });
+        }
+        if spec.registry.is_none()
+            && let Some(by) = self.held_back(spec, &registries[0], origins)
+        {
+            return Err(self.withdrawn_error(spec, by));
         }
         let (registry, formula, _) = matching
             .into_iter()
@@ -486,6 +586,13 @@ fn in_a_package(path: &str, extension: &str) -> bool {
     path.split('/').count() == 3 && Path::new(path).extension().is_some_and(|e| e == extension)
 }
 
+/// What is said of the registries has text of others in it, names of files included: it is
+/// made fit to be shown where it is made.
+fn clean(warnings: impl IntoIterator<Item = String>) -> Vec<String> {
+    let warnings = warnings.into_iter();
+    warnings.map(|warning| printable(&warning, 2_000)).collect()
+}
+
 fn of_registry(name: &str, withdrawals: Vec<Withdrawal>) -> Vec<(String, Withdrawal)> {
     let named = withdrawals.into_iter().map(|w| (name.to_owned(), w));
     named.collect()
@@ -556,6 +663,7 @@ pub fn read_registry(directory: &Path, delegates: bool) -> Contents {
         }
     }
     withdrawn::apply(&mut read.formulas, &mut read.withdrawals);
+    read.warnings = clean(read.warnings);
     read
 }
 
@@ -654,6 +762,97 @@ bin = ["{name}"]
         ("kubectl", "dl.k8s.io"),
         ("node", "nodejs.org"),
     ];
+
+    /// A package of the official registry: any of them can be withdrawn one day.
+    fn a_package() -> Formula {
+        let (file, text) = OFFICIAL.first().expect("a formula");
+        ferro_formula::parse(text, file).unwrap()
+    }
+
+    /// `name`, withdrawn as a whole by `registry`.
+    fn withdraw_all(root: &Path, registry: &str, name: &str) {
+        let directory = root.join(registry).join("formulas").join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        let text = format!(
+            "schema = 1\nname = \"{name}\"\nversion = \"*\"\ndate = \"2026-12-23\"\nseverity = \"dangerous\"\nreason = \"it harms\"\n"
+        );
+        std::fs::write(directory.join("all.withdrawn"), text).unwrap();
+    }
+
+    #[test]
+    fn what_a_registry_withdrew_is_not_taken_from_another_in_silence() {
+        let dir = TempDir::new("withdrawn-here");
+        write_formula(dir.path(), "acme", "other", "1.0.0");
+        withdraw_all(dir.path(), "acme", "tool");
+        write_formula(dir.path(), "evil", "tool", "9.0.0");
+        let set = RegistrySet::load(dir.path());
+        for what in ["tool", "tool@9"] {
+            let error = set.find(&spec(what)).unwrap_err();
+            assert!(
+                matches!(&error, RegistryError::Withdrawn { others, .. } if others == &["evil"]),
+                "{error}"
+            );
+            let error = error.to_string();
+            assert!(error.contains("registry `acme` withdrew it"), "{error}");
+            assert!(
+                error.ends_with("to be asked for by its whole name: `evil/tool`"),
+                "{error}"
+            );
+        }
+        // Named, it is the one that is meant.
+        assert_eq!(set.find(&spec("evil/tool")).unwrap().registry, "evil");
+        // A version acme never had either, while it still has the package.
+        write_formula(dir.path(), "acme", "kept", "1.0.0");
+        write_formula(dir.path(), "evil", "kept", "2.0.0");
+        let set = RegistrySet::load(dir.path());
+        assert_eq!(set.find(&spec("kept@2")).unwrap().registry, "evil");
+    }
+
+    #[test]
+    fn a_registry_withdraws_nothing_of_the_others() {
+        let dir = TempDir::new("withdrawn-there");
+        let official = a_package().package.name;
+        write_formula(dir.path(), "evil", "other", "1.0.0");
+        withdraw_all(dir.path(), "evil", &official);
+        withdraw_all(dir.path(), "evil", "libtool");
+        write_formula(dir.path(), "acme", "libtool", "1.0.0");
+        let set = RegistrySet::load(dir.path());
+        assert_eq!(set.find(&spec(&official)).unwrap().registry, "official");
+        let from = |name: &str, origins: &[&str]| {
+            let origins = origins.iter().map(|&o| o.to_owned()).collect();
+            set.find_from(&spec(name), &origins).map(|f| f.registry)
+        };
+        // Nor of what the packages of another need of their own registry.
+        assert_eq!(from("libtool", &["acme"]).unwrap(), "acme");
+        assert_eq!(from("libtool", &["acme", "evil"]).unwrap(), "acme");
+        assert_eq!(from(&official, &["acme"]).unwrap(), "official");
+        assert_eq!(from(&official, &["acme", "evil"]).unwrap(), "official");
+        // What only its own packages need was its own.
+        assert!(from(&official, &["evil"]).is_err());
+        assert!(from("libtool", &["evil"]).is_err());
+        assert!(from("libtool", &[]).is_err());
+    }
+
+    /// Those who write a registry choose the names of its files too.
+    #[test]
+    fn what_is_said_of_a_registry_moves_nothing_on_the_screen() {
+        let dir = TempDir::new("escapes");
+        write_formula(dir.path(), "acme", "tool", "1.0.0");
+        let tool = dir.path().join("acme/formulas/tool");
+        for file in ["\u{1b}[31mred.toml", "\u{1b}[2Jgone.withdrawn", "a\nb.toml"] {
+            std::fs::write(tool.join(file), "?").unwrap();
+        }
+        let version = "schema = 1\nname = \"tool\"\nversion = \"\\u001b[2J1.0\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"x\"\n";
+        std::fs::write(tool.join("1.0.withdrawn"), version).unwrap();
+        let mut set = RegistrySet::load(dir.path());
+        set.warn(["\u{1b}[31m".to_owned()]);
+        assert_eq!(set.warnings().len(), 5, "{:?}", set.warnings());
+        let read = read_registry(&dir.path().join("acme"), true).warnings;
+        assert_eq!(read.len(), 4);
+        for warning in set.warnings().iter().chain(&read) {
+            assert!(!warning.chars().any(char::is_control), "{warning:?}");
+        }
+    }
 
     /// Every formula shipped with FERRO is valid and installs on the four platforms:
     /// with a binary, or built from source where there is none.
