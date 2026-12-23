@@ -2,9 +2,11 @@
 //! of each step: why a package is there, which version and why, where it comes from,
 //! how it is verified, what it changes. Nothing is done.
 
+use std::collections::BTreeSet;
+
 use serde::Serialize;
 
-use crate::{Error, Ferro, Plan};
+use crate::{Change, Error, Ferro, Plan, UpgradeImpact};
 
 /// An operation, explained.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -31,6 +33,11 @@ impl Ferro {
     /// The plan of an installation or an upgrade, explained.
     pub fn explain_plan(&self, plan: &Plan) -> Explanation {
         let installed = self.db.all_installed().unwrap_or_default();
+        // What an upgrade changes for the packages that use what it replaces.
+        let impact = match plan.upgrade {
+            true => self.own_impact(plan).unwrap_or_default(),
+            false => UpgradeImpact::default(),
+        };
         let mut steps = Vec::new();
         for step in &plan.steps {
             let formula = &step.formula;
@@ -38,7 +45,7 @@ impl Ferro {
             let version = formula.package.version.as_str();
 
             // Why it is there: asked for, or needed by other packages.
-            let needed_by: Vec<String> = plan
+            let mut needed_by: Vec<String> = plan
                 .steps
                 .iter()
                 .filter(|other| {
@@ -55,7 +62,16 @@ impl Ferro {
                         .map(|p| p.name.clone()),
                 )
                 .collect();
+            let mut met = BTreeSet::new();
+            needed_by.retain(|by| met.insert(by.clone()));
+            let change = impact.changes.iter().find(|c| c.package == name);
+            // Asked for once, but not now.
+            let brought = change.filter(|c| !c.needed_by.is_empty());
             let why = match (step.explicit, needed_by.is_empty()) {
+                (true, _) if brought.is_some() => {
+                    let by = brought.map(|c| c.needed_by.join(", ")).unwrap_or_default();
+                    format!("needed by {by} (upgrade)")
+                }
                 (true, _) if plan.upgrade => "asked for (upgrade)".to_owned(),
                 (true, _) => "asked for".to_owned(),
                 (false, true) => "a dependency".to_owned(),
@@ -76,6 +92,9 @@ impl Ferro {
                     step.registry
                 ),
             });
+
+            // What it changes for the others.
+            actions.extend(change.into_iter().flat_map(Change::effects));
 
             // Who vouches for the formula.
             let verified = self
@@ -171,6 +190,8 @@ impl Ferro {
                 "{name} {version} is already installed: left as it is"
             ));
         }
+        let aside = impact.held.iter().filter(|held| !held.pinned);
+        notes.extend(aside.map(ToString::to_string));
         for (name, version) in &plan.held {
             notes.push(format!("{name} is pinned at {version}: left as it is"));
         }

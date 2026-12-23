@@ -89,6 +89,45 @@ pub fn is_outdated(installed: &Installed, formula: &BrewFormula) -> bool {
     }
 }
 
+/// Whether a program goes on with another version of what it was built with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fit {
+    /// Homebrew says that it does: the same [`BrewFormula::compatibility`].
+    Same,
+    /// The library installed and the new one are not compatible.
+    Changed,
+    /// The new one is not compatible with the one the program was built with; whether
+    /// the one installed is, is not said, or it is not either.
+    Behind,
+    /// Homebrew says nothing.
+    Unsaid,
+}
+
+/// Whether `program`, which stays, goes on with `library` once it is that of `formula`.
+/// `is`: whether a name its receipt gives is that of the library.
+pub fn fit(
+    program: &Installed,
+    library: Option<&Installed>,
+    formula: &BrewFormula,
+    is: impl Fn(&str) -> bool,
+) -> Fit {
+    let noted = program.receipt.compatibility_of(is);
+    let here = library.map_or(0, |l| l.receipt.compatibility());
+    match (noted.unwrap_or(here), formula.compatibility) {
+        (0, _) | (_, 0) => Fit::Unsaid,
+        (before, now) if before == now => Fit::Same,
+        (_, now) if here == 0 || here == now => Fit::Behind,
+        _ => Fit::Changed,
+    }
+}
+
+/// Whether it is one of Homebrew's own packages: what comes from another tap, or a file,
+/// is another one, even under the same name.
+pub fn is_published(installed: &Installed) -> bool {
+    !is_elsewhere(installed) && !installed.receipt.from_file()
+}
+
+/// Whether it comes from another place than Homebrew's own catalog.
 fn is_elsewhere(installed: &Installed) -> bool {
     let receipt = &installed.receipt;
     receipt.is_head()
@@ -207,12 +246,16 @@ impl<'a> Planner<'a> {
         })
     }
 
+    /// The name in the catalog of what a receipt calls `name`.
+    fn called(&self, name: String) -> String {
+        let name = self.system.prefix.current_name(name);
+        self.renamed.get(&name).cloned().unwrap_or(name)
+    }
+
     /// What an installed package needs, by the names of the catalog.
     fn needs(&self, package: &Installed) -> Vec<String> {
-        let needs = self.system.prefix.dependencies(package).into_iter();
-        needs
-            .map(|name| self.renamed.get(&name).cloned().unwrap_or(name))
-            .collect()
+        let needs = package.receipt.dependencies().into_iter();
+        needs.map(|name| self.called(name)).collect()
     }
 
     /// Why an installed package must stay as it is.
@@ -383,7 +426,7 @@ impl<'a> Planner<'a> {
                 }
                 let follows = match index.get(name)? {
                     Some(formula) if formula.name == *name => {
-                        if !is_outdated(package, &formula) && !is_elsewhere(package) {
+                        if !is_outdated(package, &formula) && is_published(package) {
                             // The current one, made for what the catalog has now.
                             continue;
                         }
@@ -401,10 +444,8 @@ impl<'a> Planner<'a> {
                 let unsure: Vec<&str> = changed
                     .iter()
                     .filter(|f| {
-                        let before = package.receipt.compatibility_of(&f.name);
-                        let before = before
-                            .or_else(|| installed.get(&f.name).map(|p| p.receipt.compatibility()));
-                        f.compatibility == 0 || before != Some(f.compatibility)
+                        let is = |name: &str| self.called(name.to_owned()) == f.name;
+                        fit(package, installed.get(&f.name), f, is) != Fit::Same
                     })
                     .map(|f| f.name.as_str())
                     .collect();

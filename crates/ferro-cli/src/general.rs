@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::args::{BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand};
 use crate::brew::{self, Asked};
 use crate::cask;
+use crate::graph;
 use crate::output::Output;
 
 /// Answers the commands that packages of Homebrew have a part in; `None` leaves the
@@ -122,6 +123,16 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 };
                 let kind = BrewKind::default();
                 brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)?;
+                // As JSON, it is the answer of `ferro graph --upgrade`.
+                if cli.explain && !out.json {
+                    let options = graph::options(*yes || out.can_ask());
+                    let mut impact = ferro.brew_upgrade_impact(&theirs, &options)?;
+                    // Said with the plan already.
+                    impact.notes.clear();
+                    if !impact.changes.is_empty() {
+                        graph::show_impact(&impact, out);
+                    }
+                }
                 match theirs.is_empty() {
                     true => brew::say_not_followed(ferro, out),
                     false => Ok(()),

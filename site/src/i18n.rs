@@ -603,7 +603,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Understand and repair",
-                "ferro why says why a package is installed: asked for or a dependency, the chain that brought it, what needs it and what its removal would break; --tree draws what it needs, --reverse what needs it. --explain describes an installation, an upgrade or a removal before it runs, with the reason for each step, and does nothing. ferro doctor --fix applies the corrections the diagnosis proposes, after showing them, and never removes a file FERRO did not install. ferro conflict finds and explains conflicts between commands, dependencies, pins and registries; ferro env shows the variables FERRO gives your shell, and why.",
+                "ferro why says why a package is installed: asked for or a dependency, the chain that brought it, what needs it and what its removal would break; --tree draws what it needs, --reverse what needs it. ferro graph draws all that is installed, FERRO's packages and Homebrew's, with what is shared, missing or on its way out; --format writes it for Graphviz or Mermaid, --upgrade tells what an upgrade changes for the others. --explain describes an installation, an upgrade or a removal before it runs, with the reason for each step, and does nothing. ferro doctor --fix applies the corrections the diagnosis proposes, after showing them, and never removes a file FERRO did not install. ferro conflict finds and explains conflicts between commands, dependencies, pins and registries; ferro env shows the variables FERRO gives your shell, and why.",
             ),
             (
                 "Settings",
@@ -1906,7 +1906,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Comprendre et réparer",
-                "ferro why dit pourquoi un paquet est installé : demandé ou dépendance, la chaîne qui l'a amené, ce qui en a besoin et ce que sa suppression casserait ; --tree dessine ce dont il a besoin, --reverse ce qui a besoin de lui. --explain décrit une installation, une mise à niveau ou une suppression avant qu'elle n'ait lieu, avec la raison de chaque étape, sans rien faire. ferro doctor --fix applique les corrections que le diagnostic propose, après les avoir montrées, et ne supprime jamais un fichier que FERRO n'a pas installé. ferro conflict trouve et explique les conflits entre commandes, dépendances, épinglages et registres ; ferro env montre les variables que FERRO donne à votre shell, et pourquoi.",
+                "ferro why dit pourquoi un paquet est installé : demandé ou dépendance, la chaîne qui l'a amené, ce qui en a besoin et ce que sa suppression casserait ; --tree dessine ce dont il a besoin, --reverse ce qui a besoin de lui. ferro graph dessine tout ce qui est installé, les paquets de FERRO et ceux de Homebrew, avec ce qui est partagé, absent ou en voie de disparition ; --format l'écrit pour Graphviz ou Mermaid, --upgrade dit ce qu'une mise à niveau change pour les autres. --explain décrit une installation, une mise à niveau ou une suppression avant qu'elle n'ait lieu, avec la raison de chaque étape, sans rien faire. ferro doctor --fix applique les corrections que le diagnostic propose, après les avoir montrées, et ne supprime jamais un fichier que FERRO n'a pas installé. ferro conflict trouve et explique les conflits entre commandes, dépendances, épinglages et registres ; ferro env montre les variables que FERRO donne à votre shell, et pourquoi.",
             ),
             (
                 "Réglages",
@@ -3214,7 +3214,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Entender y reparar",
-                "ferro why dice por qué está instalado un paquete: pedido o dependencia, la cadena que lo trajo, qué lo necesita y qué rompería quitarlo; --tree dibuja lo que necesita, --reverse lo que lo necesita. --explain describe una instalación, una actualización o una eliminación antes de que ocurra, con la razón de cada paso, sin hacer nada. ferro doctor --fix aplica las correcciones que propone el diagnóstico, tras mostrarlas, y nunca borra un archivo que FERRO no instaló. ferro conflict encuentra y explica los conflictos entre comandos, dependencias, versiones fijadas y registros; ferro env muestra las variables que FERRO da a tu shell, y por qué.",
+                "ferro why dice por qué está instalado un paquete: pedido o dependencia, la cadena que lo trajo, qué lo necesita y qué rompería quitarlo; --tree dibuja lo que necesita, --reverse lo que lo necesita. ferro graph dibuja todo lo instalado, los paquetes de FERRO y los de Homebrew, con lo compartido, lo que falta o lo que va a desaparecer; --format lo escribe para Graphviz o Mermaid, --upgrade dice qué cambia una actualización para los demás. --explain describe una instalación, una actualización o una eliminación antes de que ocurra, con la razón de cada paso, sin hacer nada. ferro doctor --fix aplica las correcciones que propone el diagnóstico, tras mostrarlas, y nunca borra un archivo que FERRO no instaló. ferro conflict encuentra y explica los conflictos entre comandos, dependencias, versiones fijadas y registros; ferro env muestra las variables que FERRO da a tu shell, y por qué.",
             ),
             (
                 "Ajustes",

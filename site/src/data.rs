@@ -505,6 +505,9 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
         &[
             "ferro why bat",
             "ferro why --tree bat",
+            "ferro graph",
+            "ferro graph --format dot",
+            "ferro graph --upgrade",
             "ferro install ripgrep --explain",
             "ferro uninstall fd --explain",
             "ferro doctor --fix",

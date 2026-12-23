@@ -6,6 +6,7 @@ mod brew;
 mod brewjson;
 mod cask;
 mod general;
+mod graph;
 mod here;
 mod output;
 mod shell;
@@ -1193,6 +1194,7 @@ fn own(
                 }
             }
         }
+        Command::Graph(asked) => graph::run(ferro, asked, out)?,
         Command::Config { command } => match command {
             ConfigCommand::List => {
                 let settings = ferro.config().list();

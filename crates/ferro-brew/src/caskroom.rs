@@ -259,6 +259,23 @@ fn valid_version(version: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b".,:-_+ ".contains(&b))
 }
 
+/// The name a cask has here, when `token` is a former one: a link in the `Caskroom` leads
+/// from one to the other.
+pub fn current_name(prefix: &Prefix, token: &str) -> String {
+    let caskroom = prefix.root().join("Caskroom");
+    let room = caskroom.join(token);
+    if valid_name(token) && is_link(&room) {
+        let target = resolved(&room);
+        if let Some(name) = target.file_name().and_then(|n| n.to_str())
+            && target.parent() == Some(&caskroom)
+            && is_real_dir(&target)
+        {
+            return name.to_owned();
+        }
+    }
+    token.to_owned()
+}
+
 /// The cask `token` as it is installed, whoever installed it.
 pub fn installed(prefix: &Prefix, token: &str) -> Option<Cask> {
     let room = prefix.root().join("Caskroom").join(token);

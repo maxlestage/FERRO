@@ -1674,6 +1674,9 @@ fn a_command_about_homebrew_has_one_answer_in_json() {
         "list",
         "pins",
         "why library",
+        "graph",
+        "graph library --reverse",
+        "graph --upgrade",
         "uninstall other",
         "cleanup --all",
     ] {
@@ -1783,4 +1786,142 @@ fn homebrew_turned_off_is_said() {
         let error = world.fails(&args);
         assert!(error.contains("are turned off"), "{error}");
     }
+}
+
+// ----- The graph --------------------------------------------------------------------------
+
+#[test]
+fn the_graph_is_drawn_exported_and_summed_up() {
+    let world = World::new();
+    let ok = |args: &[&str]| {
+        let output = world.ferro(args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    assert_eq!(ok(&["graph"]), "Nothing is installed.\n");
+    assert!(ok(&["graph", "--format", "dot"]).starts_with("digraph"));
+    let upgrade = ok(&["graph", "--upgrade"]);
+    assert!(upgrade.contains("Nothing to upgrade"), "{upgrade}");
+
+    world.publish("base", "1.0.0", &[]);
+    world.publish("left", "1.0.0", &["base <2"]);
+    world.publish("right", "1.0.0", &["base"]);
+    world.publish("app", "1.0.0", &["left", "right"]);
+    ok(&["install", "app"]);
+    let drawn = ok(&["graph"]);
+    for expected in [
+        "4 packages: 1 asked for, 4 links",
+        "app 1.0.0\n├── left 1.0.0\n│   └── base 1.0.0\n└── right 1.0.0\n    └── base 1.0.0\n",
+        "Shared\n  base  needed by 3, 2 of them directly",
+    ] {
+        assert!(drawn.contains(expected), "{expected}\n{drawn}");
+    }
+    let reverse = ok(&["graph", "base", "--reverse"]);
+    assert!(
+        reverse.contains("base 1.0.0  (dependency)\n├── left"),
+        "{reverse}"
+    );
+    let dot = ok(&["graph", "left", "--format", "dot"]);
+    assert!(dot.contains("\"left\" -> \"base\" [label="), "{dot}");
+    assert!(!dot.contains("right"), "{dot}");
+    assert!(ok(&["graph", "--format", "mermaid"]).starts_with("flowchart LR\n"));
+    let json = ok(&["graph", "--format", "json"]);
+    assert_eq!(json, ok(&["graph", "--json"]));
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["packages"].as_array().unwrap().len(), 4);
+    assert_eq!(json["summary"]["shared"][0]["package"], "base");
+
+    world.publish("base", "2.0.0", &[]);
+    world.publish("right", "1.1.0", &["base"]);
+    let upgrade = ok(&["graph", "--upgrade"]);
+    assert!(
+        upgrade.contains("base 2.0.0 is left aside: left needs"),
+        "{upgrade}"
+    );
+    assert!(upgrade.contains("right 1.0.0 → 1.1.0"), "{upgrade}");
+    let explained = ok(&["upgrade", "right", "--explain"]);
+    assert!(
+        explained.contains("right 1.1.0 — asked for (upgrade)"),
+        "{explained}"
+    );
+    // Of a part, what needs it is all said.
+    ok(&["uninstall", "base", "--force"]);
+    let missing = ok(&["graph", "base"]);
+    assert!(missing.contains("base  needed by left, right"), "{missing}");
+    let missing = ok(&["graph", "left", "--json"]);
+    let json: Value = serde_json::from_str(&missing).unwrap();
+    let needed_by = &json["summary"]["missing"][0]["needed_by"];
+    assert_eq!(*needed_by, serde_json::json!(["left", "right"]));
+    let unknown = world.ferro(&["graph", "nope"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(text(&unknown.stderr).contains("nope is not installed"));
+}
+
+#[test]
+fn the_graph_tells_homebrew_apart() {
+    let world = World::new();
+    let run = |args: &[&str]| {
+        let output = with_homebrew(&world, args).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let hint = with_homebrew(&world, &["graph"]).output().unwrap();
+    let hint = text(&hint.stderr);
+    assert!(hint.contains("ferro update homebrew"), "{hint}");
+    let drawn = run(&["graph"]);
+    assert!(
+        drawn.contains("tool 1.0  (homebrew)\n└── library 1.0\n"),
+        "{drawn}"
+    );
+    let reverse = run(&["graph", "library", "--reverse"]);
+    assert!(reverse.contains("└── tool 1.0"), "{reverse}");
+    let json: Value = serde_json::from_str(&run(&["graph", "tool", "--json"])).unwrap();
+    assert_eq!(json["links"][0]["to"], "homebrew/library");
+    // Homebrew set aside, nothing of it is read.
+    let without = with_homebrew(&world, &["graph"])
+        .env("FERRO_HOMEBREW", "0")
+        .output()
+        .unwrap();
+    assert_eq!(text(&without.stdout), "Nothing is installed.\n");
+}
+
+#[test]
+fn the_graph_does_not_promise_what_the_other_commands_do_not_do() {
+    let world = World::new();
+    // A Homebrew FERRO was never told to take care of, with a dependency left alone.
+    with_homebrew(&world, &[]);
+    std::fs::remove_file(world.home().join("config.toml")).unwrap();
+    let prefix = world.dir.path().join("prefix");
+    std::fs::create_dir_all(prefix.join("Library/Homebrew")).unwrap();
+    std::fs::remove_dir_all(prefix.join("Cellar/tool")).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = with_environment(&world, args);
+        let output = command.env("HOMEBREW_PREFIX", &prefix).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let graph = run(&["graph", "library"]);
+    assert!(graph.contains("library 1.0  (homebrew)"), "{graph}");
+    assert!(!graph.contains("autoremove"), "{graph}");
+    assert!(run(&["autoremove", "--dry-run"]).contains("No unused dependency."));
+
+    // Without the catalog, nothing is known of what is newer.
+    let upgrade = run(&["graph", "homebrew/library", "--upgrade"]);
+    assert!(
+        upgrade.starts_with("note: Homebrew's catalog is not there"),
+        "{upgrade}"
+    );
+    let upgrade = run(&["graph", "homebrew/library", "--upgrade", "--json"]);
+    let json: Value = serde_json::from_str(&upgrade).unwrap();
+    assert_eq!(json["without_catalog"], true);
+
+    // Taken care of, both say the same.
+    let config = format!("[homebrew]\nprefix = \"{}\"\n", prefix.display());
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+    let graph = run(&["graph"]);
+    assert!(
+        graph.contains("`ferro autoremove` removes them)\n  library"),
+        "{graph}"
+    );
+    assert!(run(&["autoremove", "--dry-run"]).contains("library"));
 }

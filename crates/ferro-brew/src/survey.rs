@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::fs::{failed, is_link, is_real_dir, resolved};
 use crate::{BrewError, BrewFormula, Homebrew, Index, Installed, Lookup, Prefix, version};
-use crate::{shellenv, valid_name};
+use crate::{receipt, shellenv, valid_name};
 
 /// What FERRO does of an installed formula.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -163,6 +163,13 @@ pub struct Cask {
     pub chosen: BTreeMap<String, String>,
     /// The formulas it needs.
     pub dependencies: Vec<String>,
+    /// The packages, then the casks, it needs, as [`Receipt::needed`](crate::Receipt::needed)
+    /// gives them; `None` when its receipt does not say.
+    #[serde(skip)]
+    pub needed: Option<[Vec<(String, bool)>; 2]>,
+    /// It was a file: Homebrew does not publish it.
+    #[serde(skip)]
+    pub from_file: bool,
 }
 
 /// Another source of formulas.
@@ -359,11 +366,7 @@ fn own_reason(installed: &Installed) -> Option<Reason> {
     match receipt.tap() {
         Some(tap) if tap == "homebrew/core" => None,
         Some(tap) => Some(Reason::Tap { tap }),
-        // Written as unknown: from a file. A receipt that says nothing of it is only
-        // old, or damaged.
-        None => (source.is_some_and(|s| s.get("tap") == Some(&Value::Null))
-            || receipt_value.get("tapped_from").is_some())
-        .then_some(Reason::File),
+        None => receipt.from_file().then_some(Reason::File),
     }
 }
 
@@ -602,6 +605,10 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
         .map(|record| resolved(record))
         .find(|target| target.parent() == Some(room))
         .map(|target| name_of(&target).to_owned());
+    let needs = receipt.get("runtime_dependencies");
+    let needs = needs.filter(|needs| needs.is_object());
+    let needed = needs.map(|n| ["formula", "cask"].map(|kind| receipt::needed(n.get(kind))));
+    let formulas = needed.iter().flat_map(|[formulas, _]| formulas);
     Cask {
         version: saved.map(|(version, _)| version),
         tap: receipt
@@ -610,14 +617,9 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
             .map(str::to_lowercase),
         on_request: receipt.get("installed_on_request") != Some(&Value::Bool(false)),
         time: receipt.get("time").and_then(Value::as_i64),
-        dependencies: receipt
-            .get("runtime_dependencies")
-            .and_then(|d| d.get("formula")?.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|d| d.as_str().or_else(|| d.get("full_name")?.as_str()))
-            .map(str::to_owned)
-            .collect(),
+        dependencies: formulas.map(|(name, _)| name.clone()).collect(),
+        needed,
+        from_file: receipt::no_tap(&receipt),
         chosen: chosen("explicit"),
         token,
         pinned,
@@ -627,6 +629,13 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
 }
 
 impl Cask {
+    /// Whether it is one of Homebrew's own: what comes from another tap, or a file, is
+    /// another cask, even under the same name.
+    pub fn is_published(&self) -> bool {
+        let tap = self.tap.as_deref();
+        !self.from_file && tap.is_none_or(|tap| tap == "homebrew/cask")
+    }
+
     /// Where its applications are.
     fn applications(&self) -> Vec<PathBuf> {
         let dir = self

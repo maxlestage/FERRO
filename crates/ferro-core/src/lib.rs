@@ -18,6 +18,8 @@ mod environ;
 mod envs;
 mod error;
 mod explain;
+mod graph;
+mod impact;
 mod maintain;
 mod offline;
 mod plan;
@@ -75,6 +77,10 @@ pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
 pub use ferro_registry::Verified;
+pub use graph::{
+    Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
+};
+pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, User};
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};
 pub use plan::{InstallOptions, Plan, PlanStep};

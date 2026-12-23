@@ -99,6 +99,9 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
   needs a form to be filled in, keyboard layouts, and what writes outside the places of
   the user.
+- **Refused with what it brings.** When everything is upgraded, an application that is
+  refused does not keep the others back, and the packages and applications that only it
+  needs are not installed.
 
 ## Taking over from Homebrew
 
@@ -158,8 +161,9 @@ finished. After an upgrade, the previous version is kept: `ferro switch <package
 ## What it does not do
 
 - **Other sources of packages** (`brew tap someone/tools`): their packages are programs
-  in Ruby, which only Homebrew runs. Those already installed are listed and left alone;
-  `ferro outdated` and `ferro upgrade` name them, as not compared with a newer version.
+  in Ruby, which only Homebrew runs. Those already installed are listed and left alone,
+  as is what was installed from a file; `ferro outdated` and `ferro upgrade` name those
+  of other sources, as not compared with a newer version.
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will
