@@ -371,6 +371,9 @@ pub enum Command {
         #[arg(long)]
         reverse: bool,
     },
+    /// What needs what among all that is installed, and what stands out: dependencies
+    /// shared, missing, in a circle, on their way out
+    Graph(GraphArgs),
     /// Check that installed packages are what was installed, and where they come from
     Audit {
         /// The packages to audit; none audits them all
@@ -430,6 +433,31 @@ pub enum Command {
         /// The shell
         shell: clap_complete::Shell,
     },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct GraphArgs {
+    /// Only these packages and what they need
+    pub packages: Vec<String>,
+    /// What needs them, rather than what they need
+    #[arg(long, requires = "packages")]
+    pub reverse: bool,
+    /// Draw the whole graph, however long it is
+    #[arg(long)]
+    pub tree: bool,
+    /// Write it for Graphviz (dot) or Mermaid, or as JSON
+    #[arg(long, value_enum, conflicts_with = "tree")]
+    pub format: Option<GraphFormat>,
+    /// What upgrading them (all that is outdated, without any) changes for the others
+    #[arg(long, conflicts_with_all = ["reverse", "tree", "format"])]
+    pub upgrade: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum GraphFormat {
+    Dot,
+    Mermaid,
+    Json,
 }
 
 #[derive(Debug, Subcommand)]

@@ -11,6 +11,7 @@ use super::*;
 use crate::ServiceAction;
 
 mod finishing;
+mod graph;
 mod locks;
 
 struct World {

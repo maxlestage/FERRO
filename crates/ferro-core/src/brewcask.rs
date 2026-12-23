@@ -426,7 +426,15 @@ impl Ferro {
     /// The installed casks that have a newer version. `greedy`: also those that update
     /// themselves, and those whose vendor gives no version.
     pub fn cask_outdated(&self, greedy: bool) -> Result<Vec<CaskOutdated>, Error> {
-        let index = self.brew_index()?;
+        self.cask_outdated_in(&self.brew_index()?, greedy)
+    }
+
+    /// The same with this catalog, without any network.
+    pub(crate) fn cask_outdated_in(
+        &self,
+        index: &Index,
+        greedy: bool,
+    ) -> Result<Vec<CaskOutdated>, Error> {
         let today = today();
         let ground = self.cask_ground(CaskOptions::default())?;
         let mut outdated = Vec::new();

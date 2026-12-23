@@ -1,7 +1,7 @@
 //! Taking over from Homebrew: what a machine has, the services of its packages, the
 //! prefix FERRO can prepare when there is none, and Homebrew itself put aside.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use ferro_brew::plan::Mode;
@@ -441,47 +441,8 @@ impl Ferro {
 
     /// The tree of what a package needs, or of what needs it.
     pub fn brew_tree(&self, name: &str, reverse: bool) -> Result<Tree, Error> {
-        fn grow(
-            name: &str,
-            versions: &HashMap<&str, &str>,
-            links: &HashMap<&str, Vec<&str>>,
-            seen: &mut HashSet<String>,
-        ) -> Tree {
-            let repeated = !seen.insert(name.to_owned());
-            let below = links.get(name).filter(|_| !repeated);
-            Tree {
-                name: name.to_owned(),
-                version: versions.get(name).map(|v| (*v).to_owned()),
-                children: below
-                    .into_iter()
-                    .flatten()
-                    .map(|next| grow(next, versions, links, seen))
-                    .collect(),
-                repeated: repeated && links.get(name).is_some_and(|l| !l.is_empty()),
-            }
-        }
-        let prefix = self.brew_place()?.prefix;
-        let all = prefix.all();
-        let needs: Vec<(&str, Vec<String>)> = all
-            .iter()
-            .map(|p| (p.keg.name.as_str(), prefix.direct_dependencies(p)))
-            .collect();
-        let versions = all
-            .iter()
-            .map(|p| (p.keg.name.as_str(), p.keg.version.as_str()))
-            .collect();
-        let mut links: HashMap<&str, Vec<&str>> = HashMap::new();
-        for (package, needs) in &needs {
-            for need in needs {
-                let (from, to) = if reverse {
-                    (need.as_str(), *package)
-                } else {
-                    (*package, need.as_str())
-                };
-                links.entry(from).or_default().push(to);
-            }
-        }
-        Ok(grow(name, &versions, &links, &mut HashSet::new()))
+        let graph = crate::graph::homebrew(&self.brew_place()?.prefix, &[]);
+        Ok(graph.tree(&format!("homebrew/{name}"), reverse))
     }
 
     /// The shortest way from each package asked for down to this one.

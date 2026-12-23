@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use ferro_model::{Dependency, parse_version};
+use ferro_model::parse_version;
 use serde::Serialize;
 
-use crate::{Error, Ferro, InstallOptions, Target};
+use crate::{Error, Ferro, InstallOptions, Target, graph};
 
 /// One conflict.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -143,17 +143,7 @@ impl Ferro {
             }
 
             // Its dependencies, at versions it accepts.
-            let Some(formula) = package
-                .formula
-                .as_deref()
-                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            else {
-                continue;
-            };
-            for requirement in &formula.dependencies.packages {
-                let Ok(dependency) = Dependency::parse(requirement) else {
-                    continue;
-                };
+            for (requirement, dependency) in graph::requirements(package) {
                 let name = dependency.name.as_str();
                 match by_name.get(name) {
                     None => conflicts.push(Conflict {

@@ -391,20 +391,19 @@ impl Ferro {
 
     /// Those Homebrew disabled apart: they can no longer be upgraded.
     pub fn brew_outdated(&self) -> Result<Vec<BrewOutdated>, Error> {
-        self.brew_behind(false)
+        // Nothing installed: its catalog is not even asked for.
+        match self.brew_place()?.prefix.names().is_empty() {
+            true => Ok(Vec::new()),
+            false => self.brew_behind(&self.brew_index()?, false),
+        }
     }
 
     /// Those that have a newer version, whether it can still be installed or not.
-    fn brew_behind(&self, disabled: bool) -> Result<Vec<BrewOutdated>, Error> {
+    fn brew_behind(&self, index: &Index, disabled: bool) -> Result<Vec<BrewOutdated>, Error> {
         let prefix = self.brew_place()?.prefix;
-        let installed = prefix.all();
-        if installed.is_empty() {
-            return Ok(Vec::new());
-        }
-        let index = self.brew_index()?;
         let today = today();
         let mut outdated = Vec::new();
-        for package in installed {
+        for package in prefix.all() {
             let formula = match index.resolve(&package.keg.name)? {
                 Lookup::Formula(formula) if formula.name == package.keg.name => formula,
                 // It goes on under its new name, unless both are here.
@@ -428,14 +427,23 @@ impl Ferro {
     /// What installing or upgrading `names` comes to. For an upgrade, no name means
     /// all that is outdated and not pinned.
     pub fn brew_plan(&self, names: &[String], mode: Mode) -> Result<Plan, Error> {
+        self.brew_plan_with(&self.brew_index()?, names, mode)
+    }
+
+    /// The same with this catalog, without any network.
+    pub(crate) fn brew_plan_with(
+        &self,
+        index: &Index,
+        names: &[String],
+        mode: Mode,
+    ) -> Result<Plan, Error> {
         let place = self.brew_place()?;
-        let index = self.brew_index()?;
         let today = today();
-        let system = Self::brew_system(&place, &index, &today)?;
+        let system = Self::brew_system(&place, index, &today)?;
         if names.is_empty() && mode == Mode::Upgrade {
-            return self.brew_plan_all(&index, &system);
+            return self.brew_plan_all(index, &system);
         }
-        let mut plan = self.brew_allowed(Planner::new(&index, &system)?.plan(names, mode)?)?;
+        let mut plan = self.brew_allowed(Planner::new(index, &system)?.plan(names, mode)?)?;
         if mode == Mode::Install {
             let new = |step: &&plan::Step| step.on_request && step.replaces.is_none();
             let new: Vec<_> = plan.steps.iter().filter(new).collect();
@@ -471,7 +479,7 @@ impl Ferro {
     fn brew_plan_all(&self, index: &Index, system: &System<'_>) -> Result<Plan, Error> {
         let mut names = Vec::new();
         let mut left = Vec::new();
-        for package in self.brew_behind(true)? {
+        for package in self.brew_behind(index, true)? {
             let name = package.name;
             if package.pinned {
                 let version = package.installed;

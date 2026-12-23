@@ -123,20 +123,7 @@ impl Ferro {
                 },
             ));
         }
-        let versions: BTreeMap<&str, &str> = packages
-            .iter()
-            .map(|p| (p.name.as_str(), p.version.as_str()))
-            .collect();
-        let edges: BTreeMap<String, Vec<String>> = if reverse_tree {
-            reverse(&packages)
-        } else {
-            packages
-                .iter()
-                .map(|p| (p.name.clone(), p.dependencies.clone()))
-                .collect()
-        };
-        let mut seen = BTreeSet::new();
-        Ok(tree(name, &edges, &versions, &mut seen))
+        Ok(crate::graph::own(&packages).tree(name, reverse_tree))
     }
 }
 
@@ -178,35 +165,5 @@ fn walk_up(
         path.push(parent.clone());
         walk_up(&parent, dependents, by_name, path, chains);
         path.pop();
-    }
-}
-
-fn tree(
-    name: &str,
-    edges: &BTreeMap<String, Vec<String>>,
-    versions: &BTreeMap<&str, &str>,
-    seen: &mut BTreeSet<String>,
-) -> Tree {
-    let version = versions.get(name).map(|v| (*v).to_owned());
-    if !seen.insert(name.to_owned()) {
-        return Tree {
-            name: name.to_owned(),
-            version,
-            children: Vec::new(),
-            repeated: true,
-        };
-    }
-    let children = edges
-        .get(name)
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|child| tree(child, edges, versions, seen))
-        .collect();
-    Tree {
-        name: name.to_owned(),
-        version,
-        children,
-        repeated: false,
     }
 }

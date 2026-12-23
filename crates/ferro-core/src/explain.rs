@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::{Error, Ferro, Plan};
+use crate::{Change, Error, Ferro, Plan, UpgradeImpact};
 
 /// An operation, explained.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -31,6 +31,11 @@ impl Ferro {
     /// The plan of an installation or an upgrade, explained.
     pub fn explain_plan(&self, plan: &Plan) -> Explanation {
         let installed = self.db.all_installed().unwrap_or_default();
+        // What an upgrade changes for the packages that use what it replaces.
+        let impact = match plan.upgrade {
+            true => self.own_impact(plan, &[]).unwrap_or_default(),
+            false => UpgradeImpact::default(),
+        };
         let mut steps = Vec::new();
         for step in &plan.steps {
             let formula = &step.formula;
@@ -76,6 +81,10 @@ impl Ferro {
                     step.registry
                 ),
             });
+
+            // What it changes for the others.
+            let change = impact.changes.iter().find(|c| c.package == name);
+            actions.extend(change.into_iter().flat_map(Change::effects));
 
             // Who vouches for the formula.
             let verified = self
@@ -171,6 +180,8 @@ impl Ferro {
                 "{name} {version} is already installed: left as it is"
             ));
         }
+        let aside = impact.held.iter().filter(|held| !held.pinned);
+        notes.extend(aside.map(ToString::to_string));
         for (name, version) in &plan.held {
             notes.push(format!("{name} is pinned at {version}: left as it is"));
         }

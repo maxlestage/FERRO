@@ -1195,43 +1195,58 @@ impl Output {
 
     /// `ferro why --tree` and `--reverse`.
     pub fn tree(&self, tree: &ferro_core::Tree) {
-        fn walk(output: &Output, tree: &ferro_core::Tree, prefix: &str, last: bool, root: bool) {
+        for line in self.drawn(tree, "") {
+            self.line(&line);
+        }
+        if tree.children.is_empty() {
+            self.line(&self.paint(DIM, "(nothing)"));
+        }
+    }
+
+    /// The lines of a tree; `note`: what is said beside its root.
+    pub fn drawn(&self, tree: &ferro_core::Tree, note: &str) -> Vec<String> {
+        fn walk(
+            lines: &mut Vec<String>,
+            tree: &ferro_core::Tree,
+            prefix: &str,
+            last: bool,
+            root: Option<&dyn Fn(&str) -> String>,
+        ) {
             let label = format!(
                 "{}{}{}",
                 tree.name,
                 tree.version
                     .as_deref()
-                    .map(|v| format!(" {v}"))
-                    .unwrap_or_default(),
+                    .map_or_else(|| " (not installed)".to_owned(), |v| format!(" {v}")),
                 if tree.repeated { " (shown above)" } else { "" }
             );
-            if root {
-                output.line(&output.paint(BOLD, &label));
+            if let Some(root) = root {
+                lines.push(root(&label));
             } else {
-                output.line(&format!(
+                lines.push(format!(
                     "{prefix}{}{label}",
                     if last { "└── " } else { "├── " }
                 ));
             }
-            let child_prefix = if root {
+            let child_prefix = if root.is_some() {
                 String::new()
             } else {
                 format!("{prefix}{}", if last { "    " } else { "│   " })
             };
             for (i, child) in tree.children.iter().enumerate() {
                 walk(
-                    output,
+                    lines,
                     child,
                     &child_prefix,
                     i + 1 == tree.children.len(),
-                    false,
+                    None,
                 );
             }
         }
-        walk(self, tree, "", true, true);
-        if tree.children.is_empty() {
-            self.line(&self.paint(DIM, "(nothing)"));
-        }
+        let root = |label: &str| format!("{}{note}", self.paint(BOLD, label));
+        let mut lines = Vec::new();
+        walk(&mut lines, tree, "", true, Some(&root));
+        lines
     }
 
     /// `--explain`.

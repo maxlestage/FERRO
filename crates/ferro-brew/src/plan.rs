@@ -89,7 +89,31 @@ pub fn is_outdated(installed: &Installed, formula: &BrewFormula) -> bool {
     }
 }
 
-fn is_elsewhere(installed: &Installed) -> bool {
+/// Whether a program goes on with another version of what it was built with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fit {
+    /// Homebrew says that it does: the same [`BrewFormula::compatibility`].
+    Same,
+    /// Homebrew changed it.
+    Changed,
+    /// Homebrew says nothing.
+    Unsaid,
+}
+
+/// Whether `program`, which stays, goes on with `library` once it is that of `formula`.
+pub fn fit(program: &Installed, library: Option<&Installed>, formula: &BrewFormula) -> Fit {
+    let name = library.map_or(&formula.name, |l| &l.keg.name);
+    let noted = program.receipt.compatibility_of(name);
+    let before = noted.or_else(|| library.map(|l| l.receipt.compatibility()));
+    match (before.unwrap_or(0), formula.compatibility) {
+        (0, _) | (_, 0) => Fit::Unsaid,
+        (before, now) if before == now => Fit::Same,
+        _ => Fit::Changed,
+    }
+}
+
+/// Whether it comes from another place than Homebrew's own catalog.
+pub fn is_elsewhere(installed: &Installed) -> bool {
     let receipt = &installed.receipt;
     receipt.is_head()
         || receipt.tap().is_some_and(|tap| tap != "homebrew/core")
@@ -400,12 +424,7 @@ impl<'a> Planner<'a> {
                 // It stays, with another version of what it was built with.
                 let unsure: Vec<&str> = changed
                     .iter()
-                    .filter(|f| {
-                        let before = package.receipt.compatibility_of(&f.name);
-                        let before = before
-                            .or_else(|| installed.get(&f.name).map(|p| p.receipt.compatibility()));
-                        f.compatibility == 0 || before != Some(f.compatibility)
-                    })
+                    .filter(|f| fit(package, installed.get(&f.name), f) != Fit::Same)
                     .map(|f| f.name.as_str())
                     .collect();
                 if !unsure.is_empty() {

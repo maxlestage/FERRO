@@ -83,7 +83,10 @@ impl Ferro {
 
     /// The newest formula of an installed package, from the registry it came from
     /// (any registry, when that one is gone); `None` for a formula file.
-    fn newest(&self, package: &InstalledPackage) -> Result<Option<(Found, Version)>, Error> {
+    pub(crate) fn newest(
+        &self,
+        package: &InstalledPackage,
+    ) -> Result<Option<(Found, Version)>, Error> {
         let known = self
             .registries
             .registries()

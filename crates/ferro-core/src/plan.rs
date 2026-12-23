@@ -212,25 +212,8 @@ impl Provider for Planner<'_> {
         let package = self.ferro.db.installed(name).ok()??;
         let version = parse_version(&package.version).ok()?;
         // The requirements of its formula, when FERRO kept it; its names otherwise.
-        let dependencies = package
-            .formula
-            .as_deref()
-            .and_then(|text| ferro_formula::parse(text, name).ok())
-            .map(|formula| {
-                formula
-                    .dependencies
-                    .packages
-                    .iter()
-                    .filter_map(|d| Dependency::parse(d).ok())
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                package
-                    .dependencies
-                    .iter()
-                    .filter_map(|d| Dependency::parse(d).ok())
-                    .collect()
-            });
+        let dependencies = crate::graph::requirements(&package);
+        let dependencies = dependencies.into_iter().map(|(_, wanted)| wanted).collect();
         Some(Installed {
             version,
             pinned: self.ferro.db.pinned(name).ok().flatten().is_some(),

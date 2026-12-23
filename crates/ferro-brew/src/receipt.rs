@@ -179,6 +179,12 @@ impl Receipt {
         self.needs(|item| item.get("declared_directly") != Some(&Value::Bool(false)))
     }
 
+    /// Whether it tells them apart from the others.
+    pub fn tells_direct(&self) -> bool {
+        let needs = self.0.get("runtime_dependencies").and_then(Value::as_array);
+        needs.is_some_and(|all| all.iter().all(|n| n.get("declared_directly").is_some()))
+    }
+
     fn needs(&self, wanted: impl Fn(&Value) -> bool) -> Vec<String> {
         let Some(Value::Array(items)) = self.0.get("runtime_dependencies") else {
             return Vec::new();

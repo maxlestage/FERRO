@@ -163,6 +163,10 @@ pub struct Cask {
     pub chosen: BTreeMap<String, String>,
     /// The formulas it needs.
     pub dependencies: Vec<String>,
+    /// Those it names itself, and the casks it names: an old receipt does not tell
+    /// them apart.
+    pub direct: Vec<String>,
+    pub casks: Vec<String>,
 }
 
 /// Another source of formulas.
@@ -602,6 +606,17 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
         .map(|record| resolved(record))
         .find(|target| target.parent() == Some(room))
         .map(|target| name_of(&target).to_owned());
+    let needs = |kind: &str, all: bool| -> Vec<String> {
+        receipt
+            .get("runtime_dependencies")
+            .and_then(|d| d.get(kind)?.as_array())
+            .into_iter()
+            .flatten()
+            .filter(|d| all || d.get("declared_directly") != Some(&Value::Bool(false)))
+            .filter_map(|d| d.as_str().or_else(|| d.get("full_name")?.as_str()))
+            .map(str::to_owned)
+            .collect()
+    };
     Cask {
         version: saved.map(|(version, _)| version),
         tap: receipt
@@ -610,14 +625,9 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
             .map(str::to_lowercase),
         on_request: receipt.get("installed_on_request") != Some(&Value::Bool(false)),
         time: receipt.get("time").and_then(Value::as_i64),
-        dependencies: receipt
-            .get("runtime_dependencies")
-            .and_then(|d| d.get("formula")?.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|d| d.as_str().or_else(|| d.get("full_name")?.as_str()))
-            .map(str::to_owned)
-            .collect(),
+        dependencies: needs("formula", true),
+        direct: needs("formula", false),
+        casks: needs("cask", false),
         chosen: chosen("explicit"),
         token,
         pinned,
