@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 base64.workspace = true
 ferro-model.workspace = true
+regex.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
