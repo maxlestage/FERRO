@@ -8,6 +8,7 @@ mod cask;
 mod general;
 mod here;
 mod output;
+mod reproduce;
 mod shell;
 
 use std::process::ExitCode;
@@ -742,6 +743,9 @@ fn own(
             if !report.intact() {
                 return Ok(ExitCode::FAILURE);
             }
+        }
+        Command::Reproduce { packages, yes } => {
+            return reproduce::run(ferro, packages, *yes, out);
         }
         Command::Quarantine {
             command,

@@ -23,6 +23,7 @@ ferro-downloader.workspace = true
 ferro-cache.workspace = true
 ferro-formula.workspace = true
 ferro-db.workspace = true
+serde_json.workspace = true            # how a package was built, as recorded
 thiserror.workspace = true
 tracing.workspace = true
 

@@ -711,6 +711,7 @@ version = "0.39.0"
 dependencies = [
  "ferro-model",
  "ferro-testkit",
+ "serde",
  "thiserror",
 ]
 
@@ -829,6 +830,7 @@ dependencies = [
  "ferro-platform",
  "ferro-security",
  "ferro-testkit",
+ "serde_json",
  "thiserror",
  "tracing",
 ]

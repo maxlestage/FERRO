@@ -296,6 +296,17 @@ pub enum Command {
         #[arg(long)]
         deep: bool,
     },
+    /// Build a package twice from its source and compare, file by file: does this
+    /// source always give the same package, and is the installed one it?
+    #[command(arg_required_else_help = true)]
+    Reproduce {
+        /// The packages, or formula files, to build; an installed one, built from
+        /// source, is taken in its version and compared too
+        packages: Vec<String>,
+        /// Accept the builds without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Keep a package that is no longer what was installed from running, until it
     /// is looked at: `ferro quarantine <package>`, `inspect`, `restore`, `list`
     #[command(args_conflicts_with_subcommands = true)]

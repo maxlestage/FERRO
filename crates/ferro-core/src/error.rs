@@ -102,6 +102,8 @@ pub enum Error {
         "building from source is turned off (`ferro config set build.enabled true` turns it on): {name} has no precompiled binary for this machine"
     )]
     BuildsDisabled { name: String },
+    #[error("{name} cannot be built again: {reason}")]
+    CannotReproduce { name: String, reason: String },
     #[error(
         "nothing was built: builds are isolated, and cannot be here: {reason}. To build without isolation, with your rights: `ferro config set build.sandbox auto`"
     )]

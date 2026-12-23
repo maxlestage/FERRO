@@ -802,6 +802,59 @@ fn version_requirements_and_conflicts() {
 }
 
 #[test]
+fn a_package_is_built_twice_and_compared() {
+    let world = World::new();
+    let registry = world.home().join("registries/test");
+    let publish = |name: &str, script: &str| {
+        let script = format!("echo '#!/bin/sh' > {name}\n{script}\n");
+        ferro_testkit::publish_source(
+            &world.server,
+            &registry,
+            (name, "1.0.0"),
+            &[(ferro_testkit::Entry::file("build.sh", &script), 0)],
+            "system = \"custom\"\ncommand = \"sh build.sh\"",
+            &[name, "data"],
+        );
+    };
+    publish("steady", "echo same > data");
+    publish("dated", "date +%H:%M:%S > data");
+    world.ok(&["config", "set", "build.sandbox", "auto"]);
+
+    // Shown and accepted first, like any build.
+    let refused = world.fails(&["reproduce", "steady"]);
+    assert!(refused.contains("$ sh build.sh"), "{refused}");
+    assert!(refused.contains("--yes"), "{refused}");
+
+    let same = world.ok(&["reproduce", "steady", "--yes"]);
+    assert!(same.contains("steady 1.0.0 is reproducible"), "{same}");
+    assert!(!same.contains("built with:"), "{same}");
+    assert_eq!(world.ok(&["list"]), "");
+    world.ok(&["install", "steady", "--yes"]);
+    let same = world.ok(&["reproduce", "steady", "--yes"]);
+    assert!(
+        same.contains("the installed steady 1.0.0 is what this source gives"),
+        "{same}"
+    );
+
+    let output = world.ferro(&["reproduce", "dated", "--yes"]);
+    assert_eq!(output.status.code(), Some(1));
+    let shown = text(&output.stdout);
+    assert!(
+        shown.contains("dated 1.0.0 is not reproducible")
+            && shown.contains("because of the time of its build: nothing else differs")
+            && shown.contains("built with:"),
+        "{shown}"
+    );
+    let output = world.ferro(&["reproduce", "steady", "dated", "--yes", "--json"]);
+    let reports: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reports[0]["reproducible"], true);
+    assert_eq!(reports[0]["installed"]["verdict"], "same");
+    assert_eq!(reports[1]["differences"][0]["kind"], "content");
+    assert_eq!(reports[1]["differences"][0]["causes"][0], "time");
+    assert!(reports[1]["made_with"]["system"].is_string());
+}
+
+#[test]
 fn builds_from_source_are_shown_and_accepted() {
     let world = World::new();
     ferro_testkit::publish_source_tool(

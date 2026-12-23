@@ -30,7 +30,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 13] = [
+const MIGRATIONS: [&str; 14] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -170,6 +170,11 @@ const MIGRATIONS: [&str; 13] = [
         report  TEXT NOT NULL
     );
 ",
+    "
+    -- What a package built from source was built with (JSON: the system, the tools and
+    -- their versions, the variables that count), to compare it with another build.
+    ALTER TABLE installed ADD COLUMN made_with TEXT;
+",
 ];
 
 /// Seconds since the Unix epoch.
@@ -263,8 +268,8 @@ impl Database {
         transaction.execute(
             "INSERT INTO installed (name, version, description, license, homepage, registry,
                                     source_url, sha256, explicit, installed_at, formula,
-                                    built, signed_by, attestation)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                                    built, signed_by, attestation, made_with)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 package.name,
                 package.version,
@@ -280,6 +285,7 @@ impl Database {
                 package.built,
                 package.signed_by,
                 package.attestation,
+                package.made_with,
             ],
         )?;
         for file in &package.files {
@@ -420,7 +426,7 @@ impl Database {
         let mut statement = self.connection.prepare(&format!(
             "SELECT name, version, description, license, homepage, registry, source_url,
                     sha256, explicit, installed_at, formula, built, signed_by,
-                    attestation
+                    attestation, made_with
              FROM installed {clause}"
         ))?;
         let mut packages = statement
@@ -442,6 +448,7 @@ impl Database {
                     built: row.get(11)?,
                     signed_by: row.get(12)?,
                     attestation: row.get(13)?,
+                    made_with: row.get(14)?,
                     files: Vec::new(),
                 })
             })?
@@ -963,6 +970,7 @@ mod tests {
             built: false,
             signed_by: None,
             attestation: None,
+            made_with: Some("{}".to_owned()),
             files: Vec::new(),
         }
     }

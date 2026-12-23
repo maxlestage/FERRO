@@ -29,6 +29,10 @@ use ferro_model::{
 };
 use ferro_security::{SecurityError, Sha256Hex, verify_file};
 
+mod source;
+
+pub use source::{Trial, Tried};
+
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
     #[error("{name} {version} is already installed (use --force to install it again)")]
@@ -388,8 +392,11 @@ impl<'a> Installer<'a> {
         // a precompiled artifact extracted, or a build from source.
         let started = std::time::Instant::now();
         let mut digested = None;
+        let mut made_with = None;
         let (bin_paths, source_url, digest) = if request.build {
-            self.build(request, transaction, &staging, progress)?
+            let built = self.build(formula, transaction, &staging, progress)?;
+            made_with = serde_json::to_string(&built.record).ok();
+            (built.bins, built.url, built.digest)
         } else if let Some(prepared) = self.take_prepared(formula) {
             // Extracted ahead: its directory becomes the staging one.
             fs::remove_dir(&staging).map_err(|e| io_error("replace", &staging, e))?;
@@ -413,20 +420,7 @@ impl<'a> Installer<'a> {
         };
 
         // 3. Validated: every declared command is there, inside the package.
-        let root = staging
-            .canonicalize()
-            .map_err(|e| io_error("open", &staging, e))?;
-        for bin in &bin_paths {
-            let missing = || InstallError::MissingCommand {
-                name: name.to_owned(),
-                bin: bin.clone(),
-            };
-            let path = staging.join(bin).canonicalize().map_err(|_| missing())?;
-            if !path.starts_with(&root) || !path.is_file() {
-                return Err(missing());
-            }
-            ferro_platform::make_executable(&path).map_err(|e| io_error("mark", &path, e))?;
-        }
+        check_commands(name, &bin_paths, &staging)?;
 
         // What each file holds, for `ferro audit`: taken before the package moves into
         // place, once nothing changes it any more.
@@ -525,6 +519,7 @@ impl<'a> Installer<'a> {
             built: request.build,
             signed_by: request.signed_by.map(str::to_owned),
             attestation: request.attestation.map(str::to_owned),
+            made_with,
             files,
             bins: {
                 let mut bins = commands.to_vec();
@@ -617,90 +612,6 @@ impl<'a> Installer<'a> {
         artifact.discard();
         placed?;
         Ok((formula.install.bin.clone(), binary.url.clone(), digest))
-    }
-
-    /// The package built from its sources: the source archive verified and extracted,
-    /// the build run, its artifacts copied into `staging` under their file names.
-    fn build(
-        &self,
-        request: Request<'_>,
-        transaction: i64,
-        staging: &Path,
-        progress: &mut dyn Progress,
-    ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
-        let formula = request.formula;
-        let name = formula.package.name.as_str();
-        let version = formula.package.version.as_str();
-        let formula_problem = |problem: &str| InstallError::Formula {
-            name: name.to_owned(),
-            problem: problem.to_owned(),
-        };
-        let build = formula
-            .build
-            .as_ref()
-            .ok_or_else(|| formula_problem("it has no [build]"))?;
-        let source = formula
-            .source
-            .as_ref()
-            .ok_or_else(|| formula_problem("it has no [source]"))?;
-        let url = source
-            .url
-            .as_deref()
-            .ok_or_else(|| formula_problem("source.url is missing"))?;
-        let digest = Sha256Hex::parse(source.sha256.as_deref().unwrap_or(""))
-            .map_err(|e| formula_problem(&e.to_string()))?;
-        let format = ArchiveFormat::from_url(url)
-            .ok_or_else(|| formula_problem("the format of its source archive is unknown"))?;
-        ferro_build::tool_available(build)?;
-        let steps = ferro_build::steps(build, self.jobs)?;
-
-        // The sources: verified like any artifact, extracted safely.
-        let archive = self.artifact(name, url, &digest, progress)?;
-        progress.step(name, Step::Extract);
-        let sources = self.sources(transaction);
-        let _ = fs::remove_dir_all(&sources);
-        extract(&archive.path, format, &sources, &ExtractOptions::default())?;
-        archive.discard();
-        let root = single_directory(&sources);
-
-        progress.step(name, Step::Build);
-        let options = ferro_build::Options {
-            jobs: self.jobs,
-            log: self
-                .paths
-                .logs()
-                .join(format!("build-{name}-{version}.log")),
-            label: format!("{name} {version}"),
-            temp: self
-                .paths
-                .tmp()
-                .join(format!("txn-{transaction}-build-tmp")),
-            // FERRO's own Cargo cache: dependencies fetched once, reused offline.
-            cargo_home: Some(self.paths.root.join("build-cache").join("cargo")),
-            isolation: self.isolation.clone(),
-            // Tools installed by FERRO, which a build may use.
-            readable: [self.paths.packages(), self.paths.bin()]
-                .into_iter()
-                .chain(self.readable.iter().cloned())
-                .collect(),
-        };
-        tracing::info!(
-            package = name,
-            version,
-            isolated = self.isolation.is_some(),
-            "building from source"
-        );
-        ferro_build::run(build, &root, &steps, &options)?;
-        ferro_build::collect(&root, &formula.install.artifacts, staging)?;
-        let _ = fs::remove_dir_all(&sources);
-        // A built package holds its artifacts by file name.
-        let bins = formula
-            .install
-            .bin
-            .iter()
-            .filter_map(|bin| command_name(bin).map(str::to_owned))
-            .collect();
-        Ok((bins, url.to_owned(), digest))
     }
 
     fn sources(&self, transaction: i64) -> PathBuf {
@@ -1262,19 +1173,24 @@ enum Placement<'a> {
     Beside,
 }
 
-/// The only directory inside `directory`, if that is all it holds (source archives
-/// usually wrap everything in one); `directory` otherwise.
-fn single_directory(directory: &Path) -> PathBuf {
-    let entries: Vec<PathBuf> = fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    match entries.as_slice() {
-        [only] if only.is_dir() => only.clone(),
-        _ => directory.to_path_buf(),
+/// Checks that every declared command is there, inside the package, and makes it
+/// executable.
+fn check_commands(name: &str, bins: &[String], package: &Path) -> Result<(), InstallError> {
+    let root = package
+        .canonicalize()
+        .map_err(|e| io_error("open", package, e))?;
+    for bin in bins {
+        let missing = || InstallError::MissingCommand {
+            name: name.to_owned(),
+            bin: bin.clone(),
+        };
+        let path = package.join(bin).canonicalize().map_err(|_| missing())?;
+        if !path.starts_with(&root) || !path.is_file() {
+            return Err(missing());
+        }
+        ferro_platform::make_executable(&path).map_err(|e| io_error("mark", &path, e))?;
     }
+    Ok(())
 }
 
 /// What a package was installed from, for the history.

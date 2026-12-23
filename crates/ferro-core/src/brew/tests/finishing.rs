@@ -196,6 +196,7 @@ fn the_same_program_under_another_name_is_known() {
         built: false,
         signed_by: None,
         attestation: None,
+        made_with: None,
         files: Vec::new(),
     };
     world.ferro.db.record_installed(&package).unwrap();

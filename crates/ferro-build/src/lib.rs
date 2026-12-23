@@ -17,15 +17,29 @@
 //!   directory of the user (SSH and signing keys, cloud credentials, browser
 //!   profiles…) nor anything else of the machine. Without one, the build runs
 //!   with the rights of the user, and FERRO says so: it does not claim an isolation
-//!   it does not have.
+//!   it does not have;
+//! - it runs in the same conditions everywhere (`stable`), what it was made with is
+//!   written down ([`Record`]), and two builds can be compared ([`compare`]).
 
 use std::fmt;
 use std::fs::{self, File};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use ferro_model::Build;
+
+mod causes;
+mod compare;
+mod stable;
+mod toolchain;
+
+pub use causes::{Cause, Explanation, Location};
+pub use compare::{Difference, Side, compare, count, hidden};
+use stable::Place;
+pub use stable::{list_otherwise, source_date};
+pub use toolchain::{Change, Record, Tool};
 
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
@@ -192,8 +206,8 @@ pub fn steps(build: &Build, jobs: usize) -> Result<Vec<Step>, BuildError> {
 }
 
 /// The environment variables a build keeps from the shell; everything else (tokens,
-/// credentials…) is left out.
-const KEPT: [&str; 23] = [
+/// credentials…) is left out, or is the same for every user (`stable`).
+const KEPT: [&str; 18] = [
     // The proxy and the certificates of the machine, for the step that fetches
     // dependencies.
     "HTTPS_PROXY",
@@ -207,11 +221,6 @@ const KEPT: [&str; 23] = [
     "CARGO_HTTP_CAINFO",
     "PATH",
     "HOME",
-    "USER",
-    "LANG",
-    "LC_ALL",
-    "TERM",
-    "TMPDIR",
     "CARGO_HOME",
     "RUSTUP_HOME",
     "CC",
@@ -238,6 +247,8 @@ pub struct Options {
     /// Directories an isolated build may read even inside the home directory
     /// (FERRO's packages and commands, which a build may use as tools).
     pub readable: Vec<PathBuf>,
+    /// The date the build is told ([`source_date`]).
+    pub source_date: u64,
 }
 
 /// The programs and libraries of the system an isolated build may read, where they
@@ -475,9 +486,9 @@ impl Isolation {
         Ok(Isolation::Bubblewrap { version, program })
     }
 
-    /// The command that runs `step` in `directory`, isolated: only `writable`
-    /// directories can be written, and only what `view` shows can be read.
-    fn command(&self, step: &Step, directory: &Path, writable: &[PathBuf], view: &View) -> Command {
+    /// The command that runs `step` in the first of the `writable` directories,
+    /// isolated: only these can be written, and only what `view` shows can be read.
+    fn command(&self, step: &Step, writable: &[Place], view: &View) -> Command {
         match self {
             Isolation::Bubblewrap { program, .. } => {
                 // An empty root, then what the build may see of the machine.
@@ -492,8 +503,8 @@ impl Isolation {
                 for path in &view.readable {
                     command.arg("--ro-bind").arg(path).arg(path);
                 }
-                for path in writable {
-                    command.arg("--bind").arg(path).arg(path);
+                for place in writable {
+                    command.arg("--bind").arg(&place.real).arg(&place.seen);
                 }
                 for file in &view.masked {
                     command.arg("--ro-bind").arg("/dev/null").arg(file);
@@ -501,18 +512,23 @@ impl Isolation {
                 // Everything in place, the root itself becomes read-only.
                 command.args(["--remount-ro", "/"]);
                 command.args(["--unshare-all", "--die-with-parent", "--new-session"]);
+                // The name of the machine is not the business of a build.
+                command.args(["--hostname", "ferro"]);
                 if step.network {
                     command.arg("--share-net");
                 }
-                command.arg("--chdir").arg(directory);
+                if let Some(directory) = writable.first() {
+                    command.arg("--chdir").arg(&directory.seen);
+                }
                 command.arg("--").arg(&step.program).args(&step.args);
                 command
             }
             Isolation::SandboxExec => {
+                let real: Vec<PathBuf> = writable.iter().map(|p| p.real.clone()).collect();
                 let mut command = Command::new("/usr/bin/sandbox-exec");
                 command
                     .arg("-p")
-                    .arg(seatbelt_profile(writable, view, step.network))
+                    .arg(seatbelt_profile(&real, view, step.network))
                     .arg(&step.program)
                     .args(&step.args);
                 command
@@ -596,12 +612,13 @@ pub fn default_jobs() -> usize {
 }
 
 /// Runs `steps` in `directory`, one after the other, stopping at the first failure.
+/// Returns what the build was made with.
 pub fn run(
     build: &Build,
     directory: &Path,
     steps: &[Step],
     options: &Options,
-) -> Result<(), BuildError> {
+) -> Result<Record, BuildError> {
     if let Some(parent) = options.log.parent() {
         fs::create_dir_all(parent).map_err(|e| io("create", parent, e))?;
     }
@@ -620,29 +637,23 @@ pub fn run(
         system.as_str(),
         options.jobs
     );
-    if let Some((tool, flag)) = system.tool() {
-        let version = tool_version(tool, flag).ok_or_else(|| BuildError::MissingTool {
-            tool: tool.to_owned(),
-        })?;
-        let _ = writeln!(log, "# {tool}: {version}");
-    }
+    tool_available(build)?;
     let _ = fs::remove_dir_all(&options.temp);
     fs::create_dir_all(&options.temp).map_err(|e| io("create", &options.temp, e))?;
     // What the build may write: its directory, its temporary directory, the Cargo
     // cache. Real paths: a sandbox compares them as they are on disk.
-    let mut writable = vec![
-        directory
-            .canonicalize()
-            .map_err(|e| io("open", directory, e))?,
-        options
-            .temp
-            .canonicalize()
-            .map_err(|e| io("open", &options.temp, e))?,
-    ];
+    let real = |path: &Path| path.canonicalize().map_err(|e| io("open", path, e));
+    let mut writable = vec![Place::at(real(directory)?), Place::at(real(&options.temp)?)];
     if let Some(home) = &options.cargo_home {
         fs::create_dir_all(home).map_err(|e| io("create", home, e))?;
-        writable.push(home.canonicalize().map_err(|e| io("open", home, e))?);
+        writable.push(Place::at(real(home)?));
     }
+    if let Some(Isolation::Bubblewrap { .. }) = &options.isolation {
+        for (place, seen) in writable.iter_mut().zip(stable::SEEN) {
+            place.seen = PathBuf::from(seen);
+        }
+    }
+    let owned = writable.len();
     if options.isolation == Some(Isolation::SandboxExec) {
         // The private temporary and cache directories of the user (/var/folders/…),
         // where the developer tools of macOS keep their caches.
@@ -651,11 +662,22 @@ pub fn run(
             .ok()
             .and_then(|t| t.parent().map(Path::to_path_buf))
         {
-            writable.push(user);
+            writable.push(Place::at(user));
         }
     }
     let mut view = View::of_machine(&options.readable);
     view.metadata.extend(options.log.canonicalize().ok());
+    let runner = Runner {
+        directory,
+        options,
+        writable: &writable,
+        owned: &writable[..owned],
+        view: &view,
+    };
+    let mut record = runner.record(system);
+    for tool in &record.tools {
+        let _ = writeln!(log, "# {}: {}", tool.name, tool.version);
+    }
     let shown = |paths: &[PathBuf]| {
         paths
             .iter()
@@ -668,7 +690,15 @@ pub fn run(
             let _ = writeln!(
                 log,
                 "# isolated with {isolation}: no network (but steps fetching dependencies), writes only in {}",
-                shown(&writable)
+                writable
+                    .iter()
+                    .map(|p| if p.seen == p.real {
+                        p.real.display().to_string()
+                    } else {
+                        format!("{} (seen as {})", p.real.display(), p.seen.display())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
             let _ = writeln!(
                 log,
@@ -684,25 +714,35 @@ pub fn run(
             );
         }
     }
-    let result = run_steps(directory, steps, options, &writable, &view, &mut log);
+    let result = runner.run(steps, &mut log);
     let _ = fs::remove_dir_all(&options.temp);
-    result
+    record.finished_at = now();
+    result.map(|()| record)
 }
 
-fn run_steps(
-    directory: &Path,
-    steps: &[Step],
-    options: &Options,
-    writable: &[PathBuf],
-    view: &View,
-    log: &mut File,
-) -> Result<(), BuildError> {
-    for step in steps {
-        let _ = writeln!(log, "\n$ {step}");
-        let stdout = log.try_clone().map_err(|e| io("write", &options.log, e))?;
-        let stderr = log.try_clone().map_err(|e| io("write", &options.log, e))?;
-        let mut command = match &options.isolation {
-            Some(isolation) => isolation.command(step, &writable[0], writable, view),
+/// Seconds since the Unix epoch.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Runs the commands of a build, all in the same conditions.
+struct Runner<'a> {
+    directory: &'a Path,
+    options: &'a Options,
+    /// What the build may write; its directory, then its temporary one, come first.
+    writable: &'a [Place],
+    /// Those of them that are its own, and not the system's.
+    owned: &'a [Place],
+    view: &'a View,
+}
+
+impl Runner<'_> {
+    fn command(&self, step: &Step) -> Command {
+        let step = stable::with_umask(step);
+        let mut command = match &self.options.isolation {
+            Some(isolation) => isolation.command(&step, self.writable, self.view),
             None => {
                 let mut command = Command::new(&step.program);
                 command.args(&step.args);
@@ -710,49 +750,93 @@ fn run_steps(
             }
         };
         command
-            .current_dir(directory)
+            .current_dir(self.directory)
             .env_clear()
-            .stdin(Stdio::null())
-            .stdout(stdout)
-            .stderr(stderr);
+            .stdin(Stdio::null());
         for name in KEPT {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
         }
-        // Make and friends read these for parallel jobs.
-        command.env("MAKEFLAGS", format!("-j{}", options.jobs.max(1)));
-        command.env("FERRO_BUILD", "1");
-        command.env("TMPDIR", &writable[1]);
-        if let Some(home) = writable.get(2).filter(|_| options.cargo_home.is_some()) {
-            command.env("CARGO_HOME", home);
+        command.envs(stable::variables(self.options.source_date));
+        if let Some(flags) = stable::rust_flags(self.owned) {
+            command.env("CARGO_BUILD_RUSTFLAGS", flags);
         }
-        let status = command.status().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                BuildError::MissingTool {
-                    tool: step.program.clone(),
-                }
-            } else {
-                io("run", Path::new(&step.program), e)
-            }
-        })?;
-        if !status.success() {
-            return Err(BuildError::Failed {
-                step: step.to_string(),
-                code: status
-                    .code()
-                    .map_or_else(|| "signal".to_owned(), |c| c.to_string()),
-                log: options.log.display().to_string(),
-            });
+        // Make and friends read these for parallel jobs.
+        command.env("MAKEFLAGS", format!("-j{}", self.options.jobs.max(1)));
+        command.env("FERRO_BUILD", "1");
+        command.env("TMPDIR", &self.writable[1].seen);
+        if let Some(home) = self.owned.get(2) {
+            command.env("CARGO_HOME", &home.seen);
+        }
+        command
+    }
+
+    /// What this build is made with; a tool that does not answer is left out.
+    fn record(&self, system: System) -> Record {
+        let answers = self
+            .command(&toolchain::question(system))
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default();
+        let started_at = now();
+        Record {
+            ferro: env!("CARGO_PKG_VERSION").to_owned(),
+            system: toolchain::system(),
+            builder: system.as_str().to_owned(),
+            tools: toolchain::answers(&answers),
+            variables: toolchain::counted(),
+            isolation: self.options.isolation.as_ref().map(ToString::to_string),
+            jobs: self.options.jobs,
+            source_date: self.options.source_date,
+            paths: self
+                .owned
+                .iter()
+                .map(|p| p.seen.display().to_string())
+                .collect(),
+            started_at,
+            finished_at: started_at,
         }
     }
-    Ok(())
+
+    fn run(&self, steps: &[Step], log: &mut File) -> Result<(), BuildError> {
+        for step in steps {
+            let _ = writeln!(log, "\n$ {step}");
+            // The shell that runs it could only say so in the log.
+            if !step.program.contains('/')
+                && std::env::var_os("PATH").is_some()
+                && in_path(&step.program).is_none()
+            {
+                return Err(BuildError::MissingTool {
+                    tool: step.program.clone(),
+                });
+            }
+            let output = || {
+                log.try_clone()
+                    .map_err(|e| io("write", &self.options.log, e))
+            };
+            let status = self
+                .command(step)
+                .stdout(output()?)
+                .stderr(output()?)
+                .status()
+                .map_err(|e| io("run", Path::new(&step.program), e))?;
+            if !status.success() {
+                return Err(BuildError::Failed {
+                    step: step.to_string(),
+                    code: status
+                        .code()
+                        .map_or_else(|| "signal".to_owned(), |c| c.to_string()),
+                    log: self.options.log.display().to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
-/// `<tool> --version`, first line; `None` when the tool is not installed.
 /// The first executable file named `name` in the `PATH`.
 fn in_path(name: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(name))
@@ -761,6 +845,7 @@ fn in_path(name: &str) -> Option<PathBuf> {
         })
 }
 
+/// `<tool> --version`, first line; `None` when the tool is not installed.
 pub fn tool_version(tool: &str, flag: &str) -> Option<String> {
     let output = Command::new(tool)
         .arg(flag)
@@ -783,7 +868,8 @@ pub fn tool_available(build: &Build) -> Result<(), BuildError> {
 }
 
 /// Copies what a build produced (`install.artifacts`, paths in the build directory)
-/// into `destination`, each under its file name; executables stay executable.
+/// into `destination`, each under its file name; executables stay executable, and
+/// nothing else of their permissions is kept, like those of an archive.
 pub fn collect(
     directory: &Path,
     artifacts: &[String],
@@ -808,6 +894,12 @@ pub fn collect(
         let name = path.file_name().ok_or_else(missing)?;
         let target = destination.join(name);
         fs::copy(&path, &target).map_err(|e| io("copy", &target, e))?;
+        let executable = path
+            .metadata()
+            .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0);
+        let mode = if executable { 0o755 } else { 0o644 };
+        fs::set_permissions(&target, fs::Permissions::from_mode(mode))
+            .map_err(|e| io("write", &target, e))?;
     }
     Ok(())
 }
@@ -823,8 +915,6 @@ pub fn is_inside(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use ferro_testkit::TempDir;
 
     use super::*;
@@ -902,6 +992,7 @@ mod tests {
             cargo_home: None,
             isolation: None,
             readable: Vec::new(),
+            source_date: source_date(None),
         };
         run(&custom, &source, &steps(&custom, 2).unwrap(), &options).unwrap();
         assert_eq!(
@@ -957,6 +1048,7 @@ mod tests {
             cargo_home: None,
             isolation: None,
             readable: Vec::new(),
+            source_date: source_date(None),
         };
         let error = run(&failing, dir.path(), &steps(&failing, 1).unwrap(), &options).unwrap_err();
         assert!(
@@ -985,6 +1077,7 @@ mod tests {
             cargo_home: None,
             isolation: None,
             readable: Vec::new(),
+            source_date: source_date(None),
         };
         run(&make, dir.path(), &steps(&make, 2).unwrap(), &options).unwrap();
         assert!(
@@ -1164,6 +1257,7 @@ mod tests {
             cargo_home: None,
             isolation: Some(isolation.clone()),
             readable: Vec::new(),
+            source_date: source_date(None),
         };
         run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
         let log = fs::read_to_string(&options.log).unwrap();
@@ -1201,6 +1295,144 @@ mod tests {
         }
     }
 
+    fn options(directory: &Path, isolation: Option<Isolation>) -> Options {
+        Options {
+            jobs: 1,
+            log: directory.join("build.log"),
+            label: "tool 1.0.0".to_owned(),
+            temp: directory.join("tmp"),
+            cargo_home: Some(directory.join("cargo-home")),
+            isolation,
+            readable: Vec::new(),
+            source_date: 1_600_000_000,
+        }
+    }
+
+    /// What the user, the machine and the moment would give a build is the same for
+    /// all; isolated by bubblewrap, so are its paths and the name of the machine.
+    #[test]
+    fn every_build_runs_in_the_same_conditions() {
+        let script = "umask > out; touch file; echo $SOURCE_DATE_EPOCH $TZ $USER >> out; \
+                      pwd > where; echo $TMPDIR $CARGO_HOME >> where; uname -n >> where";
+        let custom = build("custom", Some(script));
+        let isolation = Isolation::detect().ok();
+        let dir = TempDir::new("build-same");
+        for (name, isolation) in [("plain", None), ("isolated", isolation)] {
+            let place = dir.path().join(name);
+            let source = place.join("src");
+            fs::create_dir_all(&source).unwrap();
+            let options = options(&place, isolation.clone());
+            let record = run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
+            assert_eq!(
+                fs::read_to_string(source.join("out")).unwrap(),
+                "0022\n1600000000 UTC ferro\n"
+            );
+            let where_ = fs::read_to_string(source.join("where")).unwrap();
+            if let Some(Isolation::Bubblewrap { .. }) = isolation {
+                assert_eq!(where_, "/ferro/build\n/ferro/tmp /ferro/cargo\nferro\n");
+                assert_eq!(record.paths, stable::SEEN);
+            } else {
+                let real = source.canonicalize().unwrap();
+                assert!(where_.starts_with(&format!("{}\n", real.display())));
+                assert_eq!(record.paths[0], real.display().to_string());
+            }
+            // What it was made with, in the record and in the log.
+            assert_eq!(record.isolation, isolation.map(|i| i.to_string()));
+            assert!(record.started_at <= record.finished_at && record.started_at > 0);
+            let log = fs::read_to_string(&options.log).unwrap();
+            for tool in &record.tools {
+                assert!(!tool.version.is_empty(), "{tool:?}");
+                assert!(log.contains(&format!("# {}: {}", tool.name, tool.version)));
+            }
+        }
+    }
+
+    /// Two directories, no isolation: what Cargo builds holds neither path.
+    #[test]
+    fn cargo_builds_the_same_program_in_two_directories() {
+        let cargo = build("cargo", None);
+        if tool_available(&cargo).is_err() {
+            eprintln!("cargo is not installed: test skipped");
+            return;
+        }
+        let dir = TempDir::new("build-twice");
+        let mut built = Vec::new();
+        for name in ["one", "another-one"] {
+            let place = dir.path().join(name);
+            let source = place.join("src");
+            // A dependency in the Cargo cache: `rustc` is given its whole path.
+            for (path, text) in [
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"tool\"\nversion = \"1.0.0\"\nedition = \"2024\"\n\n[dependencies]\nplace = \"1\"\n\n[workspace]\n",
+                ),
+                (
+                    "src/main.rs",
+                    "fn main() { println!(\"{}\", place::file()); }\n",
+                ),
+                (
+                    "../cargo-home/config.toml",
+                    "[source.crates-io]\nreplace-with = \"here\"\n[source.here]\ndirectory = \"cargo-home/vendor\"\n",
+                ),
+                (
+                    "../cargo-home/vendor/place/.cargo-checksum.json",
+                    "{\"files\":{}}",
+                ),
+                (
+                    "../cargo-home/vendor/place/Cargo.toml",
+                    "[package]\nname = \"place\"\nversion = \"1.0.0\"\nedition = \"2024\"\n",
+                ),
+                (
+                    "../cargo-home/vendor/place/src/lib.rs",
+                    "pub fn file() -> &'static str { file!() }\n",
+                ),
+            ] {
+                let path = source.join(path);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+            let options = options(&place, None);
+            run(&cargo, &source, &steps(&cargo, 1).unwrap(), &options).unwrap_or_else(|e| {
+                panic!(
+                    "{e}\n{}",
+                    fs::read_to_string(&options.log).unwrap_or_default()
+                )
+            });
+            let package = place.join("package");
+            collect(&source, &["target/release/tool".to_owned()], &package).unwrap();
+            let output = Command::new(package.join("tool")).output().unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).trim(),
+                "/ferro/cargo/vendor/place/src/lib.rs"
+            );
+            built.push(package);
+        }
+        let side = |directory| Side {
+            directory,
+            record: None,
+        };
+        assert_eq!(compare(side(&built[0]), side(&built[1])).unwrap(), []);
+    }
+
+    #[test]
+    fn files_are_put_back_in_another_order_and_none_is_lost() {
+        let dir = TempDir::new("build-order");
+        let root = dir.path().join("src");
+        for name in ["b", "a", "sub.dir/z", "sub.dir/y", "c"] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+        }
+        // Whether the disk lists them otherwise depends on it.
+        list_otherwise(&root).unwrap();
+        assert_eq!(count(&root).unwrap(), 5);
+        assert_eq!(
+            fs::read_to_string(root.join("sub.dir/z")).unwrap(),
+            "sub.dir/z"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     /// A real Cargo build: dependencies fetched first, then built offline (and
     /// isolated where the system offers it).
     #[test]
@@ -1231,6 +1463,7 @@ mod tests {
             cargo_home: Some(dir.path().join("cargo-home")),
             isolation: Isolation::detect().ok(),
             readable: Vec::new(),
+            source_date: source_date(None),
         };
         run(&cargo, &source, &steps(&cargo, 2).unwrap(), &options).unwrap_or_else(|e| {
             panic!(
@@ -1258,6 +1491,7 @@ mod tests {
             cargo_home: None,
             isolation: None,
             readable: Vec::new(),
+            source_date: source_date(None),
         };
         let step = Step::new("ferro-no-such-tool", &[]);
         let error = run(&build("custom", Some("x")), dir.path(), &[step], &options).unwrap_err();
