@@ -555,7 +555,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Build from source",
-                "When a package has no binary for your machine, or with --build-from-source, FERRO builds it: it shows the commands and asks first (--yes accepts). The build runs isolated, without network access except to fetch its Cargo dependencies, writes only to its own directory and reads only the system and its toolchains. Where the system cannot isolate it, nothing is built unless you allow it (build.sandbox).",
+                "When a package has no binary for your machine, or with --build-from-source, FERRO builds it: it shows the commands and asks first (--yes accepts). The build runs isolated, without network access except to fetch its Cargo dependencies, writes only to its own directory and reads only the system and its toolchains. Where the system cannot isolate it, nothing is built unless you allow it (build.sandbox). ferro reproduce builds a package twice, in another directory, at another time and with another number of jobs, and compares the results file by file, then the installed one with them; a difference is explained when it can be proved.",
             ),
             (
                 "Several versions at once",
@@ -1858,7 +1858,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Compiler depuis les sources",
-                "Quand un paquet n'a pas de binaire pour votre machine, ou avec --build-from-source, FERRO le compile : il montre les commandes et demande d'abord (--yes accepte). La compilation est isolée, sans réseau sauf pour ses dépendances Cargo, n'écrit que dans son propre dossier et ne lit que le système et ses chaînes d'outils. Là où le système ne peut pas l'isoler, rien n'est compilé sans votre accord (build.sandbox).",
+                "Quand un paquet n'a pas de binaire pour votre machine, ou avec --build-from-source, FERRO le compile : il montre les commandes et demande d'abord (--yes accepte). La compilation est isolée, sans réseau sauf pour ses dépendances Cargo, n'écrit que dans son propre dossier et ne lit que le système et ses chaînes d'outils. Là où le système ne peut pas l'isoler, rien n'est compilé sans votre accord (build.sandbox). ferro reproduce compile un paquet deux fois, dans un autre dossier, à un autre moment et avec un autre nombre de tâches, et compare les résultats fichier par fichier, puis celui qui est installé ; une différence est expliquée quand elle peut être prouvée.",
             ),
             (
                 "Plusieurs versions à la fois",
@@ -3166,7 +3166,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Compilar desde el código fuente",
-                "Cuando un paquete no tiene binario para tu máquina, o con --build-from-source, FERRO lo compila: muestra los comandos y pregunta antes (--yes acepta). La compilación está aislada, sin red salvo para descargar sus dependencias de Cargo, solo escribe en su propia carpeta y solo lee el sistema y sus cadenas de herramientas. Donde el sistema no puede aislarla, no se compila nada sin tu permiso (build.sandbox).",
+                "Cuando un paquete no tiene binario para tu máquina, o con --build-from-source, FERRO lo compila: muestra los comandos y pregunta antes (--yes acepta). La compilación está aislada, sin red salvo para descargar sus dependencias de Cargo, solo escribe en su propia carpeta y solo lee el sistema y sus cadenas de herramientas. Donde el sistema no puede aislarla, no se compila nada sin tu permiso (build.sandbox). ferro reproduce compila un paquete dos veces, en otra carpeta, en otro momento y con otro número de tareas, y compara los resultados archivo por archivo, y después el instalado; una diferencia se explica cuando se puede demostrar.",
             ),
             (
                 "Varias versiones a la vez",

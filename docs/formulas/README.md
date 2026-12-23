@@ -149,10 +149,10 @@ Then, with `N` parallel jobs (`build.jobs`, or the number of processors):
 | `custom` | `sh -c "<build.command>"` |
 
 The tool must be installed (`ferro doctor` lists the ones it finds). The build runs
-with an environment cleared down to `PATH`, `HOME`, the locale, the temporary
-directory, the compilers and toolchains (`CC`, `CXX`, `RUSTUP_HOME`, …), plus
-`MAKEFLAGS=-jN`, `FERRO_BUILD=1`, a `TMPDIR` of its own and, for Cargo, FERRO's own
-Cargo cache as `CARGO_HOME` (`~/.ferro/build-cache/cargo`). Its whole output goes to
+with an environment cleared down to `PATH`, `HOME`, the compilers and toolchains (`CC`,
+`CXX`, `RUSTUP_HOME`, …), plus `MAKEFLAGS=-jN`, `FERRO_BUILD=1`, a `TMPDIR` of its own
+and, for Cargo, FERRO's own Cargo cache as `CARGO_HOME` (`~/.ferro/build-cache/cargo`),
+in [the same conditions everywhere](#the-same-conditions-for-every-build). Its whole output goes to
 `~/.ferro/logs/build-<name>-<version>.log`, and the end of it is shown when it fails.
 The files of `install.artifacts` are then copied into the package by file name: a
 built package holds `tool`, not `target/release/tool`. Only `archive` sources can be
@@ -169,6 +169,28 @@ is built unless the user accepts builds with their own rights (see
 [`build.sandbox`](../commands/README.md#builds-from-source)). A build that needs the
 network for anything else than Cargo dependencies fails when isolated: vendor them in
 the source archive.
+
+#### The same conditions for every build
+
+A build should give the same files on another day, in another directory, for another
+user. FERRO removes what would differ and is not the business of the package:
+
+| | Every build has |
+|---|---|
+| Date | `SOURCE_DATE_EPOCH`, the date of the newest file of the source archive (1 January 1980 when it has none): what GCC, Clang, CMake and many others write instead of the time |
+| Dates of the files | those of the source archive: `make` does not generate again a file the archive has already |
+| Paths | isolated with bubblewrap: `/ferro/build`, `/ferro/tmp` and `/ferro/cargo`, wherever they are on the disk. Elsewhere the real ones, that `rustc` is told to write as these (`--remap-path-prefix`, through `CARGO_BUILD_RUSTFLAGS`: added to `build.rustflags` of the package; a package that sets flags for its target keeps its own alone) |
+| Language, time zone | `C.UTF-8` (`en_US.UTF-8` on macOS), `TZ=UTC` |
+| User, machine | `USER=ferro`; with bubblewrap the machine is called `ferro` too |
+| Permissions | new files with `umask 022`; in the package, `0755` for what is executable, `0644` for the rest |
+| Archives, on macOS | `ZERO_AR_DATE=1`: no dates in static libraries |
+
+A program in C that writes its own path (`__FILE__`, debugging information) holds
+`/ferro/build` when it is isolated by bubblewrap, and its real path on macOS or without
+isolation: FERRO does not change the flags of a C compiler, which belong to the package.
+
+[`ferro reproduce`](../commands/README.md#ferro-reproduce-package) tells whether a
+formula gives the same package twice: worth running before publishing one.
 
 ### Services
 

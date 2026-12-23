@@ -46,6 +46,7 @@ ferro install git --explain   # what would happen, step by step and why; nothing
 ferro audit                   # are the installed files those FERRO installed?
 ferro audit --deep            # … and those of the artifact of their registry?
 ferro verify                  # the report: what was expected, what was found
+ferro reproduce tree          # built twice from source: the same files? and those installed?
 ferro quarantine tool         # keep a package that changed from running
 ferro config list             # the settings
 ferro services start web      # run a package in the background
@@ -776,8 +777,8 @@ registry is), verifies its artifact again (from the cache, or downloaded), extra
 aside and compares its files with those on disk and with those FERRO recorded: a
 change hidden in FERRO's own database too is a failure (`FERRO's database does not
 match the artifact of its registry`). A package built from source is compared with
-the database only (builds are not reproduced); one whose registry no longer has its
-version is compared with the formula FERRO kept, and says so.
+the database only ([`ferro reproduce`](#ferro-reproduce-package) builds it again and
+compares); one whose registry no longer has its version is compared with the formula FERRO kept, and says so.
 
 | Finding | Status |
 |---|---|
@@ -827,6 +828,80 @@ Action: review recommended
 Each package is `verified`, `modified` (exit code `1`) or `attention` (intact, but its
 trust or a quarantine deserves a look). `--json` gives every expected and actual
 digest.
+
+## `ferro reproduce <package>...`
+
+Does a source always give the same package, and is the installed one what its source
+gives? FERRO builds the package twice from the same source, verified as always, in a
+directory apart, and compares the two results file by file: names, contents,
+permissions, links. Nothing is installed. When the package is installed and was built
+from that same source, it is then compared with the new build.
+
+```console
+$ ferro reproduce tree --yes
+  tree 2.3.2 (official), built twice from source and compared; nothing is installed
+…
+✓ tree 2.3.2 is reproducible: two builds gave the same file
+  source: https://gitlab.com/OldManProgrammer/unix-tree/-/archive/2.3.2/unix-tree-2.3.2.tar.gz
+          SHA-256 513a53cb…, verified
+  not the same for the two builds:
+    directory: …/tmp/reproduce-30086/build-a/sources / …/tmp/reproduce-30086/build-b/sources
+    time: 2026-12-23 16:34:35 UTC / 2026-12-23 16:34:37 UTC
+    parallel jobs: 2 / 1
+  note: tree holds the path of its build (/ferro/build): the same for every build isolated by bubblewrap, another one elsewhere
+✓ the installed tree 2.3.2 is what this source gives, file by file
+```
+
+It takes the packages and the formula files `ferro install` takes, if they have a
+`[source]` and a `[build]`, even when the formula has a precompiled binary for this
+machine. An installed package that was built from source is taken in its installed
+version, with the formula it was built from. The commands are shown and accepted first,
+the builds isolated, exactly as [for an installation](#builds-from-source); `--yes`
+accepts them.
+
+What is made different for the two builds, because it should change nothing: the
+directory on the disk, the time (by seconds, not by days), the number of parallel jobs
+(half of `build.jobs`, or 2 instead of 1), and the order in which the disk lists the
+files of the sources where the file system lets it (not ext4, which sorts them its own
+way: the report names the order only when it did change). What FERRO makes the same for
+every build is in [builds from source](../formulas/README.md#the-same-conditions-for-every-build).
+
+A difference is explained when that can be shown: what a cause accounts for is put aside
+in both files, and it is given as the only one if nothing else is left.
+
+| Cause | Shown when |
+|---|---|
+| The path of its build directory | each file holds the path of its own build |
+| The time of its build | each file holds a moment of its own build: a date, a time of the day, seconds since 1970, as text or as a number |
+| A temporary file of the compiler | `cc7Qx2Lp.o`, `rustc4dF9kQ/`: names taken at random |
+| The build identifier | the build ID of a Linux program, the UUID and the signature of a macOS one, which the linker makes from the rest |
+| An order | the same lines, in another order |
+
+Otherwise FERRO says it cannot tell, and shows where the first difference left is (the
+line, or the byte and the section of the program) with what each file has there.
+
+What the build was made with is shown when something differs (always with `--json`): the
+system, the compiler, the linker, the build tools and their versions, the variables that
+count. It is written down with every package built from source, so an installed package
+that is not what its source gives now says which tools changed since:
+
+| The installed package is | Meaning |
+|---|---|
+| what this source gives | the same files, to the byte |
+| changed since it was installed | some of its files are no longer those FERRO installed (`ferro verify`) |
+| not built with the same tools | the tools that changed are named; whether they are the reason is not proved |
+| not proved | it differs only where two new builds differ too |
+| not what this source gives | same tools, two new builds that agree, and other files |
+
+A package built by FERRO 0.39 or older has no such record, and was built in other
+conditions: it may well differ, and FERRO says so. Building it again once
+(`ferro install --force --build-from-source <package>`) settles it.
+
+Two notes tell what the comparison cannot see: a file that holds the path of its build
+(the same for every build isolated by bubblewrap, another one elsewhere), and one that
+holds the date of the day. The logs of the builds are kept in
+`~/.ferro/logs/reproduce-1-<name>-<version>.log` and `reproduce-2-…`. Exit code `1` when
+the two builds, or the installed package, are not the same.
 
 ## `ferro quarantine <package> [--reason …]`, `inspect`, `restore`, `list`
 
@@ -1167,5 +1242,5 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 `cleanup`, `autoremove`, `cache`, `pin`, `unpin`, `pins`, `tap`, `formula`, `build`
 (as `install --build-from-source`), `services`, `bundle`, `history`, `rollback`,
 `doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit`,
-`key`, `self update`, `watch`, `env` and `conflict` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
+`key`, `self update`, `watch`, `env`, `conflict` and `reproduce` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
 versions of a directory. The [roadmap](../development/README.md#roadmap) says what comes next.

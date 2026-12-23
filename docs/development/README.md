@@ -283,7 +283,7 @@ order, and what is there already is built upon, not made again:
 | 35. Security Intelligence (0.41) | Known vulnerabilities (OSV) of what is installed, dependencies included; the version that corrects each; asked for, as it tells a service what is installed | `ferro audit`, `verify`, `quarantine`, `watch`, `policy` | To do |
 | 36. Dependency graph (0.42) | The whole graph, drawn and exported; dependencies shared, deprecated or abandoned; what an upgrade changes for the others | `ferro why`, `conflict` (before an installation too), `autoremove`, `--explain` | To do |
 | 37. Cache Engine 2.0 (0.43) | Files stored once by content and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | To do |
-| 38. Reproducible builds (0.44) | The same formula built twice and compared, file by file; the toolchain written down; differences explained | Isolated builds, verified sources, attestations | To do |
+| 38. Reproducible builds (0.44) | The same formula built twice and compared, file by file; the toolchain written down; differences explained | Isolated builds, verified sources, attestations | Done: [`ferro reproduce`](../commands/README.md#ferro-reproduce-package), [the same conditions for every build](../formulas/README.md#the-same-conditions-for-every-build), [measured](#reproducible-builds) on Linux; not on a Mac yet |
 | 39. SBOM (0.44) | What is installed, as SPDX and CycloneDX | The licence, version, source and SHA-256 of each package | To do |
 | 40. Registry platform (0.45) | Several maintainers, publication and validation of formulas made automatic, history, replication | Signed registries, private or not, delegated keys, `ferro formula check` and `bump` | To do |
 | 41. Package health | Packages without a release for long, deprecated, or whose source is gone | Homebrew's deprecations | To do |
@@ -297,6 +297,25 @@ can run again: `ferro install --yes` of the 24 official packages that have a bin
 the machine (tokei and tree, built from source, are left out: a build measures the
 compiler), 237 MB of artifacts (about 700 MB once extracted), from an empty FERRO home
 (cold cache), then, everything removed, from the cache (warm cache).
+
+### Reproducible builds
+
+The four official formulas that have a `[source]`, each installed with
+`--build-from-source` by two "users" of one machine: another FERRO home (its path of
+another length), another time, `umask` 022 and 002, time zones UTC and Asia/Tokyo, two
+locales, 2 jobs and 1. 23 December 2026, Linux x86_64, bubblewrap 0.9.0, rustc 1.100.1,
+GCC 13.3.0. The same program, to the byte?
+
+| | FERRO 0.39 | With `/ferro/build` and the rest |
+|---|---|---|
+| tree 2.3.2 (make) | No: 210,832 and 210,856 bytes | Yes: 210,784 bytes |
+| tokei 15.0.0 (Cargo) | No: 5,523,528 and 5,527,768 bytes | Yes: 5,516,976 bytes |
+| eza 0.23.5 (Cargo) | No: 2,577,496 and 2,579,192 bytes | Yes: 2,574,488 bytes |
+| delta 0.25.0 (Cargo) | No: 24,513,032 and 24,521,040 bytes | Yes: 24,496,192 bytes |
+
+The programs of FERRO 0.39 hold the path of the FERRO home of who built them. Both builds
+were made on the same day, on the same machine, with the same tools: another day, another
+compiler or another system was not measured, nor was a Mac.
 
 ### 0.36: the shell hook
 

@@ -197,7 +197,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   again, so a change hidden in the database is found too. Someone who controls your
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
-  is compared with the database only: builds are not reproduced bit for bit.
+  is compared with the database only; `ferro reproduce` builds it again and compares it
+  with what its source gives, which says something only for a source that gives the
+  same files twice, with the tools it was built with.
 
 - **The first installation.** `install.sh` checks the SHA-256 of the binary it
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.

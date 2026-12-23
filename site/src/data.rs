@@ -384,6 +384,7 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
             "ferro install tokei --build-from-source",
             "ferro install tokei --build-from-source --yes",
             "ferro config get build.sandbox",
+            "ferro reproduce tokei",
         ],
     ),
     (
