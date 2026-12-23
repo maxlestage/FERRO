@@ -1,0 +1,566 @@
+//! Homebrew's catalog, as it is published for one system (`internal/packages.<tag>`):
+//! read once, when it is downloaded, into what FERRO needs. Conventions of this
+//! format: a string starting with `:` is a symbol, one starting with `\` is escaped,
+//! and what is empty, false or zero is left out.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{BrewError, Tag, tag, version};
+
+/// Where the catalogs are.
+pub const API: &str = "https://formulae.brew.sh/api";
+/// Where the bottles of homebrew/core are.
+pub const BOTTLES: &str = "https://ghcr.io/v2/homebrew/core";
+
+/// The address of the signed catalog of `tag`.
+pub fn catalog_url(base: &str, tag: &Tag) -> String {
+    format!("{base}/internal/packages.{tag}.jws.json")
+}
+
+/// A precompiled package.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Bottle {
+    pub sha256: String,
+    /// `:any_skip_relocation` (no path inside), `:any` (paths, that can be changed)
+    /// or the only `Cellar` it was made for.
+    pub cellar: String,
+    /// The system it was built on, when it is not the catalog's (`all`, an older
+    /// macOS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+/// Why a formula is on its way out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Retired {
+    /// From this day on (`2026-12-31`), which may be to come.
+    pub date: String,
+    pub because: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<String>,
+}
+
+/// A formula of homebrew/core, for the system of its catalog.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrewFormula {
+    pub name: String,
+    /// With its revision: `1.8.2_1`.
+    pub version: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub version_scheme: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rebuild: u32,
+    pub description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub homepage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottle: Option<Bottle>,
+    /// What it needs to run on this system, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// Other versions Homebrew publishes under a name of their own (`node@24`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub versioned: Vec<String>,
+    /// The commands it provides.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub executables: Vec<String>,
+    /// Why it is not linked in the prefix, when it is not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keg_only: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub link_overwrite: Vec<String>,
+    /// Formulas it cannot be linked with, and why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<(String, String)>,
+    /// What is done once it is in place, as published.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Value>,
+    /// How it runs as a service, as published (see [`crate::service`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caveats: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<Retired>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<Retired>,
+    /// It is for another system or processor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub incompatible: bool,
+    /// `default_prefix`: its bottle works only in Homebrew's own prefix;
+    /// `clt_installed`: it needs Apple's Command Line Tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pour_only_if: Option<String>,
+    /// It has instructions in Ruby that FERRO cannot follow.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ruby_post_install: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(number: &u32) -> bool {
+    *number == 0
+}
+
+impl BrewFormula {
+    /// Where its bottle is.
+    pub fn bottle_url(&self) -> Option<String> {
+        let bottle = self.bottle.as_ref()?;
+        let image = self.name.replace('@', "/").replace('+', "x");
+        Some(format!("{BOTTLES}/{image}/blobs/sha256:{}", bottle.sha256))
+    }
+
+    /// Whether Homebrew no longer serves it, on `today` (`2026-12-23`).
+    pub fn is_disabled(&self, today: &str) -> bool {
+        self.disabled
+            .as_ref()
+            .is_some_and(|d| d.date.as_str() <= today)
+    }
+
+    /// Whether it still installs but will not for long.
+    pub fn is_deprecated(&self, today: &str) -> bool {
+        !self.is_disabled(today)
+            && match (&self.deprecated, &self.disabled) {
+                (Some(deprecated), _) => deprecated.date.as_str() <= today,
+                (None, disabled) => disabled.is_some(),
+            }
+    }
+}
+
+/// A catalog, read.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Catalog {
+    pub generated_at: i64,
+    pub formulas: Vec<BrewFormula>,
+    /// Another name of a formula, and its name.
+    pub aliases: BTreeMap<String, String>,
+    /// The former name of a formula, and its name now.
+    pub renames: BTreeMap<String, String>,
+    /// Formulas that became something else (`homebrew/cask`, `homebrew/cask/<name>`).
+    pub migrations: BTreeMap<String, String>,
+    /// Formulas that could not be read, and why.
+    pub problems: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    metadata: RawMetadata,
+    formulae: Map<String, Value>,
+    #[serde(default)]
+    formula_aliases: BTreeMap<String, String>,
+    #[serde(default)]
+    formula_renames: BTreeMap<String, String>,
+    #[serde(default)]
+    formula_tap_migrations: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct RawMetadata {
+    bottle_tag: String,
+    #[serde(default)]
+    generated_at: i64,
+}
+
+/// A string of the format: whether it is a symbol, and its text.
+fn decode(text: &str) -> (bool, &str) {
+    match text.strip_prefix(':') {
+        Some(symbol) => (true, symbol),
+        None => (false, text.strip_prefix('\\').unwrap_or(text)),
+    }
+}
+
+fn text(value: &Value) -> Option<String> {
+    value.as_str().map(|s| decode(s).1.to_owned())
+}
+
+/// A list, or a single value as a list of one.
+fn list(value: Option<&Value>) -> Vec<&Value> {
+    match value {
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(value) => vec![value],
+        None => Vec::new(),
+    }
+}
+
+fn texts(value: Option<&Value>) -> Vec<String> {
+    list(value).into_iter().filter_map(text).collect()
+}
+
+fn number(value: Option<&Value>) -> u32 {
+    value
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0)
+}
+
+/// A licence as people write it: `MIT`, `GPL-2.0-only AND (MIT OR Zlib)`.
+fn license(value: &Value, nested: bool) -> Option<String> {
+    match value {
+        Value::String(text) => Some(match decode(text) {
+            (true, symbol) => symbol.replace('_', " "),
+            (false, text) => text.to_owned(),
+        }),
+        Value::Object(map) => {
+            let (key, inner) = map.iter().next()?;
+            let join = |word: &str| {
+                let parts: Vec<String> = list(Some(inner))
+                    .into_iter()
+                    .filter_map(|v| license(v, true))
+                    .collect();
+                let text = parts.join(word);
+                if nested && parts.len() > 1 {
+                    format!("({text})")
+                } else {
+                    text
+                }
+            };
+            match key.as_str() {
+                ":all_of" => Some(join(" AND ")),
+                ":any_of" | ":one_of" => Some(join(" OR ")),
+                name => {
+                    let exception = inner.get(":with").and_then(text);
+                    Some(match exception {
+                        Some(exception) => format!("{name} WITH {exception}"),
+                        None => name.to_owned(),
+                    })
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A dependency entry: its name, and whether it is needed to run. `None` for a
+/// requirement (a system, a processor, Xcode), which is not a package.
+fn dependency(entry: &Value) -> Option<(String, bool)> {
+    match entry {
+        Value::String(name) => match decode(name) {
+            (true, _) => None,
+            (false, name) => Some((name.to_owned(), true)),
+        },
+        Value::Object(map) => {
+            // The name, then its kinds; other keys are bounds (`:since`).
+            let (name, kinds) = map.iter().find(|(key, _)| !key.starts_with(':'))?;
+            let run = !texts(Some(kinds))
+                .iter()
+                .any(|kind| matches!(kind.as_str(), "build" | "test" | "optional"));
+            Some((decode(name).1.to_owned(), run))
+        }
+        _ => None,
+    }
+}
+
+/// The libraries macOS comes with, needed as packages elsewhere: on Linux always,
+/// on macOS when the bottle's macOS is older than the one that has them.
+fn system_dependency(entry: &Value, tag: &Tag, built_on: Option<u32>) -> Option<String> {
+    let parts = list(Some(entry));
+    let (name, run) = parts.iter().find_map(|part| dependency(part))?;
+    if !run {
+        return None;
+    }
+    if tag.is_linux() {
+        return Some(name);
+    }
+    let since = parts
+        .iter()
+        .find_map(|part| part.get(":since"))
+        .and_then(text)
+        .and_then(|name| tag::macos_major(&name))?;
+    (built_on? < since).then_some(name)
+}
+
+fn retired(value: Option<&Value>) -> Option<Retired> {
+    let value = value?;
+    let field = |name: &str| value.get(name).and_then(text);
+    Some(Retired {
+        date: field(":date").unwrap_or_default(),
+        because: field(":because").unwrap_or_default().replace('_', " "),
+        replacement: field(":replacement_formula").or_else(|| field(":replacement_cask")),
+    })
+}
+
+/// Why a formula is not linked on this system: some are only because macOS has
+/// them already.
+fn keg_only(value: Option<&Value>, tag: &Tag) -> Option<String> {
+    let args = list(value);
+    let (symbol, reason) = decode(args.first()?.as_str()?);
+    let explanation = args.get(1).and_then(|v| text(v));
+    let reason = match (symbol, reason) {
+        (true, "provided_by_macos" | "shadowed_by_macos") if tag.is_linux() => return None,
+        (true, "provided_by_macos") => "macOS provides it already".to_owned(),
+        (true, "shadowed_by_macos") => "macOS provides similar software".to_owned(),
+        (true, "versioned_formula") => "it is an alternate version of another formula".to_owned(),
+        (true, other) => other.replace('_', " "),
+        (false, text) => text.trim().to_owned(),
+    };
+    Some(match explanation {
+        Some(explanation) => format!("{reason}: {}", explanation.trim()),
+        None => reason,
+    })
+}
+
+const SERVICE: [&str; 4] = [
+    "service_run_args",
+    "service_run_kwargs",
+    "service_name_args",
+    "service_args",
+];
+
+fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
+    let get = |field: &str| raw.get(field);
+    let string = |field: &str| get(field).and_then(text);
+    let stable = string("stable_version").ok_or("no version")?;
+    if !crate::valid_version(&stable) {
+        return Err(format!("`{stable}` cannot be a version"));
+    }
+    let bottle = match string("bottle_checksum") {
+        Some(sha256) => {
+            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!("`{sha256}` is not a SHA-256"));
+            }
+            Some(Bottle {
+                sha256: sha256.to_ascii_lowercase(),
+                cellar: get("bottle_cellar")
+                    .and_then(Value::as_str)
+                    .unwrap_or(":any_skip_relocation")
+                    .to_owned(),
+                tag: string("bottle_tag"),
+            })
+        }
+        None => None,
+    };
+    let built_on = bottle
+        .as_ref()
+        .and_then(|b| b.tag.as_deref())
+        .and_then(|t| tag::macos_major(t.strip_prefix("arm64_").unwrap_or(t)))
+        .or_else(|| tag.macos());
+    let mut dependencies: Vec<String> = Vec::new();
+    let direct = list(get("stable_dependencies"))
+        .into_iter()
+        .filter_map(dependency)
+        .filter(|(_, run)| *run)
+        .map(|(name, _)| name);
+    let system = list(get("stable_uses_from_macos"))
+        .into_iter()
+        .filter_map(|entry| system_dependency(entry, tag, built_on));
+    for dependency in direct.chain(system) {
+        if dependency != name && !dependencies.contains(&dependency) {
+            dependencies.push(dependency);
+        }
+    }
+    let mut service = Map::new();
+    for field in SERVICE {
+        if let Some(value) = get(field) {
+            service.insert(field.to_owned(), value.clone());
+        }
+    }
+    Ok(BrewFormula {
+        name: name.to_owned(),
+        version: version::join(&stable, number(get("revision"))),
+        version_scheme: number(get("version_scheme")),
+        rebuild: number(get("bottle_rebuild")),
+        description: string("desc").unwrap_or_default(),
+        homepage: string("homepage").unwrap_or_default(),
+        license: get("license").and_then(|v| license(v, false)),
+        bottle,
+        dependencies,
+        aliases: texts(get("aliases")),
+        versioned: texts(get("versioned_formulae")),
+        executables: texts(get("executables")),
+        keg_only: keg_only(get("keg_only_args"), tag),
+        link_overwrite: texts(get("link_overwrite_paths")),
+        conflicts: list(get("conflicts"))
+            .into_iter()
+            .filter_map(|entry| {
+                let parts = list(Some(entry));
+                let because = parts
+                    .get(1)
+                    .and_then(|v| v.get(":because"))
+                    .and_then(text)
+                    .unwrap_or_default();
+                Some((text(parts.first()?)?, because))
+            })
+            .collect(),
+        steps: list(get("post_install_steps"))
+            .into_iter()
+            .cloned()
+            .collect(),
+        service: (!service.is_empty()).then_some(Value::Object(service)),
+        caveats: string("caveats"),
+        deprecated: retired(get("deprecate_args")),
+        disabled: retired(get("disable_args")),
+        incompatible: get("incompatible") == Some(&Value::Bool(true)),
+        pour_only_if: get("pour_bottle_args").and_then(|v| match v {
+            Value::Object(map) => map.get(":only_if").and_then(text),
+            other => text(other),
+        }),
+        ruby_post_install: get("post_install_defined") == Some(&Value::Bool(true)),
+    })
+}
+
+impl Catalog {
+    /// Reads the payload of a catalog, which must be the one of `tag`.
+    pub fn read(payload: &str, tag: &Tag) -> Result<Catalog, BrewError> {
+        let raw: Raw = serde_json::from_str(payload)
+            .map_err(|e| BrewError::Catalog(format!("it cannot be read: {e}")))?;
+        if raw.metadata.bottle_tag != tag.as_str() {
+            return Err(BrewError::Catalog(format!(
+                "it is for {}, not for this system ({tag})",
+                raw.metadata.bottle_tag
+            )));
+        }
+        let mut catalog = Catalog {
+            generated_at: raw.metadata.generated_at,
+            aliases: raw.formula_aliases,
+            renames: raw.formula_renames,
+            migrations: raw.formula_tap_migrations,
+            ..Catalog::default()
+        };
+        for (name, value) in &raw.formulae {
+            // One formula that cannot be read does not cost the others.
+            let read = if crate::valid_name(name) {
+                formula(name, value, tag)
+            } else {
+                Err("this name cannot be a package's".to_owned())
+            };
+            match read {
+                Ok(formula) => catalog.formulas.push(formula),
+                Err(problem) => catalog.problems.push(format!("{name}: {problem}")),
+            }
+        }
+        // The names of dependencies, by their real name.
+        let aliases = &catalog.aliases;
+        for formula in &mut catalog.formulas {
+            let name = formula.name.clone();
+            let mut resolved: Vec<String> = Vec::new();
+            for dependency in std::mem::take(&mut formula.dependencies) {
+                let dependency = aliases.get(&dependency).cloned().unwrap_or(dependency);
+                if dependency != name && !resolved.contains(&dependency) {
+                    resolved.push(dependency);
+                }
+            }
+            formula.dependencies = resolved;
+        }
+        Ok(catalog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINUX: &str = include_str!("../tests/fixtures/packages.x86_64_linux.json");
+    const MAC: &str = include_str!("../tests/fixtures/packages.arm64_tahoe.json");
+
+    fn tags() -> (Tag, Tag) {
+        use ferro_model::{Arch, Os, Platform};
+        (
+            Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap(),
+            Tag::of(Platform::new(Os::Macos, Arch::Aarch64), Some("26.0")).unwrap(),
+        )
+    }
+
+    fn get<'a>(catalog: &'a Catalog, name: &str) -> &'a BrewFormula {
+        catalog.formulas.iter().find(|f| f.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_catalog_is_read_for_its_system() {
+        let (linux, mac) = tags();
+        let catalog = Catalog::read(LINUX, &linux).unwrap();
+        assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+        assert!(
+            Catalog::read(LINUX, &mac)
+                .unwrap_err()
+                .to_string()
+                .contains("x86_64_linux")
+        );
+
+        // What macOS provides is a dependency on Linux only; what is needed to build
+        // or to test never is.
+        let jq = get(&catalog, "curl");
+        assert_eq!(jq.version, "8.24.0");
+        for needed in ["krb5", "openldap", "openssl@4", "zlib-ng-compat"] {
+            assert!(jq.dependencies.iter().any(|d| d == needed), "{needed}");
+        }
+        assert!(!jq.dependencies.iter().any(|d| d == "pkgconf"));
+        let on_mac = Catalog::read(MAC, &mac).unwrap();
+        let curl = get(&on_mac, "curl");
+        assert!(!curl.dependencies.iter().any(|d| d == "krb5"));
+        // Kept aside on macOS, which has its own, and linked on Linux.
+        assert!(
+            curl.keg_only
+                .as_deref()
+                .unwrap()
+                .contains("macOS provides it")
+        );
+        assert_eq!(jq.keg_only, None);
+        assert!(get(&catalog, "postgresql@18").keg_only.is_some());
+
+        // `python` is an alias: the dependency is on the real name.
+        let glib = get(&catalog, "glib");
+        assert!(
+            glib.dependencies.iter().any(|d| d.starts_with("python@3.")),
+            "{glib:?}"
+        );
+        assert!(!glib.dependencies.iter().any(|d| d == "python"));
+        assert_eq!(
+            get(&catalog, "gcc").license.as_deref(),
+            Some("GPL-3.0-or-later WITH GCC-exception-3.1")
+        );
+        assert_eq!(get(&catalog, "glibc").version, "2.39_2");
+        assert_eq!(
+            get(&catalog, "glibc").license.as_deref(),
+            Some("GPL-2.0-or-later AND LGPL-2.1-or-later")
+        );
+        let ssl = get(&catalog, "openssl@4");
+        assert_eq!(
+            ssl.bottle_url().unwrap(),
+            format!(
+                "{BOTTLES}/openssl/4/blobs/sha256:{}",
+                ssl.bottle.as_ref().unwrap().sha256
+            )
+        );
+        assert_eq!(ssl.dependencies, ["ca-certificates"]);
+        assert_eq!(
+            get(&catalog, "bazel").pour_only_if.as_deref(),
+            Some("default_prefix")
+        );
+        assert_eq!(get(&catalog, "bazel").conflicts[0].0, "bazelisk");
+        assert_eq!(
+            get(&catalog, "ca-certificates")
+                .bottle
+                .as_ref()
+                .unwrap()
+                .tag
+                .as_deref(),
+            Some("all")
+        );
+    }
+
+    #[test]
+    fn a_retirement_counts_from_its_day() {
+        let retired = |date: &str| {
+            Some(Retired {
+                date: date.to_owned(),
+                because: "unmaintained".to_owned(),
+                replacement: None,
+            })
+        };
+        let formula = BrewFormula {
+            deprecated: retired("2026-06-01"),
+            disabled: retired("2027-06-01"),
+            ..BrewFormula::default()
+        };
+        assert!(!formula.is_deprecated("2026-05-31"));
+        assert!(formula.is_deprecated("2026-06-01") && !formula.is_disabled("2026-06-01"));
+        assert!(formula.is_disabled("2027-06-01") && !formula.is_deprecated("2027-06-01"));
+    }
+}

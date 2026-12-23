@@ -678,6 +678,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferro-brew"
+version = "0.38.0"
+dependencies = [
+ "base64",
+ "ferro-model",
+ "ferro-testkit",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "ferro-build"
 version = "0.38.0"
 dependencies = [
