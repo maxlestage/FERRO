@@ -248,28 +248,80 @@ pub(crate) fn is_executable(path: &Path) -> bool {
 
 /// What tells a file or a directory from another that takes its place: its number on the
 /// disk, and when it was made, as the number is given again. It keeps both when it moves.
+/// Then, after a `/`, what it holds, which it also keeps when the disk is copied.
 /// Empty: it is not known.
 type Mark = String;
 
 fn mark(path: &Path) -> Mark {
+    match path.symlink_metadata() {
+        Ok(meta) => format!("{}/{}", number(&meta), content(path, &meta)),
+        Err(_) => Mark::new(),
+    }
+}
+
+/// The same for a file FERRO wrote, small, that the user may edit.
+fn mark_of_written(path: &Path) -> Mark {
+    match (path.symlink_metadata(), digest(path)) {
+        (Ok(meta), Some(digest)) if meta.is_file() => format!("{}/{digest}", number(&meta)),
+        _ => mark(path),
+    }
+}
+
+fn since_1970(time: io::Result<std::time::SystemTime>) -> Duration {
+    let since = time.map(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    since.ok().flatten().unwrap_or_default()
+}
+
+fn number(meta: &fs::Metadata) -> String {
     use std::os::unix::fs::MetadataExt;
-    let Ok(meta) = path.symlink_metadata() else {
-        return Mark::new();
-    };
-    let since = |time: std::time::SystemTime| {
-        let since = time.duration_since(std::time::UNIX_EPOCH);
-        since.map_or(0, |since| since.as_nanos())
-    };
-    // Not every disk knows.
+    // Not every disk knows when.
     match meta.created() {
-        Ok(made) => format!("{}.{}", meta.ino(), since(made)),
+        Ok(made) => format!("{}.{}", meta.ino(), since_1970(Ok(made)).as_nanos()),
         Err(_) => meta.ino().to_string(),
     }
 }
 
-/// Whether what is at `path` is known to be what `known` says.
-fn is_that(path: &Path, known: &Mark) -> bool {
-    !known.is_empty() && mark(path) == *known
+/// When it was written last, and how large it is. A package is known by its receipt: files
+/// are added to its directory once it is in place.
+fn content(path: &Path, meta: &fs::Metadata) -> String {
+    let receipt = path.join(crate::receipt::FILE);
+    let receipt = meta.is_dir().then(|| receipt.symlink_metadata().ok());
+    let of = receipt.flatten().unwrap_or_else(|| meta.clone());
+    let size = if of.is_dir() { 0 } else { of.len() };
+    format!("{}.{size}", since_1970(of.modified()).as_nanos())
+}
+
+const DIGEST: &str = "sha256:";
+
+fn digest(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    let hex = digest.as_ref().iter().map(|byte| format!("{byte:02x}"));
+    Some(format!("{DIGEST}{}", hex.collect::<String>()))
+}
+
+/// Whether what is at `path` is known to be what `known` says. `copied`: the disk was
+/// copied since, and nothing has the number it had.
+fn is_that(path: &Path, known: &Mark, copied: bool) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    let (was, held) = known.split_once('/').unwrap_or((known, ""));
+    if !was.is_empty() && number(&meta) == was {
+        return true;
+    }
+    copied
+        && !held.is_empty()
+        && match held.starts_with(DIGEST) {
+            true => digest(path).as_deref() == Some(held),
+            false => content(path, &meta) == held,
+        }
+}
+
+/// Whether a file that FERRO wrote was edited in its place.
+fn is_edited(path: &Path, known: &Mark) -> bool {
+    let held = known.split_once('/').map(|(_, held)| held);
+    held.is_some_and(|held| held.starts_with(DIGEST) && digest(path).as_deref() != Some(held))
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -370,8 +422,17 @@ pub struct Journal {
     /// Where something was put, undone or not, or was to be linked: links of the
     /// operation may still lead there.
     placed: BTreeSet<PathBuf>,
+    /// Those of them where there was nothing: until the journal says that something was
+    /// put there, what is there is of someone else.
+    coming: BTreeSet<PathBuf>,
     /// When the interruption was, at the latest.
     since: Duration,
+    /// The number of its directory, and the start of the machine it was written in.
+    origin: Option<(String, String)>,
+    /// The disk was copied or restored since.
+    copied: bool,
+    /// The machine did not stop since: no line of the journal is missing.
+    complete: bool,
     /// What was left as others had made it.
     notes: Vec<String>,
 }
@@ -409,11 +470,17 @@ const JOURNAL: &str = "journal";
 const UNDONE: u8 = b'-';
 const FINISHED: u8 = b'!';
 const PLACED: u8 = b'p';
+const COMING: u8 = b'c';
 const SINCE: u8 = b's';
+const ORIGIN: u8 = b'i';
 
-/// What changed this long after the last line of the journal is of someone else. The
-/// lines that only add a link may be lost, and may have been written for a while.
+/// What changed this long after the last line of the journal is of someone else. Lines
+/// that only add a link are lost when the machine stops, those of this long at most:
+/// Linux writes what waits within half a minute, and may take a while to.
 const AFTER: Duration = Duration::from_secs(60);
+/// The same when the machine did not stop: every line is there, and only the last change
+/// comes after them.
+const AFTER_LAST: Duration = Duration::from_secs(2);
 
 impl Journal {
     /// `backup`: a directory of its own, on the same disk as the prefix. Made when it
@@ -428,7 +495,11 @@ impl Journal {
             length: 0,
             resumed: false,
             placed: BTreeSet::new(),
+            coming: BTreeSet::new(),
             since: Duration::MAX,
+            origin: None,
+            copied: false,
+            complete: false,
             notes: Vec::new(),
         }
     }
@@ -438,8 +509,11 @@ impl Journal {
     pub fn open(directory: &Path, name: &str) -> Result<Journal, BrewError> {
         fs::create_dir_all(directory).map_err(failed("create", directory))?;
         let path = directory.join(JOURNAL);
+        let place = directory.symlink_metadata();
+        let boot = ferro_platform::boot().map_or_else(String::new, |boot| boot.id.clone());
         let mut journal = Journal {
             name: name.to_owned(),
+            origin: place.ok().map(|meta| (number(&meta), boot)),
             file: Some(fs::File::create_new(&path).map_err(failed("write", &path))?),
             ..Journal::new(directory.join("aside"))
         };
@@ -451,7 +525,41 @@ impl Journal {
     fn header(&self) -> Vec<u8> {
         let mut bytes = self.name.as_bytes().to_vec();
         bytes.push(0);
+        if let Some((place, boot)) = &self.origin {
+            bytes.push(ORIGIN);
+            for field in [place, boot] {
+                bytes.extend_from_slice(field.as_bytes());
+                bytes.push(0);
+            }
+        }
         bytes
+    }
+
+    /// When the interruption was at the latest, from when the journal was written last.
+    fn latest(&self, written: Duration, boot: Option<&ferro_platform::Boot>) -> Duration {
+        if self.complete {
+            return written.saturating_add(AFTER_LAST);
+        }
+        let Some(boot) = boot else {
+            return written.saturating_add(AFTER);
+        };
+        let after = written.saturating_add(AFTER);
+        // Nothing was done by an operation that the machine did not outlive.
+        if boot.at > written {
+            after.min(boot.at)
+        } else {
+            after
+        }
+    }
+
+    /// Whether what is at `path` changed after the interruption. Not known once the disk
+    /// was copied: everything has the time of the copy.
+    fn is_later(&self, path: &Path) -> bool {
+        self.resumed && !self.copied && changed(path) > self.since
+    }
+
+    fn is_that(&self, path: &Path, known: &Mark) -> bool {
+        is_that(path, known, self.copied)
     }
 
     /// The journal an interrupted operation left in `directory`: the package it was
@@ -481,7 +589,21 @@ impl Journal {
         }
         let mut journal = Journal::new(directory.join("aside"));
         journal.name.clone_from(&name);
-        journal.since = written(&path).saturating_add(AFTER);
+        if bytes.get(at) == Some(&ORIGIN) {
+            let mut after = at + 1;
+            if let (Some(place), Some(boot)) = (field(&mut after), field(&mut after)) {
+                let text = |field: PathBuf| field.to_string_lossy().into_owned();
+                let (place, boot) = (text(place), text(boot));
+                let now = directory.symlink_metadata();
+                journal.copied = now.is_ok_and(|meta| number(&meta) != place);
+                journal.origin = Some((place, boot));
+                at = after;
+            }
+        }
+        let boot = ferro_platform::boot();
+        let of = journal.origin.as_ref().map(|(_, boot)| boot);
+        journal.complete = boot.is_some_and(|boot| of == Some(&boot.id));
+        journal.since = journal.latest(written(&path), boot);
         let since = journal.since;
         // What is written without a mark, by an older FERRO among others.
         let ours = |path: &Path| match path.starts_with(directory) || changed(path) <= since {
@@ -541,7 +663,7 @@ impl Journal {
                     b't' => {
                         let (path, aside) = (field(&mut at)?, field(&mut at)?);
                         let number = format!("{}.", field(&mut at)?.to_str()?);
-                        let is_it = |path: &Path| format!("{}.", mark(path)).starts_with(&number);
+                        let is_it = |path: &Path| mark(path).starts_with(&number);
                         let (was, is) = match (is_it(&aside), is_it(&path)) {
                             (true, _) => (mark(&aside), ours(&path)),
                             (_, true) => (mark(&path), mark(&aside)),
@@ -566,8 +688,13 @@ impl Journal {
             match *letter {
                 FINISHED => {}
                 UNDONE => drop(journal.done.pop()),
-                PLACED => match field(&mut at) {
-                    Some(path) => drop(journal.placed.insert(path)),
+                PLACED | COMING => match field(&mut at) {
+                    Some(path) => {
+                        if *letter == COMING {
+                            journal.coming.insert(path.clone());
+                        }
+                        journal.placed.insert(path);
+                    }
                     None => break,
                 },
                 SINCE => {
@@ -581,6 +708,8 @@ impl Journal {
                     again |= matches!(letter, b'r' | b'm' | b't');
                     journal.put(step);
                 }
+                // Cut before its end, with nothing after it.
+                ORIGIN => break,
                 // Of a newer FERRO, or damaged: not to be guessed about.
                 _ => {
                     let odd = io::Error::new(io::ErrorKind::InvalidData, "it cannot be read");
@@ -619,7 +748,10 @@ impl Journal {
             bytes.push(0);
         }
         for path in &self.placed {
-            bytes.push(PLACED);
+            bytes.push(match self.coming.contains(path) {
+                true => COMING,
+                false => PLACED,
+            });
             bytes.extend_from_slice(path.as_os_str().as_bytes());
             bytes.push(0);
         }
@@ -632,12 +764,17 @@ impl Journal {
     }
 
     /// Says that links are going to lead into `place`: to call before the first change
-    /// that takes something away, which has it written to the disk.
+    /// that takes something away, which has it written to the disk. If nothing is there
+    /// yet, that is said too: what comes there otherwise is of someone else.
     pub fn linking(&mut self, place: &Path) -> io::Result<()> {
-        let mut line = vec![PLACED];
+        let coming = !present(place);
+        let mut line = vec![if coming { COMING } else { PLACED }];
         line.extend_from_slice(place.as_os_str().as_bytes());
         line.push(0);
         self.note(&line)?;
+        if coming {
+            self.coming.insert(place.to_path_buf());
+        }
         self.placed.insert(place.to_path_buf());
         Ok(())
     }
@@ -811,6 +948,11 @@ impl Journal {
 
     /// Moves something to a place where there is nothing, on another disk too.
     pub fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.rename_as(from, to, mark)
+    }
+
+    /// The same, for something known by `mark`.
+    fn rename_as(&mut self, from: &Path, to: &Path, mark: fn(&Path) -> Mark) -> io::Result<()> {
         let undo = |is: Mark| Undo::Move {
             before: from.to_path_buf(),
             now: to.to_path_buf(),
@@ -853,9 +995,19 @@ impl Journal {
 
     /// Writes a file; the one it replaces is kept until the end.
     pub fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<()> {
+        self.write_as(path, content, mark_of_written)
+    }
+
+    /// The same, for a file that the operation goes on to change: that what it holds is
+    /// not this any more says nothing.
+    pub fn write_to_change(&mut self, path: &Path, content: &[u8]) -> io::Result<()> {
+        self.write_as(path, content, mark)
+    }
+
+    fn write_as(&mut self, path: &Path, content: &[u8], mark: fn(&Path) -> Mark) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(path).ok().map(|m| m.permissions().mode());
-        self.make(path, |new| {
+        self.make_as(path, mark, |new| {
             fs::write(new, content)?;
             match mode {
                 Some(mode) => fs::set_permissions(new, fs::Permissions::from_mode(mode)),
@@ -871,12 +1023,21 @@ impl Journal {
         path: &Path,
         make: impl FnOnce(&Path) -> io::Result<()>,
     ) -> io::Result<()> {
+        self.make_as(path, mark_of_written, make)
+    }
+
+    fn make_as(
+        &mut self,
+        path: &Path,
+        mark: fn(&Path) -> Mark,
+        make: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         let made = self.made();
         fs::create_dir_all(&made)?;
         let new = self.free(&made);
         let result = make(&new)
             .and_then(|()| self.remove(path))
-            .and_then(|()| self.rename(&new, path));
+            .and_then(|()| self.rename_as(&new, path, mark));
         if result.is_err() {
             let _ = remove_any(&new);
         }
@@ -901,13 +1062,13 @@ impl Journal {
         let mut taken: Vec<&Path> = Vec::new();
         for undo in &self.done {
             match undo {
-                Undo::Trade { path: of, was, .. } if of == path && is_that(path, was) => {
+                Undo::Trade { path: of, was, .. } if of == path && self.is_that(path, was) => {
                     return self.resumed;
                 }
                 Undo::Move {
                     before, now, was, ..
                 } if before == path || taken.contains(&before.as_path()) => {
-                    if is_that(path, was) {
+                    if self.is_that(path, was) {
                         return self.resumed;
                     }
                     taken.push(now);
@@ -967,7 +1128,16 @@ impl Journal {
     /// The same, for what an interruption left.
     pub(crate) fn undo_left(mut self) -> Undone {
         let places = self.places();
-        let problems = self.undo_to(0);
+        let steps = self.done.clone();
+        let mut problems = self.undo_to(0);
+        if self.resumed && problems.is_empty() {
+            // Nothing of it should be: what could not go back goes to the user.
+            self.done = steps;
+            if let Err(error) = self.gather() {
+                problems.push(format!("{}: {error}", self.directory().display()));
+            }
+            self.done.clear();
+        }
         // Before the journal goes away.
         if self.file.is_some()
             && let Err(error) = places.flush()
@@ -1048,13 +1218,90 @@ impl Journal {
                 if !path.starts_with(self.directory())
                     && !unknown.contains(&path.as_path())
                     && present(path)
-                    && !marks.contains(&&mark(path))
+                    && !marks.iter().any(|mark| self.is_that(path, mark))
                 {
                     foreign.push(path.clone());
                 }
             }
         }
+        // Homebrew's, or the user's: the operation had not put anything there yet.
+        let put = |place: &Path| {
+            self.done.iter().any(|undo| match undo {
+                Undo::Move { now: at, .. } | Undo::Trade { path: at, .. } => at == place,
+                _ => false,
+            })
+        };
+        let others = self.coming.iter().filter(|at| present(at) && !put(at));
+        foreign.extend(others.cloned());
         foreign
+    }
+
+    /// Whether something is at `path`, or will be once the rest is undone.
+    fn comes_back(&self, path: &Path) -> bool {
+        path.exists()
+            || self.done.iter().any(|undo| match undo {
+                Undo::Move { before, now, .. } => path.starts_with(before) && present(now),
+                _ => false,
+            })
+    }
+
+    /// The version that this interrupted operation was putting in use in `rack`, if it is
+    /// in its place and those it takes the place of are gone since: there is nothing to go
+    /// back to.
+    pub(crate) fn only_one_left(&self, rack: &Path) -> Option<PathBuf> {
+        let foreign = self.foreign();
+        let new = self.placed.iter().find(|place| {
+            place.parent() == Some(rack) && is_real_dir(place) && !foreign.contains(place)
+        })?;
+        let mut former = self.done.iter().filter_map(|undo| {
+            let Undo::Link { path, target } = undo else {
+                return None;
+            };
+            let target = normalize(&path.parent()?.join(target));
+            let version = target.strip_prefix(rack).ok()?.components().next()?;
+            Some(rack.join(version)).filter(|keg| keg != new)
+        });
+        let first = former.next()?;
+        let gone = |keg: &PathBuf| !self.comes_back(keg);
+        (gone(&first) && former.all(|keg| gone(&keg))).then(|| new.clone())
+    }
+
+    /// Whether a link that was at `path` was changed.
+    pub(crate) fn had_link(&self, path: &Path) -> bool {
+        let link = |undo: &Undo| matches!(undo, Undo::Link { path: at, .. } if at == path);
+        self.done.iter().any(link)
+    }
+
+    /// Leaves everything as the operation had made it; what it had replaced goes aside,
+    /// in the directory that is returned.
+    pub(crate) fn keep(mut self) -> io::Result<Option<PathBuf>> {
+        self.gather()?;
+        let _ = remove_any(&self.made());
+        let _ = fs::remove_dir(&self.backup);
+        Ok(present(&self.backup).then_some(self.backup))
+    }
+
+    /// Puts together what was moved into the directory of the operation and is still
+    /// there, whatever its name: that directory goes away.
+    fn gather(&mut self) -> io::Result<()> {
+        let mut left = Vec::new();
+        for undo in &self.done {
+            match undo {
+                Undo::Move { before, now, .. } if !before.starts_with(self.directory()) => {
+                    left.push(now.clone());
+                }
+                Undo::Trade { aside, was, .. } if self.is_that(aside, was) => {
+                    left.push(aside.clone());
+                }
+                _ => {}
+            }
+        }
+        for path in left {
+            if path.starts_with(self.directory()) && present(&path) {
+                self.set_aside(&path)?;
+            }
+        }
+        Ok(())
     }
 
     /// Moves something aside, for the user.
@@ -1084,7 +1331,7 @@ impl Journal {
                     if !present(path) || self.never_left(path) {
                         return Ok(());
                     }
-                    if self.resumed && !made.as_ref().is_some_and(|made| is_that(path, made)) {
+                    if self.resumed && !made.as_ref().is_some_and(|made| self.is_that(path, made)) {
                         self.notes.push(format!(
                             "{} may be of the interrupted operation or not",
                             path.display()
@@ -1101,8 +1348,7 @@ impl Journal {
             }
             Undo::Unlink { path, target } => {
                 let ours = fs::read_link(path).is_ok_and(|now| now == *target);
-                let later = self.resumed && changed(path) > self.since;
-                let remove = ours && !later && !into_foreign(path);
+                let remove = ours && !self.is_later(path) && !into_foreign(path);
                 (
                     path,
                     if remove {
@@ -1116,13 +1362,20 @@ impl Journal {
                 let restore = || {
                     parent(path)?;
                     if is_link(path) {
+                        // Of the operation, although the line that said it was lost.
                         let ours = || {
                             let now = resolved(path);
-                            changed(path) <= self.since
+                            !self.complete
+                                && !self.is_later(path)
                                 && !into_foreign(path)
                                 && self.placed.iter().any(|place| now.starts_with(place))
                         };
-                        if self.resumed && path.exists() && !ours() {
+                        let back = || {
+                            let there = path.parent().unwrap_or(path).join(target);
+                            self.comes_back(&normalize(&there))
+                        };
+                        // One that works does not give way to one that would not.
+                        if self.resumed && path.exists() && !(ours() && back()) {
                             return Ok(());
                         }
                         fs::remove_file(path)?;
@@ -1164,9 +1417,10 @@ impl Journal {
                 is,
             } => {
                 let mut restore = || {
-                    if !is_that(aside, was) {
+                    if !self.is_that(aside, was) {
                         // Not traded, or not any more. If it is not known, it is kept.
-                        let known = is_that(path, was) || is_that(aside, is) || !present(aside);
+                        let known =
+                            self.is_that(path, was) || self.is_that(aside, is) || !present(aside);
                         return if known {
                             Ok(())
                         } else {
@@ -1177,7 +1431,7 @@ impl Journal {
                         parent(path)?;
                         return fs::rename(aside, path);
                     }
-                    if self.resumed && !is_that(path, is) {
+                    if self.resumed && !self.is_that(path, is) {
                         return self.conflict(path, aside);
                     }
                     ferro_platform::exchange(aside, path)
@@ -1197,11 +1451,17 @@ impl Journal {
     /// Something else is at `path`: what was there first is kept for the user.
     fn conflict(&mut self, path: &Path, first: &Path) -> io::Result<()> {
         self.set_aside(first)?;
-        self.notes.push(format!(
-            "{} was put there after the interruption: it stays",
-            path.display()
-        ));
+        self.stays(path, "put there");
         Ok(())
+    }
+
+    /// Says that what is at `path` is not touched, once.
+    fn stays(&mut self, path: &Path, why: &str) {
+        let place = format!("{} was ", path.display());
+        if !self.notes.iter().any(|note| note.starts_with(&place)) {
+            self.notes
+                .push(format!("{place}{why} after the interruption: it stays"));
+        }
     }
 
     fn move_back(&mut self, before: &Path, now: &Path, was: &Mark, is: &Mark) -> io::Result<()> {
@@ -1221,15 +1481,19 @@ impl Journal {
         if self.never_left(now) {
             return Ok(());
         }
-        if self.resumed && !is_that(now, is) {
-            self.notes.push(format!(
-                "{} was put there after the interruption: it stays",
-                now.display()
-            ));
-            return Ok(());
+        // In the directory of the operation, nobody else puts anything.
+        if self.resumed && !now.starts_with(self.directory()) {
+            if !self.is_that(now, is) {
+                self.stays(now, "put there");
+                return Ok(());
+            }
+            if is_edited(now, is) {
+                self.stays(now, "changed");
+                return Ok(());
+            }
         }
         // Made to be put there, or not moved after all: a copy on another disk.
-        if before.starts_with(self.made()) || is_that(before, was) {
+        if before.starts_with(self.made()) || self.is_that(before, was) {
             return remove_any(now);
         }
         // Empty again, it is of no use.
@@ -1243,6 +1507,11 @@ impl Journal {
         }
         before.parent().map_or(Ok(()), fs::create_dir_all)?;
         move_any(now, before)
+    }
+
+    /// Writes all that was done to the disk.
+    pub(crate) fn flush(&self) -> io::Result<()> {
+        self.places().flush()
     }
 
     /// It is done for good, but for what is left to do outside of the journal: an
@@ -1291,10 +1560,7 @@ impl Journal {
 
 /// When a file was written last.
 fn written(path: &Path) -> Duration {
-    let time = path.symlink_metadata().and_then(|meta| meta.modified());
-    time.ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .unwrap_or_default()
+    since_1970(path.symlink_metadata().and_then(|meta| meta.modified()))
 }
 
 /// When a file or a directory changed last: what it holds, its name, its place.
@@ -1594,11 +1860,32 @@ mod tests {
         }
     }
 
+    /// How long after the journal something may still be of the operation.
+    #[test]
+    fn what_comes_after_the_machine_starts_again_is_of_someone_else() {
+        let (written, at) = (Duration::from_secs(1000), Duration::from_secs(1010));
+        let boot = |at| ferro_platform::Boot {
+            id: "now".to_owned(),
+            at,
+        };
+        let mut journal = Journal::new(PathBuf::new());
+        assert_eq!(journal.latest(written, None), written + AFTER);
+        // Started again ten seconds after; its clock was wrong; much later.
+        assert_eq!(journal.latest(written, Some(&boot(at))), at);
+        for at in [Duration::from_secs(5), Duration::from_secs(5000)] {
+            assert_eq!(journal.latest(written, Some(&boot(at))), written + AFTER);
+        }
+        journal.complete = true;
+        let latest = journal.latest(written, Some(&boot(Duration::ZERO)));
+        assert_eq!(latest, written + AFTER_LAST);
+    }
+
     /// The line that says a link was made may be lost, not the link: where links were to
-    /// lead is known. One made much later is of someone else.
+    /// lead is known. One made much later is of someone else, and any if the machine did
+    /// not stop: no line is lost.
     #[test]
     fn a_link_whose_line_is_lost_is_undone() {
-        for later in [false, true] {
+        for (stopped, later) in [(true, false), (true, true), (false, false)] {
             let dir = TempDir::new("brew-lost-line");
             let (root, operation) = (dir.path().join("prefix"), dir.path().join("operation"));
             for version in ["1.0", "1.1"] {
@@ -1609,6 +1896,10 @@ mod tests {
             let mut journal = Journal::open(&operation, "jq").unwrap();
             journal.linking(&root.join("jq/1.1")).unwrap();
             journal.remove(&link).unwrap();
+            if stopped {
+                journal.origin.as_mut().unwrap().1 = "another".to_owned();
+                journal.rewrite().unwrap();
+            }
             if later {
                 let before = std::time::SystemTime::now() - AFTER * 2;
                 journal.file.as_ref().unwrap().set_modified(before).unwrap();
@@ -1619,7 +1910,8 @@ mod tests {
                 let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
                 assert_eq!(journal.unwrap().undo(), Vec::<String>::new());
                 let leads = fs::read_link(&link).unwrap();
-                assert_eq!(leads.ends_with("1.1"), later, "{}", leads.display());
+                let stays = later || !stopped;
+                assert_eq!(leads.ends_with("1.1"), stays, "{}", leads.display());
             }
         }
     }

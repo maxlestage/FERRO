@@ -873,12 +873,14 @@ fn unlink_at(source: &Path, place: &Path, dirs: &mut Vec<PathBuf>, links: &mut V
 
 /// Removes the links that lead into `places`, where an operation had put something that
 /// is not there any more: a power cut may keep a link and not the journal that said it
-/// was about to be made. To call once the journal is undone.
-pub(crate) fn sweep_lost(prefix: &Prefix, places: &BTreeSet<PathBuf>) {
+/// was about to be made. To call once the journal is undone. Returns the directories they
+/// were in.
+pub(crate) fn sweep_lost(prefix: &Prefix, places: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    let mut changed = BTreeSet::new();
     let root = prefix.root();
     let gone: Vec<&PathBuf> = places.iter().filter(|place| !present(place)).collect();
     if gone.is_empty() {
-        return;
+        return changed;
     }
     let mut stack: Vec<PathBuf> = LINKED.iter().map(|(name, _)| root.join(name)).collect();
     stack.extend(["opt", "var/homebrew/linked", "var/homebrew/pinned"].map(|d| root.join(d)));
@@ -891,10 +893,12 @@ pub(crate) fn sweep_lost(prefix: &Prefix, places: &BTreeSet<PathBuf>) {
                 let target = resolved(&path);
                 if gone.iter().any(|place| target.starts_with(place)) {
                     let _ = fs::remove_file(&path);
+                    changed.insert(directory.clone());
                 }
             }
         }
     }
+    changed
 }
 
 /// Removes what else says that a package is installed, once unlinked and before or

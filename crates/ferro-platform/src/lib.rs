@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 
 use ferro_model::{Arch, Os, Platform};
 
+mod boot;
 mod disk;
+pub use boot::{Boot, boot};
 pub use disk::{
-    exchange, flush, flush_alone, flush_disks, flush_file, flushing, watch, write_flushed,
+    exchange, flush, flush_alone, flush_file, flush_since, flushing, watch, write_flushed,
 };
 
 #[cfg(not(unix))]
