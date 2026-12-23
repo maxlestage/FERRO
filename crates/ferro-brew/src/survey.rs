@@ -167,6 +167,9 @@ pub struct Cask {
     /// gives them; `None` when its receipt does not say.
     #[serde(skip)]
     pub needed: Option<[Vec<(String, bool)>; 2]>,
+    /// Whether its receipt tells which of them it names itself.
+    #[serde(skip)]
+    pub tells_direct: bool,
     /// It was a file: Homebrew does not publish it.
     #[serde(skip)]
     pub from_file: bool,
@@ -607,7 +610,10 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
         .map(|target| name_of(&target).to_owned());
     let needs = receipt.get("runtime_dependencies");
     let needs = needs.filter(|needs| needs.is_object());
-    let needed = needs.map(|n| ["formula", "cask"].map(|kind| receipt::needed(n.get(kind))));
+    let kinds = ["formula", "cask"];
+    let needed = needs.map(|n| kinds.map(|kind| receipt::needed(n.get(kind))));
+    let tells_direct = |n: &Value| kinds.iter().all(|kind| receipt::tells_direct(n.get(kind)));
+    let tells_direct = needs.is_some_and(tells_direct);
     let formulas = needed.iter().flat_map(|[formulas, _]| formulas);
     Cask {
         version: saved.map(|(version, _)| version),
@@ -619,6 +625,7 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
         time: receipt.get("time").and_then(Value::as_i64),
         dependencies: formulas.map(|(name, _)| name.clone()).collect(),
         needed,
+        tells_direct,
         from_file: receipt::no_tap(&receipt),
         chosen: chosen("explicit"),
         token,

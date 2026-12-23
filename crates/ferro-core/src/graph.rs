@@ -249,7 +249,7 @@ impl Graph {
         }
     }
 
-    fn and(mut self, other: Graph) -> Graph {
+    pub(crate) fn and(mut self, other: Graph) -> Graph {
         self.packages.extend(other.packages);
         self.links.extend(other.links);
         Graph::new(self.packages, self.links)
@@ -624,6 +624,22 @@ pub(crate) fn own(installed: &[InstalledPackage]) -> Graph {
     Graph::new(packages, links)
 }
 
+/// How what a package needs is known.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Told {
+    /// Its record says what it needs, and what its formula names itself.
+    Direct,
+    /// Its record, an old one, has all that is needed, without telling: what a package
+    /// it needs already leads to is not linked to it.
+    All,
+    /// Its record does not say: Homebrew's catalog does, for the version published now.
+    Published,
+    Unknown,
+}
+
+/// What a package needs, by id, and whether its formula is known to name each itself.
+type Needs = Vec<(String, bool)>;
+
 /// What is installed under each name of Homebrew: the name of a receipt, of the catalog or
 /// of a person may be an alias or a former one. Every name goes through here before it is
 /// compared with another, or drawn.
@@ -738,7 +754,7 @@ impl<'a> Names<'a> {
 
     /// The ids of what a package needs, as its receipt has them, and whether its formula
     /// is known to name each itself; `None` when it does not say.
-    pub fn needed(&self, package: &Installed) -> Result<Option<Vec<(String, bool)>>, Error> {
+    pub fn needed(&self, package: &Installed) -> Result<Option<Needs>, Error> {
         let Some(needed) = package.receipt.needed() else {
             return Ok(None);
         };
@@ -748,7 +764,7 @@ impl<'a> Names<'a> {
     }
 
     /// The same for a cask: packages, then casks.
-    pub fn cask_needed(&self, cask: &Cask) -> Result<Option<Vec<(String, bool)>>, Error> {
+    pub fn cask_needed(&self, cask: &Cask) -> Result<Option<Needs>, Error> {
         let Some([packages, casks]) = &cask.needed else {
             return Ok(None);
         };
@@ -763,7 +779,7 @@ impl<'a> Names<'a> {
     }
 
     /// What the catalog says a package of Homebrew's own needs.
-    fn published(&self, package: &Installed) -> Result<Vec<(String, bool)>, Error> {
+    fn published(&self, package: &Installed) -> Result<Needs, Error> {
         let name = package.keg.name.as_str();
         let Some(index) = self.index.filter(|_| plan::is_published(package)) else {
             return Ok(Vec::new());
@@ -778,7 +794,7 @@ impl<'a> Names<'a> {
     }
 
     /// What the catalog says a cask of Homebrew's own needs.
-    pub fn cask_published(&self, cask: &Cask) -> Result<Vec<(String, bool)>, Error> {
+    pub fn cask_published(&self, cask: &Cask) -> Result<Needs, Error> {
         let Some(index) = self.index.filter(|_| cask.is_published()) else {
             return Ok(Vec::new());
         };
@@ -806,22 +822,60 @@ impl<'a> Names<'a> {
     }
 }
 
-/// These packages of Homebrew, and these applications. What a receipt says nothing of is
-/// taken from the catalog, as `ferro autoremove` does.
+/// What these packages of Homebrew, and these applications, need: how it is known, by id,
+/// and the links. What a receipt says nothing of is taken from the catalog, as
+/// `ferro autoremove` does.
+pub(crate) fn needs(
+    names: &Names<'_>,
+    installed: &[(String, &Installed)],
+    casks: &[Cask],
+) -> Result<(BTreeMap<String, Told>, Vec<Link>), Error> {
+    let mut known = BTreeMap::new();
+    let mut needs: Vec<(String, Needs)> = Vec::new();
+    let mut add = |id: String, said: Option<Needs>, direct: bool, published: Needs| {
+        let told = match &said {
+            Some(_) if direct => Told::Direct,
+            Some(_) => Told::All,
+            None if published.is_empty() => Told::Unknown,
+            None => Told::Published,
+        };
+        known.insert(id.clone(), told);
+        needs.push((id, said.unwrap_or(published)));
+    };
+    for (id, package) in installed {
+        let said = names.needed(package)?;
+        let published = match said {
+            Some(_) => Needs::new(),
+            None => names.published(package)?,
+        };
+        add(id.clone(), said, package.receipt.tells_direct(), published);
+    }
+    for cask in casks {
+        let said = names.cask_needed(cask)?;
+        let published = match said {
+            Some(_) => Needs::new(),
+            None => names.cask_published(cask)?,
+        };
+        let id = format!("homebrew/cask/{}", cask.token);
+        add(id, said, cask.tells_direct, published);
+    }
+    let links = linked(&needs);
+    Ok((known, links))
+}
+
+/// These packages of Homebrew, and these applications.
 pub(crate) fn homebrew(
     names: &Names<'_>,
     installed: &[Installed],
     casks: &[Cask],
 ) -> Result<Graph, Error> {
     let mut packages = Vec::new();
-    let mut needs: Vec<(String, Vec<(String, bool)>)> = Vec::new();
-    for package in installed {
-        let id = format!("homebrew/{}", package.keg.name);
-        let needed = names.needed(package)?;
-        needs.push((
-            id.clone(),
-            needed.map_or_else(|| names.published(package), Ok)?,
-        ));
+    let all = installed.iter();
+    let all: Vec<_> = all
+        .map(|p| (format!("homebrew/{}", p.keg.name), p))
+        .collect();
+    let (_, links) = needs(names, &all, casks)?;
+    for (id, package) in &all {
         packages.push(GraphPackage {
             version: Some(package.keg.version.clone()),
             registry: match package.receipt.from_file() {
@@ -831,16 +885,11 @@ pub(crate) fn homebrew(
             installed: true,
             explicit: package.receipt.on_request(),
             pinned: package.pinned.is_some(),
-            ..GraphPackage::missing(&id)
+            ..GraphPackage::missing(id)
         });
     }
     for cask in casks {
         let id = format!("homebrew/cask/{}", cask.token);
-        let needed = names.cask_needed(cask)?;
-        needs.push((
-            id.clone(),
-            needed.map_or_else(|| names.cask_published(cask), Ok)?,
-        ));
         packages.push(GraphPackage {
             version: cask.version.clone(),
             registry: match cask.from_file {
@@ -853,12 +902,13 @@ pub(crate) fn homebrew(
             ..GraphPackage::missing(&id)
         });
     }
-    Ok(Graph::new(packages, linked(&needs)))
+    Ok(Graph::new(packages, links))
 }
 
 /// The links of what receipts say. What a formula names by an alias is not said to be
-/// named by it: what no link leads to is needed by the package itself.
-fn linked(needs: &[(String, Vec<(String, bool)>)]) -> Vec<Link> {
+/// named by it, and an old receipt says it of nothing: what no link leads to is needed by
+/// the package itself.
+fn linked(needs: &[(String, Needs)]) -> Vec<Link> {
     let mut ways = Ways::new();
     for (from, needed) in needs {
         let direct = needed.iter().filter(|(to, direct)| *direct && to != from);
@@ -1064,7 +1114,8 @@ impl Ferro {
         if self.brew_enabled() && valid_name(token) {
             let prefix = self.brew_place()?.prefix;
             let index = self.brew_known()?;
-            let names = Names::new(&prefix, index.as_ref(), &[], &[])?;
+            let (installed, casks) = (prefix.all(), self.cask_list()?);
+            let names = Names::new(&prefix, index.as_ref(), &installed, &casks)?;
             ids.extend([names.package(token)?, names.cask(token)?]);
         }
         let found = ids.iter().find(|id| there(id));

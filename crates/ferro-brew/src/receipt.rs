@@ -43,13 +43,20 @@ pub struct Need {
     pub direct: bool,
 }
 
-/// The names in a list of dependencies, and whether each is declared directly.
+/// Whether each item of a list of dependencies says if it is declared directly.
+pub(crate) fn tells_direct(items: Option<&Value>) -> bool {
+    let mut items = items.and_then(Value::as_array).into_iter().flatten();
+    items.all(|item| item.get("declared_directly").is_some())
+}
+
+/// The names in a list of dependencies, and whether each is known to be declared directly:
+/// older lists have all that is needed, without telling.
 pub(crate) fn needed(items: Option<&Value>) -> Vec<(String, bool)> {
     let items = items.and_then(Value::as_array).into_iter().flatten();
     items
         .filter_map(|item| {
             let name = item.as_str().or_else(|| item.get("full_name")?.as_str())?;
-            let direct = item.get("declared_directly") != Some(&Value::Bool(false));
+            let direct = item.get("declared_directly") == Some(&Value::Bool(true));
             Some((name.to_owned(), direct))
         })
         .collect()
@@ -172,7 +179,17 @@ impl Receipt {
     }
 
     pub fn poured_from_bottle(&self) -> bool {
-        self.0.get("poured_from_bottle") == Some(&Value::Bool(true))
+        self.says("poured_from_bottle") == Some(true)
+    }
+
+    /// Yes or no, as it is written; `None` when the receipt does not say.
+    pub fn says(&self, key: &str) -> Option<bool> {
+        self.0.get(key)?.as_bool()
+    }
+
+    /// The commit of the development version it was compiled from.
+    pub fn commit(&self) -> Option<&str> {
+        self.string(&["source", "scm_revision"])
     }
 
     /// The options it was compiled with, which a bottle does not have.
@@ -200,8 +217,8 @@ impl Receipt {
 
     /// Whether it tells them apart from the others.
     pub fn tells_direct(&self) -> bool {
-        let needs = self.0.get("runtime_dependencies").and_then(Value::as_array);
-        needs.is_some_and(|all| all.iter().all(|n| n.get("declared_directly").is_some()))
+        let needs = self.0.get("runtime_dependencies");
+        needs.is_some_and(Value::is_array) && tells_direct(needs)
     }
 
     fn needs(&self, wanted: impl Fn(&Value) -> bool) -> Vec<String> {

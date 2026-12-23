@@ -45,12 +45,12 @@ struct Discretion {
 }
 
 /// A character that can be part of a name: `private` is not to be found in `privates`.
-pub(crate) fn in_name(c: char) -> bool {
+fn in_name(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '-' | '_' | '@' | '+')
 }
 
 /// `word` replaced where it stands alone.
-fn replace_word(text: &str, word: &str, by: &str) -> String {
+pub(crate) fn replace_word(text: &str, word: &str, by: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let word = word.to_ascii_lowercase();
@@ -67,7 +67,7 @@ fn replace_word(text: &str, word: &str, by: &str) -> String {
 }
 
 /// The name of the user, as the system gives it or as their directory has it.
-fn login() -> Option<String> {
+pub(crate) fn login() -> Option<String> {
     let said = ["USER", "LOGNAME"].into_iter();
     let home = ferro_platform::home_dir().ok();
     said.filter_map(|name| std::env::var(name).ok())

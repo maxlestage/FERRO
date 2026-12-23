@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use super::{Component, Inventory, Kind, identifier, license};
+use super::{Component, Inventory, Kind, Told, identifier, license};
 
 const DOCUMENT: &str = "SPDXRef-DOCUMENT";
 const UNKNOWN: &str = "NOASSERTION";
@@ -85,8 +85,9 @@ fn package(c: &Component) -> Value {
     }
     put("sourceInfo", json!(story));
     let asked = match c.asked {
-        true => "asked for by name",
-        false => "installed because another package needs it, or did",
+        Some(true) => "asked for by name",
+        Some(false) => "installed because another package needs it, or did",
+        None => "whose record does not say if it was asked for",
     };
     let kind = c.kind.title();
     let kind = format!("{}{}", kind[..1].to_uppercase(), &kind[1..]);
@@ -105,12 +106,17 @@ fn relationships(inventory: &Inventory) -> Vec<Value> {
     }
     for c in components {
         let from = id(c);
-        let Some(needs) = &c.needs else {
-            all.push(relation(&from, "DEPENDS_ON", UNKNOWN));
-            continue;
+        let doubt = match c.told {
+            Told::Direct | Told::Unknown => None,
+            Told::All => Some("As far as an old record tells: see sourceInfo."),
+            Told::Published => Some("Not recorded: from the catalog of Homebrew, see sourceInfo."),
         };
-        for i in needs {
-            all.push(relation(&from, "DEPENDS_ON", &id(&components[*i])));
+        for i in &c.needs {
+            let mut need = relation(&from, "DEPENDS_ON", &id(&components[*i]));
+            if let Some(doubt) = doubt {
+                need["comment"] = json!(doubt);
+            }
+            all.push(need);
         }
         if !c.missing.is_empty() {
             let mut missing = relation(&from, "DEPENDS_ON", UNKNOWN);
@@ -119,7 +125,9 @@ fn relationships(inventory: &Inventory) -> Vec<Value> {
                 c.missing.join(", ")
             ));
             all.push(missing);
-        } else if needs.is_empty() {
+        } else if c.told != Told::Direct {
+            all.push(relation(&from, "DEPENDS_ON", UNKNOWN));
+        } else if c.needs.is_empty() {
             all.push(relation(&from, "DEPENDS_ON", "NONE"));
         }
     }
@@ -146,10 +154,13 @@ fn own_licenses(components: &[Component]) -> Vec<Value> {
 
 pub fn document(inventory: &Inventory) -> Value {
     let formulas = (inventory.components.iter()).any(|c| c.kind != Kind::Ferro);
-    let comment = match formulas {
-        true => format!("{LIMITS} The packages of Homebrew are described from their own files."),
-        false => LIMITS.to_owned(),
-    };
+    let mut comment = LIMITS.to_owned();
+    if formulas {
+        comment.push_str(" The packages of Homebrew are described from their own files.");
+    }
+    if let Some(lacks) = inventory.lacks {
+        comment = format!("{lacks} {comment}");
+    }
     let mut document = json!({
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",

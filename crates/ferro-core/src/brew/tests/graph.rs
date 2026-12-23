@@ -812,3 +812,136 @@ fn a_package_refused_leaves_nothing_of_what_it_needs() {
         );
     }
 }
+
+/// The links of a bill of materials, by the names of the graph; and what is not known of
+/// them, by package.
+fn told(ferro: &Ferro, named: &[&str]) -> (Vec<(String, String)>, Vec<String>) {
+    let sbom = ferro
+        .sbom(&owned(named), crate::SbomFormat::CycloneDx, Some(0))
+        .unwrap();
+    let sbom: Value = serde_json::from_str(&sbom.text).unwrap();
+    let mut ids = BTreeMap::new();
+    let mut links = Vec::new();
+    for component in sbom["components"].as_array().unwrap() {
+        let name = component["name"].as_str().unwrap();
+        let reference = component["bom-ref"].as_str().unwrap();
+        let id = match reference.split('-').next().unwrap() {
+            "brew" => format!("homebrew/{name}"),
+            "cask" => format!("homebrew/cask/{name}"),
+            _ => name.to_owned(),
+        };
+        for property in component["properties"].as_array().unwrap() {
+            if property["name"] == "ferro:needs-not-installed" {
+                let missing = property["value"].as_str().unwrap().split(", ");
+                links.extend(missing.map(|name| (id.clone(), format!("homebrew/{name}"))));
+            }
+        }
+        ids.insert(reference.to_owned(), id);
+    }
+    for dependency in sbom["dependencies"].as_array().unwrap() {
+        let Some(from) = ids.get(dependency["ref"].as_str().unwrap()) else {
+            continue;
+        };
+        for to in dependency["dependsOn"].as_array().unwrap() {
+            links.push((from.clone(), ids[to.as_str().unwrap()].clone()));
+        }
+    }
+    links.sort();
+    let unknown = sbom["compositions"].as_array().unwrap().iter();
+    let unknown = unknown.filter(|c| c["aggregate"] == "unknown");
+    let unknown = unknown.flat_map(|c| c["dependencies"].as_array().into_iter().flatten());
+    let unknown = unknown
+        .map(|id| ids[id.as_str().unwrap()].clone())
+        .collect();
+    (links, unknown)
+}
+
+fn drawn(ferro: &Ferro, named: &[&str]) -> Vec<(String, String)> {
+    let graph = ferro.graph(&owned(named)).unwrap();
+    let links = graph.links.iter();
+    links.map(|l| (l.from.clone(), l.to.clone())).collect()
+}
+
+/// Aliases, former names, casks, receipts that say nothing, old ones, what is missing:
+/// `ferro sbom` has the links of `ferro graph`.
+#[test]
+fn a_bill_of_materials_has_the_links_of_the_graph() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    publish_all(
+        &ferro,
+        Catalog {
+            formulas: vec![
+                world.formula("certs", "1", &[]),
+                world.formula("ssl@4", "4.1", &["certs"]),
+                world.formula("ssh", "1", &["ssl@4"]),
+                world.formula("query", "1", &["ssl"]),
+                world.formula("silent", "1", &[]),
+                world.formula("tool", "1", &[]),
+            ],
+            aliases: pairs(&[("ssl", "ssl@4")]),
+            renames: pairs(&[("tool-old", "tool")]),
+            casks: vec![font("font-old", "1", &["ssl"], &[])],
+            ..Catalog::default()
+        },
+    );
+    let nothing = || json!({ "runtime_dependencies": null });
+    world.keg("certs", "1", &[], json!({}));
+    world.keg("ssl@4", "4.0", &[("certs", true)], json!({}));
+    world.keg("ssh", "1", &[("ssl@4", true), ("certs", false)], json!({}));
+    world.keg("tool-old", "1", &[], json!({}));
+    world.keg("query", "1", &[], nothing());
+    world.keg("silent", "1", &[], nothing());
+    // Under an alias, a former name and that of today; and one that is not there.
+    let needs = [("ssl", true), ("tool", true), ("gone", true)];
+    world.keg("acme", "1", &needs, json!({}));
+    // An old receipt: all it needs, without telling what its formula names.
+    let all = ["ssh", "ssl@4", "certs"].map(|name| json!({ "full_name": name }));
+    world.keg("aged", "1", &[], json!({ "runtime_dependencies": all }));
+    world.room(
+        "font-app",
+        "1",
+        needing(&["ssl@4", "certs"], &["font-old"], false),
+    );
+    world.room("font-old", "1", None);
+
+    let (links, unknown) = told(&ferro, &[]);
+    assert_eq!(links, drawn(&ferro, &[]));
+    let of = |from: &str| -> Vec<&str> {
+        let links = links.iter().filter(|(id, _)| id == from);
+        links.map(|(_, to)| to.as_str()).collect()
+    };
+    assert_eq!(of("homebrew/aged"), ["homebrew/ssh"]);
+    assert_eq!(of("homebrew/query"), ["homebrew/ssl@4"]);
+    assert_eq!(
+        of("homebrew/acme"),
+        ["homebrew/gone", "homebrew/ssl@4", "homebrew/tool-old"]
+    );
+    // Not that it needs nothing: that it is not recorded.
+    let expected = [
+        "homebrew/aged",
+        "homebrew/query",
+        "homebrew/silent",
+        "homebrew/cask/font-old",
+    ];
+    assert_eq!(unknown, expected);
+
+    // One is found under each of its names, with what it needs.
+    for (name, expected) in [
+        ("homebrew/ssl", 1),
+        ("tool", 0),
+        ("tool-old", 0),
+        ("font-app", 4),
+        ("homebrew/ssl@4@4.0", 1),
+    ] {
+        assert_eq!(told(&ferro, &[name]).0.len(), expected, "{name}");
+    }
+    let refused = |name: &str| ferro.sbom(&owned(&[name]), crate::SbomFormat::Spdx, None);
+    assert!(refused("gone").is_err() && refused("homebrew/acme@2").is_err());
+
+    // Another version kept beside has the needs of its own receipt.
+    world.keg("ssh", "0.9", &[("certs", true)], json!({}));
+    let (links, _) = told(&ferro, &["homebrew/ssh@0.9"]);
+    let certs = ("homebrew/ssh".to_owned(), "homebrew/certs".to_owned());
+    assert_eq!(links, [certs]);
+}

@@ -1,13 +1,14 @@
 //! `ferro sbom`.
 
-use std::io::{Error as IoError, ErrorKind};
+use std::io::{Error as IoError, ErrorKind, Write};
+use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 
 use ferro_core::homebrew::fs::write_atomically;
 use ferro_core::{Error, Ferro, SbomFormat, is_sbom};
 use serde_json::json;
 
-use crate::output::{self, Output};
+use crate::output::Output;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
@@ -29,7 +30,51 @@ fn date() -> Result<Option<i64>, Error> {
         .map_err(|_| Error::SourceDate(text.into_owned()))
 }
 
-/// Writes the bill of materials to `file`, over a former one only, or shows it.
+/// Writes all of `text`. Whoever reads it may stop before the end: that is no error, but
+/// a document cut short for another reason is.
+fn deliver(mut to: impl Write, text: &str) -> std::io::Result<()> {
+    match to.write_all(text.as_bytes()).and_then(|()| to.flush()) {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Writes `text` where `file` leads: over a former bill of materials only, in one step;
+/// straight into what is no file (a pipe, `>(gzip > x.gz)`).
+fn save(file: &Path, text: &str) -> Result<(), Error> {
+    let failed = |source| Error::Io {
+        action: "write",
+        path: file.display().to_string(),
+        source,
+    };
+    let refused = |kind, why| Err(failed(IoError::new(kind, why)));
+    let meta = match std::fs::metadata(file) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            if file.symlink_metadata().is_ok() {
+                return refused(ErrorKind::NotFound, "it is a link to a file that is gone");
+            }
+            return Ok(write_atomically(file, text.as_bytes())?);
+        }
+        meta => meta.map_err(failed)?,
+    };
+    let kind = meta.file_type();
+    if kind.is_fifo() || kind.is_char_device() {
+        let pipe = std::fs::OpenOptions::new().write(true).open(file);
+        return pipe.and_then(|pipe| deliver(pipe, text)).map_err(failed);
+    }
+    if !kind.is_file() {
+        return refused(ErrorKind::InvalidInput, "it is not a file");
+    }
+    // What a link leads to is what is read, and what is replaced.
+    let real = file.canonicalize().map_err(failed)?;
+    if !is_sbom(&std::fs::read(&real).map_err(failed)?) {
+        let why = "it is there already, and is no SBOM of FERRO";
+        return refused(ErrorKind::AlreadyExists, why);
+    }
+    Ok(write_atomically(&real, text.as_bytes())?)
+}
+
+/// Writes the bill of materials to `file`, or shows it.
 pub fn run(
     ferro: &Ferro,
     packages: &[String],
@@ -42,54 +87,44 @@ pub fn run(
         Format::Cyclonedx => (SbomFormat::CycloneDx, "CycloneDX 1.6"),
     };
     let sbom = ferro.sbom(packages, format, date()?)?;
-    match file.filter(|file| file.as_os_str() != "-") {
+    let shown = ["-", "/dev/stdout", "/dev/fd/1"].map(Path::new);
+    match file.filter(|file| !shown.contains(file)) {
         // JSON, asked for or not.
-        None => output::say(sbom.text.trim_end()),
+        None => deliver(std::io::stdout().lock(), &sbom.text).map_err(|source| Error::Io {
+            action: "write",
+            path: "the result".to_owned(),
+            source,
+        })?,
         Some(file) => {
-            let failed = |source| Error::Io {
-                action: "write",
-                path: file.display().to_string(),
-                source,
-            };
-            match std::fs::read(file) {
-                Ok(there) if !is_sbom(&there) => {
-                    return Err(failed(IoError::new(
-                        ErrorKind::AlreadyExists,
-                        "it is there already, and is no SBOM of FERRO",
-                    )));
-                }
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(error)),
-                _ => {}
-            }
-            write_atomically(file, sbom.text.as_bytes())?;
+            save(file, &sbom.text)?;
             let count = match sbom.packages {
                 1 => "1 package".to_owned(),
                 n => format!("{n} packages"),
             };
-            out.done(
-                &file.display().to_string(),
-                &format!("written ({title}, {count})"),
-            );
+            let name = file.display().to_string();
+            out.done(&name, &format!("written ({title}, {count})"));
+            let left_out = sbom.passed_over.iter();
+            let left_out = left_out
+                .map(|(path, why)| json!({ "path": path.display().to_string(), "reason": why }));
             out.json_only(&json!({
-                "file": file,
+                "file": name,
                 "format": title,
                 "packages": sbom.packages,
                 "addresses_left_out": sbom.withheld,
+                "homebrew_left_out": left_out.collect::<Vec<_>>(),
             }));
         }
     }
     if !sbom.withheld.is_empty() {
         out.hint(&format!(
-            "Addresses that are not public were left out: {}.",
+            "Addresses that are not public, and what names you, were left out: {}.",
             sbom.withheld.join(", ")
         ));
     }
-    if let Some(prefix) = &sbom.passed_over {
+    for (path, why) in &sbom.passed_over {
         out.hint(&format!(
-            "The packages of the Homebrew in {} are not in it: FERRO does not take care of them \
-             (`ferro config set homebrew.prefix {}`).",
-            prefix.display(),
-            prefix.display()
+            "The packages of the Homebrew in {} are not in it: {why}.",
+            path.display()
         ));
     }
     Ok(())

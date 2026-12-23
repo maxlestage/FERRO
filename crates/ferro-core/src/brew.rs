@@ -129,6 +129,30 @@ impl Ferro {
         String::from_utf8(output.ok()?.stdout).ok()
     }
 
+    /// Every other Homebrew of this machine that has packages, and why FERRO leaves it.
+    pub(crate) fn brew_aside(&self, place: &Place) -> Vec<(PathBuf, String)> {
+        // One that cannot be read may have some.
+        let has_some = |path: PathBuf| match std::fs::read_dir(path) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        };
+        let mut aside = Vec::new();
+        for homebrew in discover::discover(&place.tag, &Env::current(&place.tag)) {
+            let root = homebrew.prefix.root();
+            let cellar = homebrew.prefix.cellar().to_path_buf();
+            if root == place.prefix.root() || !(has_some(cellar) || has_some(homebrew.caskroom)) {
+                continue;
+            }
+            let known = place.passed_over.iter().find(|(path, _)| path == root);
+            let why = known.map_or_else(
+                || format!("FERRO uses {}", place.prefix.root().display()),
+                |(_, why)| why.clone(),
+            );
+            aside.push((root.to_path_buf(), why));
+        }
+        aside
+    }
+
     fn brew_directory(&self) -> PathBuf {
         self.paths.root.join("homebrew")
     }

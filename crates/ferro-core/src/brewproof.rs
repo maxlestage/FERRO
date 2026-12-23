@@ -213,10 +213,14 @@ impl Ferro {
         let record = records(&self.paths.root, &keg.name).join(&keg.version);
         let origin: Origin = serde_json::from_slice(&std::fs::read(record).ok()?).ok()?;
         // Not of the one Homebrew may have put in its place since.
-        let same = origin.time.is_none() || origin.time == receipt.time();
+        let same = match origin.time {
+            Some(_) => origin.time == receipt.time(),
+            None => receipt.poured_from_bottle(),
+        };
         same.then_some(Remote {
             url: origin.url,
             sha256: Some(origin.sha256),
+            vcs: None,
         })
     }
 

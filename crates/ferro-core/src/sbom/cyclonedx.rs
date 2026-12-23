@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Component, Inventory, Proof, identifier, license};
+use super::{Component, Inventory, Patch, Proof, Told, identifier, is_repository, license};
 
 const TOOL: &str = "ferro";
 const ROOT: &str = "installed";
@@ -25,11 +25,32 @@ fn hashes(sha256: Option<&String>) -> Option<Value> {
 }
 
 fn reference(kind: &str, url: &str, sha256: Option<&String>) -> Value {
+    let kind = if is_repository(url) { "vcs" } else { kind };
     let mut reference = json!({ "type": kind, "url": url });
     if let Some(hashes) = hashes(sha256) {
         reference["hashes"] = hashes;
     }
     reference
+}
+
+/// A patch of a kind the standard has.
+fn patch(patch: &Patch) -> Option<Value> {
+    let mut value = json!({ "type": patch.kind? });
+    if let Some(url) = &patch.url {
+        value["diff"] = json!({ "url": url });
+    }
+    let security = ["CVE-", "GHSA-", "OSV-"];
+    let resolves = patch.resolves.iter().map(|id| {
+        let kind = match security.iter().any(|begin| id.starts_with(begin)) {
+            true => "security",
+            false => "defect",
+        };
+        json!({ "type": kind, "id": id })
+    });
+    if !patch.resolves.is_empty() {
+        value["resolves"] = resolves.collect();
+    }
+    Some(value)
 }
 
 fn component(c: &Component) -> Value {
@@ -61,21 +82,21 @@ fn component(c: &Component) -> Value {
         put("licenses", json!([license]));
     }
     // The digest of sources is not that of what was built from them.
-    if let Some(hashes) = hashes(c.sha256.as_ref()).filter(|_| !c.built) {
+    if let Some(hashes) = hashes(c.sha256.as_ref()).filter(|_| c.built != Some(true)) {
         put("hashes", hashes);
     }
     let mut references = Vec::new();
     if let Some(url) = &c.url {
         let kind = match c.built {
-            true => "source-distribution",
-            false => "distribution",
+            Some(true) => "source-distribution",
+            _ => "distribution",
         };
         references.push(reference(kind, url, c.sha256.as_ref()));
     }
-    if let Some(source) = &c.source {
+    if let Some(source) = c.made.as_ref().and_then(|made| made.source.as_ref()) {
         references.push(reference(
             "source-distribution",
-            &source.url,
+            &source.address(),
             source.sha256.as_ref(),
         ));
     }
@@ -89,19 +110,26 @@ fn component(c: &Component) -> Value {
         put("externalReferences", json!(references));
     }
     let mut pedigree = json!({ "notes": c.story() });
-    if !c.patches.is_empty() {
-        let patches = c.patches.iter();
-        let patches = patches.map(|p| json!({ "type": "unofficial", "diff": { "url": p.url } }));
-        pedigree["patches"] = patches.collect();
+    // The notes have them all. One of a kind that is not said cannot be here, nor one that
+    // may not have been used.
+    let patches = c.made.iter().flat_map(|made| &made.patches);
+    let patches: Vec<Value> = patches
+        .filter(|patch| patch.always)
+        .filter_map(patch)
+        .collect();
+    if !patches.is_empty() {
+        pedigree["patches"] = json!(patches);
     }
     put("pedigree", pedigree);
     let yes = |value: bool| if value { "true" } else { "false" };
-    let mut properties = vec![
-        property("kind", c.kind.title()),
-        property("asked-for", yes(c.asked)),
-        property("built-on-the-machine", yes(c.built)),
-        property("sha256-verified", yes(c.proof == Proof::Verified)),
-    ];
+    let mut properties = vec![property("kind", c.kind.title())];
+    // What is not known is not there.
+    properties.extend(c.asked.map(|asked| property("asked-for", yes(asked))));
+    properties.extend(
+        c.built
+            .map(|built| property("built-on-the-machine", yes(built))),
+    );
+    properties.push(property("sha256-verified", yes(c.proof == Proof::Verified)));
     if !c.missing.is_empty() {
         properties.push(property("needs-not-installed", &c.missing.join(", ")));
     }
@@ -124,27 +152,34 @@ pub fn document(inventory: &Inventory) -> Value {
     let mut dependencies = vec![json!({ "ref": ROOT, "dependsOn": ids(&inventory.tops) })];
     // One that needs nothing is there; one whose needs are not known is not.
     dependencies.extend(components.iter().filter_map(|c| {
-        let needs = c.needs.as_ref()?;
-        Some(json!({ "ref": c.id, "dependsOn": ids(needs) }))
+        let known = c.told != Told::Unknown;
+        known.then(|| json!({ "ref": c.id, "dependsOn": ids(&c.needs) }))
     }));
-    let compositions: Vec<Value> = [
+    let mut compositions: Vec<Value> = [
         // What each is itself made of.
         ("unknown", "assemblies", those(components, |_| true)),
         (
             "unknown",
             "dependencies",
-            those(components, |c| c.needs.is_none()),
+            those(components, |c| c.told != Told::Direct),
         ),
         (
             "incomplete",
             "dependencies",
-            those(components, |c| !c.missing.is_empty()),
+            those(components, |c| {
+                c.told == Told::Direct && !c.missing.is_empty()
+            }),
         ),
     ]
     .into_iter()
     .filter(|(_, _, ids)| !ids.is_empty())
     .map(|(aggregate, of, ids)| json!({ "aggregate": aggregate, of: ids }))
     .collect();
+    let mut properties = vec![property("platform", &inventory.platform)];
+    if let Some(lacks) = inventory.lacks {
+        compositions.push(json!({ "aggregate": "incomplete", "dependencies": [ROOT] }));
+        properties.push(property("not-in-this-list", lacks));
+    }
     let mut document = json!({
         "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
         "bomFormat": "CycloneDX",
@@ -164,7 +199,7 @@ pub fn document(inventory: &Inventory) -> Value {
                 "bom-ref": ROOT,
                 "name": "packages-installed-with-ferro",
             },
-            "properties": [property("platform", &inventory.platform)],
+            "properties": properties,
         },
         "components": components.iter().map(component).collect::<Vec<_>>(),
         "dependencies": dependencies,

@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use ferro_testkit::{TempDir, TestServer, publish_tool};
 use serde_json::Value;
@@ -1977,7 +1977,7 @@ fn what_is_installed_is_written_for_others() {
         assert!(!text.contains("test"), "{text}");
     }
     let output = world.ferro(&["sbom"]);
-    assert!(text(&output.stderr).contains("not public were left out: library, other, tool"));
+    assert!(text(&output.stderr).contains("were left out: library, other, tool"));
     assert!(world.fails(&["sbom", "nope"]).contains("not installed"));
 
     // The same state and date give the same file.
@@ -2013,6 +2013,71 @@ fn what_is_installed_is_written_for_others() {
 }
 
 #[test]
+fn a_bill_of_materials_is_written_where_it_is_asked_for() {
+    use std::os::unix::ffi::OsStrExt;
+    let world = World::new();
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    let sbom = |file: &std::ffi::OsStr| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["sbom", "--output"])
+            .arg(file)
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0");
+        command
+    };
+    let whole = |text: &[u8]| serde_json::from_slice::<Value>(text).is_ok();
+
+    // A name that is not UTF-8. macOS refuses it.
+    if cfg!(target_os = "linux") {
+        let name = std::ffi::OsStr::from_bytes(b"x\xff.json");
+        let file = world.dir.path().join(name);
+        let output = sbom(file.as_os_str()).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(whole(&std::fs::read(&file).unwrap()));
+    }
+
+    // Straight into a pipe, which is not read first.
+    let output = sbom("/dev/stdout".as_ref()).output().unwrap();
+    assert!(output.status.success() && whole(&output.stdout));
+    let pipe = world.dir.path().join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let mut writer = sbom(pipe.as_os_str())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(whole(&std::fs::read(&pipe).unwrap()));
+    assert!(writer.wait().unwrap().success());
+    assert!(
+        !sbom(world.dir.path().as_os_str())
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // The file a link leads to, not the link.
+    let (real, link) = (world.dir.path().join("real"), world.dir.path().join("link"));
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let output = sbom(link.as_os_str()).output().unwrap();
+    assert!(!output.status.success() && !real.exists());
+    assert!(text(&output.stderr).contains("a link to a file that is gone"));
+    let former = world.ok(&["sbom", "--format", "cyclonedx"]);
+    std::fs::write(&real, former).unwrap();
+    assert!(sbom(link.as_os_str()).output().unwrap().status.success());
+    assert!(link.is_symlink());
+    assert!(std::fs::read_to_string(&real).unwrap().contains("SPDX-2.3"));
+
+    // Cut short, it is no success.
+    if let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") {
+        let output = sbom("-".as_ref()).stdout(full).output().unwrap();
+        assert!(!output.status.success());
+        assert!(text(&output.stderr).contains("cannot write the result"));
+    }
+}
+
+#[test]
 fn the_packages_of_homebrew_are_written_too() {
     let world = World::new();
     let output = with_homebrew(&world, &["sbom", "tool"]).output().unwrap();
@@ -2028,7 +2093,47 @@ fn the_packages_of_homebrew_are_written_too() {
         }
         assert_eq!(package.get("externalRefs"), None);
     }
-    // Without them, there is nothing.
+    // Without them, there is nothing, and the document tells why.
     let nothing: Value = serde_json::from_str(&world.ok(&["sbom"])).unwrap();
     assert_eq!(nothing["packages"], serde_json::json!([]));
+    let comment = nothing["comment"].as_str().unwrap();
+    assert!(comment.contains("set not to look at the packages of Homebrew"));
+
+    // A Homebrew that is not in it is said to be there: by the document, on the error
+    // output, and in JSON.
+    let place = world.dir.path().join("prefix").canonicalize().unwrap();
+    let place = place.display().to_string();
+    std::fs::remove_file(world.home().join("config.toml")).unwrap();
+    let output = with_environment(&world, &["sbom"])
+        .env("HOMEBREW_PREFIX", &place)
+        .output()
+        .unwrap();
+    let sbom: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(sbom["packages"], serde_json::json!([]));
+    let comment = sbom["comment"].as_str().unwrap();
+    assert!(comment.contains("has a Homebrew whose packages are not in this list"));
+    assert!(!comment.contains(&place));
+    let said = text(&output.stderr);
+    assert!(
+        said.contains(&format!("{place} are not in it: FERRO does not")),
+        "{said}"
+    );
+    let reason = || -> String {
+        let file = world.dir.path().join("left.json");
+        let args = ["sbom", "--json", "--output", file.to_str().unwrap()];
+        let output = with_environment(&world, &args)
+            .env("HOMEBREW_PREFIX", &place)
+            .output()
+            .unwrap();
+        let said: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let mut all = said["homebrew_left_out"].as_array().unwrap().iter();
+        let ours = all.find(|one| one["path"] == place.as_str());
+        ours.unwrap()["reason"].as_str().unwrap().to_owned()
+    };
+    assert!(reason().contains("homebrew.prefix"));
+    // Even once FERRO has packages of Homebrew of its own.
+    let keg = world.home().join("Cellar/own/1.0");
+    std::fs::create_dir_all(&keg).unwrap();
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), "{}").unwrap();
+    assert!(reason().contains("packages of its own"));
 }

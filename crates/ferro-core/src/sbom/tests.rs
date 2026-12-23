@@ -8,14 +8,34 @@ use super::*;
 
 const PUBLIC: &str = "https://example.org/a.tar.gz";
 
+fn id_of(kind: Kind, name: &str) -> String {
+    match kind {
+        Kind::Ferro => name.to_owned(),
+        Kind::Formula => format!("homebrew/{name}"),
+        Kind::Cask => format!("homebrew/cask/{name}"),
+    }
+}
+
 fn found(kind: Kind, name: &str, version: &str, needs: Option<&[&str]>) -> Found {
     let mut component = Component::new(kind, name, Some(version));
     component.origin = "the registry of FERRO".to_owned();
     component.purl = Some(purl::brew("homebrew/core", name, Some(version)));
+    if needs.is_some() {
+        component.told = Told::Direct;
+    }
     Found {
+        id: id_of(kind, name),
         component,
-        needs: needs.map(|needs| needs.iter().map(|n| (kind, (*n).to_owned())).collect()),
-        active: true,
+        needs: (needs.into_iter().flatten())
+            .map(|n| id_of(kind, n))
+            .collect(),
+    }
+}
+
+fn remote(url: &str) -> Remote {
+    Remote {
+        sha256: Some("cd".repeat(32)),
+        ..Remote::new(url)
     }
 }
 
@@ -23,29 +43,56 @@ fn found(kind: Kind, name: &str, version: &str, needs: Option<&[&str]>) -> Found
 /// older `lib` is still there.
 fn some_packages() -> Vec<Found> {
     let mut app = found(Kind::Formula, "app", "1.0", Some(&["lib", "gone", "app"]));
-    app.component.asked = true;
+    app.component.asked = Some(true);
     app.component.license = Some("MIT OR LicenseRef-Homebrew-public-domain".to_owned());
     app.component.url = Some(PUBLIC.to_owned());
     app.component.sha256 = Some("ab".repeat(32));
     app.component.proof = Proof::Verified;
+    app.component.built = Some(false);
     app.component.supplier = Some("Homebrew");
-    let remote = |url: &str| Remote {
-        url: url.to_owned(),
-        sha256: Some("cd".repeat(32)),
+    let patch = |name: &str, url: Option<&str>, kind, always| Patch {
+        name: name.to_owned(),
+        url: url.map(str::to_owned),
+        sha256: None,
+        kind,
+        resolves: Vec::new(),
+        always,
     };
-    app.component.source = Some(remote("https://example.org/source.tar.gz"));
-    app.component.patches = vec![remote("https://example.org/a.diff")];
+    let diff = "https://example.org/a.diff";
+    app.component.made = Some(Made {
+        source: Some(remote("https://example.org/source.tar.gz")),
+        recorded: true,
+        patches: vec![
+            Patch {
+                resolves: vec![
+                    "CVE-2026-7598".to_owned(),
+                    "https://example.org/7".to_owned(),
+                ],
+                ..patch(diff, Some(diff), Some("backport"), true)
+            },
+            patch(
+                "https://example.org/b",
+                Some("https://example.org/b"),
+                None,
+                true,
+            ),
+            patch("the file p/c", None, Some("cherry-pick"), true),
+            patch("the file p/linux", None, Some("unofficial"), false),
+        ],
+        resources: vec!["more".to_owned()],
+        defined: true,
+    });
     let mut older = found(Kind::Formula, "lib", "1.0_a", Some(&[]));
-    older.active = false;
+    older.id = beside(&older.id, "1.0_a");
     let mut library = found(Kind::Formula, "lib", "1.0+a", Some(&[]));
     library.component.license = Some("Our own".to_owned());
-    library.component.built = true;
+    library.component.built = Some(true);
     library.component.url = Some(PUBLIC.to_owned());
     library.component.sha256 = Some("ef".repeat(32));
     let mut application = found(Kind::Cask, "app", "2.0", Some(&[]));
     application.component.application = true;
     application.component.purl = None;
-    application.needs = Some(vec![(Kind::Formula, "lib".to_owned())]);
+    application.needs = vec!["homebrew/lib".to_owned()];
     vec![
         app,
         library,
@@ -62,6 +109,7 @@ fn inventory(named: Option<Vec<usize>>) -> Inventory {
         tops,
         platform: "linux x86_64".to_owned(),
         created: "2026-12-23T12:00:00Z".to_owned(),
+        lacks: None,
     }
 }
 
@@ -206,11 +254,16 @@ fn an_spdx_document_has_what_its_schema_asks_for() {
     assert_eq!(app["checksums"][0]["checksumValue"], "ab".repeat(32));
     assert_eq!(app["supplier"], "Organization: Homebrew");
     let story = app["sourceInfo"].as_str().unwrap();
-    assert!(
-        story.contains("Compiled from https://example.org/source.tar.gz (SHA-256 cdcd"),
-        "{story}"
-    );
-    assert!(story.contains("changed by https://example.org/a.diff (SHA-256"));
+    for said in [
+        "Compiled by Homebrew, downloaded by FERRO",
+        "Compiled from https://example.org/source.tar.gz (SHA-256 cdcd",
+        "changed by patches: https://example.org/a.diff (backport; for CVE-2026-7598, https://example.org/7); https://example.org/b; the file p/c (cherry-pick).",
+        "for some cases only (a system, an option), and it is not known whether they were used: the file p/linux (unofficial).",
+        "also names other sources, whose addresses are not given here: more.",
+    ] {
+        assert!(story.contains(said), "{said}\n{story}");
+    }
+    assert_eq!(app["comment"], "Package of Homebrew, asked for by name.");
     let library = &packages[1];
     assert_eq!(library["licenseDeclared"], "NOASSERTION");
     assert!(
@@ -223,6 +276,11 @@ fn an_spdx_document_has_what_its_schema_asks_for() {
     assert_eq!(old["downloadLocation"], "NOASSERTION");
     assert_eq!(old["supplier"], "NOASSERTION");
     assert_eq!(old.get("checksums"), None);
+    // Its record does not say how it was installed, nor if it was asked for.
+    let story = old["sourceInfo"].as_str().unwrap();
+    assert!(story.starts_with("How it was installed is not recorded."));
+    let comment = old["comment"].as_str().unwrap();
+    assert!(comment.contains("does not say if it was asked for"));
     assert_eq!(packages[4]["primaryPackagePurpose"], "APPLICATION");
     assert_eq!(packages[4].get("externalRefs"), None);
 
@@ -273,10 +331,23 @@ fn a_cyclonedx_document_has_what_its_schema_asks_for() {
         texts(&app["externalReferences"], "type"),
         ["distribution", "source-distribution"]
     );
+    // The kind each is of; not one whose kind is not said, nor one that may not be used.
     assert_eq!(
-        app["pedigree"]["patches"][0]["diff"]["url"],
-        "https://example.org/a.diff"
+        app["pedigree"]["patches"],
+        json!([
+            { "type": "backport", "diff": { "url": "https://example.org/a.diff" }, "resolves": [
+                { "type": "security", "id": "CVE-2026-7598" },
+                { "type": "defect", "id": "https://example.org/7" },
+            ] },
+            { "type": "cherry-pick" },
+        ])
     );
+    let notes = app["pedigree"]["notes"].as_str().unwrap();
+    assert!(notes.contains("https://example.org/b;") && notes.contains("the file p/linux"));
+    let has = |package: &Value, name: &str| texts(&package["properties"], "name").contains(&name);
+    assert!(has(app, "ferro:asked-for") && has(app, "ferro:built-on-the-machine"));
+    let old = &document["components"][3];
+    assert!(!has(old, "ferro:asked-for") && !has(old, "ferro:built-on-the-machine"));
     // The digest of the sources is with their address only.
     let library = &document["components"][1];
     assert_eq!(library.get("hashes"), None);
@@ -320,6 +391,106 @@ fn the_packages_named_come_with_what_they_need() {
     check_cyclonedx(&cyclonedx::document(&nothing));
 }
 
+/// How the needs of a package are known is told, link by link.
+#[test]
+fn needs_that_are_not_recorded_are_told_apart() {
+    for (told, said) in [
+        (Told::All, "does not tell what it needs itself"),
+        (Told::Published, "the catalog of Homebrew says"),
+    ] {
+        let mut all = inventory(None);
+        all.components[4].told = told;
+        let document = spdx::document(&all);
+        check_spdx(&document);
+        let story = document["packages"][4]["sourceInfo"].as_str().unwrap();
+        assert!(story.contains(said), "{story}");
+        let relations = document["relationships"].as_array().unwrap().iter();
+        let of: Vec<_> = relations
+            .filter(|r| r["spdxElementId"] == "SPDXRef-cask-app-2.0")
+            .map(|r| {
+                (
+                    r["relatedSpdxElement"].as_str().unwrap(),
+                    r["comment"].is_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            of,
+            [("SPDXRef-brew-lib-1.0-a", true), ("NOASSERTION", false)]
+        );
+        let document = cyclonedx::document(&all);
+        check_cyclonedx(&document);
+        let dependencies = document["dependencies"].as_array().unwrap();
+        assert!(
+            dependencies
+                .contains(&json!({ "ref": "cask-app-2.0", "dependsOn": ["brew-lib-1.0-a"] }))
+        );
+        assert_eq!(
+            document["compositions"][1],
+            json!({ "aggregate": "unknown", "dependencies": ["brew-old-3", "cask-app-2.0"] })
+        );
+    }
+}
+
+#[test]
+fn a_document_that_is_not_complete_says_so() {
+    let all = Inventory {
+        lacks: Some(ASIDE),
+        ..inventory(None)
+    };
+    let document = spdx::document(&all);
+    check_spdx(&document);
+    assert!(document["comment"].as_str().unwrap().contains(ASIDE));
+    let document = cyclonedx::document(&all);
+    check_cyclonedx(&document);
+    let compositions = document["compositions"].as_array().unwrap();
+    assert!(
+        compositions.contains(&json!({ "aggregate": "incomplete", "dependencies": ["installed"] }))
+    );
+    assert_eq!(document["metadata"]["properties"][1]["value"], ASIDE);
+}
+
+/// `git+https://…@<revision>#<path>` in SPDX, of the type `vcs` in CycloneDX.
+#[test]
+fn a_repository_is_told_from_a_file() {
+    let mut all = inventory(None);
+    let repository = |url: &str, revision: Option<&str>, branch: Option<&str>| Remote {
+        vcs: Some(Vcs {
+            tool: "git".to_owned(),
+            revision: revision.map(str::to_owned),
+            tag: revision.map(|_| "v1".to_owned()),
+            branch: branch.map(str::to_owned),
+            path: branch.map(|_| "ofl/abeezee".to_owned()),
+        }),
+        ..Remote::new(url)
+    };
+    let fonts = repository("https://github.com/google/fonts.git", None, Some("main"));
+    let fonts = fonts.address();
+    assert_eq!(
+        fonts,
+        "git+https://github.com/google/fonts.git@refs/heads/main#ofl/abeezee"
+    );
+    all.components[4].url = Some(fonts.clone());
+    let made = all.components[0].made.as_mut().unwrap();
+    made.source = Some(repository("https://example.org/a.git", Some("f353"), None));
+    let document = spdx::document(&all);
+    check_spdx(&document);
+    let packages = &document["packages"];
+    assert_eq!(packages[4]["downloadLocation"], fonts);
+    let story = |i: usize| packages[i]["sourceInfo"].as_str().unwrap();
+    assert!(
+        story(4).contains("whose commit is not recorded"),
+        "{}",
+        story(4)
+    );
+    assert!(story(0).contains("Compiled from git+https://example.org/a.git@f353 (tag v1)."));
+    let document = cyclonedx::document(&all);
+    check_cyclonedx(&document);
+    let references = |i: usize| document["components"][i]["externalReferences"].clone();
+    assert_eq!(references(4), json!([{ "type": "vcs", "url": fonts }]));
+    assert_eq!(texts(&references(0), "type"), ["distribution", "vcs"]);
+}
+
 #[test]
 fn a_document_is_made_again_identical_but_for_its_date() {
     let mut first = inventory(None);
@@ -349,6 +520,19 @@ fn only_public_addresses_are_told() {
         home: Some("/home/ada".to_owned()),
         login: Some("ada".to_owned()),
     };
+    let dotted = Private {
+        home: None,
+        login: Some("jean.dupont".to_owned()),
+    };
+    for text in [
+        "https://gitlab.com/jean.dupont/a",
+        "https://gitlab.com/Jean.Dupont/a",
+        "https://example.org/@jean.dupont",
+        "jean.dupont/tools",
+    ] {
+        assert!(dotted.names(text), "{text}");
+    }
+    assert!(!dotted.names("https://gitlab.com/jean.duponts/a"));
     for (url, known, public) in [
         (PUBLIC, false, true),
         ("https://example.org/get?os=mac", true, true),
@@ -363,6 +547,14 @@ fn only_public_addresses_are_told() {
         ("https://forge/a", true, false),
         ("https://forge.corp/a", false, false),
         ("https://nas.local./a", false, false),
+        ("https://git.corp.acme.com/a", false, false),
+        ("https://nexus.INTERNAL.acme.com/a", false, false),
+        ("https://nas.home.arpa/a", false, false),
+        ("https://build01.tail1234.ts.net/a", false, false),
+        ("https://git.acme.com:8443/a", false, false),
+        ("https://corporate.example.org/a", false, true),
+        ("https://github.com/Ada/tool/x.tar.gz", false, false),
+        ("https://github.com/@ada/x.tar.gz", false, false),
         ("file:///home/ada/a", true, false),
         ("/home/ada/a", true, false),
     ] {
@@ -384,6 +576,7 @@ fn a_package_of_homebrew_is_described_from_its_own_files() {
         {"SPDXID": "SPDXRef-Bottle-jq", "downloadLocation": format!("{BOTTLES}jq/blobs/x")},
     ]});
     std::fs::write(keg.path.join("sbom.spdx.json"), archive.to_string()).unwrap();
+    let sourced = |c: &Component| c.made.as_ref().is_some_and(|made| made.source.is_some());
     let private = Private::default();
     let read = |receipt: Value, recorded: Option<&str>| {
         let path = keg.path.join("INSTALL_RECEIPT.json");
@@ -391,6 +584,7 @@ fn a_package_of_homebrew_is_described_from_its_own_files() {
         let recorded = recorded.map(|url| Remote {
             url: url.to_owned(),
             sha256: Some("ab".repeat(32)),
+            vcs: None,
         });
         formula(&prefix.installed("jq").unwrap(), recorded, &private)
     };
@@ -402,7 +596,7 @@ fn a_package_of_homebrew_is_described_from_its_own_files() {
     assert_eq!(c.license.as_deref(), Some("MIT"));
     assert_eq!(c.homepage.as_deref(), Some("https://jqlang.github.io/jq/"));
     assert_eq!((c.proof, c.supplier), (Proof::Verified, Some("Homebrew")));
-    assert!(c.url.unwrap().ends_with("/y") && c.source.is_some() && !c.withheld);
+    assert!(sourced(&c) && !c.withheld && c.url.unwrap().ends_with("/y"));
     // From a mirror, which is someone's.
     let c = read(core.clone(), Some("https://mirror.example.org/jq"));
     assert!(c.url.is_none() && c.sha256.is_some() && c.withheld);
@@ -417,10 +611,59 @@ fn a_package_of_homebrew_is_described_from_its_own_files() {
     );
     assert_eq!(c.url.as_deref(), Some("https://example.org/jq.tar.gz"));
     assert_eq!(c.purl.as_deref(), Some("pkg:brew/acme/tools/jq@1.8.2_1"));
-    assert!(c.built && c.supplier.is_none() && c.source.is_none());
+    assert!(c.built == Some(true) && c.supplier.is_none() && !sourced(&c));
+    // Compiled by the owner of another source, not by Homebrew.
+    let c = read(
+        json!({"poured_from_bottle": true, "source": {"tap": "acme/tools"}}),
+        None,
+    );
+    assert!(c.supplier.is_none() && !c.story().contains("Compiled by Homebrew"));
+    assert!(c.story().starts_with("Package published compiled"));
     // Nothing says it comes from Homebrew.
     let c = read(json!({"poured_from_bottle": true}), None);
+    assert!(!c.story().contains("Compiled by Homebrew"));
     assert_eq!((c.purl, c.supplier), (None, None));
+    // Damaged: neither compiled here nor asked for, as far as is known; what is noted of
+    // its sources is not what was downloaded.
+    let c = read(json!("damaged"), Some(&format!("{BOTTLES}jq/blobs/y")));
+    assert_eq!((c.built, c.asked, c.supplier), (None, None, None));
+    assert!(sourced(&c) && !c.story().contains("on the machine"));
+    // What a private source says of its patches is not told, but counted.
+    std::fs::write(
+        keg.path.join(".brew/jq.rb"),
+        "class Jq < Formula\n  desc \"Tool of ada\"\n  patch do\n    url \"https://git.corp.acme.com/x.patch\"\n  end\n  \
+         patch do\n    file \"Patches/ada/x.patch\"\n  end\nend\n",
+    )
+    .unwrap();
+    std::fs::remove_file(keg.path.join("sbom.spdx.json")).unwrap();
+    let ada = Private {
+        login: Some("ada".to_owned()),
+        ..Private::default()
+    };
+    let c = formula(&prefix.installed("jq").unwrap(), None, &ada);
+    let story = c.story();
+    assert!(c.withheld && c.description.is_none());
+    assert!(
+        story.contains("one that is not given here; one that is not given here"),
+        "{story}"
+    );
+    assert!(story.contains("The sources it was compiled from are not recorded."));
+    // Written once for several: no address, and not counted as one.
+    std::fs::write(
+        keg.path.join(".brew/jq.rb"),
+        "class Jq < Formula\n  %w[1 2].each do |p|\n    patch :p0 do\n      \
+         url \"https://example.org/jq-#{p}\"\n      type :cherry_pick\n    end\n  end\nend\n",
+    )
+    .unwrap();
+    let c = formula(&prefix.installed("jq").unwrap(), None, &Private::default());
+    let patches = &c.made.as_ref().unwrap().patches;
+    assert_eq!(
+        (patches.len(), &patches[0].url, patches[0].kind),
+        (1, &None, None)
+    );
+    assert!(c.story().contains(
+        "one or more (cherry-pick) whose names its formula computes, https://example.org/jq-#{p}"
+    ));
     // A source named after the user is not told.
     let ada = Private {
         login: Some("ada".to_owned()),

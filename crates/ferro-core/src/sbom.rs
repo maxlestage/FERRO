@@ -3,8 +3,9 @@
 //!
 //! Only what FERRO knows for sure is in it: what it recorded when it installed a
 //! package, and what Homebrew wrote in its own. The catalogs are not asked: they are
-//! about the versions published now. What is not known is said to be, as each format
-//! has it. Nothing is said of the machine but its system and processor, and nothing of
+//! about the versions published now; but for what a package needs when its record does not
+//! say, as `ferro graph` has it, and the document tells. What is not known, or not
+//! complete, is said to be, as each format has it. Nothing is said of the machine but its system and processor, and nothing of
 //! its user.
 
 mod cyclonedx;
@@ -17,15 +18,16 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use ferro_brew::survey::Cask;
-use ferro_brew::written::{self, Remote};
-use ferro_brew::{BrewError, CaskEntry, Installed, Keg, Prefix, Receipt};
+use ferro_brew::written::{self, Origin, Remote, Vcs};
+use ferro_brew::{BrewError, CaskEntry, Installed, Prefix, Receipt};
 use ferro_model::InstalledPackage;
 use ferro_registry::OFFICIAL_REGISTRY;
 use ferro_security::Hasher;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Error, Ferro, Provenance};
+use crate::graph::{self, Names, Told};
+use crate::{Error, Ferro, Graph, Provenance, report};
 
 /// Where the compiled packages of Homebrew are; elsewhere, it is a mirror of someone.
 const BOTTLES: &str = "https://ghcr.io/v2/homebrew/core/";
@@ -47,10 +49,10 @@ pub struct Sbom {
     /// JSON.
     pub text: String,
     pub packages: usize,
-    /// The packages with an address that is not public, which was left out.
+    /// The packages with something that is not public or names the user, left out.
     pub withheld: Vec<String>,
-    /// A Homebrew that FERRO does not take care of: its packages are not there.
-    pub passed_over: Option<PathBuf>,
+    /// The Homebrews of this machine whose packages are not there, and why.
+    pub passed_over: Vec<(PathBuf, String)>,
 }
 
 /// Where a package comes from.
@@ -105,31 +107,120 @@ struct Component {
     homepage: Option<String>,
     /// As declared, which may be no expression of SPDX.
     license: Option<String>,
-    /// Asked for by name, not only needed by another.
-    asked: bool,
+    /// Asked for by name, not only needed by another; `None`: its record does not say.
+    asked: Option<bool>,
     /// It puts an application on the machine.
     application: bool,
     /// The registry or source of its formula, for people.
     origin: String,
     purl: Option<String>,
-    /// What was downloaded: a precompiled archive, or sources if it was built here.
+    /// What was downloaded: a file ready to use, or sources if it was built here.
     url: Option<String>,
     sha256: Option<String>,
     proof: Proof,
-    built: bool,
-    /// What Homebrew compiled it from.
-    source: Option<Remote>,
-    patches: Vec<Remote>,
+    /// Built on this machine; `None`: its record does not say.
+    built: Option<bool>,
+    /// What a package of Homebrew was compiled from, as it has it.
+    made: Option<Made>,
     repository: Option<String>,
     /// The commit its verified build attestation names.
     commit: Option<String>,
     supplier: Option<&'static str>,
-    /// The places of what it needs in the list; `None`: not known.
-    needs: Option<Vec<usize>>,
+    /// The places of what it needs in the list, and how it is known.
+    needs: Vec<usize>,
+    told: Told,
     /// What it needs and is not installed.
     missing: Vec<String>,
-    /// An address was left out.
+    /// Something was left out.
     withheld: bool,
+}
+
+/// What a package was compiled from.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+struct Made {
+    /// `None`: not recorded; or it is what was downloaded, for one built here.
+    source: Option<Remote>,
+    recorded: bool,
+    patches: Vec<Patch>,
+    /// The other sources its formula names.
+    resources: Vec<String>,
+    /// Its formula is there, to tell the patches Homebrew does not list.
+    defined: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Patch {
+    /// Its address, or what is known of it.
+    name: String,
+    url: Option<String>,
+    sha256: Option<String>,
+    kind: Option<&'static str>,
+    resolves: Vec<String>,
+    /// `false`: used in some cases only; whether it was is not known.
+    always: bool,
+}
+
+/// `name (detail; detail)`.
+fn detailed(name: &str, details: &[String]) -> String {
+    match details {
+        [] => name.to_owned(),
+        details => format!("{name} ({})", details.join("; ")),
+    }
+}
+
+impl Made {
+    fn story(&self, text: &mut String) {
+        if let Some(source) = &self.source {
+            let mut details = Vec::new();
+            if let Some(vcs) = &source.vcs {
+                details.extend(vcs.tag.as_ref().map(|tag| format!("tag {tag}")));
+                if vcs.revision.is_none() {
+                    details.push("its commit is not recorded".to_owned());
+                }
+            }
+            details.extend(source.sha256.as_ref().map(|sum| format!("SHA-256 {sum}")));
+            let source = detailed(&source.address(), &details);
+            let _ = write!(text, " Compiled from {source}.");
+        } else if !self.recorded {
+            text.push_str(" The sources it was compiled from are not recorded.");
+        }
+        let shown = |always: bool| {
+            let patches = self.patches.iter().filter(|p| p.always == always);
+            let patches = patches.map(|patch| {
+                let mut details: Vec<String> = patch.kind.map(str::to_owned).into_iter().collect();
+                if !patch.resolves.is_empty() {
+                    details.push(format!("for {}", patch.resolves.join(", ")));
+                }
+                details.extend(patch.sha256.as_ref().map(|sum| format!("SHA-256 {sum}")));
+                detailed(&patch.name, &details)
+            });
+            patches.collect::<Vec<_>>().join("; ")
+        };
+        let (applied, others) = (shown(true), shown(false));
+        if !applied.is_empty() {
+            let _ = write!(text, " These sources were changed by patches: {applied}.");
+        }
+        if !others.is_empty() {
+            let _ = write!(
+                text,
+                " Its formula has patches for some cases only (a system, an option), and it is \
+                 not known whether they were used: {others}."
+            );
+        }
+        if !self.resources.is_empty() {
+            let _ = write!(
+                text,
+                " Its formula also names other sources, whose addresses are not given here: {}.",
+                self.resources.join(", ")
+            );
+        }
+        if !self.defined {
+            text.push_str(
+                " Its formula is not there: patches and sources that are not listed here may \
+                 have been used.",
+            );
+        }
+    }
 }
 
 impl Component {
@@ -142,20 +233,20 @@ impl Component {
             description: None,
             homepage: None,
             license: None,
-            asked: false,
+            asked: None,
             application: false,
             origin: String::new(),
             purl: None,
             url: None,
             sha256: None,
             proof: Proof::Unknown,
-            built: false,
-            source: None,
-            patches: Vec::new(),
+            built: None,
+            made: None,
             repository: None,
             commit: None,
             supplier: None,
-            needs: None,
+            needs: Vec::new(),
+            told: Told::Unknown,
             missing: Vec::new(),
             withheld: false,
         }
@@ -164,45 +255,68 @@ impl Component {
     /// How it came here, in sentences.
     fn story(&self) -> String {
         let by = match self.kind {
-            Kind::Ferro => "Precompiled file",
-            Kind::Formula => "Compiled by Homebrew",
-            Kind::Cask => "Published by its vendor",
+            Kind::Ferro | Kind::Cask => "File published ready to use",
+            // Others publish packages too.
+            Kind::Formula if self.supplier.is_some() => "Compiled by Homebrew",
+            Kind::Formula => "Package published compiled",
         };
         let mut text = match (self.built, self.proof) {
-            (true, Proof::Verified) => {
+            (Some(true), Proof::Verified) => {
                 "Built from source on the machine by FERRO; the address and the SHA-256, \
                  checked before the build, are those of the sources."
                     .to_owned()
             }
-            (true, _) => "Compiled from source on the machine by Homebrew; the address and the \
+            (Some(true), _) => {
+                "Compiled from source on the machine by Homebrew; the address and the \
                           SHA-256, if any, are those of the sources, as Homebrew noted them."
-                .to_owned(),
-            (false, Proof::Verified) => format!(
+                    .to_owned()
+            }
+            (None, proof) => {
+                let noted = match proof {
+                    Proof::Unknown => "",
+                    _ => " Homebrew noted the address and the SHA-256 given.",
+                };
+                format!("How it was installed is not recorded.{noted}")
+            }
+            (Some(false), Proof::Verified) => format!(
                 "{by}, downloaded by FERRO, which checked its SHA-256 before installing it."
             ),
-            (false, Proof::Noted) => format!(
-                "{by}, installed by Homebrew, which noted the address and the SHA-256 given."
+            (Some(false), Proof::Noted) => format!(
+                "{by}, installed by Homebrew, which noted the address and the SHA-256, if any."
             ),
-            (false, Proof::Received) => format!(
+            (Some(false), Proof::Received) => format!(
                 "{by}, downloaded by FERRO; no SHA-256 is published for it: the one given, if \
                  any, is that of the file received."
             ),
-            (false, Proof::Unknown) => {
+            (Some(false), Proof::Unknown) => {
                 format!("{by}; what was downloaded to install it is not recorded.")
             }
         };
         let _ = write!(text, " Formula: {}.", self.origin);
-        let shown = |remote: &Remote| match &remote.sha256 {
-            Some(sha256) => format!("{} (SHA-256 {sha256})", remote.url),
-            None => remote.url.clone(),
-        };
-        if let Some(source) = &self.source {
-            let _ = write!(text, " Compiled from {}", shown(source));
-            if !self.patches.is_empty() {
-                let patches: Vec<String> = self.patches.iter().map(shown).collect();
-                let _ = write!(text, ", changed by {}", patches.join(", "));
-            }
-            text.push('.');
+        if let Some(made) = &self.made {
+            made.story(&mut text);
+        }
+        if self.url.as_deref().is_some_and(is_repository) {
+            text.push_str(
+                match self.url.as_deref().and_then(|url| url.split_once('@')) {
+                    Some((_, at)) if !at.starts_with("refs/heads/") => {
+                        " It was taken from a repository, at the point given."
+                    }
+                    _ => " It was taken from a repository, whose commit is not recorded.",
+                },
+            );
+        }
+        match self.told {
+            Told::Direct => {}
+            Told::All => text.push_str(
+                " Its record, an old one, does not tell what it needs itself from what these \
+                 packages need: only what no other explains is linked to it.",
+            ),
+            Told::Published => text.push_str(
+                " Its record does not say what it needs: this is what the catalog of Homebrew \
+                 says of the version published now.",
+            ),
+            Told::Unknown => text.push_str(" What it needs is not recorded."),
         }
         if let Some(commit) = &self.commit {
             let _ = write!(
@@ -211,10 +325,16 @@ impl Component {
             );
         }
         if self.withheld {
-            text.push_str(" An address that is not public was left out.");
+            text.push_str(" What is not public, or names the user, was left out.");
         }
         text
     }
+}
+
+/// Whether an address, as SPDX writes it, is that of a repository (`git+https://…`).
+fn is_repository(address: &str) -> bool {
+    let scheme = address.split_once("://").map_or("", |(scheme, _)| scheme);
+    scheme.contains('+')
 }
 
 /// All that is in a document.
@@ -226,7 +346,14 @@ struct Inventory {
     platform: String,
     /// `2026-12-23T12:00:00Z`.
     created: String,
+    /// What the document does not have, when it is known not to be complete.
+    lacks: Option<&'static str>,
 }
+
+/// There is another Homebrew, which is not in the document.
+const ASIDE: &str = "This machine has a Homebrew whose packages are not in this list.";
+const NOT_ASKED: &str = "FERRO is set not to look at the packages of Homebrew: whether this \
+    machine has any is not said here.";
 
 /// What names the user, and must not be told.
 #[derive(Default)]
@@ -242,50 +369,66 @@ impl Private {
             home: home
                 .map(|h| h.display().to_string())
                 .filter(|h| h.len() > 1),
-            login: std::env::var("USER")
-                .ok()
-                .filter(|u| u.len() > 2 && u != "root"),
+            login: report::login(),
         }
     }
 
+    /// Whether `text` names the user, as `ferro doctor --report` looks for it.
     fn names(&self, text: &str) -> bool {
-        let mut words = text.split(|c| !crate::report::in_name(c));
+        // `@ada` is a name too, in an address.
+        let text = text.replace('@', "/");
+        let login = |login: &String| report::replace_word(&text, login, "") != text;
         self.home.as_ref().is_some_and(|home| text.contains(home))
-            || (self.login.as_deref()).is_some_and(|login| words.any(|word| word == login))
+            || self.login.as_ref().is_some_and(login)
     }
 
     /// Whether anyone may read `url`. `known`: it comes from FERRO's registry or from
-    /// Homebrew's, which are public.
+    /// Homebrew's, which are public. Of another, only what looks like an address of
+    /// everyone's is told: a server that belongs to someone can have any name.
     fn may_tell(&self, url: &str, known: bool) -> bool {
         let Some((scheme, rest)) = url.split_once("://") else {
             return false;
         };
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
         let host = ferro_security::url_host(url).unwrap_or_default();
-        let last = host.rsplit('.').next().unwrap_or_default();
-        let inside = [
-            "local",
-            "localhost",
-            "localdomain",
-            "internal",
-            "intranet",
-            "lan",
-            "home",
-            "corp",
-            "private",
-        ];
-        matches!(scheme, "https" | "http" | "ftp" | "git")
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let labels: Vec<&str> = host.split('.').collect();
+        let last = labels.last().copied().unwrap_or_default();
+        let inside = |label: &&str| INSIDE.contains(label);
+        matches!(scheme, "https" | "http" | "ftp" | "git" | "svn")
             && !url.contains(|c: char| c.is_whitespace() || c.is_control())
             && !authority.contains('@')
-            && host.contains('.')
+            && labels.len() > 1
             // An address in numbers is a machine, not a publisher.
             && !last.bytes().all(|b| b.is_ascii_digit())
             && !host.starts_with('[')
-            && !inside.contains(&last)
-            // `?token=…`
-            && (known || !(url.contains('?') || self.names(url)))
+            && !inside(&last)
+            && (known
+                || !(labels.iter().any(inside)
+                    || host == "home.arpa"
+                    || host.ends_with(".home.arpa")
+                    || host.ends_with(".ts.net")
+                    // `server:8443`
+                    || authority.contains(':')
+                    // `?token=…`
+                    || url.contains('?')
+                    || self.names(url)))
     }
 }
+
+/// Parts of the names of servers that only those inside a network can reach.
+const INSIDE: [&str; 10] = [
+    "local",
+    "localhost",
+    "localdomain",
+    "internal",
+    "intranet",
+    "intra",
+    "lan",
+    "home",
+    "corp",
+    "private",
+];
 
 /// What a cask was installed from, as FERRO downloaded it: Homebrew's own record, which
 /// FERRO writes too, does not say.
@@ -295,6 +438,9 @@ struct CaskRecord {
     /// When it was installed, as its receipt says.
     time: Option<i64>,
     url: Option<String>,
+    /// What was taken, when it is a repository.
+    #[serde(default)]
+    vcs: Option<Vcs>,
     sha256: Option<String>,
     /// Homebrew published a SHA-256 to compare it with.
     verified: bool,
@@ -302,12 +448,18 @@ struct CaskRecord {
     description: String,
 }
 
-/// A package and what it needs, by name, before the places are known.
+/// A package and what it needs, before the places are known.
 struct Found {
+    /// That of the graph (`homebrew/jq`), for the version the others use; those kept
+    /// beside have their version after it.
+    id: String,
     component: Component,
-    needs: Option<Vec<(Kind, String)>>,
-    /// The version the others use.
-    active: bool,
+    /// By the same ids.
+    needs: Vec<String>,
+}
+
+fn beside(id: &str, version: &str) -> String {
+    format!("{id} {version}")
 }
 
 /// Whether `document` is a bill of materials `ferro sbom` wrote: only such a file is
@@ -358,18 +510,40 @@ impl Ferro {
         }
         let private = Private::current();
         let mut found = self.sbom_ours(&private)?;
-        let mut passed_over = None;
-        if self.brew_enabled() {
+        let mut graph = graph::own(&self.db.all_installed()?);
+        let mut passed_over = Vec::new();
+        let mut lacks = None;
+        // No package of Homebrew runs on some systems.
+        let place = match self.brew_enabled().then(|| self.brew_place()) {
+            Some(Err(Error::NoHomebrew)) => None,
+            Some(place) => Some(place?),
+            None => {
+                lacks = Some(NOT_ASKED);
+                None
+            }
+        };
+        if let Some(place) = place {
+            let prefix = &place.prefix;
+            passed_over = self.brew_aside(&place);
             // Asked for by name, or taken care of by FERRO.
             if !names.is_empty() || self.brew_adopted()? {
-                let prefix = self.brew_place()?.prefix;
-                self.sbom_formulas(&prefix, &private, &mut found);
-                self.sbom_casks(&prefix, &private, &mut found)?;
-            } else {
-                let place = self.brew_place()?;
-                let theirs = !place.prefix.names().is_empty() || !self.cask_list()?.is_empty();
-                passed_over = theirs.then(|| place.prefix.root().to_path_buf());
+                graph = graph.and(self.sbom_theirs(prefix, &private, &mut found)?);
+            } else if !prefix.names().is_empty() || !self.cask_list()?.is_empty() {
+                let root = prefix.root();
+                let why = format!(
+                    "FERRO does not take care of it (`ferro config set homebrew.prefix {}`)",
+                    root.display()
+                );
+                passed_over.insert(0, (root.to_path_buf(), why));
             }
+            if !passed_over.is_empty() {
+                lacks = Some(ASIDE);
+            }
+        }
+        // Those named are all there.
+        if !names.is_empty() {
+            passed_over.clear();
+            lacks = None;
         }
         found.sort_by(|a, b| {
             let key = |f: &Found| (f.component.kind, f.component.name.clone());
@@ -380,7 +554,7 @@ impl Ferro {
         });
         let named = names
             .iter()
-            .map(|name| self.sbom_named(name, &found))
+            .map(|name| self.sbom_named(name, &found, &graph))
             .collect::<Result<Vec<_>, _>>()?;
         let named = (!names.is_empty()).then(|| named.into_iter().flatten().collect());
         let (components, tops) = settle(found, named);
@@ -390,6 +564,7 @@ impl Ferro {
             created: created.replacen(' ', "T", 1).replace(" UTC", "Z"),
             components,
             tops,
+            lacks,
         };
         let document = match format {
             SbomFormat::Spdx => spdx::document(&inventory),
@@ -407,46 +582,57 @@ impl Ferro {
         })
     }
 
-    /// The places of the package called `text`, in all its versions; or of one version,
-    /// `node@22.11.0`.
-    fn sbom_named(&self, text: &str, found: &[Found]) -> Result<Vec<usize>, Error> {
-        let places = |kind: Kind, name: &str| -> Vec<usize> {
-            let is = |c: &Component| {
-                let version = c.version.as_deref().unwrap_or_default();
-                c.kind == kind && (c.name == name || format!("{}@{version}", c.name) == name)
-            };
+    /// The places of the package called `text`, by any of its names, in all its versions;
+    /// or of one version, `node@22.11.0`.
+    fn sbom_named(&self, text: &str, found: &[Found], graph: &Graph) -> Result<Vec<usize>, Error> {
+        let places = |wanted: &dyn Fn(&Component) -> bool| -> Vec<usize> {
             let all = found.iter().enumerate();
-            all.filter(|(_, f)| is(&f.component))
+            all.filter(|(_, f)| wanted(&f.component))
                 .map(|(i, _)| i)
                 .collect()
         };
-        let name = text.strip_prefix("homebrew/");
-        if name.is_none() {
-            let ours = places(Kind::Ferro, text);
-            if !ours.is_empty() {
-                return Ok(ours);
-            }
+        let all_of = |id: &str| {
+            let known = found.iter().find(|f| f.id == id).map(|f| &f.component);
+            known.map(|k| places(&|c| (c.kind, &c.name) == (k.kind, &k.name)))
+        };
+        // FERRO's own first, then the exact name of a version.
+        if let Some(ours) = all_of(text) {
+            return Ok(ours);
         }
-        if self.brew_enabled() {
-            let name = name.unwrap_or(text);
-            let cask = name.strip_prefix("cask/");
-            if cask.is_none() {
-                let name = name.strip_prefix("core/").unwrap_or(name);
-                // Under another name, maybe.
-                let there = self.brew_installed(name)?.map(|p| p.keg.name);
-                let theirs = places(Kind::Formula, there.as_deref().unwrap_or(name));
-                if !theirs.is_empty() {
-                    return Ok(theirs);
+        let (short, theirs) = match text.strip_prefix("homebrew/") {
+            Some(short) => (short.strip_prefix("cask/").unwrap_or(short), true),
+            None => (text, false),
+        };
+        let version = |ours: bool| {
+            places(&|c| {
+                let version = c.version.as_deref().unwrap_or_default();
+                (c.kind == Kind::Ferro) == ours && format!("{}@{version}", c.name) == short
+            })
+        };
+        let mut found = match theirs {
+            true => Vec::new(),
+            false => version(true),
+        };
+        if found.is_empty() {
+            let id = self.graph_id(graph, text);
+            found = id
+                .as_ref()
+                .ok()
+                .and_then(|id| all_of(id))
+                .unwrap_or_default();
+            if found.is_empty() && self.brew_enabled() {
+                found = version(false);
+            }
+            if found.is_empty() {
+                // Refused; or one that others need, and that is not there.
+                id?;
+                return Err(BrewError::NotInstalled {
+                    name: text.to_owned(),
                 }
-            }
-            if let Some(cask) = self.cask_installed(cask.unwrap_or(name))? {
-                return Ok(places(Kind::Cask, &cask.token));
+                .into());
             }
         }
-        Err(BrewError::NotInstalled {
-            name: text.to_owned(),
-        }
-        .into())
+        Ok(found)
     }
 
     // ----- What is installed -------------------------------------------------------------
@@ -454,61 +640,69 @@ impl Ferro {
     fn sbom_ours(&self, private: &Private) -> Result<Vec<Found>, Error> {
         let active = self.db.all_installed()?.into_iter().map(|p| (p, true));
         let kept = self.db.all_kept()?.into_iter().map(|p| (p, false));
-        let found = active.chain(kept).map(|(package, active)| Found {
-            component: ours(&package, private),
-            needs: Some(
-                (package.dependencies.into_iter())
-                    .map(|name| (Kind::Ferro, name))
-                    .collect(),
-            ),
-            active,
+        let found = active.chain(kept).map(|(package, active)| {
+            let mut component = ours(&package, private);
+            component.told = Told::Direct;
+            let needs = graph::requirements(&package).into_iter();
+            Found {
+                component,
+                needs: needs.map(|(_, wanted)| wanted.name.to_string()).collect(),
+                id: match active {
+                    true => package.name,
+                    false => beside(&package.name, &package.version),
+                },
+            }
         });
         Ok(found.collect())
     }
 
-    fn sbom_formulas(&self, prefix: &Prefix, private: &Private, found: &mut Vec<Found>) {
-        for package in prefix.all() {
-            let others: Vec<Keg> = (package.others.iter())
-                .map(|version| prefix.keg(&package.keg.name, version))
-                .collect();
-            let mut versions = vec![(package, true)];
-            for keg in others {
+    /// Adds the packages of Homebrew to `found`, with the links of `ferro graph`, which is
+    /// returned.
+    fn sbom_theirs(
+        &self,
+        prefix: &Prefix,
+        private: &Private,
+        found: &mut Vec<Found>,
+    ) -> Result<Graph, Error> {
+        let (installed, casks) = (prefix.all(), self.cask_list()?);
+        let index = self.brew_known()?;
+        let names = Names::new(prefix, index.as_ref(), &installed, &casks)?;
+        let mut others = Vec::new();
+        for package in &installed {
+            for version in &package.others {
+                let keg = prefix.keg(&package.keg.name, version);
                 let receipt = keg.receipt().unwrap_or_default();
-                let other = Installed {
+                others.push(Installed {
                     keg,
                     receipt,
                     linked: false,
                     pinned: None,
                     others: Vec::new(),
-                };
-                versions.push((other, false));
-            }
-            for (package, active) in versions {
-                let recorded = self.brew_archive(&package.keg, &package.receipt);
-                let known = package.receipt.as_value();
-                let known = known
-                    .get("runtime_dependencies")
-                    .is_some_and(Value::is_array);
-                let needs = || {
-                    let names = prefix.direct_dependencies(&package).into_iter();
-                    names.map(|name| (Kind::Formula, name)).collect()
-                };
-                found.push(Found {
-                    component: formula(&package, recorded, private),
-                    needs: known.then(needs),
-                    active,
                 });
             }
         }
-    }
-
-    fn sbom_casks(
-        &self,
-        prefix: &Prefix,
-        private: &Private,
-        found: &mut Vec<Found>,
-    ) -> Result<(), Error> {
-        for installed in self.cask_list()? {
+        let id = |package: &Installed| format!("homebrew/{}", package.keg.name);
+        let mut all: Vec<_> = installed.iter().map(|p| (id(p), p)).collect();
+        all.extend(others.iter().map(|p| (beside(&id(p), &p.keg.version), p)));
+        let (told, links) = graph::needs(&names, &all, &casks)?;
+        let mut needs: HashMap<String, Vec<String>> = HashMap::new();
+        for link in links {
+            needs.entry(link.from).or_default().push(link.to);
+        }
+        let mut add = |id: String, mut component: Component| {
+            component.told = told.get(&id).copied().unwrap_or(Told::Unknown);
+            let needs = needs.remove(&id).unwrap_or_default();
+            found.push(Found {
+                id,
+                component,
+                needs,
+            });
+        };
+        for (id, package) in &all {
+            let recorded = self.brew_archive(&package.keg, &package.receipt);
+            add(id.clone(), formula(package, recorded, private));
+        }
+        for installed in &casks {
             let record = std::fs::read(self.cask_record(&installed.token))
                 .ok()
                 .and_then(|text| serde_json::from_slice::<CaskRecord>(&text).ok())
@@ -517,36 +711,13 @@ impl Ferro {
                         && installed.version.as_ref() == Some(&record.version)
                 });
             let metadata = prefix.root().join("Caskroom").join(&installed.token);
-            let receipt = Receipt::read(&metadata.join(".metadata"));
-            let receipt = receipt.map(|receipt| receipt.as_value());
-            let needs = (receipt.as_ref())
-                .and_then(|receipt| receipt.get("runtime_dependencies")?.as_object())
-                .map(|needs| {
-                    let mut names = Vec::new();
-                    for (kind, key) in [(Kind::Cask, "cask"), (Kind::Formula, "formula")] {
-                        let items = needs.get(key).and_then(Value::as_array);
-                        for item in items.into_iter().flatten() {
-                            if item.get("declared_directly") == Some(&Value::Bool(false)) {
-                                continue;
-                            }
-                            let full = item.get("full_name").unwrap_or(item).as_str();
-                            let name = full.and_then(|full| full.rsplit('/').next());
-                            names.extend(name.map(|name| match kind {
-                                Kind::Formula => (kind, prefix.current_name(name.to_owned())),
-                                _ => (kind, name.to_owned()),
-                            }));
-                        }
-                    }
-                    names
-                });
+            let receipt = Receipt::read(&metadata.join(".metadata")).unwrap_or_default();
             let written = written::of_cask(prefix, &installed.token);
-            found.push(Found {
-                component: cask(&installed, record, written, private),
-                needs,
-                active: true,
-            });
+            let mut component = cask(installed, record, written, private);
+            component.asked = receipt.says("installed_on_request");
+            add(format!("homebrew/cask/{}", installed.token), component);
         }
-        Ok(())
+        graph::homebrew(&names, &installed, &casks)
     }
 
     // ----- What a cask was installed from ------------------------------------------------
@@ -560,10 +731,17 @@ impl Ferro {
     /// materials says it does not know.
     pub(crate) fn cask_remember(&self, cask: &CaskEntry, digest: Option<&str>) {
         let installed = self.cask_installed(&cask.token).ok().flatten();
+        let specs = &cask.url_specs;
         let record = CaskRecord {
             version: cask.version.clone(),
             time: installed.and_then(|installed| installed.time),
             url: cask.urls.first().cloned(),
+            vcs: specs.branch.is_some().then(|| Vcs {
+                tool: "git".to_owned(),
+                branch: specs.branch.clone(),
+                path: specs.only_path.clone(),
+                ..Vcs::default()
+            }),
             sha256: digest.map(str::to_owned),
             verified: cask.sha256.is_some(),
             homepage: cask.homepage.clone(),
@@ -600,16 +778,34 @@ impl Component {
         self.withheld = true;
         None
     }
+
+    /// The same, with what was taken of a repository.
+    fn told_all(&mut self, private: &Private, remote: Remote, known: bool) -> Option<Remote> {
+        let told =
+            private.may_tell(&remote.url, known) && (known || !private.names(&remote.address()));
+        self.withheld |= !told;
+        told.then_some(remote)
+    }
+
+    /// The same for a text.
+    fn said(&mut self, private: &Private, text: Option<String>, known: bool) -> Option<String> {
+        let text = text.as_deref().and_then(some)?;
+        if known || !private.names(&text) {
+            return Some(text);
+        }
+        self.withheld = true;
+        None
+    }
 }
 
 fn ours(package: &InstalledPackage, private: &Private) -> Component {
     let provenance = Provenance::of(package);
     let known = package.registry == OFFICIAL_REGISTRY;
     let mut c = Component::new(Kind::Ferro, &package.name, Some(&package.version));
-    c.description = some(&package.description);
+    c.description = c.said(private, Some(package.description.clone()), known);
     c.homepage = c.told(private, package.homepage.clone(), known);
-    c.license = package.license.as_deref().and_then(some);
-    c.asked = package.explicit;
+    c.license = c.said(private, package.license.clone(), known);
+    c.asked = Some(package.explicit);
     // The name of another registry is the user's own.
     c.origin = match package.registry.as_str() {
         OFFICIAL_REGISTRY => "the registry of FERRO",
@@ -626,7 +822,7 @@ fn ours(package: &InstalledPackage, private: &Private) -> Component {
     ));
     c.sha256 = Some(package.sha256.clone());
     c.proof = Proof::Verified;
-    c.built = package.built;
+    c.built = Some(package.built);
     c.repository = c.told(private, provenance.repository, known);
     c.commit = provenance.attestation.and_then(|a| a.commit);
     c
@@ -653,48 +849,100 @@ fn tap(c: &mut Component, tap: Option<&str>, own: &str, private: &Private) {
 fn formula(package: &Installed, recorded: Option<Remote>, private: &Private) -> Component {
     const OWN: &str = "homebrew/core";
     let Installed { keg, receipt, .. } = package;
-    let written = written::of_keg(&keg.path);
+    let written = written::of_keg(&keg.path, receipt);
     let mut c = Component::new(Kind::Formula, &keg.name, Some(&keg.version));
-    let source = receipt.tap();
-    let known = source.as_deref() == Some(OWN);
-    tap(&mut c, source.as_deref(), OWN, private);
-    c.description = written.description;
+    let from = receipt.tap();
+    let known = from.as_deref() == Some(OWN);
+    tap(&mut c, from.as_deref(), OWN, private);
+    c.description = c.said(private, written.description, known);
     c.homepage = c.told(private, written.homepage, known);
-    c.license = written.license;
-    c.asked = receipt.on_request();
-    c.built = !receipt.poured_from_bottle();
-    c.source = written.source.and_then(|source| {
-        let url = c.told(private, Some(source.url), known)?;
-        Some(Remote { url, ..source })
-    });
+    c.license = c.said(private, written.license, known);
+    c.asked = receipt.says("installed_on_request");
+    c.built = receipt.says("poured_from_bottle").map(|poured| !poured);
+    let mut made = Made {
+        recorded: written.source.is_some(),
+        defined: written.defined,
+        ..Made::default()
+    };
+    let source = written.source;
+    made.source = source.and_then(|source| c.told_all(private, source, known));
     for patch in written.patches {
-        if let Some(url) = c.told(private, Some(patch.url), known) {
-            c.patches.push(Remote { url, ..patch });
+        // What is left out is still counted.
+        let hidden = || "one that is not given here".to_owned();
+        let mut address = None;
+        let mut kind = patch.kind;
+        let name = match patch.origin {
+            // Written once in a loop: how many it stands for is not known.
+            Origin::Address(Remote { url: text, .. }) | Origin::File(text)
+                if text.contains("#{") =>
+            {
+                let text = match text.contains("://") {
+                    true => c.told(private, Some(text), known),
+                    false => c.said(private, Some(text), known),
+                };
+                let of = kind.take().map(|kind| format!(" ({kind})"));
+                let of = of.unwrap_or_default();
+                text.map_or_else(
+                    || format!("one or more{of} that are not given here"),
+                    |text| format!("one or more{of} whose names its formula computes, {text}"),
+                )
+            }
+            Origin::Address(remote) => {
+                address = c.told_all(private, remote, known);
+                address.as_ref().map_or_else(hidden, |r| r.url.clone())
+            }
+            Origin::File(file) => {
+                let file = c.said(private, Some(file), known);
+                let name = |file| format!("the file {file} of the source of its formula");
+                file.map_or_else(hidden, name)
+            }
+            Origin::Inside => "one written in its formula".to_owned(),
+            Origin::Unnamed => "one that Homebrew does not describe".to_owned(),
+        };
+        let mut resolves = Vec::new();
+        for id in patch.resolves {
+            resolves.extend(match id.contains("://") {
+                true => c.told(private, Some(id), known),
+                false => c.said(private, Some(id), known),
+            });
         }
+        made.patches.push(Patch {
+            name,
+            url: address.as_ref().map(|remote| remote.url.clone()),
+            sha256: address.and_then(|remote| remote.sha256),
+            kind,
+            resolves,
+            always: patch.always,
+        });
     }
-    let download = if c.built {
+    for name in written.resources {
+        made.resources.extend(c.said(private, Some(name), known));
+    }
+    let built = c.built == Some(true);
+    let download = if built {
         c.proof = Proof::Noted;
-        c.source.take()
+        made.source.take()
     } else if let Some(recorded) = recorded {
         c.proof = Proof::Verified;
         Some(recorded)
     } else {
         written.download.inspect(|_| c.proof = Proof::Noted)
     };
-    if !c.built && known {
+    if c.built == Some(false) && known {
         c.supplier = Some("Homebrew");
     }
     if let Some(download) = download {
-        let mirror = known && !c.built && !download.url.starts_with(BOTTLES);
+        let mirror = known && !built && !download.url.starts_with(BOTTLES);
+        c.sha256.clone_from(&download.sha256);
         c.url = match mirror {
             true => {
                 c.withheld = true;
                 None
             }
-            false => c.told(private, Some(download.url), known),
+            false => { c.told_all(private, download, known) }.map(|remote| remote.address()),
         };
-        c.sha256 = download.sha256;
     }
+    c.made = Some(made);
     c
 }
 
@@ -708,31 +956,35 @@ fn cask(
     let mut c = Component::new(Kind::Cask, &installed.token, installed.version.as_deref());
     let known = installed.tap.as_deref() == Some(OWN);
     tap(&mut c, installed.tap.as_deref(), OWN, private);
-    c.asked = installed.on_request;
+    c.built = Some(false);
     c.application = (installed.artifacts.iter()).any(|a| a.get("app").is_some());
-    let (homepage, url) = match record {
+    let (description, homepage, download) = match record {
         Some(record) => {
-            c.description = some(&record.description);
-            c.sha256 = record.sha256;
             c.proof = match record.verified {
                 true => Proof::Verified,
                 false => Proof::Received,
             };
-            (some(&record.homepage), record.url)
+            let download = record.url.map(|url| Remote {
+                url,
+                sha256: record.sha256,
+                vcs: record.vcs,
+            });
+            (Some(record.description), Some(record.homepage), download)
         }
         None => {
-            c.description = written.description;
-            let download = written.download;
-            if download.is_some() {
+            if written.download.is_some() {
                 c.proof = Proof::Noted;
             }
-            let (url, sha256) = download.map_or((None, None), |d| (Some(d.url), d.sha256));
-            c.sha256 = sha256;
-            (written.homepage, url)
+            (written.description, written.homepage, written.download)
         }
     };
-    c.homepage = c.told(private, homepage, known);
-    c.url = c.told(private, url, known);
+    c.description = c.said(private, description, known);
+    c.homepage = c.told(private, homepage.as_deref().and_then(some), known);
+    if let Some(download) = download {
+        c.sha256.clone_from(&download.sha256);
+        let download = c.told_all(private, download, known);
+        c.url = download.map(|remote| remote.address());
+    }
     c
 }
 
@@ -740,32 +992,31 @@ fn cask(
 /// they need are left. Also returns the places of the first ones: those named; else
 /// those asked for, and those nothing needs.
 fn settle(found: Vec<Found>, named: Option<Vec<usize>>) -> (Vec<Component>, Vec<usize>) {
-    let active: HashMap<(Kind, &str), usize> = (found.iter().enumerate())
-        .filter(|(_, f)| f.active)
-        .map(|(i, f)| ((f.component.kind, f.component.name.as_str()), i))
-        .collect();
+    let ids = found.iter().enumerate();
+    let ids: HashMap<&str, usize> = ids.map(|(i, f)| (f.id.as_str(), i)).collect();
     // What each needs: the places, and the names of what is not there.
-    let needs: Vec<Option<(BTreeSet<usize>, Vec<String>)>> = (found.iter().enumerate())
+    let needs: Vec<(BTreeSet<usize>, Vec<String>)> = (found.iter().enumerate())
         .map(|(i, f)| {
             let mut there = BTreeSet::new();
-            let mut missing = Vec::new();
-            for (kind, name) in f.needs.as_ref()? {
-                match active.get(&(*kind, name.as_str())) {
+            let mut missing = BTreeSet::new();
+            for id in &f.needs {
+                match ids.get(id.as_str()) {
                     Some(place) if *place == i => {}
                     Some(place) => drop(there.insert(*place)),
-                    None => missing.push(name.clone()),
+                    None => {
+                        let name = id.strip_prefix("homebrew/").unwrap_or(id);
+                        missing.insert(name.strip_prefix("cask/").unwrap_or(name).to_owned());
+                    }
                 }
             }
-            missing.sort();
-            missing.dedup();
-            Some((there, missing))
+            (there, missing.into_iter().collect())
         })
         .collect();
     let mut kept: BTreeSet<usize> = BTreeSet::new();
     let mut queue: Vec<usize> = named.clone().unwrap_or_else(|| (0..found.len()).collect());
     while let Some(i) = queue.pop() {
         if kept.insert(i) {
-            queue.extend(needs[i].iter().flat_map(|(there, _)| there));
+            queue.extend(&needs[i].0);
         }
     }
     let places: BTreeMap<usize, usize> = kept.iter().enumerate().map(|(n, i)| (*i, n)).collect();
@@ -791,19 +1042,14 @@ fn settle(found: Vec<Found>, named: Option<Vec<usize>>) -> (Vec<Component>, Vec<
             .find(|id| !ids.contains(id))
             .unwrap_or_default();
         ids.insert(c.id.clone());
-        if let Some((there, missing)) = needs {
-            c.needs = Some(
-                there
-                    .iter()
-                    .filter_map(|i| places.get(i).copied())
-                    .collect(),
-            );
-            c.missing = missing;
-        }
+        let (there, missing) = needs;
+        let there = there.iter().filter_map(|i| places.get(i).copied());
+        c.needs = there.collect();
+        c.missing = missing;
         components.push(c);
     }
     let needed: BTreeSet<usize> = (components.iter())
-        .flat_map(|c| c.needs.iter().flatten().copied())
+        .flat_map(|c| c.needs.iter().copied())
         .collect();
     let tops = match named {
         Some(named) => {
@@ -811,7 +1057,7 @@ fn settle(found: Vec<Found>, named: Option<Vec<usize>>) -> (Vec<Component>, Vec<
             named.into_iter().collect()
         }
         None => (0..components.len())
-            .filter(|i| components[*i].asked || !needed.contains(i))
+            .filter(|i| components[*i].asked == Some(true) || !needed.contains(i))
             .collect(),
     };
     (components, tops)
