@@ -113,15 +113,17 @@ impl Ferro {
         if !self.brew_enabled() {
             return Err(Error::HomebrewDisabled);
         }
-        let version = match self.platform.os {
-            Os::Linux => None,
-            Os::Macos => std::process::Command::new("/usr/bin/sw_vers")
-                .arg("-productVersion")
-                .output()
-                .ok()
-                .and_then(|output| String::from_utf8(output.stdout).ok()),
-        };
-        Tag::of(self.platform, version.as_deref()).ok_or(Error::NoHomebrew)
+        Tag::of(self.platform, self.macos_version().as_deref()).ok_or(Error::NoHomebrew)
+    }
+
+    pub(crate) fn macos_version(&self) -> Option<String> {
+        if self.platform.os == Os::Linux {
+            return None;
+        }
+        let output = std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output();
+        String::from_utf8(output.ok()?.stdout).ok()
     }
 
     fn brew_directory(&self) -> PathBuf {
@@ -499,7 +501,7 @@ impl Ferro {
     }
 
     /// Puts back in order what an interruption left.
-    fn brew_recover(&self, place: &Place) -> Result<(), Error> {
+    pub(crate) fn brew_recover(&self, place: &Place) -> Result<(), Error> {
         for recovered in pour::recover(&place.prefix)? {
             tracing::warn!(
                 "an operation on {} had been interrupted: {}",
@@ -812,13 +814,12 @@ impl Ferro {
         }
         let going: Vec<String> = packages.iter().map(|p| p.keg.name.clone()).collect();
         if !force {
+            let casks = self.cask_list()?;
             for name in &going {
-                let needed_by: Vec<String> = place
-                    .prefix
-                    .dependents(name)
-                    .into_iter()
-                    .filter(|d| !going.contains(d))
-                    .collect();
+                let mut needed_by = place.prefix.dependents(name);
+                needed_by.retain(|d| !going.contains(d));
+                let casks = casks.iter().filter(|c| c.dependencies.contains(name));
+                needed_by.extend(casks.map(|c| c.token.clone()));
                 if !needed_by.is_empty() {
                     return Err(Error::BrewNeeded {
                         name: name.clone(),

@@ -241,10 +241,15 @@ impl Output {
         }
     }
 
+    /// Whether there is a terminal to ask questions on.
+    pub fn can_ask(&self) -> bool {
+        !self.json && std::io::stdin().is_terminal()
+    }
+
     /// A yes/no question on the terminal; `false` when there is no terminal to ask.
     pub fn ask(&self, question: &str) -> bool {
         use std::io::BufRead;
-        if self.json || !std::io::stdin().is_terminal() {
+        if !self.can_ask() {
             return false;
         }
         eprint!("{question} [y/N] ");

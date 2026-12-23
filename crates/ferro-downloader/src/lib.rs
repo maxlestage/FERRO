@@ -13,7 +13,8 @@ use std::time::Duration;
 use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
 use reqwest::StatusCode;
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, ETAG, IF_NONE_MATCH, RANGE,
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, ETAG,
+    IF_NONE_MATCH, RANGE,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +72,8 @@ pub struct Ask<'a> {
     pub etag: Option<&'a str>,
     /// Accept a file compressed for the way: `compressed` says if it was.
     pub gzip: bool,
+    /// What else to say (`User-Agent`, `Referer`), by name.
+    pub headers: &'a [(&'a str, String)],
 }
 
 /// The answer to an [`Ask`].
@@ -82,7 +85,20 @@ pub enum Answer {
         file: Downloaded,
         etag: Option<String>,
         compressed: bool,
+        /// Where it came from in the end, its redirections followed.
+        from: String,
+        /// How the server presents it (`Content-Disposition`), which can name the file.
+        disposition: Option<String>,
     },
+}
+
+/// What the headers of an answer say.
+#[derive(Debug)]
+struct Said {
+    etag: Option<String>,
+    compressed: bool,
+    from: String,
+    disposition: Option<String>,
 }
 
 /// Homebrew's packages are public, but their server wants a token; this is the one it
@@ -213,7 +229,7 @@ impl Downloader {
             fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
         }
         let mut attempt = 0;
-        let (etag, compressed) = loop {
+        let said = loop {
             match self
                 .runtime
                 .block_on(self.attempt(url, ask, &part, progress))
@@ -251,20 +267,22 @@ impl Downloader {
                 bytes,
                 sha256,
             },
-            etag,
-            compressed,
+            etag: said.etag,
+            compressed: said.compressed,
+            from: said.from,
+            disposition: said.disposition,
         })
     }
 
-    /// One request: continues the `.part` file when there is one. Returns the `ETag`
-    /// of the file and whether it is compressed; `None` when it did not change.
+    /// One request: continues the `.part` file when there is one. Returns what its
+    /// answer says; `None` when the file did not change.
     async fn attempt(
         &self,
         url: &str,
         ask: &Ask<'_>,
         part: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<Option<(Option<String>, bool)>, Failure> {
+    ) -> Result<Option<Said>, Failure> {
         let network = |e: reqwest::Error| {
             // The redirect policy's refusal travels inside the error.
             let mut source: Option<&dyn std::error::Error> = Some(&e);
@@ -301,14 +319,21 @@ impl Downloader {
         if ask.gzip {
             request = request.header(ACCEPT_ENCODING, "gzip");
         }
+        for (name, value) in ask.headers {
+            request = request.header(*name, value);
+        }
         let mut response = request.send().await.map_err(network)?;
         let status = response.status();
         let header = |name| {
             let value = response.headers().get(name)?;
             value.to_str().ok().map(str::to_owned)
         };
-        let etag = header(ETAG);
-        let compressed = header(CONTENT_ENCODING).is_some_and(|e| e.eq_ignore_ascii_case("gzip"));
+        let said = Said {
+            etag: header(ETAG),
+            compressed: header(CONTENT_ENCODING).is_some_and(|e| e.eq_ignore_ascii_case("gzip")),
+            from: response.url().to_string(),
+            disposition: header(CONTENT_DISPOSITION),
+        };
         let (mut received, mut file) = match status {
             StatusCode::NOT_MODIFIED if ask.etag.is_some() => return Ok(None),
             // The server continues where the file stops.
@@ -364,7 +389,7 @@ impl Downloader {
                 message: "the connection closed before the end of the file".to_owned(),
             }));
         }
-        Ok(Some((etag, compressed)))
+        Ok(Some(said))
     }
 }
 

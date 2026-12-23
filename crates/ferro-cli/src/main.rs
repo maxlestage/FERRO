@@ -3,6 +3,7 @@
 
 mod args;
 mod brew;
+mod cask;
 mod general;
 mod here;
 mod output;
@@ -443,7 +444,7 @@ fn own(
                 out.upgraded(&upgraded, &plan);
             }
         }
-        Command::Brew { command } => return brew::run(ferro, command, out),
+        Command::Brew { kind, command } => return brew::run(ferro, command, kind, out),
         Command::Pin { package } => {
             let (name, version) = ferro.pin(package)?;
             if out.json {

@@ -79,7 +79,8 @@ impl Ferro {
         }
         let place = self.brew_place()?;
         Ok(!self.config.homebrew.prefix.is_empty()
-            || (place.is_private(&self.paths.root) && !place.prefix.names().is_empty()))
+            || (place.is_private(&self.paths.root)
+                && (!place.prefix.names().is_empty() || !self.cask_list()?.is_empty())))
     }
 
     /// Takes care of the packages of Homebrew where they are.
@@ -96,6 +97,9 @@ impl Ferro {
     /// from: it says so (`homebrew/jq`), Homebrew's is installed already, or FERRO's
     /// registries do not have it.
     pub fn brew_takes(&self, text: &str) -> Result<Option<String>, Error> {
+        if text.starts_with("homebrew/cask/") {
+            return Ok(Some(text.to_owned()));
+        }
         if let Some(name) = text.strip_prefix("homebrew/") {
             return Ok(Some(name.to_owned()));
         }
@@ -115,7 +119,7 @@ impl Ferro {
             return Ok(None);
         }
         Ok(match self.brew_index()?.resolve(text)? {
-            Lookup::Unknown => None,
+            Lookup::Unknown if !self.cask_has(text)? => None,
             _ => Some(text.to_owned()),
         })
     }

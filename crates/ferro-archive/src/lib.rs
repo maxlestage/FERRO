@@ -112,20 +112,8 @@ pub fn extract(
     destination: &Path,
     options: &Options,
 ) -> Result<Summary, ArchiveError> {
-    fs::create_dir_all(destination).map_err(|e| io_error("create", destination, e))?;
-    let root = destination
-        .canonicalize()
-        .map_err(|e| io_error("open", destination, e))?;
     let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
-    let mut extractor = Extractor {
-        root,
-        options: *options,
-        entries: 0,
-        summary: Summary::default(),
-        directories: HashSet::new(),
-        written: HashSet::new(),
-        buffer: vec![0; 64 * 1024],
-    };
+    let mut extractor = Extractor::new(destination, options)?;
     match format {
         ArchiveFormat::TarGz => {
             extractor.tar(flate2::read::MultiGzDecoder::new(file), "tar.gz")?;
@@ -135,6 +123,80 @@ pub fn extract(
         ArchiveFormat::Binary => return Err(ArchiveError::NotAnArchive),
     }
     Ok(extractor.summary)
+}
+
+/// Extracts an archive `.tar` that is not compressed, or whose content is read as it is
+/// decompressed, into the directory `destination`, created if needed.
+pub fn extract_tar(
+    archive: impl Read,
+    destination: &Path,
+    options: &Options,
+) -> Result<Summary, ArchiveError> {
+    let mut extractor = Extractor::new(destination, options)?;
+    extractor.tar(archive, "tar")?;
+    Ok(extractor.summary)
+}
+
+/// How a file is compressed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Compression {
+    Gzip,
+    Xz,
+}
+
+/// What a compressed file holds, whatever it is.
+pub fn decompress(archive: &Path, compression: Compression) -> Result<Box<dyn Read>, ArchiveError> {
+    let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
+    Ok(match compression {
+        Compression::Gzip => Box::new(flate2::read::MultiGzDecoder::new(file)),
+        Compression::Xz => Box::new(liblzma::read::XzDecoder::new(file)),
+    })
+}
+
+/// An entry of an archive that is only looked at.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Listed {
+    pub path: PathBuf,
+    pub link: bool,
+}
+
+/// The entries of a `.zip`, for what another program will extract.
+pub fn list_zip(archive: &Path) -> Result<Vec<Listed>, ArchiveError> {
+    let corrupt = |e: zip::result::ZipError| ArchiveError::Corrupt {
+        format: "zip",
+        message: e.to_string(),
+    };
+    let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(corrupt)?;
+    (0..archive.len())
+        .map(|index| {
+            // Not decompressed: the method may be one that is not known here.
+            let entry = archive.by_index_raw(index).map_err(corrupt)?;
+            Ok(Listed {
+                path: PathBuf::from(entry.name().map_err(corrupt)?.into_owned()),
+                link: entry.is_symlink(),
+            })
+        })
+        .collect()
+}
+
+/// The entries of a `.tar`, see [`extract_tar`].
+pub fn list_tar(archive: impl Read) -> Result<Vec<Listed>, ArchiveError> {
+    let corrupt = |e: io::Error| ArchiveError::Corrupt {
+        format: "tar",
+        message: e.to_string(),
+    };
+    tar::Archive::new(archive)
+        .entries()
+        .map_err(corrupt)?
+        .map(|entry| {
+            let entry = entry.map_err(corrupt)?;
+            Ok(Listed {
+                path: entry.path().map_err(corrupt)?.into_owned(),
+                link: entry.header().entry_type().is_symlink(),
+            })
+        })
+        .collect()
 }
 
 /// Writes a `.tar.gz` holding each file of `entries` under its name: regular files
@@ -192,6 +254,22 @@ struct Extractor {
 }
 
 impl Extractor {
+    fn new(destination: &Path, options: &Options) -> Result<Extractor, ArchiveError> {
+        fs::create_dir_all(destination).map_err(|e| io_error("create", destination, e))?;
+        let root = destination
+            .canonicalize()
+            .map_err(|e| io_error("open", destination, e))?;
+        Ok(Extractor {
+            root,
+            options: *options,
+            entries: 0,
+            summary: Summary::default(),
+            directories: HashSet::new(),
+            written: HashSet::new(),
+            buffer: vec![0; 64 * 1024],
+        })
+    }
+
     /// Counts an entry and returns where it goes, relative to the destination; `None`
     /// when the stripped components are all it had.
     fn place(&mut self, raw: &Path) -> Result<Option<PathBuf>, ArchiveError> {
@@ -535,6 +613,39 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn an_archive_is_looked_at_before_another_program_opens_it() {
+        let entries = [
+            Entry::file("a/b", "b"),
+            Entry::symlink("a/c", "b"),
+            Entry::file("../d", ""),
+        ];
+        let listed = [("a/b", false), ("a/c", true), ("../d", false)].map(|(path, link)| Listed {
+            path: path.into(),
+            link,
+        });
+        let dir = TempDir::new("archive-list");
+        let path = dir.path().join("archive");
+        fs::write(&path, zip(&entries)).unwrap();
+        assert_eq!(list_zip(&path).unwrap(), listed);
+        for (bytes, compression) in [
+            (tar_gz(&entries), Compression::Gzip),
+            (tar_xz(&entries), Compression::Xz),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(
+                list_tar(decompress(&path, compression).unwrap()).unwrap(),
+                listed
+            );
+            let out = dir.path().join("out");
+            let tar = decompress(&path, compression).unwrap();
+            let error = extract_tar(tar, &out, &Options::default()).unwrap_err();
+            assert!(matches!(error, ArchiveError::UnsafePath(_)));
+            assert_eq!(fs::read_to_string(out.join("a/b")).unwrap(), "b");
+            fs::remove_dir_all(&out).unwrap();
+        }
     }
 
     #[test]

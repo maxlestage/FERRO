@@ -8,7 +8,7 @@ use ferro_brew::service::State;
 use ferro_brew::{BrewError, Lookup, survey};
 
 use crate::brew::today;
-use crate::{Error, Ferro, ServiceAction};
+use crate::{CaskOptions, CaskPlan, Error, Ferro, ServiceAction};
 
 /// A line of a Brewfile that is not as it asks.
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -24,6 +24,8 @@ pub struct BundleGap {
 pub struct BundleNeeds {
     /// To install, or to upgrade.
     pub packages: Vec<String>,
+    /// The same for the applications, each with its own places.
+    pub casks: Vec<(String, Vec<(String, String)>)>,
     pub gaps: Vec<BundleGap>,
     /// Commands of the shell its author wants run: line, package, command.
     pub commands: Vec<(usize, String, String)>,
@@ -160,15 +162,50 @@ impl Ferro {
             }
         }
         for cask in &file.casks {
-            let there = self
-                .brew_place()?
-                .prefix
-                .root()
-                .join("Caskroom")
-                .join(&cask.token)
-                .is_dir();
-            if !there {
-                gap(cask.line, format!("the application {}", cask.token), false);
+            let token = &cask.token;
+            if cask
+                .tap
+                .as_deref()
+                .is_some_and(|tap| tap != "homebrew/cask")
+            {
+                gap(cask.line, format!("{token}: from another source"), false);
+                continue;
+            }
+            let installed = self.cask_installed(token)?;
+            let places = cask.args.iter().filter_map(|(key, value)| {
+                let place = key.ends_with("dir").then(|| value.as_str()).flatten()?;
+                Some((key.clone(), place.to_owned()))
+            });
+            let places: Vec<(String, String)> = places.collect();
+            match &installed {
+                None => {
+                    let refusal = match self.cask_has(token)? {
+                        false => Some("no application of Homebrew has this name".to_owned()),
+                        true => self.cask_info(token)?.refusal,
+                    };
+                    if let Some(refusal) = refusal {
+                        gap(cask.line, format!("{token}: {refusal}"), false);
+                        continue;
+                    }
+                    gap(cask.line, format!("{token} is not installed"), true);
+                    needs.casks.push((token.clone(), places));
+                }
+                Some(installed) if upgrade && installed.pinned.is_none() => {
+                    let outdated = self.cask_outdated(cask.greedy)?;
+                    let Some(old) = outdated.iter().find(|o| o.name == installed.token) else {
+                        continue;
+                    };
+                    let what = format!("{token} {} can be {}", old.installed, old.available);
+                    gap(cask.line, what, true);
+                    needs.casks.push((token.clone(), places));
+                }
+                Some(_) => {}
+            }
+            if let Some(command) = &cask.postinstall
+                && needs.casks.iter().any(|(name, _)| name == token)
+            {
+                let command = (cask.line, token.clone(), command.clone());
+                needs.commands.push(command);
             }
         }
         for other in &file.others {
@@ -198,6 +235,26 @@ impl Ferro {
             }
         }
         self.brew_plan(&needs.packages, Mode::Install)
+    }
+
+    /// What installing the applications of a bundle that go to the same places comes to.
+    pub fn brew_bundle_casks(
+        &self,
+        needs: &BundleNeeds,
+        options: &CaskOptions,
+    ) -> Result<Vec<(CaskPlan, CaskOptions)>, Error> {
+        let mut plans = Vec::new();
+        for (token, places) in &needs.casks {
+            let mut options = options.clone();
+            options.places.clone_from(places);
+            let mode = match self.cask_installed(token)? {
+                Some(_) => Mode::Upgrade,
+                None => Mode::Install,
+            };
+            let plan = self.cask_plan(std::slice::from_ref(token), mode, &options)?;
+            plans.push((plan, options));
+        }
+        Ok(plans)
     }
 
     /// Once the packages of a bundle are there: links, pins, services, version files.

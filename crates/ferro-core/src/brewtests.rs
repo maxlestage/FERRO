@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ferro_brew::api::Catalog;
+use ferro_brew::cask::CaskEntry;
 use ferro_brew::plan::Mode;
 use ferro_brew::{Bottle, BrewFormula, Index};
 use ferro_model::TransactionStatus;
@@ -263,6 +264,123 @@ fn a_name_is_ours_first_then_homebrew_s() {
     ferro.set_config("homebrew.enabled", "false").unwrap();
     assert_eq!(takes(&ferro, "theirs"), None);
     assert!(!ferro.brew_adopted().unwrap());
+}
+
+/// A font, as Homebrew publishes one: the same on every system.
+fn font(world: &mut World, version: &str, digest: bool) {
+    let archive = tar_gz(&[Entry::file("fonts/Test.ttf", version)]);
+    let path = format!("/fonts/{version}.tar.gz");
+    let sha = digest.then(|| sha256(&archive));
+    let url = world.server.serve(&path, archive);
+    world.catalog.casks = vec![CaskEntry {
+        token: "font-test".to_owned(),
+        version: version.to_owned(),
+        urls: vec![url],
+        sha256: sha,
+        artifacts: vec![serde_json::json!({ "font": ["fonts/Test.ttf"] })],
+        ..CaskEntry::default()
+    }];
+    world.catalog.generated_at += 1;
+}
+
+fn cask(ferro: &mut Ferro, mode: Mode, options: &CaskOptions) -> Result<Vec<CaskDone>, Error> {
+    let names: &[String] = match mode {
+        Mode::Upgrade => &[],
+        _ => &["font-test".to_owned()],
+    };
+    let plan = ferro.cask_plan(names, mode, options)?;
+    ferro.cask_install(&plan, options, &mut Silent)
+}
+
+#[test]
+fn a_font_comes_is_upgraded_and_goes() {
+    let mut world = World::new();
+    let place = world.dir.path().join("fonts");
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        ..CaskOptions::default()
+    };
+    let read = || std::fs::read_to_string(place.join("Test.ttf"));
+    font(&mut world, "1.0", true);
+    let mut ferro = world.ferro();
+    assert!(ferro.cask_has("font-test").unwrap());
+    assert_eq!(
+        ferro.brew_takes("font-test").unwrap().as_deref(),
+        Some("font-test")
+    );
+    let done = cask(&mut ferro, Mode::Install, &options).unwrap();
+    assert_eq!(
+        (done[0].name.as_str(), done[0].version.as_str()),
+        ("font-test", "1.0")
+    );
+    assert_eq!(read().unwrap(), "1.0");
+    assert!(ferro.brew_adopted().unwrap());
+    let again = ferro.cask_plan(&["font-test".to_owned()], Mode::Install, &options);
+    assert_eq!(again.unwrap().already.len(), 1);
+
+    drop(ferro);
+
+    // The place chosen for it is kept, without saying it again.
+    font(&mut world, "1.1", true);
+    let mut ferro = world.ferro();
+    let outdated = ferro.cask_outdated(false).unwrap();
+    assert_eq!(outdated.len(), 1);
+    assert_eq!(
+        (
+            outdated[0].installed.as_str(),
+            outdated[0].available.as_str()
+        ),
+        ("1.0", "1.1")
+    );
+    let done = cask(&mut ferro, Mode::Upgrade, &CaskOptions::default()).unwrap();
+    assert_eq!(done[0].replaces.as_deref(), Some("1.0"));
+    assert_eq!(read().unwrap(), "1.1");
+
+    let names = ["font-test".to_owned()];
+    ferro
+        .cask_uninstall(&names, false, false, &CaskOptions::default())
+        .unwrap();
+    assert!(read().is_err());
+    assert!(ferro.cask_list().unwrap().is_empty());
+}
+
+#[test]
+fn what_a_vendor_sends_is_checked() {
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    world.server.serve("/fonts/1.0.tar.gz", "something else");
+    let place = world.dir.path().join("fonts");
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        ..CaskOptions::default()
+    };
+    let mut ferro = world.ferro();
+    let refused = cask(&mut ferro, Mode::Install, &options).unwrap_err();
+    assert!(refused.to_string().contains("SHA-256"), "{refused}");
+    assert!(ferro.cask_list().unwrap().is_empty() && !place.exists());
+
+    drop(ferro);
+
+    // Without a digest it is said, and refused where signatures are required.
+    font(&mut world, "2.0", false);
+    let mut ferro = world.ferro();
+    let names = ["font-test".to_owned()];
+    let plan = ferro.cask_plan(&names, Mode::Install, &options).unwrap();
+    assert!(
+        plan.warnings[0].contains("no digest"),
+        "{:?}",
+        plan.warnings
+    );
+    ferro
+        .set_config("security.require_signatures", "true")
+        .unwrap();
+    let refused = ferro.cask_plan(&names, Mode::Install, &options);
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("require_signatures")
+    );
 }
 
 #[test]

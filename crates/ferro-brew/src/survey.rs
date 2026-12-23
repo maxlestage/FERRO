@@ -545,7 +545,8 @@ pub(crate) fn installed_version(room: &Path, token: &str) -> Option<(String, Pat
     (!version.is_empty()).then(|| (version.to_owned(), saved))
 }
 
-fn cask(prefix: &Prefix, room: &Path) -> Cask {
+/// The cask installed in `Caskroom/<token>`.
+pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
     let token = name_of(room).to_owned();
     let saved = installed_version(room, &token);
     let receipt = read_json(&room.join(".metadata").join(crate::receipt::FILE));

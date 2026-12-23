@@ -381,23 +381,11 @@ pub fn check(steps: &[Value], linux: bool) -> Result<(), StepError> {
 pub fn run(context: &Context<'_>, steps: &[Value]) -> Result<Vec<String>, StepError> {
     let mut runner = Runner::new(context);
     for (index, step) in steps.iter().enumerate() {
-        let (kind, guards, step) = split(step);
-        // A step is read after its conditions: one for another system may be unknown.
-        let mut perform = || -> Attempt {
-            if runner.allowed(&guards)? {
-                runner.perform(action(&step)?)?;
-            }
-            Ok(())
-        };
-        if let Err(problem) = perform() {
+        if let Err(error) = runner.step(index, step) {
             for message in &runner.messages {
                 tracing::warn!("{message}");
             }
-            return Err(StepError {
-                step: index,
-                kind,
-                problem,
-            });
+            return Err(error);
         }
     }
     Ok(runner.messages)
@@ -434,19 +422,20 @@ pub fn uninstall(context: &Context<'_>, steps: &[Value]) -> Result<(), StepError
     Ok(())
 }
 
+/// Does the steps one by one. The casks use it too, whose steps are not all the same.
 #[derive(Debug)]
-struct Runner<'a> {
+pub(crate) struct Runner<'a> {
     context: &'a Context<'a>,
     /// Each condition is looked at once: steps that share it are one block, and the
     /// first may change what it is about.
     known: Vec<(Value, bool)>,
-    messages: Vec<String>,
+    pub(crate) messages: Vec<String>,
     /// The home directory of the programs that are run, made for the first of them.
     home: Option<command::Home>,
 }
 
 impl<'a> Runner<'a> {
-    fn new(context: &'a Context<'a>) -> Runner<'a> {
+    pub(crate) fn new(context: &'a Context<'a>) -> Runner<'a> {
         Runner {
             context,
             known: Vec::new(),
@@ -455,7 +444,30 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn allowed(&mut self, guards: &[Value]) -> Attempt<bool> {
+    pub(crate) fn step(&mut self, index: usize, step: &Value) -> Result<(), StepError> {
+        let (kind, guards, step) = split(step);
+        // A step is read after its conditions: one for another system may be unknown.
+        let mut perform = || -> Attempt {
+            if self.allowed(&guards)? {
+                self.perform(action(&step)?)?;
+            }
+            Ok(())
+        };
+        perform().map_err(|problem| StepError {
+            step: index,
+            kind,
+            problem,
+        })
+    }
+
+    /// The paths a location of a step is about, there or not.
+    pub(crate) fn paths(&self, location: &Value) -> Attempt<Vec<PathBuf>> {
+        let location = Location::deserialize(location).map_err(|e| unreadable(&e))?;
+        self.expand(&location)
+    }
+
+    /// Whether the conditions of a step are met.
+    pub(crate) fn allowed(&mut self, guards: &[Value]) -> Attempt<bool> {
         for value in guards {
             let known = self.known.iter().find(|(guard, _)| guard == value);
             let answer = match known {

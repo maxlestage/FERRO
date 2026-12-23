@@ -91,7 +91,7 @@ pub struct Poured {
 }
 
 /// A number of its own for an operation.
-fn operation(prefix: &Prefix, name: &str) -> PathBuf {
+pub(crate) fn operation(prefix: &Prefix, name: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -443,7 +443,10 @@ pub fn recover(prefix: &Prefix) -> Result<Vec<Recovered>, BrewError> {
                 });
             }
             recovered.push(Recovered {
-                version: prefix.active(&name).map(|k| k.version),
+                version: prefix.active(&name).map(|k| k.version).or_else(|| {
+                    // The casks are prepared in the same place.
+                    crate::caskroom::installed(prefix, &name)?.version
+                }),
                 name,
             });
         }

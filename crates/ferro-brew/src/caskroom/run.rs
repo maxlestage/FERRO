@@ -1,0 +1,239 @@
+//! The programs casks need, almost all of macOS (`hdiutil`, `ditto`, `launchctl`…). They
+//! are run through one door, so that what is asked of a Mac is tested without one.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::fs::start;
+
+/// A program to run.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Call {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub input: Vec<u8>,
+    pub env: Vec<(String, String)>,
+    /// As the administrator, with `sudo`, which may ask for the password.
+    pub root: bool,
+    /// Without the user's environment, where secrets may be.
+    pub clean: bool,
+    /// How long it may take.
+    pub limit: Option<Duration>,
+}
+
+impl Call {
+    pub fn new(program: impl Into<PathBuf>) -> Call {
+        Call {
+            program: program.into(),
+            ..Call::default()
+        }
+    }
+
+    #[must_use]
+    pub fn args(mut self, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Call {
+        let args = args.into_iter().map(|a| a.as_ref().to_os_string());
+        self.args.extend(args);
+        self
+    }
+
+    #[must_use]
+    pub fn input(mut self, input: impl Into<Vec<u8>>) -> Call {
+        self.input = input.into();
+        self
+    }
+
+    #[must_use]
+    pub fn root(mut self, root: bool) -> Call {
+        self.root = root;
+        self
+    }
+
+    #[must_use]
+    pub fn within(mut self, limit: Duration) -> Call {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// As the user would type it.
+    pub fn shown(&self) -> String {
+        let mut words = Vec::new();
+        if self.root {
+            words.push("sudo".to_owned());
+        }
+        words.push(quoted(&self.program.to_string_lossy()));
+        words.extend(self.args.iter().map(|a| quoted(&a.to_string_lossy())));
+        words.join(" ")
+    }
+}
+
+/// A word a shell reads as `text`, as Ruby's `shellescape` writes it.
+pub(super) fn quoted(text: &str) -> String {
+    if text.is_empty() {
+        return "''".to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("'\n'"),
+            c if c.is_ascii_alphanumeric() || "_-.,:+/@~".contains(c) => out.push(c),
+            c if c.is_ascii() => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What a program answered.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Answer {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Answer {
+    /// Why it failed, in a line.
+    pub(super) fn problem(&self) -> String {
+        let line = |text: &str| {
+            text.lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map(str::to_owned)
+        };
+        line(&self.stderr)
+            .or_else(|| line(&self.stdout))
+            .unwrap_or_else(|| "it failed without saying why".to_owned())
+    }
+}
+
+/// What runs programs.
+pub trait Runner: std::fmt::Debug {
+    /// An error is a program that could not be started; one that fails is an answer.
+    fn run(&self, call: &Call) -> io::Result<Answer>;
+
+    /// Lets time pass, for a program to end.
+    fn wait(&self, time: Duration) {
+        std::thread::sleep(time);
+    }
+}
+
+/// The programs of this machine.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct System;
+
+impl Runner for System {
+    fn run(&self, call: &Call) -> io::Result<Answer> {
+        let mut command = if call.root {
+            let mut command = Command::new("/usr/bin/sudo");
+            command.arg("--");
+            if !call.env.is_empty() {
+                // `sudo` does not let the environment through.
+                command.arg("/usr/bin/env");
+                command.args(
+                    call.env
+                        .iter()
+                        .map(|(name, value)| format!("{name}={value}")),
+                );
+            }
+            command.arg(&call.program);
+            command
+        } else {
+            Command::new(&call.program)
+        };
+        if call.clean {
+            command.env_clear();
+        }
+        command.args(&call.args);
+        command.envs(call.env.iter().map(|(name, value)| (name, value)));
+        // Files, not pipes: a program left running in the background would hold a pipe
+        // open, and be waited for.
+        let (mut out, mut err) = (scratch()?, scratch()?);
+        command.stdout(out.try_clone()?).stderr(err.try_clone()?);
+        if call.input.is_empty() {
+            command.stdin(Stdio::null());
+        } else {
+            let mut input = scratch()?;
+            input.write_all(&call.input)?;
+            input.rewind()?;
+            command.stdin(input);
+        }
+        let mut child = start(|| command.spawn())?;
+        let begun = Instant::now();
+        let status = loop {
+            let Some(limit) = call.limit else {
+                break child.wait()?;
+            };
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if begun.elapsed() > limit {
+                child.kill()?;
+                child.wait()?;
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("it did not end within {} seconds", limit.as_secs()),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        Ok(Answer {
+            success: status.success(),
+            stdout: content(&mut out)?,
+            stderr: content(&mut err)?,
+        })
+    }
+}
+
+/// A file without a name, which goes away with the last program that has it open.
+fn scratch() -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("ferro-run-{}-{next}", std::process::id()));
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path);
+        match file {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            file => {
+                let file = file?;
+                fs::remove_file(&path)?;
+                return Ok(file);
+            }
+        }
+    }
+}
+
+fn content(file: &mut fs::File) -> io::Result<String> {
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Finds a program in some directories.
+pub(super) fn find(name: &str, directories: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    directories
+        .into_iter()
+        .map(|dir| dir.join(name))
+        .find(|path| crate::fs::is_executable(path))
+}
+
+/// The directories where the system has its programs.
+pub(super) fn system_path() -> impl Iterator<Item = PathBuf> {
+    ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        .iter()
+        .map(|dir| Path::new(dir).to_path_buf())
+}

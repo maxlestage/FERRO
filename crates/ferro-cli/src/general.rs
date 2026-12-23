@@ -4,12 +4,13 @@
 use std::process::ExitCode;
 
 use ferro_core::homebrew::plan::Mode;
-use ferro_core::homebrew::{BrewError, Installed};
+use ferro_core::homebrew::{BrewError, Installed, valid_name};
 use ferro_core::{Error, Ferro, VerifyReport};
 use serde_json::{Value, json};
 
-use crate::args::{BrewCommand, BrewServicesCommand, Cli, Command, ServicesCommand};
-use crate::brew;
+use crate::args::{BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand};
+use crate::brew::{self, Asked};
+use crate::cask;
 use crate::output::Output;
 
 /// Answers the commands that packages of Homebrew have a part in; `None` leaves the
@@ -54,7 +55,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 .then_some(own);
             // What cannot be done is said before anything is.
             if own.is_some() {
-                ferro.brew_plan(&theirs, Mode::Install)?;
+                let (packages, _) = cask::split(ferro, &theirs, &BrewKind::default())?;
+                ferro.brew_plan(&packages, Mode::Install)?;
             }
             let dry_run = *dry_run || cli.explain;
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
@@ -63,7 +65,13 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 } else {
                     Mode::Install
                 };
-                brew::install(ferro, &theirs, mode, *force, dry_run, out)
+                let asked = Asked {
+                    force: *force,
+                    dry_run,
+                    yes: *yes,
+                    ..Asked::default()
+                };
+                brew::install(ferro, &theirs, mode, &BrewKind::default(), &asked, out)
             })
         }
         Command::Upgrade {
@@ -72,7 +80,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             dry_run,
             yes,
         } => {
-            let (own, theirs) = split(packages, |name| ferro.brew_owns(name))?;
+            let (own, theirs) = split(packages, |name| owns(ferro, name))?;
             if theirs.is_empty() && !(packages.is_empty() && ferro.brew_adopted()?) {
                 return Ok(None);
             }
@@ -86,7 +94,13 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let own = (packages.is_empty() || !named).then_some(own);
             let dry_run = *dry_run || cli.explain;
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
-                brew::install(ferro, &theirs, Mode::Upgrade, false, dry_run, out)
+                let asked = Asked {
+                    dry_run,
+                    yes: *yes,
+                    ..Asked::default()
+                };
+                let kind = BrewKind::default();
+                brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)
             })
         }
         Command::Uninstall { packages, force } => {
@@ -105,8 +119,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 let command = BrewCommand::Uninstall {
                     packages: theirs,
                     force: *force,
+                    zap: false,
                 };
-                brew::run(ferro, &command, out).map(drop)
+                brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             })
         }
         Command::List {
@@ -114,17 +129,25 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             dependencies,
         } => {
             let packages = adopted(ferro)?;
-            if packages.is_empty() {
+            let casks = match ferro.brew_adopted()? {
+                true => ferro.cask_list()?,
+                false => Vec::new(),
+            };
+            if packages.is_empty() && casks.is_empty() {
                 return Ok(None);
             }
             let own = (!ferro.list()?.is_empty()).then_some(&cli.command);
             both(ferro, cli, own, out, |_, out| {
                 if out.json {
-                    let packages: Vec<Value> = packages.iter().map(brew::package_json).collect();
-                    out.json(&packages);
+                    let casks = casks.iter().map(cask::json);
+                    let packages = packages.iter().map(brew::package_json);
+                    out.json(&packages.chain(casks).collect::<Vec<Value>>());
                 }
                 for package in &packages {
                     out.line(&list_line(package, *versions, *dependencies));
+                }
+                for cask in &casks {
+                    out.line(&cask::list_line(cask, *versions));
                 }
                 Ok(())
             })
@@ -137,24 +160,26 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             query: Some(query),
             category: None,
         } => {
-            let hits = match ferro.brew_search(query, 20) {
+            let (hits, casks) = match brew::search(ferro, query, 20, &BrewKind::default()) {
                 Ok(hits) => hits,
                 Err(error) => {
                     out.warning(&format!("Homebrew's packages are not searched: {error}"));
                     return Ok(None);
                 }
             };
-            if hits.is_empty() {
+            if hits.is_empty() && casks.is_empty() {
                 return Ok(None);
             }
             let own = (!ferro.search(query, None)?.is_empty()).then_some(&cli.command);
             both(ferro, cli, own, out, |_, out| {
                 if out.json {
-                    let hits: Vec<Value> = hits.iter().map(brew::hit_json).collect();
-                    out.json(&hits);
+                    out.json(&brew::hits_json(&hits, &casks));
                 }
                 for hit in &hits {
                     out.line(&format!("{}  (homebrew)", brew::hit_line(hit)));
+                }
+                for hit in &casks {
+                    out.line(&format!("{}  (homebrew cask)", brew::hit_line(hit)));
                 }
                 Ok(())
             })
@@ -164,20 +189,17 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 return Ok(None);
             }
             let outdated = ferro.brew_outdated()?;
-            if outdated.is_empty() {
+            let casks = ferro.cask_outdated(false)?;
+            if outdated.is_empty() && casks.is_empty() {
                 return Ok(None);
             }
             let own = (!ferro.outdated()?.is_empty()).then_some(&cli.command);
             both(ferro, cli, own, out, |_, out| {
-                if out.json {
-                    out.json(&outdated);
-                } else {
-                    brew::show_outdated(&outdated, out);
-                }
+                brew::show_outdated(&outdated, &casks, out);
                 Ok(())
             })
         }
-        Command::Pin { package } => match ferro.brew_owns(package)? {
+        Command::Pin { package } => match only(ferro, package, "pin")? {
             Some(name) => run_brew(
                 ferro,
                 BrewCommand::Pin {
@@ -187,7 +209,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             ),
             None => Ok(None),
         },
-        Command::Unpin { package } => match ferro.brew_owns(package)? {
+        Command::Unpin { package } => match only(ferro, package, "unpin")? {
             Some(name) => run_brew(
                 ferro,
                 BrewCommand::Unpin {
@@ -229,21 +251,21 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let own = (!ferro.plan_autoremove()?.is_empty()).then_some(&cli.command);
             let command = BrewCommand::Autoremove { dry_run: *dry_run };
             both(ferro, cli, own, out, |ferro, out| {
-                brew::run(ferro, &command, out).map(drop)
+                brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             })
         }
         // The versions kept to go back to are not leftovers: only `--all` takes them.
         Command::Cleanup { all: true, dry_run } if ferro.brew_adopted()? => {
             let command = BrewCommand::Cleanup { dry_run: *dry_run };
             both(ferro, cli, Some(&cli.command), out, |ferro, out| {
-                brew::run(ferro, &command, out).map(drop)
+                brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             })
         }
         Command::Update { tap } => match tap.as_deref() {
             Some("homebrew") => run_brew(ferro, BrewCommand::Update, out),
             None if ferro.brew_adopted()? || ferro.brew_known()?.is_some() => {
                 both(ferro, cli, Some(&cli.command), out, |ferro, out| {
-                    brew::run(ferro, &BrewCommand::Update, out).map(drop)
+                    brew::run(ferro, &BrewCommand::Update, &BrewKind::default(), out).map(drop)
                 })
             }
             _ => Ok(None),
@@ -253,7 +275,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             tree,
             reverse,
         } => {
-            let Some(name) = ferro.brew_owns(package)? else {
+            let Some(name) = only(ferro, package, "why")? else {
                 return Ok(None);
             };
             if *tree || *reverse {
@@ -285,7 +307,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             }
             Ok(Some(ExitCode::SUCCESS))
         }
-        Command::Switch { package, version } => match ferro.brew_owns(package)? {
+        Command::Switch { package, version } => match only(ferro, package, "switch")? {
             Some(package) => {
                 let version = version.clone();
                 run_brew(ferro, BrewCommand::Switch { package, version }, out)
@@ -304,7 +326,7 @@ pub fn verify(
     deep: bool,
     out: &mut Output,
 ) -> Result<VerifyReport, Error> {
-    let (own, theirs) = split(names, |name| ferro.brew_owns(name))?;
+    let (own, theirs) = split(names, |name| only(ferro, name, "verify"))?;
     let all = names.is_empty() && ferro.brew_adopted()?;
     if theirs.is_empty() && !all {
         return ferro.verify(&own, deep, out);
@@ -350,7 +372,15 @@ fn owns(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
     {
         return Ok(None);
     }
-    ferro.brew_owns(text)
+    if let Some(name) = ferro.brew_owns(text)? {
+        return Ok(Some(name));
+    }
+    // An application of Homebrew, unless FERRO has a package of this name.
+    let free = ferro.versions(text)?.0.is_none() && ferro.brew_adopted()?;
+    let cask = text.strip_prefix("homebrew/").unwrap_or(text);
+    let cask = cask.strip_prefix("cask/").unwrap_or(cask);
+    let there = free && valid_name(cask) && ferro.cask_installed(cask)?.is_some();
+    Ok(there.then(|| cask.to_owned()))
 }
 
 fn installed(ferro: &Ferro, text: &str) -> Result<Option<Installed>, Error> {
@@ -358,6 +388,15 @@ fn installed(ferro: &Ferro, text: &str) -> Result<Option<Installed>, Error> {
         Some(name) => ferro.brew_installed(&name),
         None => Ok(None),
     }
+}
+
+/// Like [`Ferro::brew_owns`], for a command that applications do not have.
+fn only(ferro: &Ferro, text: &str, command: &str) -> Result<Option<String>, Error> {
+    let name = ferro.brew_owns(text)?;
+    if name.is_none() && ferro.versions(text)?.0.is_none() {
+        cask::only_packages(ferro, text, command)?;
+    }
+    Ok(name)
 }
 
 /// The packages of Homebrew, if FERRO takes care of them.
@@ -381,7 +420,7 @@ fn run_brew(
     command: BrewCommand,
     out: &mut Output,
 ) -> Result<Option<ExitCode>, Error> {
-    brew::run(ferro, &command, out).map(Some)
+    brew::run(ferro, &command, &BrewKind::default(), out).map(Some)
 }
 
 /// Runs the part about FERRO's own packages, if any, then the one about Homebrew's.
@@ -492,7 +531,7 @@ fn services(
                 let command = BrewCommand::Services {
                     command: Some(BrewServicesCommand::List),
                 };
-                brew::run(ferro, &command, out).map(drop)
+                brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             });
         }
         ServicesCommand::Start { package } => ferro

@@ -186,6 +186,8 @@ pub enum Command {
     /// give it back. Every command of `brew` people use works here
     #[command(arg_required_else_help = true)]
     Brew {
+        #[command(flatten)]
+        kind: BrewKind,
         #[command(subcommand)]
         command: BrewCommand,
     },
@@ -1241,12 +1243,16 @@ pub enum BrewCommand {
         /// Show what would be installed, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
+        #[command(flatten)]
+        casks: CaskArgs,
     },
     /// Install packages again
     #[command(arg_required_else_help = true)]
     Reinstall {
         #[arg(required = true)]
         packages: Vec<String>,
+        #[command(flatten)]
+        casks: CaskArgs,
     },
     /// Remove packages, with every version of them
     #[command(visible_aliases = ["remove", "rm"], arg_required_else_help = true)]
@@ -1256,6 +1262,9 @@ pub enum BrewCommand {
         /// Remove even when other packages need it
         #[arg(long, visible_alias = "ignore-dependencies")]
         force: bool,
+        /// Also put in the trash what an application wrote for you
+        #[arg(long)]
+        zap: bool,
     },
     /// Upgrade packages to the version Homebrew publishes; none: all of them
     Upgrade {
@@ -1263,6 +1272,11 @@ pub enum BrewCommand {
         /// Show what would be upgraded, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
+        /// Also the applications that update themselves, or have no version
+        #[arg(long)]
+        greedy: bool,
+        #[command(flatten)]
+        casks: CaskArgs,
     },
     /// Download the catalog of Homebrew again
     Update,
@@ -1282,7 +1296,11 @@ pub enum BrewCommand {
     /// Search the catalog of Homebrew
     Search { query: String },
     /// List the packages that have a newer version
-    Outdated,
+    Outdated {
+        /// Also the applications that update themselves, or have no version
+        #[arg(long)]
+        greedy: bool,
+    },
     /// All that a package needs, itself left out
     Deps { package: String },
     /// The installed packages that need this one
@@ -1351,6 +1369,36 @@ pub enum BrewCommand {
     },
     /// Put Homebrew back as it was
     Restore,
+}
+
+/// What of Homebrew a command is about; both when nothing is said.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct BrewKind {
+    /// Only the packages (Homebrew's "formulae")
+    #[arg(
+        long,
+        visible_alias = "formulae",
+        global = true,
+        conflicts_with = "cask"
+    )]
+    pub formula: bool,
+    /// Only the applications and fonts (Homebrew's "casks")
+    #[arg(long, visible_alias = "casks", global = true)]
+    pub cask: bool,
+}
+
+/// How applications are installed.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct CaskArgs {
+    /// Take over an application that is there already, when it is the same
+    #[arg(long)]
+    pub adopt: bool,
+    /// Where applications go, instead of `/Applications`
+    #[arg(long, value_name = "DIRECTORY")]
+    pub appdir: Option<String>,
+    /// Let the programs of vendors install applications without asking
+    #[arg(short, long)]
+    pub yes: bool,
 }
 
 #[derive(Debug, Subcommand)]

@@ -1,0 +1,1258 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+use ferro_testkit::{Entry, TempDir, tar_gz, zip};
+use serde_json::json;
+
+use super::*;
+
+type Reply = Box<dyn Fn(&Call) -> Option<Answer>>;
+
+/// A Mac that does what little it can, and remembers what it was asked.
+struct Mac {
+    calls: RefCell<Vec<Call>>,
+    reply: Reply,
+}
+
+impl std::fmt::Debug for Mac {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Mac")
+    }
+}
+
+fn says(stdout: &str) -> Option<Answer> {
+    Some(Answer {
+        success: true,
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    })
+}
+
+fn fails(stdout: &str) -> Option<Answer> {
+    Some(Answer {
+        success: false,
+        stdout: stdout.to_owned(),
+        stderr: "no".to_owned(),
+    })
+}
+
+impl Mac {
+    fn new(reply: impl Fn(&Call) -> Option<Answer> + 'static) -> Mac {
+        Mac {
+            calls: RefCell::default(),
+            reply: Box::new(reply),
+        }
+    }
+
+    /// The commands that were run with a program.
+    fn ran(&self, program: &str) -> Vec<String> {
+        let calls = self.calls.borrow();
+        let own = calls.iter().filter(|call| call.program.ends_with(program));
+        own.map(Call::shown).collect()
+    }
+}
+
+impl Runner for Mac {
+    fn run(&self, call: &Call) -> std::io::Result<Answer> {
+        self.calls.borrow_mut().push(call.clone());
+        if let Some(answer) = (self.reply)(call) {
+            return Ok(answer);
+        }
+        let args: Vec<&Path> = call.args.iter().map(Path::new).collect();
+        let name = call.program.file_name().unwrap().to_str().unwrap();
+        Ok(match (name, args.as_slice()) {
+            ("ditto", [x, k, archive, to]) if *x == Path::new("-x") && *k == Path::new("-k") => {
+                let format = ferro_model::ArchiveFormat::Zip;
+                ferro_archive::extract(archive, format, to, &ferro_archive::Options::default())
+                    .unwrap();
+                says("").unwrap()
+            }
+            ("ditto", [from, to]) => {
+                crate::fs::copy_all(from, to)?;
+                says("").unwrap()
+            }
+            ("xargs", _) => says("").unwrap(),
+            _ => fails("").unwrap(),
+        })
+    }
+
+    fn wait(&self, _: Duration) {}
+}
+
+/// A machine: a home, a prefix, a place for applications.
+struct World {
+    dir: TempDir,
+    prefix: Prefix,
+    home: PathBuf,
+    places: Places,
+    linux: bool,
+    mac: Mac,
+    administrator: bool,
+    vendor_programs: bool,
+}
+
+impl World {
+    fn new(linux: bool) -> World {
+        World::with(linux, |_| None)
+    }
+
+    fn with(linux: bool, reply: impl Fn(&Call) -> Option<Answer> + 'static) -> World {
+        let dir = TempDir::new("caskroom");
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let prefix = Prefix::new(&dir.path().join("brew"));
+        prefix.prepare().unwrap();
+        let apps = dir.path().join("Applications");
+        fs::create_dir(&apps).unwrap();
+        let places =
+            Places::new(&home, linux, None).options(&format!("--appdir={}", apps.display()));
+        World {
+            dir,
+            prefix,
+            home,
+            places,
+            linux,
+            mac: Mac::new(reply),
+            administrator: false,
+            vendor_programs: false,
+        }
+    }
+
+    fn context(&self) -> Context<'_> {
+        Context {
+            prefix: &self.prefix,
+            places: &self.places,
+            home: &self.home,
+            user: "ada",
+            linux: self.linux,
+            runner: &self.mac,
+            administrator: self.administrator,
+            vendor_programs: self.vendor_programs,
+            host: Some("com.example.terminal"),
+        }
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.dir.path().join(path)
+    }
+
+    fn download(&self, bytes: &[u8]) -> PathBuf {
+        let path = self.path("download");
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn install(&self, order: &Order<'_>, bytes: &[u8]) -> Result<Done, BrewError> {
+        let archive = self.download(bytes);
+        let context = self.context();
+        check(&context, order)?;
+        install(&context, order, stage(&context, order, &archive)?)
+    }
+
+    fn upgrade(&self, order: &Order<'_>, bytes: &[u8]) -> Result<Done, BrewError> {
+        let archive = self.download(bytes);
+        let context = self.context();
+        upgrade(&context, order, stage(&context, order, &archive)?)
+    }
+
+    fn uninstall(&self, token: &str) -> Result<Done, BrewError> {
+        uninstall(&self.context(), &installed(&self.prefix, token).unwrap())
+    }
+
+    /// Everything but what was downloaded: paths, links, and contents.
+    fn state(&self) -> BTreeMap<String, String> {
+        let mut state = BTreeMap::new();
+        let mut left = vec![self.dir.path().to_path_buf()];
+        while let Some(path) = left.pop() {
+            let name = path.strip_prefix(self.dir.path()).unwrap();
+            let meta = path.symlink_metadata().unwrap();
+            let what = if meta.is_symlink() {
+                format!("-> {}", fs::read_link(&path).unwrap().display())
+            } else if meta.is_dir() {
+                left.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                "/".to_owned()
+            } else {
+                String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned()
+            };
+            let kept = [Path::new("download"), Path::new("brew/Cellar/.ferro")];
+            if !kept.contains(&name) {
+                state.insert(name.display().to_string(), what);
+            }
+        }
+        state
+    }
+}
+
+const NOW: Duration = Duration::from_millis(1_766_485_285_048);
+
+fn order<'a>(token: &'a str, version: &'a str, artifacts: &'a [Value]) -> Order<'a> {
+    Order {
+        token,
+        version,
+        artifacts,
+        file_name: "download",
+        tap: "homebrew/cask",
+        homebrew_version: "5.0.0",
+        on_request: true,
+        arch: "arm64",
+        now: NOW,
+        ..Order::default()
+    }
+}
+
+fn tool(version: &str) -> Vec<u8> {
+    zip(&[
+        Entry::file("tool-1/bin/tool", &format!("tool {version}")),
+        Entry::file("tool-1/tool.1", "page"),
+        Entry::file("tool-1/tool.bash-completion", "complete"),
+        Entry::file("tool-1/tool.zsh", "compdef"),
+    ])
+}
+
+fn tool_artifacts() -> Vec<Value> {
+    vec![
+        json!({"binary": ["tool-1/bin/tool"], "target": "$HOMEBREW_PREFIX/bin/tool"}),
+        json!({"manpage": ["tool-1/tool.1"]}),
+        json!({"bash_completion": ["tool-1/tool.bash-completion"]}),
+        json!({"zsh_completion": ["tool-1/tool.zsh"]}),
+        json!({"zap": [{"trash": "~/.tool"}]}),
+    ]
+}
+
+#[test]
+fn commands_are_linked_and_written_as_homebrew_does() {
+    let world = World::new(true);
+    let before = world.state();
+    let artifacts = tool_artifacts();
+    let formulas = [("jq".to_owned(), "1.8.1_2".to_owned(), true)];
+    let order = Order {
+        formulas: &formulas,
+        ..order("tool", "1.0", &artifacts)
+    };
+    let done = world.install(&order, &tool("1")).unwrap();
+    assert_eq!(done, Done::default());
+
+    let staged = world.path("brew/Caskroom/tool/1.0");
+    for (link, source) in [
+        ("bin/tool", "bin/tool"),
+        ("share/man/man1/tool.1", "tool.1"),
+        ("etc/bash_completion.d/tool", "tool.bash-completion"),
+        ("share/zsh/site-functions/_tool", "tool.zsh"),
+    ] {
+        let link = world.path("brew").join(link);
+        assert_eq!(
+            fs::read_link(link).unwrap(),
+            staged.join("tool-1").join(source)
+        );
+    }
+    assert!(crate::fs::is_executable(&world.path("brew/bin/tool")));
+
+    let metadata = world.path("brew/Caskroom/tool/.metadata");
+    let read = |path: &str| fs::read_to_string(metadata.join(path)).unwrap();
+    assert_eq!(read("1.0/20251223102125.048/Casks/tool.json"), "{}");
+    assert_eq!(
+        read("INSTALL_RECEIPT.json"),
+        r#"{
+  "homebrew_version": "5.0.0",
+  "loaded_from_api": true,
+  "loaded_from_internal_api": false,
+  "uninstall_flight_blocks": false,
+  "installed_on_request": true,
+  "time": 1766485285,
+  "runtime_dependencies": {
+    "formula": [
+      {
+        "full_name": "jq",
+        "version": "1.8.1",
+        "revision": 2,
+        "pkg_version": "1.8.1_2",
+        "declared_directly": true
+      }
+    ]
+  },
+  "source": {
+    "tap": "homebrew/cask",
+    "tap_git_head": null,
+    "version": "1.0",
+    "path": null
+  },
+  "arch": "arm64",
+  "uninstall_artifacts": [
+    {
+      "binary": [
+        "tool-1/bin/tool"
+      ]
+    },
+    {
+      "manpage": [
+        "tool-1/tool.1"
+      ]
+    },
+    {
+      "bash_completion": [
+        "tool-1/tool.bash-completion"
+      ]
+    },
+    {
+      "zsh_completion": [
+        "tool-1/tool.zsh"
+      ]
+    },
+    {
+      "zap": [
+        {
+          "trash": "~/.tool"
+        }
+      ]
+    }
+  ],
+  "built_on": null
+}"#
+    );
+    let home = world.home.display();
+    let apps = world.path("Applications");
+    assert_eq!(
+        read("config.json"),
+        format!(
+            "{{\"default\":{{\"languages\":[],\"vst_plugindir\":\"{home}/.vst\",\
+             \"vst3_plugindir\":\"{home}/.vst3\",\"fontdir\":\"{home}/.local/share/fonts\",\
+             \"appdir\":\"{home}/.config/apps\",\"appimagedir\":\"{home}/Applications\"}},\
+             \"env\":{{\"appdir\":\"{}\"}},\"explicit\":{{}}}}",
+            apps.display()
+        )
+    );
+
+    let cask = installed(&world.prefix, "tool").unwrap();
+    assert_eq!(cask.version.as_deref(), Some("1.0"));
+    assert_eq!(cask.dependencies, ["jq"]);
+    assert!(matches!(
+        world.install(&order, &tool("1")),
+        Err(BrewError::Occupied { .. } | BrewError::Refused(_))
+    ));
+
+    assert_eq!(
+        world.uninstall("tool").unwrap().previous.as_deref(),
+        Some("1.0")
+    );
+    assert!(installed(&world.prefix, "tool").is_none());
+    let mut after = world.state();
+    // The directories of the prefix stay.
+    after.retain(|path, what| before.contains_key(path) || what != "/");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn an_upgrade_that_fails_puts_the_old_version_back() {
+    let world = World::new(true);
+    let artifacts = tool_artifacts();
+    world
+        .install(&order("tool", "1.0", &artifacts), &tool("1"))
+        .unwrap();
+    let before = world.state();
+
+    let mut more = artifacts.clone();
+    more.insert(1, json!({"binary": ["tool-1/bin/other"]}));
+    let error = world
+        .upgrade(&order("tool", "2.0", &more), &tool("2"))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "tool cannot be installed: the command `tool-1/bin/other` is not in what was downloaded"
+    );
+    assert_eq!(world.state(), before);
+
+    // Who asked for it does not change, whatever the caller says.
+    let next = Order {
+        on_request: false,
+        ..order("tool", "2.0", &artifacts)
+    };
+    let done = world.upgrade(&next, &tool("2")).unwrap();
+    assert_eq!(done.previous.as_deref(), Some("1.0"));
+    assert_eq!(
+        fs::read_to_string(world.path("brew/bin/tool")).unwrap(),
+        "tool 2"
+    );
+    assert!(!world.path("brew/Caskroom/tool/1.0").exists());
+    assert!(!world.path("brew/Caskroom/tool/.metadata/1.0").exists());
+    let cask = installed(&world.prefix, "tool").unwrap();
+    assert_eq!(cask.version.as_deref(), Some("2.0"));
+    assert!(cask.on_request);
+    assert_eq!(fs::read_dir(world.prefix.staging()).unwrap().count(), 0);
+
+    // The same version again.
+    world.upgrade(&next, &tool("3")).unwrap();
+    assert_eq!(
+        fs::read_to_string(world.path("brew/bin/tool")).unwrap(),
+        "tool 3"
+    );
+}
+
+#[test]
+fn what_the_user_has_is_never_replaced() {
+    let world = World::new(true);
+    let artifacts = [
+        json!({"font": ["a.ttf"]}),
+        json!({"font": ["Sub/b[wght].ttf"], "target": "b[wght].ttf"}),
+    ];
+    let font = order("font-a", "1", &artifacts);
+    let archive = zip(&[
+        Entry::file("a.ttf", "A"),
+        Entry::file("Sub/b[wght].ttf", "B"),
+    ]);
+    let fonts = world.home.join(".local/share/fonts");
+    fs::create_dir_all(&fonts).unwrap();
+    fs::write(fonts.join("b[wght].ttf"), "mine").unwrap();
+    let before = world.state();
+    let path = fonts.join("b[wght].ttf").display().to_string();
+    let occupied = |error: BrewError| {
+        assert!(matches!(&error, BrewError::Occupied { path: p, owner: None, .. } if *p == path));
+    };
+    occupied(world.install(&font, &archive).unwrap_err());
+
+    // Nor taken over when it is something else.
+    let adopting = Order {
+        adopt: true,
+        ..font
+    };
+    let error = world.install(&adopting, &archive).unwrap_err();
+    assert!(error.to_string().contains("is not the same"), "{error}");
+    assert_eq!(world.state(), before);
+
+    fs::write(fonts.join("b[wght].ttf"), "B").unwrap();
+    world.install(&adopting, &archive).unwrap();
+    let staged = world.path("brew/Caskroom/font-a/1");
+    assert_eq!(
+        fs::read_link(staged.join("a.ttf")).unwrap(),
+        fonts.join("a.ttf")
+    );
+
+    // The next version can have them, wherever they are in what was downloaded.
+    world
+        .upgrade(&order("font-a", "2", &artifacts), &archive)
+        .unwrap();
+
+    // Another cask cannot have it.
+    let other = Order {
+        adopt: true,
+        ..order("font-b", "1", &artifacts)
+    };
+    let error = world.install(&other, &archive).unwrap_err();
+    assert!(matches!(&error, BrewError::Occupied { owner: Some(o), .. } if o == "font-a"));
+
+    // Neither is what the user put there since removed.
+    fs::remove_file(fonts.join("a.ttf")).unwrap();
+    let done = world.uninstall("font-a").unwrap();
+    assert_eq!(
+        done.notes,
+        [format!(
+            "{} was not there any more",
+            fonts.join("a.ttf").display()
+        )]
+    );
+    assert!(fonts.read_dir().unwrap().next().is_none());
+}
+
+#[test]
+fn the_commands_of_others_stay() {
+    let world = World::new(true);
+    let artifacts = tool_artifacts();
+    let bin = world.path("brew/bin/tool");
+    let keg = world.path("brew/Cellar/tool/1/bin");
+    fs::create_dir_all(&keg).unwrap();
+    fs::write(keg.join("tool"), "formula").unwrap();
+    symlink("../Cellar/tool/1/bin/tool", &bin).unwrap();
+    let done = world
+        .install(&order("tool-app", "1", &artifacts), &tool("1"))
+        .unwrap();
+    assert_eq!(
+        done.notes,
+        [format!(
+            "the command {} stays the one of tool",
+            bin.display()
+        )]
+    );
+    world.uninstall("tool-app").unwrap();
+    assert_eq!(fs::read_to_string(&bin).unwrap(), "formula");
+
+    fs::remove_file(&bin).unwrap();
+    world
+        .install(&order("tool", "1", &artifacts), &tool("1"))
+        .unwrap();
+    let error = world
+        .install(&order("tool@beta", "1", &artifacts), &tool("1"))
+        .unwrap_err();
+    assert!(
+        matches!(&error, BrewError::Occupied { owner: Some(o), .. } if o == "tool"),
+        "{error}"
+    );
+}
+
+fn bundle(version: &str, id: &str) -> Vec<u8> {
+    let info = format!(
+        "<plist version=\"1.0\"><dict>\n<key>CFBundleIdentifier</key>\n<string>{id}</string>\n\
+         <key>CFBundleShortVersionString</key>\n<string>{version}</string>\n\
+         <key>CFBundleVersion</key>\n<string>{version}.7</string></dict></plist>"
+    );
+    zip(&[
+        Entry::file("X.app/Contents/Info.plist", &info),
+        Entry::bin("X.app/Contents/MacOS/x", &format!("x {version}")),
+        Entry::file(&format!("X.app/Contents/only-{version}"), ""),
+        Entry::symlink("X.app/Contents/Current", "MacOS"),
+    ])
+}
+
+fn app_artifacts() -> Vec<Value> {
+    vec![
+        json!({"uninstall": [{"quit": "com.example.x"}]}),
+        json!({"app": ["X.app"], "target": "/Applications/X.app"}),
+        json!({"binary": ["$APPDIR/X.app/Contents/MacOS/x", {"target": "xx"}]}),
+        json!({"command_wrapper": ["xw", {
+            "executable": "$APPDIR/X.app/Contents/MacOS/x", "args": ["--a b"], "env": {"K": "v"},
+        }]}),
+    ]
+}
+
+#[test]
+fn an_application_is_moved_and_keeps_its_directory() {
+    // Open once, then closed.
+    let open = std::cell::Cell::new(true);
+    let world = World::with(false, move |call| {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        match call.program.file_name()?.to_str()? {
+            "who" => says("ada console Dec 23 10:21\n"),
+            "osascript" if args.iter().any(|a| a.contains("app.quit()")) => {
+                open.set(false);
+                says("")
+            }
+            "osascript" if open.get() => says(""),
+            "open" => says(""),
+            _ => None,
+        }
+    });
+    let artifacts = app_artifacts();
+    let first = Order {
+        auto_updates: true,
+        ..order("x", "1.0", &artifacts)
+    };
+    world
+        .install(&first, &bundle("1.0", "com.example.x"))
+        .unwrap();
+    let app = world.path("Applications/X.app");
+    let inode = fs::metadata(&app).unwrap().ino();
+    let staged = world.path("brew/Caskroom/x/1.0");
+    assert_eq!(fs::read_link(staged.join("X.app")).unwrap(), app);
+    assert_eq!(
+        fs::read_to_string(world.path("brew/bin/xx")).unwrap(),
+        "x 1.0"
+    );
+    let wrapper = staged.join(".homebrew-command-wrappers/xw");
+    assert_eq!(fs::read_link(world.path("brew/bin/xw")).unwrap(), wrapper);
+    assert_eq!(
+        fs::read_to_string(&wrapper).unwrap(),
+        format!(
+            "#!/bin/bash\nK=\"v\" exec \"{}/Contents/MacOS/x\" --a\\ b \"$@\"\n",
+            app.display()
+        )
+    );
+    assert_eq!(
+        fs::metadata(&wrapper).unwrap().permissions().mode() & 0o777,
+        0o555
+    );
+    // Everything is marked before it is in place.
+    let marks = world.mac.ran("xargs");
+    assert_eq!(marks.len(), 1);
+    assert!(
+        marks[0].starts_with(
+            "/usr/bin/xargs -0 -- /usr/bin/xattr -w com.apple.quarantine 0181\\;694a6d25\\;FERRO\\;"
+        ),
+        "{marks:?}"
+    );
+    let receipt = fs::read_to_string(staged.with_file_name(".metadata/INSTALL_RECEIPT.json"));
+    let receipt: Value = serde_json::from_str(&receipt.unwrap()).unwrap();
+    assert_eq!(receipt["source"]["bundle_short_version"], "1.0");
+    assert_eq!(receipt["source"]["bundle_version"], "1.0.7");
+
+    let done = world
+        .upgrade(
+            &order("x", "2.0", &artifacts),
+            &bundle("2.0", "com.example.x"),
+        )
+        .unwrap();
+    assert_eq!(done.notes, Vec::<String>::new());
+    assert_eq!(fs::metadata(&app).unwrap().ino(), inode);
+    assert_eq!(
+        fs::read_to_string(world.path("brew/bin/xx")).unwrap(),
+        "x 2.0"
+    );
+    assert!(!app.join("Contents/only-1.0").exists());
+    assert_eq!(world.mac.ran("open"), ["/usr/bin/open -g -b com.example.x"]);
+
+    // Back as it was, the content of the bundle too.
+    let before = world.state();
+    let mut broken = artifacts.clone();
+    broken.push(json!({"binary": ["$APPDIR/X.app/none"]}));
+    world
+        .upgrade(&order("x", "3.0", &broken), &bundle("3.0", "com.example.x"))
+        .unwrap_err();
+    assert_eq!(world.state(), before);
+
+    // What the user put instead of it stays.
+    let mine = world.path("Applications/Y.app");
+    fs::rename(&app, &mine).unwrap();
+    fs::remove_file(world.path("brew/Caskroom/x/2.0/X.app")).unwrap();
+    fs::rename(&mine, &app).unwrap();
+    let done = world.uninstall("x").unwrap();
+    assert!(
+        done.notes[0].ends_with("it is not what x put there"),
+        "{:?}",
+        done.notes
+    );
+    assert!(app.join("Contents").is_dir());
+    assert!(!world.path("brew/Caskroom/x").exists());
+
+    // Installed by hand: taken over if it is the same version.
+    let adopting = |version| Order {
+        adopt: true,
+        ..order("x", version, &artifacts)
+    };
+    let error = world
+        .install(&adopting("3.0"), &bundle("3.0", "com.example.x"))
+        .unwrap_err();
+    assert!(
+        error.to_string().ends_with("it is version 2.0, not 3.0"),
+        "{error}"
+    );
+    let error = world
+        .install(&adopting("2.0"), &bundle("2.0", "com.other"))
+        .unwrap_err();
+    assert!(
+        error.to_string().ends_with("it is another application"),
+        "{error}"
+    );
+    world
+        .install(&adopting("2.0"), &bundle("2.0", "com.example.x"))
+        .unwrap();
+    assert_eq!(fs::metadata(&app).unwrap().ino(), inode);
+    world.uninstall("x").unwrap();
+    assert!(!app.exists());
+}
+
+/// What `hdiutil` opens: anything that ends as an image of a disk does.
+fn image() -> Vec<u8> {
+    let mut bytes = b"BZh9".to_vec();
+    bytes.resize(1024, 0);
+    bytes[512..516].copy_from_slice(b"koly");
+    bytes
+}
+
+#[test]
+fn a_disk_image_with_a_licence_is_opened_and_let_go() {
+    let world = World::with(false, |call| {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        match call.program.file_name()?.to_str()? {
+            "hdiutil" if args[0] == "convert" => says(""),
+            "hdiutil" if !args[6].ends_with(".cdr") => fails("You must agree to the terms"),
+            "hdiutil" => {
+                assert_eq!(call.input, b"qn\n");
+                let volume = Path::new(args[5].as_ref()).join("vol");
+                fs::create_dir_all(volume.join("X.app/Contents")).unwrap();
+                fs::write(volume.join(".DS_Store"), "").unwrap();
+                fs::create_dir(volume.join(".background")).unwrap();
+                symlink("/Applications", volume.join("Applications")).unwrap();
+                says(&format!(
+                    "<plist><key>mount-point</key>\n\t<string>{}</string></plist>",
+                    volume.display()
+                ))
+            }
+            "diskutil" => says(""),
+            _ => None,
+        }
+    });
+    let artifacts = [json!({"app": ["X.app"]})];
+    let order = order("x", "1", &artifacts);
+    let archive = world.download(&image());
+    let staged = stage(&world.context(), &order, &archive).unwrap();
+    assert!(staged.notes[0].contains("licence"), "{:?}", staged.notes);
+    let names = fs::read_dir(&staged.path).unwrap();
+    let names: Vec<_> = names.map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["X.app"]);
+    assert_eq!(world.mac.ran("diskutil").len(), 1);
+    install(&world.context(), &order, staged).unwrap();
+    assert!(world.path("Applications/X.app/Contents").is_dir());
+
+    let linux = World::new(true);
+    let error = stage(&linux.context(), &order, &linux.download(&image())).unwrap_err();
+    assert!(error.to_string().contains("only macOS opens"), "{error}");
+}
+
+#[test]
+fn an_archive_writes_nothing_outside() {
+    let artifacts = [json!({"app": ["X.app"]})];
+    let order = order("x", "1", &artifacts);
+    for (linux, entries) in [
+        (true, vec![Entry::file("../evil", "")]),
+        (
+            true,
+            vec![
+                Entry::symlink("X.app", "../../../../home"),
+                Entry::file("X.app/evil", ""),
+            ],
+        ),
+        (false, vec![Entry::file("X.app/../../evil", "")]),
+        (
+            false,
+            vec![
+                Entry::symlink("X.app/a", "/tmp"),
+                Entry::file("X.app/A/evil", ""),
+            ],
+        ),
+        (true, vec![Entry::symlink("X.app/up", "../../..")]),
+    ] {
+        let world = World::new(linux);
+        let before = world.state();
+        for bytes in [zip(&entries), tar_gz(&entries)] {
+            let archive = world.download(&bytes);
+            let error = stage(&world.context(), &order, &archive).unwrap_err();
+            assert!(matches!(error, BrewError::Bottle { .. }), "{error}");
+        }
+        assert_eq!(world.mac.ran("ditto"), [""; 0]);
+        assert_eq!(world.state(), before);
+    }
+    // A link to the user's own files, that the archive only has.
+    let world = World::new(true);
+    let home = world.home.display().to_string();
+    let archive = world.download(&zip(&[Entry::symlink("X.app/keys", &home)]));
+    let error = stage(&world.context(), &order, &archive).unwrap_err();
+    assert!(error.to_string().contains("leads out of it"), "{error}");
+}
+
+#[test]
+fn archives_are_told_by_their_content() {
+    let world = World::new(true);
+    let names = |order: &Order<'_>, bytes: &[u8]| -> Vec<String> {
+        let staged = stage(&world.context(), order, &world.download(bytes)).unwrap();
+        let entries = fs::read_dir(&staged.path).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let artifacts = [json!({"binary": ["tool"]})];
+    let base = Order {
+        file_name: "tool-1.gz",
+        ..order("tool", "1", &artifacts)
+    };
+    // A file alone, called as the cask says.
+    assert_eq!(names(&base, b"\x7fELF"), ["tool"]);
+    let two = [json!({"binary": ["a"]}), json!({"binary": ["b"]})];
+    let two = Order {
+        artifacts: &two,
+        ..base
+    };
+    assert_eq!(names(&two, b"\x7fELF"), ["tool-1.gz"]);
+    let inner = zip(&[Entry::file("a", ""), Entry::file("b", "")]);
+    let gz = |bytes: &[u8]| {
+        use std::io::Write;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    };
+    assert_eq!(names(&two, &gz(b"\x7fELF")), ["tool-1"]);
+    assert_eq!(names(&two, &gz(&inner)), ["a", "b"]);
+    assert_eq!(
+        names(&two, &tar_gz(&[Entry::file("a", ""), Entry::file("b", "")])),
+        ["a", "b"]
+    );
+    // Not opened, although it could be.
+    let naked = Order {
+        container_type: Some("naked"),
+        ..two
+    };
+    assert_eq!(names(&naked, &inner), ["tool-1.gz"]);
+    let java = zip(&[
+        Entry::file("META-INF/MANIFEST.MF", ""),
+        Entry::file("b", ""),
+    ]);
+    assert_eq!(names(&two, &java), ["tool-1.gz"]);
+    // One the cask says.
+    let outer = |inner: Vec<u8>| {
+        zip(&[
+            Entry::File {
+                path: "in/x.zip".into(),
+                data: inner,
+                mode: 0o644,
+            },
+            Entry::file("readme", ""),
+        ])
+    };
+    let nested = Order {
+        container_nested: Some("in/x.zip"),
+        ..two
+    };
+    assert_eq!(names(&nested, &outer(inner)), ["a", "b"]);
+    let nested = Order {
+        container_nested: Some("../x.zip"),
+        ..two
+    };
+    let error = stage(&world.context(), &nested, &world.download(&outer(vec![]))).unwrap_err();
+    assert!(
+        error.to_string().contains("is not in what was downloaded"),
+        "{error}"
+    );
+
+    let rename = |from: &str, to: &str| vec![(from.to_owned(), to.to_owned())];
+    let bytes = zip(&[
+        Entry::file("b-1.app/x", ""),
+        Entry::file("b-0", ""),
+        Entry::file("c", ""),
+    ]);
+    let new = rename("b*/", "d/b.app");
+    assert_eq!(
+        names(
+            &Order {
+                rename: &new,
+                ..two
+            },
+            &bytes
+        ),
+        ["b-0", "c", "d"]
+    );
+    let new = rename("c", "../../c");
+    let out = Order {
+        rename: &new,
+        ..two
+    };
+    stage(&world.context(), &out, &world.download(&bytes)).unwrap_err();
+
+    // Opened by a program that is not here.
+    let error = stage(
+        &world.context(),
+        &two,
+        &world.download(b"7z\xbc\xaf\x27\x1c"),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("which the formula `p7zip` opens"),
+        "{error}"
+    );
+    assert_eq!(
+        needs(&world.context(), &world.path("download"), None),
+        Some("p7zip")
+    );
+}
+
+#[test]
+fn what_is_not_understood_or_allowed_is_refused_before() {
+    let world = World::new(false);
+    let refusal = |artifact: Value| {
+        let artifacts = [artifact];
+        check(&world.context(), &order("x", "1", &artifacts))
+            .unwrap_err()
+            .to_string()
+    };
+    for (artifact, reason) in [
+        (json!({"hologram": ["x"]}), "it has a `hologram`"),
+        (json!({"postflight": null}), "code only Homebrew can run"),
+        (json!({"app": ["../X.app"]}), "is not one it may use"),
+        (
+            json!({"artifact": ["x", {"target": "~/Library"}]}),
+            "it would replace",
+        ),
+        (json!({"pkg": ["x.pkg"]}), "sudo /usr/sbin/installer -pkg"),
+        (
+            json!({"installer": [{"script": {"executable": "i"}}]}),
+            "a program of its own",
+        ),
+        (
+            json!({"preflight_steps": [{"steps": [{"type": "run", "command": {"path": "x"}}]}]}),
+            "it runs a program",
+        ),
+        (
+            json!({"preflight_steps": [{"steps": [{"type": "dance"}]}]}),
+            "`dance`",
+        ),
+        (
+            json!({"preflight_steps": [{"steps": [
+            {"type": "touch", "path": {"path": "/etc/{{token}}"}}]}]}),
+            "it changes /etc/x",
+        ),
+    ] {
+        let text = refusal(artifact);
+        assert!(text.contains(reason), "{text}");
+    }
+    let bad = order("x", "../1", &[]);
+    assert!(check(&world.context(), &bad).is_err());
+    assert!(stage(&world.context(), &bad, Path::new("/none")).is_err());
+}
+
+#[test]
+fn steps_are_done_with_the_paths_of_the_cask() {
+    let world = World::new(false);
+    let artifacts = [
+        json!({"preflight_steps": [{"steps": [
+            {"type": "move_contents", "source": {"base": "staged_path", "path": "."},
+                "target": {"base": "staged_path", "path": "X.app"}},
+            {"type": "write", "path": {"base": "staged_path", "path": "X.app/{{version.major}}"},
+                "content": "{{appdir}} {{staged_path}} {{token}} {{version.major_minor}}"},
+        ]}]}),
+        json!({"app": ["X.app"]}),
+        json!({"postflight_steps": [{"steps": [
+            {"type": "symlink", "source": {"path": "{{appdir}}/X.app/1"}, "uninstall": true,
+                "target": {"path": "{{HOMEBREW_PREFIX}}/lib/x"}},
+            {"type": "set_permissions", "paths": [{"base": "appdir", "path": "X.app/*"}],
+                "permissions": "0600"},
+            {"type": "terminate_process", "name": "x", "attempts": 3, "failure_message": "still there"},
+        ]}]}),
+    ];
+    let order = order("x", "1.2.3", &artifacts);
+    let done = world
+        .install(&order, &zip(&[Entry::file("a", ""), Entry::file("b", "")]))
+        .unwrap();
+    assert_eq!(done.notes, ["still there"]);
+    assert_eq!(world.mac.ran("killall").len(), 3);
+    let apps = world.path("Applications");
+    let link = world.path("brew/lib/x");
+    assert_eq!(
+        fs::read_to_string(&link).unwrap(),
+        format!(
+            "{} {} x 1.2",
+            apps.display(),
+            world.path("brew/Caskroom/x/1.2.3").display()
+        )
+    );
+    let mode = fs::metadata(apps.join("X.app/a"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    world.uninstall("x").unwrap();
+    assert!(!present(&link) && !apps.join("X.app").exists());
+
+    // What they made elsewhere goes away with a failure.
+    let mut broken = artifacts.to_vec();
+    broken.push(json!({"binary": ["none"]}));
+    let broken = Order {
+        artifacts: &broken,
+        ..order
+    };
+    let before = world.state();
+    world
+        .install(&broken, &zip(&[Entry::file("a", ""), Entry::file("b", "")]))
+        .unwrap_err();
+    let mut after = world.state();
+    after.retain(|path, what| before.contains_key(path) || what != "/");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn directives_stop_and_remove_what_the_application_left() {
+    let world = World::with(false, |call| {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        match (
+            call.program.file_name()?.to_str()?,
+            args.first().map(AsRef::as_ref),
+        ) {
+            ("launchctl", Some("list")) if args.len() == 1 => says(
+                "PID\tStatus\tLabel\n42\t0\tapplication.com.example.x.1.2\n-\t0\tcom.off\n7\t0\tcom.on.a\n",
+            ),
+            ("launchctl", Some("list" | "remove")) => says(""),
+            ("launchctl", Some("print")) if args[1] == "system/com.example.root" => says(""),
+            ("osascript", _) if args.iter().any(|a| a.contains("trashItem")) => {
+                fs::remove_dir_all(args.last()?.as_ref()).unwrap();
+                says("")
+            }
+            ("osascript", _) if args.iter().any(|a| a.contains("login item")) => says(""),
+            ("kill", _) => says(""),
+            _ => None,
+        }
+    });
+    let library = world.home.join("Library");
+    for dir in [
+        "X/keep",
+        "Caches/x-1",
+        "Caches/x-2",
+        "Empty/in/side",
+        "LaunchAgents",
+        "Trashed",
+    ] {
+        fs::create_dir_all(library.join(dir)).unwrap();
+    }
+    fs::write(library.join("Empty/in/.DS_Store"), "").unwrap();
+    fs::write(library.join("LaunchAgents/com.on.a.plist"), "").unwrap();
+    fs::write(library.join("X/keep/file"), "").unwrap();
+    let artifacts = [
+        json!({"uninstall": [{
+            "launchctl": ["com.example.root", "com.on.*", "com.off*"],
+            "quit": "com.example.x",
+            "signal": ["TERM", "com.example.x"],
+            "login_item": "X",
+            "delete": ["~/Library/Caches/x-*", "~/Library", "~", "x", "~/a/../b", "~/Library/Keychains/k"],
+            "trash": "~/Library/Trashed",
+            "rmdir": ["~/Library/Empty", "~/Library/X"],
+        }]}),
+        json!({"app": ["X.app"]}),
+        json!({"zap": [{"trash": ["~/Library/X", "~/Library/Preferences"]}]}),
+    ];
+    fs::create_dir_all(library.join("Keychains/k")).unwrap();
+    world
+        .install(
+            &order("x", "1.0", &artifacts),
+            &bundle("1.0", "com.example.x"),
+        )
+        .unwrap();
+    let cask = installed(&world.prefix, "x").unwrap();
+    assert_eq!(zap(&world.context(), &cask), [library.join("X")]);
+
+    // An upgrade does not end it by a signal, nor forget that it is opened at login.
+    world
+        .upgrade(
+            &order("x", "1.1", &artifacts),
+            &bundle("1.1", "com.example.x"),
+        )
+        .unwrap();
+    assert_eq!(world.mac.ran("kill"), [""; 0]);
+    fs::create_dir_all(library.join("Caches/x-1")).unwrap();
+
+    let done = world.uninstall("x").unwrap();
+    assert_eq!(world.mac.ran("kill"), ["/bin/kill -TERM 42"]);
+    let calls = world.mac.ran("osascript");
+    assert!(
+        calls.iter().any(|c| c.contains("path\\ is\\ "))
+            && calls.iter().any(|c| c.contains("name\\ is\\ "))
+    );
+    assert_eq!(
+        done.remaining,
+        ["sudo /bin/launchctl remove com.example.root"]
+    );
+    for gone in [
+        "Caches/x-1",
+        "Caches/x-2",
+        "Empty",
+        "LaunchAgents/com.on.a.plist",
+        "Trashed",
+    ] {
+        assert!(!library.join(gone).exists(), "{gone}");
+    }
+    assert!(library.join("X/keep/file").exists() && library.join("Keychains/k").exists());
+    let kept = done
+        .notes
+        .iter()
+        .filter(|n| n.ends_with("it is not only for x"))
+        .count();
+    assert_eq!((kept, done.notes.len()), (3, 5), "{:?}", done.notes);
+}
+
+#[test]
+fn a_package_of_macos_needs_the_administrator() {
+    let mut world = World::with(false, |call| {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        match call.program.file_name()?.to_str()? {
+            "installer" => says(""),
+            "pkgutil" if args[0].starts_with("--pkgs=") => says("com.example.pkg\n"),
+            "pkgutil" if args[0] == "--pkg-info-plist" => says(
+                "<key>volume</key><string>/</string><key>install-location</key><string></string>",
+            ),
+            "pkgutil" if args[0] == "--files" => says("Library\nLibrary/None\netc\n"),
+            "pkgutil" => says(""),
+            _ => None,
+        }
+    });
+    let artifacts = [
+        json!({"uninstall": [{"pkgutil": "com.example.*"}]}),
+        json!({"pkg": ["x.pkg", {"choices": [{"choiceIdentifier": "a&b", "attributeSetting": 1}]}]}),
+    ];
+    let order = Order {
+        file_name: "x.pkg",
+        ..order("x", "1", &artifacts)
+    };
+    world.administrator = true;
+    world.install(&order, b"xar!").unwrap();
+    let calls = world.mac.ran("installer");
+    assert!(
+        calls[0].starts_with("sudo /usr/sbin/installer -pkg "),
+        "{calls:?}"
+    );
+    assert!(calls[0].contains("-applyChoiceChangesXML"));
+
+    world.administrator = false;
+    let error = world.uninstall("x").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("only an administrator can remove"),
+        "{error}"
+    );
+    assert!(installed(&world.prefix, "x").is_some());
+    world.administrator = true;
+    world.uninstall("x").unwrap();
+    // The directories of the system are not in question.
+    let rooted: Vec<_> = world
+        .mac
+        .ran("pkgutil")
+        .into_iter()
+        .filter(|c| c.starts_with("sudo"))
+        .collect();
+    assert_eq!(rooted, ["sudo /usr/sbin/pkgutil --forget com.example.pkg"]);
+}
+
+#[test]
+fn completions_come_from_the_program() {
+    let artifacts = [
+        json!({"binary": ["tool"]}),
+        json!({"generate_completions_from_executable": ["tool", "gen",
+            {"base_name": null, "shell_parameter_format": "cobra", "shells": ["bash", "zsh"]}]}),
+        json!({"generate_completions_from_executable": ["none",
+            {"base_name": "none", "shell_parameter_format": null, "shells": ["fish"]}]}),
+    ];
+    let world = World::with(true, |call| {
+        let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+        assert!(call.clean && call.limit.is_some());
+        call.program
+            .ends_with("1/tool")
+            .then(|| says(&args.join(" ")))?
+    });
+    let done = world
+        .install(&order("tool", "1", &artifacts), b"#!/bin/sh")
+        .unwrap();
+    assert_eq!(done.notes, ["no completion for fish for `none`: no"]);
+    let bash = world.path("brew/etc/bash_completion.d/tool");
+    let zsh = world.path("brew/share/zsh/site-functions/_tool");
+    assert_eq!(fs::read_to_string(&bash).unwrap(), "gen completion bash");
+    assert_eq!(fs::read_to_string(&zsh).unwrap(), "gen completion zsh");
+    world.uninstall("tool").unwrap();
+    assert!(!bash.exists() && !zsh.exists());
+}
+
+#[test]
+fn an_interruption_is_undone_and_damage_is_not_guessed_about() {
+    let world = World::new(true);
+    let artifacts = tool_artifacts();
+    world
+        .install(&order("tool", "1.0", &artifacts), &tool("1"))
+        .unwrap();
+    let room = world.path("brew/Caskroom/tool");
+    let mut journal =
+        Journal::open(&crate::pour::operation(&world.prefix, "tool"), "tool").unwrap();
+    journal.remove(&room.join("1.0")).unwrap();
+    journal.remove(&world.path("brew/bin/tool")).unwrap();
+    drop(journal);
+    let recovered = crate::pour::recover(&world.prefix).unwrap();
+    assert_eq!(recovered[0].version.as_deref(), Some("1.0"));
+    assert_eq!(
+        fs::read_to_string(world.path("brew/bin/tool")).unwrap(),
+        "tool 1"
+    );
+
+    let pins = world.path("brew/var/homebrew/pinned_casks");
+    fs::create_dir_all(&pins).unwrap();
+    symlink(room.join("1.0"), pins.join("tool")).unwrap();
+    assert!(
+        world
+            .uninstall("tool")
+            .unwrap_err()
+            .to_string()
+            .contains("unpin it first")
+    );
+    fs::remove_file(pins.join("tool")).unwrap();
+
+    fs::remove_dir_all(room.join(".metadata/1.0")).unwrap();
+    let error = world.uninstall("tool").unwrap_err();
+    assert!(error.to_string().contains("is damaged"), "{error}");
+    assert!(room.join("1.0").exists());
+}
+
+#[test]
+fn places_are_those_of_homebrew_and_of_the_user() {
+    let home = Path::new("/Users/ada");
+    let places = Places::new(home, false, None)
+        .languages(&["fr-CH".to_owned(), "en".to_owned()])
+        .options("--no-quarantine --fontdir=~/F --language=de,en --nowhere=/x");
+    assert_eq!(places.get("fontdir").unwrap(), Path::new("/Users/ada/F"));
+    assert_eq!(places.get("appdir").unwrap(), Path::new("/Applications"));
+    let json: Value = serde_json::from_str(&places.json()).unwrap();
+    assert_eq!(json["default"]["languages"], json!(["fr-CH", "en"]));
+    assert_eq!(json["default"].as_object().unwrap().len(), 17);
+    assert_eq!(
+        json["env"],
+        json!({"fontdir": "/Users/ada/F", "languages": ["de", "en"]})
+    );
+    let places = places.choose("appdir", "~/Applications").unwrap();
+    assert_eq!(
+        places.get("appdir").unwrap(),
+        Path::new("/Users/ada/Applications")
+    );
+    assert!(places.choose("bindir", "/x").is_err());
+}
+
+#[test]
+fn protected_places_are_known_by_all_their_names() {
+    let world = World::new(false);
+    let context = world.context();
+    symlink(world.home.join("Library"), world.path("alias")).unwrap();
+    fs::create_dir_all(world.home.join("Library/Caches/x")).unwrap();
+    for path in [
+        "/",
+        "/Applications",
+        "/applications",
+        "/Library/LaunchDaemons",
+        "/usr/local/bin",
+    ] {
+        assert!(context.protected(Path::new(path)), "{path}");
+    }
+    for path in [
+        "home",
+        "",
+        "home/Library/Caches",
+        "home/Library/Keychains/x",
+        "alias/Caches",
+        "brew",
+        "brew/Cellar",
+        "brew/bin",
+    ] {
+        assert!(context.protected(&world.path(path)), "{path}");
+    }
+    for path in [
+        "home/Library/Caches/x",
+        "home/.tool",
+        "Applications/X.app",
+        "brew/anaconda3",
+    ] {
+        assert!(!context.protected(&world.path(path)), "{path}");
+    }
+}
+
+#[test]
+fn programs_are_run_with_what_they_are_given() {
+    let shell = |text: &str| Call::new("/bin/sh").args(["-c", text]);
+    let answer = System
+        .run(&shell("cat; echo err >&2; exit 3").input("in"))
+        .unwrap();
+    assert_eq!(
+        (
+            answer.success,
+            answer.stdout.as_str(),
+            answer.stderr.as_str()
+        ),
+        (false, "in", "err\n")
+    );
+    // One that stays in the background is not waited for.
+    let begun = std::time::Instant::now();
+    assert!(System.run(&shell("sleep 5 & echo done")).unwrap().success);
+    let slow = shell("exec sleep 5").within(Duration::from_millis(100));
+    let error = System.run(&slow).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(begun.elapsed() < Duration::from_secs(4));
+    let mut clean = shell("echo $HOME$A");
+    clean.clean = true;
+    clean.env.push(("A".to_owned(), "b".to_owned()));
+    assert_eq!(System.run(&clean).unwrap().stdout, "b\n");
+    assert_eq!(
+        clean.root(true).shown(),
+        "sudo /bin/sh -c echo\\ \\$HOME\\$A"
+    );
+}

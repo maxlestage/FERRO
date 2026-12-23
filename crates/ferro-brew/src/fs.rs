@@ -140,6 +140,69 @@ pub(crate) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     io::copy(&mut source, &mut target).map(drop)
 }
 
+/// A name next to `path`, for what is not finished.
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+/// What a move to another disk makes before it is complete, and before what was moved
+/// is gone.
+const PARTIAL: &str = ".ferro-new";
+const GONE: &str = ".ferro-old";
+
+/// Copies anything as `cp -pR` does: on macOS, with the attributes and the access lists
+/// that applications have.
+pub(crate) fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
+    let program = if cfg!(target_os = "macos") {
+        "/bin/cp"
+    } else {
+        "cp"
+    };
+    let output = std::process::Command::new(program)
+        .args(["-pR", "--"])
+        .args([from, to])
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let printed = String::from_utf8_lossy(&output.stderr);
+    let text = printed.lines().next().unwrap_or("`cp` failed").to_owned();
+    Err(match printed {
+        p if p.contains("Permission denied") => {
+            io::Error::new(io::ErrorKind::PermissionDenied, text)
+        }
+        _ => io::Error::other(text),
+    })
+}
+
+/// Moves something, to another disk if need be (the applications of a Mac may be on
+/// another one than the packages): at any moment, one of the two places has it whole.
+pub(crate) fn move_any(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => move_by_copy(from, to),
+        result => result,
+    }
+}
+
+fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
+    let (partial, gone) = (beside(to, PARTIAL), beside(from, GONE));
+    remove_any(&partial)?;
+    remove_any(&gone)?;
+    let result = copy_all(from, &partial).and_then(|()| fs::rename(&partial, to));
+    if result.is_err() {
+        let _ = remove_any(&partial);
+        return result;
+    }
+    if let Err(error) = fs::rename(from, &gone) {
+        let _ = remove_any(to);
+        return Err(error);
+    }
+    remove_any(&gone)
+}
+
 /// Starts a program, again if it is "busy": another one, started at the same moment,
 /// holds for an instant the files that were being written.
 pub(crate) fn start<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
@@ -415,13 +478,13 @@ impl Journal {
         }
     }
 
-    /// Moves something to a place where there is nothing.
+    /// Moves something to a place where there is nothing, on another disk too.
     pub fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         let undo = Undo::Move {
             before: from.to_path_buf(),
             now: to.to_path_buf(),
         };
-        self.change(undo, || fs::rename(from, to))
+        self.change(undo, || move_any(from, to))
     }
 
     /// Writes a file; the one it replaces is kept until the end.
@@ -474,12 +537,18 @@ impl Journal {
         problems
     }
 
-    /// It is done for good: what was replaced goes away.
-    pub fn commit(mut self) {
+    /// It is done for good, but for what is left to do outside of the journal: an
+    /// interruption does not undo it any more.
+    pub(crate) fn finish(&mut self) {
         let _ = self.note(&[FINISHED]);
         if let Some(file) = &self.file {
             let _ = file.sync_data();
         }
+    }
+
+    /// It is done for good: what was replaced goes away.
+    pub fn commit(mut self) {
+        self.finish();
         let _ = remove_any(&self.backup);
     }
 }
@@ -518,12 +587,17 @@ fn undo_one(step: &Undo) -> Result<(), (&Path, io::Error)> {
         }
         Undo::Move { before, now } => {
             let restore = || {
+                // An interrupted move to another disk may have left them.
+                for path in [now, before] {
+                    remove_any(&beside(path, PARTIAL))?;
+                    remove_any(&beside(path, GONE))?;
+                }
                 if !present(now) {
                     return Ok(());
                 }
                 parent(before)?;
                 remove_any(before)?;
-                fs::rename(now, before)
+                move_any(now, before)
             };
             (before, restore())
         }
@@ -558,6 +632,25 @@ mod tests {
     use ferro_testkit::TempDir;
 
     use super::*;
+
+    #[test]
+    fn a_move_to_another_disk_leaves_one_place() {
+        let dir = TempDir::new("brew-fs-disks");
+        let (from, to) = (dir.path().join("X.app"), dir.path().join("Apps/X.app"));
+        fs::create_dir_all(from.join("Contents")).unwrap();
+        fs::create_dir(dir.path().join("Apps")).unwrap();
+        fs::write(from.join("Contents/x"), "x").unwrap();
+        std::os::unix::fs::symlink("Contents/x", from.join("link")).unwrap();
+        // What an interruption left.
+        fs::create_dir(dir.path().join("Apps/.X.app.ferro-new")).unwrap();
+        move_by_copy(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(to.join("link")).unwrap(), "x");
+        assert!(is_link(&to.join("link")));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(dir.path().join("Apps")).unwrap().count(), 1);
+        assert!(move_by_copy(&from, &dir.path().join("Y.app")).is_err());
+        assert!(!present(&dir.path().join("Y.app")));
+    }
 
     #[test]
     fn links_are_read_one_step_at_a_time() {

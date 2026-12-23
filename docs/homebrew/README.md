@@ -6,7 +6,8 @@ from a Homebrew that is already there. It runs neither Homebrew nor Ruby.
 ```sh
 ferro install wget              # not in FERRO's own registry: Homebrew's
 ferro install homebrew/jq       # Homebrew's jq, although FERRO has one
-ferro upgrade                   # everything, both kinds
+ferro install font-fira-code    # its fonts and applications too (its "casks")
+ferro upgrade                   # everything, of every kind
 ferro brew status               # what FERRO finds of Homebrew here, and what it does with it
 ferro brew bundle               # what a Brewfile lists
 ferro brew retire               # put Homebrew itself aside: `brew` then calls FERRO
@@ -61,6 +62,36 @@ moves the packages there.
 A command of FERRO's own registry keeps its name: if FERRO's `jq` is installed,
 Homebrew's `jq` is reached through `opt/jq/bin/jq`.
 
+## Applications and fonts
+
+Homebrew's *casks* are what vendors publish themselves: applications for macOS, fonts,
+commands. FERRO installs them where Homebrew does (`/Applications`, `~/Library/Fonts`; on
+Linux `~/.local/share/fonts`), with the same records in the `Caskroom`, so that either can
+go on from the other. `ferro install`, `upgrade`, `uninstall`, `list`, `info`, `search`
+and `outdated` are about them too. A name that is both a package and an application is the
+package; `--cask` and `--formula`, in `ferro brew …`, choose.
+
+| Option of `ferro brew` | Effect |
+|---|---|
+| `--cask`, `--formula` | Only the applications, only the packages |
+| `install --adopt` | Take over an application already there, when it is the same |
+| `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
+| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, and those without a version |
+| `uninstall --zap` | Also put in the trash what the application wrote for you |
+| `install --yes` | Let the vendors' own installers run without asking |
+
+- **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
+  vendors publish no fixed file, and the catalog then has no digest: FERRO says so before
+  it installs. `security.require_signatures = true` refuses them.
+- **Nothing half done.** Files are put in place through the journal used for packages: a
+  failure puts the previous version back.
+- **Vendors' own installers** (`.pkg`) run programs of the vendor as the administrator.
+  FERRO cannot see nor undo what they do: it says so and asks first. Without a terminal,
+  it refuses and gives the command to type.
+- **Not installed**, with the reason: what only instructions in Ruby could install, what
+  needs a form to be filled in, keyboard layouts, and what writes outside the places of
+  the user.
+
 ## Taking over from Homebrew
 
 Nothing has to be installed again. On a machine that has a Homebrew, `ferro brew
@@ -110,6 +141,7 @@ finished. After an upgrade, the previous version is kept: `ferro switch <package
 - **`ferro verify`** compares every file with what was put in place, and `--deep` with
   the archive Homebrew signed, prepared again. A package that Homebrew installed has no
   such record: FERRO says so.
+  Applications are not covered: some change themselves.
 - **`policy.toml`** applies: `homebrew` is the name of the registry.
 
 `homebrew.enabled = false` (or `FERRO_HOMEBREW=0`) turns all of this off.

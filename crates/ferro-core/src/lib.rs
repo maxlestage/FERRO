@@ -6,6 +6,7 @@ mod attest;
 mod audit;
 mod brew;
 mod brewbundle;
+mod brewcask;
 mod brewproof;
 mod bump;
 mod bundle;
@@ -49,6 +50,7 @@ use ferro_registry::{RegistrySet, Trust};
 pub use audit::{Audit, Provenance};
 pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place};
 pub use brewbundle::{BundleGap, BundleNeeds};
+pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
 pub use bump::{Bump, tag_version};
 pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,

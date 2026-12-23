@@ -1155,7 +1155,9 @@ fn changes(
 fn downloadable(cask: &CaskEntry) -> Result<(), String> {
     let specs = &cask.url_specs;
     let url = cask.urls.first().ok_or("it has no address")?;
-    let Some(address) = url.strip_prefix("https://") else {
+    // This machine itself: a server of tests, or a mirror.
+    let here = url.strip_prefix("http://127.0.0.1:");
+    let Some(address) = url.strip_prefix("https://").or(here) else {
         return Err(format!(
             "its address ({url}) is not protected: what it leads to could be anything"
         ));

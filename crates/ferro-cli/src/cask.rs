@@ -1,0 +1,373 @@
+//! The applications, fonts and commands of Homebrew (its "casks"), for the commands
+//! that are about packages too.
+
+use ferro_core::homebrew::plan::Mode;
+use ferro_core::homebrew::survey::Cask;
+use ferro_core::homebrew::{BrewError, Lookup, valid_name};
+use ferro_core::{
+    BundleNeeds, CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, Error, Ferro,
+};
+use serde_json::{Value, json};
+
+use crate::args::BrewKind;
+use crate::brew;
+use crate::output::Output;
+
+/// The names of packages, and those of casks. A name both have is the package, as for
+/// Homebrew, unless `--cask` says otherwise.
+pub fn split(
+    ferro: &Ferro,
+    names: &[String],
+    kind: &BrewKind,
+) -> Result<(Vec<String>, Vec<String>), Error> {
+    if kind.cask {
+        return Ok((Vec::new(), names.to_vec()));
+    }
+    let (mut packages, mut casks) = (Vec::new(), Vec::new());
+    for name in names {
+        match !kind.formula && is_cask(ferro, name)? {
+            true => casks.push(name.clone()),
+            false => packages.push(name.clone()),
+        }
+    }
+    Ok((packages, casks))
+}
+
+fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
+    if name.starts_with("homebrew/cask/") {
+        return Ok(true);
+    }
+    if !valid_name(name) || ferro.brew_installed(name)?.is_some() {
+        return Ok(false);
+    }
+    if ferro.cask_installed(name)?.is_some() {
+        return Ok(true);
+    }
+    Ok(match ferro.brew_index()?.resolve(name)? {
+        Lookup::Formula(_) | Lookup::Renamed { .. } => false,
+        Lookup::Cask(_) => true,
+        Lookup::Unknown => ferro.cask_has(name)?,
+    })
+}
+
+/// Among names of installed things.
+pub fn split_installed(
+    ferro: &Ferro,
+    names: &[String],
+    kind: &BrewKind,
+) -> Result<(Vec<String>, Vec<String>), Error> {
+    let (mut packages, mut casks) = (Vec::new(), Vec::new());
+    for name in names {
+        let cask = kind.cask
+            || name.starts_with("homebrew/cask/")
+            || (!kind.formula
+                && valid_name(name)
+                && ferro.brew_installed(name)?.is_none()
+                && ferro.cask_installed(name)?.is_some());
+        if cask { &mut casks } else { &mut packages }.push(name.clone());
+    }
+    Ok((packages, casks))
+}
+
+/// What the vendors' own programs, which FERRO cannot undo, are needed for.
+fn vendors(plan: &CaskPlan) -> Vec<&str> {
+    let own = |stanza: &str| matches!(stanza, "pkg" | "installer");
+    plan.steps
+        .iter()
+        .filter(|step| step.cask.stanzas().any(|(stanza, _)| own(stanza)))
+        .map(|step| step.cask.token.as_str())
+        .collect()
+}
+
+/// Asks before the programs of vendors are run.
+fn accepts(plan: &CaskPlan, out: &Output) -> bool {
+    let vendors = vendors(plan);
+    if vendors.is_empty() {
+        return true;
+    }
+    out.line(&format!(
+        "The program of its vendor installs {}, with the rights of the administrator: FERRO \
+         does not see what it does, and cannot undo it.",
+        vendors.join(", ")
+    ));
+    out.ask("Go on?")
+}
+
+/// Installs the applications of a Brewfile.
+pub fn bundle(
+    ferro: &mut Ferro,
+    needs: &BundleNeeds,
+    yes: bool,
+    out: &mut Output,
+) -> Result<Vec<CaskDone>, Error> {
+    let consent = yes || out.can_ask();
+    let options = CaskOptions {
+        administrator: consent,
+        vendor_programs: consent,
+        ..CaskOptions::default()
+    };
+    let mut done = Vec::new();
+    for (plan, options) in ferro.brew_bundle_casks(needs, &options)? {
+        show_plan(ferro, &plan, false, out)?;
+        if !yes && !accepts(&plan, out) {
+            out.line("It was not installed.");
+            continue;
+        }
+        let installed = ferro.cask_install(&plan, &options, out)?;
+        show_done(&installed, "installed", out);
+        done.extend(installed);
+    }
+    Ok(done)
+}
+
+/// Installs or upgrades casks. Returns what is said with `--json`.
+pub fn install(
+    ferro: &mut Ferro,
+    names: &[String],
+    mode: Mode,
+    dry_run: bool,
+    yes: bool,
+    mut options: CaskOptions,
+    out: &mut Output,
+) -> Result<Value, Error> {
+    let consent = yes || out.can_ask();
+    options.administrator = consent;
+    options.vendor_programs = consent;
+    let plan = ferro.cask_plan(names, mode, &options)?;
+    show_plan(ferro, &plan, dry_run, out)?;
+    let mut done = Vec::new();
+    if !dry_run {
+        if !yes && !accepts(&plan, out) {
+            out.line("Nothing was changed.");
+            return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
+        }
+        done = ferro.cask_install(&plan, &options, out)?;
+        show_done(&done, "installed", out);
+        if done.is_empty() && mode == Mode::Upgrade && plan.already.is_empty() {
+            out.note("The applications are up to date.");
+        }
+    }
+    Ok(json!({
+        "plan": steps_json(&plan),
+        "packages": brew::plan_json(&plan.packages, &[])["plan"],
+        "already_installed": plan.already.iter()
+            .map(|(name, version)| json!({ "name": name, "version": version }))
+            .collect::<Vec<_>>(),
+        "warnings": plan.warnings,
+        "installed": done,
+    }))
+}
+
+fn steps_json(plan: &CaskPlan) -> Vec<Value> {
+    let steps = plan.steps.iter().map(|step| {
+        json!({
+            "name": step.cask.token,
+            "version": step.cask.version,
+            "replaces": step.replaces,
+            "on_request": step.on_request,
+        })
+    });
+    steps.collect()
+}
+
+fn show_plan(ferro: &Ferro, plan: &CaskPlan, dry_run: bool, out: &Output) -> Result<(), Error> {
+    for (name, version) in &plan.already {
+        out.note(&format!("  {name} {version} is already installed"));
+    }
+    if !plan.packages.steps.is_empty() {
+        brew::show_plan(ferro, &plan.packages, false, out)?;
+    }
+    for step in &plan.steps {
+        let mut line = format!(
+            "  {} {} (homebrew cask)",
+            step.cask.token, step.cask.version
+        );
+        if !step.on_request {
+            line.push_str(", needed");
+        }
+        if let Some(old) = &step.replaces {
+            line.push_str(&format!(", replaces {old}"));
+        }
+        out.note(&line);
+    }
+    for warning in &plan.warnings {
+        out.warning(warning);
+    }
+    if dry_run && !plan.is_empty() {
+        out.note(&format!(
+            "Dry run: {} application(s) would be installed, nothing was changed.",
+            plan.steps.len()
+        ));
+    }
+    Ok(())
+}
+
+pub fn show_done(done: &[CaskDone], verb: &str, out: &Output) {
+    for cask in done {
+        let detail = match &cask.replaces {
+            Some(old) if *old != cask.version => format!("{old} → {}", cask.version),
+            _ => format!("{} {verb}", cask.version),
+        };
+        out.done(&cask.name, &detail);
+        for note in &cask.notes {
+            out.note(&format!("    {note}"));
+        }
+        if !cask.remaining.is_empty() {
+            out.warning(&format!(
+                "{} is not finished. To type yourself, as the administrator:\n    {}",
+                cask.name,
+                cask.remaining.join("\n    ")
+            ));
+        }
+        if let Some(caveats) = &cask.caveats {
+            for line in caveats.trim().lines() {
+                out.note(&format!("  {line}"));
+            }
+        }
+    }
+}
+
+/// Removes installed casks.
+pub fn uninstall(
+    ferro: &mut Ferro,
+    names: &[String],
+    zap: bool,
+    force: bool,
+    out: &Output,
+) -> Result<Vec<CaskDone>, Error> {
+    let consent = out.can_ask();
+    let options = CaskOptions {
+        administrator: consent,
+        vendor_programs: consent,
+        ..CaskOptions::default()
+    };
+    let removed = ferro.cask_uninstall(names, zap, force, &options)?;
+    show_done(&removed, "uninstalled", out);
+    Ok(removed)
+}
+
+pub fn json(cask: &Cask) -> Value {
+    json!({
+        "name": cask.token,
+        "version": cask.version,
+        "on_request": cask.on_request,
+        "pinned": cask.pinned,
+        "dependencies": cask.dependencies,
+        "source": "homebrew",
+        "kind": "cask",
+    })
+}
+
+pub fn list_line(cask: &Cask, versions: bool) -> String {
+    match versions {
+        true => format!(
+            "{:<16} {}  (homebrew cask)",
+            cask.token,
+            cask.version.as_deref().unwrap_or("?")
+        ),
+        false => cask.token.clone(),
+    }
+}
+
+pub fn outdated_line(cask: &CaskOutdated) -> String {
+    let pinned = if cask.pinned { "  (pinned)" } else { "" };
+    format!(
+        "{:<14} {} → {}{pinned}",
+        cask.name, cask.installed, cask.available
+    )
+}
+
+pub fn info_json(info: &CaskInfo) -> Value {
+    json!({
+        "source": "homebrew",
+        "kind": "cask",
+        "cask": info.cask,
+        "installed": info.installed.as_ref().map(json),
+        "refusal": info.refusal,
+    })
+}
+
+pub fn show_info(info: &CaskInfo, out: &Output) {
+    let cask = &info.cask;
+    out.line(&format!(
+        "{} {}  (homebrew cask)",
+        out.paint_bold(&cask.token),
+        cask.version
+    ));
+    out.line(&match (cask.names.first(), cask.description.as_str()) {
+        (Some(name), "") => name.clone(),
+        (Some(name), description) => format!("{name}: {description}"),
+        (None, description) => description.to_owned(),
+    });
+    let row = |name: &str, value: &str| {
+        if !value.is_empty() {
+            out.line(&format!("  {name:<13} {value}"));
+        }
+    };
+    row("Homepage", &cask.homepage);
+    row("From", cask.urls.first().map_or("", String::as_str));
+    row(
+        "SHA-256",
+        cask.sha256
+            .as_deref()
+            .unwrap_or("none is published: only its address (HTTPS) protects it"),
+    );
+    let needs = &cask.depends_on;
+    let needs: Vec<&str> = needs
+        .formulas
+        .iter()
+        .chain(&needs.casks)
+        .map(|n| &**n)
+        .collect();
+    row("Needs", &needs.join(", "));
+    let mut holds = Vec::new();
+    for (stanza, value) in cask.stanzas() {
+        if matches!(stanza, "app" | "font" | "binary" | "pkg" | "installer")
+            && let Some(name) = value.as_array().and_then(|v| v.first()?.as_str())
+        {
+            holds.push(name.rsplit('/').next().unwrap_or(name));
+        }
+    }
+    let more = holds.len().saturating_sub(6);
+    holds.truncate(6);
+    let more = match more {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    row("Installs", &format!("{}{more}", holds.join(", ")));
+    if cask.auto_updates {
+        row(
+            "Updates",
+            "itself (`ferro brew upgrade --greedy` does it too)",
+        );
+    }
+    let version = info
+        .installed
+        .as_ref()
+        .map(|i| i.version.as_deref().unwrap_or("?"));
+    row("Installed", version.unwrap_or("no"));
+    if let Some(refusal) = &info.refusal {
+        out.warning(refusal);
+    }
+    if let Some(caveats) = &cask.caveats {
+        out.line("");
+        for line in caveats.trim().lines() {
+            out.line(&format!("  {line}"));
+        }
+    }
+}
+
+/// `command` is only for packages: says so when `name` is an application.
+pub fn only_packages(ferro: &Ferro, name: &str, command: &str) -> Result<(), Error> {
+    if valid_name(name)
+        && ferro.brew_adopted()?
+        && ferro.brew_installed(name)?.is_none()
+        && ferro.cask_installed(name)?.is_some()
+    {
+        return Err(BrewError::Refused(format!(
+            "{name} is an application of Homebrew (a cask): `ferro {command}` is only for packages"
+        ))
+        .into());
+    }
+    Ok(())
+}

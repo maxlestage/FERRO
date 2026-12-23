@@ -5,6 +5,7 @@
 pub mod api;
 pub mod brewfile;
 pub mod cask;
+pub mod caskroom;
 pub mod defaults;
 pub mod discover;
 pub mod fs;
