@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use ferro_model::{InstalledFile, InstalledPackage};
+use ferro_model::{InstalledFile, InstalledPackage, Version, parse_version};
 use ferro_registry::OFFICIAL_REGISTRY;
 use serde::Serialize;
 
@@ -334,6 +334,18 @@ impl Ferro {
                         "installed from `{registry}`, which was not signed, while security.require_signatures is on"
                     ),
                 ),
+                // Restored by a rollback or a bundle, its keys are not known: asked too.
+                _ if verified => {
+                    if let Some(problem) = self.no_longer_offered(package) {
+                        warn(
+                            &mut audit,
+                            format!(
+                                "its registry `{registry}` {problem}: withdrawn, or published by a key that does not sign for `{}`, which FERRO 0.40.0 and earlier installed",
+                                package.name
+                            ),
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -352,6 +364,41 @@ impl Ferro {
             );
         }
         Ok(audit)
+    }
+
+    /// Why the registry of a package, which is signed and verified, does not stand behind
+    /// it today: it does not have the package, nor this version or a later one, or it gives
+    /// another artifact for it. `None` when it does, or only has a later version.
+    fn no_longer_offered(&self, package: &InstalledPackage) -> Option<String> {
+        let version = parse_version(&package.version).ok()?;
+        let offered: Vec<(Version, Option<&str>)> = self
+            .registries
+            .formulas()
+            .filter(|(registry, formula)| {
+                *registry == package.registry && formula.package.name == package.name
+            })
+            .filter_map(|(_, formula)| {
+                let digest = if package.built {
+                    formula.source.as_ref().and_then(|s| s.sha256.as_deref())
+                } else {
+                    formula.binary_for(self.platform).map(|b| b.sha256.as_str())
+                };
+                Some((parse_version(&formula.package.version).ok()?, digest))
+            })
+            .collect();
+        if offered.is_empty() {
+            return Some("no longer has this package".to_owned());
+        }
+        let mut same = offered.iter().filter(|(v, _)| *v == version).peekable();
+        if same.peek().is_none() {
+            return offered
+                .iter()
+                .all(|(v, _)| *v < version)
+                .then(|| "no longer has this version, and none after it".to_owned());
+        }
+        // The digest is not known when it is no longer installed the same way.
+        same.all(|(_, digest)| digest.is_some_and(|d| !d.eq_ignore_ascii_case(&package.sha256)))
+            .then(|| "gives another artifact for this version".to_owned())
     }
 }
 

@@ -2290,6 +2290,69 @@ fn a_refresh_that_stops_leaves_a_registry_that_is_used() {
     assert_eq!(seen(&ferro), 2);
 }
 
+#[test]
+fn an_audit_finds_what_its_signed_registry_does_not_offer() {
+    let world = World::new();
+    let (directory, [root, _], [root_public, _]) = delegated_registry(&world);
+    for version in ["1.0.0", "2.0.0", "9.9.9"] {
+        publish_mine(&world, "other", version);
+    }
+    sign_registry(&directory, &root, 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    install(&mut ferro, &["other", "tool"], InstallOptions::default()).unwrap();
+    drop(ferro);
+    let note = |name: &str| -> Option<String> {
+        let audit = world.ferro().audit(&[name.to_owned()]).unwrap().remove(0);
+        assert_eq!(audit.status == Status::Ok, audit.notes.is_empty());
+        audit.notes.first().cloned()
+    };
+    let other = |version: &str| directory.join(format!("formulas/other/other-{version}.toml"));
+    assert_eq!(note("other"), None);
+
+    // What a delegated key published as `other` is no longer among the formulas.
+    std::fs::remove_file(other("9.9.9")).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    let said = note("other").unwrap();
+    assert!(
+        said.contains("`mine` no longer has this version, and none after it")
+            && said.contains("does not sign for `other`"),
+        "{said}"
+    );
+    // Removed, then put back from the formula FERRO kept: said again.
+    let mut ferro = world.ferro();
+    ferro.uninstall("other", false).unwrap();
+    let rollback = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&rollback, &mut Silent).unwrap();
+    assert_eq!(ferro.installed("other").unwrap().unwrap().signed_by, None);
+    drop(ferro);
+    assert_eq!(note("other"), Some(said));
+    std::fs::remove_dir_all(directory.join("formulas/other")).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert!(
+        note("other")
+            .unwrap()
+            .contains("no longer has this package")
+    );
+
+    // The same version with another artifact.
+    let file = publish_mine(&world, "other", "9.9.9");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let digest = ferro_testkit::sha256(&ferro_testkit::tool_archive("other", "9.9.9"));
+    std::fs::write(&file, text.replace(&digest, &"0".repeat(64))).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert!(note("other").unwrap().contains("another artifact"));
+
+    // Only a later one: it is to be upgraded, and nothing is wrong.
+    std::fs::remove_file(file).unwrap();
+    publish_mine(&world, "other", "10.0.0");
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(note("other"), None);
+    assert_eq!(note("tool"), None);
+}
+
 /// A bundle can hold formulas, and say they are from a signed registry: nothing is
 /// credited to the keys of that registry but what it has.
 #[test]
