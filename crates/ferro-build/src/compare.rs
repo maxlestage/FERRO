@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::causes::{Explanation, dates, explain, times, window};
+use crate::causes::{Explanation, dates, explain, times, window, zip_dates};
 use crate::toolchain::Record;
 
 /// What a build made, and how when it is known.
@@ -239,12 +239,20 @@ pub fn hidden(side: Side<'_>) -> io::Result<Vec<String>> {
         let year = &ferro_model::format_date(i64::try_from(today * 86_400).unwrap_or(0))[..4];
         let written = dates(today);
         let mut full = written.iter().filter(|d| d.contains(year));
-        if record.source_date / 86_400 != today
-            && let Some(date) = full.find(|d| holds(d))
-        {
-            notes.push(format!(
-                "{name} holds the date of today ({date}): built another day, it may not be the same"
-            ));
+        let day = full.find(|d| holds(d)).cloned().or_else(|| {
+            let mut zipped = zip_dates(&data).into_iter();
+            let found = zipped.any(|(_, at)| at / 86_400 == today);
+            let iso = written.last().filter(|_| found)?;
+            Some(format!("{iso}, of a file in an archive"))
+        });
+        if let Some(date) = day {
+            // Its source may be what the date comes from.
+            let doubt = if record.source_date / 86_400 == today {
+                ", which is also that of its source: if it is that of the build, another day gives another file"
+            } else {
+                ": built another day, it may not be the same"
+            };
+            notes.push(format!("{name} holds the date of today ({date}){doubt}"));
         } else if let Some(time) = minute(&data, record) {
             notes.push(format!(
                 "{name} holds {time}, the hour and minute of its build: built another time, it may not be the same"

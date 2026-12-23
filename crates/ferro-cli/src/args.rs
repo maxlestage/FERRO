@@ -313,6 +313,7 @@ pub enum Command {
     Reproduce {
         /// The packages, or formula files, to build; an installed one, built from
         /// source, is taken in its version and compared too
+        #[arg(required = true)]
         packages: Vec<String>,
         /// Accept the builds without asking
         #[arg(short, long)]

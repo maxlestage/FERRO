@@ -50,7 +50,7 @@ use settings::Settings;
 pub use settings::cargo_homes;
 use stable::Place;
 pub use stable::{list_otherwise, source_date};
-pub use toolchain::{Change, Package, Record, Tool};
+pub use toolchain::{Change, JOBS, Package, Record, Tool};
 
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
@@ -2007,8 +2007,10 @@ mod tests {
         assert!(hidden.contains("work.toml"), "{hidden}");
         // A build of Cargo stops there: it would not have what its user expects.
         let cargo = build("cargo", None);
-        let error = run(&cargo, &source, &[], &options).unwrap_err();
-        assert!(matches!(error, BuildError::Settings(_)), "{error}");
+        if tool_available(&cargo).is_ok() {
+            let error = run(&cargo, &source, &[], &options).unwrap_err();
+            assert!(matches!(error, BuildError::Settings(_)), "{error}");
+        }
     }
 
     /// Not isolated, Cargo reads by itself the settings above the directory: they are not

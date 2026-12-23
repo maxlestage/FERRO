@@ -36,9 +36,19 @@ pub fn run(
     crate::accept(accepted, out)?;
     let mut reports = Vec::new();
     for subject in &subjects {
-        let report = ferro.reproduce(subject, out)?;
-        show(&report, out);
-        reports.push(report);
+        match ferro.reproduce(subject, out) {
+            Ok(report) => {
+                show(&report, out);
+                reports.push(report);
+            }
+            // What was proved before stays said.
+            Err(error) => {
+                if !reports.is_empty() {
+                    out.json_only(&reports);
+                }
+                return Err(error);
+            }
+        }
     }
     out.json_only(&reports);
     Ok(if reports.iter().all(Reproduction::proved) {
@@ -145,12 +155,17 @@ fn show(report: &Reproduction, out: &Output) {
     );
     let permissions = |d: &Difference| matches!(d, Difference::Mode { .. });
     if installed.verdict == "modified" && installed.differences.iter().all(permissions) {
-        out.line("  its content is what this source gives: only permissions were changed");
+        let only = |name: &String| name.ends_with(" (permissions)");
+        out.line(if installed.modified.iter().all(only) {
+            "  its content is what this source gives: only permissions were changed"
+        } else {
+            "  its content was changed after it was installed, and is now what this source gives"
+        });
         return;
     }
     match &installed.made_with {
         Some(_) if installed.changes.is_empty() => {
-            out.line("  what FERRO wrote down of both builds is the same (system, tools, packages, settings): what else they used is not known");
+            out.line("  what FERRO wrote down of both builds is the same (system, tools, packages, settings, parallel jobs): what else they used is not known");
         }
         Some(_) => changes(&installed.changes, out),
         None => out.line(&format!(

@@ -75,6 +75,9 @@ pub struct Change {
     pub second: String,
 }
 
+/// The number of parallel jobs, among [the changes](Record::changes).
+pub const JOBS: &str = "parallel jobs";
+
 impl Record {
     /// What is not the same in the toolchain of `other`.
     pub fn changes(&self, other: &Record) -> Vec<Change> {
@@ -88,6 +91,7 @@ impl Record {
                 ("ferro".to_owned(), record.ferro.clone()),
                 ("system".to_owned(), record.system.clone()),
                 ("isolation".to_owned(), isolated(record)),
+                (JOBS.to_owned(), record.jobs.to_string()),
             ]);
             all.extend(record.variables.clone());
             all.extend(record.settings.iter().map(|(name, digest)| {
@@ -213,7 +217,6 @@ mod tests {
         let first = record();
         assert_eq!(first.tools.len(), 2);
         let mut second = record();
-        second.jobs = 1;
         second.started_at = 100;
         second.paths.push("/x".to_owned());
         second.isolation = Some("bubblewrap 0.10.0".to_owned());
@@ -234,6 +237,7 @@ mod tests {
             .insert("build.rustflags".to_owned(), "0123".to_owned());
         let changed: Vec<String> = one.changes(&other).into_iter().map(|c| c.what).collect();
         assert_eq!(changed, ["package gen", "setting of Cargo build.rustflags"]);
+        second.jobs = 1;
         second.tools = answers("cc\tcc 14.1.0\nld\tGNU ld 2.42\n");
         second.variables = BTreeMap::from([("CC".to_owned(), "gcc-14".to_owned())]);
         second.isolation = None;
@@ -247,7 +251,8 @@ mod tests {
             [
                 "CC: none → gcc-14",
                 "cc: cc 13.3.0 → cc 14.1.0",
-                "isolation: bubblewrap → none"
+                "isolation: bubblewrap → none",
+                "parallel jobs: 4 → 1"
             ]
         );
     }

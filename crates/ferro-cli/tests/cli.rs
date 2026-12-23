@@ -821,7 +821,15 @@ fn a_package_is_built_twice_and_compared() {
     };
     publish("steady", "echo same > data");
     publish("dated", "date +%H:%M:%S > data");
+    publish("broken", "exit 3");
+    publish(
+        "jobs",
+        "case $MAKEFLAGS in *j1) echo one;; *) echo more;; esac > data",
+    );
     world.ok(&["config", "set", "build.sandbox", "auto"]);
+    let output = world.ferro(&["reproduce", "--yes"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("<PACKAGES>"));
 
     // Shown and accepted first, like any build.
     let refused = world.fails(&["reproduce", "steady"]);
@@ -869,6 +877,31 @@ fn a_package_is_built_twice_and_compared() {
     assert_eq!(reports[1]["differences"][0]["kind"], "content");
     assert_eq!(reports[1]["differences"][0]["causes"][0], "time");
     assert!(reports[1]["made_with"]["system"].is_string());
+
+    // A build that fails does not take away what was proved before it.
+    let output = world.ferro(&["reproduce", "steady", "broken", "--yes", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let reports: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reports.as_array().unwrap().len(), 1);
+    assert_eq!(reports[0]["name"], "steady");
+    assert!(text(&output.stderr).contains("the build failed"));
+
+    // The number of jobs is said to have changed. Then its content is, by hand, for what a
+    // new build gives: not its permissions.
+    world.ok(&["config", "set", "build.jobs", "1"]);
+    world.ok(&["install", "jobs", "--yes"]);
+    world.ok(&["config", "set", "build.jobs", "4"]);
+    let shown = text(&world.ferro(&["reproduce", "jobs", "--yes"]).stdout);
+    assert!(shown.contains("parallel jobs: 1 → 4"), "{shown}");
+    assert!(!shown.contains("of both builds is the same"), "{shown}");
+    let data = world.home().join("packages/jobs/1.0.0/data");
+    std::fs::write(data, "more\n").unwrap();
+    let shown = text(&world.ferro(&["reproduce", "jobs", "--yes"]).stdout);
+    assert!(
+        shown.contains("its content was changed after it was installed"),
+        "{shown}"
+    );
+    assert!(!shown.contains("only permissions"), "{shown}");
 }
 
 #[test]

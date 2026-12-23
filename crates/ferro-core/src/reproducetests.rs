@@ -446,3 +446,154 @@ fn directories_a_build_made_read_only_are_removed() {
     assert_eq!(std::fs::read_dir(tmp).unwrap().count(), 0);
     assert!(!logs.join("reproduce-1-closed-1.0.0.log").exists());
 }
+
+/// The dates of a `.zip` are of two seconds: quick builds must not share one.
+#[test]
+fn an_archive_that_holds_the_time_is_never_the_same() {
+    let world = World::new();
+    // The header of a file in a `.zip`, with the date and time of now.
+    world.publish(
+        "zipped",
+        "set -- $(date '+%Y %m %d %H %M %S' | sed 's/ 0/ /g'); t=$(($4*2048+$5*32+$6/2)); d=$((($1-1980)*512+$2*32+$3)); o() { printf \"\\\\$(printf %03o $1)\"; }; { printf 'PK\\003\\004\\024\\000\\000\\000\\000\\000'; o $((t%256)); o $((t/256)); o $((d%256)); o $((d/256)); } > data",
+    );
+    let mut ferro = world.ferro("auto");
+    for _ in 0..3 {
+        let report = reproduce(&mut ferro, "zipped");
+        let explanation = content(&report);
+        assert_eq!(explanation.causes, [Cause::Time], "{report:?}");
+        assert!(explanation.complete);
+        assert!(report.notes.iter().any(|n| n.contains("in an archive")));
+    }
+}
+
+/// Neither when both are in the same slot, nor only on one parity of the clock.
+#[test]
+fn the_second_build_starts_at_another_kind_of_moment() {
+    let mut record: Record = serde_json::from_str(
+        r#"{"ferro":"","system":"","builder":"","tools":[],"variables":{},"jobs":1,"source_date":0,"paths":[],"started_at":100,"finished_at":100}"#,
+    )
+    .unwrap();
+    let mut start = |started: u64, finished: u64| {
+        (record.started_at, record.finished_at) = (started, finished);
+        (finished..)
+            .find(|now| crate::reproduce::apart(&record, *now))
+            .unwrap()
+    };
+    assert_eq!((start(100, 100), start(101, 101)), (103, 104));
+    assert_eq!((start(100, 101), start(100, 102)), (103, 105));
+    for (started, finished) in [(100, 100), (101, 107), (7, 90)] {
+        let next = start(started, finished);
+        assert!(next / 2 > finished / 2 && next % 2 != started % 2);
+        assert!(next <= finished + 3, "nobody waits for long");
+    }
+}
+
+#[test]
+fn a_version_kept_side_by_side_is_compared_like_the_one_in_use() {
+    let world = World::new();
+    world.publish("steady", "echo one > data");
+    let tests = world.paths().registries().join("test/formulas/steady");
+    let formula = std::fs::read_to_string(tests.join("steady-1.0.0.toml")).unwrap();
+    let newer = tests.join("steady-2.0.0.toml");
+    let write = |command: &str| {
+        let text = formula.replacen("version = \"1.0.0\"", "version = \"2.0.0\"", 1);
+        std::fs::write(&newer, text.replace("sh build.sh", command)).unwrap();
+    };
+    write("sh build.sh; echo two > data");
+    let mut ferro = world.ferro("auto");
+    build(&mut ferro, "steady@1.0.0");
+    let plan = ferro.plan_side_by_side("steady@2.0.0").unwrap();
+    ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+    // The formula it was built with, and not the one that took its place.
+    write("sh build.sh; echo three > data");
+    drop(ferro);
+    let mut ferro = world.ferro("auto");
+    let target = Target::parse("steady@2.0.0").unwrap();
+    let subject = ferro.subject(&target).unwrap();
+    assert_eq!(subject.installed.unwrap().version, "2.0.0");
+    assert_eq!(subject.apart, None);
+    let found = verdict(&mut ferro, "steady@2.0.0");
+    assert_eq!(found.verdict, "same", "{found:?}");
+    assert_eq!(verdict(&mut ferro, "steady").verdict, "same");
+    let file = ferro.paths().package_dir("steady", "2.0.0").join("data");
+    std::fs::write(file, "tampered").unwrap();
+    let found = verdict(&mut ferro, "steady@2.0.0");
+    assert_eq!(
+        (found.verdict, &found.modified[..]),
+        ("modified", &["data".to_owned()][..])
+    );
+    assert_eq!(verdict(&mut ferro, "steady@1.0.0").verdict, "same");
+    // The quarantine of the one in use is not its own.
+    let inspected = ferro.quarantine_inspect("steady", &mut Silent).unwrap();
+    ferro.quarantine("steady", "a trial", &inspected).unwrap();
+    assert!(!verdict(&mut ferro, "steady@2.0.0").quarantined);
+}
+
+/// Installed with a number of jobs, then tried with others.
+#[test]
+fn the_number_of_jobs_is_among_what_changed() {
+    let world = World::new();
+    let mut ferro = world.ferro("auto");
+    let mut installed = |name: &str, script: &str, jobs: [&str; 2]| {
+        world.publish(name, script);
+        drop(std::mem::replace(&mut ferro, world.ferro("auto")));
+        ferro.set_config("build.jobs", jobs[0]).unwrap();
+        build(&mut ferro, name);
+        ferro.set_config("build.jobs", jobs[1]).unwrap();
+        verdict(&mut ferro, name)
+    };
+    // One job then four and two, which agree: what changed is said.
+    let serial = "case $MAKEFLAGS in *j1) echo serial;; *) echo parallel;; esac > data";
+    let found = installed("serial", serial, ["1", "4"]);
+    assert_eq!(found.verdict, "toolchain");
+    let changes = &found.changes;
+    assert_eq!(
+        (changes.len(), changes[0].what.as_str()),
+        (1, ferro_build::JOBS)
+    );
+    assert_eq!(
+        (changes[0].first.as_str(), changes[0].second.as_str()),
+        ("1", "4")
+    );
+    // What the second build gives, to the byte, or to the permissions.
+    let found = installed("uneven", serial, ["1", "2"]);
+    assert_eq!(found.verdict, "unstable");
+    let moded = "echo x > data; case $MAKEFLAGS in *j1) chmod +x data;; esac";
+    assert_eq!(installed("moded", moded, ["1", "2"]).verdict, "unstable");
+}
+
+#[test]
+fn a_directory_added_to_a_package_is_a_change_of_it() {
+    let world = World::new();
+    world.publish("steady", "echo x > data");
+    let mut ferro = world.ferro("auto");
+    build(&mut ferro, "steady");
+    let package = ferro.paths().package_dir("steady", "1.0.0");
+    std::fs::create_dir_all(package.join("cache/empty")).unwrap();
+    let found = verdict(&mut ferro, "steady");
+    assert_eq!(
+        (found.verdict, &found.modified[..]),
+        ("modified", &["cache/".to_owned()][..])
+    );
+}
+
+/// A source made today: whose date a file holds cannot be told, and that is said.
+#[test]
+fn the_date_of_today_is_noted_even_when_it_is_that_of_the_source() {
+    let world = World::new();
+    let now = ferro_db::now();
+    publish_source(
+        &world.server,
+        &world.paths().registries().join("test"),
+        ("fresh", "1.0.0"),
+        &[(
+            Entry::file("build.sh", "echo x > fresh; date +%F > data"),
+            now.unsigned_abs(),
+        )],
+        "system = \"custom\"\ncommand = \"sh build.sh\"",
+        &["fresh", "data"],
+    );
+    let report = reproduce(&mut world.ferro("auto"), "fresh");
+    let doubt = "which is also that of its source";
+    assert!(report.notes.iter().any(|n| n.contains(doubt)), "{report:?}");
+}
