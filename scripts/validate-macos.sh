@@ -146,7 +146,8 @@ upgrade() {
     local name some past="tree jq ripgrep"
     $intel && past="tree jq"
     for name in $past; do check "$name as it was before" older "$name"; done
-    # Each: what Homebrew says of it now.
+    # The same catalog for both: the one of the machine can be of last week.
+    brew update --quiet
     brew list --versions $past
     brew outdated --formula --json=v2 | jq -r '.formulae[].name' | sort > "$work/theirs"
     "$ferro" brew outdated --formula --json=v2 2> /dev/null |
@@ -174,7 +175,7 @@ upgrade() {
     done
     check "nothing is missing" brew missing
     # All of it at once, prepared and not done: what cannot come does not stop the rest.
-    check "a general upgrade is possible" "$ferro" brew upgrade --explain
+    check "a general upgrade is possible" "$ferro" brew upgrade --dry-run
     tail -n 6 "$work/out" | cut -c 1-160 | sed 's/^/        /'
 }
 

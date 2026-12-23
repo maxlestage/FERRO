@@ -316,9 +316,10 @@ too. `create` never replaces a snapshot; `ferro clean` removes those beyond
 
 Removes what interrupted operations left (staging directories, unfinished
 downloads), closes them in the history, and removes the cached artifacts nothing
-needs: neither an installed package nor `ferro rollback` of one of the last 20
-operations (the version an installation replaced, a removed package). `--all` also removes the cached artifacts of installed
-packages (they are downloaded again if needed). `--dry-run` shows what would go and
+needs: neither an installed package, those of Homebrew included, nor `ferro rollback`
+of one of the last 20 operations (the version an installation replaced, a removed
+package). `--all` also removes the cached artifacts of installed packages (they are
+downloaded again if needed, as long as they are still published). `--dry-run` shows what would go and
 the space it would free.
 
 ## `ferro cache info|list|clean|clear`
@@ -575,6 +576,9 @@ everything before anything is installed), attestations are verified again offlin
 and the installation downloads nothing. Its registries are not added: the formulas
 travel with it. Builds from source, policies and checks apply as to any
 installation; a package built from source needs its build tools on the machine.
+
+The packages and applications of Homebrew are not in it: `pack` names those it leaves
+out (`left_out` with `--json`), and says so when nothing is left to install.
 
 ## Versions side by side
 
@@ -1178,14 +1182,18 @@ supports, whether it installs a precompiled binary, builds from source, or has
 nothing to install. A formula still holding the placeholders of the template is
 refused.
 
-`bump` brings formulas to the latest release of their project on GitHub (the one
-`releases/latest` leads to: never a pre-release), or to `--version` for one formula.
+`bump` brings formulas to the latest release of their project, or to `--version` for
+one formula. The latest release is the one GitHub's `releases/latest` leads to (never a
+pre-release), or GitLab's; for artifacts on `nodejs.org` (the newest version with
+long-term support), `go.dev`, `dl.k8s.io`, `get.helm.sh` and `download.docker.com`, the
+one these sites give.
 The new version replaces the old one in the formula and in the addresses of its
 artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
 formula is checked before it is written. When an artifact is not where the new
-version should put it (the project renamed its files), the formula is left as it
-was and the reason is shown. `--check` only says which formulas have a newer
-release. A formula whose repository is not on GitHub is left as it is. The CI runs
+version should put it (the project renamed its files), does not hold the commands of
+the formula, or holds them for another system or processor than the formula says, the
+formula is left as it was and the reason is shown. `--check` only says which formulas have a newer
+release. A formula published anywhere else is left as it is. The CI runs
 it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
 the packages that changed are installed and run, then committed to `dev`, whose CI
 tests the four platforms before the new catalog reaches `master`.

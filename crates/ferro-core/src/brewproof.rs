@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use ferro_brew::unfinished::Task;
 use ferro_brew::{BrewError, Installed, Keg, Prefix, Receipt};
 use ferro_installer::{Progress, Step};
+use ferro_security::Sha256Hex;
 use serde::{Deserialize, Serialize};
 
 use crate::verify::{Issue, PackageCheck, VerifyReport};
@@ -165,6 +166,37 @@ impl Ferro {
                 .flat_map(|worker| worker.join().unwrap_or_default())
                 .collect()
         })
+    }
+
+    /// The archives the installed packages of Homebrew came from, for the cache to keep:
+    /// their SHA-256, and the package.
+    pub(crate) fn brew_archives(&self) -> Vec<(Sha256Hex, String)> {
+        #[derive(Deserialize)]
+        struct Origin {
+            sha256: String,
+        }
+        // Not known: every record counts.
+        let prefix = self.brew_place().ok().map(|place| place.prefix);
+        let inside = |directory: &Path| {
+            let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+            entries.filter_map(|entry| entry.file_name().into_string().ok())
+        };
+        let mut archives = Vec::new();
+        for name in inside(&self.paths.root.join("homebrew/files")) {
+            let directory = records(&self.paths.root, &name);
+            for version in inside(&directory) {
+                let there = |prefix: &Prefix| prefix.keg(&name, &version).path.is_dir();
+                if !prefix.as_ref().is_none_or(there) {
+                    continue;
+                }
+                let origin = std::fs::read(directory.join(&version))
+                    .ok()
+                    .and_then(|record| serde_json::from_slice::<Origin>(&record).ok())
+                    .and_then(|origin| Sha256Hex::parse(&origin.sha256).ok());
+                archives.extend(origin.map(|digest| (digest, format!("{name} {version}"))));
+            }
+        }
+        archives
     }
 
     pub(crate) fn brew_forget(&self, name: &str) {

@@ -162,10 +162,12 @@ finished. After an upgrade, the previous version is kept: `ferro switch <package
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will
-  stop running there in or after September 2027. On 23 December 2026, 2,526 of its 8,802
-  packages could still be installed there with everything they need, at the version last
-  compiled; FERRO installs those, and says of the others that Homebrew no longer has them
-  for these Macs. FERRO's own registry still has packages for them.
+  stop running there in or after September 2027. On 23 December 2026, 2,445 of its 8,802
+  packages could still be installed there with everything they need (2,444 on macOS 26),
+  at the version last compiled; those that hold nothing for a given processor are still
+  updated. FERRO installs them, and says of the others that Homebrew no longer has them
+  for these Macs. FERRO's own registry has current versions for Intel Macs, taken from
+  the vendors themselves: Node.js, CMake, the Docker client, kubectl, tmux and others.
 - **`audit`, `watch`, `quarantine`, `snapshot`, `use`** are about the packages of FERRO's
   own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is

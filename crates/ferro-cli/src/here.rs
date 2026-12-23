@@ -347,11 +347,7 @@ pub fn exec_with(
         let provided = provide(&mut ferro, spec.registry.as_deref(), name, &want, yes, out)?;
         // Exactly the version made available, whatever else is installed.
         let exact = parse_version(&provided.package.version).map_or(want, |version| {
-            Want::Version(VersionSpec {
-                major: version.major,
-                minor: Some(version.minor),
-                patch: Some(version.patch),
-            })
+            Want::Version(VersionSpec::exactly(&version))
         });
         tools.push(Tool {
             name: name.to_owned(),

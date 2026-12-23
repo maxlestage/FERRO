@@ -1696,8 +1696,7 @@ fn formula(
             }
             let mut bumps = Vec::new();
             for file in files {
-                let bump =
-                    ferro.formula_bump(file, version.as_deref(), *check, "https://github.com")?;
+                let bump = ferro.formula_bump(file, version.as_deref(), *check, None)?;
                 if !out.json {
                     let to = bump.to.as_deref().unwrap_or("?");
                     let text = match bump.status {
@@ -2137,7 +2136,19 @@ fn bundle(
                         packed.platforms.join(", ")
                     ),
                 );
-                out.line("    `ferro bundle import <file>` installs it, without a network.");
+                if packed.packages > 0 {
+                    out.line("    `ferro bundle import <file>` installs it, without a network.");
+                }
+            }
+            if !packed.left_out.is_empty() {
+                out.warning(&format!(
+                    "{} package(s) of Homebrew are not in it, a portable bundle holds only FERRO's own: {}",
+                    packed.left_out.len(),
+                    packed.left_out.join(", ")
+                ));
+            }
+            if packed.packages == 0 {
+                out.warning("it holds no package: there is nothing to install from it");
             }
         }
         BundleCommand::Diff { file } => {

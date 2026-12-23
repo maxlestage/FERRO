@@ -1070,6 +1070,42 @@ fn trust_policies_and_key_rotation() {
 }
 
 #[test]
+fn a_portable_bundle_says_what_it_leaves_out() {
+    let world = World::new();
+    // A package of Homebrew, in the prefix.
+    let keg = world.home().join("Cellar/brewed/1.0");
+    std::fs::create_dir_all(&keg).unwrap();
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), "{}").unwrap();
+    let file = world.home().join("env.tar.gz");
+    let pack = |json: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["bundle", "pack", "-o", file.to_str().unwrap()])
+            .args(json.then_some("--json"))
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "1");
+        command.output().unwrap()
+    };
+    world.ok(&[
+        "config",
+        "set",
+        "homebrew.prefix",
+        world.home().to_str().unwrap(),
+    ]);
+    let packed = pack(false);
+    assert!(packed.status.success(), "{}", text(&packed.stderr));
+    let said = text(&packed.stderr);
+    assert!(
+        said.contains("1 package(s) of Homebrew are not in it") && said.contains(": brewed"),
+        "{said}"
+    );
+    assert!(said.contains("it holds no package"), "{said}");
+    assert!(!text(&packed.stdout).contains("installs it, without a network"));
+    let packed: Value = serde_json::from_slice(&pack(true).stdout).unwrap();
+    assert_eq!(packed["left_out"], serde_json::json!(["brewed"]));
+}
+
+#[test]
 fn a_bundle_is_exported_compared_and_imported_elsewhere() {
     let world = World::new();
     world.publish("lib", "1.0.0", &[]);

@@ -413,7 +413,11 @@ mod tests {
     fn every_package_is_described_in_every_language() {
         for lang in crate::i18n::Lang::ALL {
             let t = lang.texts();
-            if t.catalog_descriptions.is_empty() {
+            // In English, only a few differ from those of the formulas.
+            for (name, _) in t.catalog_descriptions {
+                assert!(CATALOG.iter().any(|p| p.name == *name), "{name}");
+            }
+            if lang == Lang::En {
                 continue;
             }
             for package in &CATALOG {
@@ -430,7 +434,7 @@ mod tests {
 
     #[test]
     fn the_catalog_is_the_official_registry_and_can_be_searched() {
-        assert!(CATALOG.len() >= 26);
+        assert!(CATALOG.len() >= 123);
         let names: Vec<&str> = CATALOG.iter().map(|p| p.name).collect();
         for name in ["ripgrep", "fzf", "go", "uv", "tree"] {
             assert!(names.contains(&name), "{name}");

@@ -1287,10 +1287,9 @@ fn state(package: &InstalledPackage) -> PackageState {
     }
 }
 
-/// An artifact ready to be extracted.
 /// The files of a precompiled package from its verified artifact, into
 /// `directory`: an archive extracted, or a bare executable copied under its command.
-fn place_artifact(
+pub fn place_artifact(
     formula: &Formula,
     binary: &ferro_model::Binary,
     format: ArchiveFormat,
@@ -1306,6 +1305,8 @@ fn place_artifact(
     } else {
         let options = ExtractOptions {
             strip_components: binary.strip_components,
+            // pnpm has some; they become copies.
+            hard_links: true,
             ..ExtractOptions::default()
         };
         extract(artifact, format, directory, &options)?;
@@ -1324,6 +1325,7 @@ fn installed_files(directory: &Path) -> Result<Vec<ferro_model::InstalledFile>, 
         .collect())
 }
 
+/// An artifact ready to be extracted.
 #[derive(Debug)]
 struct Artifact {
     path: PathBuf,

@@ -70,14 +70,17 @@ pub struct Options {
     /// Leading directories of each entry to leave out.
     pub strip_components: u32,
     pub limits: Limits,
+    /// Accept a hard link to a file this archive has written before: it becomes a copy
+    /// of that file, counted in the limits like any other.
+    pub hard_links: bool,
     /// For the packages of Homebrew, made to live in a prefix.
     pub prefix: Option<InPrefix>,
 }
 
 /// An archive whose destination is a directory of a prefix: `Cellar` in
 /// `Cellar/<name>/<version>`. Its links may lead to the shared directories of that
-/// prefix (`../../../opt/python/bin/python3`), it may have hard links, and its files
-/// keep their dates (Guile compares them) and their permissions.
+/// prefix (`../../../opt/python/bin/python3`), and its files keep their dates (Guile
+/// compares them) and their permissions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct InPrefix {
     /// How many directories above the destination the prefix is.
@@ -407,10 +410,12 @@ impl Extractor {
         // created with.
         file.set_permissions(fs::Permissions::from_mode(mode))
             .map_err(|e| io_error("write", &path, e))?;
-        if self.options.prefix.is_some() {
-            if let Some(seconds) = modified {
-                let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds));
-            }
+        if self.options.prefix.is_some()
+            && let Some(seconds) = modified
+        {
+            let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds));
+        }
+        if self.options.hard_links {
             self.written.insert(relative.to_path_buf());
         }
         self.summary.files += 1;
@@ -476,8 +481,8 @@ impl Extractor {
         Ok(())
     }
 
-    /// A hard link, as a copy of the file it names, which this archive must have
-    /// written before.
+    /// A hard link, as a copy of the file it names (its leading directories left out as
+    /// those of the entries are), which this archive must have written before.
     fn hard_link(&mut self, relative: &Path, target: &Path) -> Result<(), ArchiveError> {
         use std::os::unix::fs::PermissionsExt;
         let source = self.locate(target)?.filter(|t| self.written.contains(t));
@@ -544,7 +549,7 @@ impl Extractor {
                         .into_owned();
                     self.symlink(&relative, &target)?;
                 }
-                tar::EntryType::Link if self.options.prefix.is_some() => {
+                tar::EntryType::Link if self.options.hard_links => {
                     let target = entry
                         .link_name()
                         .map_err(corrupt)?
@@ -896,6 +901,7 @@ mod tests {
     fn a_package_of_a_prefix_may_link_to_what_the_prefix_shares() {
         use tar::EntryType::{Link, Regular, Symlink};
         let options = Options {
+            hard_links: true,
             prefix: Some(InPrefix { levels: 1 }),
             ..Options::default()
         };
@@ -967,6 +973,94 @@ mod tests {
             let (_dir, result) = unpack(&packed(entries), ArchiveFormat::TarGz, &options);
             assert!(result.is_err(), "{entries:?}");
         }
+    }
+
+    #[test]
+    fn a_hard_link_inside_the_archive_becomes_a_copy() {
+        use tar::EntryType::{Link, Regular, Symlink};
+        let options = Options {
+            hard_links: true,
+            strip_components: 1,
+            ..Options::default()
+        };
+        let bytes = packed(&[
+            (Regular, "tool-1/lib/LICENSE", "MIT"),
+            (Link, "tool-1/doc/LICENSE", "tool-1/lib/LICENSE"),
+            // A link to a link: a copy of the copy.
+            (Link, "tool-1/LICENSE", "./tool-1/doc/LICENSE"),
+        ]);
+        let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &options);
+        assert_eq!(result.unwrap(), Summary { files: 3, bytes: 9 });
+        let root = dir.path().join("out");
+        for name in ["doc/LICENSE", "LICENSE"] {
+            let path = root.join(name);
+            assert_eq!(fs::read_to_string(&path).unwrap(), "MIT");
+            assert_eq!(mode(&path), 0o644, "as any file of a package");
+        }
+        // Copies: changing one leaves the others alone.
+        fs::write(root.join("LICENSE"), "changed").unwrap();
+        assert_eq!(fs::read_to_string(root.join("lib/LICENSE")).unwrap(), "MIT");
+
+        // Asked for, or refused.
+        let strict = Options {
+            hard_links: false,
+            ..options
+        };
+        let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &strict);
+        assert!(matches!(result, Err(ArchiveError::UnsupportedEntry { .. })));
+
+        // Out of the destination, not of this archive, not there yet, stripped away,
+        // a symbolic link, or behind one.
+        for entries in [
+            &[(Link, "t/x", "/etc/passwd")][..],
+            &[(Link, "t/x", "../outside")],
+            &[(Link, "t/x", "t/../../outside")],
+            &[(Link, "t/x", "t/none")],
+            &[(Link, "t/x", "t/later"), (Regular, "t/later", "x")],
+            &[(Regular, "t/a", "x"), (Link, "t/x", "a")],
+            &[(Regular, "t/a", "x"), (Link, "t/x", "t")],
+            &[
+                (Regular, "t/a", "x"),
+                (Symlink, "t/l", "a"),
+                (Link, "t/x", "t/l"),
+            ],
+            &[
+                (Regular, "t/a", "x"),
+                (Symlink, "t/a", "b"),
+                (Link, "t/x", "t/a"),
+            ],
+            &[
+                (Regular, "t/d/a", "x"),
+                (Symlink, "t/e", "d"),
+                (Link, "t/x", "t/e/a"),
+            ],
+            &[
+                (Regular, "t/d/a", "x"),
+                (Symlink, "t/e", "d"),
+                (Link, "t/e/x", "t/d/a"),
+            ],
+        ] {
+            let (dir, result) = unpack(&packed(entries), ArchiveFormat::TarGz, &options);
+            assert!(result.is_err(), "{entries:?}");
+            assert!(fs::symlink_metadata(dir.path().join("out/x")).is_err());
+        }
+
+        // Copies count: a small archive cannot unpack to a large one.
+        let mut bomb = vec![(Regular, "t/a", "0123456789")];
+        let names: Vec<String> = (0..20).map(|n| format!("t/{n}")).collect();
+        bomb.extend(names.iter().map(|name| (Link, name.as_str(), "t/a")));
+        let small = Options {
+            limits: Limits {
+                max_entries: 100,
+                max_bytes: 100,
+            },
+            ..options
+        };
+        let (_dir, result) = unpack(&packed(&bomb), ArchiveFormat::TarGz, &small);
+        assert!(
+            matches!(result, Err(ArchiveError::TooLarge(100))),
+            "{result:?}"
+        );
     }
 
     #[test]

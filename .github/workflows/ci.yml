@@ -94,16 +94,46 @@ jobs:
           # this platform (the build logs are shown if one fails).
           packages=$(ls registry/official/formulas)
           # On failure: the end of the build logs.
-          $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
-          # The test commands of each formula, with the installed commands.
+          FERRO_HOMEBREW=0 $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
+      # The test commands of each formula, with the installed commands: FERRO's own
+      # packages alone, and only the directories of the system beside them. Homebrew,
+      # which the runners have, cannot answer in their place.
+      - name: Without Homebrew
+        env:
+          FERRO_HOMEBREW: "0"
+        run: |
+          export FERRO_HOME="$RUNNER_TEMP/ferro"
+          alone="$FERRO_HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"
           for formula in registry/official/formulas/*/*.toml; do
             sed -n 's/^commands = \[\(.*\)\]$/\1/p' "$formula" | tr ',' '\n' | sed 's/^ *"//; s/" *$//' |
               while read -r command; do
                 echo "\$ $command"
-                output=$(PATH="$FERRO_HOME/bin:$PATH" sh -c "$command")
+                program=$(PATH="$alone" sh -c 'command -v "$1"' sh "${command%% *}" || true)
+                if [ "$program" != "$FERRO_HOME/bin/${command%% *}" ]; then
+                  echo "::error::${command%% *} is \`$program\`, not the one of FERRO"; exit 1
+                fi
+                output=$(PATH="$alone" sh -c "$command" < /dev/null)
                 echo "$output" | head -n 2
               done
           done
+          # Every program is for the processor of this Mac (scripts have none).
+          if [ "$RUNNER_OS" = macOS ]; then
+            seen=0
+            for program in "$FERRO_HOME"/bin/*; do
+              archs=$(lipo -archs "$program" 2> /dev/null) || continue
+              case " $archs " in
+                *" $(uname -m) "*) ;;
+                *) echo "::error::$program is for $archs"; exit 1 ;;
+              esac
+              seen=$((seen + 1))
+            done
+            echo "$seen programs for $(uname -m)" && test "$seen" -gt 100
+          fi
+      - name: The other operations
+        run: |
+          export FERRO_HOME="$RUNNER_TEMP/ferro"
+          ferro="./target/$TARGET/release/ferro"
+          packages=$(ls registry/official/formulas)
           $ferro audit
           $ferro watch --once
           $ferro conflict

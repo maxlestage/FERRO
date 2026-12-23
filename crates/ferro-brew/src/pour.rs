@@ -137,6 +137,7 @@ fn prepare(
         &ferro_archive::Options {
             strip_components: 0,
             limits: LIMITS,
+            hard_links: true,
             // `<name>/<version>`, as in the `Cellar`: the prefix is one level up.
             prefix: Some(InPrefix { levels: 1 }),
         },

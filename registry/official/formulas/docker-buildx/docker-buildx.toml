@@ -1,0 +1,50 @@
+schema = 1
+
+[package]
+name = "docker-buildx"
+version = "0.39.1"
+description = "Build container images with BuildKit, for several platforms"
+homepage = "https://docs.docker.com/build/"
+repository = "https://github.com/docker/buildx"
+license = "Apache-2.0"
+categories = ["docker", "build"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# Runs as `docker-buildx`. For `docker buildx` too, Docker looks for its plugins in
+# ~/.docker/cli-plugins: link it there.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-arm64"
+sha256 = "7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-amd64"
+sha256 = "52f6c18ba57d1d103aaaecd9c38087af124909c83aa8aa66fd6f130fc6c0619d"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64"
+sha256 = "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-arm64"
+sha256 = "05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8"
+format = "binary"
+
+[install]
+bin = ["docker-buildx"]
+
+[test]
+commands = ["docker-buildx version"]

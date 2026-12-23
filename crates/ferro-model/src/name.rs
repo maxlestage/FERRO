@@ -75,7 +75,9 @@ impl From<PackageName> for String {
     }
 }
 
-/// A version, read leniently: `14.1.1`, but also `1.8` (1.8.0) and `22` (22.0.0).
+/// A version, read leniently: `14.1.1`, but also `1.8` (1.8.0), `22` (22.0.0),
+/// `2026.07.04` (2026.7.4) and `3.8a` (3.8.0+a: after 3.8, before 3.8b and 3.8.1). It is
+/// for comparing: what is shown or downloaded keeps the text as written.
 pub fn parse_version(text: &str) -> Result<Version, NameError> {
     let error = || NameError::Version(text.to_owned());
     let text = text.trim();
@@ -85,7 +87,11 @@ pub fn parse_version(text: &str) -> Result<Version, NameError> {
     // Pad the missing components of the numeric part (before any `-pre` or `+build`).
     let split = text.find(['-', '+']).unwrap_or(text.len());
     let (numbers, rest) = text.split_at(split);
-    let parts: Vec<&str> = numbers.split('.').collect();
+    let (numbers, letter) = match final_letter(numbers) {
+        Some((numbers, letter)) if rest.is_empty() => (numbers, format!("+{letter}")),
+        _ => (numbers, String::new()),
+    };
+    let parts: Vec<&str> = numbers.split('.').map(without_leading_zeros).collect();
     if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| p.is_empty()) {
         return Err(error());
     }
@@ -93,22 +99,44 @@ pub fn parse_version(text: &str) -> Result<Version, NameError> {
     for _ in parts.len()..3 {
         padded.push_str(".0");
     }
-    Version::parse(&format!("{padded}{rest}")).map_err(|_| error())
+    Version::parse(&format!("{padded}{rest}{letter}")).map_err(|_| error())
 }
 
-/// The version asked for after `@`: `22` is any 22.x.y, `3.13` any 3.13.x, `1.2.3`
-/// exactly that one.
+/// `3.8a` as `3.8` and `a`.
+fn final_letter(text: &str) -> Option<(&str, char)> {
+    let letter = text.chars().last().filter(char::is_ascii_lowercase)?;
+    let numbers = &text[..text.len() - 1];
+    numbers
+        .ends_with(|c: char| c.is_ascii_digit())
+        .then_some((numbers, letter))
+}
+
+fn without_leading_zeros(part: &str) -> &str {
+    match part.trim_start_matches('0') {
+        "" => &part[part.len().saturating_sub(1)..],
+        rest => rest,
+    }
+}
+
+/// The version asked for after `@`: `22` is any 22.x.y, `3.13` any 3.13.x, `1.2.3` or
+/// `3.8a` exactly that one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct VersionSpec {
     pub major: u64,
     pub minor: Option<u64>,
     pub patch: Option<u64>,
+    /// The final letter of `3.8a`: exactly that version.
+    pub letter: Option<char>,
 }
 
 impl VersionSpec {
     pub fn parse(text: &str) -> Result<Self, NameError> {
         let error = || NameError::Version(text.to_owned());
-        let mut parts = text
+        let (numbers, letter) = match final_letter(text) {
+            Some((numbers, letter)) => (numbers, Some(letter)),
+            None => (text, None),
+        };
+        let mut parts = numbers
             .split('.')
             .map(|p| p.parse::<u64>().map_err(|_| error()));
         let major = parts.next().ok_or_else(error)??;
@@ -121,13 +149,32 @@ impl VersionSpec {
             major,
             minor,
             patch,
+            letter,
         })
     }
 
+    /// Exactly `version`.
+    pub fn exactly(version: &Version) -> Self {
+        let mut build = version.build.chars();
+        let letter = build.next().filter(char::is_ascii_lowercase);
+        VersionSpec {
+            major: version.major,
+            minor: Some(version.minor),
+            patch: Some(version.patch),
+            letter: letter.filter(|_| build.next().is_none()),
+        }
+    }
+
     /// The same versions as a requirement: `22` is `~22`, `3.13` is `~3.13`, `1.2.3`
-    /// is `=1.2.3`.
+    /// is `=1.2.3`, and `3.8a` is `=3.8.0`: a requirement does not see the letter.
     pub fn to_req(&self) -> VersionReq {
         let text = match (self.minor, self.patch) {
+            _ if self.letter.is_some() => format!(
+                "={}.{}.{}",
+                self.major,
+                self.minor.unwrap_or(0),
+                self.patch.unwrap_or(0)
+            ),
             (Some(minor), Some(patch)) => format!("={}.{minor}.{patch}", self.major),
             (Some(minor), None) => format!("~{}.{minor}", self.major),
             _ => format!("~{}", self.major),
@@ -136,6 +183,14 @@ impl VersionSpec {
     }
 
     pub fn matches(&self, version: &Version) -> bool {
+        if self.letter.is_some() {
+            return VersionSpec::exactly(version)
+                == VersionSpec {
+                    minor: self.minor.or(Some(0)),
+                    patch: self.patch.or(Some(0)),
+                    ..*self
+                };
+        }
         self.major == version.major
             && self.minor.is_none_or(|m| m == version.minor)
             && self.patch.is_none_or(|p| p == version.patch)
@@ -150,6 +205,9 @@ impl fmt::Display for VersionSpec {
         }
         if let Some(patch) = self.patch {
             write!(f, ".{patch}")?;
+        }
+        if let Some(letter) = self.letter {
+            write!(f, "{letter}")?;
         }
         Ok(())
     }
@@ -273,9 +331,67 @@ mod tests {
         assert_eq!(parse_version("1.8").unwrap(), Version::new(1, 8, 0));
         assert_eq!(parse_version("22").unwrap(), Version::new(22, 0, 0));
         assert_eq!(parse_version("1.0-rc1").unwrap().to_string(), "1.0.0-rc1");
-        for bad in ["", "v1", "1.2.3.4", "1..2", "latest"] {
+        for bad in [
+            "",
+            "v1",
+            "1.2.3.4",
+            "1..2",
+            "latest",
+            "1.2.",
+            "a",
+            "1.a",
+            "1.2ab",
+            "1.2A",
+            "1.2a-rc1",
+            "1.2-rc.01",
+            "1a.2",
+            "07.2026.x",
+        ] {
             assert!(parse_version(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn dates_with_zeros_and_final_letters_are_versions_too() {
+        assert_eq!(
+            parse_version("2026.07.04").unwrap(),
+            Version::new(2026, 7, 4)
+        );
+        assert_eq!(
+            parse_version("2026.00.0").unwrap(),
+            Version::new(2026, 0, 0)
+        );
+        // In order, each different from the next.
+        for order in [
+            &["2025.12.31", "2026.07.04", "2026.7.5", "2026.12.12"][..],
+            &["3.7c", "3.8", "3.8a", "3.8b", "3.8.1", "3.8.1a", "3.9"],
+            &["1.1.1", "1.1.1a", "1.1.1w", "1.1.2", "3"],
+            &["1.0-rc1", "1.0", "1.0a", "1.0.1-rc1"],
+        ] {
+            for pair in order.windows(2) {
+                let (low, high) = (parse_version(pair[0]), parse_version(pair[1]));
+                assert!(low.unwrap() < high.unwrap(), "{pair:?}");
+            }
+        }
+        // `3.8a` asked for is that one; `3.8` is any 3.8.
+        let asked = VersionSpec::parse("3.8a").unwrap();
+        assert_eq!(asked.to_string(), "3.8a");
+        for (version, exact) in [
+            ("3.8a", true),
+            ("3.8", false),
+            ("3.8b", false),
+            ("3.8.1", false),
+        ] {
+            let version = parse_version(version).unwrap();
+            assert_eq!(asked.matches(&version), exact, "{version}");
+            assert!(VersionSpec::parse("3.8").unwrap().matches(&version));
+            assert!(VersionSpec::exactly(&version).matches(&version));
+        }
+        assert!(asked.to_req().matches(&parse_version("3.8a").unwrap()));
+        assert!(!asked.to_req().matches(&parse_version("3.8.1").unwrap()));
+        let dated = VersionSpec::parse("2026.07.04").unwrap();
+        assert!(dated.matches(&parse_version("2026.7.4").unwrap()));
+        assert!(VersionSpec::parse("a").is_err() && VersionSpec::parse("new").is_err());
     }
 
     #[test]

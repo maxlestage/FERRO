@@ -49,98 +49,129 @@ commands and audits the installation.
 
 | Package | Version | Licence | Linux x86_64 / arm64 | macOS Intel / Apple Silicon |
 |---|---|---|---|---|
-| age (`age`, `age-keygen`) | 1.3.2 | BSD-3-Clause | binary / binary | binary / binary |
-| atuin | 18.25.1 | MIT | binary / binary | binary / binary |
+| actionlint | 1.7.12 | MIT | binary / binary | binary / binary |
+| age (`age`, `age-keygen`) | 1.4.0 | BSD-3-Clause | binary / binary | binary / binary |
+| asdf | 0.20.2 | MIT | binary / binary | binary / binary |
+| ast-grep | 0.51.4 | MIT | binary / binary | binary / binary |
+| atuin | 18.29.0 | MIT | binary / binary | binary / binary |
+| azcopy | 10.34.4 | MIT | binary / binary | binary / binary |
 | bat | 0.27.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
-| biome | 2.6.9 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| biome | 2.6.12 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | bottom (`btm`) | 0.15.0 | MIT | binary / binary | binary / binary |
-| buf | 1.75.0 | Apache-2.0 | binary / binary | binary / binary |
-| bun | 1.4.5 | MIT | binary / binary | binary / binary |
+| buf | 1.76.0 | Apache-2.0 | binary / binary | binary / binary |
+| bun | 1.5.0 | MIT | binary / binary | binary / binary |
 | caddy | 2.11.9 | Apache-2.0 | binary / binary | binary / binary |
-| chezmoi | 2.74.2 | MIT | binary / binary | binary / binary |
-| cloudflared | 2026.11.2 | Apache-2.0 | binary / binary | binary / binary |
-| cosign | 3.1.6 | Apache-2.0 | binary / binary | binary / binary |
-| croc | 11.6.7 | MIT | binary / binary | binary / binary |
-| delta | 0.23.0 | MIT | binary / binary | **built** / binary |
-| deno | 2.9.8 | MIT | binary / binary | binary / binary |
+| ccache | 4.14.4 | GPL-3.0-or-later | binary / binary | binary / binary |
+| chezmoi | 2.75.0 | MIT | binary / binary | binary / binary |
+| cloudflared | 2026.12.2 | Apache-2.0 | binary / binary | binary / binary |
+| cmake (`cmake`, `ctest`, `cpack`) | 4.5.2 | BSD-3-Clause | binary / binary | binary / binary |
+| colima | 0.10.3 | MIT | binary / binary | binary / binary |
+| cosign | 3.1.7 | Apache-2.0 | binary / binary | binary / binary |
+| croc | 11.7.5 | MIT | binary / binary | binary / binary |
+| delta | 0.25.0 | MIT | binary / binary | **built** / binary |
+| deno | 2.9.10 | MIT | binary / binary | binary / binary |
 | difftastic (`difft`) | 0.72.0 | MIT | binary / binary | binary / binary |
 | direnv | 2.38.2 | MIT | binary / binary | binary / binary |
 | dive | 0.13.1 | MIT | binary / binary | binary / binary |
-| dprint | 0.65.0 | MIT | binary / binary | binary / binary |
-| dua-cli (`dua`) | 3.0.3 | MIT | binary / binary | binary / binary |
+| docker | 29.10.2 | Apache-2.0 | binary / binary | binary / binary |
+| docker-buildx | 0.39.1 | Apache-2.0 | binary / binary | binary / binary |
+| docker-compose | 5.8.1 | Apache-2.0 | binary / binary | binary / binary |
+| doctl | 2.20.0 | Apache-2.0 | binary / binary | binary / binary |
+| dprint | 0.67.2 | MIT | binary / binary | binary / binary |
+| dua-cli (`dua`) | 3.2.0 | MIT | binary / binary | binary / binary |
 | duf | 0.9.1 | MIT | binary / binary | binary / binary |
 | dust | 1.2.8 | Apache-2.0 | binary / binary | binary / binary |
 | eza | 0.23.5 | EUPL-1.2 | binary / binary | **built** / **built** |
 | fd | 10.5.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| flyctl | 0.5.40 | Apache-2.0 | binary / binary | binary / binary |
 | fnm | 1.39.0 | GPL-3.0-only | binary / binary | binary / binary |
-| fzf | 0.75.0 | MIT | binary / binary | binary / binary |
+| fzf | 0.76.0 | MIT | binary / binary | binary / binary |
+| gh | 2.108.0 | MIT | binary / binary | binary / binary |
 | git-cliff | 2.14.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| git-lfs | 3.8.1 | MIT | binary / binary | binary / binary |
 | gitleaks | 8.30.1 | MIT | binary / binary | binary / binary |
 | gitui | 0.28.1 | MIT | binary / binary | binary / binary |
-| glow | 3.0.0 | MIT | binary / binary | binary / binary |
-| go (`go`, `gofmt`) | 1.27.4 | BSD-3-Clause | binary / binary | binary / binary |
-| golangci-lint | 2.15.0 | GPL-3.0-only | binary / binary | binary / binary |
-| goreleaser | 2.20.3 | MIT | binary / binary | binary / binary |
-| grype | 0.122.1 | Apache-2.0 | binary / binary | binary / binary |
+| glab | 1.141.0 | MIT | binary / binary | binary / binary |
+| glow | 3.1.0 | MIT | binary / binary | binary / binary |
+| go (`go`, `gofmt`) | 1.27.5 | BSD-3-Clause | binary / binary | binary / binary |
+| golangci-lint | 2.16.0 | GPL-3.0-only | binary / binary | binary / binary |
+| goreleaser | 2.20.7 | MIT | binary / binary | binary / binary |
+| grype | 0.124.0 | Apache-2.0 | binary / binary | binary / binary |
 | gum | 2.0.2 | MIT | binary / binary | binary / binary |
+| helm | 4.3.3 | Apache-2.0 | binary / binary | binary / binary |
+| herdr | 0.9.5 | Apache-2.0 | binary / binary | binary / binary |
 | hexyl | 0.17.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | hyperfine | 2.0.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | jaq | 3.2.0 | MIT | binary / binary | binary / binary |
-| jj | 0.47.1 | Apache-2.0 | binary / binary | binary / binary |
+| jj | 0.48.0 | Apache-2.0 | binary / binary | binary / binary |
 | jq | 1.8.2 | MIT | binary / binary | binary / binary |
-| just | 1.59.0 | CC0-1.0 | binary / binary | binary / binary |
+| just | 1.60.0 | CC0-1.0 | binary / binary | binary / binary |
 | k6 | 2.4.0 | AGPL-3.0-only | binary / binary | binary / binary |
-| k9s | 0.51.0 | Apache-2.0 | binary / binary | binary / binary |
+| k9s | 0.60.0 | Apache-2.0 | binary / binary | binary / binary |
+| kubeconform | 0.8.0 | Apache-2.0 | binary / binary | binary / binary |
+| kubectl | 1.38.0 | Apache-2.0 | binary / binary | binary / binary |
+| kustomize | 5.8.3 | Apache-2.0 | binary / binary | binary / binary |
 | lazydocker | 0.25.2 | MIT | binary / binary | binary / binary |
-| lazygit | 0.66.3 | MIT | binary / binary | binary / binary |
+| lazygit | 0.68.0 | MIT | binary / binary | binary / binary |
 | lf | 42 | MIT | binary / binary | binary / binary |
+| lima (`limactl`, `lima`) | 2.3.1 | Apache-2.0 | binary / binary | binary / binary |
 | lsd | 1.2.0 | Apache-2.0 | binary / binary | binary / binary |
 | mdbook | 0.5.4 | MPL-2.0 | binary / binary | binary / binary |
 | micro | 2.0.15 | MIT | binary / binary | binary / binary |
-| miller (`mlr`) | 6.23.1 | BSD-2-Clause | binary / binary | binary / binary |
-| mise | 2026.11.16 | MIT | binary / binary | binary / binary |
-| moor | 2.19.8 | BSD-2-Clause | binary / binary | binary / binary |
-| neovim (`nvim`) | 0.12.6 | Apache-2.0 AND Vim | binary / binary | binary / binary |
-| nushell (`nu`) | 0.117.0 | MIT | binary / binary | binary / binary |
+| miller (`mlr`) | 6.25.0 | BSD-2-Clause | binary / binary | binary / binary |
+| mise | 2026.12.15 | MIT | binary / binary | binary / binary |
+| mkcert | 1.4.4 | BSD-3-Clause | binary / binary | binary / binary |
+| moor | 2.20.0 | BSD-2-Clause | binary / binary | binary / binary |
+| neovim (`nvim`) | 0.13.0 | Apache-2.0 AND Vim | binary / binary | binary / binary |
+| ninja | 1.13.2 | Apache-2.0 | binary / binary | binary / binary |
+| node (`node`, `npm`, `npx`) | 26.15.1 | MIT | binary / binary | binary / binary |
+| nushell (`nu`) | 0.118.0 | MIT | binary / binary | binary / binary |
 | oha | 1.17.0 | MIT | binary / binary | binary / binary |
-| opentofu (`tofu`) | 1.13.10 | MPL-2.0 | binary / binary | binary / binary |
+| opentofu (`tofu`) | 1.13.13 | MPL-2.0 | binary / binary | binary / binary |
+| oras | 1.5.0 | Apache-2.0 | binary / binary | binary / binary |
 | ouch | 0.8.3 | MIT | binary / binary | binary / binary |
 | ov | 0.55.0 | MIT | binary / binary | binary / binary |
-| pandoc | 3.14 | GPL-2.0-or-later | binary / binary | binary / binary |
+| pandoc | 3.15 | GPL-2.0-or-later | binary / binary | binary / binary |
 | pastel | 0.12.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| pnpm | 12.30.1 | MIT | binary / binary | binary / binary |
+| powershell (`pwsh`) | 7.7.1 | MIT | binary / binary | binary / binary |
 | procs | 0.14.12 | MIT | binary / binary | binary / binary |
-| protoc | 36.2 | BSD-3-Clause | binary / binary | binary / binary |
-| rclone | 1.76.0 | MIT | binary / binary | binary / binary |
+| protoc | 37.1 | BSD-3-Clause | binary / binary | binary / binary |
+| rclone | 1.76.1 | MIT | binary / binary | binary / binary |
 | ripgrep (`rg`) | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
-| ruff | 0.17.6 | MIT | binary / binary | binary / binary |
-| sccache | 0.20.1 | Apache-2.0 | binary / binary | binary / binary |
+| rtk | 1.4.0 | Apache-2.0 | binary / binary | binary / binary |
+| ruff | 0.17.8 | MIT | binary / binary | binary / binary |
+| sccache | 0.22.0 | Apache-2.0 | binary / binary | binary / binary |
 | sd | 1.1.0 | MIT | binary / binary | binary / binary |
-| shellcheck | 0.11.0 | GPL-3.0-or-later | binary / binary | binary / binary |
-| shfmt | 3.14.1 | BSD-3-Clause | binary / binary | binary / binary |
+| shellcheck | 0.12.0 | GPL-3.0-or-later | binary / binary | binary / binary |
+| shfmt | 3.15.0 | BSD-3-Clause | binary / binary | binary / binary |
 | sops | 3.13.3 | MPL-2.0 | binary / binary | binary / binary |
-| starship | 1.27.0 | ISC | binary / binary | binary / binary |
-| step | 0.31.0 | Apache-2.0 | binary / binary | binary / binary |
-| stylua | 2.6.0 | MPL-2.0 | binary / binary | binary / binary |
-| syft | 1.57.2 | Apache-2.0 | binary / binary | binary / binary |
+| starship | 1.28.1 | ISC | binary / binary | binary / binary |
+| step | 0.31.1 | Apache-2.0 | binary / binary | binary / binary |
+| stylua | 2.7.0 | MPL-2.0 | binary / binary | binary / binary |
+| syft | 1.58.0 | Apache-2.0 | binary / binary | binary / binary |
 | tailspin (`tspin`) | 7.0.0 | MIT | binary / binary | binary / binary |
-| task | 3.54.0 | MIT | binary / binary | binary / binary |
+| task | 3.55.0 | MIT | binary / binary | binary / binary |
 | tealdeer (`tldr`) | 1.9.1 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | television (`tv`) | 0.15.9 | MIT | binary / binary | binary / binary |
+| tmux | 3.8a | ISC | binary / binary | binary / binary |
 | tokei | 15.0.0 | MIT OR Apache-2.0 | **built** / **built** | **built** / **built** |
 | tree | 2.3.2 | GPL-2.0-or-later | **built** / **built** | **built** / **built** |
-| trivy | 0.76.2 | Apache-2.0 | binary / binary | binary / binary |
-| typos | 1.52.2 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| tree-sitter | 0.27.3 | MIT | binary / binary | binary / binary |
+| trivy | 0.77.0 | Apache-2.0 | binary / binary | binary / binary |
+| typos | 1.53.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | typst | 0.15.1 | Apache-2.0 | binary / binary | binary / binary |
-| uv (`uv`, `uvx`) | 0.13.10 | MIT OR Apache-2.0 | binary / binary | binary / binary |
-| vale | 3.29.0 | MIT | binary / binary | binary / binary |
-| wasmtime | 51.0.0 | Apache-2.0 WITH LLVM-exception | binary / binary | binary / binary |
-| watchexec | 2.8.0 | Apache-2.0 | binary / binary | binary / binary |
+| uv (`uv`, `uvx`) | 0.14.0 | MIT OR Apache-2.0 | binary / binary | binary / binary |
+| vale | 3.33.1 | MIT | binary / binary | binary / binary |
+| wasmtime | 52.0.1 | Apache-2.0 WITH LLVM-exception | binary / binary | binary / binary |
+| watchexec | 2.9.1 | Apache-2.0 | binary / binary | binary / binary |
 | xh | 0.26.3 | MIT | binary / binary | binary / binary |
 | yazi (`yazi`, `ya`) | 26.9.1 | MIT | binary / binary | binary / binary |
-| yq | 4.54.3 | MIT | binary / binary | binary / binary |
-| zellij | 0.46.1 | MIT | binary / binary | binary / binary |
+| yq | 4.55.1 | MIT | binary / binary | binary / binary |
+| yt-dlp | 2026.12.12 | GPL-3.0-or-later | binary / binary | binary / binary |
+| zellij | 0.46.2 | MIT | binary / binary | binary / binary |
 | zola | 0.23.6 | MIT | binary / binary | binary / binary |
-| zoxide | 0.10.0 | MIT | binary / binary | binary / binary |
+| zoxide | 0.11.0 | MIT | binary / binary | binary / binary |
 
 "Built": the project publishes no binary for that platform; FERRO builds it from
 source (the crates.io package of a Rust tool, the source archive of tree), isolated,
@@ -154,6 +185,21 @@ which are linked against the GNU C library: the projects publish no static build
 of them. The packages added in 0.37 publish binaries for the four platforms (static
 on Linux where the project builds them so); their digests were computed from the
 published files, and `ferro formula bump` recomputes them at each new release.
+
+Thirty-one packages come from their vendors so that FERRO needs Homebrew less: gh, node,
+cmake, yt-dlp, docker, tmux, glab, pnpm, kubectl, helm, docker-compose, docker-buildx,
+ccache, ninja, git-lfs, azcopy, powershell, lima, colima, ast-grep, rtk, tree-sitter,
+kustomize, actionlint, oras, doctl, asdf, kubeconform, flyctl, mkcert and herdr. Their
+digests were computed from the published files and compared with those of the vendor,
+except where none was found: docker, tmux, pnpm, ccache, ninja, azcopy, ast-grep,
+tree-sitter and mkcert; docker-buildx lists only its files for Linux, and asdf gives an
+MD5. On Linux, ast-grep, cmake, colima (x86_64), lima, ninja, node, powershell and
+tree-sitter are linked against the GNU C library (tree-sitter needs 2.39 or newer).
+trufflehog is left out: when it runs, it replaces its own file with a newer one, which
+no digest covers any more.
+
+`npm install -g` writes inside the package of Node.js, and `ferro verify` then reports it
+as modified. Give npm a directory of its own: `npm config set prefix ~/.local`.
 
 ## Roadmap
 
@@ -233,6 +279,7 @@ order, and what is there already is built upon, not made again:
 | Phase | Content | There already | State |
 |---|---|---|---|
 | 34. macOS validation (0.40) | FERRO tried on real Macs, Intel and Apple silicon, beside a real Homebrew, which judges the result with Apple's own tools ([`scripts/validate-macos.sh`](../../scripts/validate-macos.sh)); an operation that survives a power cut | The tests of the CI on both kinds of Mac; interrupted operations undone | In progress |
+| Autonomy | Homebrew needed less: programs taken from their vendors themselves, for the four platforms | The official registry, `ferro formula bump` | First part done: 31 packages more (Node.js, CMake, the Docker client, kubectl, tmux…), each run by the CI without Homebrew; their versions followed where each vendor gives them, a file for another processor refused; the files of installed Homebrew packages kept by `ferro cleanup`. Then: Homebrew's last catalogs for Intel Macs saved, the catalog entry of what is installed kept, `ferro mirror`, more vendors (Python, JDK, Rust, .NET), and what no vendor publishes compiled by the CI |
 | 35. Security Intelligence (0.41) | Known vulnerabilities (OSV) of what is installed, dependencies included; the version that corrects each; asked for, as it tells a service what is installed | `ferro audit`, `verify`, `quarantine`, `watch`, `policy` | To do |
 | 36. Dependency graph (0.42) | The whole graph, drawn and exported; dependencies shared, deprecated or abandoned; what an upgrade changes for the others | `ferro why`, `conflict` (before an installation too), `autoremove`, `--explain` | To do |
 | 37. Cache Engine 2.0 (0.43) | Files stored once by content and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | To do |
