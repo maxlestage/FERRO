@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod brewfile;
+pub mod cask;
 pub mod defaults;
 pub mod discover;
 pub mod fs;
@@ -28,8 +29,9 @@ pub mod version;
 
 pub use api::{Bottle, BrewFormula, Catalog, Retired};
 pub use brewfile::{Brewfile, BrewfileError};
+pub use cask::{CaskEntry, CaskSystem};
 pub use discover::Homebrew;
-pub use index::{Hit, Index, Lookup};
+pub use index::{CaskLookup, Hit, Index, Lookup};
 pub use prefix::{Installed, Keg, Prefix, valid_name, valid_version};
 pub use receipt::{Origin, Receipt};
 pub use survey::{Fate, Survey};

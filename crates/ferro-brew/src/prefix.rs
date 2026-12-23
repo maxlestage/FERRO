@@ -32,10 +32,11 @@ pub fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'.' | b'@'))
 }
 
-/// Whether `version` can be the name of a package's directory.
+/// Whether `version` can be the name of a package's directory. Some casks have digests
+/// in theirs, of 140 characters and more.
 pub fn valid_version(version: &str) -> bool {
     !version.is_empty()
-        && version.len() <= 128
+        && version.len() <= 200
         && !version.starts_with('.')
         && version
             .bytes()

@@ -279,7 +279,7 @@ enum Database {
 }
 
 /// Strings without the marks of the catalog (`:symbol`, `\:text`).
-fn decoded(value: &Value) -> Value {
+pub(crate) fn decoded(value: &Value) -> Value {
     match value {
         Value::String(text) => Value::String(api::decode(text).1.to_owned()),
         Value::Array(items) => items.iter().map(decoded).collect(),

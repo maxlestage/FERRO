@@ -531,7 +531,7 @@ fn read_json(path: &Path) -> Map<String, Value> {
 
 /// The version of a cask, from the path of what was saved when it was installed, and
 /// that file.
-fn installed_version(room: &Path, token: &str) -> Option<(String, PathBuf)> {
+pub(crate) fn installed_version(room: &Path, token: &str) -> Option<(String, PathBuf)> {
     // Not only the visible names: a version can start with a dot.
     let latest = entries(&room.join(".metadata"))
         .iter()

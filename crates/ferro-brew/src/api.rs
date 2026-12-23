@@ -3,12 +3,12 @@
 //! format: a string starting with `:` is a symbol, one starting with `\` is escaped,
 //! and what is empty, false or zero is left out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{BrewError, Tag, tag, version};
+use crate::{BrewError, CaskEntry, Tag, tag, version};
 
 /// Where the catalogs are.
 pub const API: &str = "https://formulae.brew.sh/api";
@@ -151,7 +151,12 @@ pub struct Catalog {
     pub renames: BTreeMap<String, String>,
     /// Formulas that became something else (`homebrew/cask`, `homebrew/cask/<name>`).
     pub migrations: BTreeMap<String, String>,
-    /// Formulas that could not be read, and why.
+    pub casks: Vec<CaskEntry>,
+    /// The former name of a cask, and its name now.
+    pub cask_renames: BTreeMap<String, String>,
+    /// Casks that became something else (`homebrew/core`, `homebrew/core/<name>`).
+    pub cask_migrations: BTreeMap<String, String>,
+    /// Formulas and casks that could not be read, and why.
     pub problems: Vec<String>,
 }
 
@@ -165,6 +170,12 @@ struct Raw {
     formula_renames: BTreeMap<String, String>,
     #[serde(default)]
     formula_tap_migrations: BTreeMap<String, String>,
+    #[serde(default)]
+    casks: Map<String, Value>,
+    #[serde(default)]
+    cask_renames: BTreeMap<String, String>,
+    #[serde(default)]
+    cask_tap_migrations: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -284,7 +295,7 @@ fn system_dependency(entry: &Value, tag: &Tag, built_on: Option<u32>) -> Option<
     (built_on? < since).then_some(name)
 }
 
-fn retired(value: Option<&Value>) -> Option<Retired> {
+pub(crate) fn retired(value: Option<&Value>) -> Option<Retired> {
     let value = value?;
     let field = |name: &str| value.get(name).and_then(text);
     Some(Retired {
@@ -303,7 +314,7 @@ fn reason(published: &str) -> String {
         "deprecated_upstream" => "is deprecated by its authors",
         "discontinued" => "is discontinued",
         "does_not_build" => "does not build",
-        "fails_gatekeeper_check" => "does not pass the Gatekeeper check of macOS",
+        "fails_gatekeeper_check" => "does not pass the security checks of macOS (Gatekeeper)",
         "moved_to_mas" => "is now only on the Mac App Store",
         "no_license" => "has no license",
         "no_longer_available" => "is no longer available",
@@ -314,7 +325,13 @@ fn reason(published: &str) -> String {
         "unreachable" => "can no longer be reached",
         "unsupported" => "is no longer supported by its authors",
         "versioned_formula" => "is an old version",
-        other => return other.replace('_', " "),
+        other => {
+            let other = other.strip_prefix("the package ").unwrap_or(other);
+            if other.contains(' ') {
+                return other.to_owned();
+            }
+            return other.replace('_', " ");
+        }
     }
     .to_owned()
 }
@@ -459,6 +476,8 @@ impl Catalog {
             aliases: raw.formula_aliases,
             renames: raw.formula_renames,
             migrations: raw.formula_tap_migrations,
+            cask_renames: raw.cask_renames,
+            cask_migrations: raw.cask_tap_migrations,
             ..Catalog::default()
         };
         for (name, value) in &raw.formulae {
@@ -486,7 +505,32 @@ impl Catalog {
             }
             formula.dependencies = resolved;
         }
+        catalog.read_casks(&raw.casks);
         Ok(catalog)
+    }
+
+    fn read_casks(&mut self, casks: &Map<String, Value>) {
+        let mut former: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for (old, token) in &self.cask_renames {
+            former.entry(token).or_default().push(old.clone());
+        }
+        let mut ignored = BTreeSet::new();
+        for (token, value) in casks {
+            let read = CaskEntry::read(token, value, |field| {
+                ignored.insert(field.to_owned());
+            });
+            match read {
+                Ok(mut cask) => {
+                    cask.old_tokens = former.remove(token.as_str()).unwrap_or_default();
+                    self.casks.push(cask);
+                }
+                Err(problem) => self.problems.push(format!("{token}: {problem}")),
+            }
+        }
+        // Said once, not for each of them: it is not enough to do without any cask.
+        self.problems.extend(ignored.into_iter().map(|field| {
+            format!("casks have a field `{field}`, which this version of FERRO does not know")
+        }));
     }
 }
 

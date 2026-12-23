@@ -1,0 +1,1714 @@
+{
+ "metadata": {
+  "homebrew_version": "7.0.22-46-ga697335",
+  "bottle_tag": "arm64_tahoe",
+  "generated_at": 1798019180
+ },
+ "formulae": {},
+ "casks": {
+  "1password-cli": {
+   "conflicts_with_args": {
+    ":cask": [
+     "1password-cli@1",
+     "1password-cli@beta"
+    ]
+   },
+   "desc": "Command-line interface for 1Password",
+   "homepage": "https://developer.1password.com/docs/cli",
+   "names": [
+    "1Password CLI"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "e3165432e20d50b0a20bd499eabf5a3e0f8e9652fccf4df69c5dec24f9c726b3"
+   },
+   "ruby_source_path": "Casks/1/1password-cli.rb",
+   "sha256": "b15f25d35c8738532ea9e3cc3fbdc53d69540e4bd7b54d2074fd561451a25f59",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/op_darwin_arm64_v2.44.0.zip"
+   ],
+   "version": "2.44.0",
+   "raw_artifacts": [
+    [
+     ":binary",
+     [
+      "op"
+     ]
+    ],
+    [
+     ":generate_completions_from_executable",
+     [
+      "op",
+      "completion"
+     ],
+     {
+      ":shells": [
+       ":bash",
+       ":zsh",
+       ":fish"
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": "~/.config/op"
+     }
+    ]
+   ]
+  },
+  "7777": {
+   "caveats_rosetta": true,
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Remote AWS database on local port 7777",
+   "disable_args": {
+    ":date": "2026-09-01",
+    ":because": ":fails_gatekeeper_check"
+   },
+   "homepage": "https://port7777.com/",
+   "names": [
+    "7777"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "105584bfc544116f671d82ee12cf649325b62829d39d774df7a385e8bad4619c"
+   },
+   "ruby_source_path": "Casks/7/7777.rb",
+   "sha256": "1aec08c7148f88b0ba3dac5451414f804d397de8f0c216e41d91d2034271eac9",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://releases.port7777.com/1.2.1/macos/7777"
+   ],
+   "version": "1.2.1",
+   "raw_artifacts": [
+    [
+     ":binary",
+     [
+      "7777"
+     ]
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "amd-power-gadget": {
+   "depends_on_args": {
+    ":arch": ":intel",
+    ":macos": ":any"
+   },
+   "desc": "Power management, monitoring and VirtualSMC plugin for AMD processors",
+   "disable_args": {
+    ":date": "2026-09-01",
+    ":because": ":fails_gatekeeper_check"
+   },
+   "homepage": "https://github.com/trulyspinach/SMCAMDProcessor",
+   "incompatible": true,
+   "names": [
+    "AMD Power Gadget"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "18dda98899c4c4d06604cdaed74e266b01aaed4439eb4fe883cd16b8c94c3cb5"
+   },
+   "ruby_source_path": "Casks/a/amd-power-gadget.rb",
+   "sha256": "bb7779aa295ab00c8609f438c80028c5f0ca9c63e13ab768bae21876793b0674",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/trulyspinach/SMCAMDProcessor/releases/download/0.7.2f1/AMD.Power.Gadget.app.zip"
+   ],
+   "version": "0.7.2f1",
+   "raw_artifacts": [
+    [
+     ":app",
+     [
+      "AMD Power Gadget.app"
+     ]
+    ]
+   ]
+  },
+  "appvolume": {
+   "auto_updates": true,
+   "depends_on_args": {
+    ":macos": ":sonoma"
+   },
+   "desc": "Per-application volume control",
+   "homepage": "https://appvolume.app/",
+   "names": [
+    "AppVolume"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "41b9d0f576bf00d1660ca16f79a6382caec2cf6b891e8befad7e0acc3224d9de"
+   },
+   "ruby_source_path": "Casks/a/appvolume.rb",
+   "sha256": "0a2c99b6c57b38188ef3f4fbd5adf51f23406ec81997f1f932fdc0767ce798a9",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://releases.appvolume.app/AppVolume-0.1.40-arm64.pkg"
+   ],
+   "version": "0.1.40",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":launchctl": "io.appvolume.daemon",
+      ":quit": "io.appvolume",
+      ":pkgutil": [
+       "io.appvolume.app",
+       "io.appvolume.daemon",
+       "io.appvolume.driver",
+       "io.appvolume.ui"
+      ],
+      ":delete": [
+       "/Library/Audio/Plug-Ins/HAL/AppVolumeAudioDevice.driver",
+       "~/Library/LaunchAgents/io.appvolume.daemon.plist"
+      ]
+     }
+    ],
+    [
+     ":pkg",
+     [
+      "AppVolume-0.1.40-arm64.pkg"
+     ]
+    ],
+    [
+     ":uninstall_postflight_steps",
+     {
+      ":steps": [
+       {
+        ":name": "coreaudiod",
+        ":sudo": true,
+        ":must_succeed": true,
+        ":type": "terminate_process"
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/Library/Application Support/AppVolume",
+       "~/Library/Caches/io.appvolume"
+      ]
+     }
+    ]
+   ]
+  },
+  "battle-net": {
+   "auto_updates": true,
+   "caveats_rosetta": true,
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Online gaming platform",
+   "homepage": "https://www.battle.net/",
+   "languages": [
+    "en",
+    "zh",
+    "CN"
+   ],
+   "language_variations": [
+    {
+     ":languages": [
+      "en"
+     ],
+     ":default": true,
+     ":value": "en-US"
+    },
+    {
+     ":languages": [
+      "zh",
+      "CN"
+     ],
+     ":value": "zh-CN",
+     ":overrides": {
+      "url_args": [
+       "https://www.battle.net/download/getInstallerForGame?os=mac&installer=Battle.net-Setup-zhCN.zip"
+      ]
+     }
+    }
+   ],
+   "names": [
+    "Blizzard Battle.net"
+   ],
+   "no_autobump_message": ":extract_plist",
+   "ruby_source_checksum": {
+    ":sha256": "a8c4987629b9d7f99dbd7ae2594ed546bae924053faa70bfd8a5e9b90b709a30"
+   },
+   "ruby_source_path": "Casks/b/battle-net.rb",
+   "sha256": ":no_check",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://www.battle.net/download/getInstallerForGame?os=mac&locale=enUS&version=LIVE&gameProgram=BATTLENET_APP"
+   ],
+   "version": "2.0.0.4232",
+   "raw_artifacts": [
+    [
+     ":preflight_steps",
+     {
+      ":steps": [
+       {
+        ":paths": [
+         {
+          ":base": "staged_path",
+          ":path": "Battle.net-Setup.app"
+         }
+        ],
+        ":permissions": "a+x",
+        ":type": "set_permissions"
+       }
+      ]
+     }
+    ],
+    [
+     ":uninstall",
+     {
+      ":delete": "/Applications/Battle.net.app"
+     }
+    ],
+    [
+     ":installer",
+     {
+      ":manual": "Battle.net-Setup.app"
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "/Users/Shared/Battle.net",
+       "/Users/Shared/Blizzard"
+      ],
+      ":rmdir": "~/Blizzard"
+     }
+    ]
+   ],
+   "raw_caveats": "If your installation directory is not /Applications, you will need to\nuninstall this cask manually.\n"
+  },
+  "beid-token": {
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Middleware for the Belgian eID system",
+   "homepage": "https://eid.belgium.be/",
+   "names": [
+    "Belgian eID Middleware"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "596e3819a4357e0224a1732ac5f5b4723f238044cda4a83856ffad27395253e9"
+   },
+   "ruby_source_path": "Casks/b/beid-token.rb",
+   "sha256": "61312109f3e9525f95f47cf171eeec84c08472b7d898e71ee20737202c3ad592",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://eid.belgium.be/sites/default/files/software/eID-Quickinstaller-5.0.26.dmg"
+   ],
+   "version": "5.0.26",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":quit": [
+       "be.eid.BEIDtoken.app",
+       "be.fedict.BEIDToken.BEIDTokenApp"
+      ],
+      ":pkgutil": [
+       "be.eid.BEIDtoken.app",
+       "be.eid.middleware",
+       "be.fedict.BEIDToken.BEIDTokenApp"
+      ]
+     }
+    ],
+    [
+     ":pkg",
+     [
+      "eID-Quickinstaller-signed.pkg"
+     ]
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":name": "/Applications/BEIDToken.app",
+        ":match": "full",
+        ":attempts": 3,
+        ":notices": [
+         "The BEIDToken package postinstall script launches the BEIDToken app",
+         "Attempting to close BEIDToken.app to avoid unwanted user intervention"
+        ],
+        ":failure_message": "Unable to forcibly close BEIDToken.app",
+        ":type": "terminate_process"
+       }
+      ]
+     }
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "beid-viewer": {
+   "depends_on_args": {
+    ":cask": [
+     "beid-token"
+    ],
+    ":macos": ":sonoma"
+   },
+   "desc": "Belgian ID card reader",
+   "homepage": "https://eid.belgium.be/",
+   "names": [
+    "Belgian eID Viewer"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "67a799ad791faea750e2156580647d8edf164aac1720e87dd9fc7fab17e51e8c"
+   },
+   "ruby_source_path": "Casks/b/beid-viewer.rb",
+   "sha256": "afa0795da0c1d49b4af0c9de0f38a6f66c4930ab4cc785822ca2eb7fd8773b5b",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://eid.belgium.be/sites/default/files/software/eID%20Viewer-5.1.31.dmg"
+   ],
+   "version": "5.1.31",
+   "raw_artifacts": [
+    [
+     ":app",
+     [
+      "eID Viewer.app"
+     ]
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/Library/Caches/be.fedict.eid.eID-Viewer",
+       "~/Library/HTTPStorages/be.fedict.eid.eID-Viewer"
+      ]
+     }
+    ]
+   ]
+  },
+  "calhash": {
+   "depends_on_args": {
+    ":macos": [
+     ":big_sur",
+     ":monterey",
+     ":ventura",
+     ":sonoma",
+     ":sequoia",
+     ":tahoe",
+     ":golden_gate"
+    ]
+   },
+   "desc": "Calculate and compare file checksums",
+   "homepage": "https://www.titanium-software.fr/en/calhash.html",
+   "names": [
+    "CalHash"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "8c90ea2f5768bf4fa6b522e899ea99da37b1c984253e93417dfcb06beb54e957"
+   },
+   "ruby_source_path": "Casks/c/calhash.rb",
+   "sha256": ":no_check",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://www.titanium-software.fr/download/26/CalHash.dmg"
+   ],
+   "version": "1.5.8",
+   "raw_artifacts": [
+    [
+     ":app",
+     [
+      "CalHash.app"
+     ]
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/Library/Caches/com.apple.helpd/Generated/CalHash Help*",
+       "~/Library/Logs/CalHash.log"
+      ]
+     }
+    ]
+   ]
+  },
+  "docker-desktop": {
+   "auto_updates": true,
+   "conflicts_with_args": {
+    ":cask": [
+     "rancher"
+    ]
+   },
+   "depends_on_args": {
+    ":macos": ":sonoma"
+   },
+   "desc": "App to build and share containerised applications and microservices",
+   "homepage": "https://www.docker.com/products/docker-desktop",
+   "names": [
+    "Docker Desktop",
+    "Docker Community Edition",
+    "Docker CE"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "8afdecfa973d57514a57f9743da9a435d3e4db1847074c2c03e52a508e31b6c1"
+   },
+   "ruby_source_path": "Casks/d/docker-desktop.rb",
+   "sha256": "2e2c002a2d9c0a673145115f3cdbe07fc2ab2e9166be269eb414f359f9d07f7e",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://desktop.docker.com/mac/main/arm64/249122/Docker.dmg"
+   ],
+   "version": "4.103.0,249122",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":launchctl": [
+       "com.docker.helper",
+       "com.docker.socket",
+       "com.docker.vmnetd"
+      ],
+      ":quit": [
+       "com.docker.docker",
+       "com.electron.dockerdesktop"
+      ],
+      ":delete": [
+       "/Library/PrivilegedHelperTools/com.docker.socket",
+       "/Library/PrivilegedHelperTools/com.docker.vmnetd"
+      ],
+      ":rmdir": "~/.docker/bin"
+     }
+    ],
+    [
+     ":app",
+     [
+      "Docker.app"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/bin/docker-credential-desktop"
+     ],
+     {
+      ":target": "/usr/local/bin/docker-credential-desktop"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/bin/docker-credential-osxkeychain"
+     ],
+     {
+      ":target": "/usr/local/bin/docker-credential-osxkeychain"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/bin/kubectl"
+     ],
+     {
+      ":target": "/usr/local/bin/kubectl.docker"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/cli-plugins/docker-compose"
+     ],
+     {
+      ":target": "/usr/local/cli-plugins/docker-compose"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/bin/docker"
+     ],
+     {
+      ":target": "/usr/local/bin/docker"
+     }
+    ],
+    [
+     ":bash_completion",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/etc/docker.bash-completion"
+     ]
+    ],
+    [
+     ":bash_completion",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/etc/docker-compose.bash-completion"
+     ]
+    ],
+    [
+     ":zsh_completion",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/etc/docker-compose.zsh-completion"
+     ]
+    ],
+    [
+     ":zsh_completion",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/etc/docker.zsh-completion"
+     ]
+    ],
+    [
+     ":fish_completion",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/etc/docker-compose.fish-completion"
+     ]
+    ],
+    [
+     ":fish_completion",
+     [
+      "$APPDIR/Docker.app/Contents/Resources/etc/docker.fish-completion"
+     ]
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":source": {
+         ":path": "{{appdir}}/Docker.app/Contents/Resources/bin/kubectl"
+        },
+        ":target": {
+         ":path": "/usr/local/bin/kubectl"
+        },
+        ":force": true,
+        ":uninstall": true,
+        ":sudo": "if_needed",
+        ":guards": [
+         {
+          ":path": "/usr/local/bin/kubectl",
+          ":condition": "unless_exists",
+          ":id": "1"
+         }
+        ],
+        ":type": "symlink"
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "/usr/local/bin/docker-compose.backup",
+       "/usr/local/bin/docker.backup"
+      ],
+      ":rmdir": [
+       "~/Library/Caches/com.plausiblelabs.crashreporter.data",
+       "~/Library/Caches/KSCrashReports"
+      ]
+     }
+    ]
+   ]
+  },
+  "dotnet-sdk@10": {
+   "depends_on_args": {
+    ":cask": [
+     "dotnet-sdk"
+    ],
+    ":macos": ":monterey"
+   },
+   "deprecate_args": {
+    ":date": "2028-11-14",
+    ":because": ":unmaintained"
+   },
+   "desc": "Developer platform",
+   "disable_args": {
+    ":date": "2029-11-14",
+    ":because": ":unmaintained"
+   },
+   "homepage": "https://www.microsoft.com/net/core#macos",
+   "names": [
+    ".NET SDK"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "57dad89bfd04d1046ae23b3f87a1098f9b5106a514af13ad394f7526215f9d1e"
+   },
+   "ruby_source_path": "Casks/d/dotnet-sdk@10.rb",
+   "sha256": "b63f7e45dfc9109c616b21d066876e0811ce07ee3af93a11ebcb918a7ea842f7",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.pkg"
+   ],
+   "version": "10.0.405",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":pkgutil": "com.microsoft.dotnet.*10.0*arm64"
+     }
+    ],
+    [
+     ":pkg",
+     [
+      "dotnet-sdk-10.0.405-osx-arm64.pkg"
+     ]
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "firefox": {
+   "auto_updates": true,
+   "conflicts_with_args": {
+    ":cask": [
+     "firefox@beta",
+     "firefox@esr"
+    ]
+   },
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Web browser",
+   "homepage": "https://www.mozilla.org/firefox/",
+   "languages": [
+    "en",
+    "es-AR",
+    "es-ES",
+    "fr",
+    "pt-BR",
+    "pt",
+    "zh"
+   ],
+   "language_variations": [
+    {
+     ":languages": [
+      "en"
+     ],
+     ":default": true,
+     ":value": "en-US"
+    },
+    {
+     ":languages": [
+      "es-AR"
+     ],
+     ":value": "es-AR",
+     ":overrides": {
+      "sha256": "a4269cd1a14808772f31a7ff879018867ee0daf6f9ed6711e796cb10279c28b4",
+      "url_args": [
+       "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/es-AR/Firefox%20162.0.2.dmg"
+      ]
+     }
+    },
+    {
+     ":languages": [
+      "es-ES"
+     ],
+     ":value": "es-ES",
+     ":overrides": {
+      "sha256": "1319538a06cc3459d1656750e3e0572307d67cc24a29ce3119a5af1c93726590",
+      "url_args": [
+       "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/es-ES/Firefox%20162.0.2.dmg"
+      ]
+     }
+    },
+    {
+     ":languages": [
+      "fr"
+     ],
+     ":value": "fr",
+     ":overrides": {
+      "sha256": "6cc1f53ecacadc363be46ef48cb409f49ed51a7b4ff9a715c257e3c000cbecdf",
+      "url_args": [
+       "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/fr/Firefox%20162.0.2.dmg"
+      ]
+     }
+    },
+    {
+     ":languages": [
+      "pt-BR"
+     ],
+     ":value": "pt-BR",
+     ":overrides": {
+      "sha256": "e88aca3870fb13c2002a1166a790b0fd4eb1fd3c0002dadffb8a3efc0a8fdba7",
+      "url_args": [
+       "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/pt-BR/Firefox%20162.0.2.dmg"
+      ]
+     }
+    },
+    {
+     ":languages": [
+      "pt"
+     ],
+     ":value": "pt-PT",
+     ":overrides": {
+      "sha256": "34bcb34e2120bd2ddca4837e3c96aeb6951f64686ea6c6cf160bf2c159fb3843",
+      "url_args": [
+       "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/pt-PT/Firefox%20162.0.2.dmg"
+      ]
+     }
+    },
+    {
+     ":languages": [
+      "zh"
+     ],
+     ":value": "zh-CN",
+     ":overrides": {
+      "sha256": "9ab1b3f1643045c5d41b6f6beae265f001085a869a97e70ca556fa6b574661a7",
+      "url_args": [
+       "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/zh-CN/Firefox%20162.0.2.dmg"
+      ]
+     }
+    }
+   ],
+   "names": [
+    "Mozilla Firefox"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "acb77df29f7cf7f38d2193f4b2bca399969b694ffb3d22b749c47b12b5bfc01e"
+   },
+   "ruby_source_path": "Casks/f/firefox.rb",
+   "sha256": "ee89a010cdb8febbc9883fa48b690f5c301971a0ea40050920242a50bacb62e6",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/en-US/Firefox%20162.0.2.dmg"
+   ],
+   "version": "162.0.2",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":quit": "org.mozilla.firefox"
+     }
+    ],
+    [
+     ":app",
+     [
+      "Firefox.app"
+     ]
+    ],
+    [
+     ":command_wrapper",
+     [
+      "firefox"
+     ],
+     {
+      ":executable": "$APPDIR/Firefox.app/Contents/MacOS/firefox"
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "/Library/Logs/DiagnosticReports/firefox_*",
+       "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.mozilla.firefox.sfl*"
+      ],
+      ":rmdir": [
+       "~/Library/Application Support/Mozilla",
+       "~/Library/Caches/Mozilla"
+      ]
+     }
+    ]
+   ]
+  },
+  "font-abeezee": {
+   "desc": "Sans serif designed for children learning to read and write",
+   "homepage": "https://fonts.google.com/specimen/ABeeZee",
+   "names": [
+    "ABeeZee"
+   ],
+   "no_autobump_message": ":latest_version",
+   "ruby_source_checksum": {
+    ":sha256": "f3f62ffab46e7044e6540f92ad218427fc2ad2f78b699fb2ed60a47d9f89bf4a"
+   },
+   "ruby_source_path": "Casks/font/font-a/font-abeezee.rb",
+   "sha256": ":no_check",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/google/fonts.git"
+   ],
+   "url_kwargs": {
+    ":branch": "main",
+    ":only_path": "ofl/abeezee"
+   },
+   "version": "latest",
+   "raw_artifacts": [
+    [
+     ":font",
+     [
+      "ABeeZee-Italic.ttf"
+     ]
+    ],
+    [
+     ":font",
+     [
+      "ABeeZee-Regular.ttf"
+     ]
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "font-fira-code": {
+   "desc": "Monospaced coding typeface with ligatures for programming operators",
+   "homepage": "https://github.com/tonsky/FiraCode",
+   "names": [
+    "Fira Code"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "48402487db4f1b3529258d0464bf132a2ac5d6b6ead2c898500379b3c34eed2c"
+   },
+   "ruby_source_path": "Casks/font/font-f/font-fira-code.rb",
+   "sha256": "0949915ba8eb24d89fd93d10a7ff623f42830d7c5ffc3ecbf960e4ecad3e3e79",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/tonsky/FiraCode/releases/download/6.2/Fira_Code_v6.2.zip"
+   ],
+   "version": "6.2",
+   "raw_artifacts": [
+    [
+     ":font",
+     [
+      "ttf/FiraCode-Bold.ttf"
+     ]
+    ],
+    [
+     ":font",
+     [
+      "ttf/FiraCode-Light.ttf"
+     ]
+    ],
+    [
+     ":font",
+     [
+      "ttf/FiraCode-Medium.ttf"
+     ]
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "hummingbird": {
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "OpenVPN 3 client",
+   "homepage": "https://airvpn.org/hummingbird",
+   "names": [
+    "Hummingbird"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "faefaf4f9b5458051e20d893d1eadb2b7d4183ef1a81eabe96f551b4c25d40d7"
+   },
+   "ruby_source_path": "Casks/h/hummingbird.rb",
+   "sha256": "58a9ddd410fd63b6e8fcbad4c51c0e14bd51d96ac4dffa9e86e7df711c170cd4",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://eddie.website/repository/hummingbird/2.1.0/hummingbird-macos-arm64-notarized-2.1.0.zip"
+   ],
+   "version": "2.1.0",
+   "raw_artifacts": [
+    [
+     ":binary",
+     [
+      "hummingbird-macos-arm64-2.1.0/hummingbird"
+     ]
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":paths": [
+         {
+          ":base": "staged_path",
+          ":path": "hummingbird-macos-*-{{version}}/hummingbird"
+         }
+        ],
+        ":user": "root",
+        ":type": "set_ownership"
+       }
+      ]
+     }
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "j": {
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Programming language for mathematical, statistical and logical analysis of data",
+   "disable_args": {
+    ":date": "2026-10-12",
+    ":because": ":fails_gatekeeper_check"
+   },
+   "homepage": "https://www.jsoftware.com/",
+   "names": [
+    "J"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "faadbe10f17cf2552537db89cbec51e8629b9d96c0ffc22601662efdd8cbc115"
+   },
+   "ruby_source_path": "Casks/j/j.rb",
+   "sha256": "fc34fe96fc19520c9f317ecb6b318aeb3bd83a4994b505dfa1216cf1775fd3e3",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://www.jsoftware.com/download/j9.7/install/j9.7.1_mac.zip"
+   ],
+   "version": "9.7.1",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":delete": "$HOMEBREW_PREFIX/Caskroom/j/9.7.1/j"
+     }
+    ],
+    [
+     ":installer",
+     {
+      ":script": {
+       ":executable": "j9.7/macos-fix.command"
+      }
+     }
+    ],
+    [
+     ":installer",
+     {
+      ":script": {
+       ":executable": "j9.7/bin/jconsole",
+       ":args": [
+        "-js",
+        "load 'pacman'",
+        "'install' jpkg '*'",
+        "exit 0"
+       ]
+      }
+     }
+    ],
+    [
+     ":app",
+     [
+      "j9.7/jbrk.app"
+     ]
+    ],
+    [
+     ":app",
+     [
+      "j9.7/jqt.app"
+     ]
+    ],
+    [
+     ":app",
+     [
+      "j9.7/jcon.app"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "j9.7/bin/jconsole"
+     ],
+     {
+      ":target": "jconsole"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "j9.7/bin/jconsole"
+     ],
+     {
+      ":target": "jcon"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "j9.7/bin/jbrk.command"
+     ],
+     {
+      ":target": "jbrk"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "j9.7/bin/jhs.command"
+     ],
+     {
+      ":target": "jhs"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "j9.7/bin/jqt.command"
+     ],
+     {
+      ":target": "jqt"
+     }
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":path": {
+         ":base": "staged_path",
+         ":path": "j{{version.major_minor}}/bin/jbrk.command"
+        },
+        ":type": "inreplace",
+        ":after": "$(/usr/bin/readlink \"$0\" || /bin/echo \"$0\")",
+        ":before": "$0"
+       },
+       {
+        ":path": {
+         ":base": "staged_path",
+         ":path": "j{{version.major_minor}}/bin/jhs.command"
+        },
+        ":type": "inreplace",
+        ":after": "$(/usr/bin/readlink \"$0\" || /bin/echo \"$0\")",
+        ":before": "$0"
+       },
+       {
+        ":path": {
+         ":base": "staged_path",
+         ":path": "j{{version.major_minor}}/bin/jqt.command"
+        },
+        ":type": "inreplace",
+        ":after": "$(/usr/bin/readlink \"$0\" || /bin/echo \"$0\")",
+        ":before": "$0"
+       },
+       {
+        ":path": {
+         ":base": "appdir",
+         ":path": "jbrk.app/Contents/MacOS/apprun"
+        },
+        ":regexp": true,
+        ":type": "inreplace",
+        ":after": "{{staged_path}}/j{{version.major_minor}}/bin",
+        ":before": "`dirname \"\\$0\"`.*?/bin"
+       },
+       {
+        ":path": {
+         ":base": "appdir",
+         ":path": "jcon.app/Contents/MacOS/apprun"
+        },
+        ":regexp": true,
+        ":type": "inreplace",
+        ":after": "{{staged_path}}/j{{version.major_minor}}/bin",
+        ":before": "`dirname \"\\$0\"`.*?/bin"
+       },
+       {
+        ":path": {
+         ":base": "appdir",
+         ":path": "jqt.app/Contents/MacOS/apprun"
+        },
+        ":regexp": true,
+        ":type": "inreplace",
+        ":after": "{{staged_path}}/j{{version.major_minor}}/bin",
+        ":before": "`dirname \"\\$0\"`.*?/bin"
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/Library/Application Support/j",
+       "~/Library/Caches/com.jsoftware.jqt"
+      ]
+     }
+    ]
+   ]
+  },
+  "kaleidoscope": {
+   "auto_updates": true,
+   "conflicts_with_args": {
+    ":cask": [
+     "kaleidoscope@2",
+     "kaleidoscope@3"
+    ]
+   },
+   "depends_on_args": {
+    ":macos": ":ventura"
+   },
+   "desc": "Spot and merge differences in text and image files or folders",
+   "homepage": "https://kaleidoscope.app/",
+   "names": [
+    "Kaleidoscope"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "c46271c0a8e1af53774adfa7414ddf3ecff00b2037e22774eef8687118a2fa38"
+   },
+   "ruby_source_path": "Casks/k/kaleidoscope.rb",
+   "sha256": "6e300f182b6d33ecdc382af85deadf54951eb542ed4a35557eac4250a42ed7f4",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://updates.kaleidoscope.app/v7/prod/Kaleidoscope-7.1.2-11309.app.zip"
+   ],
+   "version": "7.1.2,11309",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":quit": "app.kaleidoscope.v*",
+      ":pkgutil": "app.kaleidoscope.uninstall_ksdiff"
+     }
+    ],
+    [
+     ":app",
+     [
+      "Kaleidoscope.app"
+     ]
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":command": {
+         ":base": "appdir",
+         ":path": "Kaleidoscope.app/Contents/Resources/Integration/scripts/install_ksdiff"
+        },
+        ":type": "run",
+        ":args": [
+         "{{appdir}}/Kaleidoscope.app/Contents/MacOS",
+         "{{HOMEBREW_PREFIX}}/bin"
+        ]
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/Library/Application Scripts/app.kaleidoscope.v*.KaleidoscopePrism",
+       "~/Library/Application Scripts/app.kaleidoscope.v*.KSShareExtension"
+      ]
+     }
+    ]
+   ]
+  },
+  "kicad": {
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Electronics design automation suite",
+   "homepage": "https://kicad.org/",
+   "names": [
+    "KiCad"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "00f4043932cc8c63aef88b845e5691c46a28bfb6d320c5757513263fbfeef0b7"
+   },
+   "ruby_source_path": "Casks/k/kicad.rb",
+   "sha256": "1d4ee0a26649559b257616255f1efbfbf4094ebd3fe493bb72cf7a5a6a8ec742",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/KiCad/kicad-source-mirror/releases/download/10.0.9/kicad-unified-universal-10.0.9.dmg"
+   ],
+   "version": "10.0.9",
+   "raw_artifacts": [
+    [
+     ":suite",
+     [
+      "KiCad"
+     ]
+    ],
+    [
+     ":artifact",
+     [
+      "demos"
+     ],
+     {
+      ":target": "/Library/Application Support/kicad/demos"
+     }
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/KiCad/KiCad.app/Contents/MacOS/idf2vrml"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/KiCad/KiCad.app/Contents/MacOS/idfcyl"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/KiCad/KiCad.app/Contents/MacOS/kicad-cli"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/KiCad/KiCad.app/Contents/MacOS/idfrect"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/KiCad/KiCad.app/Contents/MacOS/dxf2idf"
+     ]
+    ],
+    [
+     ":zap",
+     {
+      ":delete": "/Library/Application Support/kicad",
+      ":trash": [
+       "~/Library/Application Support/kicad",
+       "~/Library/Caches/KiCad"
+      ]
+     }
+    ]
+   ]
+  },
+  "koreader": {
+   "depends_on_args": {
+    ":linux": ":any"
+   },
+   "desc": "Document viewer for e-ink devices",
+   "homepage": "https://koreader.rocks/",
+   "incompatible": true,
+   "names": [
+    "KOReader"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "9a3ae3fa8b6d7510d12eb23e3294b3d5a353f0c20122f5c14ed16bb68bf87328"
+   },
+   "ruby_source_path": "Casks/k/koreader.rb",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/koreader/koreader/releases/download/v2026.07.1/koreader-v2026.07.1-aarch64.AppImage"
+   ],
+   "version": "2026.07.1",
+   "raw_artifacts": [
+    [
+     ":app_image",
+     [
+      "koreader-v2026.07.1-aarch64.AppImage"
+     ],
+     {
+      ":target": "KOReader.AppImage"
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": "~/.config/koreader"
+     }
+    ]
+   ]
+  },
+  "mailtrackerblocker": {
+   "auto_updates": true,
+   "depends_on_args": {
+    ":maximum_macos": ":ventura"
+   },
+   "desc": "Email tracker, read receipt and spy pixel blocker plugin for Apple Mail",
+   "disable_args": {
+    ":date": "2026-11-11",
+    ":because": "does not support macOS Sonoma or newer"
+   },
+   "homepage": "https://apparition47.github.io/MailTrackerBlocker/",
+   "incompatible": true,
+   "names": [
+    "MailTrackerBlocker"
+   ],
+   "no_autobump_message": ":bumped_by_upstream",
+   "ruby_source_checksum": {
+    ":sha256": "24725e957a2992c8e6812e7c2d9cba8f7e36a1560383efd395e2f2ca09345612"
+   },
+   "ruby_source_path": "Casks/m/mailtrackerblocker.rb",
+   "sha256": "1ed068e689a3a64bb489881d912a79b7f584e8bd564f073de8e0bc9a18c0ecb2",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/apparition47/MailTrackerBlocker/releases/download/0.8.10/MailTrackerBlocker.pkg"
+   ],
+   "version": "0.8.10",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":script": {
+       ":executable": "warn-if-mail-running.sh",
+       ":must_succeed": false
+      },
+      ":pkgutil": "com.onefatgiraffe.mailtrackerblocker",
+      ":delete": "/Library/Mail/Bundles/MailTrackerBlocker.mailbundle"
+     }
+    ],
+    [
+     ":generated_script",
+     [
+      "warn-if-mail-running.sh"
+     ],
+     {
+      ":content": "#!/bin/sh\nif /bin/ps x | /usr/bin/grep -q 'Mail.app/Contents/MacOS/[M]ail'; then\n  echo 'Warning: Restart Mail.app to finish uninstalling mailtrackerblocker' >&2\nfi\n"
+     }
+    ],
+    [
+     ":pkg",
+     [
+      "MailTrackerBlocker.pkg"
+     ]
+    ],
+    [
+     ":uninstall_postflight_steps",
+     {
+      ":steps": [
+       {
+        ":paths": [
+         {
+          ":base": "staged_path",
+          ":path": "warn-if-mail-running.sh"
+         }
+        ],
+        ":type": "remove"
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": "~/Library/Containers/com.apple.mail/Data/Library/Application Support/com.onefatgiraffe.mailtrackerblocker"
+     }
+    ]
+   ]
+  },
+  "minecraft-server": {
+   "container_args": {
+    ":type": ":naked"
+   },
+   "desc": "Run a Minecraft multiplayer server",
+   "homepage": "https://www.minecraft.net/en-us/",
+   "names": [
+    "Minecraft Server"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "9166642033ffcc4d23317d433fd963ca00898ae744720fc1ba3e0fa904569d75"
+   },
+   "ruby_source_path": "Casks/m/minecraft-server.rb",
+   "sha256": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar"
+   ],
+   "version": "26.4.1,20079a472e74225dc17f924ae69eb7710b372f58",
+   "raw_artifacts": [
+    [
+     ":preflight_steps",
+     {
+      ":steps": [
+       {
+        ":path": {
+         ":path": "{{HOMEBREW_PREFIX}}/etc/minecraft-server"
+        },
+        ":type": "mkdir_p"
+       }
+      ]
+     }
+    ],
+    [
+     ":uninstall",
+     {
+      ":delete": "$HOMEBREW_PREFIX/etc/minecraft-server/eula.txt"
+     }
+    ],
+    [
+     ":command_wrapper",
+     [
+      "minecraft-server"
+     ],
+     {
+      ":content": "#!/bin/sh\ncd '$HOMEBREW_PREFIX/etc/minecraft-server' &&   exec /usr/bin/java ${@:--Xms1024M -Xmx1024M} -jar '$HOMEBREW_PREFIX/Caskroom/minecraft-server/26.4.1,20079a472e74225dc17f924ae69eb7710b372f58/server.jar' nogui\n"
+     }
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":path": {
+         ":path": "{{HOMEBREW_PREFIX}}/etc/minecraft-server/eula.txt"
+        },
+        ":type": "write",
+        ":content": "eula=TRUE\n",
+        ":overwrite": true
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": "$HOMEBREW_PREFIX/etc/minecraft-server"
+     }
+    ]
+   ],
+   "raw_caveats": "Configuration files are located in\n\n  $HOMEBREW_PREFIX/etc/minecraft-server\n\nminecraft-server requires Java 16+. You can install the latest version with:\n  brew install --cask temurin\n"
+  },
+  "ngrok": {
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Reverse proxy, secure introspectable tunnels to localhost",
+   "homepage": "https://ngrok.com/",
+   "names": [
+    "ngrok"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "7e201c133cf5fe64d7a5426a13a7bea6fe53c05de380c37c980077bcafae1817"
+   },
+   "ruby_source_path": "Casks/n/ngrok.rb",
+   "sha256": "8d0f21911dd37c81c07d90b0a3d05a643a10578645e98edd185fa58d0920eed4",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://bin.ngrok.com/a/6J8G8t24u7C/ngrok-v3-3.39.17-darwin-arm64.zip"
+   ],
+   "version": "3.39.17,6J8G8t24u7C,a",
+   "raw_artifacts": [
+    [
+     ":binary",
+     [
+      "ngrok"
+     ]
+    ],
+    [
+     ":generate_completions_from_executable",
+     [
+      "/usr/bin/env",
+      "SHELL=/bin/bash",
+      "$HOMEBREW_PREFIX/Caskroom/ngrok/3.39.17,6J8G8t24u7C,a/ngrok",
+      "completion"
+     ],
+     {
+      ":base_name": "ngrok",
+      ":shell_parameter_format": ":none",
+      ":shells": [
+       ":bash"
+      ]
+     }
+    ],
+    [
+     ":generate_completions_from_executable",
+     [
+      "/usr/bin/env",
+      "SHELL=/bin/zsh",
+      "$HOMEBREW_PREFIX/Caskroom/ngrok/3.39.17,6J8G8t24u7C,a/ngrok",
+      "completion"
+     ],
+     {
+      ":base_name": "ngrok",
+      ":shell_parameter_format": ":none",
+      ":shells": [
+       ":zsh"
+      ]
+     }
+    ],
+    [
+     ":generate_completions_from_executable",
+     [
+      "/usr/bin/env",
+      "SHELL=/bin/fish",
+      "$HOMEBREW_PREFIX/Caskroom/ngrok/3.39.17,6J8G8t24u7C,a/ngrok",
+      "completion"
+     ],
+     {
+      ":base_name": "ngrok",
+      ":shell_parameter_format": ":none",
+      ":shells": [
+       ":fish"
+      ]
+     }
+    ],
+    [
+     ":postflight_steps",
+     {
+      ":steps": [
+       {
+        ":paths": [
+         {
+          ":base": "staged_path",
+          ":path": "ngrok"
+         }
+        ],
+        ":permissions": "0755",
+        ":type": "set_permissions"
+       }
+      ]
+     }
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/.ngrok3",
+       "~/Library/Application Support/ngrok"
+      ]
+     }
+    ]
+   ]
+  },
+  "ocenaudio": {
+   "depends_on_args": {
+    ":macos": ":sonoma"
+   },
+   "desc": "Audio editor",
+   "homepage": "https://www.ocenaudio.com/en",
+   "names": [
+    "ocenaudio"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "f38cc5d254dfba3bb010053f7083579425c03f84cf4b090911941e6d9fa51e8b"
+   },
+   "ruby_source_path": "Casks/o/ocenaudio.rb",
+   "sha256": ":no_check",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://www.ocenaudio.com/downloads/index.php/ocenaudio_universal.dmg?"
+   ],
+   "url_kwargs": {
+    ":using": ":post"
+   },
+   "version": "3.22.4",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":quit": "com.ocenaudio"
+     }
+    ],
+    [
+     ":app",
+     [
+      "ocenaudio.app"
+     ]
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/Library/Application Support/ocenaudio",
+       "~/Library/Caches/ocenaudio"
+      ]
+     }
+    ]
+   ]
+  },
+  "temurin": {
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "JDK from the Eclipse Foundation (Adoptium)",
+   "homepage": "https://adoptium.net/",
+   "names": [
+    "Eclipse Temurin Java Development Kit"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "b5f4889da131ed36721ba6d3b3719a46f5fad8ac2203262f48bf32de719f131f"
+   },
+   "ruby_source_path": "Casks/t/temurin.rb",
+   "sha256": "3f54805362180e0cb8df754bb6447132b82a12999f60843e8d7d343957dbbe21",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_aarch64_mac_hotspot_27.0.1.1_4.pkg"
+   ],
+   "version": "27.0.1.1,4",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":pkgutil": "net.temurin.27.jdk"
+     }
+    ],
+    [
+     ":pkg",
+     [
+      "OpenJDK27U-jdk_aarch64_mac_hotspot_27.0.1.1_4.pkg"
+     ]
+    ],
+    [
+     ":zap"
+    ]
+   ]
+  },
+  "visual-studio-code": {
+   "auto_updates": true,
+   "depends_on_args": {
+    ":macos": ":any"
+   },
+   "desc": "Open-source code editor",
+   "homepage": "https://code.visualstudio.com/",
+   "names": [
+    "Microsoft Visual Studio Code",
+    "VS Code"
+   ],
+   "ruby_source_checksum": {
+    ":sha256": "51eb6892769981196a31582409fe86e996ebc3a223f56f6bb99a7c74156e34ba"
+   },
+   "ruby_source_path": "Casks/v/visual-studio-code.rb",
+   "sha256": "c802ae7f615d363eb5c1b7e69618b8abf5d7423be6cf513966054431a018e643",
+   "tap_string": "homebrew/cask",
+   "url_args": [
+    "https://update.code.visualstudio.com/1.151.1/darwin-arm64/stable"
+   ],
+   "version": "1.151.1",
+   "raw_artifacts": [
+    [
+     ":uninstall",
+     {
+      ":launchctl": "com.microsoft.VSCode.ShipIt",
+      ":quit": "com.microsoft.VSCode"
+     }
+    ],
+    [
+     ":app",
+     [
+      "Visual Studio Code.app"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/Visual Studio Code.app/Contents/Resources/app/bin/code"
+     ]
+    ],
+    [
+     ":binary",
+     [
+      "$APPDIR/Visual Studio Code.app/Contents/Resources/app/bin/code-tunnel"
+     ]
+    ],
+    [
+     ":zap",
+     {
+      ":trash": [
+       "~/.vscode",
+       "~/Library/Application Support/Code"
+      ]
+     }
+    ]
+   ]
+  }
+ },
+ "cask_renames": {
+  "docker": "docker-desktop",
+  "eid-viewer": "beid-viewer"
+ },
+ "cask_tap_migrations": {
+  "openshift-client": "homebrew/core/openshift-cli",
+  "pandoc": "homebrew/core"
+ }
+}

@@ -1,0 +1,1921 @@
+//! The casks of Homebrew: applications, fonts and commands made by their vendors. Here
+//! they are read from the catalog of a system, and FERRO decides which it can install.
+//!
+//! What a cask puts on the machine is kept as Homebrew writes it in its receipts
+//! (`{"app":["Foo.app"]}`), with its placeholders (`$APPDIR`, `$HOMEBREW_PREFIX`,
+//! `{{version}}`): where things go is known only when it is installed.
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::api::{self, Retired, decode, text, texts};
+use crate::steps::decoded;
+use crate::{BrewError, CaskLookup, Index, Prefix, survey, tag, valid_name, valid_version};
+
+/// How a cask is downloaded, beyond its address.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UrlSpecs {
+    /// `:fake` and `:browser` (a browser's), `:curl`, or the text to send.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub referer: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cookies: BTreeMap<String, String>,
+    /// The form to send.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, String>,
+    /// How, when the address does not say it: `post`, `git`, `svn`…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub using: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// The only directory of the repository that is needed: sources are in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub only_path: Option<String>,
+}
+
+/// The systems and the packages a cask needs.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DependsOn {
+    /// It is for macOS only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub macos: bool,
+    /// Major versions of macOS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum_macos: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximum_macos: Option<u32>,
+    /// When it is not empty, no other version will do.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exact_macos: Vec<u32>,
+    /// It is for Linux only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub linux: bool,
+    /// `arm64` or `intel`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub formulas: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub casks: Vec<String>,
+}
+
+/// What Homebrew says of the downloaded file, when it cannot be guessed.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Container {
+    /// The archive inside the archive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nested: Option<String>,
+    /// `naked` (not an archive), `dmg`, `zip`.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+/// What differs in a cask for the users of some languages.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LanguageVariation {
+    /// As macOS names them: `fr`, `zh-TW`, `CN`.
+    pub languages: Vec<String>,
+    /// For those who speak none of the others.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+    /// The fields that change, as published.
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub overrides: Map<String, Value>,
+}
+
+/// A cask of homebrew/cask, for the system of its catalog.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaskEntry {
+    pub token: String,
+    /// `latest` when its vendor publishes only one, without a number. Empty when there
+    /// is none for this system.
+    pub version: String,
+    /// For people: `Visual Studio Code`.
+    pub names: Vec<String>,
+    pub description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub homepage: String,
+    /// Empty when there is none for this system.
+    pub urls: Vec<String>,
+    pub url_specs: UrlSpecs,
+    /// `None` when Homebrew publishes none (`:no_check`): the file changes without
+    /// notice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// What it puts on the machine and what removes it, in the order it is done.
+    pub artifacts: Vec<Value>,
+    pub depends_on: DependsOn,
+    /// The casks it cannot be installed with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<Container>,
+    /// Files to rename once it is unpacked: from (which can be a pattern), to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rename: Vec<(String, String)>,
+    /// The application updates itself: its version here says little.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_updates: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caveats: Option<String>,
+    /// It is made for Intel processors: a Mac with an Apple one needs Rosetta.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rosetta: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<Retired>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<Retired>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<LanguageVariation>,
+    /// The names it had.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub old_tokens: Vec<String>,
+    /// It is for another system, version of macOS or processor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub incompatible: bool,
+    /// What it asks for that this FERRO does not know: it is not installed without.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unknown: Vec<String>,
+}
+
+/// An artifact of the catalog (`[":app", ["Foo.app"], {":target": "Bar.app"}]`) as
+/// Homebrew writes it everywhere else (`{"app": ["Foo.app", {"target": "Bar.app"}]}`).
+fn artifact(raw: &Value) -> Result<Value, String> {
+    let mut parts = raw.as_array().into_iter().flatten();
+    let stanza = parts
+        .next()
+        .and_then(text)
+        .ok_or("an artifact is unnamed")?;
+    let mut args = Vec::new();
+    for part in parts {
+        match part {
+            Value::Array(items) => args.extend(items.iter().map(decoded)),
+            Value::Object(_) => {
+                let mut options = decoded(part);
+                // The catalog leaves out what is empty; Homebrew writes these two.
+                if stanza == "generate_completions_from_executable"
+                    && let Some(options) = options.as_object_mut()
+                {
+                    for option in ["base_name", "shell_parameter_format"] {
+                        options.entry(option).or_insert(Value::Null);
+                    }
+                }
+                args.push(options);
+            }
+            // Instructions in Ruby, which are not published.
+            Value::String(block) if block == ":empty_block" => {
+                return Ok(Value::Object(Map::from_iter([(stanza, Value::Null)])));
+            }
+            _ => return Err(format!("its artifact `{stanza}` cannot be read")),
+        }
+    }
+    Ok(Value::Object(Map::from_iter([(stanza, args.into())])))
+}
+
+/// Strings by name; anything else than an object is nothing.
+fn pairs(value: &Value) -> BTreeMap<String, String> {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((decode(key).1.to_owned(), text(value)?)))
+        .collect()
+}
+
+impl CaskEntry {
+    /// Reads a cask of the catalog. The fields this FERRO does not know are given to
+    /// `ignored`.
+    pub(crate) fn read(
+        token: &str,
+        raw: &Value,
+        mut ignored: impl FnMut(&str),
+    ) -> Result<CaskEntry, String> {
+        if !valid_name(token) {
+            return Err("this name cannot be a cask's".to_owned());
+        }
+        let mut entry = CaskEntry {
+            token: token.to_owned(),
+            ..CaskEntry::default()
+        };
+        let fields = raw.as_object().ok_or("it is not described")?;
+        for (field, value) in fields {
+            if !entry.set(field, value)? {
+                ignored(field);
+            }
+        }
+        // As Homebrew does: without one of them, it is not for this system.
+        if entry.version.is_empty() || entry.urls.is_empty() || !fields.contains_key("sha256") {
+            entry.incompatible = true;
+        }
+        // What will be read when it is installed can be read.
+        for language in &entry.languages {
+            let mut localised = entry.clone();
+            for (field, value) in &language.overrides {
+                if !localised.set(field, value)? {
+                    ignored(field);
+                }
+            }
+        }
+        Ok(entry)
+    }
+
+    /// Takes a field of the catalog; `false` when this FERRO does not know it.
+    fn set(&mut self, field: &str, value: &Value) -> Result<bool, String> {
+        let string = || text(value).unwrap_or_default();
+        match field {
+            "version" => {
+                self.version = string();
+                if !valid_version(&self.version) {
+                    return Err(format!("`{}` cannot be a version", self.version));
+                }
+            }
+            "sha256" => {
+                self.sha256 = match value.as_str() {
+                    Some(":no_check") => None,
+                    Some(sum) if sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                        Some(sum.to_ascii_lowercase())
+                    }
+                    _ => return Err(format!("{value} is not a SHA-256")),
+                }
+            }
+            "names" => self.names = texts(Some(value)),
+            "desc" => self.description = string(),
+            "homepage" => self.homepage = string(),
+            "url_args" => self.urls = texts(Some(value)),
+            "url_kwargs" => self.set_url_specs(value),
+            "raw_artifacts" => {
+                let items = value.as_array().ok_or("its artifacts cannot be read")?;
+                self.artifacts = items.iter().map(artifact).collect::<Result<_, _>>()?;
+            }
+            "depends_on_args" => self.set_depends_on(value),
+            "conflicts_with_args" => {
+                for (kind, names) in value.as_object().into_iter().flatten() {
+                    match kind.as_str() {
+                        ":cask" => self.conflicts = texts(Some(names)),
+                        other => self.unknown(format!("a conflict with a `{}`", decode(other).1)),
+                    }
+                }
+            }
+            "container_args" => {
+                let mut container = Container::default();
+                for (key, value) in value.as_object().into_iter().flatten() {
+                    match key.as_str() {
+                        ":nested" => container.nested = text(value),
+                        ":type" => container.kind = text(value),
+                        other => self.unknown(format!("a container's `{}`", decode(other).1)),
+                    }
+                }
+                self.container = Some(container);
+            }
+            "renames" => {
+                self.rename = Vec::new();
+                for rename in value.as_array().into_iter().flatten() {
+                    let [from, to] = <[String; 2]>::try_from(texts(Some(rename)))
+                        .map_err(|_| "a file it renames cannot be read")?;
+                    self.rename.push((from, to));
+                }
+            }
+            "auto_updates" => self.auto_updates = value == &Value::Bool(true),
+            "raw_caveats" => self.caveats = text(value),
+            "caveats_rosetta" => self.rosetta = value == &Value::Bool(true),
+            "deprecate_args" => self.deprecated = api::retired(Some(value)),
+            "disable_args" => self.disabled = api::retired(Some(value)),
+            "incompatible" => self.incompatible = value == &Value::Bool(true),
+            "language_variations" => {
+                self.languages = value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|variation| LanguageVariation {
+                        languages: texts(variation.get(":languages")),
+                        default: variation.get(":default") == Some(&Value::Bool(true)),
+                        overrides: variation
+                            .get(":overrides")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default(),
+                    })
+                    .collect();
+            }
+            // The languages of the variations again, and what is of use only to those
+            // who maintain the catalog.
+            "languages"
+            | "no_autobump_message"
+            | "ruby_source_checksum"
+            | "ruby_source_path"
+            | "tap_string" => {}
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn unknown(&mut self, what: String) {
+        if !self.unknown.contains(&what) {
+            self.unknown.push(what);
+        }
+    }
+
+    fn set_url_specs(&mut self, value: &Value) {
+        let mut specs = UrlSpecs::default();
+        for (key, value) in value.as_object().into_iter().flatten() {
+            match decode(key).1 {
+                // Here `:fake` is not the same thing as `fake`.
+                "user_agent" => {
+                    specs.user_agent = value.as_str().map(|agent| match decode(agent) {
+                        (true, _) => agent.to_owned(),
+                        (false, agent) => agent.to_owned(),
+                    });
+                }
+                "referer" => specs.referer = text(value),
+                "header" | "headers" => specs.headers = texts(Some(value)),
+                "cookies" => specs.cookies = pairs(value),
+                "data" => specs.data = pairs(value),
+                "using" => specs.using = text(value),
+                "branch" => specs.branch = text(value),
+                "tag" => specs.tag = text(value),
+                "revision" => specs.revision = text(value),
+                "only_path" => specs.only_path = text(value),
+                // Homebrew no longer looks at it.
+                "verified" => {}
+                other => self.unknown(format!("a download's `{other}`")),
+            }
+        }
+        self.url_specs = specs;
+    }
+
+    fn set_depends_on(&mut self, value: &Value) {
+        let mut needs = DependsOn::default();
+        for (key, value) in value.as_object().into_iter().flatten() {
+            let named = texts(Some(value));
+            match decode(key).1 {
+                kind @ ("macos" | "maximum_macos") => {
+                    needs.macos = true;
+                    if named == ["any"] {
+                        continue;
+                    }
+                    let mut versions = Vec::new();
+                    for name in &named {
+                        match tag::macos_major(name) {
+                            Some(version) => versions.push(version),
+                            None => self.unknown(format!("macOS `{name}`")),
+                        }
+                    }
+                    if kind == "maximum_macos" {
+                        needs.maximum_macos = versions.first().copied();
+                    } else if value.is_array() {
+                        needs.exact_macos = versions;
+                    } else {
+                        needs.minimum_macos = versions.first().copied();
+                    }
+                }
+                "linux" => needs.linux = true,
+                "arch" => {
+                    needs.arch = text(value);
+                    if !matches!(needs.arch.as_deref(), Some("arm64" | "intel")) {
+                        self.unknown(format!("the processor {value}"));
+                    }
+                }
+                "formula" => needs.formulas = named,
+                "cask" => needs.casks = named,
+                other => self.unknown(format!("a dependency on `{other}`")),
+            }
+        }
+        self.depends_on = needs;
+    }
+
+    /// This cask for a user who speaks `languages`, the preferred one first, named as
+    /// macOS does (`fr-FR`). What it installs can differ: it is the one [`refusal`] is to
+    /// judge.
+    pub fn localised(&self, languages: &[String]) -> Result<CaskEntry, BrewError> {
+        let variation = languages
+            .iter()
+            .filter_map(|language| Locale::parse(language))
+            .find_map(|locale| {
+                let group = |matches: fn(&Locale<'_>, &Locale<'_>) -> bool| {
+                    self.languages.iter().find(|variation| {
+                        let mut names = variation.languages.iter();
+                        names.any(|name| Locale::parse(name).is_some_and(|l| matches(&locale, &l)))
+                    })
+                };
+                group(|own, other| own == other).or_else(|| group(|own, other| own.includes(other)))
+            })
+            .or_else(|| self.languages.iter().find(|variation| variation.default));
+        let mut localised = self.clone();
+        for (field, value) in variation.iter().flat_map(|v| &v.overrides) {
+            localised.set(field, value).map_err(|problem| {
+                BrewError::Index(format!("{}, in its language: {problem}", self.token))
+            })?;
+        }
+        Ok(localised)
+    }
+
+    /// Whether Homebrew no longer serves it, on `today` (`2026-12-23`).
+    pub fn is_disabled(&self, today: &str) -> bool {
+        self.disabled
+            .as_ref()
+            .is_some_and(|d| d.date.as_str() <= today)
+    }
+
+    /// Whether it still installs but will not for long.
+    pub fn is_deprecated(&self, today: &str) -> bool {
+        !self.is_disabled(today)
+            && match (&self.deprecated, &self.disabled) {
+                (Some(deprecated), _) => deprecated.date.as_str() <= today,
+                (None, disabled) => disabled.is_some(),
+            }
+    }
+
+    /// Its artifacts, by name: `app`, and what is written of it.
+    pub fn stanzas(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.artifacts
+            .iter()
+            .filter_map(Value::as_object)
+            .flatten()
+            .map(|(stanza, args)| (stanza.as_str(), args))
+    }
+
+    /// The steps of `preflight_steps`, `postflight_steps`, `uninstall_preflight_steps`
+    /// or `uninstall_postflight_steps`.
+    pub fn steps(&self, stanza: &str) -> Vec<&Value> {
+        self.stanzas()
+            .filter(|(name, _)| *name == stanza)
+            .flat_map(|(_, args)| args.as_array().into_iter().flatten())
+            .filter_map(|options| options.get("steps")?.as_array())
+            .flatten()
+            .collect()
+    }
+}
+
+/// A language, as macOS names it: `fr`, `zh-Hant-TW`, `CN`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Locale<'a> {
+    language: Option<&'a str>,
+    script: Option<&'a str>,
+    region: Option<&'a str>,
+}
+
+impl<'a> Locale<'a> {
+    fn parse(name: &'a str) -> Option<Locale<'a>> {
+        let mut parts = name.split('-').peekable();
+        let mut next = |is: fn(&[u8]) -> bool| parts.next_if(|part| is(part.as_bytes()));
+        let locale = Locale {
+            language: next(|b| matches!(b.len(), 2 | 3) && b.iter().all(u8::is_ascii_lowercase)),
+            script: next(|b| {
+                b.len() == 4
+                    && b[0].is_ascii_uppercase()
+                    && b[1..].iter().all(u8::is_ascii_lowercase)
+            }),
+            region: next(|b| {
+                (b.len() == 2 && b.iter().all(u8::is_ascii_uppercase))
+                    || (b.len() == 3 && b.iter().all(u8::is_ascii_digit))
+            }),
+        };
+        parts.next().is_none().then_some(locale)
+    }
+
+    /// Whether everything `other` says is true of this one.
+    fn includes(&self, other: &Locale<'_>) -> bool {
+        let same = |own: Option<&str>, other: Option<&str>| other.is_none() || own == other;
+        same(self.language, other.language)
+            && same(self.script, other.script)
+            && same(self.region, other.region)
+    }
+}
+
+/// The machine a cask would be installed on.
+#[derive(Clone, Copy, Debug)]
+pub struct CaskSystem<'a> {
+    pub linux: bool,
+    /// The version of macOS, when it is known.
+    pub macos: Option<(u32, u32)>,
+    /// An ARM processor (Apple's, on a Mac).
+    pub arm: bool,
+    /// The user agreed that FERRO runs the installers of vendors, `sudo` included.
+    pub can_sudo: bool,
+    pub prefix: &'a Prefix,
+    /// `2026-12-23`
+    pub today: &'a str,
+}
+
+/// The options FERRO knows for each stanza; `None` for a stanza it does not know.
+fn options(stanza: &str) -> Option<&'static [&'static str]> {
+    Some(match stanza {
+        "app" | "suite" | "app_image" | "font" | "artifact" | "qlplugin" | "mdimporter"
+        | "prefpane" | "screen_saver" | "service" | "dictionary" | "colorpicker"
+        | "input_method" | "internet_plugin" | "keyboard_layout" | "audio_unit_plugin"
+        | "vst_plugin" | "vst3_plugin" | "binary" | "manpage" | "bash_completion"
+        | "zsh_completion" | "fish_completion" | "pwsh_completion" => &["target"],
+        "command_wrapper" => &["executable", "args", "env", "content"],
+        "generated_script" => &["content"],
+        "generate_completions_from_executable" => {
+            &["base_name", "shell_parameter_format", "shells"]
+        }
+        "pkg" => &["allow_untrusted", "choices"],
+        "installer" => &["manual", "script"],
+        "uninstall" | "zap" => &[
+            "early_script",
+            "launchctl",
+            "quit",
+            "signal",
+            "login_item",
+            "kext",
+            "script",
+            "pkgutil",
+            "delete",
+            "trash",
+            "rmdir",
+            "on_upgrade",
+        ],
+        "preflight_steps"
+        | "postflight_steps"
+        | "uninstall_preflight_steps"
+        | "uninstall_postflight_steps" => &["steps"],
+        "stage_only" => &[],
+        _ => return None,
+    })
+}
+
+/// Whether a stanza is a link to what the cask holds, rather than a file moved out of
+/// it.
+fn is_link(stanza: &str) -> bool {
+    matches!(stanza, "binary" | "manpage") || stanza.ends_with("_completion")
+}
+
+/// Whether a stanza means something on macOS only.
+fn is_macos_only(stanza: &str) -> bool {
+    matches!(
+        stanza,
+        "app"
+            | "suite"
+            | "qlplugin"
+            | "mdimporter"
+            | "prefpane"
+            | "screen_saver"
+            | "service"
+            | "dictionary"
+            | "colorpicker"
+            | "input_method"
+            | "internet_plugin"
+            | "keyboard_layout"
+            | "audio_unit_plugin"
+            | "pkg"
+    )
+}
+
+/// The fields FERRO knows for each step; `None` for a step it cannot do.
+fn step_fields(kind: &str, uninstall: bool) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "mkdir_p" | "touch" => &["path"],
+        "write" => &["path", "content", "overwrite"],
+        "set_permissions" => &["paths", "permissions", "non_recursive"],
+        "symlink" => &[
+            "source",
+            "target",
+            "source_glob",
+            "force",
+            "uninstall",
+            "sudo",
+        ],
+        "move" => &["source", "target", "source_glob", "force", "overwrite"],
+        "copy" => &["source", "target", "source_glob", "recursive", "overwrite"],
+        "move_contents" => &["source", "target"],
+        "remove" => &[
+            "paths",
+            "recursive",
+            "sudo",
+            "symlink_target_contains",
+            "content_contains",
+        ],
+        "inreplace" => &[
+            "path",
+            "before",
+            "after",
+            "regexp",
+            "regexp_options",
+            "skip_audit",
+            "first_only",
+        ],
+        "terminate_process" => &[
+            "name",
+            "match",
+            "sudo",
+            "notices",
+            "attempts",
+            "must_succeed",
+            "failure_message",
+        ],
+        // Not done, but they do not prevent the rest from being removed.
+        "set_ownership" if uninstall => &["paths", "user", "group", "non_recursive"],
+        "delete_keychain_certificate" if uninstall => &["name", "matching_certificate"],
+        _ => return None,
+    })
+}
+
+/// A text as a shell reads it back.
+fn quoted(text: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_./=:+@%,".contains(&b);
+    if !text.is_empty() && text.bytes().all(plain) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// The formula with the same programs as a cask FERRO cannot install, if there is one.
+fn formula_instead(token: &str) -> Option<String> {
+    let (name, version) = match token.split_once('@') {
+        Some((name, version)) => (name, Some(version)),
+        None => (token, None),
+    };
+    match (name, version) {
+        ("temurin" | "zulu", None) => Some("openjdk".to_owned()),
+        ("temurin" | "zulu", Some(version @ ("17" | "21"))) => Some(format!("openjdk@{version}")),
+        ("dotnet-sdk", None) => Some("dotnet".to_owned()),
+        ("powershell", _) => Some("powershell".to_owned()),
+        (
+            "wireshark-app" | "tailscale-app" | "netbird-app" | "opensc-app" | "r-app"
+            | "julia-app" | "swi-prolog-app",
+            None,
+        ) => Some(name.trim_end_matches("-app").to_owned()),
+        _ => None,
+    }
+}
+
+/// Why FERRO does not install this cask here, if it does not. The casks and the formulas
+/// it needs are not looked at, see [`installable`]; nor are those it conflicts with.
+pub fn refusal(cask: &CaskEntry, system: &CaskSystem<'_>) -> Option<BrewError> {
+    supported(cask, system)
+        .err()
+        .map(|reason| unavailable(cask, reason))
+        .or_else(|| vendor_installer(cask, system))
+        .or_else(|| {
+            understood(cask, system)
+                .and_then(|()| downloadable(cask))
+                .err()
+                .map(|reason| unavailable(cask, reason))
+        })
+}
+
+fn unavailable(cask: &CaskEntry, reason: String) -> BrewError {
+    BrewError::Unavailable {
+        name: cask.token.clone(),
+        reason,
+    }
+}
+
+/// Whether it is made for this system, and still served by Homebrew.
+fn supported(cask: &CaskEntry, system: &CaskSystem<'_>) -> Result<(), String> {
+    let needs = &cask.depends_on;
+    if system.linux && needs.macos {
+        return Err("it is only for macOS".to_owned());
+    }
+    if !system.linux && needs.linux {
+        return Err("it is only for Linux".to_owned());
+    }
+    // macOS 11 says 10.16 to old programs.
+    let macos = match system.macos {
+        Some((10, 16)) => Some((11, 0)),
+        version => version,
+    };
+    if let Some((major, minor)) = macos.filter(|_| !system.linux) {
+        let wanted = if !needs.exact_macos.is_empty() && !needs.exact_macos.contains(&major) {
+            let versions: Vec<String> = needs.exact_macos.iter().map(u32::to_string).collect();
+            Some(versions.join(", "))
+        } else if let Some(minimum) = needs.minimum_macos.filter(|minimum| major < *minimum) {
+            Some(format!("{minimum} or later"))
+        } else {
+            let maximum = needs.maximum_macos.filter(|maximum| major > *maximum);
+            maximum.map(|maximum| format!("{maximum} or earlier"))
+        };
+        if let Some(wanted) = wanted {
+            return Err(format!(
+                "it needs macOS {wanted}, and this Mac has macOS {major}.{minor}"
+            ));
+        }
+    }
+    match needs.arch.as_deref() {
+        Some("arm64") if !system.arm => {
+            return Err(if system.linux {
+                "it is only for ARM processors".to_owned()
+            } else {
+                "it is only for Macs with an Apple processor".to_owned()
+            });
+        }
+        Some("intel") if system.arm => {
+            return Err("it is only for Intel processors".to_owned());
+        }
+        _ => {}
+    }
+    if cask.incompatible {
+        return Err("Homebrew has no version of it for this system".to_owned());
+    }
+    if let Some(disabled) = &cask.disabled
+        && cask.is_disabled(system.today)
+    {
+        let instead = disabled.replacement.as_ref();
+        let instead = instead.map(|r| format!("; use {r} instead"));
+        return Err(format!(
+            "Homebrew disabled it on {} because it {}{}",
+            disabled.date,
+            disabled.because,
+            instead.unwrap_or_default()
+        ));
+    }
+    Ok(())
+}
+
+/// The refusal of a cask that is, or has, an installer of its vendor, when the user did
+/// not agree to it: it changes the system in ways nobody describes.
+fn vendor_installer(cask: &CaskEntry, system: &CaskSystem<'_>) -> Option<BrewError> {
+    if system.can_sudo {
+        return None;
+    }
+    let of = |wanted: &str| -> Vec<&Value> {
+        cask.stanzas()
+            .filter(|(stanza, _)| *stanza == wanted)
+            .filter_map(|(_, args)| args.get(0))
+            .collect()
+    };
+    let (packages, installers) = (of("pkg"), of("installer"));
+    let what = if !packages.is_empty() {
+        "is an installer package of macOS, which runs with an administrator's rights"
+    } else if !installers.is_empty() {
+        "is installed by a program of its vendor"
+    } else {
+        return None;
+    };
+    // The user reads them: the real paths, not Homebrew's names for them.
+    let prefix = system.prefix.root().to_string_lossy();
+    let word = |text: &str| {
+        let text = text
+            .replace("$HOMEBREW_PREFIX", &prefix)
+            .replace("$APPDIR", "/Applications");
+        match below(&text, "/$HOME") {
+            Some("") => "\"$HOME\"".to_owned(),
+            Some(rest) => format!("\"$HOME\"/{}", quoted(&rest[1..])),
+            None => quoted(&text),
+        }
+    };
+    let mut commands: Vec<String> = packages
+        .iter()
+        .filter_map(|package| package.as_str())
+        .map(|package| format!("sudo installer -pkg {} -target /", word(package)))
+        .collect();
+    for installer in installers {
+        if let Some(file) = installer.get("manual").and_then(Value::as_str) {
+            commands.push(format!("open {}", word(file)));
+        } else if let Some(script) = installer.get("script") {
+            let program = script.get("executable").unwrap_or(script);
+            let args = script.get("args").and_then(Value::as_array);
+            let words = [program].into_iter().chain(args.into_iter().flatten());
+            let words: Vec<String> = words.filter_map(Value::as_str).map(word).collect();
+            let sudo = script.get("sudo") == Some(&Value::Bool(true));
+            commands.push(format!(
+                "{}{}",
+                if sudo { "sudo " } else { "" },
+                words.join(" ")
+            ));
+        }
+    }
+    let instead = formula_instead(&cask.token)
+        .map(|formula| format!(" (the formula {formula} does without it)"));
+    Some(BrewError::NeedsRoot {
+        reason: format!(
+            "{} ({}) {what}{}",
+            cask.token,
+            cask.urls.first().unwrap_or(&cask.homepage),
+            instead.unwrap_or_default()
+        ),
+        commands,
+    })
+}
+
+/// Whether FERRO knows how to do all it asks for.
+fn understood(cask: &CaskEntry, system: &CaskSystem<'_>) -> Result<(), String> {
+    let unknown = |what: &str| {
+        Err(format!(
+            "it uses {what}, which this version of FERRO does not know"
+        ))
+    };
+    if let Some(what) = cask.unknown.first() {
+        return unknown(what);
+    }
+    let nested = cask.container.as_ref().and_then(|c| c.nested.as_ref());
+    let renamed = cask.rename.iter().flat_map(|(from, to)| [from, to]);
+    let mut within = nested
+        .into_iter()
+        .chain(&cask.url_specs.only_path)
+        .chain(renamed);
+    if let Some(path) = within.find(|path| path.starts_with('/') || climbs(path)) {
+        return Err(not_contained(path));
+    }
+    for (stanza, args) in cask.stanzas() {
+        if args.is_null() {
+            return Err("it has instructions in Ruby, which FERRO cannot follow".to_owned());
+        }
+        let Some(known) = options(stanza) else {
+            return unknown(&format!("`{stanza}`"));
+        };
+        let args = args.as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut given = args.iter().filter_map(Value::as_object).flatten();
+        if let Some((option, _)) = given.find(|(option, _)| !known.contains(&option.as_str())) {
+            return unknown(&format!("the option `{option}` of `{stanza}`"));
+        }
+        if system.linux && is_macos_only(stanza) {
+            return Err(format!(
+                "it is made for macOS (`{stanza}`), not for this system"
+            ));
+        }
+        if !system.linux && stanza == "app_image" {
+            return Err("it is made for Linux, not for this system".to_owned());
+        }
+        if stanza == "keyboard_layout" {
+            return Err(
+                "a keyboard layout goes in /Library, which needs an administrator's rights"
+                    .to_owned(),
+            );
+        }
+        well_formed(cask, stanza, args, system)?;
+    }
+    for stanza in [
+        "preflight_steps",
+        "postflight_steps",
+        "uninstall_preflight_steps",
+        "uninstall_postflight_steps",
+    ] {
+        for step in cask.steps(stanza) {
+            feasible(step, stanza.starts_with("uninstall"), system)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether what a stanza names is one thing the cask holds, to put where the user can
+/// write: a path that is empty, or leads elsewhere, would move or run something else.
+fn well_formed(
+    cask: &CaskEntry,
+    stanza: &str,
+    args: &[Value],
+    system: &CaskSystem<'_>,
+) -> Result<(), String> {
+    let unreadable = || format!("what it says of its `{stanza}` cannot be read");
+    let option = |name: &str| args.iter().find_map(|arg| arg.get(name));
+    let written = |name: &str| {
+        let text = option(name).and_then(Value::as_str);
+        text.is_some_and(|text| !text.is_empty())
+    };
+    let caskroom = format!("$HOMEBREW_PREFIX/Caskroom/{}", cask.token);
+    let holds = |path: &str| match below(path, &caskroom) {
+        Some(rest) => names_one(rest) && !climbs(rest),
+        None => names_one(path) && !climbs(path) && !path.starts_with(['/', '$']),
+    };
+    let own = |path: Option<&str>| {
+        let path = path.ok_or_else(unreadable)?;
+        holds(path).then_some(()).ok_or_else(|| not_contained(path))
+    };
+    let first = args.first().and_then(Value::as_str);
+    match stanza {
+        "pkg" => own(first),
+        "installer" => {
+            let script = option("script");
+            let mut fields = script.and_then(Value::as_object).into_iter().flatten();
+            if let Some((field, _)) = fields.find(|(field, _)| {
+                !matches!(
+                    field.as_str(),
+                    "executable"
+                        | "args"
+                        | "input"
+                        | "sudo"
+                        | "must_succeed"
+                        | "print_stdout"
+                        | "print_stderr"
+                )
+            }) {
+                return Err(format!(
+                    "its installer has `{field}`, which this version of FERRO does not know"
+                ));
+            }
+            // The user opens it, wherever the cask put it: it is only shown.
+            if let Some(manual) = option("manual").and_then(Value::as_str) {
+                let one = names_one(manual) && !climbs(manual);
+                return one.then_some(()).ok_or_else(|| not_contained(manual));
+            }
+            let program = script.map(|script| script.get("executable").unwrap_or(script));
+            own(program.and_then(Value::as_str))
+        }
+        "command_wrapper" => {
+            let name = first.filter(|name| names_one(name) && !name.contains('/'));
+            let one = written("content") != written("executable");
+            name.filter(|_| one).map(|_| ()).ok_or_else(unreadable)
+        }
+        "generated_script" if written("content") => own(first),
+        "generated_script" => Err(unreadable()),
+        "generate_completions_from_executable" => {
+            let name = option("base_name").and_then(Value::as_str);
+            let plain = name.is_none_or(|name| names_one(name) && !name.contains('/'));
+            let command = first.filter(|command| plain && names_one(command));
+            command.map(|_| ()).ok_or_else(unreadable)
+        }
+        _ if options(stanza) == Some(&["target"]) => {
+            let source = match args {
+                [Value::String(source)] | [Value::String(source), Value::Object(_)] => source,
+                _ => return Err(unreadable()),
+            };
+            // What an installer puts in the system can be linked to, not moved.
+            let has_installer = || {
+                let mut stanzas = cask.stanzas();
+                stanzas.any(|(stanza, _)| matches!(stanza, "pkg" | "installer"))
+            };
+            let elsewhere = is_link(stanza)
+                && names_one(source)
+                && !climbs(source)
+                && (below(source, "$APPDIR").is_some()
+                    || below(source, "$HOMEBREW_PREFIX").is_some()
+                    || (source.starts_with('/') && has_installer()));
+            if !elsewhere && !holds(source) {
+                return Err(not_contained(source));
+            }
+            match option("target") {
+                Some(Value::String(target)) if !target.is_empty() => {
+                    // It has no directory of its own.
+                    let nowhere = stanza == "artifact" && !target.starts_with(['/', '~', '$']);
+                    if nowhere || !is_reachable(target, is_link(stanza), system) {
+                        return Err(outside(target));
+                    }
+                    Ok(())
+                }
+                None | Some(Value::String(_)) if stanza != "artifact" => Ok(()),
+                _ => Err(unreadable()),
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+fn not_contained(path: &str) -> String {
+    format!("it needs `{path}`, which it does not contain")
+}
+
+fn outside(path: &str) -> String {
+    format!("it writes in {path}, which is neither the user's nor Homebrew's")
+}
+
+/// Whether `path` has a `..`, that leads elsewhere than what it says.
+fn climbs(path: &str) -> bool {
+    path.split('/').any(|part| part == "..")
+}
+
+/// Whether the last part of `path` names something, rather than a whole directory: not
+/// `~/`, nor `~/*`.
+fn names_one(path: &str) -> bool {
+    let mut parts = path.split('/').rev();
+    let last = parts.find(|part| !matches!(*part, "" | "."));
+    last.is_some_and(|part| part.bytes().any(|b| !b"*?.,{}[]".contains(&b)))
+}
+
+/// What follows `root` in `path`: nothing, or `/` and the rest.
+fn below<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix(root)?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// Whether a target is where the user can write: in the applications, the home directory
+/// or the prefix, and none of these themselves. FERRO never needs `sudo` to put a file in
+/// its place.
+fn is_reachable(target: &str, link: bool, system: &CaskSystem<'_>) -> bool {
+    let prefix = system.prefix.root().to_string_lossy();
+    let mut roots = vec!["~", "/$HOME", "$HOMEBREW_PREFIX", "$APPDIR", &prefix];
+    if !system.linux {
+        roots.push("/Applications");
+    }
+    // The commands for the whole machine: they are linked in the prefix instead.
+    if link {
+        roots.extend(["/usr/local/bin", "/usr/local/cli-plugins"]);
+    }
+    let inside = |root: &&str| below(target, root).is_some_and(names_one);
+    !climbs(target)
+        && (roots.iter().any(inside) || (names_one(target) && !target.starts_with(['/', '~', '$'])))
+}
+
+/// Whether FERRO can do a step.
+fn feasible(step: &Value, uninstall: bool, system: &CaskSystem<'_>) -> Result<(), String> {
+    let get = |field: &str| step.get(field).and_then(Value::as_str);
+    for guard in step
+        .get("guards")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let text = |field: &str| guard.get(field).and_then(Value::as_str).unwrap_or_default();
+        match (text("condition"), text("value")) {
+            ("on", value @ ("macos" | "linux")) => {
+                // Homebrew does not look at it when it uninstalls.
+                if !uninstall && (value == "linux") != system.linux {
+                    return Ok(());
+                }
+            }
+            ("if_exists" | "unless_exists", _) => {}
+            (condition, value) => {
+                let condition = format!("{condition} {value}");
+                let condition = condition.trim();
+                return Err(format!(
+                    "a step of its installation has the condition `{condition}`, which this version of FERRO does not know"
+                ));
+            }
+        }
+    }
+    let kind = get("type").unwrap_or_default();
+    let Some(known) = step_fields(kind, uninstall) else {
+        return Err(match kind {
+            "run" => {
+                let program = step.get("command").and_then(|c| c.get("path")?.as_str());
+                format!(
+                    "its installation runs {}, which FERRO does not do",
+                    program.unwrap_or("a program")
+                )
+            }
+            "set_ownership" => {
+                "its installation changes the owner of files, which needs an administrator's rights"
+                    .to_owned()
+            }
+            _ => format!("FERRO cannot do a step of its installation (`{kind}`)"),
+        });
+    };
+    let mut fields = step.as_object().into_iter().flatten();
+    if let Some((field, _)) = fields.find(|(field, _)| {
+        !matches!(field.as_str(), "type" | "guards") && !known.contains(&field.as_str())
+    }) {
+        return Err(format!(
+            "a step of its installation (`{kind}`) has `{field}`, which this version of FERRO does not know"
+        ));
+    }
+    // At uninstallation, what cannot be removed is said to the user when the time comes.
+    if !uninstall && step.get("sudo") == Some(&Value::Bool(true)) {
+        return Err(format!(
+            "a step of its installation (`{kind}`) needs an administrator's rights"
+        ));
+    }
+    // An empty one is the name of every process.
+    if kind == "terminate_process" && get("name").is_none_or(str::is_empty) {
+        return Err("a step of its installation stops a program without a name".to_owned());
+    }
+    let written: &[&str] = match kind {
+        "terminate_process" | "set_ownership" | "delete_keychain_certificate" => &[],
+        "symlink" | "copy" => &["target"],
+        "move" | "move_contents" => &["source", "target"],
+        "set_permissions" | "remove" => &["paths"],
+        _ => &["path"],
+    };
+    for field in written {
+        let locations = match step.get(field) {
+            Some(Value::Array(items)) => items.as_slice(),
+            Some(one) => std::slice::from_ref(one),
+            None => &[],
+        };
+        let pathless = || format!("a step of its installation (`{kind}`) has no path");
+        if locations.is_empty() {
+            return Err(pathless());
+        }
+        for location in locations {
+            let path = location.get("path").and_then(Value::as_str);
+            let path = path.ok_or_else(pathless)?;
+            let base = location.get("base").and_then(Value::as_str);
+            changes(kind, base, path, uninstall, system)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a step can change what is at a path: something of the user's, and never one
+/// of the directories where everything is.
+fn changes(
+    kind: &str,
+    base: Option<&str>,
+    path: &str,
+    uninstall: bool,
+    system: &CaskSystem<'_>,
+) -> Result<(), String> {
+    const ROOTS: [&str; 6] = [
+        "{{staged_path}}",
+        "{{caskroom_path}}",
+        "{{HOMEBREW_PREFIX}}",
+        "{{appdir}}",
+        "{{temp}}",
+        "~",
+    ];
+    let staged = "{{staged_path}}";
+    let (own, root, rest) = match base {
+        None | Some("absolute") => {
+            let root = ROOTS
+                .iter()
+                .find_map(|root| Some((*root, below(path, root)?)));
+            match root {
+                Some((root, rest)) => (true, root, rest),
+                None if path.starts_with('/') => (
+                    uninstall || is_reachable(path, kind == "symlink", system),
+                    "/",
+                    path,
+                ),
+                None => (false, "", path),
+            }
+        }
+        Some("staged_path") => (true, staged, path),
+        Some(
+            base @ ("caskroom_path" | "homebrew_prefix" | "appdir" | "home" | "temp"
+            | "bash_completion" | "zsh_completion" | "fish_completion" | "pwsh_completion"),
+        ) => (true, base, path),
+        Some(base) => (uninstall, base, path),
+    };
+    if !own || climbs(path) {
+        return Err(outside(path));
+    }
+    if root != staged && !names_one(rest) {
+        return Err(format!(
+            "a step of its installation (`{kind}`) changes a whole directory (`{root}`, `{path}`)"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether FERRO can download it.
+fn downloadable(cask: &CaskEntry) -> Result<(), String> {
+    let specs = &cask.url_specs;
+    let url = cask.urls.first().ok_or("it has no address")?;
+    let Some(address) = url.strip_prefix("https://") else {
+        return Err(format!(
+            "its address ({url}) is not protected: what it leads to could be anything"
+        ));
+    };
+    if address.starts_with("www.apache.org/dyn/closer.") {
+        return Err(format!(
+            "its address ({url}) is a page where one chooses a server, which FERRO does not do"
+        ));
+    }
+    let git = match specs.using.as_deref() {
+        None => address.ends_with(".git") || specs.branch.is_some(),
+        Some("git") => true,
+        Some("post") => {
+            return Err(
+                "its vendor sends it in answer to a form, which FERRO does not fill in".to_owned(),
+            );
+        }
+        Some(other) => {
+            return Err(format!(
+                "it is downloaded with `{other}`, which FERRO does not do"
+            ));
+        }
+    };
+    if !specs.data.is_empty() {
+        return Err(
+            "its vendor sends it in answer to a form, which FERRO does not fill in".to_owned(),
+        );
+    }
+    // GitHub gives the files of a repository one by one: it is enough for fonts, which
+    // are all named, not for what comes with other files.
+    let one_by_one = address.starts_with("github.com/")
+        && address.ends_with(".git")
+        && (specs.branch.is_some() || specs.tag.is_some() || specs.revision.is_some())
+        && cask
+            .stanzas()
+            .all(|(stanza, _)| matches!(stanza, "font" | "uninstall" | "zap"));
+    if git && !one_by_one {
+        return Err(format!(
+            "it is a Git repository ({url}), which FERRO does not download"
+        ));
+    }
+    Ok(())
+}
+
+/// The casks to install for `token` to work, those it needs first, `token` last. Those it
+/// needs that are installed already are left out, whoever installed them. An error when one
+/// of the others cannot be.
+pub fn installable(
+    index: &Index,
+    token: &str,
+    system: &CaskSystem<'_>,
+) -> Result<Vec<CaskEntry>, BrewError> {
+    fn visit(
+        index: &Index,
+        token: &str,
+        needed_by: Option<&str>,
+        system: &CaskSystem<'_>,
+        seen: &mut HashSet<String>,
+        order: &mut Vec<CaskEntry>,
+    ) -> Result<(), BrewError> {
+        // Some still name another by its former name.
+        let cask = match index.resolve_cask(token)? {
+            CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => *cask,
+            _ => {
+                return Err(BrewError::Missing {
+                    name: token.to_owned(),
+                    needed_by: needed_by.map(str::to_owned),
+                });
+            }
+        };
+        if needed_by.is_some() && is_installed(&cask, system.prefix) {
+            return Ok(());
+        }
+        if !seen.insert(cask.token.clone()) {
+            return Ok(());
+        }
+        if let Some(error) = refusal(&cask, system) {
+            return Err(match (needed_by, error) {
+                (
+                    Some(of),
+                    BrewError::Unavailable { reason, .. } | BrewError::NeedsRoot { reason, .. },
+                ) => BrewError::Dependency {
+                    name: token.to_owned(),
+                    of: of.to_owned(),
+                    reason,
+                },
+                (_, error) => error,
+            });
+        }
+        for dependency in &cask.depends_on.casks {
+            visit(index, dependency, Some(&cask.token), system, seen, order)?;
+        }
+        order.push(cask);
+        Ok(())
+    }
+    let mut order = Vec::new();
+    visit(index, token, None, system, &mut HashSet::new(), &mut order)?;
+    Ok(order)
+}
+
+fn is_installed(cask: &CaskEntry, prefix: &Prefix) -> bool {
+    let mut names = [&cask.token].into_iter().chain(&cask.old_tokens);
+    names.any(|name| {
+        let room = prefix.root().join("Caskroom").join(name);
+        survey::installed_version(&room, name).is_some()
+    })
+}
+
+/// Whether Homebrew has another version than the one installed: they are not numbers one
+/// can compare, another one is a newer one. An application that updates itself, and one
+/// without a version, are left alone unless `greedy`; then what is installed (the
+/// application's own version, the digest of what was downloaded) has to be looked at before
+/// anything is replaced: an application can be newer than what Homebrew has.
+///
+/// What comes from another tap is not compared. What Homebrew disabled is never upgraded
+/// either, which depends on the day: see [`CaskEntry::is_disabled`].
+pub fn is_outdated(installed: &survey::Cask, entry: &CaskEntry, greedy: bool) -> bool {
+    let elsewhere = installed.tap.as_ref();
+    if elsewhere.is_some_and(|tap| tap != "homebrew/cask") || entry.version.is_empty() {
+        return false;
+    }
+    let Some(version) = &installed.version else {
+        return false;
+    };
+    if entry.version == "latest" {
+        return greedy;
+    }
+    *version != entry.version && (greedy || !entry.auto_updates)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use ferro_model::{Arch, Os, Platform};
+    use ferro_testkit::TempDir;
+    use serde_json::json;
+
+    use super::*;
+    use crate::{Catalog, Tag};
+
+    const TODAY: &str = "2026-12-23";
+
+    fn mac() -> (Catalog, Tag) {
+        let tag = Tag::of(Platform::new(Os::Macos, Arch::Aarch64), Some("26.1")).unwrap();
+        let text = include_str!("../tests/fixtures/casks.arm64_tahoe.json");
+        (Catalog::read(text, &tag).unwrap(), tag)
+    }
+
+    fn linux() -> Catalog {
+        let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+        let text = include_str!("../tests/fixtures/casks.x86_64_linux.json");
+        Catalog::read(text, &tag).unwrap()
+    }
+
+    fn get<'a>(catalog: &'a Catalog, token: &str) -> &'a CaskEntry {
+        catalog.casks.iter().find(|c| c.token == token).unwrap()
+    }
+
+    fn system(prefix: &Prefix, linux: bool) -> CaskSystem<'_> {
+        CaskSystem {
+            linux,
+            macos: (!linux).then_some((26, 1)),
+            arm: !linux,
+            can_sudo: false,
+            prefix,
+            today: TODAY,
+        }
+    }
+
+    /// A cask with nothing special but what `fields` says.
+    fn made(fields: Value) -> CaskEntry {
+        let mut raw = json!({
+            "version": "1.0", "sha256": ":no_check", "url_args": ["https://example.org/x.zip"],
+            "raw_artifacts": [[":app", ["X.app"]]]
+        });
+        let Value::Object(fields) = fields else {
+            panic!("{fields}")
+        };
+        raw.as_object_mut().unwrap().extend(fields);
+        CaskEntry::read("x", &raw, |field| panic!("{field}")).unwrap()
+    }
+
+    /// The refusal of [`made`] on a Mac.
+    fn reason(fields: Value) -> Option<String> {
+        let prefix = Prefix::new(Path::new("/opt/homebrew"));
+        refusal(&made(fields), &system(&prefix, false)).map(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_cask_is_read_as_homebrew_writes_it_elsewhere() {
+        let (catalog, _) = mac();
+        assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+        assert!(catalog.casks.iter().all(|c| c.unknown.is_empty()));
+
+        let code = get(&catalog, "visual-studio-code");
+        assert_eq!(code.names, ["Microsoft Visual Studio Code", "VS Code"]);
+        assert!(code.auto_updates && code.depends_on.macos && !code.incompatible);
+        assert_eq!(code.sha256.as_deref().map(str::len), Some(64));
+        assert_eq!(
+            code.artifacts[1..3],
+            [
+                json!({"app": ["Visual Studio Code.app"]}),
+                json!({"binary": ["$APPDIR/Visual Studio Code.app/Contents/Resources/app/bin/code"]}),
+            ]
+        );
+        assert_eq!(
+            get(&catalog, "1password-cli").artifacts[1],
+            json!({"generate_completions_from_executable": ["op", "completion", {
+                "base_name": null, "shell_parameter_format": null,
+                "shells": ["bash", "zsh", "fish"]
+            }]})
+        );
+        assert_eq!(
+            get(&catalog, "minecraft-server").steps("postflight_steps"),
+            [&json!({
+                "type": "write", "content": "eula=TRUE\n", "overwrite": true,
+                "path": {"path": "{{HOMEBREW_PREFIX}}/etc/minecraft-server/eula.txt"}
+            })]
+        );
+
+        let docker = get(&catalog, "docker-desktop");
+        assert_eq!(docker.old_tokens, ["docker"]);
+        assert_eq!(docker.depends_on.minimum_macos, Some(14));
+        let abeezee = get(&catalog, "font-abeezee");
+        assert_eq!(
+            (abeezee.version.as_str(), &abeezee.sha256),
+            ("latest", &None)
+        );
+        assert_eq!(abeezee.url_specs.only_path.as_deref(), Some("ofl/abeezee"));
+        assert_eq!(
+            get(&catalog, "beid-viewer").depends_on.casks,
+            ["beid-token"]
+        );
+        assert_eq!(get(&catalog, "calhash").depends_on.exact_macos.len(), 7);
+    }
+
+    #[test]
+    fn the_marks_of_the_catalog_are_removed() {
+        let cask = made(json!({
+            "url_kwargs": {":user_agent": ":fake", ":cookies": {":a": "b"}, ":using": ":post",
+                           ":data": {"c": "\\:d"}, ":verified": "example.org/"},
+            "container_args": {":type": ":naked", ":nested": "x.dmg"},
+            "renames": [["X*.app", "X.app"]],
+            "raw_artifacts": [[":zap"], [":preflight", ":empty_block"]],
+            "disable_args": {":date": "2026-01-01", ":because": "the package is too old"},
+        }));
+        assert_eq!(cask.url_specs.user_agent.as_deref(), Some(":fake"));
+        assert_eq!(cask.url_specs.cookies["a"], "b");
+        assert_eq!(cask.url_specs.data["c"], ":d");
+        assert_eq!(cask.url_specs.using.as_deref(), Some("post"));
+        let container = cask.container.unwrap();
+        assert_eq!(container.kind.as_deref(), Some("naked"));
+        assert_eq!(container.nested.as_deref(), Some("x.dmg"));
+        assert_eq!(cask.rename, [("X*.app".to_owned(), "X.app".to_owned())]);
+        assert_eq!(
+            cask.artifacts,
+            [json!({"zap": []}), json!({"preflight": null})]
+        );
+        assert_eq!(cask.disabled.unwrap().because, "is too old");
+    }
+
+    #[test]
+    fn a_catalog_with_something_new_can_be_used() {
+        let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+        let cask = |more: Value| {
+            let mut raw = json!({"version": "1", "sha256": ":no_check",
+                                 "url_args": ["https://example.org/x"]});
+            raw.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            raw
+        };
+        let payload = json!({
+            "metadata": {"bottle_tag": "x86_64_linux"}, "formulae": {},
+            "casks": {
+                "new": cask(json!({"colour": "blue"})),
+                "other": cask(json!({"colour": "red"})),
+                "../bad": cask(json!({})),
+                "sum": cask(json!({"sha256": "12"})),
+                "version": cask(json!({"version": "1/2"})),
+                "nothing": {},
+            }
+        });
+        let catalog = Catalog::read(&payload.to_string(), &tag).unwrap();
+        let tokens: Vec<&str> = catalog.casks.iter().map(|c| c.token.as_str()).collect();
+        assert_eq!(tokens, ["new", "nothing", "other"]);
+        assert!(get(&catalog, "nothing").incompatible && !get(&catalog, "new").incompatible);
+        assert_eq!(catalog.problems.len(), 4, "{:?}", catalog.problems);
+        assert!(catalog.problems[3].contains("`colour`"));
+    }
+
+    #[test]
+    fn a_cask_speaks_the_language_of_the_user() {
+        let (catalog, _) = mac();
+        let firefox = get(&catalog, "firefox");
+        let lang = |languages: &[&str]| {
+            let languages: Vec<String> = languages.iter().map(|&l| l.to_owned()).collect();
+            let url = firefox.localised(&languages).unwrap().urls.remove(0);
+            let mut parts = url.split('/').rev();
+            parts.nth(1).unwrap().to_owned()
+        };
+        assert_eq!(lang(&["fr-FR", "en-GB"]), "fr");
+        // The same exactly, before one that includes it; the first that can be served.
+        assert_eq!(lang(&["es-AR"]), "es-AR");
+        assert_eq!(lang(&["pt-BR"]), "pt-BR");
+        assert_eq!(lang(&["pt-PT"]), "pt-PT");
+        assert_eq!(lang(&["xx", "not a language", "fr"]), "fr");
+        assert_eq!(lang(&["xx"]), "en-US");
+        assert_eq!(lang(&[]), "en-US");
+        let french = firefox.localised(&["fr".to_owned()]).unwrap();
+        assert_ne!(french.sha256, firefox.sha256);
+        assert_eq!(french.artifacts, firefox.artifacts);
+        assert_eq!(Locale::parse("zh-Hant-TW").unwrap().script, Some("Hant"));
+        assert!(Locale::parse("fr-").is_none() && Locale::parse("fr_FR").is_none());
+    }
+
+    #[test]
+    fn what_can_be_installed_on_a_mac_is_decided() {
+        let (catalog, _) = mac();
+        let prefix = Prefix::new(Path::new("/opt/homebrew"));
+        let mac = system(&prefix, false);
+        let refused = |token: &str, system: &CaskSystem<'_>| {
+            refusal(get(&catalog, token), system).map(|e| e.to_string())
+        };
+        for token in [
+            "1password-cli",
+            "appvolume",
+            "docker-desktop",
+            "dotnet-sdk@10",
+            "firefox",
+            "font-abeezee",
+            "font-fira-code",
+            "minecraft-server",
+            "ngrok",
+            "visual-studio-code",
+        ] {
+            let later = CaskSystem {
+                can_sudo: true,
+                ..mac
+            };
+            assert_eq!(refused(token, &later), None, "{token}");
+        }
+        for (token, why) in [
+            (
+                "7777",
+                "disabled it on 2026-09-01 because it does not pass the security",
+            ),
+            ("amd-power-gadget", "only for Intel processors"),
+            (
+                "mailtrackerblocker",
+                "needs macOS 13 or earlier, and this Mac has macOS 26.1",
+            ),
+            ("koreader", "only for Linux"),
+            ("hummingbird", "changes the owner of files"),
+            ("kaleidoscope", "runs Kaleidoscope.app/"),
+            (
+                "kicad",
+                "it writes in /Library/Application Support/kicad/demos",
+            ),
+            ("ocenaudio", "in answer to a form"),
+        ] {
+            let said = refused(token, &mac).unwrap();
+            assert!(said.contains(why), "{said}");
+        }
+        // Before the day it is disabled.
+        let sooner = CaskSystem {
+            today: "2026-08-31",
+            ..mac
+        };
+        assert_eq!(refused("7777", &sooner), None);
+        assert!(!get(&catalog, "dotnet-sdk@10").is_disabled(TODAY));
+        let old = CaskSystem {
+            macos: Some((13, 6)),
+            ..mac
+        };
+        assert!(
+            refused("docker-desktop", &old)
+                .unwrap()
+                .contains("needs macOS 14 or later")
+        );
+        let newer = CaskSystem {
+            macos: Some((28, 0)),
+            ..mac
+        };
+        assert!(
+            refused("calhash", &newer)
+                .unwrap()
+                .contains("needs macOS 11, 12, 13")
+        );
+    }
+
+    #[test]
+    fn the_installers_of_vendors_wait_for_the_user() {
+        let (catalog, _) = mac();
+        let prefix = Prefix::new(Path::new("/opt/homebrew"));
+        let asked = system(&prefix, false);
+        let agreed = CaskSystem {
+            can_sudo: true,
+            ..asked
+        };
+        let Some(BrewError::NeedsRoot { reason, commands }) =
+            refusal(get(&catalog, "temurin"), &asked)
+        else {
+            panic!()
+        };
+        assert!(reason.contains("formula openjdk"), "{reason}");
+        let [command] = &commands[..] else {
+            panic!("{commands:?}")
+        };
+        assert!(
+            command.starts_with("sudo installer -pkg OpenJDK") && command.ends_with(" -target /")
+        );
+        assert_eq!(
+            refusal(get(&catalog, "temurin"), &agreed).map(|e| e.to_string()),
+            None
+        );
+        let said = refusal(get(&catalog, "battle-net"), &asked)
+            .unwrap()
+            .to_string();
+        assert!(said.contains("open Battle.net-Setup.app"), "{said}");
+        let script = json!({"raw_artifacts": [[":installer", {":script": {
+            ":executable": "In stall.sh", ":args": ["--dir=$HOMEBREW_PREFIX"], ":sudo": true
+        }}]]});
+        assert!(reason_of(&script).ends_with("sudo 'In stall.sh' --dir=/opt/homebrew"));
+    }
+
+    fn reason_of(fields: &Value) -> String {
+        reason(fields.clone()).unwrap()
+    }
+
+    #[test]
+    fn what_is_not_known_is_refused() {
+        assert_eq!(reason(json!({})), None);
+        let artifact = |artifact: Value| reason(json!({"raw_artifacts": [artifact]}));
+        let step = |step: Value| artifact(json!([":postflight_steps", {":steps": [step]}]));
+        for (said, why) in [
+            (artifact(json!([":hologram", ["x"]])), "it uses `hologram`"),
+            (
+                artifact(json!([":app", ["X.app"], {":size": 1}])),
+                "the option `size` of `app`",
+            ),
+            (artifact(json!([":postflight", ":empty_block"])), "in Ruby"),
+            (artifact(json!([":app", ["../X.app"]])), "does not contain"),
+            (
+                artifact(json!([":app", ["X.app"], {":target": "$APPDIR/../X.app"}])),
+                "it writes in",
+            ),
+            (
+                artifact(json!([":app", ["X.app"], {":target": "~root/X.app"}])),
+                "it writes in",
+            ),
+            (
+                artifact(json!([":app", ["X.app"], {":target": "/usr/local/bin/x"}])),
+                "it writes in",
+            ),
+            (
+                artifact(json!([":keyboard_layout", ["x"]])),
+                "administrator",
+            ),
+            (artifact(json!([":app_image", ["x"]])), "for Linux"),
+            (step(json!({":type": "dance"})), "`dance`"),
+            (
+                step(json!({":type": "touch", ":path": {":path": "~/x"}, ":mode": 1})),
+                "`mode`",
+            ),
+            (
+                step(json!({":type": "touch", ":path": {":path": "/etc/x"}})),
+                "it writes in /etc/x",
+            ),
+            (
+                step(json!({":type": "touch", ":path": {":path": "x"}})),
+                "it writes in x",
+            ),
+            (
+                step(json!({":type": "terminate_process", ":name": "x", ":sudo": true})),
+                "administrator",
+            ),
+            (
+                step(json!({":type": "touch", ":guards": [{":condition": "moon"}]})),
+                "`moon`",
+            ),
+            (
+                reason(json!({"url_args": ["http://example.org/x"]})),
+                "not protected",
+            ),
+            (reason(json!({"url_kwargs": {":using": ":svn"}})), "`svn`"),
+            (
+                reason(json!({"url_kwargs": {":trust_cert": true}})),
+                "`trust_cert`",
+            ),
+            (
+                reason(json!({"url_args": ["https://github.com/a/b.git"],
+                              "url_kwargs": {":branch": "main"}})),
+                "Git repository",
+            ),
+            (
+                reason(json!({"depends_on_args": {":macos": ":moon"}})),
+                "macOS `moon`",
+            ),
+            (
+                reason(json!({"depends_on_args": {":gem": ["x"]}})),
+                "a dependency on `gem`",
+            ),
+            (
+                reason(json!({"container_args": {":password": "x"}})),
+                "a container's `password`",
+            ),
+        ] {
+            let said = said.unwrap_or_else(|| panic!("{why}"));
+            assert!(said.contains(why), "{said}");
+        }
+        for allowed in [
+            artifact(json!([":binary", ["x"], {":target": "/usr/local/bin/x"}])),
+            artifact(json!([":artifact", ["x"], {":target": "$HOMEBREW_PREFIX/share/x"}])),
+            artifact(json!([":artifact", ["x"], {":target": "/opt/homebrew/share/x"}])),
+            step(json!({":type": "run", ":guards": [{":condition": "on", ":value": "linux"}]})),
+            artifact(json!([":uninstall_preflight_steps", {":steps": [
+                {":type": "set_ownership", ":paths": [{":path": "/Library/X"}]}
+            ]}])),
+        ] {
+            assert_eq!(allowed, None);
+        }
+    }
+
+    #[test]
+    fn linux_has_fonts_commands_and_images() {
+        let catalog = linux();
+        let prefix = Prefix::new(Path::new("/home/linuxbrew/.linuxbrew"));
+        let linux = system(&prefix, true);
+        for token in ["1password-cli", "font-fira-code", "koreader", "zotero"] {
+            assert!(refusal(get(&catalog, token), &linux).is_none(), "{token}");
+        }
+        let said = |cask: &CaskEntry| refusal(cask, &linux).unwrap().to_string();
+        assert!(said(get(&catalog, "0-ad")).contains("only for macOS"));
+        assert!(said(get(&catalog, "gcloud-cli")).contains("a program of its vendor"));
+        assert!(said(&made(json!({}))).contains("made for macOS (`app`)"));
+    }
+
+    #[test]
+    fn what_a_cask_needs_comes_first() {
+        let (mut catalog, tag) = mac();
+        let mut token = made(json!({}));
+        token.token = "needs".to_owned();
+        token.depends_on.casks = vec!["firefox".to_owned(), "needs".to_owned()];
+        let mut alone = token.clone();
+        alone.token = "alone".to_owned();
+        alone.depends_on.casks = vec!["nobody".to_owned()];
+        catalog.casks.extend([token, alone]);
+        let dir = TempDir::new("brew-cask-index");
+        let path = dir.path().join("catalog.db");
+        Index::write(&path, &catalog, &tag).unwrap();
+        let index = Index::open(&path, &tag).unwrap().unwrap();
+        let prefix = Prefix::new(dir.path());
+        let mac = system(&prefix, false);
+        let order = installable(&index, "needs", &mac).unwrap();
+        let order: Vec<_> = order.into_iter().map(|c| c.token).collect();
+        assert_eq!(order, ["firefox", "needs"]);
+        let said = |token: &str| installable(&index, token, &mac).unwrap_err().to_string();
+        assert!(said("beid-viewer").contains("because of beid-token"));
+        assert!(said("alone").contains("alone needs `nobody`"));
+    }
+
+    #[test]
+    fn another_version_is_a_newer_one() {
+        let installed = |version: &str| survey::Cask {
+            version: Some(version.to_owned()),
+            tap: Some("homebrew/cask".to_owned()),
+            ..survey::Cask::default()
+        };
+        let mut entry = made(json!({}));
+        assert!(is_outdated(&installed("2.0"), &entry, false));
+        assert!(!is_outdated(&installed("1.0"), &entry, true));
+        entry.auto_updates = true;
+        assert!(!is_outdated(&installed("0.9"), &entry, false));
+        assert!(is_outdated(&installed("0.9"), &entry, true));
+        entry.version = "latest".to_owned();
+        assert!(!is_outdated(&installed("latest"), &entry, false));
+        assert!(is_outdated(&installed("latest"), &entry, true));
+        let elsewhere = survey::Cask {
+            tap: Some("someone/tap".to_owned()),
+            ..installed("0.9")
+        };
+        assert!(!is_outdated(&elsewhere, &entry, true));
+        assert!(!is_outdated(&survey::Cask::default(), &entry, true));
+    }
+
+    #[test]
+    fn a_path_leads_to_one_thing_of_the_cask() {
+        let artifact = |artifact: Value| {
+            let cask = made(json!({"raw_artifacts": [artifact]}));
+            let prefix = Prefix::new(Path::new("/opt/homebrew"));
+            let agreed = CaskSystem {
+                can_sudo: true,
+                ..system(&prefix, false)
+            };
+            refusal(&cask, &agreed).map(|e| e.to_string())
+        };
+        let step = |step: Value| artifact(json!([":postflight_steps", {":steps": [step]}]));
+        let leaving =
+            |step: Value| artifact(json!([":uninstall_preflight_steps", {":steps": [step]}]));
+        let mut wrong = Vec::new();
+        for refused in [
+            // Nothing, or all there is.
+            json!([":app"]),
+            json!([":app", [""]]),
+            json!([":app", ["./"]]),
+            json!([":app", [1]]),
+            json!([":app", ["X.app", "Y.app"]]),
+            json!([":app", ["X.app"], {":target": 1}]),
+            // The files of others.
+            json!([":app", ["$APPDIR/Other.app"]]),
+            json!([":artifact", ["$HOMEBREW_PREFIX/bin"], {":target": "~/bin"}]),
+            json!([":artifact", ["$HOMEBREW_PREFIX/Caskroom/y/1/y"], {":target": "~/y"}]),
+            // Whole directories of the user.
+            json!([":app", ["X.app"], {":target": "~/"}]),
+            json!([":app", ["X.app"], {":target": "/$HOME/."}]),
+            json!([":app", ["X.app"], {":target": "/Applications/"}]),
+            json!([":app", ["X.app"], {":target": "."}]),
+            json!([":app", ["X.app"], {":target": "$APPDIR"}]),
+            json!([":app", ["X.app"], {":target": "$HOMEBREW_PREFIX"}]),
+            json!([":app", ["X.app"], {":target": "$HOMEBREW_PREFIXES/x"}]),
+            json!([":app", ["X.app"], {":target": "/opt/homebrew"}]),
+            json!([":binary", ["x"], {":target": "/usr/local/bin/"}]),
+            // Nowhere.
+            json!([":artifact", ["x"]]),
+            json!([":artifact", ["x"], {":target": "x"}]),
+            // Elsewhere than among the commands, or in the cask.
+            json!([":command_wrapper", ["../x"], {":executable": "x"}]),
+            json!([":command_wrapper", [".."], {":executable": "x"}]),
+            json!([":command_wrapper", ["x"]]),
+            json!([":generated_script", ["/etc/x"], {":content": "x"}]),
+            json!([":generated_script", ["../x"], {":content": "x"}]),
+            json!([":generated_script", ["x"]]),
+            json!([":generate_completions_from_executable", ["x"], {":base_name": "../../x"}]),
+            // Run with all the rights.
+            json!([":pkg", ["/tmp/x.pkg"]]),
+            json!([":pkg", ["../x.pkg"]]),
+            json!([":pkg"]),
+            json!([":installer", {":manual": "../X.app"}]),
+            json!([":installer", {":script": {":executable": "../x", ":sudo": true}}]),
+            json!([":installer", {":script": {":args": ["x"]}}]),
+            json!([":installer", {":script": {":executable": "x", ":user": "root"}}]),
+            json!([":installer"]),
+        ] {
+            let said = artifact(refused.clone());
+            wrong.extend(said.is_none().then_some(refused));
+        }
+        for allowed in [
+            json!([":app", ["X.app"], {":target": ""}]),
+            json!([":app", ["a/X.app"], {":target": "b/X.app"}]),
+            json!([":suite", ["$HOMEBREW_PREFIX/Caskroom/x/1.0"], {":target": "X"}]),
+            json!([":artifact", ["x"], {":target": "~/x"}]),
+            json!([":binary", ["$HOMEBREW_PREFIX/opt/y/bin/y"]]),
+            json!([":command_wrapper", ["x"], {":executable": "$APPDIR/X.app/x"}]),
+            json!([":pkg", ["a/x.pkg"]]),
+            json!([":installer", {":manual": "$HOMEBREW_PREFIX/Caskroom/x/1.0/X.app"}]),
+            json!([":installer", {":manual": "/Applications/X.app"}]),
+            json!([":installer", {":script": {":executable": "x.sh", ":sudo": true}}]),
+        ] {
+            assert_eq!(artifact(allowed.clone()), None, "{allowed}");
+        }
+
+        let at = |base: &str, path: &str| json!({":base": base, ":path": path});
+        let remove = |path: Value| json!({":type": "remove", ":paths": [path], ":recursive": true});
+        for refused in [
+            remove(json!({":path": "~/"})),
+            remove(json!({":path": "~/*"})),
+            remove(json!({":path": "{{HOMEBREW_PREFIX}}"})),
+            remove(json!({":path": "{{appdir}}/"})),
+            remove(json!({":path": "{{appdir}}/*"})),
+            remove(json!({":path": "{{appdir}}s/x"})),
+            remove(at("home", "")),
+            remove(at("home", ".")),
+            remove(at("appdir", "{*,.*}")),
+            remove(at("homebrew_prefix", "bin/*")),
+            remove(at("home", "Library/**")),
+            json!({":type": "remove", ":recursive": true}),
+            json!({":type": "mkdir_p"}),
+            json!({":type": "move", ":source": at("staged_path", "x")}),
+            json!({":type": "move", ":source": at("appdir", "."), ":target": at("home", "x")}),
+        ] {
+            let accepted = step(refused.clone()).is_none() || leaving(refused.clone()).is_none();
+            wrong.extend(accepted.then_some(refused));
+        }
+        for refused in [
+            // Every process.
+            json!({":type": "terminate_process", ":name": "", ":match": "full"}),
+            json!({":type": "terminate_process"}),
+        ] {
+            let said = leaving(refused.clone());
+            wrong.extend(said.is_none().then_some(refused));
+        }
+        let unknown = json!({":type": "touch", ":path": at("home", "x"),
+                             ":guards": [{":condition": "on", ":value": "sequoia"}]});
+        wrong.extend(step(unknown.clone()).is_none().then_some(unknown));
+        for allowed in [
+            remove(at("staged_path", "*")),
+            remove(at("home", ".x/*.log")),
+            json!({":type": "move_contents", ":source": at("staged_path", "."),
+                   ":target": at("staged_path", "X")}),
+        ] {
+            assert_eq!(step(allowed.clone()), None, "{allowed}");
+        }
+        assert_eq!(leaving(remove(json!({":path": "/Library/X"}))), None);
+
+        for fields in [
+            json!({"renames": [["X*.app", "../X.app"]]}),
+            json!({"renames": [["/Applications/X.app", "X.app"]]}),
+            json!({"container_args": {":nested": "../x.dmg"}}),
+            json!({"url_kwargs": {":only_path": "/Applications"}}),
+            json!({"url_args": ["https://www.apache.org/dyn/closer.lua?path=x.dmg"]}),
+        ] {
+            let said = reason(fields.clone());
+            wrong.extend(said.is_none().then_some(fields));
+        }
+        let wrong: Vec<String> = wrong.iter().map(Value::to_string).collect();
+        assert!(wrong.is_empty(), "accepted:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_home_directory_is_named_as_a_shell_does() {
+        let script = json!({"raw_artifacts": [[":installer", {":script": {
+            ":executable": "x", ":args": ["/$HOME/My x", "/$HOME"]
+        }}]]});
+        let said = reason_of(&script);
+        assert!(said.ends_with("x \"$HOME\"/'My x' \"$HOME\""), "{said}");
+    }
+
+    #[test]
+    fn what_is_installed_already_is_not_needed_again() {
+        let (mut catalog, tag) = mac();
+        let mut needs = made(json!({}));
+        needs.token = "needs".to_owned();
+        // By its former name.
+        needs.depends_on.casks = vec!["docker".to_owned()];
+        catalog.casks.push(needs);
+        let dir = TempDir::new("brew-cask-needs");
+        let path = dir.path().join("catalog.db");
+        Index::write(&path, &catalog, &tag).unwrap();
+        let index = Index::open(&path, &tag).unwrap().unwrap();
+        let prefix = Prefix::new(dir.path());
+        let mac = system(&prefix, false);
+        let order = |token: &str| -> Result<Vec<String>, BrewError> {
+            let order = installable(&index, token, &mac)?;
+            Ok(order.into_iter().map(|c| c.token).collect())
+        };
+        assert_eq!(order("needs").unwrap(), ["docker-desktop", "needs"]);
+
+        // An installer package: refused, unless Homebrew ran it before.
+        assert!(order("beid-viewer").is_err());
+        for (room, token) in [("docker", "docker"), ("beid-token", "beid-token")] {
+            let saved = dir.path().join("Caskroom").join(room);
+            let saved = saved.join(".metadata/1/20260101000000.000/Casks");
+            std::fs::create_dir_all(&saved).unwrap();
+            std::fs::write(saved.join(format!("{token}.json")), "{}").unwrap();
+        }
+        assert_eq!(order("beid-viewer").unwrap(), ["beid-viewer"]);
+        assert_eq!(order("needs").unwrap(), ["needs"]);
+        // Asked for by name, it is answered.
+        assert_eq!(order("docker-desktop").unwrap(), ["docker-desktop"]);
+    }
+}
