@@ -983,15 +983,23 @@ whatever its length. What stands out follows, if there is something:
 | Part | What it holds |
 |---|---|
 | Shared | The packages that several others need directly, the most needed first |
-| Nothing needs them any more | What `ferro autoremove` removes, the same list |
+| Nothing needs them any more | What `ferro autoremove` removes, the same list (nothing of a Homebrew that FERRO [does not take care of](../homebrew/README.md)) |
 | Not installed | What an installed package needs and that is not there |
 | At a version that is not accepted | A requirement (`library <2`) the installed version does not meet |
 | In a circle | Packages that need each other |
 | On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or from the registry it came from |
 
+It is worked out on all that is installed, then shown for the packages named: a
+missing one is "needed by" all that need it, drawn or not.
+
 A package is on its way out only when that is published: its age says nothing. For
 Homebrew, that is the last catalog downloaded (`ferro update homebrew` downloads it
-again), and a package of another tap is not compared with it.
+again), and what comes from another tap or from a formula file is not compared with it.
+
+For Homebrew, a link is what its receipt says of a package or an application, or the
+catalog when the receipt says nothing; an alias or a former name leads to the package
+installed. Homebrew does not write that a formula names a package by an alias: when
+nothing else brings it, the link is drawn from the package itself.
 
 `--format dot` writes the graph for Graphviz, `--format mermaid` for Mermaid, `--format
 json` (or `--json`) gives the packages, the links and the summary. The order is always
@@ -1009,17 +1017,23 @@ there are more. Graphviz has no such limit.
 
 What upgrading these packages (all that is outdated, without any) changes for the
 others: which installed packages use each one, directly or through others, and what
-becomes of them.
+becomes of them. The packages, the applications and what is installed with them are
+those `ferro upgrade` would take, worked out the same way from the last catalogs
+downloaded; what it would refuse or leave alone is said, and why. Without Homebrew's
+catalog, nothing is said of its packages.
 
 | What is said | Where it comes from |
 |---|---|
 | Upgraded with it | They are in the same upgrade |
-| Accept the new version | The requirement in their formula, for FERRO's packages |
+| Accept the new version | The requirement in their formula, for FERRO's packages; an application of Homebrew names a package, never a version of it |
 | Go on with it | Homebrew gives the library the same `compatibility_version` as the one they were built with |
 | Stay as they are | They are already what Homebrew publishes beside the new version |
-| To check | Homebrew changed that number, or nothing says it |
-| Needs from now on, no longer needs | The new formula beside the installed one |
-| Left aside | A newer version that a pin, or the requirement of another package, keeps back |
+| To check | Homebrew changed that number between the two versions, or since the one they were built with; or nothing says it |
+| Only use it through others | Nothing: they ask nothing of it themselves |
+| Upgraded because of another | It was not asked for: another one needs it, or it was built with what is replaced |
+| Needs from now on, no longer needs | The new formula beside what the installed one needed; nothing when its receipt does not say it |
+| Installed with them | What the new versions need and that is not there |
+| Left aside | A newer version that is not taken. The reason is given when it is known: a pin, the requirement of another package, or nothing published for this machine |
 
 A first number that changes (`1.8 → 2.0`) is pointed out, except for years. `ferro
 upgrade --explain` says the same of each step.
