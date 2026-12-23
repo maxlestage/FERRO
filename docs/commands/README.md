@@ -834,7 +834,10 @@ Not checked: nothing can be said about these
 From https://api.osv.dev, asked on 2026-12-23 19:41:58 UTC.
 ```
 
-What is affected comes first; of the other packages, one line each at most. Each
+What is affected comes first; of the other packages, one line each at most. The
+vulnerabilities on which the sources disagree are named when they are three or fewer, and
+else counted ("their sources disagree on CVE-2026-22816, CVE-2026-22865"), also for a
+package that is not checked: a page of the project often settles one. Each
 vulnerability has its identifier (the CVE when there is one; the others, GHSA or OSV, are
 in `--json`), its severity, a line of summary, and the version that corrects it when that
 version is itself proved not to have it (`fixed`). When none is, those that are given are
@@ -893,7 +896,8 @@ command says that its packages were not looked at (`other_homebrews`).
 
 - It **has it** (`vulnerabilities`) when an entry lists that very version (`listed`), or
   gives a range that holds it (`within`, with who gives the range: the project, another
-  advisory, the NIST, or the text of the entry).
+  advisory, the NIST, or the text of the entry), and no other source ends its own range on
+  the branch of this version. Against the project, only the project does that.
 - It **does not have it** (`clear`) when all of this holds:
   1. the project itself, or the advisory it published, gives a correction on the branch
      of this version, and the version is that one or a later one (`corrected_in`); or it
@@ -910,14 +914,15 @@ command says that its packages were not looked at (`other_homebrews`).
 | `other_branches` | The project corrects its branches apart, and nothing is said of this one |
 | `commits_only` | The corrections are commits: which versions have them is not said |
 | `robots` | Only OSS-Fuzz reports it, for the versions it tried |
-| `not_read` | A part of the entry is not understood |
+| `not_read` | A part of the entry is not understood, or one source says both that this version has it and that it was corrected before it |
 | `start_not_confirmed` | It is said to have started later, by others than the project; or by the project, which gives there the first version of a branch, or says that older ones were not looked at |
-| `disagreement` | One source clears the version or its correction, another one accuses it |
+| `disagreement` | One source says that this version has it, or that its correction does; another one ends its range before it, on its branch. `sides` tells who says what |
 | `other_numbers` | The numbers may be those of another product |
 | `list_only`, `nothing_stated` | Versions are listed, and may not be all; or none is given |
 
 The NIST, Bitnami, the distributions, other advisories and robots can accuse a version;
-they never clear it, and none makes the wider range of another entry forgotten. The word
+they never clear it. At most, one that ends its range on the branch of the version makes
+the wider range of another one doubtful, and the version is unknown. The word
 of the project is an advisory in its own repository on GitHub, or an entry of the
 authority that numbers its vulnerabilities (`openssl` for OpenSSL, not for Node.js). That
 a version is in no list proves nothing: no entry of OSV says that its list is whole.
@@ -926,6 +931,23 @@ Two cases show why. Django gave corrections from 5.2 on, and wrote that older se
 not evaluated and may also be affected": 5.1 is unknown. It corrected CVE-2026-15830 in
 5.2.18, 6.0.9 and 6.1.2, and its entry leaves the last one out: 6.1.1 is unknown, though
 it comes after 6.0.9.
+
+**When the sources disagree**, `sides` in `--json` gives the version they disagree on
+(`about`: this one, or the correction that would have cleared it) and what each says of
+it, in `affected` and `not_affected`: the entry, who says it (`by`: `project`, `advisory`,
+`nist`, `bitnami`, the `text` of the entry or its `list` of versions) and its range.
+Neither side is always the right one:
+
+- CVE-2026-7210, for Python 3.12.16. The NIST has every version before 3.13.14; Bitnami
+  ends the range of 3.12 at 3.12.14, and so does the changelog of Python.
+- CVE-2025-12781, for Python 3.13.18. The NIST ends the range at 3.13.10; Bitnami has every
+  version before 3.15.0. What the project published deprecates the behavior and does not
+  change it: 3.13.18 still has it.
+- CVE-2026-27876, for Grafana 10.0.0. The NIST has every version before 11.6.0, which are
+  those that do not have it: Grafana says "11.6.0 to 11.6.14", and that "11.5 and below are
+  not affected".
+- CVE-2026-9256, for nginx 1.24.0. Bitnami ends the range there; the NIST goes on to
+  1.30.2, and nginx.org says that 1.24.0 is vulnerable.
 
 **Unknown is the most frequent answer**, and says nothing against a package: most of these
 entries are old, and what clears them is often the word of the NIST alone. Of the
@@ -945,10 +967,9 @@ What the answer is worth depends on the entries, which are not all precise:
 
 - A vulnerability nobody described yet, or not in OSV, is not found; nor is one of a
   library copied into a package, or of the packages a language installs (npm, pip).
-- When a project keeps old branches and an entry names only the correction of the newest,
-  the old branch (`python@3.12`) is listed even if it was corrected too, and even if
-  Bitnami says so. So is a version from before the vulnerability, when the entry does not
-  say since when.
+- When a project keeps old branches and all the entries name only the correction of the
+  newest, the old branch is listed even if it was corrected too. So is a version from
+  before the vulnerability, when no entry says since when.
 - Which branches a project has is seen in its entries: a project that never gave the
   corrections of two branches is taken to have one.
 - OSV files an entry about several repositories under one of them only. FERRO asks about
