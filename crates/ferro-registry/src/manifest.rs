@@ -826,7 +826,8 @@ pub fn out_of_place(directory: &Path) -> Vec<String> {
         return Vec::new();
     }
     let files = files_of(directory).unwrap_or_default();
-    look_at(directory, files.iter().map(|(path, _)| path)).0
+    let found = look_at(directory, files.iter().map(|(path, _)| path));
+    found.misplaced.into_iter().map(|(_, said)| said).collect()
 }
 
 /// Checks the formulas and the withdrawals among `files`, about to be signed: each can be
@@ -837,11 +838,11 @@ fn check_formulas<'a>(
     files: impl Iterator<Item = &'a String>,
     delegates: bool,
 ) -> Result<(), TrustError> {
-    let (mut problems, others) = look_at(directory, files);
-    if !delegates {
-        problems.clear();
-    }
-    problems.extend(others);
+    let found = look_at(directory, files);
+    let misplaced = found.misplaced.into_iter().filter(|_| delegates);
+    let problems: Vec<String> = (misplaced.chain(found.others))
+        .map(|(_, problem)| problem)
+        .collect();
     if problems.is_empty() {
         Ok(())
     } else {
@@ -853,13 +854,19 @@ fn same_version(a: &str, b: &str) -> bool {
     a == b || matches!((parse_version(a), parse_version(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Among `files`, the formulas that are not in their place, then the other problems: one
-/// that cannot be read or used, two of the same version, one that is withdrawn. What FERRO
-/// reads neither as a formula nor as a withdrawal is not looked at.
-pub(crate) fn look_at<'a>(
-    directory: &Path,
-    files: impl Iterator<Item = &'a String>,
-) -> (Vec<String>, Vec<String>) {
+/// What is wrong with the files of a registry: the file, and what is said of it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Found {
+    /// Not in its place, which matters once the registry delegates packages.
+    pub misplaced: Vec<(String, String)>,
+    pub others: Vec<(String, String)>,
+}
+
+/// Among `files`, named from the root of the registry in `directory`, the formulas that are
+/// not in their place, then the other problems: one that cannot be read or used, two of the
+/// same version, one that is withdrawn. What FERRO reads neither as a formula nor as a
+/// withdrawal is not looked at.
+pub fn look_at<'a>(directory: &Path, files: impl Iterator<Item = &'a String>) -> Found {
     let mut misplaced = Vec::new();
     let mut problems = Vec::new();
     let mut versions = BTreeMap::new();
@@ -873,7 +880,7 @@ pub(crate) fn look_at<'a>(
                 .and_then(|text| Withdrawal::check(&text, path))
             {
                 Ok(withdrawal) => withdrawals.push((path, withdrawal)),
-                Err(problem) => problems.push(format!("{path}: {problem}")),
+                Err(problem) => problems.push((path.clone(), format!("{path}: {problem}"))),
             }
             continue;
         }
@@ -886,52 +893,56 @@ pub(crate) fn look_at<'a>(
         {
             Ok(formula) => formula,
             Err(problem) => {
-                problems.push(problem);
+                problems.push((path.clone(), problem));
                 continue;
             }
         };
         let name = &formula.package.name;
         if crate::in_its_place(Path::new(path), name).is_err() {
-            misplaced.push(format!(
-                "{path} is the formula of `{name}`: it belongs in formulas/{name}/"
-            ));
+            let said = format!("{path} is the formula of `{name}`: it belongs in formulas/{name}/");
+            misplaced.push((path.clone(), said));
         }
         if let Ok(version) = parse_version(&formula.package.version)
             && let Some(other) = versions.insert((name.clone(), version), path)
         {
-            problems.push(format!(
+            let said = format!(
                 "{path} is {name} {}, as {other} is: only one of them would be used",
                 formula.package.version
-            ));
+            );
+            problems.push((path.clone(), said));
         }
         formulas.push((path, formula));
     }
     for (path, withdrawal) in &withdrawals {
         let name = &withdrawal.name;
         if crate::in_its_place(Path::new(path), name).is_err() {
-            misplaced.push(format!(
-                "{path} withdraws `{name}`: it belongs in formulas/{name}/"
-            ));
+            let said = format!("{path} withdraws `{name}`: it belongs in formulas/{name}/");
+            misplaced.push(((*path).clone(), said));
         }
         for (formula, _) in formulas
             .iter()
             .filter(|(_, f)| withdrawal.covers_formula(f))
         {
-            problems.push(format!(
+            let said = format!(
                 "{formula} is withdrawn by {path}: it would not be used, and one of them has to go"
-            ));
+            );
+            problems.push(((*formula).clone(), said));
         }
         let offered = |version: &String| {
             let mut others = formulas.iter().map(|(_, formula)| formula);
             others.any(|f| f.package.name == *name && same_version(&f.package.version, version))
         };
         if let Some(instead) = withdrawal.instead.as_ref().filter(|v| !offered(v)) {
-            problems.push(format!(
+            let said = format!(
                 "{path} says to use {instead} instead, and the registry has no such version of {name}"
-            ));
+            );
+            problems.push(((*path).clone(), said));
         }
     }
-    (misplaced, problems)
+    Found {
+        misplaced,
+        others: problems,
+    }
 }
 
 fn sign_root(
