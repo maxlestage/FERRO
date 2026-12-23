@@ -45,7 +45,7 @@ flate2 = "1.1"                                                        # .tar.gz 
 liblzma = "0.4"                                                       # .tar.xz archives (maintained successor of xz2)
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] } # HTTPS downloads
 regex = "1"                                                          # the rules of Homebrew's linking and of its installation steps
-rustix = { version = "1.1", default-features = false, features = ["std", "fs", "system"] }  # flushing a disk (and knowing which system does), trading two directories (already there for the terminal)
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "system", "process"] }  # flushing a disk (and knowing which system does), trading two directories, cloning a file of this user (already there for the terminal)
 ring = "0.17"                                                         # the signature of Homebrew's catalog (RSA-PSS; already there for TLS)
 rusqlite = { version = "0.43", features = ["bundled"] }               # the local state (SQLite)
 semver = "1"                                                          # versions
