@@ -130,6 +130,13 @@ impl Catalog {
     /// whose formulas can be read has the ones embedded in FERRO, unless what was withdrawn
     /// of it cannot be read either: they may be it.
     pub fn contents(&self) -> (Vec<Formula>, Vec<Withdrawal>, Vec<Unreadable>) {
+        self.contents_over(embedded)
+    }
+
+    fn contents_over(
+        &self,
+        embedded: impl Fn(&str) -> Vec<Formula>,
+    ) -> (Vec<Formula>, Vec<Withdrawal>, Vec<Unreadable>) {
         let mut unreadable = Vec::new();
         let mut withdrawals = Vec::new();
         let mut unknown = BTreeSet::new();
@@ -167,6 +174,8 @@ impl Catalog {
         crate::withdrawn::apply(&mut formulas, &mut withdrawals);
         // What is used in the place of the others: what is withdrawn is not.
         for left in &mut unreadable {
+            left.problem = ferro_security::printable(&left.problem, 2_000);
+            left.package = ferro_security::printable(&left.package, 200);
             let versions = formulas.iter().map(|f| &f.package);
             left.used = versions
                 .filter(|package| package.name == left.package)
@@ -230,13 +239,45 @@ mod tests {
         (HEADER.to_owned(), text.into_bytes())
     }
 
+    /// A registry made up: what the official one has is not the matter here, and any of it
+    /// may be withdrawn one day.
+    const EMBEDDED: [(&str, &str); 5] = [
+        ("bat", "0.27.0"),
+        ("fd", "10.5.2"),
+        ("jq", "1.8.2"),
+        ("just", "1.61.0"),
+        ("xh", "0.26.3"),
+    ];
+
+    fn text_of(name: &str) -> String {
+        let (_, version) = EMBEDDED.iter().find(|(known, _)| *known == name).unwrap();
+        let url = format!("https://example.org/{name}.tar.gz");
+        ferro_testkit::tool_formula(name, version, &url, &"a".repeat(64), &[])
+    }
+
+    fn embedded(name: &str) -> Vec<Formula> {
+        let known = EMBEDDED.iter().any(|(known, _)| *known == name);
+        let text = known.then(|| text_of(name)).into_iter();
+        text.map(|t| ferro_formula::parse(&t, name).unwrap())
+            .collect()
+    }
+
+    fn contents(catalog: &Catalog) -> (Vec<Formula>, Vec<Withdrawal>, Vec<Unreadable>) {
+        catalog.contents_over(embedded)
+    }
+
+    #[test]
+    fn what_is_embedded_is_found_by_its_name() {
+        let (file, text) = OFFICIAL.first().unwrap();
+        let name = ferro_formula::parse(text, file).unwrap().package.name;
+        let found = super::embedded(&name);
+        assert!(!found.is_empty() && found.iter().all(|f| f.package.name == name));
+        assert!(super::embedded("no-such-package").is_empty());
+    }
+
     /// The embedded formula of `name`, changed.
     fn formula(name: &str, file: &str, change: impl Fn(String) -> String) -> (String, Vec<u8>) {
-        let (_, text) = OFFICIAL
-            .iter()
-            .find(|(file, _)| *file == format!("{name}.toml"))
-            .unwrap();
-        let text = change((*text).to_owned()).into_bytes();
+        let text = change(text_of(name)).into_bytes();
         (format!("formulas/{name}/{file}"), text)
     }
 
@@ -269,7 +310,7 @@ mod tests {
         let read = Catalog::read(all).unwrap();
         assert_eq!(read.header.version, 41201);
 
-        let (formulas, _, unreadable) = read.contents();
+        let (formulas, _, unreadable) = contents(&read);
         let versions: Vec<_> = formulas
             .iter()
             .map(|f| (f.package.name.as_str(), f.package.version.as_str()))
@@ -314,7 +355,7 @@ mod tests {
             later("bat"),
             ("formulas/fd/all.withdrawn".into(), b"?".to_vec()),
         ];
-        let (formulas, _, unreadable) = catalog(files).unwrap().contents();
+        let (formulas, _, unreadable) = contents(&catalog(files).unwrap());
         let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
         assert_eq!(names, ["bat"]);
         let jq = unreadable.iter().find(|u| u.package == "jq").unwrap();
@@ -330,7 +371,7 @@ mod tests {
             formula("jq", "jq.toml", as_it_is),
             ("formulas/just/jq.toml".into(), text),
         ];
-        let (formulas, _, unreadable) = catalog(files).unwrap().contents();
+        let (formulas, _, unreadable) = contents(&catalog(files).unwrap());
         let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
         assert_eq!(names, ["jq", "just"], "the embedded one of `just` is used");
         assert_eq!(unreadable.len(), 1);
@@ -362,11 +403,16 @@ mod tests {
                 withdrawal("xh", "*"),
             ),
         ];
-        let (formulas, withdrawals, unreadable) = catalog(files).unwrap().contents();
+        let (formulas, withdrawals, unreadable) = contents(&catalog(files).unwrap());
         let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
         assert_eq!(names, ["jq", "xh"]);
         assert_eq!(withdrawals.len(), 1);
         assert!(unreadable[1].problem.contains("withdraws `xh`: not used"));
+        // Withdrawn, the embedded one is not said to be used in the place of the other.
+        assert_eq!(
+            (&*unreadable[0].package, &unreadable[0].used),
+            ("fd", &None)
+        );
     }
 
     #[test]

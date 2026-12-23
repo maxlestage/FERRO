@@ -336,6 +336,19 @@ instead = "1.1.1"          # optional: a version of this package that the regist
 artifacts = ["<SHA-256>"]  # what the formula gave, to know it from something else later
 ```
 
+`all.withdrawn` has them by version, in a table:
+
+```toml
+[versions]
+"1.1.0" = ["<SHA-256>"]
+"1.1.1" = ["<SHA-256>"]
+```
+
+There is one file per version, named as the formula wrote it: `ferro tap withdraw` puts it in
+place of any other about the same version (`1.1` and `1.1.0`), and keeps the digests that an
+earlier one had. When it withdraws the version that another withdrawal advised, that advice
+becomes the new one, or goes.
+
 It is signed as formulas are, by whoever signs those of its package, and in a registry that
 [delegates](#delegations) packages it is used only in the directory of its package. When a
 formula of that version is there as well, the withdrawal wins; `tap sign` refuses the two
@@ -346,7 +359,9 @@ ignored, a severity that is not known counts as `dangerous`, and a file that can
 is pointed out without keeping the registry from being used.
 
 FERRO 0.44 and earlier do not read these files, and say nothing of them: for them the version
-is simply gone.
+is gone, without a reason. In the official catalog, FERRO 0.40.1 to 0.43 can even install it
+still: when all that the catalog has left of the package needs a newer FERRO, they use the
+formula they embed, which may be the withdrawn one.
 
 ## Signed registries
 

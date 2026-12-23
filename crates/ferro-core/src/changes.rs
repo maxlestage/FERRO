@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ferro_model::{Formula, Version, parse_version};
+use ferro_model::{Formula, InstalledPackage, Version, parse_version};
 use ferro_registry::{RegistrySet, Verified, Withdrawal, withdrawn::artifacts};
 use serde::Serialize;
 
@@ -43,6 +43,10 @@ pub struct Restored {
     pub offered: bool,
     /// Under the same number, and not what was withdrawn.
     pub other_content: bool,
+    /// The versions this is about.
+    pub other_versions: Vec<String>,
+    /// The versions offered again of which nobody said what they gave: they may be others.
+    pub not_compared: Vec<String>,
 }
 
 /// The keys of the registry, or of a delegation, before and after.
@@ -109,13 +113,15 @@ fn verified<'a>(set: &'a RegistrySet, registry: &str) -> Option<&'a Verified> {
 
 /// What changed in `registry`. `installed`: what is installed and withdrawn now. When the
 /// registry could not be used before, all of it would be new: only what is installed and
-/// the keys are looked at. `trusted`: the keys it was trusted with.
+/// the keys are looked at. `trusted`: the keys it was trusted with. `here`: all that is
+/// installed, which says what a version gave when its withdrawal does not.
 pub(crate) fn between(
     before: &RegistrySet,
     after: &RegistrySet,
     registry: &str,
     trusted: Option<&str>,
     installed: &[WithdrawnPackage],
+    here: &[InstalledPackage],
 ) -> Changes {
     let mut changes = Changes::default();
     let known = before
@@ -155,31 +161,71 @@ pub(crate) fn between(
     changes.withdrawn.sort_by_key(|w| w.installed.is_empty());
 
     let (old, new) = (packages(before, registry), packages(after, registry));
+    // What a version gave when it was withdrawn: each withdrawal of it may say, and so does
+    // one that is installed.
+    let gave = |name: &str, version: &str| -> Vec<String> {
+        let known = were.iter().filter(|w| w.covers(name, version));
+        let mut all: Vec<String> = known
+            .flat_map(|w| w.gave(version).unwrap_or_default().to_vec())
+            .collect();
+        for package in here {
+            let same = || parse_version(&package.version).ok() == parse_version(version).ok();
+            if (package.registry.as_str(), package.name.as_str()) == (registry, name) && same() {
+                let formula = package.formula.as_deref();
+                let formula = formula.and_then(|t| ferro_formula::parse(t, name).ok());
+                match formula {
+                    Some(formula) => all.extend(artifacts(&formula)),
+                    None => all.push(package.sha256.clone()),
+                }
+            }
+        }
+        all
+    };
     let mut told: BTreeSet<NamedVersion> = BTreeSet::new();
-    for withdrawal in &were {
+    // What is about one version first: the whole package is told with the others.
+    let (whole, versions): (Vec<_>, Vec<_>) = were.iter().partition(|w| w.is_whole());
+    for withdrawal in versions.into_iter().chain(whole) {
         let (name, version) = (withdrawal.name.as_str(), withdrawal.version.as_str());
         let still = are.iter().any(|w| match withdrawal.is_whole() {
-            true => w.name == *name,
+            true => w.name == *name && w.is_whole(),
             false => w.covers(name, version),
         });
         if still {
             continue;
         }
-        let mut offered = new.get(name).into_iter().flat_map(Versions::values);
-        let again = offered.find(|formula| withdrawal.covers_formula(formula));
-        let other_content = again.is_some_and(|formula| {
-            let now = artifacts(formula);
-            withdrawal.artifacts.iter().any(|then| !now.contains(then))
-        });
-        if let Some(formula) = again {
-            told.insert(named(name, &formula.package.version));
-        }
-        changes.restored.push(Restored {
+        let mut back = Restored {
             name: name.to_owned(),
             version: version.to_owned(),
-            offered: again.is_some(),
-            other_content,
-        });
+            offered: false,
+            other_content: false,
+            other_versions: Vec::new(),
+            not_compared: Vec::new(),
+        };
+        for formula in new.get(name).into_iter().flat_map(Versions::values) {
+            let version = &formula.package.version;
+            if !withdrawal.covers_formula(formula) {
+                continue;
+            }
+            back.offered = true;
+            let (then, now) = (gave(name, version), artifacts(formula));
+            // The withdrawal says what the package had: this version is a new one.
+            if then.is_empty() && withdrawal.is_whole() && !withdrawal.published.is_empty() {
+                continue;
+            }
+            if !told.insert(named(name, version)) {
+                continue;
+            }
+            if then.is_empty() {
+                back.not_compared.push(version.clone());
+            } else if then
+                .iter()
+                .any(|then| !now.contains(&then.to_ascii_lowercase()))
+            {
+                back.other_versions.push(version.clone());
+            }
+        }
+        back.other_content = !back.other_versions.is_empty();
+        changes.restored.push(back);
     }
 
     let none = Versions::new();

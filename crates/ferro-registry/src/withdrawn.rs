@@ -7,10 +7,12 @@
 //! others, shown to people who may act on it: it is cleaned when it is read, and refused
 //! when it is signed. A FERRO that does not know these files sees a version that has gone.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::path::{Path, PathBuf};
 
-use ferro_model::{Formula, PackageName, parse_date, parse_version};
+use ferro_model::{Formula, PackageName, Version, parse_date, parse_version};
 use ferro_security::printable;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,8 @@ const SCHEMA: u32 = 1;
 /// The version of a file that withdraws the whole package.
 const ALL: &str = "*";
 pub(crate) const EXTENSION: &str = "withdrawn";
+const WRITTEN_BY: &str =
+    "# Written by `ferro tap withdraw`: `ferro tap withdraw --undo` takes it back.\n";
 /// The most characters of a reason.
 const LONGEST: usize = 300;
 
@@ -54,10 +58,14 @@ pub struct Withdrawal {
     pub reason: String,
     /// The version to use in its place: one of this package that the registry offers.
     pub instead: Option<String>,
-    /// The SHA-256 of what the formula gave, to know whether the same is published again.
+    /// The SHA-256 of what the formula of each version gave, to know whether the same is
+    /// published again.
     #[serde(skip)]
-    pub artifacts: Vec<String>,
+    pub published: Published,
 }
+
+/// By version, the SHA-256 of what its formula gave.
+pub type Published = BTreeMap<String, Vec<String>>;
 
 /// The file. What it does not know is ignored, so that later ones can say more.
 #[derive(Serialize, Deserialize)]
@@ -70,25 +78,67 @@ struct Written {
     reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     instead: Option<String>,
+    /// Of the version withdrawn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     artifacts: Vec<String>,
+    /// Of each version, when the whole package is withdrawn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    versions: Published,
 }
 
-/// Whether a word is an address, or leads to one: nobody is sent anywhere by a withdrawal.
+/// Whether a word is an address, or has one: nobody is sent anywhere by a withdrawal.
 fn is_address(word: &str) -> bool {
-    let word = word
-        .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase();
-    let host = |text: &str| {
-        text.rsplit_once('.').is_some_and(|(name, end)| {
-            !name.is_empty() && end.len() >= 2 && end.chars().all(char::is_alphabetic)
+    // Letters of a full width are read as the others.
+    let word: String = word
+        .chars()
+        .map(|c| match c {
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            '\u{3002}' | '\u{ff61}' => '.',
+            '\u{2044}' | '\u{2215}' => '/',
+            c => c,
         })
+        .collect::<String>()
+        .to_lowercase();
+    if word.contains(":/") || word.contains("mailto:") || word.contains("www.") {
+        return true;
+    }
+    let ipv6 = |text: &str| text.parse::<Ipv6Addr>().is_ok();
+    let bracketed = word
+        .split_once('[')
+        .and_then(|(_, rest)| rest.split_once(']'));
+    if bracketed.is_some_and(|(inside, _)| ipv6(inside)) {
+        return true;
+    }
+    let host = |text: &str| {
+        let text = text.trim_end_matches('.');
+        let named = text.rsplit_once('.').is_some_and(|(name, end)| {
+            !name.is_empty()
+                && end.chars().count() >= 2
+                && end.chars().all(|c| c.is_alphanumeric() || c == '-')
+                && end.chars().any(char::is_alphabetic)
+        });
+        named || text.parse::<Ipv4Addr>().is_ok()
     };
-    word.contains("://")
-        || word.starts_with("www.")
-        || word.starts_with("mailto:")
-        || word.split_once('/').is_some_and(|(start, _)| host(start))
-        || word.rsplit_once('@').is_some_and(|(_, end)| host(end))
+    // What a name is made of, then what is around it: what follows says that it is a place.
+    let part = |c: char| c.is_alphanumeric() || c == '.' || c == '-' || c == '_';
+    let mut before = None;
+    let mut rest = word.as_str();
+    while let Some(start) = rest.find(part) {
+        before = rest[..start].chars().next_back().or(before);
+        let place = rest[..start].ends_with("//");
+        let name = &rest[start..];
+        let end = name.find(|c| !part(c)).unwrap_or(name.len());
+        let (name, after) = name.split_at(end);
+        let followed = after.starts_with(['/', ':', '?', '#', '\\'])
+            && after[1..].starts_with(|c: char| c.is_alphanumeric() || "/?#[%~".contains(c));
+        // Inside a path (`etc/tool.conf/x`), it is a file.
+        if host(name) && (place || before == Some('@') || (followed && before != Some('/'))) {
+            return true;
+        }
+        before = None;
+        rest = after;
+    }
+    false
 }
 
 /// The reason as it is shown between quotes, whatever is in the file.
@@ -98,7 +148,10 @@ fn shown(reason: &str) -> String {
         true => "(address left out)",
         false => word,
     });
-    let line = words.collect::<Vec<_>>().join(" ").replace('"', "'");
+    let quotes = [
+        '"', '\u{201c}', '\u{201d}', '\u{201e}', '\u{201f}', '\u{2033}', '\u{ff02}',
+    ];
+    let line = words.collect::<Vec<_>>().join(" ").replace(quotes, "'");
     match printable(&line, LONGEST) {
         line if line.is_empty() => "no reason given".to_owned(),
         line => line,
@@ -121,11 +174,21 @@ fn check_reason(reason: &str) -> Result<(), String> {
     }
     if shown(reason) != reason {
         return Err(
-            "its reason must be one line of plain text, without `\"` nor characters that are not seen"
+            "its reason must be one line of plain text, without double quotes nor characters that are not seen"
                 .to_owned(),
         );
     }
     Ok(())
+}
+
+/// A version, written as it is shown: what is around it would be shown too.
+fn check_version(text: &str) -> Result<Version, String> {
+    let shown = printable(text, 100);
+    let version = parse_version(text).map_err(|e| printable(&e.to_string(), 200))?;
+    match shown == text {
+        true => Ok(version),
+        false => Err(format!("`{shown}` is not written as a version")),
+    }
 }
 
 impl Withdrawal {
@@ -134,15 +197,15 @@ impl Withdrawal {
         struct First {
             schema: u32,
         }
-        let message = |e: toml::de::Error| e.message().to_owned();
+        let message = |e: toml::de::Error| printable(e.message(), 200);
         let first: First = toml::from_str(text).map_err(message)?;
         if first.schema != SCHEMA {
             return Err(format!("schema {} needs a newer ferro", first.schema));
         }
         let written: Written = toml::from_str(text).map_err(message)?;
-        PackageName::new(&written.name).map_err(|e| e.to_string())?;
+        PackageName::new(&written.name).map_err(|e| printable(&e.to_string(), 200))?;
         if written.version != ALL {
-            parse_version(&written.version).map_err(|e| e.to_string())?;
+            check_version(&written.version)?;
         }
         if parse_date(&written.date).map(ferro_model::format_date) != Some(written.date.clone()) {
             return Err(format!("`{}` is not a date", printable(&written.date, 40)));
@@ -153,6 +216,10 @@ impl Withdrawal {
     /// From the content of its file, where the text is made fit to be shown.
     pub fn read(text: &str) -> Result<Withdrawal, String> {
         let written = Withdrawal::parse(text)?;
+        let mut published = written.versions;
+        if !written.artifacts.is_empty() {
+            published.insert(written.version.clone(), written.artifacts);
+        }
         Ok(Withdrawal {
             name: written.name,
             version: written.version,
@@ -165,8 +232,8 @@ impl Withdrawal {
             reason: shown(&written.reason),
             instead: written
                 .instead
-                .filter(|version| parse_version(version).is_ok()),
-            artifacts: written.artifacts,
+                .filter(|version| check_version(version).is_ok()),
+            published,
         })
     }
 
@@ -183,7 +250,7 @@ impl Withdrawal {
         }
         check_reason(&written.reason)?;
         if let Some(instead) = &written.instead {
-            parse_version(instead).map_err(|e| e.to_string())?;
+            check_version(instead)?;
         }
         Withdrawal::read(text)
     }
@@ -206,6 +273,14 @@ impl Withdrawal {
 
     pub fn covers_formula(&self, formula: &Formula) -> bool {
         self.covers(&formula.package.name, &formula.package.version)
+    }
+
+    /// The SHA-256 of what `version` gave when it was withdrawn, if it is known.
+    pub fn gave(&self, version: &str) -> Option<&[String]> {
+        let version = parse_version(version).ok()?;
+        let mut all = self.published.iter();
+        all.find(|(of, _)| parse_version(of).is_ok_and(|of| of == version))
+            .map(|(_, artifacts)| artifacts.as_slice())
     }
 
     /// What happened, to follow the name of the package: who, what, when, why.
@@ -246,14 +321,36 @@ pub fn artifacts(formula: &Formula) -> Vec<String> {
 /// Takes away what is withdrawn from `formulas`, then keeps the advice of `withdrawals`
 /// only where it names a version of the package that can be had here.
 pub(crate) fn apply(formulas: &mut Vec<Formula>, withdrawals: &mut [Withdrawal]) {
-    formulas.retain(|formula| !withdrawals.iter().any(|w| w.covers_formula(formula)));
-    for withdrawal in withdrawals {
-        let offered = |version: &String| {
-            formulas.iter().any(|formula| {
-                formula.package.name == withdrawal.name && formula.package.version == *version
-            })
+    if withdrawals.is_empty() {
+        return;
+    }
+    // Each version is read once: a registry can have thousands of both.
+    let mut gone: HashMap<&str, (bool, HashSet<Version>)> = HashMap::new();
+    for withdrawal in withdrawals.iter() {
+        let (whole, versions) = gone.entry(&withdrawal.name).or_default();
+        *whole |= withdrawal.is_whole();
+        versions.extend(parse_version(&withdrawal.version));
+    }
+    let mut offered: HashMap<String, HashSet<Version>> = HashMap::new();
+    formulas.retain(|formula| {
+        let Some((whole, versions)) = gone.get(formula.package.name.as_str()) else {
+            return true;
         };
-        withdrawal.instead = withdrawal.instead.take().filter(offered);
+        let version = parse_version(&formula.package.version).ok();
+        if *whole || version.as_ref().is_some_and(|v| versions.contains(v)) {
+            return false;
+        }
+        let name = formula.package.name.clone();
+        offered.entry(name).or_default().extend(version);
+        true
+    });
+    drop(gone);
+    for withdrawal in withdrawals {
+        let offered = offered.get(&withdrawal.name);
+        withdrawal.instead = withdrawal.instead.take().filter(|version| {
+            let version = parse_version(version).ok();
+            offered.is_some_and(|all| version.is_some_and(|v| all.contains(&v)))
+        });
     }
 }
 
@@ -261,10 +358,15 @@ pub(crate) fn apply(formulas: &mut Vec<Formula>, withdrawals: &mut [Withdrawal])
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Withdrew {
     pub withdrawal: Withdrawal,
-    /// The file written, from the registry's root.
+    /// The file written, or that went, from the registry's root.
     pub file: String,
-    /// The formulas it takes the place of.
+    /// The formulas it takes the place of, and the other files that were about the same.
     pub removed: Vec<String>,
+    /// The withdrawals of the package whose advice was a version that has gone: it is the
+    /// one given now, or none.
+    pub adjusted: Vec<String>,
+    /// Taken back: the file that still withdraws it, with the rest of the package.
+    pub still: Option<String>,
     /// The delegation whose keys sign for this package.
     pub delegation: Option<String>,
 }
@@ -292,6 +394,22 @@ fn formulas_of(directory: &Path, name: &str) -> Result<Vec<(String, Formula)>, T
         .collect())
 }
 
+/// The withdrawals of `name` in a registry being written, with their files.
+fn withdrawals_of(
+    directory: &Path,
+    name: &str,
+) -> Result<Vec<(String, PathBuf, Withdrawal)>, TrustError> {
+    let files = files_of(directory)?.into_iter();
+    Ok(files
+        .filter(|(file, _)| crate::is_withdrawal(file))
+        .filter_map(|(file, path)| {
+            let withdrawal = Withdrawal::read(&fs::read_to_string(&path).ok()?).ok()?;
+            Some((file, path, withdrawal))
+        })
+        .filter(|(_, _, withdrawal)| withdrawal.name == name)
+        .collect())
+}
+
 /// Puts a withdrawal in place of the formulas it is about, in the registry in `directory`.
 /// It counts once the registry is signed again, like any change.
 pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdrew, TrustError> {
@@ -301,32 +419,68 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
     }
     let name = PackageName::new(what.name).map_err(|e| refused(e.to_string()))?;
     let name = name.as_str();
-    let formulas = formulas_of(directory, name)?;
+    let wanted = what.version.map(check_version).transpose();
+    let wanted = wanted.map_err(refused)?;
+    // The same version, however it is written (`1.1`, `1.1.0`).
+    let same = |version: &str| match &wanted {
+        None => version == ALL,
+        Some(wanted) => parse_version(version).is_ok_and(|v| v == *wanted),
+    };
+    let (gone, stay): (Vec<_>, Vec<_>) = formulas_of(directory, name)?
+        .into_iter()
+        .partition(|(_, f)| wanted.is_none() || same(&f.package.version));
+    let (before, others): (Vec<_>, Vec<_>) = withdrawals_of(directory, name)?
+        .into_iter()
+        .partition(|(_, _, withdrawal)| same(&withdrawal.version));
+    let written_as = gone.iter().map(|(_, f)| f.package.version.as_str());
+    let mut written_as = written_as.chain(before.iter().map(|(_, _, w)| w.version.as_str()));
+    let version = what
+        .version
+        .map(|typed| written_as.next().unwrap_or(typed).to_owned());
+
+    // What was published, to tell it from something else under the same number: what an
+    // earlier withdrawal of the same said of it is kept.
+    let mut published = Published::new();
+    let known = before.iter().flat_map(|(_, _, w)| w.published.clone());
+    let known = known.map(|(of, gave)| (version.clone().unwrap_or(of), gave));
+    let now_gone = gone
+        .iter()
+        .map(|(_, f)| (f.package.version.clone(), artifacts(f)));
+    for (version, gave) in known.chain(now_gone) {
+        let all = published.entry(version).or_default();
+        all.extend(gave);
+        all.sort();
+        all.dedup();
+    }
     let mut written = Written {
         schema: SCHEMA,
         name: name.to_owned(),
-        version: what.version.unwrap_or(ALL).to_owned(),
+        version: version.clone().unwrap_or_else(|| ALL.to_owned()),
         date: ferro_model::format_date(now),
         severity: what.severity.as_str().to_owned(),
         reason: what.reason.to_owned(),
         instead: what.instead.map(str::to_owned),
         artifacts: Vec::new(),
+        versions: Published::new(),
     };
+    match &version {
+        Some(version) => written.artifacts = published.remove(version).unwrap_or_default(),
+        None => written.versions = published,
+    }
     let text = |written: &Written| {
         toml::to_string(written).map_err(|e| TrustError::Withdrawal(e.to_string()))
     };
-    if let Some(version) = what.version {
-        parse_version(version).map_err(|e| refused(e.to_string()))?;
-    }
-    let file = file_of(name, what.version);
+    let file = file_of(name, version.as_deref());
     let withdrawal = Withdrawal::check(&text(&written)?, &file).map_err(refused)?;
-    let (gone, stay): (Vec<_>, Vec<_>) = formulas
-        .into_iter()
-        .partition(|(_, formula)| withdrawal.covers_formula(formula));
     let offered = stay.iter().map(|(_, f)| f.package.version.as_str());
     let offered: Vec<&str> = offered.collect();
+    let is_offered = |version: &str| {
+        let version = parse_version(version).ok();
+        let mut all = offered.iter().filter_map(|v| parse_version(v).ok());
+        version.is_some_and(|version| all.any(|v| v == version))
+    };
     if let Some(instead) = what.instead
-        && !offered.contains(&instead)
+        && !is_offered(instead)
     {
         return Err(refused(format!(
             "`{instead}` cannot be used instead: the registry offers no such version of {name} once this is done ({})",
@@ -336,28 +490,45 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
             }
         )));
     }
-    if what.version.is_some() {
-        // What was published, to tell it from something else under the same number.
-        written.artifacts = gone.iter().flat_map(|(_, f)| artifacts(f)).collect();
-    }
     let path = directory.join(&file);
     let folder = directory.join("formulas").join(name);
     fs::create_dir_all(&folder).map_err(|e| io("create", &folder, e))?;
-    let content = format!(
-        "# Written by `ferro tap withdraw`: `ferro tap withdraw --undo` takes it back.\n{}",
-        text(&written)?
-    );
-    fs::write(&path, content).map_err(|e| io("write", &path, e))?;
+    fs::write(&path, format!("{WRITTEN_BY}{}", text(&written)?))
+        .map_err(|e| io("write", &path, e))?;
     let mut removed = Vec::new();
-    for (formula, _) in gone {
-        let there = directory.join(&formula);
+    let same_thing = before.into_iter().map(|(file, _, _)| file);
+    for old in gone
+        .into_iter()
+        .map(|(file, _)| file)
+        .chain(same_thing.filter(|old| *old != file))
+    {
+        let there = directory.join(&old);
         fs::remove_file(&there).map_err(|e| io("remove", &there, e))?;
-        removed.push(formula);
+        removed.push(old);
+    }
+    // The withdrawals of before that advised what has just gone: `ferro tap sign` would
+    // refuse them.
+    let mut adjusted = Vec::new();
+    for (file, path, other) in others {
+        if other.instead.as_deref().is_none_or(is_offered) {
+            continue;
+        }
+        let text = fs::read_to_string(&path).map_err(|e| io("read", &path, e))?;
+        let mut table: toml::Table = text.parse().map_err(|e| refused(format!("{file}: {e}")))?;
+        match what.instead {
+            Some(instead) => table.insert("instead".to_owned(), instead.into()),
+            None => table.remove("instead"),
+        };
+        let text = toml::to_string(&table).map_err(|e| refused(e.to_string()))?;
+        fs::write(&path, format!("{WRITTEN_BY}{text}")).map_err(|e| io("write", &path, e))?;
+        adjusted.push(file);
     }
     Ok(Withdrew {
         withdrawal,
         file,
         removed,
+        adjusted,
+        still: None,
         delegation: declared_delegation(directory, name),
     })
 }
@@ -377,32 +548,46 @@ fn file_of(name: &str, version: Option<&str>) -> String {
     format!("formulas/{name}/{version}.{EXTENSION}")
 }
 
-/// Takes a withdrawal back: its file goes; the formula has to be put back. Returns the
-/// file removed.
+/// Takes a withdrawal back: every file about it goes; the formula has to be put back.
 pub fn undo(directory: &Path, name: &str, version: Option<&str>) -> Result<Withdrew, TrustError> {
     let refused = |problem: String| TrustError::Withdrawal(problem);
     let name = PackageName::new(name).map_err(|e| refused(e.to_string()))?;
     let name = name.as_str();
-    let files = files_of(directory)?.into_iter();
-    let mut withdrawals = files
-        .filter(|(file, _)| crate::is_withdrawal(file))
-        .filter_map(|(file, path)| {
-            let withdrawal = Withdrawal::read(&fs::read_to_string(&path).ok()?).ok()?;
-            Some((file, path, withdrawal))
-        });
-    let wanted = withdrawals.find(|(_, _, w)| match version {
-        None => w.name == name && w.is_whole(),
-        Some(version) => !w.is_whole() && w.covers(name, version),
-    });
-    let Some((file, path, withdrawal)) = wanted else {
-        let what = version.map_or_else(|| name.to_owned(), |version| format!("{name}@{version}"));
-        return Err(refused(format!("{what} is not withdrawn there")));
+    let (whole, versions): (Vec<_>, Vec<_>) = withdrawals_of(directory, name)?
+        .into_iter()
+        .partition(|(_, _, withdrawal)| withdrawal.is_whole());
+    let whole_file = whole.first().map(|(file, _, _)| file.clone());
+    let (wanted, still) = match version {
+        None => (whole, None),
+        Some(version) => {
+            let mut versions = versions;
+            versions.retain(|(_, _, withdrawal)| withdrawal.covers(name, version));
+            (versions, whole_file)
+        }
     };
-    fs::remove_file(&path).map_err(|e| io("remove", &path, e))?;
+    let mut wanted = wanted.into_iter();
+    let Some((file, path, withdrawal)) = wanted.next() else {
+        return Err(refused(match (version, still) {
+            (Some(version), Some(still)) => format!(
+                "{name}@{version} is withdrawn with the whole package, by {still}: `--undo` of {name} takes that back"
+            ),
+            (Some(version), None) => format!("{name}@{version} is not withdrawn there"),
+            (None, _) => format!("{name} as a whole is not withdrawn there"),
+        }));
+    };
+    let remove = |path: &Path| fs::remove_file(path).map_err(|e| io("remove", path, e));
+    remove(&path)?;
+    let mut removed = Vec::new();
+    for (file, path, _) in wanted {
+        remove(&path)?;
+        removed.push(file);
+    }
     Ok(Withdrew {
         withdrawal,
         file,
-        removed: Vec::new(),
+        removed,
+        adjusted: Vec::new(),
+        still,
         delegation: declared_delegation(directory, name),
     })
 }
@@ -571,6 +756,7 @@ mod tests {
         assert_eq!(reason(" \\u200b "), "no reason given");
         assert_eq!(reason(&"a".repeat(5_000)).chars().count(), LONGEST);
         assert_eq!(reason("a \\\"b\\\""), "a 'b'");
+        assert_eq!(reason("a \u{201c}b\u{201d}"), "a 'b'");
         for address in [
             "https://example.org/x",
             "(HTTP://example.org)",
@@ -578,6 +764,19 @@ mod tests {
             "example.org/fix.sh",
             "me@example.org",
             "mailto:me",
+            "example.org:8080/x",
+            "example.org./x",
+            "example.xn--p1ai/x",
+            "example.org?x=1",
+            "example.org#x",
+            "example.org\\\\x",
+            "192.0.2.7/x",
+            "192.0.2.7:80/x",
+            "[2001:db8::1]/x",
+            "https:/example.org",
+            "//example.org/x",
+            "\u{ff45}xample\u{ff0e}org\u{ff0f}x",
+            "example\u{3002}org/x",
         ] {
             assert_eq!(
                 reason(&format!("get {address} now")),
@@ -595,6 +794,7 @@ mod tests {
             "reads and/or writes ~/.ssh/config",
             "fails on node.js 22.1",
             "1.2/1.3",
+            "reads etc/tool.conf/x and 10.4.1",
         ] {
             assert_eq!(reason(text), text);
         }
@@ -620,12 +820,120 @@ mod tests {
         assert_eq!(set.warnings().len(), 2);
         assert_eq!(versions(&set).len(), 3);
         for bad in [
+            file("tool", " 1.1.0", WHY),
             file("../tool", "1.1.0", WHY),
             file("tool", "1.1.0/..", WHY),
             file("tool", "1.1.0", WHY).replace("2026-12-23", "tomorrow"),
         ] {
             assert!(Withdrawal::read(&bad).is_err(), "{bad}");
         }
+    }
+
+    /// What was published is remembered however the withdrawal is written, or written again.
+    #[test]
+    fn a_withdrawal_remembers_what_was_published() {
+        let digest = |of: char| vec![of.to_string().repeat(64)];
+        let read = |acme: &Acme, file: &str| {
+            Withdrawal::read(&fs::read_to_string(acme.path().join(file)).unwrap()).unwrap()
+        };
+        // One version, written again with another reason.
+        let acme = Acme::new();
+        let done = withdraw(&acme.path(), &request(Some("1.1.0"), None), NOW).unwrap();
+        assert_eq!(done.withdrawal.gave("1.1.0").unwrap(), digest('a'));
+        let again = Request {
+            reason: "it harms",
+            ..request(Some("1.1.0"), None)
+        };
+        let done = withdraw(&acme.path(), &again, NOW).unwrap();
+        assert!(done.removed.is_empty());
+        let there = read(&acme, &done.file);
+        assert_eq!(there.reason, "it harms");
+        assert_eq!(there.gave("1.1.0").unwrap(), digest('a'));
+        assert_eq!(there.gave("1.1").unwrap(), digest('a'), "the same version");
+        assert_eq!(there.gave("1.0.0"), None);
+
+        // The whole package: of each version, the one withdrawn before included.
+        let acme = Acme::new();
+        acme.formula("tool", "2.0.0", 'b');
+        for _ in 0..2 {
+            let done = withdraw(&acme.path(), &request(None, None), NOW).unwrap();
+            let there = read(&acme, &done.file);
+            assert_eq!(there.gave("1.0.0").unwrap(), digest('a'));
+            assert_eq!(there.gave("2.0.0").unwrap(), digest('b'));
+            assert_eq!(there.gave("3.0.0"), None);
+        }
+    }
+
+    /// Two files about one version, by two ways of writing it, are one withdrawal.
+    #[test]
+    fn a_version_is_withdrawn_once_however_it_is_written() {
+        let acme = Acme::new();
+        // The name of the file is that of the version as the formula has it.
+        let done = withdraw(&acme.path(), &request(Some("1.1"), None), NOW).unwrap();
+        assert_eq!(done.file, "formulas/tool/1.1.0.withdrawn");
+        assert_eq!(done.removed, ["formulas/tool/tool-1.1.0.toml"]);
+        let done = withdraw(&acme.path(), &request(Some("1.1"), None), NOW).unwrap();
+        assert_eq!(done.file, "formulas/tool/1.1.0.withdrawn");
+        // Written by hand: taken back together.
+        acme.put("tool/1.1.withdrawn", &file("tool", "1.1", WHY));
+        let undone = undo(&acme.path(), "tool", Some("1.1.0")).unwrap();
+        assert_eq!(undone.removed.len(), 1);
+        assert_eq!(undone.still, None);
+        let set = acme.load(&Trust::default());
+        assert!(set.withdrawn("acme", "tool", "1.1.0").is_none());
+
+        // The whole package still has it.
+        withdraw(&acme.path(), &request(Some("1.0.0"), None), NOW).unwrap();
+        withdraw(&acme.path(), &request(None, None), NOW).unwrap();
+        let undone = undo(&acme.path(), "tool", Some("1.0.0")).unwrap();
+        assert_eq!(undone.still.as_deref(), Some("formulas/tool/all.withdrawn"));
+        let refused = undo(&acme.path(), "tool", Some("1.0.0")).unwrap_err();
+        assert!(refused.to_string().contains("with the whole package"));
+    }
+
+    /// What an earlier withdrawal advised is withdrawn: the registry can still be signed.
+    #[test]
+    fn the_advice_of_an_earlier_withdrawal_follows() {
+        let key = SecretKey::generate().unwrap();
+        let acme = Acme::new();
+        let path = acme.path();
+        let advice = |version: &str| {
+            let set = acme.load(&Trust::default());
+            let withdrawal = set.withdrawn("acme", "tool", version).unwrap();
+            withdrawal.instead.clone()
+        };
+        withdraw(&path, &request(Some("1.0.0"), Some("1.1.0")), NOW).unwrap();
+        let done = withdraw(&path, &request(Some("1.1.0"), Some("1.1.1")), NOW).unwrap();
+        assert_eq!(done.adjusted, ["formulas/tool/1.0.0.withdrawn"]);
+        assert_eq!(advice("1.0.0").as_deref(), Some("1.1.1"));
+        sign(&path, &key, 30, NOW).unwrap();
+        let done = withdraw(&path, &request(Some("1.1.1"), None), NOW).unwrap();
+        assert_eq!(done.adjusted.len(), 2);
+        sign(&path, &key, 30, NOW).unwrap();
+        assert_eq!((advice("1.0.0"), advice("1.1.0")), (None, None));
+    }
+
+    /// Thousands of both do not slow every command down: each version is read once.
+    #[test]
+    fn many_withdrawals_are_weighed_quickly() {
+        let url = "https://example.org/a.tar.gz";
+        let text = tool_formula("tool", "1.0.0", url, &"a".repeat(64), &[]);
+        let formula = ferro_formula::parse(&text, "tool").unwrap();
+        let mut formulas = Vec::new();
+        let mut withdrawals = Vec::new();
+        for number in 0..6_000 {
+            let mut formula = formula.clone();
+            formula.package.version = format!("1.{number}.0");
+            formulas.push(formula);
+            let version = format!("2.{number}.0");
+            let advice = format!("{WHY}instead = \"1.{number}.0\"\n");
+            withdrawals.push(Withdrawal::read(&file("tool", &version, &advice)).unwrap());
+        }
+        let start = std::time::Instant::now();
+        apply(&mut formulas, &mut withdrawals);
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(formulas.len(), 6_000);
+        assert!(withdrawals.iter().all(|w| w.instead.is_some()));
     }
 
     #[test]
@@ -746,12 +1054,14 @@ mod tests {
     #[test]
     fn nothing_local_withdraws_from_the_official_registry() {
         let dir = TempDir::new("withdrawn-official");
-        let jq = dir.path().join("official/formulas/jq");
-        fs::create_dir_all(&jq).unwrap();
-        fs::write(jq.join("all.withdrawn"), file("jq", "*", WHY)).unwrap();
+        let name = crate::OFFICIAL.first().unwrap().0;
+        let name = name.rsplit('/').next().unwrap().trim_end_matches(".toml");
+        let its = dir.path().join("official/formulas").join(name);
+        fs::create_dir_all(&its).unwrap();
+        fs::write(its.join("all.withdrawn"), file(name, "*", WHY)).unwrap();
         let set = RegistrySet::load(dir.path());
         let official = RegistrySet::official();
         assert_eq!(set.withdrawals().count(), official.withdrawals().count());
-        assert_eq!(find(&set, "jq"), find(&official, "jq"));
+        assert_eq!(find(&set, name), find(&official, name));
     }
 }

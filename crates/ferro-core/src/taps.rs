@@ -507,6 +507,8 @@ impl Ferro {
         }
         self.reload_registries();
         let withdrawn = self.withdrawn()?;
+        let mut here = self.db.all_installed()?;
+        here.extend(self.db.all_kept()?);
         for update in &mut report {
             let name = &update.name;
             let mut verified = self.registries.verified().iter();
@@ -515,7 +517,7 @@ impl Ferro {
             if update.error.is_none() {
                 let key = keys.get(name).and_then(Option::as_deref);
                 let after = &self.registries;
-                update.changes = Some(between(&before, after, name, key, &withdrawn));
+                update.changes = Some(between(&before, after, name, key, &withdrawn, &here));
             }
         }
         Ok(report)

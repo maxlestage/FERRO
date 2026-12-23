@@ -51,23 +51,23 @@ pub enum TrustError {
     KeySet(String),
     #[error("{0} already signed this manifest")]
     AlreadySigned(String),
-    #[error("{MANIFEST} is not valid: {0}")]
+    #[error("{MANIFEST} is not valid: {}", shown(.0))]
     Invalid(String),
-    #[error("its signature expired on {0}: the registry must be signed again")]
+    #[error("its signature expired on {}: the registry must be signed again", shown(.0))]
     Expired(String),
     #[error(
         "its manifest is version {found}, older than version {seen} already seen: an old copy is being served (a rollback)"
     )]
     Rollback { found: u64, seen: u64 },
-    #[error("{0} was changed since the registry was signed")]
+    #[error("{} was changed since the registry was signed", shown(.0))]
     Changed(String),
-    #[error("{0} was added since the registry was signed")]
+    #[error("{} was added since the registry was signed", shown(.0))]
     Unlisted(String),
-    #[error("{0} was removed since the registry was signed")]
+    #[error("{} was removed since the registry was signed", shown(.0))]
     Missing(String),
-    #[error("{0} is a link: a signed registry holds files only")]
+    #[error("{} is a link: a signed registry holds files only", shown(.0))]
     Link(String),
-    #[error("{}, nothing was written\n  {}", not_valid(.0.len()), .0.join("\n  "))]
+    #[error("{}, nothing was written\n  {}", not_valid(.0.len()), lines(.0))]
     Formulas(Vec<String>),
     #[error("{0}")]
     Withdrawal(String),
@@ -77,6 +77,16 @@ pub enum TrustError {
         path: String,
         message: String,
     },
+}
+
+/// The names and texts in a registry are those of others.
+fn shown(text: &str) -> String {
+    ferro_security::printable(text, 2_000)
+}
+
+fn lines(problems: &[String]) -> String {
+    let problems = problems.iter().map(|problem| shown(problem));
+    problems.collect::<Vec<_>>().join("\n  ")
 }
 
 fn not_valid(files: usize) -> String {
@@ -839,6 +849,10 @@ fn check_formulas<'a>(
     }
 }
 
+fn same_version(a: &str, b: &str) -> bool {
+    a == b || matches!((parse_version(a), parse_version(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Among `files`, the formulas that are not in their place, then the other problems: one
 /// that cannot be read or used, two of the same version, one that is withdrawn. What FERRO
 /// reads neither as a formula nor as a withdrawal is not looked at.
@@ -909,7 +923,7 @@ pub(crate) fn look_at<'a>(
         }
         let offered = |version: &String| {
             let mut others = formulas.iter().map(|(_, formula)| formula);
-            others.any(|f| f.package.name == *name && f.package.version == *version)
+            others.any(|f| f.package.name == *name && same_version(&f.package.version, version))
         };
         if let Some(instead) = withdrawal.instead.as_ref().filter(|v| !offered(v)) {
             problems.push(format!(

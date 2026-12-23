@@ -46,17 +46,34 @@ pub fn withdraw(
         return Ok(ExitCode::SUCCESS);
     }
     if take_back {
-        out.done(
-            package,
-            &format!("no longer withdrawn: {} removed", done.file),
-        );
+        let files = std::iter::once(&done.file).chain(&done.removed);
+        let files = files.cloned().collect::<Vec<_>>().join(", ");
+        match &done.still {
+            None => out.done(package, &format!("no longer withdrawn: {files} removed")),
+            Some(still) => {
+                out.done(package, &format!("{files} removed"));
+                out.warning(&format!(
+                    "{package} is still withdrawn, with the whole package, by {still}: `ferro tap withdraw {} {name} --undo` takes that back",
+                    directory.display()
+                ));
+            }
+        }
         out.line("  its formula is not put back: take it from the history of the registry");
     } else {
         out.done(package, &format!("withdrawn in {}", done.file));
         for file in &done.removed {
             out.line(&format!("  {file} removed"));
         }
-        if done.removed.is_empty() {
+        for file in &done.adjusted {
+            out.line(&format!(
+                "  {file} advised a version that has gone: {}",
+                match instead {
+                    Some(instead) => format!("it says {instead} now"),
+                    None => "it advises none now".to_owned(),
+                }
+            ));
+        }
+        if !done.removed.iter().any(|file| file.ends_with(".toml")) {
             out.warning(&format!(
                 "the registry had no formula of {package}: those who installed it are told all the same"
             ));
@@ -87,7 +104,7 @@ pub fn outdated_json(outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) -> V
         }
         rows.push(row);
     }
-    for package in stuck(withdrawn) {
+    for package in stuck(withdrawn, outdated) {
         rows.push(json!({
             "name": package.name,
             "installed": package.version,
@@ -103,16 +120,20 @@ pub fn outdated_json(outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) -> V
     json!(rows)
 }
 
-/// Those that `ferro upgrade` does nothing for.
-fn stuck(withdrawn: &[WithdrawnPackage]) -> impl Iterator<Item = &WithdrawnPackage> {
-    withdrawn.iter().filter(|w| w.kept || w.newer.is_none())
+/// Those that are not among the packages that have a newer version.
+fn stuck<'a>(
+    withdrawn: &'a [WithdrawnPackage],
+    outdated: &'a [Outdated],
+) -> impl Iterator<Item = &'a WithdrawnPackage> {
+    let there = |w: &WithdrawnPackage| outdated.iter().any(|o| !w.kept && o.name == w.name);
+    withdrawn.iter().filter(move |w| !there(w))
 }
 
 pub fn outdated(out: &Output, outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) {
     if withdrawn.is_empty() || !outdated.is_empty() {
         out.outdated(outdated);
     }
-    for package in stuck(withdrawn) {
+    for package in stuck(withdrawn, outdated) {
         let kept = if package.kept { "  (kept beside)" } else { "" };
         out.line(&format!(
             "{:<14} {} withdrawn{kept}",
@@ -225,10 +246,24 @@ pub fn changes(out: &Output, registry: &str, changes: &Changes) {
         out.note(&format!("  no longer withdrawn: {}", some(same)));
     }
     if !other.is_empty() {
-        let other = other.iter().map(|r| named(&r.name, &r.version));
+        let other: Vec<String> = other
+            .iter()
+            .flat_map(|r| r.other_versions.iter().map(|v| named(&r.name, v)))
+            .collect();
         out.warning(&format!(
             "registry `{registry}` withdrew these versions, and publishes them again under the same number with other files: {}",
-            some(other)
+            some(other.into_iter())
+        ));
+    }
+    let unknown: Vec<String> = changes
+        .restored
+        .iter()
+        .flat_map(|r| r.not_compared.iter().map(|v| named(&r.name, v)))
+        .collect();
+    if !unknown.is_empty() {
+        out.warning(&format!(
+            "registry `{registry}` publishes these versions again without having said what they were when it withdrew them: their files may be others: {}",
+            some(unknown.into_iter())
         ));
     }
     if !changes.altered.is_empty() {

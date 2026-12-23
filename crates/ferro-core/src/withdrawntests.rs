@@ -603,6 +603,63 @@ fn update_says_when_a_version_comes_back_as_something_else() {
     assert!(acme.update(None).is_empty());
 }
 
+/// The whole package, then published again under the same numbers.
+#[test]
+fn update_compares_each_version_that_comes_back() {
+    let mut acme = Published::new(None);
+    install(&mut acme.ferro, "tool@1.1.0", InstallOptions::default()).unwrap();
+    let source = acme.source.clone();
+    let file = |version: &str| source.join(format!("formulas/tool/tool-{version}.toml"));
+    let all = ["1.0.0", "1.1.0", "1.1.1"];
+    let before = all.map(|version| std::fs::read_to_string(file(version)).unwrap());
+    let request = WithdrawalRequest {
+        name: "tool",
+        version: None,
+        severity: WithdrawalSeverity::Dangerous,
+        reason: WHY,
+        instead: None,
+    };
+    let other = |text: &str| {
+        let digest = text.split("sha256 = \"").nth(1).unwrap();
+        text.replace(digest.split('"').next().unwrap(), &"0".repeat(64))
+    };
+    // `known`: the withdrawal says what the versions were, as FERRO writes it.
+    let mut back = |known: bool| {
+        withdraw_version(&source, &request).unwrap();
+        let withdrawal = source.join("formulas/tool/all.withdrawn");
+        if !known {
+            let text = std::fs::read_to_string(&withdrawal).unwrap();
+            let end = text.find("\n[versions]").unwrap();
+            std::fs::write(&withdrawal, &text[..end]).unwrap();
+        }
+        acme.update(None);
+        undo_withdrawal(&source, "tool", None).unwrap();
+        std::fs::write(file("1.0.0"), &before[0]).unwrap();
+        std::fs::write(file("1.1.0"), other(&before[1])).unwrap();
+        std::fs::write(file("1.1.1"), other(&before[2])).unwrap();
+        acme.publish("tool", "2.0.0");
+        let mut restored = acme.update(None).restored;
+        assert_eq!(restored.len(), 1, "{restored:?}");
+        // As before, for the next time.
+        std::fs::remove_file(file("2.0.0")).unwrap();
+        for (version, text) in all.iter().zip(&before) {
+            std::fs::write(file(version), text).unwrap();
+        }
+        acme.update(None);
+        let restored = restored.remove(0);
+        assert!(restored.offered && restored.other_content);
+        (restored.other_versions, restored.not_compared)
+    };
+    assert_eq!(
+        back(true),
+        (vec!["1.1.0".to_owned(), "1.1.1".to_owned()], vec![])
+    );
+    // Otherwise the one that is installed says it for its version, and nobody for the rest.
+    let (other_versions, not_compared) = back(false);
+    assert_eq!(other_versions, ["1.1.0"]);
+    assert_eq!(not_compared, ["1.0.0", "1.1.1", "2.0.0"]);
+}
+
 #[test]
 fn update_says_when_the_keys_change() {
     let key = Some("root.key");
