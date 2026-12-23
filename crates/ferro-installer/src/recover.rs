@@ -43,6 +43,8 @@ pub(crate) struct Room {
 const MARK: &str = ".ferro-txn-";
 
 const DISPLACED: &str = "-displaced";
+const SOURCES: &str = "-sources";
+const BUILD: &str = "-build-tmp";
 
 /// Whether something in `tmp/` holds files of the user, which nothing may remove.
 pub fn is_displaced(path: &Path) -> bool {
@@ -69,8 +71,8 @@ impl Room {
             former: ["0", "1"].map(|index| of("-previous").join(index)),
             other: of("-other"),
             displaced: of(DISPLACED),
-            sources: of("-sources"),
-            build: of("-build-tmp"),
+            sources: of(SOURCES),
+            build: of(BUILD),
         }
     }
 
@@ -91,7 +93,7 @@ impl Room {
         .into_iter()
         .chain(self.former[0].parent().map(Path::to_path_buf).as_ref())
         {
-            let _ = fs::remove_dir_all(directory);
+            let _ = ferro_platform::remove_tree(directory);
         }
         // Not what the user has in it.
         let _ = fs::remove_dir(&self.displaced);
@@ -297,6 +299,19 @@ fn is_aside(name: &str) -> bool {
 /// other FERRO changes the installation. One that cannot be put right stays open and
 /// keeps none of the others from it.
 pub fn recover(paths: &Paths, db: &mut Database) -> Result<Vec<Recovered>, InstallError> {
+    // A build that was stopped may have left directories that cannot be written: whatever
+    // removes them next can. Not those of packages, which may go back in their place.
+    for entry in fs::read_dir(paths.tmp()).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let transaction = name.strip_prefix("txn-").unwrap_or_default();
+        if name.starts_with("reproduce-")
+            || transaction.ends_with(SOURCES)
+            || transaction.ends_with(BUILD)
+        {
+            ferro_platform::make_removable(&entry.path());
+        }
+    }
     let mut recovered = Vec::new();
     // The oldest first.
     for record in db.interrupted()?.into_iter().rev() {

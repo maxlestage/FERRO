@@ -408,3 +408,41 @@ fn what_another_moment_or_another_user_would_change_is_noted() {
     assert_eq!(content(&report).causes, [Cause::Path]);
     assert!(noted(&report, "they were not isolated"));
 }
+
+/// Only for a user who is not root, whom permissions do not stop.
+#[test]
+fn directories_a_build_made_read_only_are_removed() {
+    let world = World::new();
+    world.publish(
+        "closed",
+        "for d in $HOME $TMPDIR $PWD; do mkdir -p $d/go/mod/x; echo x > $d/go/mod/x/a; chmod -R a-w $d/go; done; echo x > data",
+    );
+    let mut ferro = world.ferro("auto");
+    build(&mut ferro, "closed");
+    // It says itself that nothing is left.
+    assert!(reproduce(&mut ferro, "closed").reproducible);
+
+    // One that was killed: the next command that removes what is left can.
+    let tmp = ferro.paths().tmp();
+    let mut closed = Vec::new();
+    for name in ["reproduce-1", "txn-99-build-tmp"] {
+        let directory = tmp.join(name).join("home/go/x");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a"), "x").unwrap();
+        closed.push(directory);
+    }
+    // The logs of the trials go with those of the installations.
+    let logs = ferro.paths().logs();
+    assert!(logs.join("reproduce-1-closed-1.0.0.log").exists());
+    drop(ferro);
+    for directory in &closed {
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    let mut ferro = world.ferro("auto");
+    let plan = ferro.plan_clean(true).unwrap();
+    let counted = plan.items.iter().find(|i| i.kind == "logs").unwrap().count;
+    assert_eq!(counted, 3, "one installation, two trials");
+    ferro.clean(&plan).unwrap();
+    assert_eq!(std::fs::read_dir(tmp).unwrap().count(), 0);
+    assert!(!logs.join("reproduce-1-closed-1.0.0.log").exists());
+}

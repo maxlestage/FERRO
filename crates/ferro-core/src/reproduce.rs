@@ -198,7 +198,7 @@ impl Ferro {
             .tmp()
             .join(format!("reproduce-{}", std::process::id()));
         let result = self.reproduce_in(subject, &directory, progress);
-        let _ = std::fs::remove_dir_all(&directory);
+        let _ = ferro_platform::remove_tree(&directory);
         result
     }
 

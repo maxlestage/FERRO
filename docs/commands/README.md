@@ -247,7 +247,7 @@ does not ask; `--dry-run` only counts):
 | Cached artifacts | those nothing needs (neither an installed package nor a recent rollback) | all of them (downloaded again when needed) |
 | Dependencies nothing needs any more (`autoremove`) | ✓ | ✓ |
 | Snapshots beyond the `snapshots.keep` most recent | ✓ | ✓ |
-| Crates kept for the next builds, build logs | | ✓ |
+| Crates kept for the next builds, logs of builds and of `ferro reproduce` | | ✓ |
 
 Packages you asked for, versions kept side by side and files FERRO did not create are
 never touched. `--json` gives the plan and the space freed.
