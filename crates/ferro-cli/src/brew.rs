@@ -132,6 +132,9 @@ pub fn run(
                 ..Asked::of(casks)
             };
             install(ferro, packages, Mode::Upgrade, kind, &options, out)?;
+            if packages.is_empty() && !kind.cask {
+                say_not_followed(ferro, out)?;
+            }
         }
         BrewCommand::Uninstall {
             packages,
@@ -288,6 +291,9 @@ pub fn run(
                 out.json(&brewjson::outdated(ferro, &outdated, &casks)?);
             } else {
                 show_outdated(&outdated, &casks, out);
+            }
+            if packages.is_empty() && !kind.cask {
+                say_not_followed(ferro, out)?;
             }
             if !packages.is_empty() && !(outdated.is_empty() && casks.is_empty()) {
                 return Ok(ExitCode::FAILURE);
@@ -682,6 +688,18 @@ fn show_done(done: &[BrewDone], mode: Mode, out: &Output) {
         (n, Mode::Upgrade) => out.summary(n, "upgraded or installed"),
         (n, _) => out.summary(n, "installed"),
     }
+}
+
+/// What the lists of new versions say nothing of.
+pub fn say_not_followed(ferro: &Ferro, out: &Output) -> Result<(), Error> {
+    let names = ferro.brew_not_followed()?;
+    if !names.is_empty() {
+        out.hint(&format!(
+            "Not compared: {}, from other sources than Homebrew's own. Only Homebrew follows them.",
+            names.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {

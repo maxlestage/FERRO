@@ -305,6 +305,7 @@ jobs:
           ref: master
           fetch-depth: 0
       - name: Merge ${{ github.ref_name }}
+        id: merge
         env:
           BRANCH: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
@@ -314,14 +315,24 @@ jobs:
           git config user.email "maxlestage@icloud.com"
           if git merge-base --is-ancestor "$SHA" HEAD; then
             echo "$BRANCH is already in master."
+            echo "deploy=yes" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # master only receives dev: where both changed the same lines, dev is right.
           git merge --no-ff --no-edit -X theirs "$SHA" -m "Merge branch '$BRANCH' into master (auto-merge)"
+          # GitHub lets a workflow bring to master only the workflow files a branch still
+          # has. Where the branch has changed them since, its latest CI merges it all.
+          git fetch -q origin "$BRANCH"
+          if ! git diff --quiet HEAD FETCH_HEAD -- .github/workflows; then
+            echo "::notice title=Auto-merge::$BRANCH has newer workflows: left to its latest CI"
+            exit 0
+          fi
           git push origin HEAD:master
+          echo "deploy=yes" >> "$GITHUB_OUTPUT"
           echo "::notice title=Auto-merge::$BRANCH merged into master"
       # A push made with GITHUB_TOKEN starts no workflow: deploy explicitly.
       - name: Deploy master (GitHub Pages)
+        if: steps.merge.outputs.deploy == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -389,6 +389,16 @@ impl Ferro {
         })
     }
 
+    /// Those of another source than Homebrew's catalog, by their full name: only
+    /// Homebrew, which has their formulas, knows whether they have a newer version.
+    pub fn brew_not_followed(&self) -> Result<Vec<String>, Error> {
+        let names = self.brew_place()?.prefix.all().into_iter();
+        Ok(names
+            .map(|package| package.full_name())
+            .filter(|name| name.contains('/'))
+            .collect())
+    }
+
     /// Those Homebrew disabled apart: they can no longer be upgraded.
     pub fn brew_outdated(&self) -> Result<Vec<BrewOutdated>, Error> {
         self.brew_behind(false)
