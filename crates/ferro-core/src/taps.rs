@@ -102,7 +102,6 @@ impl Ferro {
     }
 
     fn describe(&self, tap: Tap) -> Result<TapInfo, Error> {
-        let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name), tap.key.is_some());
         let signature = tap.key.as_ref().map(|key| match self.check(&tap) {
             Ok(verified) => SignatureStatus::Valid(verified),
             Err(error) => SignatureStatus::Invalid {
@@ -110,6 +109,8 @@ impl Ferro {
                 problem: error.to_string(),
             },
         });
+        let delegates = matches!(&signature, Some(SignatureStatus::Valid(v)) if v.delegates());
+        let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name), delegates);
         // A registry whose signature fails is not used: none of its formulas are.
         let usable = !matches!(signature, Some(SignatureStatus::Invalid { .. }))
             && (tap.key.is_some() || !self.config.security.require_signatures);
@@ -499,7 +500,8 @@ impl Ferro {
             self.saw(&tap.name, verified)?;
         }
         self.db.touch_tap(&tap.name)?;
-        Ok(read_registry(&destination, key.is_some()).0.len())
+        let delegates = verified.is_some_and(|verified| verified.delegates());
+        Ok(read_registry(&destination, delegates).0.len())
     }
 
     /// Fetches a Git or archive registry into a staging directory, and checks it.

@@ -118,11 +118,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 None if *add => ferro_core::cosign_registry(directory, key)?,
                 None => ferro_core::sign_registry(directory, key, *days)?,
             };
-            if out.json {
-                out.json(&signed);
-            } else {
-                out.signed(&directory.display().to_string(), &signed);
-            }
+            signed_registry(out, directory, &signed);
             return Ok(ExitCode::SUCCESS);
         }
         Command::Tap {
@@ -153,11 +149,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 under.as_deref(),
                 *days,
             )?;
-            if out.json {
-                out.json(&signed);
-            } else {
-                out.signed(&directory.display().to_string(), &signed);
-            }
+            signed_registry(out, directory, &signed);
             return Ok(ExitCode::SUCCESS);
         }
         Command::Tap {
@@ -1570,11 +1562,14 @@ fn formula(
                 let checked = ferro_formula::load(file)
                     .map_err(|error| error.to_string())
                     .and_then(|formula| match Ferro::formula_place(file, &formula) {
-                        Some(problem) => Err(problem),
-                        None => Ok(formula),
+                        Some((problem, true)) => Err(problem),
+                        place => Ok((formula, place)),
                     });
                 match checked {
-                    Ok(formula) => {
+                    Ok((formula, place)) => {
+                        if let Some((problem, _)) = place {
+                            misplaced(out, &problem);
+                        }
                         let platforms = Ferro::formula_platforms(&formula);
                         // Where each artifact comes from, compared with its repository.
                         let repository = formula.package.repository.as_deref();
@@ -2215,6 +2210,25 @@ fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), 
 /// `linux x86_64`, even on a system FERRO does not support.
 fn ferro_platform_description() -> String {
     format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Says that a registry was signed, and which of its formulas a delegation would leave out.
+fn signed_registry(out: &Output, directory: &std::path::Path, signed: &ferro_core::Verified) {
+    if out.json {
+        out.json(signed);
+    } else {
+        out.signed(&directory.display().to_string(), signed);
+    }
+    for problem in ferro_core::out_of_place(directory) {
+        misplaced(out, &problem);
+    }
+}
+
+/// Says that a formula is not in its place in a registry that does not require it.
+fn misplaced(out: &Output, problem: &str) {
+    out.warning(&format!(
+        "{problem}. It is used as long as the registry delegates no package"
+    ));
 }
 
 /// The keys of a registry as FERRO records them: one key, or `N of key, key…` (all

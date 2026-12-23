@@ -1086,13 +1086,14 @@ fn a_delegated_key_publishes_only_its_packages() {
     assert_eq!(info["formulas"], 3, "{info}");
     let warnings = info["warnings"].to_string();
     assert!(
-        warnings.contains("other-9.9.9.toml is the formula of `other`: not used")
-            && warnings.contains("evil-1.0.0.toml is the formula of `evil`: not used"),
+        warnings.contains(
+            "other-9.9.9.toml is not used: it is the formula of `other` in the directory of `tool`"
+        ) && warnings.contains("evil-1.0.0.toml is not used"),
         "{warnings}"
     );
     let said = text(&world.ferro(&["outdated"]).stderr);
     assert!(
-        said.contains("formula of `other`: not used, the keys of `tool` do not sign for it"),
+        said.contains("Its maintainer has to move it to formulas/other/ and sign again"),
         "{said}"
     );
     let update = world.json(&["update", "d"]);
@@ -1134,14 +1135,44 @@ fn a_delegated_key_publishes_only_its_packages() {
         "{audit}"
     );
 
-    // Without a key there is no delegation to get round: used as it always was.
-    let odd = publish("elsewhere", "odd", "1.0.0");
-    std::fs::create_dir_all(world.dir.path().join("plain/formulas/box")).unwrap();
-    std::fs::copy(odd, world.dir.path().join("plain/formulas/box/odd.toml")).unwrap();
-    let plain = world.dir.path().join("plain");
-    world.ok(&["tap", "add", "plain", plain.to_str().unwrap()]);
-    world.ok(&["install", "odd"]);
-    assert_eq!(world.run_installed("odd"), "odd 1.0.0");
+    // Without a key, or without a delegation, there is nothing to get round: used as it
+    // always was.
+    for signed in [false, true] {
+        let (registry, name) = if signed {
+            ("whole", "odd2")
+        } else {
+            ("plain", "odd")
+        };
+        let odd = publish("elsewhere", name, "1.0.0");
+        let directory = world.dir.path().join(registry);
+        std::fs::create_dir_all(directory.join("formulas/box")).unwrap();
+        std::fs::copy(odd, directory.join("formulas/box/odd.toml")).unwrap();
+        let directory = directory.to_str().unwrap();
+        let mut add = vec!["tap", "add", registry, directory];
+        if signed {
+            let output = world.ferro(&["tap", "sign", directory, "--key", root]);
+            assert!(output.status.success());
+            let said = text(&output.stderr);
+            assert!(
+                said.contains("formulas/box/odd.toml is the formula of `odd2`: it belongs in formulas/odd2/. It is used as long as the registry delegates no package"),
+                "{said}"
+            );
+            add.extend(["--key", &root_public]);
+        }
+        world.ok(&add);
+        let output = world.ferro(&["install", name]);
+        assert!(output.status.success());
+        assert!(!text(&output.stderr).contains("odd.toml"));
+        assert_eq!(world.run_installed(name), format!("{name} 1.0.0"));
+        assert_eq!(world.json(&["update", registry])[0]["formulas"], 1);
+        let info = world.json(&["tap", "info", registry]);
+        assert_eq!(info["formulas"], 1, "{info}");
+        assert_eq!(info["warnings"].as_array().unwrap().len(), 0, "{info}");
+        assert_eq!(
+            world.json(&["audit", name])[0]["notes"],
+            serde_json::json!([])
+        );
+    }
 }
 
 #[test]
@@ -1436,6 +1467,22 @@ fn formulas_are_written_checked_and_digested() {
         std::fs::create_dir_all(formulas.join(name)).unwrap();
         std::fs::copy(&file, formulas.join(name).join("tool.toml")).unwrap();
     }
+    // It has to be once the registry delegates packages, and is said before.
+    let output = world.ferro_in(&formulas, &["formula", "check", "other/tool.toml"]);
+    assert!(output.status.success());
+    assert!(text(&output.stdout).contains("tool 1.2.0 is valid"));
+    let said = text(&output.stderr);
+    assert!(
+        said.contains(
+            "it belongs in formulas/tool/. It is used as long as the registry delegates no package"
+        ),
+        "{said}"
+    );
+    std::fs::write(
+        world.dir.path().join("ferro-registry.toml"),
+        "schema = 1\nversion = 1\nsigned_at = \"\"\nexpires = \"\"\n[[delegation]]\nname = \"team\"\nkey = \"\"\npackages = [\"lib*\"]\n",
+    )
+    .unwrap();
     world.ok_in(&formulas, &["formula", "check", "tool/tool.toml"]);
     world.ok_in(&formulas.join("tool"), &["formula", "check", "tool.toml"]);
     for (directory, named) in [

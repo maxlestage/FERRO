@@ -153,6 +153,7 @@ impl RegistrySet {
         names.sort();
         for name in names {
             let path = directory.join(&name);
+            let mut delegates = false;
             match trust.keys.get(&name) {
                 Some((key, seen)) => match manifest::verify_with(
                     &path,
@@ -161,7 +162,10 @@ impl RegistrySet {
                     trust.delegations.get(&name).unwrap_or(&Default::default()),
                     trust.now,
                 ) {
-                    Ok(verified) => set.verified.push((name.clone(), verified)),
+                    Ok(verified) => {
+                        delegates = verified.delegates();
+                        set.verified.push((name.clone(), verified));
+                    }
                     Err(error) => {
                         set.warnings.push(format!(
                             "registry `{name}` is not used: {error} (`ferro tap verify {name}`)"
@@ -177,7 +181,7 @@ impl RegistrySet {
                 }
                 None => {}
             }
-            let (formulas, warnings) = read_registry(&path, trust.keys.contains_key(&name));
+            let (formulas, warnings) = read_registry(&path, delegates);
             set.warnings.extend(warnings);
             // A local registry named like the official one adds to it.
             match set.registries.iter_mut().find(|r| r.name == name) {
@@ -362,9 +366,10 @@ pub fn is_registry(directory: &Path) -> bool {
 }
 
 /// Whether the formula read in `file` is in its place: `formulas/<package>/<file>.toml`
-/// holds a formula of `<package>`, letter for letter. The manifests of a signed registry
-/// say by directory who signs for what, and a package is installed under the name written
-/// in its formula: a key would otherwise sign for any package. `Err` has the directory.
+/// holds a formula of `<package>`, letter for letter. The manifests of a registry that
+/// delegates packages say by directory who signs for what, and a package is installed under
+/// the name written in its formula: a key would otherwise sign for any package. `Err` has
+/// the directory.
 pub fn in_its_place(file: &Path, formula: &Formula) -> Result<(), String> {
     let directory = file.parent().and_then(Path::file_name).unwrap_or_default();
     if directory == formula.package.name.as_str() {
@@ -375,9 +380,10 @@ pub fn in_its_place(file: &Path, formula: &Formula) -> Result<(), String> {
 }
 
 /// The formulas of the registry in `directory`, and why the others cannot be used. The
-/// formulas of a registry come from here only. When it is `signed`, one that is not
-/// [in its place](in_its_place) is left out; there is nothing to get round in another one.
-pub fn read_registry(directory: &Path, signed: bool) -> (Vec<Formula>, Vec<String>) {
+/// formulas of a registry come from here only. When it `delegates` packages (as its
+/// signature says, [`Verified::delegates`]), one that is not [in its place](in_its_place) is
+/// left out; there is nothing to get round in another one.
+pub fn read_registry(directory: &Path, delegates: bool) -> (Vec<Formula>, Vec<String>) {
     let mut files = Vec::new();
     for package in read_sorted(&directory.join("formulas")) {
         files.extend(
@@ -391,10 +397,10 @@ pub fn read_registry(directory: &Path, signed: bool) -> (Vec<Formula>, Vec<Strin
     for file in files {
         match ferro_formula::load(&file) {
             Ok(formula) => match in_its_place(&file, &formula) {
-                Err(place) if signed => warnings.push(format!(
-                    "{} is the formula of `{}`: not used, the keys of `{place}` do not sign for it",
+                Err(place) if delegates => warnings.push(format!(
+                    "{} is not used: it is the formula of `{name}` in the directory of `{place}`, and this registry delegates packages by directory. Its maintainer has to move it to formulas/{name}/ and sign again",
                     file.display(),
-                    formula.package.name
+                    name = formula.package.name
                 )),
                 _ => formulas.push(formula),
             },
@@ -553,7 +559,7 @@ bin = ["{name}"]
         assert_eq!(found.formula.install.bin, ["rg"]);
     }
 
-    /// The official registry follows the rule of the signed ones.
+    /// The official registry follows the rule of those that delegate packages.
     #[test]
     fn official_formulas_are_in_their_place() {
         let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/official");
@@ -564,12 +570,12 @@ bin = ["{name}"]
 
     /// Places that are not that of a package named `tool`, as close as they may look.
     #[test]
-    fn a_formula_out_of_its_place_is_not_used_when_the_registry_is_signed() {
+    fn a_formula_out_of_its_place_is_not_used_when_the_registry_delegates() {
         let text = |dir: &TempDir| {
             write_formula(dir.path(), "model", "tool", "1.0.0");
             std::fs::read_to_string(dir.path().join("model/formulas/tool/tool-1.0.0.toml")).unwrap()
         };
-        // `Some`: read, then left out; `None`: never read, signed or not.
+        // `Some`: read, then left out; `None`: never read, whatever the registry.
         for (place, left_out) in [
             ("other/tool-1.0.0.toml", Some("other")),
             // A name that begins the same: `tool*` may be delegated.
@@ -599,10 +605,11 @@ bin = ["{name}"]
             assert_eq!(warnings.len(), usize::from(left_out.is_some()), "{place}");
             if let Some(directory) = left_out {
                 // A disk may write an accent another way (macOS).
-                assert!(warnings[0].contains("the formula of `tool`: not used"));
+                assert!(warnings[0].contains("is not used: it is the formula of `tool`"));
+                assert!(warnings[0].contains("move it to formulas/tool/ and sign again"));
                 assert!(!directory.is_ascii() || warnings[0].contains(&format!("`{directory}`")));
             }
-            // Not signed: used as it always was.
+            // Nothing is delegated: used as it always was.
             let (formulas, warnings) = read_registry(&registry, false);
             assert_eq!(formulas.len(), usize::from(left_out.is_some()), "{place}");
             assert!(warnings.is_empty(), "{place}: {warnings:?}");

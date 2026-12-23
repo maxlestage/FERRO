@@ -74,7 +74,7 @@ pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
-pub use ferro_registry::Verified;
+pub use ferro_registry::{Verified, manifest::out_of_place};
 pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};
 pub use plan::{InstallOptions, Plan, PlanStep};
@@ -442,18 +442,25 @@ impl Ferro {
     }
 
     /// What is wrong with the place of a formula file, when it is that of a registry
-    /// (`formulas/<package>/<file>.toml`).
-    pub fn formula_place(file: &Path, formula: &Formula) -> Option<String> {
+    /// (`formulas/<package>/<file>.toml`), and whether that registry delegates packages: the
+    /// formula is not used then.
+    pub fn formula_place(file: &Path, formula: &Formula) -> Option<(String, bool)> {
         // As it is on the disk, from whatever directory it is named.
         let path = file.canonicalize().ok()?;
-        let formulas = path.parent()?.parent()?.file_name()?;
-        if formulas != "formulas" || ferro_registry::in_its_place(&path, formula).is_ok() {
+        let formulas = path.parent()?.parent()?;
+        if formulas.file_name()? != "formulas"
+            || ferro_registry::in_its_place(&path, formula).is_ok()
+        {
             return None;
         }
         let name = &formula.package.name;
-        Some(format!(
+        let problem = format!(
             "{} is the formula of `{name}`: it belongs in formulas/{name}/",
             file.display()
+        );
+        Some((
+            problem,
+            ferro_registry::manifest::delegates(formulas.parent()?),
         ))
     }
 
