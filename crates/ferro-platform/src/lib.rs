@@ -72,6 +72,44 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
+/// Removes a directory and what it holds, the directories that cannot be written included:
+/// a build or a package may leave some (the module cache of Go is made of them). One that
+/// is not there is no error.
+pub fn remove_tree(path: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => make_removable(path),
+    }
+    std::fs::remove_dir_all(path)
+}
+
+/// Gives the user the right to remove what `path` holds: to write its directories, and
+/// nothing else. No link is followed.
+pub fn make_removable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut left = vec![path.to_path_buf()];
+    while let Some(directory) = left.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&directory) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let mode = meta.permissions().mode();
+        if mode & 0o700 != 0o700 {
+            let mode = std::fs::Permissions::from_mode(mode | 0o700);
+            let _ = std::fs::set_permissions(&directory, mode);
+        }
+        let entries = std::fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .flatten();
+        let directories = entries.filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir()));
+        left.extend(directories.map(|entry| entry.path()));
+    }
+}
+
 /// Whether `path` is a file its owner can execute.
 pub fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -105,6 +143,41 @@ mod tests {
         let platform = current_platform().unwrap();
         assert!(Platform::ALL.contains(&platform));
         assert!(describe().contains(platform.arch.as_str()));
+    }
+
+    /// What it holds can be removed by a user who is not root; nothing else changes.
+    #[test]
+    fn closed_directories_are_removed_and_no_link_is_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ferro-remove-{}", std::process::id()));
+        let (tree, other) = (dir.join("tree"), dir.join("other"));
+        let mode = |path: &Path, mode: Option<u32>| {
+            if let Some(mode) = mode {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(path, mode).unwrap();
+            }
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
+        std::fs::create_dir_all(tree.join("a/b")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let file = tree.join("a/b/file");
+        std::fs::write(&file, "x").unwrap();
+        symlink(&other, &tree.join("a/link")).unwrap();
+        for (path, bits) in [(&file, 0o400), (&other, 0o555), (&tree.join("a/b"), 0o500)] {
+            mode(path, Some(bits));
+        }
+        mode(&tree.join("a"), Some(0o000));
+        make_removable(&tree);
+        assert_eq!(mode(&tree.join("a"), None), 0o700);
+        assert_eq!(mode(&tree.join("a/b"), None), 0o700);
+        assert_eq!((mode(&file, None), mode(&other, None)), (0o400, 0o555));
+
+        mode(&tree.join("a/b"), Some(0o500));
+        mode(&tree.join("a"), Some(0o500));
+        remove_tree(&tree).unwrap();
+        assert!(!tree.exists() && other.exists());
+        remove_tree(&tree).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

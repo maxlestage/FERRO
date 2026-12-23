@@ -39,7 +39,12 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   away with it: its sources, its temporary files, its Cargo cache and its home (on
   macOS, also the private temporary directories of the user under `/var/folders`, where
   the developer tools keep their caches). Only `cargo fetch` gets the network, and the
-  proxy variables. Where builds cannot be isolated
+  proxy variables. It runs outside of the source, with nothing the source chooses: no
+  program, toolchain or credential provider of its `.cargo/config.toml` or
+  `rust-toolchain.toml` runs then ([what is taken from
+  them](../formulas/README.md#cargo)). No code of the package has the network, on
+  condition that builds are isolated. FERRO 0.40 and older ran `cargo fetch` in the
+  source: a package could have a program of its own run at that moment. Where builds cannot be isolated
   (Linux without bubblewrap), nothing is built: `build.sandbox` is `required` unless
   you choose `auto` or `off`.
 - **A build cannot change what another one compiles.** The only thing builds share is
@@ -57,12 +62,17 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   its toolchains (`~/.cargo` and `~/.rustup`, the directories of your `PATH`, the
   certificate files named by `SSL_CERT_FILE`, `SSL_CERT_DIR` or `CARGO_HTTP_CAINFO`);
   FERRO's packages and commands; and what you add with `build.readable`. Even there,
-  Cargo's `credentials` and `credentials.toml` are hidden, and `config.toml`, of which
-  the build gets [a copy without any credential](../formulas/README.md#cargo). On Linux the build starts
+  the `credentials` and `config.toml` files of every Cargo home are hidden (the build
+  gets [a copy without any credential](../formulas/README.md#cargo)), and so is your home
+  directory when it is inside one of the system (`/opt/ci`, `/usr/local/ci`), but for its
+  toolchains; when it is `/opt` or `/usr/local` itself, what a dot hides in it
+  (`.ssh`, `.netrc`). When FERRO cannot read the settings of Cargo, everything of its
+  home but the programs and the downloads is hidden. On Linux the build starts
   from an empty root into which these are mounted read-only; on macOS the profile
   denies every read but these (and the metadata, not the content, of the directories
   on the way to them, which resolving a path needs, of the build log the tools write
-  to, and `~/.CFUserTextEncoding`). The build log lists what was readable.
+  to, and `~/.CFUserTextEncoding`). The build log lists what was readable, and what was
+  hidden in it.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
   the previous version; an archive goes through the same safe extraction as packages.

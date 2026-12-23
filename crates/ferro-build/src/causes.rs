@@ -79,6 +79,7 @@ const PATH: u8 = 1;
 const TIME: u8 = 0x10;
 const NAME: u8 = 0x11;
 const ID: u8 = 0x12;
+const ZIP: u8 = 0x13;
 
 /// Explains the difference between two contents, from the records of their builds.
 pub fn explain(
@@ -112,6 +113,12 @@ pub fn explain(
         }
         pair.aside(Cause::Time, TIME, &mut causes, &|data, side| {
             times(data, if side { &windows.1 } else { &windows.0 })
+        });
+        pair.aside(Cause::Time, ZIP, &mut causes, &|data, side| {
+            let window = if side { &windows.1 } else { &windows.0 };
+            let made = |at: &u64| at + 1 >= window.start && *at < window.end;
+            let dates = zip_dates(data).into_iter();
+            dates.filter(|(_, at)| made(at)).map(|d| d.0).collect()
         });
         pair.binary_times(&windows, &mut causes);
     }
@@ -164,7 +171,7 @@ impl Pair {
         let (mine, theirs) = (texts(&self.first, &one), texts(&self.second, &other));
         // Each has its counterpart, written the same way: otherwise nothing says that
         // what is in one file stands for what is in the other.
-        let alike = |(a, b): (&Vec<u8>, &Vec<u8>)| cause != Cause::Time || shape(a) == shape(b);
+        let alike = |(a, b): (&Vec<u8>, &Vec<u8>)| marker != TIME || shape(a) == shape(b);
         if mine == theirs || mine.len() != theirs.len() || !mine.iter().zip(&theirs).all(alike) {
             return;
         }
@@ -319,6 +326,45 @@ pub(crate) fn dates(day: u64) -> Vec<String> {
     ]
 }
 
+/// The dates of the files in a `.zip` and all that is one (`.jar`, `.whl`…): where they
+/// are, and the seconds since the Unix epoch, to two seconds, when the clock of the build
+/// is that of Greenwich, as FERRO's builds are told.
+pub(crate) fn zip_dates(data: &[u8]) -> Vec<(Range<usize>, u64)> {
+    // Of a file, then of its entry in the list at the end.
+    let heads: [(&[u8], usize); 2] = [(b"PK\x03\x04", 10), (b"PK\x01\x02", 12)];
+    let mut found: Vec<(Range<usize>, u64)> = Vec::new();
+    for (head, offset) in heads {
+        for place in places(data, head) {
+            let start = place.start + offset;
+            let Some(value) = word(data, start) else {
+                continue;
+            };
+            let bits = |from: u32, count: u32| (value >> from) as u64 & ((1 << count) - 1);
+            let (seconds, minutes, hours) = (bits(0, 5) * 2, bits(5, 6), bits(11, 5));
+            let (day, month, year) = (bits(16, 5), bits(21, 4), 1980 + bits(25, 7));
+            if day == 0 || !(1..=12).contains(&month) || hours > 23 || minutes > 59 {
+                continue;
+            }
+            let at = days(year, month, day) * 86_400 + hours * 3_600 + minutes * 60 + seconds;
+            found.push((start..start + 4, at));
+        }
+    }
+    found.sort_by_key(|(range, _)| range.start);
+    found.dedup_by(|b, a| b.0.start < a.0.end);
+    found
+}
+
+/// Days from the Unix epoch to a date after it.
+fn days(year: u64, month: u64, day: u64) -> u64 {
+    // Years that begin in March: the day that is not always there comes last.
+    let (year, month) = match month {
+        1 | 2 => (year - 1, month + 9),
+        _ => (year, month - 3),
+    };
+    let leap = year / 4 - year / 100 + year / 400;
+    year * 365 + leap + (month * 153 + 2) / 5 + day - 1 - 719_468
+}
+
 /// The moments of a build written as text: seconds since 1970, times of the day, dates.
 pub(crate) fn times(data: &[u8], window: &Window) -> Vec<Range<usize>> {
     let mut found = Vec::new();
@@ -390,15 +436,20 @@ pub(crate) fn times(data: &[u8], window: &Window) -> Vec<Range<usize>> {
             }
             _ => None,
         };
-        // Its fraction goes with it.
+        // The fraction of its seconds goes with it, when it is surely one: after a comma,
+        // or in any number of digits, it may be the value that follows in a list.
         if let Some(stop) = moment
-            && matches!(data.get(stop), Some(b'.' | b','))
+            && stop != end + 3
+            && let Some(separator @ (b'.' | b',')) = data.get(stop)
         {
             let digits = data[stop + 1..]
                 .iter()
                 .take_while(|b| b.is_ascii_digit())
                 .count();
-            if digits > 0 {
+            if match separator {
+                b'.' => [3, 6, 7, 9].contains(&digits),
+                _ => length == 2 && [3, 6, 9].contains(&digits),
+            } {
                 moment = Some(stop + 1 + digits);
             }
         }
@@ -678,7 +729,13 @@ mod tests {
             ("in /tmp/one/src", "in /tmp/two-b/src", &[Cause::Path][..]),
             ("at 16:24:06", "at 16:25:07", &[Cause::Time]),
             ("at 16:24", "at 16:25", &[Cause::Time]),
-            ("at 16:24:06.123", "at 16:25:07.99", &[Cause::Time]),
+            ("at 16:24:06.123", "at 16:25:07.994", &[Cause::Time]),
+            ("16:24:06,123 x", "16:25:07,994 x", &[Cause::Time]),
+            (
+                "t=1798043046.1234567",
+                "t=1798043107.123456",
+                &[Cause::Time],
+            ),
             ("20261223T162406Z", "20261223T162507Z", &[Cause::Time]),
             ("20261223162406", "20261223162507", &[Cause::Time]),
             ("t=1798043046;", "t=1798043107;", &[Cause::Time]),
@@ -714,6 +771,33 @@ mod tests {
             explained(&binary(NOON + 1), &binary(NOON + 61)),
             proved(&[Cause::Time])
         );
+    }
+
+    /// The dates of a `.zip`: 23 December 2026, 16:24:06, then a minute later.
+    #[test]
+    fn the_dates_in_an_archive_are_those_of_its_build() {
+        let zip = |minutes: u32, name: &str| {
+            let date = (46 << 25 | 12 << 21 | 23 << 16) | (16 << 11 | minutes << 5 | 3_u32);
+            let mut data = b"PK\x03\x04\x14\0\0\0\0\0".to_vec();
+            data.extend(date.to_le_bytes());
+            data.extend(name.as_bytes());
+            data.extend(b"PK\x01\x02\x14\x03\x14\0\0\0\0\0");
+            data.extend(date.to_le_bytes());
+            data
+        };
+        let dates = zip_dates(&zip(24, "a"));
+        assert_eq!(dates, [(10..14, NOON + 1), (27..31, NOON + 1)]);
+        assert_eq!(
+            explained(&zip(24, "a"), &zip(25, "a")),
+            proved(&[Cause::Time])
+        );
+        let found = explained(&zip(24, "a"), &zip(25, "b"));
+        assert_eq!((found.causes, found.complete), (vec![Cause::Time], false));
+        // Not the moment of the builds, and an archive that is cut.
+        assert!(!explained(&zip(24, "a"), &zip(40, "a")).complete);
+        assert_eq!(zip_dates(b"PK\x03\x04\x14\0\0\0\0\0\x01\x02"), []);
+        assert_eq!((days(1970, 1, 1), days(2000, 3, 1)), (0, 11_017));
+        assert_eq!(days(2026, 12, 23), NOON / 86_400);
     }
 
     #[test]
@@ -788,6 +872,13 @@ mod tests {
             ),
             // Two moments that are not written the same way.
             (b"at 16:24:06".to_vec(), b"at 1798043107".to_vec()),
+            // A time, then a value of its own.
+            (b"1798043046,48213".to_vec(), b"1798043107,1922".to_vec()),
+            (b"[1798043046,482]".to_vec(), b"[1798043107,192]".to_vec()),
+            (b"1798043046.48213".to_vec(), b"1798043107.1922".to_vec()),
+            (b"16:24,482".to_vec(), b"16:24,192".to_vec()),
+            (b"16:24.482".to_vec(), b"16:25.192".to_vec()),
+            (b"16:24:06,48213".to_vec(), b"16:25:07,1922".to_vec()),
         ] {
             let found = explained(&first, &second);
             let shown = String::from_utf8_lossy(&first).into_owned();

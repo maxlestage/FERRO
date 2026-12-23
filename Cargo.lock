@@ -712,6 +712,7 @@ name = "ferro-build"
 version = "0.40.1"
 dependencies = [
  "ferro-model",
+ "ferro-platform",
  "ferro-security",
  "ferro-testkit",
  "serde",

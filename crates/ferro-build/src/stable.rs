@@ -12,6 +12,9 @@ use crate::Step;
 /// its Cargo cache and its home directory, wherever they are on the disk.
 pub(crate) const SEEN: [&str; 4] = ["/ferro/build", "/ferro/tmp", "/ferro/cargo", "/ferro/home"];
 
+/// Where the step that has the network runs, which is not where the source is.
+pub(crate) const OUTSIDE: &str = "/ferro/fetch";
+
 /// What `rustc` writes in place of these directories, wherever they are. Not the names
 /// above: one of them left in a program is a path nothing replaced, another one
 /// elsewhere, and can be told.

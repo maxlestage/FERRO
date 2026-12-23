@@ -163,8 +163,8 @@ impl Ferro {
                 .flatten()
                 .map(|e| e.path())
                 .filter(|p| {
-                    p.file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with("build-"))
+                    let name = p.file_name().unwrap_or_default().to_string_lossy();
+                    name.starts_with("build-") || name.starts_with("reproduce-")
                 })
                 .collect();
             let bytes = logs.iter().map(|p| size_of(p)).sum();
@@ -183,13 +183,24 @@ impl Ferro {
     /// Removes what the plan shows.
     pub fn clean(&mut self, plan: &CleanPlan) -> Result<Cleaned, Error> {
         let mut freed = 0;
+        // What cannot be removed is said at the end: the rest is, all the same.
+        let mut failed = None;
         // Leftovers and the cache, as `ferro cleanup` does (all of the cache: --deep).
-        let report = self.cleanup(plan.deep, false)?;
-        freed += report.bytes;
+        match self.cleanup(plan.deep, false) {
+            Ok(report) => freed += report.bytes,
+            Err(error @ Error::Io { .. }) => failed = Some(error),
+            Err(error) => return Err(error),
+        }
         // First, what needs no room on the disk to be removed.
         for path in &plan.paths {
-            freed += size_of(path);
-            remove(path)?;
+            let bytes = size_of(path);
+            ferro_platform::make_removable(path);
+            match remove(path) {
+                Ok(()) => freed += bytes,
+                Err(error) => {
+                    failed.get_or_insert(error);
+                }
+            }
         }
         let mut left = plan.left.clone();
         if !plan.orphans.is_empty() {
@@ -201,6 +212,9 @@ impl Ferro {
             }
             left = done.left;
         }
-        Ok(Cleaned { freed, left })
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(Cleaned { freed, left }),
+        }
     }
 }

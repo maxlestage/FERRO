@@ -99,33 +99,11 @@ pub fn write_atomically(path: &Path, content: &[u8]) -> Result<(), BrewError> {
 /// Removes a file, a link or a whole directory; nothing there is fine.
 pub fn remove_any(path: &Path) -> io::Result<()> {
     match path.symlink_metadata() {
-        Ok(meta) if meta.is_dir() => remove_tree(path),
+        Ok(meta) if meta.is_dir() => ferro_platform::remove_tree(path),
         Ok(_) => fs::remove_file(path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
-}
-
-/// Removes a directory, those inside it that cannot be written included (some
-/// packages have them).
-fn remove_tree(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    if fs::remove_dir_all(path).is_ok() {
-        return Ok(());
-    }
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        if let Ok(meta) = fs::symlink_metadata(&dir) {
-            let mode = meta.permissions().mode();
-            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(mode | 0o700));
-        }
-        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                stack.push(entry.path());
-            }
-        }
-    }
-    fs::remove_dir_all(path)
 }
 
 /// Copies the content of a file. A new file gets the mode of the source, as far as the

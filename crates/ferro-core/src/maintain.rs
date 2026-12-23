@@ -295,7 +295,8 @@ impl Ferro {
 
     /// Removes what is left of interrupted operations (staging directories, partial
     /// downloads), closes them in the history, and the cached artifacts no installed
-    /// package uses (`all`: every cached artifact). Nothing changes with `dry_run`.
+    /// package uses (`all`: every cached artifact). Nothing changes with `dry_run`. What
+    /// cannot be removed is an error, given at the end: the rest is removed all the same.
     pub fn cleanup(&mut self, all: bool, dry_run: bool) -> Result<Cleanup, Error> {
         // Holding the lock, no other FERRO has an operation running: whatever is in
         // tmp/ belongs to an operation that died.
@@ -305,6 +306,7 @@ impl Ferro {
             self.lock_to_clean()?;
         }
         let mut report = Cleanup::default();
+        let mut failed = None;
         for (dir, counter) in [
             (self.paths.tmp(), &mut report.leftovers),
             (self.paths.downloads(), &mut report.partial_downloads),
@@ -319,11 +321,16 @@ impl Ferro {
                 {
                     continue;
                 }
-                report.bytes += size_of(&path);
-                *counter += 1;
+                let bytes = size_of(&path);
                 if !dry_run {
-                    remove(&path)?;
+                    ferro_platform::make_removable(&path);
+                    if let Err(error) = remove(&path) {
+                        failed.get_or_insert(error);
+                        continue;
+                    }
                 }
+                report.bytes += bytes;
+                *counter += 1;
             }
         }
         let cache = ArtifactCache::new(self.paths.cache());
@@ -349,7 +356,7 @@ impl Ferro {
             Err(error) => tracing::warn!("the history could not be written: {error}"),
         }
         report.waiting = self.db.interrupted()?.len() as u64;
-        Ok(report)
+        failed.map_or(Ok(report), Err)
     }
 
     /// The artifacts the cache keeps whatever its size: those of the installed

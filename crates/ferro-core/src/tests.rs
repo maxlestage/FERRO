@@ -775,6 +775,32 @@ fn cleanup_makes_room_on_a_full_disk() {
     assert_eq!((report.interrupted, report.waiting), (1, 0));
 }
 
+/// One thing that cannot be removed is said, and does not keep the rest.
+#[test]
+fn cleanup_goes_on_after_what_it_cannot_remove() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let mut ferro = world.ferro();
+    let paths = ferro.paths().clone();
+    std::fs::write(paths.tmp().join("leftover"), "12345").unwrap();
+    let partial = paths.downloads().join("abc.part");
+    std::fs::write(&partial, "123").unwrap();
+    let rights = |mode| {
+        std::fs::set_permissions(paths.tmp(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    rights(0o500);
+    // Whoever has every right (root) cannot be refused.
+    let refused = std::fs::write(paths.tmp().join("probe"), "").is_err();
+    let done = ferro.cleanup(false, false);
+    rights(0o700);
+    assert!(!partial.exists());
+    if refused {
+        let error = done.unwrap_err().to_string();
+        assert!(error.contains("leftover"), "{error}");
+        assert_eq!(ferro.cleanup(false, false).unwrap().leftovers, 1);
+    }
+}
+
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
     let world = World::new();
