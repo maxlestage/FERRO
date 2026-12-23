@@ -183,7 +183,7 @@ pub fn plain_start(before: &str, names: &[String]) -> bool {
 /// The version of a tag of the project; `Err` when it is one of a part of it.
 pub fn of_tag(text: &str, project: &str, names: &[String]) -> Option<Result<String, String>> {
     let (before, version) = tag(text, project)?;
-    Some(if plain_start(before, names) {
+    Some(if plain_start(before, names) && !is_part(before, names) {
         Ok(version)
     } else {
         Err(version)

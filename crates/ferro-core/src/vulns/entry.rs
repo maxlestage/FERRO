@@ -208,10 +208,18 @@ impl Span {
     }
 }
 
-/// How many numbers two versions start with in common: 2 for `9.0.125` and `9.0.72`.
+/// How many numbers two versions start with in common: 2 for `9.0.125` and `9.0.72`, 3
+/// for `1.3.9b` and `1.3.9g`.
 fn shared(a: &str, b: &str) -> usize {
+    let number = |part: &str| {
+        let digits = first(part).len();
+        let letters = &part[digits..];
+        let patch = letters.len() <= 2 && letters.bytes().all(|b| b.is_ascii_lowercase());
+        part[..if patch { digits } else { part.len() }].to_owned()
+    };
+    let same = |a: &str, b: &str| a == b || (!number(a).is_empty() && number(a) == number(b));
     let (a, b) = (a.split(['.', '-']), b.split(['.', '-']));
-    a.zip(b).take_while(|(a, b)| a == b).count()
+    a.zip(b).take_while(|(a, b)| same(a, b)).count()
 }
 
 /// What the entries about a vulnerability say of the ends of the branches.

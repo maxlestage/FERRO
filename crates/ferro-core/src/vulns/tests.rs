@@ -724,6 +724,44 @@ fn a_list_of_several_repositories_is_not_of_each() {
 }
 
 #[test]
+fn a_tag_of_another_part_of_the_repository_is_not_of_this_one() {
+    // The daemon has its own numbers: 2.3.5 of it is not that of the client.
+    let miniupnp = project("https://github.com/miniupnp/miniupnp");
+    let raw = json!({
+        "id": "CVE-2026-110656",
+        "affected": [{
+            "ranges": [{ "type": "GIT", "repo": "https://github.com/miniupnp/miniupnp",
+                "database_specific": { "extracted_events": [{ "source": "AFFECTED_FIELD",
+                    "range": [{ "introduced": "0" }, { "last_affected": "2.3.3" }] }] } }],
+            "versions": ["miniupnpd_2_3_5", "miniupnpc_2_3_3"],
+        }],
+    });
+    let entry = read(&raw, &miniupnp).unwrap();
+    for (version, expected) in [("2.3.3", IN), ("2.3.5", UNKNOWN), ("2.3.6", OUT)] {
+        assert_eq!(verdict(&entry, version), expected, "{version}");
+    }
+}
+
+#[test]
+fn a_letter_is_a_correction_of_its_branch() {
+    // ProFTPD: "before 1.3.10", and corrected in 1.3.9b.
+    let raw = json!({
+        "id": "CVE-2026-53994",
+        "affected": [{
+            "ranges": [{ "type": "GIT", "repo": "https://github.com/a/b",
+                "database_specific": { "extracted_events": [{ "source": "CPE_RANGE",
+                    "range": [{ "introduced": "0" }, { "fixed": "1.3.9b" }] }] } }],
+            "database_specific": { "unresolved_ranges": [{ "source": "AFFECTED_FIELD",
+                "extracted_events": [{ "fixed": "1.3.10" }] }] },
+        }],
+    });
+    let entry = read(&raw, &project("https://github.com/a/b")).unwrap();
+    for (version, expected) in [("1.3.9a", IN), ("1.3.9b", OUT), ("1.3.9g", OUT)] {
+        assert_eq!(verdict(&entry, version), expected, "{version}");
+    }
+}
+
+#[test]
 fn an_identifier_needs_no_digit() {
     let openclaw = Project::new("npm", "openclaw");
     let entry = bounded("GHSA-hwpq-rrpf-pgcq", &openclaw);
