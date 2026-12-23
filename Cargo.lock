@@ -678,6 +678,7 @@ dependencies = [
  "base64",
  "ecdsa",
  "ed25519-dalek",
+ "ferro-testkit",
  "p256",
  "p384",
  "serde",
@@ -922,9 +923,12 @@ dependencies = [
 name = "ferro-testkit"
 version = "0.40.0"
 dependencies = [
+ "base64",
  "ferro-security",
  "flate2",
  "liblzma",
+ "p256",
+ "serde_json",
  "tar",
  "zip",
 ]

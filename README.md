@@ -137,7 +137,7 @@ Every command and option: [docs/commands](docs/commands/README.md). Writing a fo
 | Folder | Content |
 |---|---|
 | [`crates/`](crates) | The package manager: 22 crates, one per responsibility ([architecture](docs/architecture/README.md)) |
-| [`registry/official/`](registry/official) | The official formulas, embedded in the binary |
+| [`registry/official/`](registry/official) | The official formulas, embedded in the binary and published between two versions |
 | [`docs/`](docs/README.md) | Commands, formulas, architecture, security, development |
 | [`site/`](site) | The website, written in Rust only with [Paquets](https://github.com/maxlestage/Paquets), and its interactive demo ([egui](https://github.com/emilk/egui)) |
 

@@ -61,6 +61,45 @@ impl Signer {
                 .strip_prefix(&self.workflow)
                 .is_some_and(|branch| self.branches.iter().any(|b| b == branch))
     }
+
+    /// The attestation, among those of `bundle`, that this signer made of these very bytes
+    /// under this name: a file of FERRO is not taken for another one. Why there is none
+    /// otherwise.
+    pub(crate) fn attested(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        bundle: &str,
+        trust: &TrustRoot,
+    ) -> Result<Attestation, String> {
+        let (verified, problems) = ferro_attest::verify_all(bundle, &Digests::of(bytes), trust)
+            .map_err(|e| e.to_string())?;
+        let mut made = verified.iter().filter(|a| self.made(a)).peekable();
+        if made.peek().is_none() {
+            return Err(match (verified.first(), problems.first()) {
+                (Some(other), _) => {
+                    format!(
+                        "it is signed by {other}, not by the CI of {}",
+                        self.repository
+                    )
+                }
+                (None, Some(problem)) => problem.to_string(),
+                (None, None) => "the bundle holds no signature".to_owned(),
+            });
+        }
+        let mut subjects = Vec::new();
+        for attestation in made {
+            let subject = attestation.subject.as_deref();
+            if subject == Some(name) {
+                return Ok(attestation.clone());
+            }
+            subjects.push(subject.unwrap_or("a file without a name"));
+        }
+        Err(format!(
+            "it was signed as {}, not as {name}",
+            subjects.join(", ")
+        ))
+    }
 }
 
 /// What is published for this machine (`<archive>.json`, next to the archive).
@@ -215,6 +254,16 @@ impl Ferro {
         signer: &Signer,
         target: &Path,
     ) -> Result<SelfUpdated, Error> {
+        self.self_update_trusting(published, signer, &TrustRoot::sigstore(), target)
+    }
+
+    pub(crate) fn self_update_trusting(
+        &self,
+        published: &Published,
+        signer: &Signer,
+        trust: &TrustRoot,
+        target: &Path,
+    ) -> Result<SelfUpdated, Error> {
         let downloader = self.downloader()?;
         let work = self
             .paths
@@ -268,22 +317,13 @@ impl Ferro {
             let bytes = std::fs::read(&archive).map_err(|e| io("read", &archive, e))?;
             let text =
                 std::fs::read_to_string(&bundle_file).map_err(|e| io("read", &bundle_file, e))?;
-            let (verified, problems) =
-                ferro_attest::verify_all(&text, &Digests::of(&bytes), &TrustRoot::sigstore())
-                    .map_err(|e| failed(format!("its signature: {e}")))?;
-            let Some(attestation) = verified.iter().find(|a| signer.made(a)).cloned() else {
-                let why = match (verified.first(), problems.first()) {
-                    (Some(other), _) => format!(
-                        "it is signed by {other}, not by the CI of {}",
-                        signer.repository
-                    ),
-                    (None, Some(problem)) => problem.to_string(),
-                    (None, None) => "the bundle holds no signature".to_owned(),
-                };
-                return Err(failed(format!(
-                    "its signature is refused: {why}: nothing was replaced"
-                )));
-            };
+            let attestation = signer
+                .attested(&published.archive, &bytes, &text, trust)
+                .map_err(|why| {
+                    failed(format!(
+                        "its signature is refused: {why}: nothing was replaced"
+                    ))
+                })?;
 
             // 3. It runs here, and is the version announced.
             let unpacked = work.join("unpacked");
@@ -401,6 +441,7 @@ mod tests {
             runner: None,
             run: None,
             predicate: None,
+            subject: None,
             logged_at: 0,
             log_index: 0,
         }

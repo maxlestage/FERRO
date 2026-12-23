@@ -15,7 +15,7 @@ understood, tested and replaced on its own.
 | `ferro-project` | The versions a directory asks for: `ferro.toml` found from a directory upward, read and written; which installed version answers; the commands to put on the `PATH`; what the shell hook says. Files and links only: no database, no registry |
 | `ferro-db` | The local state in SQLite, with schema migrations |
 | `ferro-formula` | Reading and validating formulas (FFM) |
-| `ferro-registry` | Finding formulas: the embedded official registry, local registries; signed manifests (`ferro tap sign`), checked when registries are read |
+| `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
 | `ferro-tui` | `ferro ui`: the interactive interface (ratatui), its state apart from the terminal |
@@ -116,6 +116,11 @@ package Homebrew installed meanwhile, a stray file) stays. An operation that can
 right waits, whole, for the next command, and keeps none of the other packages from
 being changed.
 
+The official catalog that `ferro update` downloads is one archive, never extracted: its
+files are written to the disk, under the name of their SHA-256, beside those in use;
+then `state.json`, which names them, is replaced in one step; then the older ones go.
+Whatever is missing or changed when FERRO starts, the embedded catalog is used.
+
 Every committed operation keeps a snapshot of what it changed. `ferro rollback`
 turns it into the opposite operation, run as an ordinary transaction.
 
@@ -130,6 +135,9 @@ possible.
 ├── tools/<key>/           links to the commands of versions a directory asks for, when they
 │                         are not the active ones (made when needed; the shell hook puts
 │                         one ahead of bin/)
+├── catalog/              the official catalog as last downloaded, signed (made when needed):
+│                         <sha256>.tar.gz, <sha256>.sigstore.json, and state.json, which
+│                         says which one is used
 ├── packages/<name>/<version>/
 ├── cache/                verified artifacts, by SHA-256
 ├── downloads/            downloads in progress (*.part resume)

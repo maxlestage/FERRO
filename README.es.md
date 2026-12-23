@@ -138,7 +138,7 @@ fórmula: [docs/formulas](docs/formulas/README.md).
 | Carpeta | Contenido |
 |---|---|
 | [`crates/`](crates) | El gestor de paquetes: 22 crates, una por responsabilidad ([arquitectura](docs/architecture/README.md)) |
-| [`registry/official/`](registry/official) | Las fórmulas oficiales, incluidas en el binario |
+| [`registry/official/`](registry/official) | Las fórmulas oficiales, incluidas en el binario y publicadas entre dos versiones |
 | [`docs/`](docs/README.md) | Comandos, fórmulas, arquitectura, seguridad, desarrollo |
 | [`site/`](site) | El sitio, escrito solo en Rust con [Paquets](https://github.com/maxlestage/Paquets), y su demo interactiva ([egui](https://github.com/emilk/egui)) |
 

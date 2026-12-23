@@ -127,8 +127,8 @@ Not covered:
 - On a full disk, `ferro cleanup` makes room, but `ferro uninstall` has to write in the
   database first.
 - Not tried: macOS, where the requests are others; disks other than ext4 and that FUSE;
-  applications (*casks*), `ferro self update` and the update of a registry, which are
-  written to the disk first too but are not in the script; the services and the steps
+  applications (*casks*), `ferro self update`, the update of a registry and that of the
+  official catalog, which are written to the disk first too but are not in the script; the services and the steps
   after an installation.
 - A disk that says something is written when it is not cannot be helped.
 
@@ -159,6 +159,26 @@ Write `registry/official/formulas/<name>/<name>.toml` (see
 `ferro formula check` and the tests check the formula. The CI installs **every**
 official package on the four platforms, builds from source included, runs its test
 commands and audits the installation.
+
+### Publishing the catalog
+
+On `dev` and `master`, once the four platforms passed, the CI packages the formulas of the
+commit ([`scripts/catalog.sh`](../../scripts/catalog.sh)), signs the archive as it signs
+the binaries, and tries it with the `ferro` of the same run
+([`scripts/catalog-check.sh`](../../scripts/catalog-check.sh)): taken as it is, refused
+without its signature or with the binary in its place. It is published with the binaries. If
+this job fails, the rest is published without it: every FERRO keeps the catalog it has.
+
+Its number is that of the run, times 100, plus the attempt; the binaries of a run embed the
+number of the run times 100. Runs are counted for all branches together, and a run started
+again has a higher attempt, so that it only grows. **If `ci.yml` is renamed**, GitHub counts
+from 1 again: `CATALOG_RUNS_BEFORE`, in that file, must then be at least the last number
+reached (and `ferro self update` and `ferro update` of the versions already out would no
+longer accept anything it signs: they know the name of the file). A `ferro` built anywhere
+else has the number 0, not known.
+
+A catalog is not taken any more 45 days after it was made; [`catalog.yml`](../../.github/workflows/catalog.yml)
+starts the CI on Mondays when three weeks of them are left, if nothing else did.
 
 ### The official catalog
 

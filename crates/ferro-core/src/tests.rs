@@ -3449,7 +3449,7 @@ fn self_update_refuses_a_binary_without_the_signature_of_ferros_ci() {
         "nothing replaced"
     );
 
-    // The signer accepted: the archive is then opened (this one holds no ferro).
+    // The signer accepted, but for another file.
     let sigstore_js = crate::Signer {
         repository: "https://github.com/sigstore/sigstore-js".to_owned(),
         workflow:
@@ -3459,6 +3459,33 @@ fn self_update_refuses_a_binary_without_the_signature_of_ferros_ci() {
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
     };
     let error = update(Some(NPM_ATTESTATIONS), &sigstore_js);
+    assert!(error.contains("it was signed as pkg:npm/"), "{error}");
+
+    // Signed by the CI of FERRO: the catalog is not taken for a binary; under the name
+    // of the binary, the archive is then opened (this one holds no ferro).
+    let sigstore = ferro_testkit::Sigstore::new(1);
+    let trust = ferro_attest::TrustRoot::parse(&sigstore.trusted_root()).unwrap();
+    let ci = ferro_testkit::Workflow {
+        repository: "https://github.com/maxlestage/FERRO".to_owned(),
+        path: ".github/workflows/ci.yml".to_owned(),
+        branch: "dev".to_owned(),
+    };
+    let update = |name: &str| {
+        let bundle = sigstore.attest(name, NPM_TARBALL, &ci);
+        let base = publish_ferro(&world, &ferro, "999.0.0", NPM_TARBALL, Some(&bundle));
+        let found = ferro.self_check(&[base]).unwrap();
+        let signer = crate::Signer::default();
+        ferro
+            .self_update_trusting(&found.published, &signer, &trust, &target)
+            .unwrap_err()
+            .to_string()
+    };
+    let error = update("ferro-catalog.tar.gz");
+    assert!(
+        error.contains("it was signed as ferro-catalog.tar.gz, not as ferro-"),
+        "{error}"
+    );
+    let error = update(&ferro.self_archive());
     assert!(error.contains("does not hold the ferro binary"), "{error}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "in use");
 }

@@ -20,7 +20,7 @@ ferro cleanup                 # remove leftovers and unused cached files
 ferro cache info              # the cache of downloaded artifacts
 ferro tap add community https://example.org/registry.git   # add a registry
 ferro tap add community https://example.org/registry.git --key ed25519:…   # a signed one
-ferro update                  # refresh the registries
+ferro update                  # refresh the official catalog and the registries
 ferro bundle export           # write the environment to Ferrofile.toml
 ferro bundle import           # reproduce it, elsewhere
 ferro profile create research  # an isolated environment: its own packages, settings, registries, services
@@ -398,7 +398,9 @@ before it is added, before a refresh replaces it, and each time FERRO reads it:
 `ferro tap verify <name>` checks it now and shows the keys that signed it, the
 version, the date of signing and the expiry. With `ferro config set security.require_signatures true`,
 registries without a key are not used at all, and `tap add` asks for `--key`. The
-official registry is part of the `ferro` binary: it is as trustworthy as the binary.
+official registry needs no key: the catalog embedded in `ferro` is as trustworthy as the
+binary, and the one [`ferro update`](#the-official-catalog) downloads is signed as the
+binary is. `ferro tap verify official` checks the file and its signature now.
 
 To publish a signed registry:
 
@@ -523,11 +525,44 @@ overwrites one), and prints its public key, `ed25519:` and 64 hexadecimal charac
 
 ## `ferro update [registry]`
 
-Refreshes the registries added with `ferro tap add` (all of them, or one): Git and
+Refreshes [the official catalog](#the-official-catalog) and the registries added with
+`ferro tap add` (all of them, or one; `ferro update official` for the first alone): Git and
 archive registries are fetched again, local ones are read again. A registry that
 cannot be refreshed keeps its previous formulas, and the command fails after
-refreshing the others. It then says how many packages can be upgraded. The official
-registry comes with `ferro` itself: it is updated by updating FERRO.
+refreshing the others. It then says how many packages can be upgraded.
+
+### The official catalog
+
+Each `ferro` has the catalog of the day it was built. Between two versions, FERRO's CI
+publishes the catalog alone, next to the binaries (at the addresses of
+[`ferro self update`](#ferro-self-update---check---force---yes), `FERRO_DOWNLOAD_URL`
+included), and `ferro update` takes it if it is newer:
+
+```
+$ ferro update
+Refreshing the registries...
+✓ official     123 formula(s), published on 2026-12-23
+```
+
+It takes the place of the whole embedded catalog, once
+[everything that is checked](../security/README.md#what-is-verified-today) holds. If anything
+fails (no network, a signature that is not the one of FERRO's CI, an older catalog), the
+one in use stays, `ferro update` says why and goes on: this alone never makes it fail.
+`ferro self update` brings a `ferro` with its own catalog, which is used if it is newer.
+
+A formula written for a newer FERRO is not guessed at: another version of the package that
+this one can read is used, or the embedded one, and `ferro update`, `ferro tap info
+official` and `ferro doctor` name it.
+
+`ferro tap info official` tells which catalog is in use, its number, its date and where it
+comes from. It is kept in `~/.ferro/catalog/`: without that directory, the embedded one is
+used again. The setting `registry.official` chooses:
+
+| `registry.official` | |
+|---|---|
+| `auto` (default) | The newer of the two. A `ferro` that FERRO's CI did not build (`cargo install`, for instance) does not know how old its own is: it uses it, and asks for nothing |
+| `published` | The one published, for these too: it is taken as newer than the one embedded |
+| `embedded` | The one embedded: `ferro update` asks for nothing |
 
 ## `ferro bundle`
 
@@ -1468,6 +1503,7 @@ ferro config path
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
 | `homebrew.bottles` | Homebrew's | Where its compiled packages are downloaded from |
+| `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
@@ -1566,7 +1602,8 @@ formula is left as it was and the reason is shown. `--check` only says which for
 release. A formula published anywhere else is left as it is. The CI runs
 it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
 the packages that changed are installed and run, then committed to `dev`, whose CI
-tests the four platforms before the new catalog reaches `master`.
+tests the four platforms before the new catalog reaches `master` and is published for
+[`ferro update`](#the-official-catalog).
 
 ## `ferro self update [--check] [--force] [--yes]`
 
@@ -1615,7 +1652,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | Variable | Effect |
 |---|---|
 | `FERRO_HOME` | The directory FERRO uses, instead of `~/.ferro` |
-| `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of GitHub Pages and its mirror |
+| `FERRO_DOWNLOAD_URL` | Where `ferro self update` and `install.sh` download FERRO, and `ferro update` the official catalog, instead of GitHub Pages and its mirror |
 | `FERRO_HOMEBREW` | `0`: without the packages of Homebrew, as `homebrew.enabled = false` |
 | `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global` |
 | `SOURCE_DATE_EPOCH` | The date `ferro sbom` writes instead of now (seconds since 1970) |

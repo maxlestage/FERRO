@@ -44,6 +44,9 @@ pub struct TapInfo {
     /// For a signed registry: whether its signature holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<SignatureStatus>,
+    /// For the official registry: which catalog is in use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub official: Option<crate::Official>,
 }
 
 /// The signature of a signed registry, as checked now.
@@ -62,6 +65,12 @@ pub struct TapUpdate {
     /// Formulas after the refresh; `None` when it failed.
     pub formulas: Option<usize>,
     pub error: Option<String>,
+    /// The date of the published catalog in use, for the official registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    /// What else is to know: it did not fail.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 impl Ferro {
@@ -77,11 +86,16 @@ impl Ferro {
             .iter()
             .find(|(name, _)| *name == OFFICIAL_REGISTRY)
             .map_or(0, |(_, count)| *count);
+        let official = self.official();
+        let source = match (&official.source, official.version) {
+            (Some(source), Some(version)) => format!("{source}, catalog {version}"),
+            _ => format!("built into ferro {}", crate::VERSION),
+        };
         let mut taps = vec![TapInfo {
             tap: Tap {
                 name: OFFICIAL_REGISTRY.to_owned(),
                 kind: TapKind::Embedded,
-                source: format!("built into ferro {}", crate::VERSION),
+                source,
                 added_at: 0,
                 updated_at: 0,
                 key: None,
@@ -94,6 +108,7 @@ impl Ferro {
             warnings: Vec::new(),
             installed: self.db.installed_from(OFFICIAL_REGISTRY)?,
             signature: None,
+            official: Some(official),
         }];
         for tap in self.db.taps()? {
             taps.push(self.describe(tap)?);
@@ -118,6 +133,7 @@ impl Ferro {
             formulas: if usable { formulas.len() } else { 0 },
             warnings,
             signature,
+            official: None,
             tap,
         })
     }
@@ -407,8 +423,9 @@ impl Ferro {
         Ok(tap)
     }
 
-    /// Refreshes the registries (`name`, or all of them). A registry that cannot be
-    /// refreshed keeps its previous formulas; the others are refreshed anyway.
+    /// Refreshes the registries (`name`, or all of them), the official one included. A
+    /// registry that cannot be refreshed keeps its previous formulas; the others are
+    /// refreshed anyway.
     pub fn update(&mut self, name: Option<&str>) -> Result<Vec<TapUpdate>, Error> {
         self.lock()?;
         let taps: Vec<Tap> = match name {
@@ -420,7 +437,9 @@ impl Ferro {
             ],
             None => self.db.taps()?,
         };
-        let mut report = Vec::new();
+        let official = name.is_none_or(|name| name == OFFICIAL_REGISTRY);
+        let official = official.then(|| self.update_official()).flatten();
+        let mut report = Vec::from_iter(official);
         for tap in taps {
             let result = self.refresh(&tap);
             report.push(match result {
@@ -429,12 +448,16 @@ impl Ferro {
                     kind: tap.kind,
                     formulas: Some(formulas),
                     error: None,
+                    created: None,
+                    notes: Vec::new(),
                 },
                 Err(error) => TapUpdate {
                     name: tap.name,
                     kind: tap.kind,
                     formulas: None,
                     error: Some(error.to_string()),
+                    created: None,
+                    notes: Vec::new(),
                 },
             });
         }
