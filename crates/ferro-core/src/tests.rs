@@ -2197,6 +2197,80 @@ fn delegated_packages_are_trusted_through_the_root_keys() {
     assert!(error.contains("older than version 2"), "{error}");
 }
 
+/// A registry `mine` in the test's directory whose `lib*` packages are delegated to `team`,
+/// with `tool` and `libz` 1.0.0. Its directory, the keys and their public parts.
+fn delegated_registry(world: &World) -> (PathBuf, [PathBuf; 2], [String; 2]) {
+    let keys = ["root.key", "team.key"].map(|name| world.dir.path().join(name));
+    let public = [0, 1].map(|i: usize| generate_key(&keys[i]).unwrap().to_string());
+    let directory = world.dir.path().join("mine");
+    for name in ["tool", "libz"] {
+        publish_mine(world, name, "1.0.0");
+    }
+    let lib = ["lib*".to_owned()];
+    let to = Some(public[1].as_str());
+    delegate_registry(&directory, &keys[0], "team", to, &lib, None, 30).unwrap();
+    sign_delegation(&directory, &keys[1], "team", 30).unwrap();
+    (directory, keys, public)
+}
+
+fn publish_mine(world: &World, name: &str, version: &str) -> PathBuf {
+    publish_tool(&world.server, world.dir.path(), "mine", name, version, &[])
+}
+
+#[test]
+fn checking_a_registry_notes_its_delegated_versions() {
+    let world = World::new();
+    let (directory, [_, team], [root_public, _]) = delegated_registry(&world);
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    assert_eq!(ferro.db.delegation_versions("mine").unwrap()["team"], 1);
+    sign_delegation(&directory, &team, "team", 30).unwrap();
+    ferro.tap_verify("mine").unwrap();
+    assert_eq!(ferro.db.delegation_versions("mine").unwrap()["team"], 2);
+}
+
+/// Stopped or failing before the new copy of a registry is in place, FERRO goes on with
+/// the one it has; stopped right after, with the new one.
+#[test]
+fn a_refresh_that_stops_leaves_a_registry_that_is_used() {
+    let world = World::new();
+    let key_file = world.dir.path().join("signing.key");
+    let public = generate_key(&key_file).unwrap().to_string();
+    let formula = |version: &str| served_formula(&world, "tool", version);
+    let (v1, v2) = (formula("1.0.0"), formula("2.0.0"));
+    let first = signed_archive(&world, &key_file, "v1", &[("tool/1.toml", v1.clone())]);
+    let both = [("tool/1.toml", v1), ("tool/2.toml", v2)];
+    let second = signed_archive(&world, &key_file, "v2", &both);
+    let url = world.server.serve("/registry.tar.gz", first);
+    let mut ferro = world.ferro();
+    ferro.tap_add("community", &url, Some(&public)).unwrap();
+    let seen = |ferro: &Ferro| ferro.db.tap("community").unwrap().unwrap().signed_version;
+
+    // The copy cannot be put in place.
+    world.server.serve("/registry.tar.gz", second);
+    let registries = ferro.paths().registries();
+    let aside = world.dir.path().join("aside");
+    std::fs::rename(&registries, &aside).unwrap();
+    let report = ferro.update(Some("community")).unwrap();
+    assert!(report[0].error.is_some(), "{report:?}");
+    assert_eq!(seen(&ferro), 1);
+    std::fs::rename(&aside, &registries).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    assert_eq!(package_names(&ferro, "community").len(), 1);
+    drop(ferro);
+
+    // It is in place, and its version is not recorded.
+    let new = world.dir.path().join("signed-v2");
+    std::fs::remove_dir_all(registries.join("community")).unwrap();
+    std::fs::rename(new, registries.join("community")).unwrap();
+    let ferro = world.ferro();
+    assert_eq!(package_names(&ferro, "community").len(), 2);
+    assert_eq!(seen(&ferro), 2);
+}
+
 #[test]
 fn profiles_are_saved_made_current_and_removed() {
     let world = World::new();
