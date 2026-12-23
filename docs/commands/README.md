@@ -874,6 +874,10 @@ command says that its packages were not looked at (`other_homebrews`).
   read, and all of it leaves the version out: it comes at or after a correction of its
   own branch (`corrected_in`), or before the start the project itself gives
   (`before_start`). That a version is in no list proves nothing.
+  When a project corrects its branches apart, a version of a branch its entry does not
+  name is not said to be free of the vulnerability, even when it comes after all the
+  corrections given: some entries forget a branch. Django corrected CVE-2026-15830 in
+  5.2.18, 6.0.9 and 6.1.2, and its entry leaves the last one out.
 - Else it is **unknown** (`undecided`), for one of these reasons:
 
 | Reason in `--json` | What it means |

@@ -1094,6 +1094,53 @@ fn a_correction_of_another_branch_corrects_nothing() {
 }
 
 #[test]
+fn the_first_version_of_a_branch_is_not_a_correction_of_the_one_before() {
+    // Django corrected it in 6.0.9 and 6.1.2, and its entry forgets the second: 6.1 is
+    // the first version of 6.1, not a version of 6 that comes after 6.0.9. Another entry,
+    // which corrects 6.0 and 6.1, tells that its branches have two numbers.
+    judged(
+        &["CVE-2026-15830"],
+        "django",
+        "https://github.com/django/django",
+        &[
+            ("6.0.8", before("6.0.9")),
+            ("6.0.9", corrected("6.0.9")),
+            ("6.1", not(Unknown::OtherBranches)),
+            ("6.1.1", not(Unknown::OtherBranches)),
+        ],
+    );
+    // Where the second number is the one of the correction, it stays so, with the zero
+    // Bitnami adds to it.
+    let ends = |ends: [&str; 2]| {
+        let range = |end| json!({ "source": "CPE_RANGE", "range": [{ "fixed": end }] });
+        ranged(ends.map(range).to_vec().into())
+    };
+    for (entry, version) in [
+        (ends(["16.2", "15.6"]), "16.3"),
+        (ends(["16.2.0", "15.6.0"]), "16.3"),
+        (ends(["1.1.1k", "1.1.0l"]), "1.1.1w"),
+    ] {
+        assert_eq!(verdict(&entry, version), OUT, "{version}: {entry:?}");
+    }
+    // A project may have branches of three numbers, and later of two.
+    let both = [
+        ends(["1.0.2u", "1.1.1k"]),
+        ends(["1.1.0l", "1.1.1k"]),
+        ends(["3.0.7", "3.5.9"]),
+    ];
+    let all = Vec::from_iter(&both);
+    let case = Case::new(vec![&both[2]], Branches::of(&all));
+    assert_eq!(case.judge("3.5.10").verdict, OUT);
+    assert_eq!(case.judge("3.6").verdict, UNKNOWN);
+    // Corrected in the first version of a branch, 6.0: of 6.1, nothing is said.
+    let both = [ends(["5.2.9", "6.0"]), ends(["6.0.9", "6.1.2"])];
+    let all = Vec::from_iter(&both);
+    let case = Case::new(vec![&both[0]], Branches::of(&all));
+    assert_eq!(case.judge("6.0").verdict, OUT);
+    assert_eq!(case.judge("6.1").verdict, UNKNOWN);
+}
+
+#[test]
 fn the_last_version_known_to_have_it_does_not_correct_it() {
     // "8.0.35 and prior and 8.2.0 and prior": the second is not said of 8.0.
     judged(

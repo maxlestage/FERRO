@@ -358,6 +358,22 @@ fn branch_of(version: &str) -> Vec<&str> {
     parts
 }
 
+/// How many numbers the branch of a correction has. Not counting zeros at its end:
+/// Bitnami writes 16.5.0 for PostgreSQL 16.5.
+fn depth_of(version: &str) -> usize {
+    let mut short = version;
+    while let Some(start) = short.strip_suffix(".0") {
+        short = start;
+    }
+    branch_of(short).len()
+}
+
+/// All the numbers of a version, then zeros: 6.1 is 6.1.0.
+fn numbers(version: &str) -> impl Iterator<Item = &str> {
+    let numbers = version.split(['.', '-']).map(first);
+    numbers.chain(std::iter::repeat("0"))
+}
+
 /// How a project numbers the branches it corrects apart. A project that corrects 3.0.24
 /// and 3.5.10 of the same vulnerability has branches of two numbers: that 3.0.24 is
 /// corrected says nothing of 3.5.9. One that never does it has a single line, where each
@@ -366,6 +382,9 @@ fn branch_of(version: &str) -> Vec<&str> {
 pub struct Branches {
     /// How many numbers tell them apart; 0: there is a single line.
     numbers: usize,
+    /// How many the branch of its latest correction has: 2 for 6.0.9, where 6.1 is the
+    /// first version of a branch, and 1 for 16.2, where 16.1 is a correction.
+    depth: usize,
 }
 
 impl Branches {
@@ -398,16 +417,27 @@ impl Branches {
                 ends.windows(2).map(apart).max().unwrap_or(0)
             })
         });
+        let ends = entries.iter().flat_map(|entry| &entry.statements);
+        let ends = ends.filter(|s| s.voice >= Voice::Nvd && s.of <= Of::Untied);
+        let latest = ends
+            .filter_map(|s| s.until.version())
+            .max_by(|a, b| version::compare(a, b));
         Branches {
             numbers: numbers.max().unwrap_or(0),
+            depth: latest.map_or(0, depth_of),
         }
     }
 
     /// Whether `other` is of the branch of `version`.
     fn same(self, version: &str, other: &str) -> bool {
-        let (own, other) = (branch_of(version), branch_of(other));
+        let (own, theirs) = (branch_of(version), branch_of(other));
         let count = self.numbers.min(own.len());
-        other.len() >= count && own[..count] == other[..count]
+        if theirs.len() < count || own[..count] != theirs[..count] {
+            return false;
+        }
+        // 6.1 has fewer numbers than 6.0.9: its last one is of a branch all the same.
+        let count = self.numbers.min(self.depth.max(depth_of(other)));
+        own.len() >= count || numbers(version).take(count).eq(numbers(other).take(count))
     }
 }
 
