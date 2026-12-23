@@ -1175,6 +1175,47 @@ fn a_delegated_key_publishes_only_its_packages() {
     }
 }
 
+/// A delegation to two keys that both have to sign: the second one adds its signature.
+#[test]
+fn a_delegation_is_signed_with_several_keys() {
+    let world = World::new();
+    let file = |name: &str| world.dir.path().join(format!("{name}.key"));
+    let files = ["root", "ana", "bob"].map(file);
+    let [root, ana, bob] = files.each_ref().map(|file| file.to_str().unwrap());
+    let [root_public, ana_public, bob_public] = [root, ana, bob].map(|file| {
+        let printed = world.ok(&["key", "generate", file]);
+        printed.lines().last().unwrap().to_owned()
+    });
+    publish_tool(&world.server, world.dir.path(), "d", "libz", "1.0.0", &[]);
+    let directory = world.dir.path().join("d");
+    let d = directory.to_str().unwrap();
+    let mut delegate = vec!["tap", "delegate", d, "team", "--packages", "lib*"];
+    delegate.extend(["--to", &ana_public, "--to", &bob_public, "--threshold", "2"]);
+    delegate.extend(["--key", root]);
+    world.ok(&delegate);
+    let sign = ["tap", "sign", d, "--delegation", "team", "--key"];
+    world.ok(&[&sign[..], &[ana]].concat());
+    let add = ["tap", "add", "d", d, "--key", &root_public];
+    let refused = world.fails(&add);
+    assert!(refused.contains("1 of the keys"), "{refused}");
+
+    let manifest = directory.join("delegations/team.toml");
+    let before = std::fs::read_to_string(&manifest).unwrap();
+    let signed = world.ok(&[&sign[..], &[bob, "--add"]].concat());
+    assert!(
+        signed.contains(&bob_public) && signed.contains("version 1"),
+        "{signed}"
+    );
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), before);
+    world.ok(&add);
+    world.ok(&["install", "libz"]);
+    assert_eq!(world.run_installed("libz"), "libz 1.0.0");
+    // Once each, and only the keys it is delegated to.
+    for key in [bob, root] {
+        world.fails(&[&sign[..], &[key, "--add"]].concat());
+    }
+}
+
 #[test]
 fn audit_checks_installed_files() {
     let world = World::new();

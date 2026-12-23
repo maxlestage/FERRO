@@ -114,6 +114,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 },
         } => {
             let signed = match delegation {
+                Some(name) if *add => ferro_core::cosign_delegation(directory, key, name)?,
                 Some(name) => ferro_core::sign_delegation(directory, key, name, *days)?,
                 None if *add => ferro_core::cosign_registry(directory, key)?,
                 None => ferro_core::sign_registry(directory, key, *days)?,
