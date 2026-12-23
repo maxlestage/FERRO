@@ -2,8 +2,9 @@
 //! it is not.
 
 use ferro_cache::ArtifactCache;
-use ferro_model::TransactionStatus;
+use ferro_model::{InstalledPackage, TransactionStatus};
 
+use crate::graph::kept_id;
 use crate::{Ferro, is_inside};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -237,6 +238,7 @@ impl Ferro {
         }
 
         checks.push(self.check_packages());
+        checks.extend(self.check_followed());
         checks.extend(self.diagnose());
 
         // An operation that never finished: FERRO was interrupted.
@@ -393,6 +395,15 @@ impl Ferro {
         checks
     }
 
+    /// The packages that get no newer version any more, if any.
+    fn check_followed(&self) -> Option<Check> {
+        let unfollowed = self.unfollowed().unwrap_or_default();
+        (!unfollowed.is_empty()).then(|| {
+            let detail = crate::Unfollowed::lines(&unfollowed).join("; ");
+            Check::new("followed", Status::Warning, detail)
+        })
+    }
+
     /// Every installed package has its files, and every command leads to them.
     fn check_packages(&self) -> Check {
         let packages = match self.db.all_installed() {
@@ -404,12 +415,25 @@ impl Ferro {
             Err(error) => return Check::new("packages", Status::Failure, error.to_string()),
         };
         let mut problems = Vec::new();
-        let mut broken: Vec<String> = Vec::new();
-        for package in packages.iter().chain(&kept) {
+        let mut broken: Vec<&InstalledPackage> = Vec::new();
+        for (at, package) in packages.iter().chain(&kept).enumerate() {
             let directory = self.paths.package_dir(&package.name, &package.version);
+            let mut damaged = |problem: String| {
+                // A version kept beside is not installed again with the others.
+                if at < packages.len() {
+                    problems.push(format!("{}: {problem}", package.name));
+                    if broken.last().is_none_or(|last| last.name != package.name) {
+                        broken.push(package);
+                    }
+                } else {
+                    let id = kept_id(package);
+                    problems.push(format!(
+                        "{id} (kept beside): {problem} (`ferro uninstall {id}` removes it)"
+                    ));
+                }
+            };
             if !directory.is_dir() {
-                problems.push(format!("{}: its files are missing", package.name));
-                broken.push(package.name.clone());
+                damaged("its files are missing".to_owned());
                 continue;
             }
             // In quarantine, its commands are off the PATH on purpose.
@@ -420,11 +444,7 @@ impl Ferro {
                 let healthy = target.as_ref().is_some_and(|t| is_inside(t, &directory))
                     && ferro_platform::is_executable(&link);
                 if !healthy {
-                    problems.push(format!(
-                        "{}: the command `{command}` is broken",
-                        package.name
-                    ));
-                    broken.push(package.name.clone());
+                    damaged(format!("the command `{command}` is broken"));
                 }
             }
         }
@@ -443,22 +463,23 @@ impl Ferro {
                 },
             )
         } else {
-            broken.sort();
-            broken.dedup();
-            // Versions kept side by side are not reinstalled this way.
-            broken.retain(|name| packages.iter().any(|p| &p.name == name));
-            let check = Check::new(
-                "packages",
-                Status::Failure,
-                format!(
-                    "{} (reinstall with `ferro install --force <package>`)",
-                    problems.join("; ")
-                ),
-            );
-            if broken.is_empty() {
+            let mut detail = problems.join("; ");
+            let (mut again, mut stuck) = (Vec::new(), String::new());
+            for package in broken {
+                match self.put_back(package) {
+                    Ok(_) => again.push(package.name.clone()),
+                    Err(why) => stuck.push_str(&format!("; {}: {why}", package.name)),
+                }
+            }
+            if !again.is_empty() {
+                detail.push_str(" (reinstall with `ferro install --force <package>`)");
+            }
+            detail.push_str(&stuck);
+            let check = Check::new("packages", Status::Failure, detail);
+            if again.is_empty() {
                 check
             } else {
-                check.with(crate::Fix::Reinstall(broken))
+                check.with(crate::Fix::Reinstall(again))
             }
         }
     }

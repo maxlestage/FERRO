@@ -288,10 +288,10 @@ impl Ferro {
             audit.added = unknown(&present, &recorded);
             if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
                 audit.status = Status::Failure;
-                audit.notes.push(format!(
-                    "its files are not those FERRO installed: `ferro install --force {}` puts them back",
-                    package.name
-                ));
+                let (Ok(remedy) | Err(remedy)) = self.put_back(package);
+                audit
+                    .notes
+                    .push(format!("its files are not those FERRO installed: {remedy}"));
             }
         }
 

@@ -105,7 +105,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let nothing = match packages.is_empty() && !out.json && !cli.explain {
                 true => {
                     let plan = ferro.plan_upgrade(&[])?;
-                    plan.steps.is_empty() && plan.held.is_empty()
+                    plan.steps.is_empty() && plan.held.is_empty() && plan.unfollowed.is_empty()
                 }
                 false => false,
             };
@@ -249,8 +249,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             if outdated.is_empty() && casks.is_empty() {
                 return Ok(None);
             }
-            let own = (!ferro.outdated()?.is_empty()).then_some(&cli.command);
-            both(ferro, cli, own, out, |_, out| {
+            let own = !ferro.outdated()?.is_empty() || !ferro.unfollowed()?.is_empty();
+            both(ferro, cli, own.then_some(&cli.command), out, |_, out| {
                 brew::show_outdated(&outdated, &casks, out);
                 Ok(())
             })

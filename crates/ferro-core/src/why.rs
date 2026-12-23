@@ -18,7 +18,8 @@ pub struct Why {
     pub explicit: bool,
     pub pinned: Option<String>,
     pub provenance: Provenance,
-    /// The installed packages that need it directly.
+    /// The installed packages that need it directly; `tool@1.0.0`: a version kept beside
+    /// the one in use.
     pub needed_by: Vec<String>,
     /// Each chain from a package the user asked for down to this one (`git → curl →
     /// openssl`), or from one that nothing needs any more; empty when nothing needs this
@@ -63,7 +64,9 @@ impl Ferro {
                 name: name.to_owned(),
             })
         })?;
-        let graph = graph::own(&packages);
+        let kept = self.db.all_kept()?;
+        let graph = graph::own_with(&packages, &kept);
+        let explicit = |id: &str| graph.package(id).is_some_and(|p| p.explicit);
         let dependents = graph.ways(true);
         let owned = |names: Vec<&str>| -> Vec<String> {
             let names = names.into_iter().filter(|other| *other != name);
@@ -73,7 +76,7 @@ impl Ferro {
         // Chains from the packages asked for down to this one.
         let mut chains = Vec::new();
         let mut path = vec![name.to_owned()];
-        walk_up(name, &dependents, &by_name, &mut path, &mut chains);
+        walk_up(name, &dependents, &explicit, &mut path, &mut chains);
         for chain in &mut chains {
             chain.reverse();
         }
@@ -81,7 +84,7 @@ impl Ferro {
         let roots: BTreeSet<String> = chains
             .iter()
             .filter_map(|chain| chain.first().cloned())
-            .filter(|first| by_name.get(first.as_str()).is_some_and(|p| p.explicit))
+            .filter(|first| explicit(first))
             .collect();
 
         let plan = self.plan_autoremove()?;
@@ -131,7 +134,8 @@ impl Ferro {
                 },
             ));
         }
-        Ok(graph::own(&packages).tree(name, reverse_tree, true))
+        let kept = self.db.all_kept()?;
+        Ok(graph::own_with(&packages, &kept).tree(name, reverse_tree, true))
     }
 }
 
@@ -139,13 +143,12 @@ impl Ferro {
 fn walk_up(
     name: &str,
     dependents: &Ways<'_>,
-    by_name: &BTreeMap<&str, &InstalledPackage>,
+    explicit: &dyn Fn(&str) -> bool,
     path: &mut Vec<String>,
     chains: &mut Vec<Vec<String>>,
 ) {
     let parents = dependents.get(name).cloned().unwrap_or_default();
-    let explicit = by_name.get(name).is_some_and(|p| p.explicit);
-    if (explicit && path.len() > 1) || parents.is_empty() {
+    if (explicit(name) && path.len() > 1) || parents.is_empty() {
         chains.push(path.clone());
     }
     for parent in parents {
@@ -153,7 +156,7 @@ fn walk_up(
             continue;
         }
         path.push(parent.to_owned());
-        walk_up(parent, dependents, by_name, path, chains);
+        walk_up(parent, dependents, explicit, path, chains);
         path.pop();
     }
 }

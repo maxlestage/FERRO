@@ -14,7 +14,7 @@ use ferro_model::{Dependency, InstalledPackage, parse_version};
 use serde::Serialize;
 
 use crate::brew::today;
-use crate::{Error, Ferro, Tree};
+use crate::{Error, Ferro, Lost, Tree};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -104,13 +104,19 @@ pub struct GraphPackage {
     pub stays: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retired: Option<Retirement>,
-    /// An old version kept beside the one in use, which nothing leads to. `ferro graph`
-    /// leaves them out.
-    #[serde(skip)]
-    pub(crate) beside: bool,
+    /// An old version kept beside the one in use, which nothing leads to. `ferro graph` has
+    /// those of FERRO's own packages that need something.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub beside: bool,
 }
 
-/// The id of an old version kept beside the package `id`.
+/// The id of a version of FERRO's own packages kept beside the one in use: how the commands
+/// take it.
+pub(crate) fn kept_id(package: &InstalledPackage) -> String {
+    format!("{}@{}", package.name, package.version)
+}
+
+/// The id of an old version of Homebrew kept beside the package `id`.
 pub(crate) fn beside(id: &str, version: &str) -> String {
     format!("{id} {version}")
 }
@@ -669,7 +675,7 @@ pub(crate) fn own_with(installed: &[InstalledPackage], kept: &[InstalledPackage]
         .map(|p| (p.name.as_str(), p.explicit))
         .collect();
     let all = installed.iter().map(|p| (p.name.clone(), p));
-    let kept = kept.iter().map(|p| (beside(&p.name, &p.version), p));
+    let kept = kept.iter().map(|p| (kept_id(p), p));
     for (id, package) in all.chain(kept) {
         packages.push(GraphPackage {
             version: Some(package.version.clone()),
@@ -1148,7 +1154,9 @@ impl Ferro {
     /// FERRO does not take care of is left out, unless a package of `named` is its.
     pub fn graph(&self, named: &[String]) -> Result<Graph, Error> {
         let installed = self.db.all_installed()?;
-        let mut graph = own(&installed);
+        let mut kept = self.db.all_kept()?;
+        kept.retain(|package| !package.dependencies.is_empty());
+        let mut graph = own_with(&installed, &kept);
         let pins: BTreeSet<String> = self.db.pins()?.into_iter().map(|(name, ..)| name).collect();
         let plan = self.plan_autoremove()?;
         let unneeded = plan.removed.into_iter().map(|p| p.name);
@@ -1159,14 +1167,12 @@ impl Ferro {
             package.pinned = pins.contains(&package.id);
             package.stays = stays.remove(&package.id);
         }
-        // A registry that could not be read says nothing of its packages.
-        let known = self.registries.registries();
-        for package in &installed {
-            if known.iter().any(|(name, _)| *name == package.registry)
-                && self.newest(package)?.is_none()
-                && let Some(found) = graph.packages.iter_mut().find(|p| p.id == package.name)
+        // A registry that is not used says nothing of its packages.
+        for lost in self.unfollowed()? {
+            if lost.lost == Lost::NotOffered
+                && let Some(found) = graph.packages.iter_mut().find(|p| p.id == lost.name)
             {
-                let registry = &package.registry;
+                let registry = &lost.registry;
                 found.retired = gone(
                     format!("has no formula FERRO can use in the registry `{registry}` any more"),
                     None,

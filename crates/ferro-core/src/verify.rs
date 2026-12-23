@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::graph::kept_id;
 use crate::{Error, Ferro, Provenance, Status};
 
 /// Something that is not what was installed.
@@ -167,6 +168,19 @@ impl Ferro {
                         expected: Some("installed".to_owned()),
                         actual: Some("not installed".to_owned()),
                     });
+                }
+            }
+            // What the versions kept beside it need.
+            for kept in self.db.kept_versions(&package.name)? {
+                for dependency in &kept.dependencies {
+                    if !names_installed.contains(&dependency.as_str()) {
+                        issues.push(Issue {
+                            kind: "dependency",
+                            path: format!("{dependency} (of {}, kept beside)", kept_id(&kept)),
+                            expected: Some("installed".to_owned()),
+                            actual: Some("not installed".to_owned()),
+                        });
+                    }
                 }
             }
             // The build attestation, verified again against what was recorded.

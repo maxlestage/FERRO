@@ -19,6 +19,7 @@ mod environ;
 mod envs;
 mod error;
 mod explain;
+mod followed;
 mod graph;
 mod impact;
 mod maintain;
@@ -83,6 +84,7 @@ pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
 pub use ferro_registry::{Verified, manifest::out_of_place};
+pub use followed::{Lost, Unfollowed};
 pub use graph::{
     Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
 };
@@ -441,7 +443,8 @@ impl Ferro {
             let signed_by = self
                 .registries
                 .signer_of(&step.registry, &step.formula)
-                .map(|signer| signer.to_string());
+                .map(|signer| signer.to_string())
+                .or_else(|| self.signed_before(&step.registry, &step.formula));
             let request = Request {
                 formula: &step.formula,
                 registry: &step.registry,

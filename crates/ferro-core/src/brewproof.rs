@@ -170,21 +170,22 @@ impl Ferro {
     }
 
     /// The archives the installed packages of Homebrew came from, for the cache to keep:
-    /// their SHA-256, and the package.
-    pub(crate) fn brew_archives(&self) -> Vec<(Sha256Hex, String)> {
+    /// their SHA-256, and the package. `root`: of which environment.
+    pub(crate) fn brew_archives(&self, root: &Path) -> Vec<(Sha256Hex, String)> {
         #[derive(Deserialize)]
         struct Origin {
             sha256: String,
         }
-        // Not known: every record counts.
-        let prefix = self.brew_place().ok().map(|place| place.prefix);
+        // Not known, as for another environment: every record counts.
+        let place = (root == self.paths.root).then(|| self.brew_place().ok());
+        let prefix = place.flatten().map(|place| place.prefix);
         let inside = |directory: &Path| {
             let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
             entries.filter_map(|entry| entry.file_name().into_string().ok())
         };
         let mut archives = Vec::new();
-        for name in inside(&self.paths.root.join("homebrew/files")) {
-            let directory = records(&self.paths.root, &name);
+        for name in inside(&root.join("homebrew/files")) {
+            let directory = records(root, &name);
             for version in inside(&directory) {
                 let there = |prefix: &Prefix| prefix.keg(&name, &version).path.is_dir();
                 if !prefix.as_ref().is_none_or(there) {

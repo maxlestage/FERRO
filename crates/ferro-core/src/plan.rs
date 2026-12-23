@@ -12,7 +12,7 @@ use ferro_model::{Dependency, Formula, PackageName, PackageSpec, Platform, parse
 use ferro_registry::RegistryError;
 use ferro_resolver::{Action, Candidate, Failure, Installed, Mode, Provider, Request, resolve};
 
-use crate::{Error, Ferro, Target};
+use crate::{Error, Ferro, Target, Unfollowed};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct InstallOptions {
@@ -54,6 +54,8 @@ pub struct Plan {
     pub held: Vec<(String, String)>,
     /// Upgrades: packages that are already at their newest version.
     pub up_to_date: Vec<String>,
+    /// Upgrades: packages that get no newer version any more.
+    pub unfollowed: Vec<Unfollowed>,
 }
 
 impl Plan {
@@ -239,13 +241,28 @@ impl Provider for Planner<'_> {
     }
 }
 
-fn failure(failure: Failure<Error>) -> Error {
+/// What the resolver could not do. An installed package that gets nothing newer has no
+/// version available: why is said instead.
+fn failure(ferro: &Ferro, failure: Failure<Error>) -> Error {
     match failure {
         Failure::Provider(error) => error,
         Failure::Cycle(chain) => Error::Cycle { chain },
-        conflict @ Failure::Conflict { .. } => Error::Conflict {
-            message: conflict.to_string(),
-        },
+        Failure::Conflict {
+            ref package,
+            ref available,
+            ..
+        } => {
+            let message = failure.to_string();
+            let installed = ferro.db.installed(package).ok().flatten();
+            let unfollowed = installed.filter(|_| available.is_empty());
+            let unfollowed = unfollowed.and_then(|p| ferro.unfollowed_one(&p).ok()?);
+            Error::Conflict {
+                message: match (unfollowed, message.rsplit_once('\n')) {
+                    (Some(unfollowed), Some((said, _none))) => format!("{said}\n  {unfollowed}"),
+                    _ => message,
+                },
+            }
+        }
     }
 }
 
@@ -292,7 +309,9 @@ impl Ferro {
                 build,
                 formula,
                 registry,
-                explicit: decision.requested || installed.as_ref().is_some_and(|p| p.explicit),
+                // All that is upgraded was not asked for: it stays what it is.
+                explicit: (decision.requested && !plan.upgrade)
+                    || installed.as_ref().is_some_and(|p| p.explicit),
                 replaces: match &decision.action {
                     Action::Replace { from } => Some(from.to_string()),
                     _ => None,
@@ -335,8 +354,12 @@ impl Ferro {
                         planner
                             .fixed
                             .insert(spec.name.as_str().to_owned(), formulas);
-                    } else if options.force && planner.pool(spec.name.as_str())?.is_empty() {
-                        self.no_longer_offered(spec.name.as_str())?;
+                    } else if options.force
+                        && let Some(kept) =
+                            self.kept_formula(spec, &planner.pool(spec.name.as_str())?)?
+                    {
+                        let name = spec.name.as_str().to_owned();
+                        planner.fixed.insert(name, vec![kept]);
                     }
                     (
                         spec.name.as_str().to_owned(),
@@ -355,7 +378,8 @@ impl Ferro {
             planner.requested.insert(name.clone());
             requests.push(Request { name, req, mode });
         }
-        let resolution = resolve(&planner, &requests, !options.no_dependencies).map_err(failure)?;
+        let resolution = resolve(&planner, &requests, !options.no_dependencies)
+            .map_err(|failed| failure(self, failed))?;
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
                 plan.already_installed
@@ -384,27 +408,6 @@ impl Ferro {
         Ok(plan)
     }
 
-    /// The registry of an installed package has nothing to install it again from.
-    fn no_longer_offered(&self, name: &str) -> Result<(), Error> {
-        let Some(installed) = self.db.installed(name)? else {
-            return Ok(());
-        };
-        let formulas = self.registries.formulas();
-        let mut others: Vec<String> = formulas
-            .filter(|(_, formula)| formula.package.name == name)
-            .map(|(registry, _)| registry.to_owned())
-            .collect();
-        others.sort();
-        others.dedup();
-        let mut known = self.registries.registries().into_iter();
-        Err(Error::NoLongerOffered {
-            name: name.to_owned(),
-            gone: !known.any(|(registry, _)| *registry == installed.registry),
-            registry: installed.registry,
-            others,
-        })
-    }
-
     /// A plan where each package of `fixed` can only be the formula given (a bundle:
     /// exact versions, from exact registries), for the packages `requested`.
     pub(crate) fn plan_fixed(
@@ -428,7 +431,8 @@ impl Ferro {
                 mode: Mode::Install,
             });
         }
-        let resolution = resolve(&planner, &requests, true).map_err(failure)?;
+        let resolution =
+            resolve(&planner, &requests, true).map_err(|failed| failure(self, failed))?;
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
                 plan.already_installed
@@ -463,6 +467,9 @@ impl Ferro {
                 })
                 .collect::<Result<Vec<_>, Error>>()?
         };
+        for package in &packages {
+            plan.unfollowed.extend(self.unfollowed_one(package)?);
+        }
         let mut planner = self.planner();
         let requests: Vec<Request> = packages
             .iter()
@@ -475,7 +482,8 @@ impl Ferro {
                 }
             })
             .collect();
-        let resolution = resolve(&planner, &requests, true).map_err(failure)?;
+        let resolution =
+            resolve(&planner, &requests, true).map_err(|failed| failure(self, failed))?;
         let outdated: Vec<String> = self.outdated()?.into_iter().map(|o| o.name).collect();
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
@@ -483,8 +491,20 @@ impl Ferro {
                     Some(pinned) if outdated.contains(&decision.name) => {
                         plan.held.push((decision.name.clone(), pinned));
                     }
+                    _ if plan.unfollowed.iter().any(|u| u.name == decision.name) => {}
                     _ => plan.up_to_date.push(decision.name.clone()),
                 }
+            }
+        }
+        // One left aside because of what it needs is not the only one concerned.
+        for package in &packages {
+            if outdated.contains(&package.name)
+                && plan.up_to_date.contains(&package.name)
+                && let Some((found, _)) = self.newest(package)?
+                && let Some((_, needed)) = self.out_of_reach(&found.formula)?
+                && !plan.unfollowed.contains(&needed)
+            {
+                plan.unfollowed.push(needed);
             }
         }
         self.plan_from(&planner, &resolution, &mut plan, false)?;

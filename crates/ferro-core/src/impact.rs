@@ -105,7 +105,7 @@ pub struct Held {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken: Option<String>,
     pub pinned: bool,
-    /// Why it cannot be installed on this machine.
+    /// Why it cannot be installed here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unusable: Option<String>,
     pub refused_by: Vec<Refusal>,
@@ -365,7 +365,10 @@ impl Ferro {
         let unwritten = installed.iter().filter(|p| p.formula.is_none());
         let unwritten: BTreeSet<&str> = unwritten.map(|p| p.name.as_str()).collect();
 
-        let mut impact = UpgradeImpact::default();
+        let mut impact = UpgradeImpact {
+            notes: crate::Unfollowed::lines(&plan.unfollowed),
+            ..UpgradeImpact::default()
+        };
         for upgrade in &plan.steps {
             let name = upgrade.formula.package.name.as_str();
             let to = upgrade.formula.package.version.clone();
@@ -469,8 +472,15 @@ impl Ferro {
             });
             let installed = installed.iter().find(|p| p.name == name);
             let found = installed.map(|p| self.newest(p)).transpose()?.flatten();
+            let why = |(found, _): (ferro_registry::Found, _)| {
+                let formula = &found.formula;
+                Ok::<_, Error>(match unusable(formula, self.platform) {
+                    None => self.out_of_reach(formula)?.map(|(why, _)| why),
+                    why => why,
+                })
+            };
             impact.held.push(Held {
-                unusable: found.and_then(|(f, _)| unusable(&f.formula, self.platform)),
+                unusable: found.map(why).transpose()?.flatten(),
                 refused_by: refusing.collect(),
                 package: name,
                 installed: outdated.installed,

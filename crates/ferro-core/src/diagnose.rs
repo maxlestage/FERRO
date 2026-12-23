@@ -7,9 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ferro_model::{Arch, Os};
+use ferro_model::{Arch, InstalledPackage, Os};
 
 use crate::doctor::{Check, Status};
+use crate::graph::kept_id;
 use crate::{Error, Ferro, InstallOptions, Target};
 
 /// A correction `ferro doctor --fix` can apply.
@@ -87,7 +88,7 @@ impl Ferro {
         let mut checks = vec![
             self.check_conflicts(&commands),
             self.check_unmanaged(&commands),
-            self.check_dependencies(&installed),
+            self.check_dependencies(&installed, &kept),
             self.check_architecture(&installed),
             self.check_permissions(),
             self.check_leftovers(&installed, &kept),
@@ -245,16 +246,21 @@ impl Ferro {
     }
 
     /// Installed packages whose dependencies are not installed.
-    fn check_dependencies(&self, installed: &[ferro_model::InstalledPackage]) -> Check {
+    fn check_dependencies(
+        &self,
+        installed: &[InstalledPackage],
+        kept: &[InstalledPackage],
+    ) -> Check {
         let names: BTreeSet<&str> = installed.iter().map(|p| p.name.as_str()).collect();
         let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for package in installed {
+        for (at, package) in installed.iter().chain(kept).enumerate() {
             for dependency in &package.dependencies {
                 if !names.contains(dependency.as_str()) {
-                    missing
-                        .entry(dependency.clone())
-                        .or_default()
-                        .push(package.name.clone());
+                    let needer = match at < installed.len() {
+                        true => package.name.clone(),
+                        false => format!("{} (kept beside)", kept_id(package)),
+                    };
+                    missing.entry(dependency.clone()).or_default().push(needer);
                 }
             }
         }
@@ -275,7 +281,7 @@ impl Ferro {
     }
 
     /// Commands built for another system or processor than this machine.
-    fn check_architecture(&self, installed: &[ferro_model::InstalledPackage]) -> Check {
+    fn check_architecture(&self, installed: &[InstalledPackage]) -> Check {
         let mut wrong = Vec::new();
         let mut names = Vec::new();
         for package in installed {
@@ -376,11 +382,7 @@ impl Ferro {
 
     /// Directories of packages FERRO no longer has, and service files of packages
     /// that are gone.
-    fn check_leftovers(
-        &self,
-        installed: &[ferro_model::InstalledPackage],
-        kept: &[ferro_model::InstalledPackage],
-    ) -> Check {
+    fn check_leftovers(&self, installed: &[InstalledPackage], kept: &[InstalledPackage]) -> Check {
         let known: BTreeSet<(String, String)> = installed
             .iter()
             .chain(kept)
@@ -513,6 +515,34 @@ impl Ferro {
         })
     }
 
+    /// Installs a package at its version, over the one there with `force`. Nobody asked for
+    /// one that is not installed: it is a dependency.
+    fn install_again(
+        &mut self,
+        name: &str,
+        force: bool,
+        accept_builds: bool,
+        progress: &mut dyn ferro_installer::Progress,
+    ) -> Result<Vec<InstalledPackage>, Error> {
+        let spec = match self.db.installed(name)?.filter(|_| force) {
+            Some(package) => format!("{name}@{}", package.version),
+            None => name.to_owned(),
+        };
+        let options = InstallOptions {
+            force,
+            ..InstallOptions::default()
+        };
+        let mut plan = self.plan_install(&[Target::parse(&spec)?], options)?;
+        for step in &mut plan.steps {
+            let installed = self.db.installed(&step.formula.package.name)?;
+            step.explicit = installed.is_some_and(|p| p.explicit);
+        }
+        if plan.builds().next().is_some() && !accept_builds {
+            return Err(Error::BuildNotAccepted);
+        }
+        self.install(&plan, progress)
+    }
+
     /// Applies a correction. `accept_builds`: packages that must be built from
     /// source may be (their commands are not shown here: refused otherwise).
     pub fn apply_fix(
@@ -541,39 +571,23 @@ impl Ferro {
                 ))
             }
             Fix::Reinstall(names) | Fix::InstallMissing(names) => {
-                let reinstall = matches!(fix, Fix::Reinstall(_));
-                let targets = names
-                    .iter()
-                    .map(|name| {
-                        let spec = if reinstall {
-                            match self.db.installed(name)? {
-                                Some(p) => format!("{name}@{}", p.version),
-                                None => name.clone(),
-                            }
-                        } else {
-                            name.clone()
-                        };
-                        Target::parse(&spec)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let plan = self.plan_install(
-                    &targets,
-                    InstallOptions {
-                        force: reinstall,
-                        ..InstallOptions::default()
-                    },
-                )?;
-                if plan.builds().next().is_some() && !accept_builds {
-                    return Err(Error::BuildNotAccepted);
+                let force = matches!(fix, Fix::Reinstall(_));
+                let (mut done, mut left) = (Vec::new(), Vec::new());
+                for name in names {
+                    // Each on its own: one that cannot be does not keep the others from it.
+                    match self.install_again(name, force, accept_builds, progress) {
+                        Ok(installed) => {
+                            let named = |p: InstalledPackage| format!("{} {}", p.name, p.version);
+                            done.extend(installed.into_iter().map(named));
+                        }
+                        Err(error) if names.len() == 1 => return Err(error),
+                        Err(error) => left.push(format!("{name}: {error}")),
+                    }
                 }
-                let done = self.install(&plan, progress)?;
-                Ok(format!(
-                    "installed: {}",
-                    done.iter()
-                        .map(|p| format!("{} {}", p.name, p.version))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
+                match left.is_empty() {
+                    true => Ok(format!("installed: {}", done.join(", "))),
+                    false => Err(Error::NotAllPutBack { done, left }),
+                }
             }
             Fix::Permissions(paths) => {
                 use std::os::unix::fs::PermissionsExt;

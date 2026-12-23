@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use ferro_cache::{ArtifactCache, Usage};
-use ferro_db::Cloned;
+use ferro_db::{Cloned, Database};
 use ferro_installer::InstallError;
 use ferro_model::{
     InstalledPackage, PackageName, PackageSpec, TransactionStatus, Version, parse_version,
@@ -99,6 +99,20 @@ pub struct CacheEntry {
     pub sha256: String,
     pub bytes: u64,
     pub package: Option<String>,
+}
+
+/// The artifacts the cache keeps, each with the package that needs it.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    digests: Vec<(Sha256Hex, String)>,
+    /// What an environment needs is not known: everything stays.
+    unread: bool,
+}
+
+impl Kept {
+    pub(crate) fn lets_go(&self, digest: &Sha256Hex) -> bool {
+        !self.unread && !self.digests.iter().any(|(kept, _)| kept == digest)
+    }
 }
 
 impl Ferro {
@@ -337,7 +351,7 @@ impl Ferro {
         let cache = ArtifactCache::new(self.paths.cache());
         let kept = self.kept_digests()?;
         for (digest, _, bytes) in cache.entries() {
-            if all || !kept.iter().any(|(d, _)| *d == digest) {
+            if all || kept.lets_go(&digest) {
                 report.cache_files += 1;
                 report.bytes += bytes;
                 if !dry_run {
@@ -360,26 +374,55 @@ impl Ferro {
         failed.map_or(Ok(report), Err)
     }
 
-    /// The artifacts the cache keeps whatever its size: those of the installed
-    /// packages (Homebrew's too), and those `ferro rollback` would install again to undo one of the
-    /// last operations (the version an installation replaced, a removed package).
-    pub(crate) fn kept_digests(&self) -> Result<Vec<(Sha256Hex, String)>, Error> {
-        let mut kept: Vec<(Sha256Hex, String)> = self
-            .db
+    /// The artifacts the cache, which every environment shares, keeps whatever its size:
+    /// what [`needed_digests`](Self::needed_digests) finds in each of them.
+    pub(crate) fn kept_digests(&self) -> Result<Kept, Error> {
+        let mut digests = self.needed_digests(&self.db)?;
+        digests.extend(self.brew_archives(&self.paths.root));
+        let mut unread = false;
+        for other in self.paths.environments() {
+            let file = other.db_file();
+            if other.root == self.paths.root || !file.exists() {
+                continue;
+            }
+            let needed = Database::open(&file).map_err(Error::from);
+            match needed.and_then(|db| self.needed_digests(&db)) {
+                Ok(needed) => {
+                    let name = other.profile.as_deref().unwrap_or("default");
+                    let of = |(digest, label)| (digest, format!("{label}, in {name}"));
+                    let theirs = self.brew_archives(&other.root);
+                    digests.extend(needed.into_iter().chain(theirs).map(of));
+                }
+                Err(error) => {
+                    unread = true;
+                    tracing::warn!(
+                        "the cache keeps everything, as what the environment in {} needs could not be read: {error}",
+                        other.root.display()
+                    );
+                }
+            }
+        }
+        Ok(Kept { digests, unread })
+    }
+
+    /// The artifacts of the packages of an environment, and those `ferro rollback` would
+    /// install again to undo one of its last operations (the version an installation
+    /// replaced, a removed package).
+    fn needed_digests(&self, db: &Database) -> Result<Vec<(Sha256Hex, String)>, Error> {
+        let mut kept: Vec<(Sha256Hex, String)> = db
             .all_installed()?
             .into_iter()
-            .chain(self.db.all_kept()?)
+            .chain(db.all_kept()?)
             .filter_map(|p| {
                 let label = format!("{} {}", p.name, p.version);
                 Some((Sha256Hex::parse(&p.sha256).ok()?, label))
             })
-            .chain(self.brew_archives())
             .collect();
-        for record in self.db.history(ROLLBACK_DEPTH)? {
+        for record in db.history(ROLLBACK_DEPTH)? {
             if record.status != TransactionStatus::Committed || record.reverted_by.is_some() {
                 continue;
             }
-            let Some(snapshot) = self.db.snapshot(record.id)? else {
+            let Some(snapshot) = db.snapshot(record.id)? else {
                 continue;
             };
             let state = if record.action == "uninstall" {
@@ -417,7 +460,11 @@ impl Ferro {
         if limit == 0 || !self.config.cache.enabled {
             return Ok(Usage::default());
         }
-        let keep: Vec<Sha256Hex> = self.kept_digests()?.into_iter().map(|(d, _)| d).collect();
+        let kept = self.kept_digests()?;
+        if kept.unread {
+            return Ok(Usage::default());
+        }
+        let keep: Vec<Sha256Hex> = kept.digests.into_iter().map(|(d, _)| d).collect();
         let removed = ArtifactCache::new(self.paths.cache()).trim(limit * 1024 * 1024, &keep)?;
         if removed.files > 0 {
             tracing::info!(
@@ -438,6 +485,7 @@ impl Ferro {
             .into_iter()
             .map(|(digest, _, bytes)| CacheEntry {
                 package: kept
+                    .digests
                     .iter()
                     .find(|(d, _)| *d == digest)
                     .map(|(_, label)| label.clone()),
