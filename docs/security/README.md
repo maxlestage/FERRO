@@ -264,8 +264,9 @@ what it still offers is not a warning.
   here never stops being used because of its age (`ferro doctor` says when it expired).
   What is checked at each start is that the file is the one `state.json` names; the
   signature is checked when it is downloaded, and by `ferro tap verify official`: a program
-  that runs as you can write both, as it can replace `ferro` itself. The size of what the
-  server sends is not limited before it is checked.
+  that runs as you can write both, as it can replace `ferro` itself. What the server sends
+  is refused beyond 16 MB for the catalog, 1 MB for its signature and 64 kB for the file that
+  announces it.
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, or in a catalog signed as the binary is, so they are as trustworthy
   as the binary. Registries added

@@ -20,7 +20,7 @@ use std::time::Duration;
 use ferro_archive::Limits;
 use ferro_attest::{Attestation, TrustRoot};
 use ferro_config::{Config, OfficialCatalog, Paths};
-use ferro_downloader::{DownloadError, Downloader, Options as DownloadOptions};
+use ferro_downloader::{Ask, DownloadError, Downloader, Options as DownloadOptions};
 use ferro_model::TapKind;
 use ferro_registry::catalog::Header;
 use ferro_registry::{Catalog, OFFICIAL_REGISTRY, Unreadable};
@@ -35,9 +35,12 @@ use crate::{Check, Error, Ferro, Status};
 pub const ARCHIVE: &str = "ferro-catalog.tar.gz";
 /// A catalog of 123 packages is 50 kB, and 250 kB once decompressed.
 const LIMITS: Limits = Limits {
-    max_entries: 200_000,
-    max_bytes: 256 * 1024 * 1024,
+    max_entries: 100_000,
+    max_bytes: 64 * 1024 * 1024,
 };
+/// The most that is received before anything is checked: what announces the catalog, the
+/// catalog, its signature.
+const MOST: [usize; 3] = [64 * 1024, 16 * 1024 * 1024, 1024 * 1024];
 /// Nobody waits longer for something FERRO can do without.
 const PATIENCE: Duration = Duration::from_secs(15);
 
@@ -373,23 +376,16 @@ impl Ferro {
         publisher: &Publisher,
         work: &Path,
     ) -> Result<(), String> {
-        let fetch = |name: &str| -> Result<Vec<u8>, String> {
-            let file = work.join(name);
-            downloader
-                .download(
-                    &format!("{}/{name}", announced.source),
-                    &file,
-                    &mut |_, _| {},
-                )
-                .map_err(|e| e.to_string())?;
-            std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))
+        let fetch = |name: &str, most: usize| {
+            let url = format!("{}/{name}", announced.source);
+            receive(downloader, &url, &work.join(name), most).map_err(|e| e.to_string())
         };
-        let archive = fetch(ARCHIVE)?;
+        let archive = fetch(ARCHIVE, MOST[1])?;
         let digest = sha256(&archive)?;
         if digest != announced.sha256 {
             return Err("the archive does not have the SHA-256 published with it".to_owned());
         }
-        let bundle = fetch(&format!("{ARCHIVE}.sigstore.json"))?;
+        let bundle = fetch(&format!("{ARCHIVE}.sigstore.json"), MOST[2])?;
         let text = std::str::from_utf8(&bundle).map_err(|e| format!("its signature: {e}"))?;
         publisher
             .signer
@@ -466,6 +462,24 @@ impl Ferro {
     }
 }
 
+/// What `url` answers, of at most `most` bytes, written to `to` on the way.
+fn receive(
+    downloader: &Downloader,
+    url: &str,
+    to: &Path,
+    most: usize,
+) -> Result<Vec<u8>, DownloadError> {
+    let ask = Ask {
+        limit: Some(most),
+        ..Ask::default()
+    };
+    downloader.ask(url, &ask, to, &mut |_, _| {})?;
+    std::fs::read(to).map_err(|source| DownloadError::Io {
+        path: to.display().to_string(),
+        source,
+    })
+}
+
 /// The catalog an address has; `None`: it has none.
 fn announced(
     downloader: &Downloader,
@@ -473,12 +487,11 @@ fn announced(
     to: &Path,
 ) -> Result<Option<Announced>, String> {
     let url = format!("{source}/{ARCHIVE}.json");
-    match downloader.download(&url, to, &mut |_, _| {}) {
-        Ok(_) => {}
+    let text = match receive(downloader, &url, to, MOST[0]) {
+        Ok(text) => text,
         Err(DownloadError::Status { status: 404, .. }) => return Ok(None),
         Err(e) => return Err(e.to_string()),
-    }
-    let text = std::fs::read(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    };
     let mut announced: Announced =
         serde_json::from_slice(&text).map_err(|e| format!("{url}: {e}"))?;
     announced.sha256.make_ascii_lowercase();

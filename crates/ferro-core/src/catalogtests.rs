@@ -194,7 +194,7 @@ fn a_catalog_published_by_the_ci_is_used_from_then_on() {
     assert_eq!(files.count(), 3);
     assert_eq!(std::fs::read_dir(ferro.paths.tmp()).unwrap().count(), 0);
 
-    // Turned off: the embedded one, and nothing is asked for.
+    // Turned off: the embedded one.
     ferro.set_config("registry.official", "embedded").unwrap();
     assert_eq!(jq_of(&ferro), embedded_jq());
     assert!(ferro.update(None).unwrap().is_empty());
@@ -285,6 +285,19 @@ fn a_catalog_that_cannot_be_trusted_changes_nothing() {
     site.server
         .serve(&format!("/dl/{ARCHIVE}"), b"something else".to_vec());
     refused("the SHA-256 published with it");
+    // More than a catalog, its signature or what announces it can be.
+    let serve = |end: &str, most: usize| {
+        let file = format!("/dl/{ARCHIVE}{end}");
+        site.server.serve(&file, vec![b' '; most + 1]);
+    };
+    for (end, most) in ["", ".sigstore.json", ".json"]
+        .into_iter()
+        .zip([MOST[1], MOST[2], MOST[0]])
+    {
+        site.publish("dl", &good);
+        serve(end, most);
+        refused(&format!("{end} answered more than {most} bytes"));
+    }
     // What announces it is not readable.
     site.server
         .serve(&format!("/dl/{ARCHIVE}.json"), "<html>".to_owned());
