@@ -222,6 +222,10 @@ An upgrade does not take away a version a directory still asks for in its
 replaced stays beside it (see [versions per directory](#versions-per-directory)).
 Like every change of versions kept side by side, such an upgrade is left out by
 `ferro rollback`: `ferro switch <package> <version>` goes back.
+An upgrade changes versions only: a package installed as a dependency remains one. A
+package whose registry gives nothing of it any more is named, with what can be done
+([why](#a-package-stays-with-its-registry)); `ferro outdated` and `ferro doctor` name it
+too (`unfollowed` in the JSON of `upgrade`).
 
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
@@ -411,9 +415,26 @@ came from it.
 `ferro tap remove` refuses while packages installed from the registry remain;
 `--force` removes it anyway: they stay installed, but are no longer upgraded.
 
-A package stays with the registry it came from: another registry's package of the same
-name is never taken for a newer version of it, also when its own registry is gone or offers
-it no more. `ferro install --force other/tool` puts that one in its place.
+### A package stays with its registry
+
+Another registry's package of the same name is never taken for a newer version of an
+installed one: not by `upgrade`, nor by `ferro use`, `--side-by-side` or the `ferro.toml` of
+a project, unless it is named (`other/tool@2`). When nothing comes any more from the
+registry of a package, FERRO says which of these it is:
+
+| Its registry | What FERRO says |
+|---|---|
+| was removed, or no longer offers the package | that it is no longer upgraded, and which other registry has a package of this name |
+| is there but is not used: changed since it was signed, expired, not signed when it must be, files missing | why. No other registry is suggested: put that right first |
+
+`ferro install --force other/tool` puts the package of another registry in its place. What
+it needs stays with its registry as well: name those that must move with it (`ferro
+install --force team/app team/lib`).
+
+When no registry offers the package any more, `ferro install --force tool` (and `ferro
+doctor --fix`) installs the same version again from the formula FERRO kept, as `ferro
+rollback` does: the artifact is verified and the policies apply as for any installation.
+This is refused while its registry is one that is not used.
 
 ### Signed registries
 
@@ -885,7 +906,7 @@ compares); one whose registry no longer has its version is compared with the for
 
 | Finding | Status |
 |---|---|
-| A file changed, missing, or not installed by FERRO | failure (exit code `1`); `ferro install --force <package>` puts the files back |
+| A file changed, missing, or not installed by FERRO | failure (exit code `1`); `ferro install --force <package>` puts the files back, or why it cannot |
 | A package installed by FERRO 0.7 or older (no digests recorded) | warning: reinstall it with `--force` to make it auditable |
 | Its registry removed, or no longer verifying | warning |
 | Its signed registry has this version, with the same artifact | nothing to say, even if the keys of the registry were replaced since |
@@ -1367,7 +1388,8 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | system, directories, configuration, database | FERRO itself | missing directories created |
 | `PATH` | `~/.ferro/bin` on the `PATH` | advice (your shell profile is yours) |
 | registries, taps, signatures | readable, signatures holding, none expiring within 14 days | advice |
-| packages | files present, every command leading to them | installed again (`install --force`) |
+| packages | files present, every command leading to them | installed again (`install --force`), or why it cannot be |
+| followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more (only when there are some) | advice |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
 | dependencies | installed packages whose dependencies are not installed | the missing ones installed |
@@ -1380,7 +1402,8 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | build tools, build isolation, services, cache | what builds and services need | advice |
 
 `--fix` shows every correction FERRO can apply, asks once (`--yes` does not ask),
-applies them and checks again. It never removes a file FERRO did not install, and
+applies them and checks again. Each package is installed again on its own: one that
+cannot be is named with the reason and what can be done, and the others are repaired. It never removes a file FERRO did not install, and
 packages that would be built from source are not built without `--yes`. `--json`
 gives the checks (with `fix`), and with `--fix` what was applied before and after.
 
@@ -1439,7 +1462,7 @@ whatever its length. What stands out follows, if there is something:
 | Not installed | What an installed package needs and that is not there |
 | At a version that is not accepted | A requirement (`library <2`) the installed version does not meet |
 | In a circle | Packages that need each other |
-| On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or from the registry it came from |
+| On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or no longer offered by the registry it came from |
 
 A Homebrew whose packages are not in it is named, with the reason (`homebrew_left_out` in
 the JSON), as `ferro sbom` does.

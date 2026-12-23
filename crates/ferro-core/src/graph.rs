@@ -14,7 +14,7 @@ use ferro_model::{Dependency, InstalledPackage, parse_version};
 use serde::Serialize;
 
 use crate::brew::today;
-use crate::{Error, Ferro, Tree};
+use crate::{Error, Ferro, Lost, Tree};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -1159,14 +1159,12 @@ impl Ferro {
             package.pinned = pins.contains(&package.id);
             package.stays = stays.remove(&package.id);
         }
-        // A registry that could not be read says nothing of its packages.
-        let known = self.registries.registries();
-        for package in &installed {
-            if known.iter().any(|(name, _)| *name == package.registry)
-                && self.newest(package)?.is_none()
-                && let Some(found) = graph.packages.iter_mut().find(|p| p.id == package.name)
+        // A registry that is not used says nothing of its packages.
+        for lost in self.unfollowed()? {
+            if lost.lost == Lost::NotOffered
+                && let Some(found) = graph.packages.iter_mut().find(|p| p.id == lost.name)
             {
-                let registry = &package.registry;
+                let registry = &lost.registry;
                 found.retired = gone(
                     format!("has no formula FERRO can use in the registry `{registry}` any more"),
                     None,

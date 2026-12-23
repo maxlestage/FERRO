@@ -412,7 +412,7 @@ fn own(
             if out.json {
                 out.json(&outdated);
             } else {
-                out.outdated(&outdated);
+                out.outdated(&outdated, &ferro.unfollowed()?);
             }
         }
         Command::Upgrade {
@@ -435,6 +435,7 @@ fn own(
             }
             out.plan(&plan, *dry_run);
             note_held(ferro, &plan, out);
+            out.unfollowed(&plan.unfollowed);
             confirm_builds(ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {

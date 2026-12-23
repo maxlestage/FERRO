@@ -67,8 +67,16 @@ impl Ferro {
             let change = impact.changes.iter().find(|c| c.package == name);
             // Asked for once, but not now.
             let brought = change.filter(|c| !c.needed_by.is_empty());
-            let why = match (step.explicit, needed_by.is_empty()) {
-                (true, _) if brought.is_some() => {
+            // An upgrade is asked for what is installed, dependencies too.
+            let asked = match plan.upgrade {
+                true => {
+                    step.replaces.is_some()
+                        && (plan.asked.is_empty() || plan.asked.iter().any(|n| n == name))
+                }
+                false => step.explicit,
+            };
+            let why = match (asked, needed_by.is_empty()) {
+                _ if brought.is_some() => {
                     let by = brought.map(|c| c.needed_by.join(", ")).unwrap_or_default();
                     format!("needed by {by} (upgrade)")
                 }
@@ -81,7 +89,13 @@ impl Ferro {
             let mut actions = Vec::new();
             // The version, and why that one.
             let pinned = self.db.pinned(name).ok().flatten();
+            let mut offered = self.registries.formulas();
+            let from_kept = step.registry != "file"
+                && !offered.any(|(r, f)| r == step.registry && f == formula);
             actions.push(match (&step.replaces, pinned) {
+                (Some(previous), _) if from_kept && previous == version => {
+                    format!("{version} installed again")
+                }
                 (Some(previous), _) => format!(
                     "{version} replaces the installed {previous}: the newest version of `{}` that every requirement allows",
                     step.registry
@@ -99,9 +113,18 @@ impl Ferro {
             // Who vouches for the formula.
             let signer = self.registries.signer_of(&step.registry, formula);
             actions.push(match (step.registry.as_str(), signer) {
-                ("official", _) => {
-                    "its formula comes from the official registry, built into ferro".to_owned()
-                }
+                (registry, _) if from_kept => format!(
+                    "its formula is the one kept when it was installed: `{registry}` does not have it now"
+                ),
+                ("official", _) => match self.registries.official_catalog() {
+                    Some(catalog) => format!(
+                        "its formula comes from the official registry, whose catalog {} is signed by FERRO's CI",
+                        catalog.version
+                    ),
+                    None => {
+                        "its formula comes from the official registry, built into ferro".to_owned()
+                    }
+                },
                 ("file", _) => {
                     "its formula is a file you gave: nobody vouches for it but you".to_owned()
                 }
@@ -188,6 +211,7 @@ impl Ferro {
         }
         let aside = impact.held.iter().filter(|held| !held.pinned);
         notes.extend(aside.map(ToString::to_string));
+        notes.extend(crate::Unfollowed::lines(&plan.unfollowed));
         for (name, version) in &plan.held {
             notes.push(format!("{name} is pinned at {version}: left as it is"));
         }

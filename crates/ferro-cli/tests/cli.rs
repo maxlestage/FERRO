@@ -573,6 +573,58 @@ fn search_outdated_upgrade_and_pins() {
     );
 }
 
+/// A package whose registry was removed is not said to be up to date.
+#[test]
+fn packages_no_longer_followed_are_told() {
+    let world = World::new();
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "mine", "tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("base", "1.0.0", &[]);
+    let mine = root.join("mine");
+    world.ok(&["tap", "add", "mine", mine.to_str().unwrap()]);
+    world.ok(&["install", "mine/tool", "base"]);
+    world.ok(&["tap", "remove", "mine", "--force"]);
+    let line = "tool: no longer upgraded, its registry `mine` was removed. \
+                `ferro install --force test/tool` would put that of `test` in its place";
+    for command in ["outdated", "upgrade"] {
+        let output = world.ferro(&[command]);
+        let (said, warned) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success() && warned.contains(line), "{warned}");
+        let all = said + &warned;
+        assert!(!all.contains("up to date"), "{command}: {all}");
+        assert!(all.contains("Nothing to upgrade."), "{command}: {all}");
+    }
+    let upgrade = world.json(&["upgrade", "--dry-run"]);
+    let left = &upgrade["unfollowed"][0];
+    assert_eq!(
+        (&left["name"], &left["why"]),
+        (&"tool".into(), &"removed".into())
+    );
+    assert_eq!(left["others"][0], "test");
+    assert!(world.ok(&["doctor"]).contains(line));
+    assert!(
+        world
+            .ok(&["upgrade", "base"])
+            .contains("Everything is up to date.")
+    );
+}
+
+/// The official registry is not always the one built into ferro.
+#[test]
+fn where_an_official_formula_comes_from_is_not_made_up() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    let official = "UPDATE installed SET registry = 'official'";
+    database.execute(official, []).unwrap();
+    drop(database);
+    let info = world.ok(&["audit", "tool"]);
+    assert!(info.contains("official, precompiled, from"), "{info}");
+    assert!(!info.contains("built into"), "{info}");
+}
+
 #[test]
 fn autoremove_cleanup_and_cache() {
     let world = World::new();

@@ -212,7 +212,7 @@ impl Ferro {
                         registries.join(", ")
                     ),
                     fix: Some(format!(
-                        "name the registry to upgrade it: `ferro upgrade {}/{}`",
+                        "it is upgraded from `{}` only; `ferro install --force <registry>/{}` takes another one",
                         package.registry, package.name
                     )),
                 });

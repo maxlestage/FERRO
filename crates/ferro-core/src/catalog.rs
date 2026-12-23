@@ -222,6 +222,32 @@ impl Ferro {
         }
     }
 
+    /// Why the official registry may have a package `name` it does not show: the last
+    /// catalog downloaded is not the one in use, or has a formula of it that this FERRO
+    /// cannot read.
+    pub(crate) fn official_aside(&self, name: &str) -> Option<String> {
+        let embedded = ferro_registry::EMBEDDED_VERSION;
+        if self.registries.official_catalog().is_some() {
+            let mut unreadable = self.registries.unreadable().iter();
+            return (unreadable.any(|left| left.package == name))
+                .then(|| "its formula there needs a newer ferro (`ferro self update`)".to_owned());
+        }
+        match read_state(&self.paths) {
+            Ok(None) => None,
+            Ok(Some(state)) if state.version <= embedded => None,
+            _ if wanted(self.config.registry.official, embedded) => Some(
+                "the catalog downloaded cannot be used (`ferro update` downloads it again), and \
+                 the one of this ferro does not have it"
+                    .to_owned(),
+            ),
+            _ => Some(
+                "the catalog downloaded is left aside (`ferro config get registry.official`), \
+                 and the one of this ferro does not have it"
+                    .to_owned(),
+            ),
+        }
+    }
+
     /// Checks the official catalog in use now, its attestation included; no attestation:
     /// it is the one embedded in FERRO (`ferro tap verify official`).
     pub fn official_verify(&self) -> Result<(Official, Option<Attestation>), Error> {
