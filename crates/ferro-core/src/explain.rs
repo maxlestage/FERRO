@@ -78,26 +78,22 @@ impl Ferro {
             });
 
             // Who vouches for the formula.
-            let verified = self
-                .registries
-                .verified()
-                .iter()
-                .find(|(registry, _)| *registry == step.registry);
-            actions.push(match (step.registry.as_str(), verified) {
+            let signer = self.registries.signer_of(&step.registry, formula);
+            actions.push(match (step.registry.as_str(), signer) {
                 ("official", _) => {
                     "its formula comes from the official registry, built into ferro".to_owned()
                 }
                 ("file", _) => {
                     "its formula is a file you gave: nobody vouches for it but you".to_owned()
                 }
-                (registry, Some((_, verified))) => match verified.delegation_of(name) {
+                (registry, Some(signer)) => match signer.delegation {
                     Some(delegation) => format!(
                         "its formula is signed by the key delegated to `{}` ({}), under the registry `{registry}`, verified",
                         delegation.name, delegation.key
                     ),
                     None => format!(
                         "its formula comes from `{registry}`, whose signature ({}) is verified",
-                        verified.key
+                        signer.registry
                     ),
                 },
                 (registry, None) => format!(

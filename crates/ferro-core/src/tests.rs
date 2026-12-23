@@ -2218,6 +2218,25 @@ fn publish_mine(world: &World, name: &str, version: &str) -> PathBuf {
 }
 
 #[test]
+fn a_version_beside_records_the_delegated_key() {
+    let world = World::new();
+    let (directory, [_, team], [root_public, team_public]) = delegated_registry(&world);
+    publish_mine(&world, "libz", "2.0.0");
+    sign_delegation(&directory, &team, "team", 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    install(&mut ferro, &["libz"], InstallOptions::default()).unwrap();
+    let plan = ferro.plan_side_by_side("libz@1.0.0").unwrap();
+    let beside = ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+    assert_eq!(
+        beside.signed_by.unwrap(),
+        format!("{team_public} (delegation `team` of {root_public})")
+    );
+}
+
+#[test]
 fn checking_a_registry_notes_its_delegated_versions() {
     let world = World::new();
     let (directory, [_, team], [root_public, _]) = delegated_registry(&world);
@@ -2269,6 +2288,56 @@ fn a_refresh_that_stops_leaves_a_registry_that_is_used() {
     let ferro = world.ferro();
     assert_eq!(package_names(&ferro, "community").len(), 2);
     assert_eq!(seen(&ferro), 2);
+}
+
+/// A bundle can hold formulas, and say they are from a signed registry: nothing is
+/// credited to the keys of that registry but what it has.
+#[test]
+fn a_bundle_does_not_borrow_the_keys_of_a_registry() {
+    let world = World::new();
+    let (directory, _, [root_public, _]) = delegated_registry(&world);
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let mut bundle = ferro.bundle_export().unwrap();
+    ferro.uninstall("tool", false).unwrap();
+
+    // The formula of the registry, held by the bundle: signed by its keys.
+    let held = |name: &str, version: &str| {
+        ferro_formula::parse(&served_formula(&world, name, version), name).unwrap()
+    };
+    let hold = |bundle: &mut Bundle, formula: &Formula| {
+        bundle.packages[0].formula = Some(ferro_formula::to_toml(formula));
+        bundle.packages[0].formula_sha256 = bundle::formula_digest(formula);
+    };
+    let own = directory.join("formulas/tool/tool-1.0.0.toml");
+    hold(&mut bundle, &ferro_formula::load(&own).unwrap());
+    ferro.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    let signed_by = |ferro: &Ferro| ferro.installed("tool").unwrap().unwrap().signed_by;
+    assert_eq!(signed_by(&ferro), Some(root_public));
+    ferro.uninstall("tool", false).unwrap();
+
+    // One of its own.
+    hold(&mut bundle, &held("tool", "7.0.0"));
+    "7.0.0".clone_into(&mut bundle.packages[0].version);
+    ferro.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    assert_eq!(signed_by(&ferro), None);
+    ferro.uninstall("tool", false).unwrap();
+
+    // One of another package, or version, than it says.
+    for (name, version) in [("other", "7.0.0"), ("tool", "8.0.0")] {
+        hold(&mut bundle, &held(name, version));
+        let error = ferro
+            .bundle_sync(&bundle, false, &mut Silent)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("is that of {name} {version}")),
+            "{error}"
+        );
+    }
 }
 
 #[test]

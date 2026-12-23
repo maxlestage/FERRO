@@ -345,22 +345,11 @@ impl Ferro {
             .collect::<Result<Vec<_>, _>>()?;
         let mut installed = Vec::new();
         for (step, attestation) in plan.steps.iter().zip(&attestations) {
-            // Its provenance: the keys of its registry, when that one verified, or
-            // the key its package is delegated to.
+            // Its provenance: the keys that signed its formula.
             let signed_by = self
                 .registries
-                .verified()
-                .iter()
-                .find(|(name, _)| *name == step.registry)
-                .map(
-                    |(_, verified)| match verified.delegation_of(&step.formula.package.name) {
-                        Some(delegation) => format!(
-                            "{} (delegation `{}` of {})",
-                            delegation.key, delegation.name, verified.key
-                        ),
-                        None => verified.key.clone(),
-                    },
-                );
+                .signer_of(&step.registry, &step.formula)
+                .map(|signer| signer.to_string());
             let request = Request {
                 formula: &step.formula,
                 registry: &step.registry,

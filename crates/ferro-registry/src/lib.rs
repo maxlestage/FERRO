@@ -5,6 +5,7 @@
 //! silently: the user names the registry (`community/git`).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
@@ -59,6 +60,28 @@ fn suggest(suggestions: &[String]) -> String {
 pub struct Found {
     pub registry: String,
     pub formula: Formula,
+}
+
+/// The keys that signed a formula. As text, what is recorded with an installed package.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Signer<'a> {
+    /// The keys that signed the registry (comma-separated).
+    pub registry: &'a str,
+    /// The delegation of its package, whose keys signed the formula.
+    pub delegation: Option<&'a VerifiedDelegation>,
+}
+
+impl fmt::Display for Signer<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.delegation {
+            Some(delegation) => write!(
+                f,
+                "{} (delegation `{}` of {})",
+                delegation.key, delegation.name, self.registry
+            ),
+            None => f.write_str(self.registry),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +191,19 @@ impl RegistrySet {
     /// The signed registries that verified, with what their signature says.
     pub fn verified(&self) -> &[(String, Verified)] {
         &self.verified
+    }
+
+    /// The keys that signed `formula`, as it is in `registry`: those of the registry, or
+    /// those its package is delegated to. `None` when the registry is not signed, does not
+    /// verify, or does not have this very formula.
+    pub fn signer_of(&self, registry: &str, formula: &Formula) -> Option<Signer<'_>> {
+        let (_, verified) = self.verified.iter().find(|(name, _)| name == registry)?;
+        self.formulas()
+            .any(|(name, known)| name == registry && known == formula)
+            .then(|| Signer {
+                registry: &verified.key,
+                delegation: verified.delegation_of(&formula.package.name),
+            })
     }
 
     /// Formulas that were left out, and why.
@@ -578,6 +614,47 @@ bin = ["{name}"]
         std::fs::rename(formulas.join("tool-1.0.0.toml"), formulas.join("x.toml")).unwrap();
         let (formulas, warnings) = read_registry(&dir.path().join("model"), true);
         assert_eq!((formulas.len(), warnings.len()), (1, 0));
+    }
+
+    #[test]
+    fn the_signer_of_a_formula_is_known_for_what_the_registry_has() {
+        let dir = TempDir::new("signers");
+        write_formula(dir.path(), "signed", "tool", "1.0.0");
+        write_formula(dir.path(), "signed", "libz", "1.0.0");
+        write_formula(dir.path(), "plain", "tool", "1.0.0");
+        let new = || ferro_security::SecretKey::generate().unwrap();
+        let (root, team) = (new(), new());
+        let (now, signed) = (1_795_896_300, dir.path().join("signed"));
+        let packages = vec!["lib*".to_owned()];
+        let to = KeySet::from(team.public());
+        manifest::delegate(&signed, &root, "team", &to, packages, None, 30, now).unwrap();
+        manifest::sign_delegation(&signed, &team, "team", 30, now).unwrap();
+        let mut trust = Trust {
+            now,
+            ..Trust::default()
+        };
+        let keys = (KeySet::from(root.public()), 0);
+        trust.keys.insert("signed".to_owned(), keys);
+        let set = RegistrySet::load_trusted(dir.path(), &trust);
+        let of = |registry: &str, formula: &Formula| {
+            set.signer_of(registry, formula).map(|s| s.to_string())
+        };
+        let tool = set.find(&spec("signed/tool")).unwrap().formula;
+        let libz = set.find(&spec("signed/libz")).unwrap().formula;
+        assert_eq!(of("signed", &tool), Some(root.public().to_string()));
+        assert_eq!(
+            of("signed", &libz),
+            Some(format!(
+                "{} (delegation `team` of {})",
+                team.public(),
+                root.public()
+            ))
+        );
+        assert_eq!(of("plain", &tool), None);
+        // A formula said to come from it, which it does not have.
+        let mut other = tool.clone();
+        "2.0.0".clone_into(&mut other.package.version);
+        assert_eq!(of("signed", &other), None);
     }
 
     /// Reading `2026.07.04` and `3.8a` changed nothing for the versions read before:
