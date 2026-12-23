@@ -7,6 +7,8 @@ you add, signed or not.
 ```sh
 ferro install ripgrep fd      # install packages
 ferro uninstall fd            # remove one
+ferro install wget            # one of Homebrew, with all it needs (see Homebrew)
+ferro brew status             # the Homebrew of this machine, and how to take over from it
 ferro list                    # what is installed
 ferro info jq                 # what is known about a package
 ferro search grep             # find packages
@@ -72,7 +74,9 @@ those of its `ferro.toml` and of the ones above it (see
 
 A package is a name (`ripgrep`), a name and a version (`node@22` is any 22.x.y,
 `python@3.13` any 3.13.x), a name in a registry (`community/git`), or the path of a
-formula file (`./tool.toml`).
+formula file (`./tool.toml`). A name FERRO's own registries do not have is looked for in
+the catalog of Homebrew; `homebrew/<name>` always means that one (see
+[the packages of Homebrew](../homebrew/README.md)).
 
 | Option | Effect |
 |---|---|
@@ -946,6 +950,12 @@ whether it has a service (never started). For a removal: what needs it (refused
 without `--force`), its service stopped, its files and commands removed, its pin
 released, and the dependencies nothing would need any more. `--json` gives the plan.
 
+## `ferro brew`
+
+The packages of Homebrew alone, with the words of its own command, the `Brewfile`, and
+taking over from a Homebrew that is there: see
+[the packages of Homebrew](../homebrew/README.md).
+
 ## `ferro config`
 
 ```sh
@@ -969,6 +979,10 @@ ferro config path
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
+| `homebrew.enabled` | `true` | Install the packages of [Homebrew](../homebrew/README.md) too |
+| `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
+| `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
+| `homebrew.bottles` | Homebrew's | Where its compiled packages are downloaded from |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
 | `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
@@ -1103,6 +1117,8 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 |---|---|
 | `FERRO_HOME` | The directory FERRO uses, instead of `~/.ferro` |
 | `FERRO_DOWNLOAD_URL` | Where `ferro self update` (and `install.sh`) download FERRO, instead of Heroku and its mirrors |
+| `FERRO_HOMEBREW` | `0`: without the packages of Homebrew, as `homebrew.enabled = false` |
+| `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global` |
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |
 
