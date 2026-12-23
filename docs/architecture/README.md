@@ -99,7 +99,7 @@ because the system writes names before contents: the files of a package are writ
 before anything leads to them, and the names before the database changes. On Linux that
 is one request for the whole disk (`syncfs`), where it is known to write and to say what
 went wrong: ext4, XFS, Btrfs, from Linux 5.8 on. Everywhere else (FUSE, network disks,
-older systems), and once a disk said that something was not written, each file is asked:
+older systems, the layered disk of most containers), and once a disk said that something was not written, each file is asked:
 the one request does not say which file, nor whether it was one of FERRO. On macOS each
 file is asked, then the disk itself (`F_FULLFSYNC`, which SQLite is told to use for the
 steps that count). A disk that has no such request is taken as it is. An artifact of the
@@ -110,7 +110,8 @@ Putting things back in order never deletes the last copy of anything. If the fil
 recorded version are not in their place, they are looked for wherever the operation, or
 an older FERRO, may have put them, and go back even if they changed since they were
 installed (`ferro verify` tells). If they are nowhere to be recognised, all that was
-found goes to `recovered/` and FERRO says so. What FERRO did not make (your links, a
+found goes to `recovered/` and FERRO says so; a new version that is in its place then
+stays, since there is nothing better to go back to. What FERRO did not make (your links, a
 package Homebrew installed meanwhile, a stray file) stays. An operation that cannot be put
 right waits, whole, for the next command, and keeps none of the other packages from
 being changed.
@@ -136,7 +137,8 @@ possible.
 ├── registries/<name>/    formulas/<package>/*.toml (a link for a local registry)
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
-├── recovered/            what an interruption left and could not be put back (made when
+├── recovered/            what an interruption left and could not be put back, and your
+│                         files that `install --force` took the place of (made when
 │                         needed; never removed by FERRO)
 ├── state/lock
 ├── state/projects        the ferro.toml files seen in use (an upgrade keeps their versions)
