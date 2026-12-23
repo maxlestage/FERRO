@@ -4,7 +4,7 @@ use paquets::prelude::*;
 
 use super::layout::layout;
 use super::{
-    Ctx, checklist, command_list, copy_command, get_commands, head, reveal, section, split,
+    Ctx, checklist, command_list, copy_command, get_commands, head, prose, reveal, section, split,
 };
 use crate::brand::{icon, wordmark};
 use crate::data::{
@@ -201,7 +201,7 @@ fn vision(ctx: &Ctx) -> Element {
                                 card("pillar")
                                     .child(div().class("pillar__icon").child(icon(name)))
                                     .child(h3().text(*title))
-                                    .child(p().text(*text))
+                                    .child(prose(p(), text))
                                     .child(span().class("pillar__num").text(format!("0{}", n + 1))),
                                 "up",
                                 n * 90,
@@ -263,7 +263,7 @@ fn features(ctx: &Ctx) -> Element {
                                         ),
                                 )
                                 .child(h3().text(*title))
-                                .child(p().text(*text)),
+                                .child(prose(p(), text)),
                             "up",
                             (n % 3) * 90,
                         )
@@ -420,7 +420,7 @@ fn install(ctx: &Ctx) -> Element {
                             reveal(
                                 card("source")
                                     .child(div().class("source__icon").child(icon(name)))
-                                    .child(div().child(h3().text(*title)).child(p().text(*text))),
+                                    .child(div().child(h3().text(*title)).child(prose(p(), text))),
                                 "up",
                                 n * 70,
                             )
@@ -839,8 +839,8 @@ fn bundle(ctx: &Ctx) -> Element {
                                 card("step")
                                     .child(div().class("step__icon").child(icon(name)))
                                     .child(h3().text(*title))
-                                    .child(p().text(*text))
-                                    .child(code().class("step__cmd").text(BUNDLE_COMMANDS[n])),
+                                    .child(prose(p(), text))
+                                    .child(prose(code().class("step__cmd"), BUNDLE_COMMANDS[n])),
                                 "up",
                                 n * 100,
                             )
@@ -960,7 +960,7 @@ fn architecture(ctx: &Ctx) -> Element {
                                 .attr("data-glow", "")
                                 .child(span().class("module__num").text(format!("{:02}", n + 1)))
                                 .child(h3().text(*name))
-                                .child(p().text(role))
+                                .child(prose(p(), role))
                                 .child(span().class("module__pulse").attr("aria-hidden", "true")),
                             "zoom",
                             0,
@@ -1002,7 +1002,7 @@ fn ecosystem(ctx: &Ctx) -> Element {
                                                 )
                                                 .text(*name),
                                             )
-                                            .child(p().text(role)),
+                                            .child(prose(p(), role)),
                                     ),
                                 "left",
                                 0,
@@ -1036,7 +1036,7 @@ fn roadmap(ctx: &Ctx) -> Element {
                                             .child(span().class("roadmap__phase").text(*phase))
                                             .child(span().class("roadmap__state").text(*state)),
                                     )
-                                    .child(p().text(*text)),
+                                    .child(prose(p(), text)),
                                 "up",
                                 0,
                             )
@@ -1062,7 +1062,7 @@ fn history(ctx: &Ctx) -> Element {
                             reveal(
                                 li().class("timeline__item")
                                     .child(span().class("timeline__version").text(*version))
-                                    .child(p().text(*text)),
+                                    .child(prose(p(), text)),
                                 "left",
                                 0,
                             )
@@ -1085,7 +1085,7 @@ fn faq(ctx: &Ctx) -> Element {
                     details()
                         .class("faq__item")
                         .child(summary().class("faq__question").text(*question))
-                        .child(p().class("faq__answer").text(*answer))
+                        .child(prose(p().class("faq__answer"), answer))
                 },
             ))),
     )
@@ -1104,7 +1104,7 @@ fn platforms(ctx: &Ctx) -> Element {
                         .child(div().class("platform__icon").child(icon(icon_name)))
                         .child(h3().text(*name))
                         .child(p().class("platform__stage").text(*stage))
-                        .child(p().text(*text));
+                        .child(prose(p(), text));
                     reveal(
                         if n == 2 {
                             card.class("platform--later")

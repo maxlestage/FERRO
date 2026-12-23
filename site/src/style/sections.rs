@@ -344,7 +344,7 @@ pub const CSS: &str = r###"
 
 /* ----- History ----- */
 .timeline{display:grid;gap:0;margin:0;padding:0 0 0 18px;list-style:none;border-left:2px solid var(--line-2);min-width:0}
-.timeline__item{position:relative;display:grid;gap:2px;padding:10px 0 14px 16px;color:var(--muted);font-size:.95rem;min-width:0}
+.timeline__item{position:relative;display:grid;gap:2px;align-content:start;padding:10px 0 14px 16px;color:var(--muted);font-size:.95rem;min-width:0}
 .timeline__item::before{content:"";position:absolute;left:-25px;top:16px;width:12px;height:12px;border-radius:50%;background:var(--grad);box-shadow:0 0 0 4px var(--bg)}
 .timeline__version{color:var(--amber);font-family:var(--mono);font-weight:700}
 @media (min-width:900px){.timeline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px}}
@@ -362,7 +362,7 @@ pub const CSS: &str = r###"
 .copycmd{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 8px 8px 14px;border:1px solid rgba(255,178,63,.35);border-radius:var(--r-sm);background:var(--bg-2);font-family:var(--mono);font-size:12.5px;line-height:1.5}
 .copycmd__prompt{flex:none;color:var(--amber)}
 .copycmd__code{flex:1;min-width:0;color:var(--gold);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
-.copycmd__code .w{white-space:nowrap}
+.w{white-space:nowrap}
 .copycmd__btn{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:8px 12px;border:1px solid var(--line-2);border-radius:999px;color:var(--text);font-family:var(--sans,inherit);font-size:13px;font-weight:700;background:rgba(255,232,208,.05);transition:background .25s,border-color .25s,color .25s}
 .copycmd__btn .icon{width:15px;height:15px}
 .copycmd__btn.is-copied{background:var(--grad);border-color:transparent;color:#1a0c04}

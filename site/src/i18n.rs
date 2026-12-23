@@ -953,7 +953,7 @@ pub const EN: Texts = Texts {
     history: Head {
         label: "History",
         title: "One version after another, one feature at a time.",
-        lead: "What each version of FERRO brought. FERRO publishes no numbered releases: its installation script always installs the latest version.",
+        lead: "What each version of FERRO brought. Nothing to choose: the installation script always installs the latest one.",
     },
     history_list: [
         (
@@ -2292,7 +2292,7 @@ pub const FR: Texts = Texts {
     history: Head {
         label: "Historique",
         title: "Une version après l'autre, une fonctionnalité à la fois.",
-        lead: "Ce que chaque version de FERRO a apporté. FERRO ne publie pas de publication numérotée : son script d'installation installe toujours la dernière version.",
+        lead: "Ce que chaque version de FERRO a apporté. Rien à choisir : le script d'installation installe toujours la dernière.",
     },
     history_list: [
         (
@@ -3633,7 +3633,7 @@ pub const ES: Texts = Texts {
     history: Head {
         label: "Historial",
         title: "Una versión tras otra, una función cada vez.",
-        lead: "Lo que aportó cada versión de FERRO. FERRO no publica lanzamientos numerados: su script de instalación instala siempre la última versión.",
+        lead: "Lo que aportó cada versión de FERRO. Nada que elegir: el script de instalación instala siempre la última.",
     },
     history_list: [
         (
