@@ -846,6 +846,7 @@ fn a_package_is_built_twice_and_compared() {
     let shown = text(&output.stdout);
     assert!(
         shown.contains("the installed steady 1.0.0 is in quarantine")
+            && shown.contains("its content is what this source gives")
             && !shown.contains("not what this source gives"),
         "{shown}"
     );

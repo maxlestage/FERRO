@@ -143,6 +143,11 @@ fn show(report: &Reproduction, out: &Output) {
         ["installed package", "new build"],
         out,
     );
+    let permissions = |d: &Difference| matches!(d, Difference::Mode { .. });
+    if installed.verdict == "modified" && installed.differences.iter().all(permissions) {
+        out.line("  its content is what this source gives: only permissions were changed");
+        return;
+    }
     match &installed.made_with {
         Some(_) if installed.changes.is_empty() => {
             out.line("  what FERRO wrote down of both builds is the same (system, tools, packages, settings): what else they used is not known");

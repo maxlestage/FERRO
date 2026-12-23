@@ -908,7 +908,7 @@ The installed package is compared only with builds of the formula it came from: 
 you give a formula file or a formula of another registry, nor when its commands, files or
 dependencies changed since. The report says why.
 
-A package built by FERRO 0.40 or older has no such record, and was built in other
+A package built by a version of FERRO older than this command has no such record, and was built in other
 conditions: it may well differ, and FERRO says so. Building it again once
 (`ferro install --force --build-from-source <package>`) settles it.
 

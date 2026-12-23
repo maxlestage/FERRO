@@ -45,8 +45,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **A build cannot change what another one compiles.** The only thing builds share is
   the crates they downloaded, which FERRO copies itself and checks against the SHA-256
   of `Cargo.lock` before each use; never the sources Cargo unpacked, nor an index, nor
-  anything a build wrote. Until FERRO 0.40, the builds shared a Cargo cache they could
-  all write: it is removed at the first build.
+  anything a build wrote. Older versions had one Cargo cache that every build
+  could write: it is removed at the first build.
 - **Builds read only what they need.** An isolated build sees neither your home
   directory (SSH and signing keys, FERRO's included, cloud and registry credentials,
   browser profiles, documents) nor the rest of the machine (other users, `/var`,
