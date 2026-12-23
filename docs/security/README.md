@@ -112,9 +112,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   asks [OSV](https://osv.dev), and only when it is run: the service is told the names of
   the public projects of the packages, not the versions installed, and nothing of what
   comes from your own registries, taps or files. A version is said not to have a
-  vulnerability only when something proves it; what cannot be told is counted and said,
-  with the reason, as is what cannot be looked up; and a failure of the network is an
-  error, never a good answer. See [the
+  vulnerability only when the project itself gives the correction on the branch of that
+  version, and no source is against it; what cannot be told is counted and said, with the
+  reason, as is what cannot be looked up; and a failure of the network is an error, never
+  a good answer. See [the
   command](../commands/README.md#ferro-audit---vulnerabilities-package).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
@@ -227,9 +228,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   is compared with the database only; `ferro reproduce` builds it again and compares it
   with what its source gives, which says something only for a source that gives the
   same files twice, with the tools it was built with.
-- **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does: almost half of
-  the most installed packages cannot be checked, and most of the vulnerabilities known of
-  the others are neither proved nor ruled out, because their entries do not say enough.
+- **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does: two in three
+  of the most installed packages cannot be checked, and about 9 in 10 of the
+  vulnerabilities known of their projects are neither proved nor ruled out, because
+  nothing the project wrote is enough to tell.
   It compares versions: it does not know whether you use what is vulnerable, does not see
   libraries copied into a package, and may list an old branch that was corrected too. An
   entry that is wrong gives a wrong answer. The answers are not signed: they are
