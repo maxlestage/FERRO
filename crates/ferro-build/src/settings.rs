@@ -24,9 +24,15 @@ pub(crate) struct Settings {
     pub ignored: Vec<String>,
     /// Proxies with a password (`CARGO_HTTP_PROXY`): only for the step that fetches.
     pub proxies: Vec<(&'static str, String)>,
-    /// The files read, which are hidden from the build.
+    /// The files to hide from the build: those that hold settings or credentials, and
+    /// more when it is not known which do.
     pub files: Vec<PathBuf>,
+    /// Why there are none, when Cargo could not read them either.
+    pub problem: Option<String>,
 }
+
+/// What a Cargo home calls the files that may hold a credential.
+const FILES: [&str; 4] = ["config", "config.toml", "credentials", "credentials.toml"];
 
 /// Where the user has settings of Cargo: `~/.cargo`, then `$CARGO_HOME`. The first one
 /// wins, as for the user in a directory of theirs.
@@ -35,7 +41,7 @@ pub fn cargo_homes() -> Vec<PathBuf> {
     let home = var("HOME").map(|home| PathBuf::from(home).join(".cargo"));
     let mut homes: Vec<PathBuf> = home.into_iter().collect();
     if let Some(other) = var("CARGO_HOME").map(PathBuf::from)
-        && other.is_absolute()
+        && let Ok(other) = std::path::absolute(other)
         && !homes.contains(&other)
     {
         homes.push(other);
@@ -44,21 +50,34 @@ pub fn cargo_homes() -> Vec<PathBuf> {
 }
 
 impl Settings {
-    /// The settings of `homes`. Says why when Cargo could not read them either.
-    pub fn read(homes: &[PathBuf]) -> Result<Settings, String> {
+    /// The settings of `homes`; none at all when Cargo could not read them either.
+    pub fn read(homes: &[PathBuf]) -> Settings {
         let mut settings = Settings::default();
         let mut all = Table::new();
         for home in homes {
+            // Whichever is read, and whether it can be.
+            settings.files.extend(FILES.map(|name| home.join(name)));
             if let Some(file) = config_in(home) {
-                let table = settings.file(&file, 0)?;
-                merge(&mut all, table);
+                match settings.file(&file, 0) {
+                    Ok(table) => merge(&mut all, table),
+                    Err(problem) => {
+                        settings.problem.get_or_insert(problem);
+                    }
+                }
             }
             settings.credentials(home);
         }
-        settings.sort(all, &mut Vec::new());
+        if settings.problem.is_some() {
+            // The files it includes are not all known: every one that could be.
+            for home in homes {
+                files_of(home, &mut settings.files);
+            }
+        } else {
+            settings.sort(all, &mut Vec::new());
+        }
         settings.withheld.sort();
         settings.withheld.dedup();
-        Ok(settings)
+        settings
     }
 
     /// The private registries whose credential was found and not given.
@@ -67,17 +86,51 @@ impl Settings {
             .withheld
             .iter()
             .filter_map(|name| name.strip_prefix("registries.")?.split('.').next())
+            .chain(self.mirrors())
             .collect();
+        names.sort_unstable();
         names.dedup();
         names
+    }
+
+    /// The mirrors that take the place of a source (`replace-with`) and whose address was
+    /// not given, for the password it holds: Cargo finds none by that name.
+    pub fn mirrors(&self) -> Vec<&str> {
+        let sources = self.table.get("source").and_then(Value::as_table);
+        let replaced = sources.into_iter().flatten().filter_map(|(_, source)| {
+            let name = source.get("replace-with")?.as_str()?;
+            let address = |kind: &str, key: &str| {
+                let address = format!("{kind}.{name}.{key}");
+                self.withheld.contains(&address)
+            };
+            let held = address("source", "registry")
+                || address("source", "git")
+                || address("registries", "index");
+            held.then_some(name)
+        });
+        replaced.collect()
     }
 
     /// A file and those it includes, their relative paths made whole.
     fn file(&mut self, path: &Path, depth: u32) -> Result<Table, String> {
         let problem = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-        let text = fs::read_to_string(path).map_err(|e| problem(&e))?;
-        let mut table: Table = text.parse().map_err(|e| problem(&e))?;
         self.files.push(path.to_path_buf());
+        let text = fs::read_to_string(path).map_err(|e| problem(&e))?;
+        let mut table: Table = text.parse().map_err(|e: toml::de::Error| {
+            // Any of the files it names may be one it includes.
+            let named = text
+                .split(['"', '\''])
+                .filter(|name| name.ends_with(".toml"));
+            let directory = path.parent().unwrap_or(path);
+            self.files.extend(named.map(|name| directory.join(name)));
+            // Not the line itself, which may hold a password.
+            let start = e.span().map_or(0, |span| span.start).min(text.len());
+            let line = 1 + text.as_bytes()[..start]
+                .iter()
+                .filter(|b| **b == b'\n')
+                .count();
+            problem(&format!("line {line}: {}", e.message()))
+        })?;
         let directory = path.parent().unwrap_or(path);
         // Cargo counts them from the directory that holds `.cargo`.
         whole_paths(&mut table, directory.parent().unwrap_or(directory));
@@ -138,8 +191,8 @@ impl Settings {
         let parts: Vec<&str> = place.iter().map(String::as_str).collect();
         let secret = holds_secret(&parts, &value);
         match parts[..] {
-            ["http", proxy @ ("proxy" | "proxy-cainfo")] if secret => {
-                if let ("proxy", Some(url)) = (proxy, value.as_str()) {
+            ["http", "proxy"] if secret => {
+                if let Some(url) = value.as_str() {
                     self.proxies.push(("CARGO_HTTP_PROXY", url.to_owned()));
                     self.names.insert(name, String::new());
                 }
@@ -164,6 +217,26 @@ pub(crate) fn config_in(home: &Path) -> Option<PathBuf> {
         .map(|name| home.join(name))
         .into_iter()
         .find(|file| file.is_file())
+}
+
+/// The files of a Cargo home that may be of settings: all of them, but its programs and
+/// what it downloads.
+fn files_of(home: &Path, files: &mut Vec<PathBuf>) {
+    let mut left = vec![home.to_path_buf()];
+    while let Some(directory) = left.pop() {
+        for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let own = ["bin", "registry", "git"].map(|name| home.join(name));
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => {
+                    if !own.contains(&path) {
+                        left.push(path);
+                    }
+                }
+                _ => files.push(path),
+            }
+        }
+    }
 }
 
 /// Cargo's own rule: tables are merged, lists joined (those that win come last), and
@@ -258,33 +331,55 @@ fn holds_secret(name: &[&str], value: &Value) -> bool {
         }
         ["credential-alias", ..] => true,
         ["env", variable, ..] => is_secret_variable(variable),
+        // `me:password@proxy.example.com:3128`: no scheme is needed.
+        ["http", "proxy"] => value.as_str().is_some_and(|proxy| proxy.contains('@')),
         _ => false,
     };
-    by_name || holds_user_in_url(value)
+    // Flags are no addresses, whatever they look like without a scheme.
+    let flags = matches!(name.first(), Some(&("build" | "target" | "profile")));
+    by_name || holds_user(value, !flags)
 }
 
+/// A name that says the variable is a secret, or may be one.
 fn is_secret_variable(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     let within = [
         "TOKEN",
         "SECRET",
         "PASSW",
+        "PASSPHRASE",
         "CREDENTIAL",
-        "API_KEY",
         "APIKEY",
-        "ACCESS_KEY",
-        "PRIVATE_KEY",
     ];
-    within.iter().any(|word| name.contains(word)) || name.ends_with("_AUTH")
+    let word = |word: &str| {
+        matches!(
+            word,
+            "PASS"
+                | "PWD"
+                | "PW"
+                | "PAT"
+                | "KEY"
+                | "AUTH"
+                | "PIN"
+                | "JWT"
+                | "CRED"
+                | "CREDS"
+                | "COOKIE"
+        )
+    };
+    within.iter().any(|word| name.contains(word)) || name.split(['_', '-', '.']).any(word)
 }
 
 /// `https://name:password@host`, or a token in the place of the name. `ssh://git@host`
-/// names a user and holds no secret.
-fn holds_user_in_url(value: &Value) -> bool {
+/// names a user and holds no secret. Without a scheme (`bare`), only a name and a password
+/// together are taken for that.
+fn holds_user(value: &Value, bare: bool) -> bool {
     match value {
         Value::String(text) => text.split_whitespace().any(|word| {
-            let Some((scheme, rest)) = word.split_once("://") else {
-                return false;
+            let (scheme, rest) = match word.split_once("://") {
+                Some(parts) => parts,
+                None if bare => ("ssh", word),
+                None => return false,
             };
             let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
             match authority.rsplit_once('@') {
@@ -292,8 +387,8 @@ fn holds_user_in_url(value: &Value) -> bool {
                 None => false,
             }
         }),
-        Value::Array(all) => all.iter().any(holds_user_in_url),
-        Value::Table(table) => table.values().any(holds_user_in_url),
+        Value::Array(all) => all.iter().any(|value| holds_user(value, bare)),
+        Value::Table(table) => table.values().any(|value| holds_user(value, bare)),
         _ => false,
     }
 }
@@ -385,6 +480,12 @@ pub(crate) fn wants_credential(said: &str) -> bool {
     .any(|sign| said.contains(sign))
 }
 
+/// Whether what Cargo said of a failure is that the mirror a source is replaced with has
+/// no address.
+pub(crate) fn finds_no_source(said: &str) -> bool {
+    said.contains("could not find a configured source")
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_testkit::TempDir;
@@ -395,7 +496,7 @@ mod tests {
         let home = dir.path().join("home/.cargo");
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("config.toml"), text).unwrap();
-        Settings::read(&[home]).unwrap()
+        Settings::read(&[home])
     }
 
     #[test]
@@ -497,22 +598,116 @@ mod tests {
             "[build]\nrustflags = [\"-b\"]\n[net]\nretry = 3\n",
         )
         .unwrap();
-        let settings = Settings::read(&[home.clone(), other.clone()]).unwrap();
+        let settings = Settings::read(&[home.clone(), other.clone()]);
         assert_eq!(settings.table["net"]["retry"].as_integer(), Some(1));
         assert_eq!(settings.table["net"]["offline"].as_bool(), Some(false));
         let flags = settings.table["build"]["rustflags"].as_array().unwrap();
         assert_eq!(flags.len(), 2);
         assert_eq!(flags[1].as_str(), Some("-a"));
-        assert_eq!(settings.files.len(), 3);
+        assert!(settings.files.contains(&home.join("more.toml")));
         // One that Cargo cannot read either is named.
         fs::write(other.join("config.toml"), "= not toml").unwrap();
-        let problem = Settings::read(&[home, other]).unwrap_err();
-        assert!(problem.contains("other/config.toml"), "{problem}");
-        assert!(
-            Settings::read(&[dir.path().join("none")])
-                .unwrap()
-                .names
-                .is_empty()
+        let problem = Settings::read(&[home, other]).problem.unwrap();
+        assert!(problem.contains("other/config.toml: line 1"), "{problem}");
+        let none = Settings::read(&[dir.path().join("none")]);
+        assert!(none.names.is_empty() && none.problem.is_none());
+    }
+
+    #[test]
+    fn a_password_is_known_by_its_place_and_a_secret_by_its_name() {
+        let secret = |name: &[&str], value: &str| holds_secret(name, &Value::from(value));
+        for proxy in [
+            "me:s3cret@proxy.example.com:3128",
+            "me@proxy.example.com",
+            "http://me:s3/cr@et@proxy.example.com",
+        ] {
+            assert!(secret(&["http", "proxy"], proxy), "{proxy}");
+        }
+        assert!(!secret(&["http", "proxy"], "proxy.example.com:3128"));
+        assert!(secret(
+            &["source", "x", "registry"],
+            "me:s3cret@example.com/index"
+        ));
+        assert!(secret(&["env", "DATABASE"], "me:s3cret@db/x"));
+        assert!(!secret(&["source", "x", "git"], "ssh://git@example.com/x"));
+        let flag = "link-arg=-Wl,-rpath:@loader_path/../lib";
+        assert!(!secret(&["target", "x", "rustflags"], flag));
+        for name in [
+            "GPG_PASSPHRASE",
+            "DB_PASS",
+            "MYSQL_PWD",
+            "GITHUB_PAT",
+            "SIGNING_KEY",
+            "API_KEY",
+            "NPM_AUTH",
+            "MY_TOKEN",
+        ] {
+            assert!(secret(&["env", name], "x"), "{name}");
+        }
+        for name in [
+            "PATH_TO_X",
+            "PKG_CONFIG_PATH",
+            "KEYBOARD",
+            "COMPASS",
+            "PATCH",
+        ] {
+            assert!(!secret(&["env", name], "x"), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_may_hold_a_credential_is_hidden_even_when_it_cannot_be_read() {
+        let dir = TempDir::new("settings-hidden");
+        let (home, other) = (dir.path().join(".cargo"), dir.path().join("other"));
+        for directory in [home.join("bin"), home.join("more"), other.clone()] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        let write = |path: PathBuf, text: &str| fs::write(path, text).unwrap();
+        write(home.join("config"), "[net]\nretry = 2\n");
+        write(
+            home.join("config.toml"),
+            "[registries.corp]\ntoken = \"s3cret\"\n",
         );
+        write(home.join("more/work.toml"), "");
+        write(home.join("bin/cargo"), "");
+        // Both names, of which Cargo reads the first one.
+        let settings = Settings::read(&[home.clone(), other.clone()]);
+        assert_eq!(settings.names.len(), 1);
+        assert!(settings.files.contains(&home.join("config.toml")));
+        assert!(settings.files.contains(&other.join("credentials.toml")));
+        assert!(!settings.files.contains(&home.join("more/work.toml")));
+        // One that cannot be read: all there is, and what it names, are hidden.
+        let broken = "include = \"../apart.toml\"\n[http]\nproxy = me:s3cret@x\n";
+        write(other.join("config.toml"), broken);
+        let settings = Settings::read(&[home.clone(), other.clone()]);
+        assert!(settings.table.is_empty() && settings.names.is_empty());
+        for hidden in [
+            home.join("config.toml"),
+            home.join("more/work.toml"),
+            other.join("config.toml"),
+            other.join("../apart.toml"),
+        ] {
+            assert!(settings.files.contains(&hidden), "{}", hidden.display());
+        }
+        assert!(!settings.files.contains(&home.join("bin/cargo")));
+        let problem = settings.problem.unwrap();
+        assert!(!problem.contains("s3cret"), "{problem}");
+        assert!(problem.contains("line 3"), "{problem}");
+    }
+
+    #[test]
+    fn a_mirror_whose_address_is_not_given_is_known() {
+        let dir = TempDir::new("settings-mirror");
+        let settings = read(
+            &dir,
+            "[source.crates-io]\nreplace-with = \"corp\"\n[source.corp]\nregistry = \"sparse+https://me:s3cret@example.com/\"\n",
+        );
+        assert_eq!(settings.mirrors(), ["corp"]);
+        assert_eq!(settings.registries(), ["corp"]);
+        let plain = read(
+            &dir,
+            "[source.crates-io]\nreplace-with = \"corp\"\n[source.corp]\nregistry = \"sparse+https://example.com/\"\n",
+        );
+        assert!(plain.mirrors().is_empty());
     }
 }

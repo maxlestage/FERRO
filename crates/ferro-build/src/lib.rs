@@ -29,11 +29,13 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use ferro_model::Build;
+use ferro_platform::remove_tree;
 
 mod causes;
 mod compare;
 mod downloads;
 mod fetch;
+mod homes;
 mod settings;
 mod stable;
 mod toolchain;
@@ -43,6 +45,7 @@ pub use compare::{Difference, Side, compare, count, hidden, only_unstable};
 use downloads::Downloads;
 pub use downloads::shared_downloads;
 use fetch::Fetch;
+use homes::Homes;
 use settings::Settings;
 pub use settings::cargo_homes;
 use stable::Place;
@@ -57,6 +60,14 @@ pub enum BuildError {
     MissingCommand,
     #[error("{tool} is needed to build this package, and it is not installed")]
     MissingTool { tool: String },
+    #[error(
+        "{tool} is installed in your home directory, which a build does not see, and does not run without it ({said}): `ferro config set build.readable {readable}` shows builds the files it needs (with what this setting holds already, if any)"
+    )]
+    HiddenTool {
+        tool: String,
+        said: String,
+        readable: String,
+    },
     #[error("the build failed at `{step}` (exit {code}): see {log}")]
     Failed {
         step: String,
@@ -377,6 +388,9 @@ pub struct View {
     /// Credentials inside readable directories (`~/.cargo/credentials.toml`), and the
     /// settings of Cargo, which may hold some.
     pub masked: Vec<PathBuf>,
+    /// Directories shown empty though they are in one of the system: a home directory in
+    /// `/opt` or `/usr/local`. What is `readable` in them is shown.
+    pub hidden: Vec<PathBuf>,
     /// What the build may read, and not write, in a directory it may write.
     fixed: Vec<Place>,
     /// Where a step that has the network runs, instead of the directory of the build.
@@ -418,6 +432,7 @@ impl View {
     fn new(home: Option<&Path>, system: &[PathBuf], candidates: &[PathBuf]) -> View {
         let home = home.and_then(|h| h.canonicalize().ok());
         let system: Vec<PathBuf> = system.iter().filter(|p| p.exists()).cloned().collect();
+        let (hidden, private) = hidden_home(home.as_deref(), &system);
         let mut readable: Vec<PathBuf> = Vec::new();
         for candidate in candidates {
             let Ok(path) = candidate.canonicalize() else {
@@ -426,7 +441,9 @@ impl View {
             // The home directory or a directory above it (a `PATH` with `/` or
             // `/home` in it) would show all of it.
             let shows_home = home.as_ref().is_some_and(|home| home.starts_with(&path));
-            let known = readable.contains(&path) || system.iter().any(|s| path.starts_with(s));
+            let shown = !hidden.iter().any(|h| path.starts_with(h))
+                && system.iter().any(|s| path.starts_with(s));
+            let known = readable.contains(&path) || shown;
             if path.parent().is_some() && !shows_home && !known {
                 readable.push(path);
             }
@@ -436,6 +453,7 @@ impl View {
             system,
             readable,
             masked: Vec::new(),
+            hidden,
             fixed: Vec::new(),
             outside: None,
             metadata: Vec::new(),
@@ -446,7 +464,17 @@ impl View {
             .flat_map(|dir| [dir.join("credentials"), dir.join("credentials.toml")])
             .collect();
         view.mask(&credentials);
+        view.mask(&private);
         view
+    }
+
+    /// Whether a build sees what is in `path`.
+    fn shows(&self, path: &Path) -> bool {
+        let Ok(path) = path.canonicalize() else {
+            return false;
+        };
+        let within = |all: &[PathBuf]| all.iter().any(|d| path.starts_with(d));
+        within(&self.readable) || within(&self.system) && !within(&self.hidden)
     }
 
     /// Hides `files`, those the build would see: a link is followed, and leads nowhere
@@ -456,15 +484,30 @@ impl View {
             let Ok(path) = file.canonicalize() else {
                 continue;
             };
-            let mut shown = self.system.iter().chain(&self.readable);
-            if path.is_file()
-                && shown.any(|directory| path.starts_with(directory))
-                && !self.masked.contains(&path)
-            {
+            if path.is_file() && self.shows(&path) && !self.masked.contains(&path) {
                 self.masked.push(path);
             }
         }
     }
+}
+
+/// What to hide of a home directory that is in a directory of the system, which a build
+/// is shown whole: the directories, and the files. All of it; or, when it holds the
+/// programs of the system too (`/usr/local`, `/opt`), what a home directory hides
+/// itself: `.ssh`, `.netrc`…
+fn hidden_home(home: Option<&Path>, system: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let Some(home) = home.filter(|home| system.iter().any(|s| home.starts_with(s))) else {
+        return (Vec::new(), Vec::new());
+    };
+    let shared = ["/usr/local", "/usr/bin", "/usr/sbin", "/usr/lib"].map(Path::new);
+    if !shared.contains(&home) && !system.iter().any(|s| s == home) {
+        return (vec![home.to_path_buf()], Vec::new());
+    }
+    let entries = fs::read_dir(home).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"."))
+        .map(|entry| entry.path())
+        .partition(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_dir()))
 }
 
 /// A way of isolating builds that this system offers.
@@ -556,6 +599,9 @@ impl Isolation {
                     command.arg("--ro-bind").arg(path).arg(path);
                 }
                 command.args(["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]);
+                for path in &view.hidden {
+                    command.arg("--tmpfs").arg(path);
+                }
                 if let Some(home) = &view.home {
                     command.arg("--dir").arg(home);
                 }
@@ -575,6 +621,9 @@ impl Isolation {
                     command.arg("--ro-bind").arg("/dev/null").arg(file);
                 }
                 // Everything in place, the root itself becomes read-only.
+                for path in &view.hidden {
+                    command.arg("--remount-ro").arg(path);
+                }
                 command.args(["--remount-ro", "/"]);
                 command.args(["--unshare-all", "--die-with-parent", "--new-session"]);
                 // The name of the machine is not the business of a build.
@@ -662,6 +711,21 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
     }
     // Xcode, wherever its application is.
     profile.push_str(" (regex #\"^/Applications/Xcode[^/]*\\.app(/|$)\"))\n");
+    for path in &view.hidden {
+        profile.push_str(&format!("(deny file-read* (subpath {}))\n", quote(path)));
+        // Then what is shown in it, and the way there.
+        for shown in allowed[view.system.len()..]
+            .iter()
+            .filter(|p| p.starts_with(path))
+        {
+            let rule = if shown.is_dir() { "subpath" } else { "literal" };
+            profile.push_str(&format!("(allow file-read* ({rule} {}))\n", quote(shown)));
+            for on_the_way in shown.ancestors().skip(1).filter(|a| a.starts_with(path)) {
+                let rule = format!("(literal {})", quote(on_the_way));
+                profile.push_str(&format!("(allow file-read-metadata {rule})\n"));
+            }
+        }
+    }
     for file in &view.masked {
         profile.push_str(&format!("(deny file-read* (literal {}))\n", quote(file)));
     }
@@ -711,7 +775,7 @@ pub fn run(
         options.jobs
     );
     tool_available(build)?;
-    let _ = fs::remove_dir_all(&options.temp);
+    remove_tree(&options.temp).map_err(|e| io("empty", &options.temp, e))?;
     // What the build may write: its directory, its temporary directory, its Cargo
     // cache and its home, all of its own: nothing goes from a build to another. Real
     // paths: a sandbox compares them as they are on disk.
@@ -742,12 +806,17 @@ pub fn run(
     let mut view = View::of_machine(&options.readable);
     view.metadata.extend(options.log.canonicalize().ok());
     let uses_cargo = matches!(system, System::Cargo | System::Custom);
-    let settings = match Settings::read(&options.cargo_homes) {
-        Ok(settings) => settings,
-        Err(problem) if system == System::Cargo => return Err(BuildError::Settings(problem)),
-        Err(_) => Settings::default(),
-    };
+    let settings = Settings::read(&options.cargo_homes);
     view.mask(&settings.files);
+    if let Some(problem) = &settings.problem {
+        if system == System::Cargo {
+            return Err(BuildError::Settings(problem.clone()));
+        }
+        let _ = writeln!(
+            log,
+            "# the settings of Cargo cannot be read ({problem}): none is given"
+        );
+    }
     let config = give_settings(&writable[0], &writable[2], &settings, options)?;
     view.fixed.extend(config);
     let downloads = options.downloads.as_deref().map(|directory| Downloads {
@@ -763,8 +832,12 @@ pub fn run(
         false => Fetch::default(),
     };
     view.outside = Some(outside(&fetch, options)?);
+    let sees = |path: &Path| options.isolation.is_none() || view.shows(path);
+    let homes = Homes::of_user(&sees);
+    homes.prepare(&writable[3].real);
     let runner = Runner {
         fetch: &fetch,
+        homes: &homes,
         options,
         writable: &writable,
         owned: &writable[..owned],
@@ -772,6 +845,7 @@ pub fn run(
         settings: &settings,
         downloads,
     };
+    runner.check_tool(system)?;
     let mut record = runner.record(system);
     if uses_cargo || build.command.is_some() {
         record.settings.clone_from(&settings.names);
@@ -828,6 +902,10 @@ pub fn run(
                 shown(&view.system),
                 shown(&view.readable)
             );
+            let hidden = [&view.hidden[..], &view.masked].concat();
+            if !hidden.is_empty() {
+                let _ = writeln!(log, "# hidden there: {}", shown(&hidden));
+            }
         }
         None => {
             let _ = writeln!(
@@ -837,7 +915,7 @@ pub fn run(
         }
     }
     let result = runner.run(steps, &mut log);
-    let _ = fs::remove_dir_all(&options.temp);
+    let _ = remove_tree(&options.temp);
     record.finished_at = now();
     result.map(|()| record)
 }
@@ -866,7 +944,7 @@ fn give_settings(
             .filter(|h| !above(h))
             .cloned()
             .collect();
-        Settings::read(&homes).map_err(BuildError::Settings)?.table
+        Settings::read(&homes).table
     } else {
         settings.table.clone()
     };
@@ -912,6 +990,7 @@ fn now() -> u64 {
 /// Runs the commands of a build, all in the same conditions.
 struct Runner<'a> {
     fetch: &'a Fetch,
+    homes: &'a Homes,
     options: &'a Options,
     /// What the build may write; its directory, then its temporary one, come first.
     writable: &'a [Place],
@@ -968,6 +1047,7 @@ impl Runner<'_> {
         if let Some(rustup) = rustup_home() {
             command.env("RUSTUP_HOME", rustup);
         }
+        command.envs(self.homes.variables.iter().map(|(name, path)| (name, path)));
         if online {
             command.envs(self.settings.proxies.iter().cloned());
         }
@@ -979,6 +1059,32 @@ impl Runner<'_> {
             }
         }
         command
+    }
+
+    /// Whether the tool of the build system runs here, when it is in the home of the user
+    /// with files the build does not see. Another one says itself what it lacks.
+    fn check_tool(&self, system: System) -> Result<(), BuildError> {
+        let Some((tool, flag)) = system.tool() else {
+            return Ok(());
+        };
+        let sees = |path: &Path| self.options.isolation.is_none() || self.view.shows(path);
+        let missing = in_path(tool).map_or_else(Vec::new, |path| homes::missing(&path, &sees));
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let output = self.command(&Step::new(tool, &[flag])).output();
+        let output = output.map_err(|e| io("run", Path::new(tool), e))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = said.lines().map(str::trim).rfind(|line| !line.is_empty());
+        let readable: Vec<String> = missing.iter().map(|p| p.display().to_string()).collect();
+        Err(BuildError::HiddenTool {
+            tool: tool.to_owned(),
+            said: said.unwrap_or("it says nothing").to_owned(),
+            readable: readable.join(":"),
+        })
     }
 
     /// What this build is made with; a tool that does not answer is left out.
@@ -1035,10 +1141,23 @@ impl Runner<'_> {
                 .status()
                 .map_err(|e| io("run", Path::new(&step.program), e))?;
             if !status.success() {
-                if step.network && settings::wants_credential(&self.said(before)) {
+                let said = if step.network {
+                    self.said(before)
+                } else {
+                    String::new()
+                };
+                let mirrors = self.settings.mirrors();
+                let nowhere = settings::finds_no_source(&said) && !mirrors.is_empty();
+                if nowhere || settings::wants_credential(&said) {
                     return Err(BuildError::Credential {
                         step: step.to_string(),
                         registry: match &self.settings.registries()[..] {
+                            _ if nowhere => {
+                                format!(
+                                    "the mirror {}, whose address holds one,",
+                                    mirrors.join(" or ")
+                                )
+                            }
                             [] => "a registry of the package".to_owned(),
                             names => format!("the registry {}", names.join(" or ")),
                         },
@@ -1385,6 +1504,61 @@ mod tests {
         );
         let output = Command::new(dir.path().join("hello")).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "made");
+    }
+
+    /// A home directory in one of the system, which is shown whole: a CI machine, a
+    /// service, an image with `CARGO_HOME=/usr/local/cargo`.
+    #[test]
+    fn a_home_inside_the_system_is_hidden_and_its_toolchains_are_not() {
+        let dir = TempDir::new("build-home");
+        let opt = dir.path().canonicalize().unwrap().join("opt");
+        let home = opt.join("ci");
+        for (path, text) in [
+            ("ci/.ssh/id", "s3cret"),
+            ("ci/.cargo/bin/tool", ""),
+            ("ci/.cargo/credentials.toml", "s3cret"),
+            ("cargo/credentials.toml", "s3cret"),
+            (".netrc", "s3cret"),
+            ("lib/x", ""),
+        ] {
+            let path = opt.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let system = std::slice::from_ref(&opt);
+        let mut view = View::new(Some(&home), system, &[home.join(".cargo")]);
+        assert_eq!(view.hidden, std::slice::from_ref(&home));
+        assert_eq!(view.readable, [home.join(".cargo")]);
+        assert_eq!(view.masked, [home.join(".cargo/credentials.toml")]);
+        // A Cargo home there, which no candidate shows: it is seen with the rest.
+        view.mask(&Settings::read(&[opt.join("cargo")]).files);
+        assert!(view.masked.contains(&opt.join("cargo/credentials.toml")));
+
+        // Hidden once the system is shown, and before what is shown in it.
+        let isolation = Isolation::Bubblewrap {
+            version: String::new(),
+            program: PathBuf::from("bwrap"),
+        };
+        let command = isolation.command(&Step::new("true", &[]), &[], &view);
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        let at = |one: &str, path: &Path| {
+            let path = path.display().to_string();
+            args.windows(2)
+                .position(|w| w[0] == one && w[1] == path)
+                .unwrap()
+        };
+        assert!(at("--ro-bind", &opt) < at("--tmpfs", &home));
+        assert!(at("--tmpfs", &home) < at("--ro-bind", &home.join(".cargo")));
+        let profile = seatbelt_profile(&[], &view, false);
+        let deny = format!("(deny file-read* (subpath \"{}\"))", home.display());
+        let shown = format!("(allow file-read* (subpath \"{}/.cargo\"))", home.display());
+        assert!(profile.find(&deny).unwrap() < profile.find(&shown).unwrap());
+
+        // The directory of the programs is the home: what it hides itself.
+        let view = View::new(Some(&opt), system, &[]);
+        assert_eq!((view.hidden.len(), view.masked.len()), (0, 1), "{view:?}");
+        // Elsewhere, nothing of it is shown to begin with.
+        assert!(View::new(Some(&home), &[], &[]).hidden.is_empty());
     }
 
     #[test]
@@ -1798,6 +1972,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Settings that cannot be read: nothing is given, and their files are hidden.
+    #[test]
+    fn a_build_does_not_read_the_settings_ferro_could_not_read() {
+        let Ok(isolation) = Isolation::detect() else {
+            return;
+        };
+        let dir = TempDir::new("build-broken");
+        let user = dir.path().join("user/.cargo");
+        fs::create_dir_all(&user).unwrap();
+        let text = "include = \"none.toml\"\n[registries.corp]\ntoken = \"s3cret\"\n";
+        fs::write(user.join("config.toml"), text).unwrap();
+        fs::write(user.join("work.toml"), text).unwrap();
+        let source = dir.path().join("src");
+        fs::create_dir_all(&source).unwrap();
+        let script = format!("cat {}/*.toml > out 2>/dev/null; true", user.display());
+        let custom = build("custom", Some(&script));
+        let mut options = options(dir.path(), Some(isolation));
+        options.cargo_homes.push(user.clone());
+        options.readable.push(user.clone());
+        run(&custom, &source, &steps(&custom, 1).unwrap(), &options).unwrap();
+        assert_eq!(fs::read_to_string(source.join("out")).unwrap(), "");
+        let log = fs::read_to_string(&options.log).unwrap();
+        assert!(
+            log.contains("# the settings of Cargo cannot be read"),
+            "{log}"
+        );
+        let hidden = log
+            .lines()
+            .find(|l| l.starts_with("# hidden there: "))
+            .unwrap();
+        assert!(hidden.contains("work.toml"), "{hidden}");
+        // A build of Cargo stops there: it would not have what its user expects.
+        let cargo = build("cargo", None);
+        let error = run(&cargo, &source, &[], &options).unwrap_err();
+        assert!(matches!(error, BuildError::Settings(_)), "{error}");
     }
 
     /// Not isolated, Cargo reads by itself the settings above the directory: they are not

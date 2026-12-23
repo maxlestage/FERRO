@@ -2791,4 +2791,94 @@ fn a_cargo_build_uses_the_settings_of_the_user_and_none_of_their_credentials() {
     );
     assert!(log("private").contains("# credentials not given: registries.corp.token"));
     assert!(!log("private").contains("s3cret") && !shown.contains("s3cret"));
+
+    // A mirror whose address holds a password: Cargo is not given it, and the user is told.
+    let hidden = mirror.replace("http://", "http://me:s3cret@");
+    let config = format!(
+        "[source.crates-io]\nreplace-with = \"mirror\"\n[source.mirror]\nregistry = \"{hidden}\"\n"
+    );
+    std::fs::write(user.join(".cargo/config.toml"), config).unwrap();
+    let (ok, shown) = ferro(&["install", "app", "--force", "--build-from-source", "--yes"]);
+    assert!(!ok);
+    assert!(
+        shown.contains("the mirror mirror, whose address holds one,"),
+        "{shown}\n{}",
+        log("app")
+    );
+    assert!(!log("app").contains("s3cret") && !shown.contains("s3cret"));
+}
+
+/// A tool installed in the home, like `meson` by `pip install --user`: its modules are
+/// not next to it. Told how to show them, then they are found.
+#[test]
+fn a_tool_in_the_home_of_the_user_finds_its_files_when_they_are_shown() {
+    use ferro_testkit::{Entry, publish_source};
+    let world = World::new();
+    let user = world.dir.path().join("user");
+    let bin = user.join(".local/bin");
+    let modules = user.join(".local/lib/python3/site-packages");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::write(user.join("private"), "s3cret").unwrap();
+    std::fs::write(modules.join("main.sh"), include_str!("meson.sh")).unwrap();
+    let meson = "#!/bin/sh\nmain=${PYTHONUSERBASE:-$HOME/.local}/lib/python3/site-packages/main.sh\n[ -f \"$main\" ] || { echo no module mesonbuild >&2; exit 1; }\n. \"$main\"\n";
+    std::fs::write(bin.join("meson"), meson).unwrap();
+    std::fs::set_permissions(
+        bin.join("meson"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    publish_source(
+        &world.server,
+        &world.home().join("registries/test"),
+        ("thing", "1.0.0"),
+        &[(Entry::file("thing.sh", "#!/bin/sh\necho thing\n"), 0)],
+        "system = \"meson\"",
+        &["build/thing"],
+    );
+    let path = std::env::var("PATH").unwrap_or_default();
+    let ferro = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(args)
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1")
+            .env("HOME", &user)
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env_remove("PYTHONUSERBASE")
+            .env("NO_PROXY", "127.0.0.1,localhost")
+            .env("no_proxy", "127.0.0.1,localhost")
+            .output()
+            .unwrap();
+        let shown = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        (output.status.success(), shown)
+    };
+    assert!(ferro(&["config", "set", "build.sandbox", "required"]).0);
+    let (ok, shown) = ferro(&["install", "thing", "--yes"]);
+    if shown.contains("builds are isolated, and cannot be here") {
+        eprintln!("builds cannot be isolated here: test skipped");
+        return;
+    }
+    assert!(!ok);
+    let lib = user.join(".local/lib").canonicalize().unwrap();
+    let lib = lib.display().to_string();
+    let command = "ferro config set build.readable ";
+    assert!(shown.contains("no module mesonbuild"), "{shown}");
+    let (_, rest) = shown.split_once(command).expect(&shown);
+    let readable = rest.split('`').next().unwrap();
+    assert_eq!(
+        Path::new(readable)
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string(),
+        lib
+    );
+    assert!(ferro(&["config", "set", "build.readable", readable]).0);
+    let (ok, shown) = ferro(&["install", "thing", "--yes"]);
+    let log = std::fs::read_to_string(world.home().join("logs/build-thing-1.0.0.log"));
+    let log = log.unwrap_or_default();
+    assert!(ok, "{shown}\n{log}");
+    // The rest of the home is not there.
+    assert!(log.contains("home: hidden"), "{log}");
 }
