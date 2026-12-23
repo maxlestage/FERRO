@@ -1579,6 +1579,11 @@ fn with_homebrew(world: &World, args: &[&str]) -> Command {
     std::fs::create_dir_all(world.home()).unwrap();
     let config = format!("[homebrew]\nprefix = \"{}\"\n", prefix.display());
     std::fs::write(world.home().join("config.toml"), config).unwrap();
+    with_environment(world, args)
+}
+
+/// `ferro`, for which Homebrew exists.
+fn with_environment(world: &World, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
     command
         .args(args)
@@ -1622,6 +1627,33 @@ fn a_command_about_homebrew_has_one_answer_in_json() {
     }
     let output = with_homebrew(&world, &["uninstall", "library"]).output();
     assert!(text(&output.unwrap().stderr).contains("library is needed by tool"));
+}
+
+#[test]
+fn a_homebrew_not_taken_over_is_left_alone() {
+    let world = World::new();
+    // One that is there, with a `tool`, which FERRO was never told to take care of.
+    with_homebrew(&world, &[]);
+    std::fs::remove_file(world.home().join("config.toml")).unwrap();
+    let prefix = world.dir.path().join("prefix");
+    std::fs::create_dir_all(prefix.join("Library/Homebrew")).unwrap();
+    world.publish("tool", "3.0.0", &[]);
+    let run = |args: &[&str]| {
+        let output = with_environment(&world, args)
+            .env("HOMEBREW_PREFIX", &prefix)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let status = run(&["brew", "status"]);
+    assert!(status.contains("3 packages"), "{status}");
+    run(&["install", "tool"]);
+    assert_eq!(world.run_installed("tool"), "tool 3.0.0");
+    assert_eq!(run(&["list"]), "tool\n");
+    run(&["uninstall", "tool"]);
+    assert_eq!(run(&["list"]), "");
+    assert!(prefix.join("Cellar/tool/1.0/bin/tool").exists());
 }
 
 #[test]

@@ -288,9 +288,25 @@ impl<'a> Planner<'a> {
             }
         }
 
+        // To have one that is there already is no failure when it cannot be brought up to
+        // date, unless something else needs it to be.
+        let mut staying = Vec::new();
+        if mode == Mode::Install {
+            for name in &asked {
+                if let Some(here) = installed.get(name).filter(|here| here.pinned.is_none())
+                    && let Some(why) = self.held(here)
+                    && let Some(formula) = index.get(name)?
+                    && is_outdated(here, &formula)
+                {
+                    staying.push((name.clone(), here, why));
+                }
+            }
+        }
+
         // Replacing a library may take away what programs built with the previous one
         // need: those are brought up to date with it.
         let mut wanted = asked.clone();
+        wanted.retain(|name| !staying.iter().any(|(stays, ..)| stays == name));
         loop {
             let order = index.closure(&wanted)?;
             let own: HashSet<String> = order.iter().map(|f| f.name.clone()).collect();
@@ -395,6 +411,15 @@ impl<'a> Planner<'a> {
                 }
             }
             if more.is_empty() {
+                for (name, here, why) in staying {
+                    let version = &here.keg.version;
+                    plan.already.push((name.clone(), version.clone()));
+                    plan.warnings
+                        .push(format!("{name} stays at {version}: {why}"));
+                    if !here.receipt.on_request() {
+                        plan.to_keep.push(name);
+                    }
+                }
                 left.sort();
                 plan.warnings.extend(left);
                 let implicit = chosen.iter().map(|f| f.name.as_str());
@@ -834,13 +859,23 @@ mod tests {
         machine.has(&formula("database", "1", &["library"]), true);
         let why = "its data was made by version 1".to_owned();
         machine.held.insert("database".to_owned(), why);
-        for name in ["database", "client"] {
-            let error = machine
-                .plan(&[name], Mode::Install)
-                .unwrap_err()
-                .to_string();
+        for (names, mode) in [
+            (&["client"][..], Mode::Install),
+            (&["database", "client"], Mode::Install),
+            (&["database"], Mode::Upgrade),
+            (&["database"], Mode::Reinstall),
+        ] {
+            let error = machine.plan(names, mode).unwrap_err().to_string();
             assert!(error.contains("its data was made by version 1"), "{error}");
         }
+        // It is there: having it is what was asked. What it needs is left alone too.
+        let plan = machine.plan(&["database"], Mode::Install).unwrap();
+        assert!(plan.is_empty());
+        assert_eq!(plan.already, [("database".to_owned(), "1".to_owned())]);
+        assert_eq!(
+            plan.warnings,
+            ["database stays at 1: its data was made by version 1"]
+        );
         // Nor because of what it uses.
         let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
         assert_eq!(steps(&plan), ["library 1>2"]);

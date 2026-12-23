@@ -112,7 +112,8 @@ impl Ferro {
 
     /// The name of `text` in Homebrew's catalog, when that is where to install it
     /// from: it says so (`homebrew/jq`), Homebrew's is installed already (it may be under
-    /// another name there), or FERRO's registries do not have it.
+    /// another name there), or FERRO's registries do not have it. A Homebrew FERRO does
+    /// not take care of is left alone: what it installed takes no name of FERRO's.
     pub fn brew_takes(&self, text: &str) -> Result<Option<String>, Error> {
         if text.starts_with("homebrew/cask/") {
             return Ok(Some(text.to_owned()));
@@ -135,6 +136,9 @@ impl Ferro {
             .ok()
             .and_then(|spec| self.registries.find(&spec).ok());
         let ours = found.is_some();
+        if ours && !self.brew_adopted()? {
+            return Ok(None);
+        }
         if found.is_some_and(|found| found.registry == OFFICIAL_REGISTRY)
             && let Some((_, theirs)) = SAME.iter().find(|(ours, _)| *ours == text)
         {
