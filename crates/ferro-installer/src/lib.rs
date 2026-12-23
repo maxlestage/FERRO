@@ -22,15 +22,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ferro_archive::{ArchiveError, Options as ExtractOptions, extract};
+use ferro_archive::{ArchiveError, Options as ExtractOptions, extract_beside};
 use ferro_cache::{ArtifactCache, CacheError};
 use ferro_config::Paths;
-use ferro_db::{Database, DbError, now};
+use ferro_db::{Cloned, Database, DbError, now};
 use ferro_downloader::{DownloadError, Downloader};
 use ferro_formula::command_name;
 use ferro_model::{
     ArchiveFormat, Formula, InstalledPackage, PackageState, Platform, Snapshot, TransactionStatus,
 };
+use ferro_platform::Twins;
 use ferro_security::{SecurityError, Sha256Hex, verify_file};
 
 mod recover;
@@ -208,6 +209,8 @@ pub struct Installer<'a> {
     readable: Vec<PathBuf>,
     /// Packages extracted ahead (see [`Installer::prefetch`]), by name.
     prepared: Mutex<HashMap<String, Prepared>>,
+    /// Where files may already be, to be cloned.
+    twins: fn(Vec<PathBuf>, &str) -> Twins,
 }
 
 /// The files of a precompiled package, extracted and digested ahead of its
@@ -219,6 +222,7 @@ struct Prepared {
     digest: Sha256Hex,
     directory: PathBuf,
     files: Vec<ferro_model::InstalledFile>,
+    cloned: Cloned,
 }
 
 impl Drop for Installer<'_> {
@@ -251,6 +255,7 @@ impl<'a> Installer<'a> {
             isolation: None,
             readable: Vec::new(),
             prepared: Mutex::new(HashMap::new()),
+            twins: Twins::among,
         }
     }
 
@@ -433,6 +438,7 @@ impl<'a> Installer<'a> {
         let started = std::time::Instant::now();
         let mut digested = None;
         let mut made_with = None;
+        let mut cloned = Cloned::default();
         let (bin_paths, source_url, digest) = if request.build {
             let built = self.build(db, formula, &room, progress)?;
             made_with = serde_json::to_string(&built.record).ok();
@@ -443,6 +449,7 @@ impl<'a> Installer<'a> {
             fs::rename(&prepared.directory, &staging)
                 .map_err(|e| io_error("move", &prepared.directory, e))?;
             digested = Some(prepared.files);
+            cloned = prepared.cloned;
             let binary =
                 formula
                     .binary_for(self.platform)
@@ -456,7 +463,10 @@ impl<'a> Installer<'a> {
                 prepared.digest,
             )
         } else {
-            self.unpack(formula, &staging, progress)?
+            let mut twins = (self.twins)(copies(self.paths, name), version);
+            let unpacked = self.unpack(formula, &staging, &mut twins, progress)?;
+            cloned = counted(&twins);
+            unpacked
         };
 
         // 3. Validated: every declared command is there, inside the package.
@@ -553,6 +563,7 @@ impl<'a> Installer<'a> {
         );
         let started = std::time::Instant::now();
         db.together(|db| {
+            db.record_cloned(name, version, cloned)?;
             if side_by_side {
                 return db.record_kept(&package);
             }
@@ -606,8 +617,9 @@ impl<'a> Installer<'a> {
         ));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;
+        // Nothing of it comes from the package it is compared with.
         let files = self
-            .unpack(formula, &staging, progress)
+            .unpack(formula, &staging, &mut Twins::none(), progress)
             .and_then(|_| installed_files(&staging));
         let _ = fs::remove_dir_all(&staging);
         files
@@ -619,6 +631,7 @@ impl<'a> Installer<'a> {
         &self,
         formula: &Formula,
         staging: &Path,
+        twins: &mut Twins,
         progress: &mut dyn Progress,
     ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
         let name = formula.package.name.as_str();
@@ -642,7 +655,7 @@ impl<'a> Installer<'a> {
         let artifact = self.artifact(name, &binary.url, &digest, progress)?;
         tracing::debug!(package = name, "artifact ready in {:?}", started.elapsed());
         progress.step(name, Step::Extract);
-        let placed = place_artifact(formula, binary, format, &artifact.path, staging);
+        let placed = place_artifact(formula, binary, format, &artifact.path, staging, twins);
         artifact.discard();
         placed?;
         Ok((formula.install.bin.clone(), binary.url.clone(), digest))
@@ -763,17 +776,26 @@ impl<'a> Installer<'a> {
                 name: name.to_owned(),
                 problem: "the format of its artifact is unknown".to_owned(),
             })?;
-            place_artifact(formula, binary, format, &artifact.path, &directory)?;
-            installed_files(&directory)
+            let mut twins = (self.twins)(copies(self.paths, name), version);
+            place_artifact(
+                formula,
+                binary,
+                format,
+                &artifact.path,
+                &directory,
+                &mut twins,
+            )?;
+            Ok::<_, InstallError>((installed_files(&directory)?, counted(&twins)))
         })();
         artifact.discard();
         match result {
-            Ok(files) => {
+            Ok((files, cloned)) => {
                 let prepared = Prepared {
                     version: version.to_owned(),
                     digest: digest.clone(),
                     directory,
                     files,
+                    cloned,
                 };
                 if let Ok(mut all) = self.prepared.lock()
                     && let Some(replaced) = all.insert(name.to_owned(), prepared)
@@ -1218,13 +1240,15 @@ fn state(package: &InstalledPackage) -> PackageState {
 }
 
 /// The files of a precompiled package from its verified artifact, into
-/// `directory`: an archive extracted, or a bare executable copied under its command.
+/// `directory`: an archive extracted, or a bare executable copied under its command (the
+/// system clones it by itself, where it can). `twins`: where the same files may already be.
 pub fn place_artifact(
     formula: &Formula,
     binary: &ferro_model::Binary,
     format: ArchiveFormat,
     artifact: &Path,
     directory: &Path,
+    twins: &mut Twins,
 ) -> Result<(), InstallError> {
     if format == ArchiveFormat::Binary {
         let target = directory.join(&formula.install.bin[0]);
@@ -1239,9 +1263,27 @@ pub fn place_artifact(
             hard_links: true,
             ..ExtractOptions::default()
         };
-        ferro_platform::flushing(directory, || extract(artifact, format, directory, &options))?;
+        ferro_platform::flushing(directory, || {
+            extract_beside(artifact, format, directory, &options, twins)
+        })?;
     }
     Ok(())
+}
+
+/// Where the files of a package may already be: installed in this environment or in
+/// another one. What they hold is not trusted: each is compared with that of the artifact.
+fn copies(paths: &Paths, name: &str) -> Vec<PathBuf> {
+    let environments = paths.environments().into_iter();
+    environments
+        .map(|environment| environment.packages().join(name))
+        .collect()
+}
+
+fn counted(twins: &Twins) -> Cloned {
+    Cloned {
+        files: twins.files,
+        bytes: twins.bytes,
+    }
 }
 
 /// What each file of a package holds, for `ferro audit`.

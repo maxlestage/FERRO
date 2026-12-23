@@ -30,7 +30,7 @@ pub enum DbError {
 }
 
 /// One step per version of the schema: step `n` brings a database to version `n + 1`.
-const MIGRATIONS: [&str; 14] = [
+const MIGRATIONS: [&str; 15] = [
     "
     CREATE TABLE installed (
         name         TEXT PRIMARY KEY,
@@ -175,6 +175,18 @@ const MIGRATIONS: [&str; 14] = [
     -- their versions, the variables that count), to compare it with another build.
     ALTER TABLE installed ADD COLUMN made_with TEXT;
 ",
+    "
+    -- What an installation cloned from files that were on the disk already, instead of
+    -- writing it. The version may be in use or kept: the row is of its files, not of
+    -- its record, and counts for nothing once it is neither.
+    CREATE TABLE cloned (
+        name    TEXT NOT NULL,
+        version TEXT NOT NULL,
+        files   INTEGER NOT NULL,
+        bytes   INTEGER NOT NULL,
+        PRIMARY KEY (name, version)
+    );
+",
 ];
 
 /// Seconds since the Unix epoch.
@@ -198,6 +210,13 @@ pub struct QuarantineRecord {
     pub links: String,
     /// The report of the incident (JSON).
     pub report: String,
+}
+
+/// Files cloned when packages were installed, not written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Cloned {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 #[derive(Debug)]
@@ -296,6 +315,37 @@ impl Database {
     }
 
     // ----- Installed packages ----------------------------------------------------------
+
+    /// Records what the installation of a version cloned.
+    pub fn record_cloned(&self, name: &str, version: &str, cloned: Cloned) -> Result<(), DbError> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO cloned (name, version, files, bytes) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                name,
+                version,
+                cloned.files.cast_signed(),
+                cloned.bytes.cast_signed()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// What was cloned when the versions that are here, in use or kept, were installed.
+    pub fn cloned(&self) -> Result<Cloned, DbError> {
+        Ok(self.connection.query_row(
+            "SELECT COALESCE(SUM(files), 0), COALESCE(SUM(bytes), 0) FROM cloned
+             WHERE (name, version) IN (SELECT name, version FROM installed
+                                       UNION SELECT name, version FROM kept_versions)",
+            [],
+            |row| {
+                let count = |index| row.get(index).map(i64::cast_unsigned);
+                Ok(Cloned {
+                    files: count(0)?,
+                    bytes: count(1)?,
+                })
+            },
+        )?)
+    }
 
     /// Records a package, replacing what was recorded under the same name.
     pub fn record_installed(&mut self, package: &InstalledPackage) -> Result<(), DbError> {
@@ -1296,6 +1346,30 @@ mod tests {
     }
 
     /// A database of an older schema is brought up to date, its data kept.
+    /// Those of the versions that are here, whichever is in use.
+    #[test]
+    fn what_was_cloned_counts_while_it_is_installed() {
+        let mut db = Database::in_memory().unwrap();
+        assert_eq!(db.cloned().unwrap(), Cloned::default());
+        let of = |files, bytes| Cloned { files, bytes };
+        let jq = package("jq", &["jq"], &[]);
+        db.record_installed(&jq).unwrap();
+        db.record_cloned("jq", "1.0.0", of(2, 5_000_000_000))
+            .unwrap();
+        db.record_cloned("gone", "1.0.0", of(7, 7)).unwrap();
+        let mut other = jq.clone();
+        other.version = "2.0.0".to_owned();
+        db.record_cloned("jq", "2.0.0", of(1, 1)).unwrap();
+        assert_eq!(db.cloned().unwrap(), of(2, 5_000_000_000));
+        db.record_kept(&other).unwrap();
+        assert_eq!(db.cloned().unwrap(), of(3, 5_000_000_001));
+        // Installed again, all of it written.
+        db.record_cloned("jq", "1.0.0", Cloned::default()).unwrap();
+        assert_eq!(db.cloned().unwrap(), of(1, 1));
+        db.forget_kept("jq", "2.0.0").unwrap();
+        assert_eq!(db.cloned().unwrap(), Cloned::default());
+    }
+
     #[test]
     fn an_older_database_is_upgraded() {
         let path = std::env::temp_dir().join(format!("ferro-db-old-{}.sqlite", std::process::id()));
