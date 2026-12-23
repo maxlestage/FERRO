@@ -487,7 +487,8 @@ mod tests {
         );
         assert!(candidate(&pipe, 0).is_none());
         // Only root can give a file away.
-        match chown(&old, Some(12_345), None) {
+        let other = old.metadata().unwrap().uid() + 1;
+        match chown(&old, Some(other), None) {
             Ok(()) => assert!(candidate(&old, 7).is_none()),
             Err(_) => eprintln!("skipped: a file of another user, which only root can make"),
         }
