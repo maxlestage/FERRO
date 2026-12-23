@@ -4,7 +4,7 @@ use paquets::prelude::*;
 
 use super::{Ctx, reveal};
 use crate::brand::{icon, mark, wordmark};
-use crate::data::{AUTHOR, BUILT_WITH, COMMANDS, YEAR};
+use crate::data::{AUTHOR, BUILT_WITH, COMMANDS, LEGAL_IDS, SAME_AUTHOR, YEAR};
 use crate::i18n::Lang;
 use crate::routes::{Page as PageKind, Route, base, link};
 
@@ -198,23 +198,62 @@ fn loader(ctx: &Ctx) -> Element {
 }
 
 fn column(title: &'static str, links: Vec<Element>) -> Element {
-    div()
+    nav()
         .class("footer__col")
+        .attr("aria-label", title)
         .child(h3().class("footer__title").text(title))
         .child(ul().children(links.into_iter().map(|l| li().child(l))))
 }
 
-/// The footer: the brand, every section, the commands, the project, the crates the
-/// site is built with, the legal links, the app, the languages and the signature.
+/// The site as an app: what it gives, and how to install it on each device (it opens
+/// without script). Hidden in the installed app.
+fn install_app(ctx: &Ctx) -> Element {
+    let t = ctx.t();
+    div()
+        .class("footer__install")
+        .child(h3().class("footer__title").text(t.footer_cols[6]))
+        .child(
+            ul().class("footer__notes").children(
+                ["laptop", "zap"]
+                    .iter()
+                    .zip(t.footer_app)
+                    .map(|(name, text)| li().child(icon(name)).child(span().text(text))),
+            ),
+        )
+        .child(
+            details()
+                .class("howto")
+                .child(
+                    summary()
+                        .class("howto__title")
+                        .child(icon("download"))
+                        .child(span().text(t.footer_install))
+                        .child(span().class("howto__sign").attr("aria-hidden", "true")),
+                )
+                .child(
+                    dl().class("howto__list").children(
+                        t.footer_install_how.map(|(device, how)| {
+                            div().child(dt().text(device)).child(dd().text(how))
+                        }),
+                    ),
+                ),
+        )
+}
+
+/// The footer: the brand, the app and the languages, every section, the resources, the
+/// other sites of the author, the legal links, the commands, the crates the site is
+/// built with, and the signature.
 fn footer(ctx: &Ctx) -> Element {
     let t = ctx.t();
     let section_link = |id: &str, text: &'static str| a().href(ctx.home(id)).text(text);
+    let page_link = |page: PageKind, text: &'static str| {
+        a().href(Route::new(ctx.lang(), page).href()).text(text)
+    };
     let product = vec![
         section_link("vision", t.vision.label),
         section_link("features", t.features.label),
         section_link("commands", t.commands.label),
-        a().href(Route::new(ctx.lang(), PageKind::Demo).href())
-            .text(t.demo.label),
+        section_link("catalog", t.catalog.label),
         section_link("install", t.install.label),
         section_link("resolver", t.resolver.label),
         section_link("formula", t.formula.label),
@@ -230,34 +269,38 @@ fn footer(ctx: &Ctx) -> Element {
         section_link("ecosystem", t.ecosystem.label),
         section_link("platforms", t.platforms.label),
     ];
-    let project_links = [
-        Route::new(ctx.lang(), PageKind::Install).href(),
-        Route::new(ctx.lang(), PageKind::Guide).href(),
-        Route::new(ctx.lang(), PageKind::Demo).href(),
-        ctx.home("ecosystem"),
+    let resources = vec![
+        page_link(PageKind::Install, t.footer_project[0]),
+        page_link(PageKind::Guide, t.footer_project[1]),
+        page_link(PageKind::Demo, t.footer_project[2]),
+        section_link("faq", t.faq.label),
+        section_link("history", t.history.label),
+        a().href(link("/install.sh")).text(t.footer_script),
+        a().href(link("/sitemap.xml")).text(t.footer_sitemap),
     ];
-    let project: Vec<Element> = project_links
-        .into_iter()
-        .zip(t.footer_project)
-        .map(|(href, text)| a().href(href).text(text))
-        .collect();
-    let built: Vec<Element> = BUILT_WITH
+    let author = SAME_AUTHOR
         .iter()
-        .map(|(name, href)| {
-            if href.is_empty() {
-                return span().class("footer__plain").text(*name);
-            }
+        .map(|(name, href)| a().href(*href).text(*name))
+        .collect();
+    let legal_page = Route::new(ctx.lang(), PageKind::Legal).href();
+    let mut legal = vec![a().href(legal_page.clone()).text(t.footer_legal)];
+    legal.extend(
+        t.legal
+            .iter()
+            .zip(LEGAL_IDS)
+            .filter(|(_, id)| ["licence", "privacy", "storage", "hosting"].contains(id))
+            .map(|(part, id)| a().href(format!("{legal_page}#{id}")).text(part.title)),
+    );
+    legal.push(span().class("footer__plain").text(t.footer_privacy));
+    let built = BUILT_WITH.iter().map(|(name, href)| {
+        li().class("chip").child(if href.is_empty() {
+            span().text(*name)
+        } else {
             external(a().href(*href))
                 .text(*name)
                 .child(icon("external"))
         })
-        .collect();
-    let legal = vec![
-        a().href(Route::new(ctx.lang(), PageKind::Legal).href())
-            .text(t.footer_legal),
-        a().href(link("/sitemap.xml")).text(t.footer_sitemap),
-        span().class("footer__plain").text(t.footer_privacy),
-    ];
+    });
 
     html::footer()
         .class("footer")
@@ -293,14 +336,7 @@ fn footer(ctx: &Ctx) -> Element {
                         )
                         .child(
                             reveal(div().class("footer__app"), "up", 100)
-                                .child(h3().class("footer__title").text(t.footer_cols[6]))
-                                .child(ul().class("footer__notes").children(
-                                    ["download", "zap", "globe"].iter().zip(t.footer_app).map(
-                                        |(name, text)| {
-                                            li().child(icon(name)).child(span().text(text))
-                                        },
-                                    ),
-                                ))
+                                .child(install_app(ctx))
                                 .child(h3().class("footer__title").text(t.footer_languages))
                                 .child(lang_switch(ctx, "lang--footer")),
                         ),
@@ -309,8 +345,8 @@ fn footer(ctx: &Ctx) -> Element {
                     reveal(div().class("footer__cols"), "up", 0)
                         .child(column(t.footer_cols[0], product))
                         .child(column(t.footer_cols[1], engine))
-                        .child(column(t.footer_cols[2], project))
-                        .child(column(t.footer_cols[4], built))
+                        .child(column(t.footer_cols[2], resources))
+                        .child(column(t.footer_cols[7], author))
                         .child(column(t.footer_cols[5], legal)),
                 )
                 .child(
@@ -325,7 +361,17 @@ fn footer(ctx: &Ctx) -> Element {
                             },
                         ))),
                 )
-                .child(reveal(p().class("footer__built"), "up", 0).text(t.footer_built)),
+                .child(
+                    reveal(div().class("footer__built"), "up", 0)
+                        .child(h3().class("footer__title").text(t.footer_cols[4]))
+                        .child(ul().class("chips").children(built))
+                        .child(
+                            p().class("footer__made")
+                                .child(icon("hammer"))
+                                .child(span().text(t.footer_made)),
+                        )
+                        .child(p().class("footer__with").text(t.footer_built)),
+                ),
         )
         .child(
             div()
@@ -339,15 +385,12 @@ fn footer(ctx: &Ctx) -> Element {
                     .class("footer__bottom")
                     .child(
                         p().class("footer__copy")
-                            .text(format!("© {YEAR} "))
-                            .text(AUTHOR)
-                            .text(format!(". {}", t.footer_rights)),
+                            .text(format!("© {YEAR} {AUTHOR}. {}", t.footer_rights)),
                     )
                     .child(p().class("footer__disclaimer").text(t.footer_disclaimer))
                     .child(
-                        p().class("footer__made")
-                            .child(icon("hammer"))
-                            .child(span().text(t.footer_made)),
+                        p().class("footer__signature")
+                            .text(format!("{} {AUTHOR}", t.footer_signature)),
                     )
                     .child(
                         a().class("totop")
@@ -383,7 +426,7 @@ fn shell(ctx: &Ctx, title: &str, description: &str, content: Element, app: bool)
         .og_type("website")
         .locale(lang.locale())
         .meta_name("author", AUTHOR);
-    if route.page == PageKind::NotFound {
+    if matches!(route.page, PageKind::NotFound | PageKind::Offline) {
         seo = seo.noindex(true);
     } else {
         seo = seo.canonical(route.path());
@@ -423,5 +466,6 @@ fn shell(ctx: &Ctx, title: &str, description: &str, content: Element, app: bool)
         .view_transitions()
         .style(crate::style::css())
         .head(head)
+        .head(crate::server::pwa::head(lang))
         .body(root)
 }

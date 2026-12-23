@@ -7,7 +7,7 @@ pub const CSS: &str = r###"
 --text:#f7f2ec;--muted:#b5aa9d;--dim:#857b70;
 --fire:#ff6a1f;--amber:#ffb23f;--gold:#ffd89a;--ember:#e03a1a;--ok:#5fe39b;--steel:#8fb8ff;
 --grad:linear-gradient(120deg,#ffc35a,#ff6a1f 48%,#e03a1a);
---r:18px;--r-sm:12px;--pad:20px;--nav:60px;
+--r:18px;--r-sm:12px;--pad:max(20px,env(safe-area-inset-left),env(safe-area-inset-right));--nav:calc(60px + env(safe-area-inset-top));
 --ease:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.56,.64,1);
 --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
 --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
@@ -58,7 +58,7 @@ code,pre{font-family:var(--mono)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid var(--line-2);border-radius:999px;background:rgba(255,232,208,.03);color:var(--muted);font-size:12.5px;font-weight:600;line-height:1.3;white-space:nowrap}
 .chip .icon{width:14px;height:14px;color:var(--amber)}
-.chip--live{color:var(--gold);border-color:rgba(255,178,63,.4);background:rgba(255,178,63,.08)}
+.chip--live{max-width:100%;white-space:normal;color:var(--gold);border-color:rgba(255,178,63,.4);background:rgba(255,178,63,.08)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 0 rgba(255,178,63,.7);animation:ping 1.8s ease-out infinite}
 .note{color:var(--dim);font-size:12.5px;line-height:1.5}
 
@@ -143,7 +143,7 @@ code,pre{font-family:var(--mono)}
 .checks--two{grid-template-columns:1fr 1fr}
 }
 @media (min-width:900px){
-:root{--pad:40px;--nav:68px}
+:root{--pad:max(40px,env(safe-area-inset-left),env(safe-area-inset-right));--nav:calc(68px + env(safe-area-inset-top))}
 .section{padding-block:120px}
 .duo{grid-template-columns:1fr 1fr;gap:56px}
 }

@@ -6,6 +6,7 @@
 pub mod art;
 pub mod downloads;
 pub mod export;
+pub mod pwa;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,16 +27,19 @@ pub struct Site {
     /// The bundle of the interactive demo (`play/`): its module and its binary, with
     /// their version. `None` until it is built.
     pub play: Option<(String, String)>,
+    /// The bundle of the pages (`pkg/`), at the addresses Paquets writes in them.
+    pub pkg: Option<(String, String)>,
 }
 
-/// `play/ferro_playground.js` and its binary, as written by `wasm-bindgen --target web`.
-fn find_play(dir: &Path) -> Option<(String, String)> {
-    let js = std::fs::read(dir.join("ferro_playground.js")).ok()?;
-    let wasm = std::fs::read(dir.join("ferro_playground_bg.wasm")).ok()?;
+/// `{dir}/{name}.js` and its binary, as written by `wasm-bindgen --target web`.
+fn find_bundle(dir: &str, name: &str) -> Option<(String, String)> {
+    let folder = Path::new(dir);
+    let js = std::fs::read(folder.join(format!("{name}.js"))).ok()?;
+    let wasm = std::fs::read(folder.join(format!("{name}_bg.wasm"))).ok()?;
     let v = paquets::active::pwa::version([js, wasm]);
     Some((
-        format!("/play/ferro_playground.js?v={v}"),
-        format!("/play/ferro_playground_bg.wasm?v={v}"),
+        format!("/{dir}/{name}.js?v={v}"),
+        format!("/{dir}/{name}_bg.wasm?v={v}"),
     ))
 }
 
@@ -62,7 +66,8 @@ impl Site {
                     }
                 }),
             live,
-            play: find_play(Path::new("play")),
+            play: find_bundle("play", "ferro_playground"),
+            pkg: find_bundle("pkg", "ferro_site"),
         }
     }
 
@@ -116,7 +121,8 @@ fn root(req: &Request) -> Response {
         .header("cache-control", "no-cache")
 }
 
-/// A page of the site: `/{lang}/`, `/{lang}/install/`, `/{lang}/guide/`, `/{lang}/demo/`, `/{lang}/legal/`.
+/// A page of the site: `/{lang}/`, `/{lang}/install/`, `/{lang}/guide/`, `/{lang}/demo/`,
+/// `/{lang}/legal/`, `/{lang}/offline/`.
 fn page(site: &Site, req: &Request) -> Response {
     let path = req.path();
     let Some(route) = Route::parse(path) else {
@@ -201,6 +207,31 @@ fn robots(site: &Site, req: &Request) -> Response {
         ))
 }
 
+/// `/{lang}/manifest.webmanifest`: the installable app, in the language of the page.
+fn manifest(_: &Site, req: &Request) -> Response {
+    match Lang::parse(req.param("lang").unwrap_or("en")) {
+        Some(lang) => Response::new()
+            .header("content-type", "application/manifest+json")
+            .header("cache-control", "no-cache")
+            .send(pwa::manifest(lang)),
+        None => Response::new().status(404),
+    }
+}
+
+/// `/sw.js`: its version changes with the style, the texts of the manifests and the
+/// bundles (the static export counts every file).
+fn worker(site: &Site, _: &Request) -> Response {
+    let mut contents = vec![crate::style::css().to_owned()];
+    contents.extend(Lang::ALL.map(pwa::manifest));
+    for (js, wasm) in [&site.pkg, &site.play].into_iter().flatten() {
+        contents.extend([js.clone(), wasm.clone()]);
+    }
+    Response::new()
+        .header("content-type", "text/javascript; charset=utf-8")
+        .header("cache-control", "no-cache")
+        .send(pwa::worker(site, &contents))
+}
+
 /// Routes a handler that only needs the site and the request.
 fn route(app: &mut App, path: &str, site: &Arc<Site>, handler: fn(&Site, &Request) -> Response) {
     let site = site.clone();
@@ -236,6 +267,7 @@ pub fn app(site: Arc<Site>) -> App {
         "/:lang/guide",
         "/:lang/demo",
         "/:lang/legal",
+        "/:lang/offline",
     ] {
         route(&mut app, path, &site, page);
     }
@@ -251,18 +283,18 @@ pub fn app(site: Arc<Site>) -> App {
     }
     // Installable on phones and computers, readable offline. Each language has its
     // manifest, so the installed app opens in the language it was installed from.
-    app.pwa(
-        Pwa::new("FERRO")
-            .short_name("FERRO")
-            .description("The Rust-native package manager. Fast. Reliable. Secure. Native.")
-            .start_url("/{lang}/")
-            .theme_color(crate::brand::INK)
-            .background_color(crate::brand::INK)
-            .categories(["developer", "productivity", "utilities"])
-            .icon("/icons/icon-192.png", "192x192", "image/png")
-            .icon("/icons/icon-512.png", "512x512", "image/png")
-            .maskable_icon("/icons/icon-maskable-512.png", "512x512", "image/png"),
-    );
+    for path in ["/manifest.webmanifest", "/:lang/manifest.webmanifest"] {
+        route(&mut app, path, &site, manifest);
+    }
+    route(&mut app, "/sw.js", &site, worker);
+    for screen in &pwa::SCREENS {
+        app.get(screen.path, move |_| async move {
+            Response::new()
+                .header("content-type", "image/webp")
+                .header("cache-control", "public, max-age=604800")
+                .send(screen.bytes)
+        });
+    }
     let fallback = site.clone();
     app.fallback(move |req: Request| {
         let site = fallback.clone();
