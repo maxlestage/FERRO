@@ -34,7 +34,7 @@ use ferro_model::{
 use ferro_security::{SecurityError, Sha256Hex, verify_file};
 
 mod recover;
-pub use recover::{Recovered, is_mark, recover};
+pub use recover::{Recovered, is_displaced, is_mark, recover};
 use recover::{Room, Settled, commands_of, point, settle};
 
 #[derive(Debug, thiserror::Error)]
@@ -328,8 +328,14 @@ impl<'a> Installer<'a> {
     ) -> Result<T, InstallError> {
         let error = match result {
             Ok(value) => {
-                // The directories it had never outlive the operation.
-                self.room(transaction).clear();
+                // What it had never outlives the operation, but for what was not its own.
+                let room = self.room(transaction);
+                let name = db.transaction(transaction)?.map(|record| record.package);
+                match room.keep_displaced(self.paths, &name.unwrap_or_default()) {
+                    Ok(notes) => notes.iter().for_each(|note| tracing::warn!("{note}")),
+                    Err(error) => tracing::warn!("{error}"),
+                }
+                room.clear();
                 db.finish(transaction, TransactionStatus::Committed, None)?;
                 return Ok(value);
             }
@@ -501,11 +507,9 @@ impl<'a> Installer<'a> {
         let bin_dir = self.paths.bin();
         fs::create_dir_all(&bin_dir).map_err(|e| io_error("create", &bin_dir, e))?;
         for (bin, command) in bin_paths.iter().zip(commands) {
-            relink(
-                &bin_dir.join(command),
-                Some(&destination.join(bin)),
-                &mut undo,
-            )?;
+            let link = bin_dir.join(command);
+            room.displace(self.paths, &link)?;
+            relink(&link, Some(&destination.join(bin)), &mut undo)?;
         }
         ferro_platform::flush_alone(destination.parent().into_iter().chain([&*bin_dir]))
             .map_err(|e| io_error("write to the disk", &destination, e))?;
@@ -1046,12 +1050,15 @@ impl<'a> Installer<'a> {
 
     /// Makes a kept version the active one: its commands take the plain names, and
     /// the version active until now is kept side by side (`<command>@<version>`).
-    /// Returns the new active version and the one now kept.
+    /// Returns the new active version and the one now kept. `upgrades`: the new version
+    /// has just been installed in place of the other, whose quarantine ends as with any
+    /// installation.
     pub fn switch(
         &self,
         db: &mut Database,
         name: &str,
         version: &str,
+        upgrades: bool,
     ) -> Result<(InstalledPackage, InstalledPackage), InstallError> {
         let active = db
             .installed(name)?
@@ -1141,6 +1148,9 @@ impl<'a> Installer<'a> {
             db.together(|db| {
                 db.record_installed(&now_active)?;
                 db.record_kept(&now_kept)?;
+                if upgrades && db.quarantine_remove(name)? {
+                    tracing::info!(package = name, "upgraded: out of quarantine");
+                }
                 db.forget_kept(name, version)
             })?;
             Ok((now_active, now_kept))

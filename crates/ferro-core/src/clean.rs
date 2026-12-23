@@ -74,6 +74,7 @@ impl Ferro {
                     .flatten()
                     .map(|e| e.path())
             })
+            .filter(|path| !ferro_installer::is_displaced(path))
             .collect();
         let bytes = leftovers.iter().map(|p| size_of(p)).sum();
         push(
@@ -181,6 +182,11 @@ impl Ferro {
         // Leftovers and the cache, as `ferro cleanup` does (all of the cache: --deep).
         let report = self.cleanup(plan.deep, false)?;
         freed += report.bytes;
+        // First, what needs no room on the disk to be removed.
+        for path in &plan.paths {
+            freed += size_of(path);
+            remove(path)?;
+        }
         if !plan.orphans.is_empty() {
             let before: u64 = plan
                 .items
@@ -189,10 +195,6 @@ impl Ferro {
                 .map_or(0, |item| item.bytes);
             self.autoremove()?;
             freed += before;
-        }
-        for path in &plan.paths {
-            freed += size_of(path);
-            remove(path)?;
         }
         Ok(freed)
     }

@@ -126,7 +126,7 @@ impl Ferro {
         }
         let downloader = ferro_downloader::Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
-        let switched = installer.switch(&mut self.db, name, version)?;
+        let switched = installer.switch(&mut self.db, name, version, false)?;
         // A service of the package now runs the active version.
         self.refresh_service_of(&switched.0);
         Ok(switched)

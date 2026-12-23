@@ -225,14 +225,16 @@ impl Ferro {
         self.hold()?;
         for recovered in ferro_installer::recover(&self.paths, &mut self.db)? {
             let name = &recovered.name;
-            self.recovered += 1;
-            if recovered.open {
+            if recovered.unclosed {
                 self.open.push(recovered.id);
+            } else {
+                self.recovered += 1;
             }
             tracing::warn!(
                 "an operation on {name} ({}) had been interrupted: {}",
                 recovered.action,
                 match &recovered.version {
+                    _ if recovered.open => "it is not put right yet".to_owned(),
                     Some(version) if recovered.missing.contains(version) =>
                         format!("{version} was in use, but its files are missing"),
                     Some(version) => format!("{version} is in use"),
@@ -243,8 +245,11 @@ impl Ferro {
                 tracing::warn!("{name}: {note}");
             }
             // What follows an operation that was done.
-            if recovered.version.is_none() && !recovered.open {
-                self.db.unpin(name)?;
+            if recovered.version.is_none()
+                && !recovered.open
+                && let Err(error) = self.db.unpin(name)
+            {
+                tracing::warn!("{name}: it is still pinned: {error}");
             }
         }
         Ok(())
@@ -385,7 +390,7 @@ impl Ferro {
                     };
                     installer.install_side_by_side(&mut self.db, beside, progress)?;
                 }
-                installer.switch(&mut self.db, name, version)?.0
+                installer.switch(&mut self.db, name, version, true)?.0
             } else {
                 installer.install(&mut self.db, request, progress)?
             };

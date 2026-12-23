@@ -985,7 +985,7 @@ fn versions_are_kept_side_by_side_and_switched() {
 
     // Switch to 1.0.0: plain names lead to it, 2.0.0 is kept as tool@2.0.0.
     let (active, now_kept) = Installer::new(&world.paths, &world.downloader, cache(), LINUX)
-        .switch(&mut world.db, "tool", "1.0.0")
+        .switch(&mut world.db, "tool", "1.0.0", false)
         .unwrap();
     assert_eq!(
         (active.version.as_str(), now_kept.version.as_str()),
@@ -1010,7 +1010,7 @@ fn versions_are_kept_side_by_side_and_switched() {
     );
     // And back.
     Installer::new(&world.paths, &world.downloader, cache(), LINUX)
-        .switch(&mut world.db, "tool", "2.0.0")
+        .switch(&mut world.db, "tool", "2.0.0", false)
         .unwrap();
     assert_eq!(world.run("tool"), "tool 2.0.0");
     assert_eq!(world.run("tool@1.0.0"), "tool 1.0.0");
@@ -1018,7 +1018,8 @@ fn versions_are_kept_side_by_side_and_switched() {
         Installer::new(&world.paths, &world.downloader, cache(), LINUX).switch(
             &mut world.db,
             "tool",
-            "9.9.9"
+            "9.9.9",
+            false
         ),
         Err(InstallError::NotKept { .. })
     ));
@@ -1435,5 +1436,133 @@ fn a_quarantine_ends_with_the_files_it_was_about() {
         recover(&world.paths, &mut world.db).unwrap();
         assert!(world.db.quarantine("tool").unwrap().is_none());
         assert_eq!(world.run("tool"), format!("tool {version}"));
+    }
+}
+
+/// `install --force` takes the place of a file of the user, which is never lost: back when
+/// the installation is undone, kept when it is done.
+#[test]
+fn what_force_takes_the_place_of_is_kept() {
+    let world = World::new();
+    let user = world.paths.bin().join("tool");
+    let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+    // Interrupted before the package is recorded, at each of its changes.
+    for step in 0..3 {
+        let (mut world, _) = interrupted_world();
+        world.uninstall("tool", false).unwrap();
+        let user = world.paths.bin().join("tool");
+        fs::write(&user, "of the user").unwrap();
+        let id = world.db.begin("install", "tool", "2.0.0").unwrap();
+        let place = world.paths.package_dir("tool", "2.0.0");
+        fs::create_dir_all(place.join("bin")).unwrap();
+        fs::write(place.join("bin/tool"), "").unwrap();
+        let room = Room::new(&world.paths, id);
+        fs::write(room.mark(&place), "").unwrap();
+        if step > 0 {
+            room.displace(&world.paths, &user).unwrap();
+        }
+        if step > 1 {
+            ferro_platform::symlink(&place.join("bin/tool"), &user).unwrap();
+        }
+        recover(&world.paths, &mut world.db).unwrap();
+        assert_eq!(read(&user), "of the user", "{step}");
+        assert!(!user.is_symlink() && !place.exists());
+        world.assert_clean();
+    }
+
+    // Interrupted once it is, and done: said, in `recovered/`.
+    for done in [false, true] {
+        let mut world = World::new();
+        let user = world.paths.bin().join("tool");
+        fs::write(&user, "of the user").unwrap();
+        world.install(&world.tool("tool", "1.0.0"), true).unwrap();
+        let id = world.db.history(1).unwrap().remove(0).id;
+        let kept = world.paths.recovered().join(format!("tool-{id}"));
+        let file = kept.join(format!("txn-{id}-displaced/tool"));
+        assert_eq!(read(&file), "of the user");
+        if !done {
+            fs::rename(
+                file.parent().unwrap(),
+                Room::new(&world.paths, id).displaced,
+            )
+            .unwrap();
+            fs::remove_dir(&kept).unwrap();
+            let started = TransactionStatus::Started;
+            world.db.finish(id, started, None).unwrap();
+            let recovered = recover(&world.paths, &mut world.db).unwrap();
+            let said = recovered[0].notes.join(" ");
+            assert!(said.contains(&*kept.to_string_lossy()), "{said}");
+            assert_eq!(read(&file), "of the user");
+        }
+        assert_eq!(world.run("tool"), "tool 1.0.0");
+        world.assert_clean();
+    }
+
+    // One that fails after the first command.
+    let mut world = world;
+    let both = ["bin/tool", "bin/more"];
+    let scripts = both.map(|path| Entry::bin(path, "#!/bin/sh\n"));
+    let formula = world.publish("tool", "1.0.0", &scripts, &both);
+    fs::write(&user, "of the user").unwrap();
+    fs::create_dir(world.paths.bin().join("more")).unwrap();
+    world.install(&formula, true).unwrap_err();
+    assert_eq!(read(&user), "of the user");
+    world.assert_clean();
+}
+
+/// A version kept on another disk, with a link in its place, is there.
+#[test]
+fn a_version_behind_a_link_is_not_missing() {
+    let (mut world, _) = interrupted_world();
+    let place = world.paths.package_dir("tool", "1.0.0");
+    let elsewhere = world.dir.path().join("elsewhere");
+    fs::rename(&place, &elsewhere).unwrap();
+    ferro_platform::symlink(&elsewhere, &place).unwrap();
+    world.db.begin("install", "tool", "2.0.0").unwrap();
+    let recovered = recover(&world.paths, &mut world.db).unwrap();
+    assert_eq!(recovered[0].missing, Vec::<String>::new());
+    assert_eq!(recovered[0].notes, Vec::<String>::new());
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+
+    // Replaced by a version that was recorded: only the link goes.
+    world.install(&world.tool("tool", "2.0.0"), true).unwrap();
+    let last = world.db.history(1).unwrap().remove(0).id;
+    let started = TransactionStatus::Started;
+    world.db.finish(last, started, None).unwrap();
+    if !place.exists() {
+        ferro_platform::symlink(&elsewhere, &place).unwrap();
+    }
+    recover(&world.paths, &mut world.db).unwrap();
+    assert_eq!(world.run("tool"), "tool 2.0.0");
+    assert!(!place.is_symlink() && elsewhere.join("bin").is_dir());
+}
+
+/// Nothing is left of the version to go back to: the new one, which works, stays.
+#[test]
+fn the_only_version_left_stays() {
+    // Before its commands are linked, and after.
+    for linked in [false, true] {
+        let (mut world, _) = interrupted_world();
+        world.install(&world.tool("other", "1.0.0"), false).unwrap();
+        let id = world.db.begin("install", "tool", "2.0.0").unwrap();
+        let place = world.paths.package_dir("tool", "2.0.0");
+        copy(&world.paths.package_dir("other", "1.0.0"), &place);
+        fs::rename(place.join("bin/other"), place.join("bin/tool")).unwrap();
+        fs::write(Room::new(&world.paths, id).mark(&place), "").unwrap();
+        if linked {
+            let link = world.paths.bin().join("tool");
+            fs::remove_file(&link).unwrap();
+            ferro_platform::symlink(&place.join("bin/tool"), &link).unwrap();
+        }
+        fs::remove_dir_all(world.paths.package_dir("tool", "1.0.0")).unwrap();
+        let recovered = recover(&world.paths, &mut world.db).unwrap();
+        assert_eq!(world.run("tool"), "other 1.0.0", "{linked}");
+        let said = recovered[0].notes.join(" ");
+        assert!(said.contains("install --force tool"), "{said}");
+        assert!(said.contains("2.0.0 is not recorded"), "{said}");
+        // Which works.
+        world.install(&world.tool("tool", "2.0.0"), true).unwrap();
+        assert_eq!(world.run("tool"), "tool 2.0.0");
+        world.assert_clean();
     }
 }

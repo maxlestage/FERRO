@@ -30,6 +30,9 @@ pub(crate) struct Room {
     pub former: [PathBuf; 2],
     /// What was found where the files of before go back.
     other: PathBuf,
+    /// The files of the user that `--force` has it take the place of, in `bin/`: by the
+    /// name of the command.
+    pub displaced: PathBuf,
     /// What it builds from.
     pub sources: PathBuf,
     pub build: PathBuf,
@@ -38,6 +41,14 @@ pub(crate) struct Room {
 /// In the directory of files being installed, until they are recorded: it tells them from
 /// those they take the place of.
 const MARK: &str = ".ferro-txn-";
+
+const DISPLACED: &str = "-displaced";
+
+/// Whether something in `tmp/` holds files of the user, which nothing may remove.
+pub fn is_displaced(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.starts_with("txn-") && name.ends_with(DISPLACED) && holds(path)
+}
 
 /// Whether a file found in a package is that mark, which a power cut may leave: it is not
 /// of the package, and it is empty.
@@ -57,6 +68,7 @@ impl Room {
             removed: of("-removed"),
             former: ["0", "1"].map(|index| of("-previous").join(index)),
             other: of("-other"),
+            displaced: of(DISPLACED),
             sources: of("-sources"),
             build: of("-build-tmp"),
         }
@@ -81,6 +93,45 @@ impl Room {
         {
             let _ = fs::remove_dir_all(directory);
         }
+        // Not what the user has in it.
+        let _ = fs::remove_dir(&self.displaced);
+    }
+
+    /// Takes what the user has at `link` out of the way of a command of a package, to be
+    /// put back, or kept once the package is installed. What FERRO made is no loss.
+    pub fn displace(&self, paths: &Paths, link: &Path) -> Result<(), InstallError> {
+        let ours = fs::read_link(link).is_ok_and(|to| to.starts_with(paths.packages()));
+        // A directory is no command: that it is in the way is an error.
+        if ours || !present(link) || is_dir(link) {
+            return Ok(());
+        }
+        let command = link.file_name().unwrap_or_default();
+        move_any(link, &self.displaced.join(command))?;
+        ferro_platform::flush_alone([&*self.displaced, &paths.tmp(), &paths.bin()])
+            .map_err(|e| io_error("write to the disk", &self.displaced, e))
+    }
+
+    /// Puts back what [`Room::displace`] took, unless someone put something else there.
+    fn put_back_displaced(&self, paths: &Paths, own: &Path) -> Result<(), InstallError> {
+        for entry in fs::read_dir(&self.displaced)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let link = paths.bin().join(entry.file_name());
+            if !present(&link) || fs::read_link(&link).is_ok_and(|to| to.starts_with(own)) {
+                move_any(&entry.path(), &link)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves to where the user finds it what a package took the place of; says where.
+    pub fn keep_displaced(&self, paths: &Paths, name: &str) -> Result<Vec<String>, InstallError> {
+        let mut settled = Settled::default();
+        let what = "what was in the place of its commands";
+        self.keep_these(vec![&*self.displaced], what, paths, name, &mut settled)?;
+        Ok(settled.notes)
     }
 
     /// Where something that was installed may be: everywhere but in what is known to be
@@ -132,8 +183,21 @@ impl Room {
 
     /// Moves all that could be of an installed version to where the user finds it.
     fn keep(&self, paths: &Paths, name: &str, settled: &mut Settled) -> Result<(), InstallError> {
+        let mut places = self.places();
+        places.extend([&*self.other, &*self.displaced]);
+        self.keep_these(places, "what was found", paths, name, settled)
+    }
+
+    fn keep_these(
+        &self,
+        places: Vec<&Path>,
+        what: &str,
+        paths: &Paths,
+        name: &str,
+        settled: &mut Settled,
+    ) -> Result<(), InstallError> {
         let kept = paths.recovered().join(format!("{name}-{}", self.id));
-        for place in self.places().into_iter().chain([&*self.other]) {
+        for place in places {
             if holds(place) {
                 let from = place.strip_prefix(paths.tmp()).unwrap_or(place);
                 rename(place, &kept.join(from.to_string_lossy().replace('/', "-")))?;
@@ -144,7 +208,7 @@ impl Room {
                 .map_err(|e| io_error("write to the disk", &kept, e))?;
             settled
                 .notes
-                .push(format!("what was found is kept in {}", kept.display()));
+                .push(format!("{what} is kept in {}", kept.display()));
         }
         Ok(())
     }
@@ -165,6 +229,8 @@ pub struct Recovered {
     /// It is not put right yet: the next FERRO tries again, and nothing of it may be
     /// removed meanwhile.
     pub open: bool,
+    /// The history still says that it is interrupted: the next FERRO tries again.
+    pub unclosed: bool,
     /// What the user should know, where things are kept among others.
     pub notes: Vec<String>,
 }
@@ -237,7 +303,7 @@ pub fn recover(paths: &Paths, db: &mut Database) -> Result<Vec<Recovered>, Insta
         let Some(done) = is_recorded(db, &record)? else {
             continue;
         };
-        let (settled, open) = match settle(paths, db, &record) {
+        let (mut settled, open) = match settle(paths, db, &record) {
             Ok(mut settled) => {
                 if !done && settled.notes.is_empty() {
                     // They may have been put back before, by one that was interrupted too.
@@ -257,8 +323,12 @@ pub fn recover(paths: &Paths, db: &mut Database) -> Result<Vec<Recovered>, Insta
                 )
             }
         };
-        if !open {
-            close(db, record.id, done, &settled)?;
+        let mut unclosed = open;
+        if !open && let Err(error) = close(db, record.id, done, &settled) {
+            // The disk may be full: `cleanup` has to go on, which makes room.
+            unclosed = true;
+            let note = format!("it is put right, but the history could not say so: {error}");
+            settled.notes.push(note);
         }
         recovered.push(Recovered {
             id: record.id,
@@ -270,6 +340,7 @@ pub fn recover(paths: &Paths, db: &mut Database) -> Result<Vec<Recovered>, Insta
             done,
             missing: settled.missing,
             open,
+            unclosed,
             notes: settled.notes,
         });
     }
@@ -291,7 +362,7 @@ fn changed(paths: &Paths, db: &Database, name: &str) -> Result<Option<String>, I
     package.files = db.files(name)?;
     let at = paths.package_dir(name, &package.version);
     // In quarantine, they cannot be read.
-    let unknown = package.files.is_empty() || !is_dir(&at) || db.quarantine(name)?.is_some();
+    let unknown = package.files.is_empty() || !at.is_dir() || db.quarantine(name)?.is_some();
     Ok((!unknown && !is_whole(&at, &package)).then(|| not_as_installed(&package)))
 }
 
@@ -332,6 +403,8 @@ fn is_recorded(db: &Database, record: &TransactionRecord) -> Result<Option<bool>
     }))
 }
 
+/// A directory itself, which can be moved. One that the user keeps on another disk, with a
+/// link in its place, is in its place too: `Path::is_dir` says that.
 fn is_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
@@ -343,6 +416,26 @@ fn present(path: &Path) -> bool {
 /// Whether there is something in a directory.
 fn holds(path: &Path) -> bool {
     is_dir(path) && fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// Moves a file or a link of the user, to another disk too: `bin/` may be on one.
+fn move_any(from: &Path, to: &Path) -> Result<(), InstallError> {
+    if let Err(error) = rename(from, to) {
+        if !matches!(&error, InstallError::Io { source, .. }
+            if source.kind() == std::io::ErrorKind::CrossesDevices)
+            || from.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        {
+            return Err(error);
+        }
+        match fs::read_link(from) {
+            Ok(target) => ferro_platform::symlink(&target, to),
+            Err(_) => fs::copy(from, to).map(drop),
+        }
+        .and_then(|()| ferro_platform::flush(&[to], &[]))
+        .and_then(|()| fs::remove_file(from))
+        .map_err(|e| io_error("move", from, e))?;
+    }
+    Ok(())
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), InstallError> {
@@ -373,8 +466,23 @@ pub(crate) fn settle(
     let installs = matches!(action, "install" | "keep");
     let mut settled = Settled::default();
 
-    if installs && !done {
+    // The version to go back to may be gone, and nothing of it be left: the new one works,
+    // and stays.
+    let alone = action == "install"
+        && !done
+        && present(&room.mark(&place))
+        && !room.places().into_iter().any(holds)
+        && db.installed(name)?.is_some_and(|package| {
+            package.version != record.version
+                && !present(&paths.package_dir(name, &package.version))
+        });
+    if installs && !done && !alone {
         room.take_back(&place)?;
+    }
+    if done || alone {
+        settled.notes.extend(room.keep_displaced(paths, name)?);
+    } else {
+        room.put_back_displaced(paths, &own)?;
     }
 
     // An older FERRO recorded the version now in use, then forgot that it was beside.
@@ -396,7 +504,7 @@ pub(crate) fn settle(
     for (package, active) in &versions {
         let at = paths.package_dir(name, &package.version);
         let same = package.version == record.version;
-        if is_dir(&at) {
+        if at.is_dir() {
             // An older FERRO that was installing it again: the files of before are aside.
             // (To the second: the operation itself may have recorded these.)
             if action == "install" && same && *active && package.installed_at <= record.started_at {
@@ -435,11 +543,11 @@ pub(crate) fn settle(
         }
     }
 
-    if holds(&room.other) {
+    if holds(&room.other) || holds(&room.displaced) {
         room.keep(paths, name, &mut settled)?;
     }
 
-    links(paths, db, record, &versions, done, &mut settled)?;
+    links(paths, db, record, &versions, (done, alone), &mut settled)?;
 
     if settled.missing.is_empty() {
         // The version this operation removed or replaced: no longer recorded, but there.
@@ -451,7 +559,7 @@ pub(crate) fn settle(
             _ => None,
         };
         if let Some(at) = gone.map(|version| paths.package_dir(name, &version))
-            && is_dir(&at)
+            && at.is_dir()
             && !versions
                 .iter()
                 .any(|(p, _)| paths.package_dir(name, &p.version) == at)
@@ -463,7 +571,7 @@ pub(crate) fn settle(
     }
     for entry in fs::read_dir(&own).into_iter().flatten().flatten() {
         let (at, version) = (entry.path(), entry.file_name());
-        if is_dir(&at) && !versions.iter().any(|(p, _)| *p.version == *version) {
+        if at.is_dir() && !versions.iter().any(|(p, _)| *p.version == *version) {
             let stray = format!("{} is not recorded: it stays there", at.display());
             settled.strays.push(stray);
         }
@@ -489,7 +597,7 @@ pub(crate) fn settle(
 /// Whether a directory holds exactly what was recorded, which an old FERRO did not do.
 fn is_whole(at: &Path, package: &InstalledPackage) -> bool {
     !package.files.is_empty()
-        && is_dir(at)
+        && at.is_dir()
         && crate::installed_files(at).is_ok_and(|found| found == package.files)
 }
 
@@ -499,7 +607,7 @@ fn links(
     db: &Database,
     record: &TransactionRecord,
     versions: &[(InstalledPackage, bool)],
-    done: bool,
+    (done, alone): (bool, bool),
     settled: &mut Settled,
 ) -> Result<(), InstallError> {
     let name = record.package.as_str();
@@ -539,6 +647,12 @@ fn links(
             let hidden = *active && quarantine.is_some();
             if !hidden && !settled.missing.contains(&package.version) {
                 expected.push((link, directory.join(path)));
+            } else if alone && !hidden && *active {
+                // The same command of the version that stays.
+                let target = paths.package_dir(name, &record.version).join(path);
+                if target.exists() {
+                    expected.push((link, target));
+                }
             }
             names.extend(all);
         }
@@ -586,6 +700,7 @@ fn links(
             Some((package, _)) if commands_of(package).is_err() => !package.bins.contains(&file),
             Some(_) => names.contains(&file),
             // Only the operation could have made one to the version it was installing.
+            None if alone && version == record.version => false,
             None => {
                 names.contains(&file)
                     || version == record.version && (!done || file.ends_with(&beside))
