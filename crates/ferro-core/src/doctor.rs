@@ -4,6 +4,7 @@
 use ferro_cache::ArtifactCache;
 use ferro_model::{InstalledPackage, TransactionStatus};
 
+use crate::graph::kept_id;
 use crate::{Ferro, is_inside};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -425,7 +426,10 @@ impl Ferro {
                         broken.push(package);
                     }
                 } else {
-                    problems.push(format!("{}: {problem}", package.name));
+                    let id = kept_id(package);
+                    problems.push(format!(
+                        "{id} (kept beside): {problem} (`ferro uninstall {id}` removes it)"
+                    ));
                 }
             };
             if !directory.is_dir() {

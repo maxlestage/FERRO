@@ -608,6 +608,21 @@ fn packages_no_longer_followed_are_told() {
             .ok(&["upgrade", "base"])
             .contains("Everything is up to date.")
     );
+
+    // What a version kept beside needs is drawn too, under the name commands take.
+    world.ok(&["install", "--force", "test/tool"]);
+    world.publish("tool", "1.5.0", &["base"]);
+    world.ok(&["install", "tool@1.5.0", "--side-by-side"]);
+    let graph = world.ok(&["graph"]);
+    assert!(graph.contains("2 packages: 2 asked for"), "{graph}");
+    assert!(graph.contains("1 version kept beside"), "{graph}");
+    assert!(graph.contains("(kept beside)"), "{graph}");
+    let kept = world.json(&["graph", "tool@1.5.0"]);
+    let kept = kept["packages"].as_array().unwrap();
+    assert!(
+        kept.iter()
+            .any(|p| p["id"] == "tool@1.5.0" && p["beside"] == true)
+    );
 }
 
 /// The official registry is not always the one built into ferro.

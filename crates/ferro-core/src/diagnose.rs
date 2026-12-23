@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use ferro_model::{Arch, InstalledPackage, Os};
 
 use crate::doctor::{Check, Status};
+use crate::graph::kept_id;
 use crate::{Error, Ferro, InstallOptions, Target};
 
 /// A correction `ferro doctor --fix` can apply.
@@ -87,7 +88,7 @@ impl Ferro {
         let mut checks = vec![
             self.check_conflicts(&commands),
             self.check_unmanaged(&commands),
-            self.check_dependencies(&installed),
+            self.check_dependencies(&installed, &kept),
             self.check_architecture(&installed),
             self.check_permissions(),
             self.check_leftovers(&installed, &kept),
@@ -245,16 +246,21 @@ impl Ferro {
     }
 
     /// Installed packages whose dependencies are not installed.
-    fn check_dependencies(&self, installed: &[InstalledPackage]) -> Check {
+    fn check_dependencies(
+        &self,
+        installed: &[InstalledPackage],
+        kept: &[InstalledPackage],
+    ) -> Check {
         let names: BTreeSet<&str> = installed.iter().map(|p| p.name.as_str()).collect();
         let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for package in installed {
+        for (at, package) in installed.iter().chain(kept).enumerate() {
             for dependency in &package.dependencies {
                 if !names.contains(dependency.as_str()) {
-                    missing
-                        .entry(dependency.clone())
-                        .or_default()
-                        .push(package.name.clone());
+                    let needer = match at < installed.len() {
+                        true => package.name.clone(),
+                        false => format!("{} (kept beside)", kept_id(package)),
+                    };
+                    missing.entry(dependency.clone()).or_default().push(needer);
                 }
             }
         }

@@ -721,10 +721,13 @@ machine (shown and accepted like any build, `-y` to accept it without being aske
 It touches neither the active version nor its commands. `ferro switch` exchanges them: the kept version
 becomes active (its commands take the plain names, its record replaces the active
 one) and the version active until then is kept under versioned names; a pinned
-package is not switched. Each of these steps is in `ferro history`; `ferro rollback`
+package is not switched, nor is one to a version whose files are gone. Each of these steps is in `ferro history`; `ferro rollback`
 leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
-and profiles hold the active versions only.
+and profiles hold the active versions only. What a kept version needs counts as what the
+active one needs: `ferro why`, `graph`, `verify` and `doctor` name it `tool@1.0.0`, and
+`uninstall` refuses to remove it. A kept version that a rollback, a snapshot or a profile
+makes active again is no longer kept beside.
 
 ## Versions per directory
 
@@ -1392,7 +1395,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more (only when there are some) | advice |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
-| dependencies | installed packages whose dependencies are not installed | the missing ones installed |
+| dependencies | installed packages, and versions kept beside them, whose dependencies are not installed | the missing ones installed |
 | architecture | commands built for another system or processor (ELF and Mach-O headers, universal binaries) | installed again |
 | permissions | files of FERRO writable by group or others, or set-user/set-group | write access and those bits taken away |
 | leftovers | directories of packages FERRO no longer has, service files of packages that are gone | removed |
@@ -1466,6 +1469,9 @@ whatever its length. What stands out follows, if there is something:
 
 A Homebrew whose packages are not in it is named, with the reason (`homebrew_left_out` in
 the JSON), as `ferro sbom` does.
+
+A [version kept beside](#versions-side-by-side) the active one is drawn when it needs
+something, as `tool@1.0.0` (`beside` in the JSON).
 
 It is worked out on all that is installed, then shown for the packages named: a
 missing one is "needed by" all that need it, drawn or not.

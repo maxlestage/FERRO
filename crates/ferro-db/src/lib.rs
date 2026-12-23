@@ -720,12 +720,17 @@ impl Database {
             .optional()?)
     }
 
-    /// The installed packages that need `name`.
+    /// The installed packages that need `name`, then the versions kept beside them that do
+    /// (`tool@1.0.0`).
     pub fn dependents(&self, name: &str) -> Result<Vec<String>, DbError> {
-        self.column(
+        let mut all = self.column(
             "SELECT package FROM dependencies WHERE dependency = ?1 ORDER BY package",
             name,
-        )
+        )?;
+        let kept = self.all_kept()?.into_iter();
+        let kept = kept.filter(|p| p.dependencies.iter().any(|needed| needed == name));
+        all.extend(kept.map(|p| format!("{}@{}", p.name, p.version)));
+        Ok(all)
     }
 
     // ----- Pins --------------------------------------------------------------------------

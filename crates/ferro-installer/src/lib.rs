@@ -75,7 +75,11 @@ pub enum InstallError {
         "{name} cannot be installed: {path} exists and was not put there by FERRO (use --force to replace it)"
     )]
     UnmanagedFile { name: String, path: String },
-    #[error("{name} is needed by {}: uninstall {} first, or use --force", by.join(", "), if by.len() == 1 { "it" } else { "them" })]
+    #[error(
+        "{name} is needed by {}: uninstall {} first, or use --force",
+        by.iter().map(|by| needing(by)).collect::<Vec<_>>().join(", "),
+        if by.len() == 1 { "it" } else { "them" }
+    )]
     Needed { name: String, by: Vec<String> },
     #[error(
         "the archive of {name} does not contain `{bin}`, which its formula declares in install.bin"
@@ -562,12 +566,15 @@ impl<'a> Installer<'a> {
             started.elapsed()
         );
         let started = std::time::Instant::now();
+        let was_beside = !side_by_side && db.kept(name, version)?.is_some();
         db.together(|db| {
             db.record_cloned(transaction, (name, version), cloned)?;
             if side_by_side {
                 return db.record_kept(&package);
             }
             db.record_installed(&package)?;
+            // No longer beside, when it was.
+            db.forget_kept(name, version)?;
             // Its files replaced by those just verified: a quarantine ends.
             if db.quarantine_remove(name)? {
                 tracing::info!(package = name, "installed again: out of quarantine");
@@ -590,14 +597,23 @@ impl<'a> Installer<'a> {
         tracing::debug!(package = name, "recorded in {:?}", started.elapsed());
 
         // What is left of the previous version goes, with the commands the new one no
-        // longer has.
+        // longer has, and those it had beside the other.
+        let beside: Vec<String> = match was_beside {
+            true => commands.iter().map(|c| format!("{c}@{version}")).collect(),
+            false => Vec::new(),
+        };
         if let Some(previous) = previous {
             let gone = previous.bins.iter().filter(|c| !commands.contains(c));
-            let same = previous.version == version;
-            let old = (!same).then(|| self.paths.package_dir(name, &previous.version));
+            let gone = gone.chain(&beside);
+            // An older FERRO left it recorded as kept too: it stays.
+            let stays = previous.version == version
+                || !matches!(db.kept(name, &previous.version), Ok(None));
+            let old = (!stays).then(|| self.paths.package_dir(name, &previous.version));
             if let Err(error) = self.take_away(name, gone, old.as_deref(), &room) {
                 tracing::warn!("something of {name} {} is left: {error}", previous.version);
             }
+        } else if was_beside && let Err(error) = self.take_away(name, &beside, None, &room) {
+            tracing::warn!("a command of {name} {version} is left beside: {error}");
         }
         Ok(package)
     }
@@ -972,11 +988,13 @@ impl<'a> Installer<'a> {
                 version: version.to_owned(),
             })?;
         let transaction = db.begin("remove-kept", name, version)?;
-        let directory = self.paths.package_dir(name, version);
+        // An older FERRO left the version in use recorded as kept too: its files stay.
+        let in_use = db.installed(name)?.is_some_and(|p| p.version == version);
+        let directory = (!in_use).then(|| self.paths.package_dir(name, version));
         // Forgotten first: at no moment is it said to be there while it is not.
         db.together(|db| db.forget_kept(name, version))?;
         let room = self.room(transaction);
-        let result = self.take_away(name, &kept.bins, Some(&directory), &room);
+        let result = self.take_away(name, &kept.bins, directory.as_deref(), &room);
         if result.is_err() {
             db.together(|db| db.record_kept(&kept))?;
         }
@@ -1032,6 +1050,11 @@ impl<'a> Installer<'a> {
             self.paths.package_dir(name, &active.version),
             self.paths.package_dir(name, version),
         );
+        if !new.iter().all(|(_, path)| kept_dir.join(path).is_file()) || !kept_dir.is_dir() {
+            return Err(cannot(format!(
+                "its files are missing (`ferro uninstall {name}@{version}` removes it, `ferro install {name}@{version} --side-by-side` installs it again)"
+            )));
+        }
         let beside = |command: &str, version: &str| format!("{command}@{version}");
         // The links that go, and those that come or lead elsewhere.
         let come: Vec<(String, PathBuf)> =
@@ -1196,6 +1219,14 @@ fn relink(link: &Path, target: Option<&Path>, undo: &mut Undo) -> Result<(), Ins
         None => drop(fs::remove_file(&link)),
     });
     Ok(())
+}
+
+/// How one that needs a package is called in a sentence.
+fn needing(by: &str) -> String {
+    match by.contains('@') {
+        true => format!("{by} (kept beside)"),
+        false => by.to_owned(),
+    }
 }
 
 /// Where an installation puts a package.

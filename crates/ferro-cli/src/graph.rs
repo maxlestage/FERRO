@@ -120,7 +120,8 @@ fn columns(rows: &[(&str, String)]) -> Vec<String> {
 
 /// How many packages, and from where.
 fn title(graph: &Graph) -> String {
-    let there: Vec<&GraphPackage> = graph.packages.iter().filter(|p| p.installed).collect();
+    let there = graph.packages.iter().filter(|p| p.installed);
+    let (beside, there): (Vec<&GraphPackage>, Vec<_>) = there.partition(|p| p.beside);
     let casks = there.iter().filter(|p| p.origin() == Some("homebrew cask"));
     let casks = casks.count();
     let own = there.iter().filter(|p| p.source == Source::Ferro).count();
@@ -142,7 +143,7 @@ fn title(graph: &Graph) -> String {
         }
     }
     let asked = there.iter().filter(|p| p.explicit).count();
-    format!(
+    let mut title = format!(
         "{}{}: {asked} asked for, {}",
         count(there.len(), "package", "packages"),
         match origins.len() {
@@ -151,7 +152,12 @@ fn title(graph: &Graph) -> String {
             _ => format!(" ({})", origins.join(", ")),
         },
         count(graph.links.len(), "link", "links"),
-    )
+    );
+    if !beside.is_empty() {
+        let beside = count(beside.len(), "version", "versions");
+        title.push_str(&format!(", {beside} kept beside"));
+    }
+    title
 }
 
 /// What is said beside a package at the top of a tree.
@@ -162,6 +168,9 @@ fn note(package: &GraphPackage) -> String {
     }
     if package.installed && !package.explicit {
         note.push_str("  (dependency)");
+    }
+    if package.beside {
+        note.push_str("  (kept beside)");
     }
     if package.pinned {
         note.push_str("  (pinned)");

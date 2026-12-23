@@ -517,8 +517,8 @@ impl Ferro {
         let chosen = needs.chosen(&named);
         let mut subjects = Vec::new();
         let in_use = installed.iter().map(|p| (p.name.clone(), p, false));
-        let beside = |p: &InstalledPackage| graph::beside(&p.name, &p.version);
-        for (id, package, beside) in in_use.chain(kept.iter().map(|p| (beside(p), p, true))) {
+        let kept = kept.iter().map(|p| (graph::kept_id(p), p, true));
+        for (id, package, beside) in in_use.chain(kept) {
             if names.is_empty() || chosen.contains(id.as_str()) {
                 let mut subject = self.own_subject(package, beside)?;
                 needs.tell(&mut subject, &id);
