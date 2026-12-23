@@ -102,17 +102,16 @@ impl Planner<'_> {
             .filter(|(_, formula)| formula.package.name == name)
             .map(|(registry, formula)| (registry.to_owned(), formula.clone()))
             .collect();
-        // An installed package stays with its registry, even when all of it was withdrawn:
-        // another one that has a package of this name is not what replaces it.
-        if let Some(installed) = self.ferro.db.installed(name)? {
-            let same: Vec<_> = all
-                .iter()
+        // An installed package stays with its registry, also when it is no longer there or
+        // offers it no more: the one another registry has under this name is not a newer
+        // version of it. It takes its place only when it is asked for (`other/name`).
+        if let Some(installed) = self.ferro.db.installed(name)?
+            && installed.registry != "file"
+        {
+            return Ok(all
+                .into_iter()
                 .filter(|(registry, _)| *registry == installed.registry)
-                .cloned()
-                .collect();
-            if !same.is_empty() || self.ferro.withdrawal_of(&installed).is_some() {
-                return Ok(same);
-            }
+                .collect());
         }
         let mut registries: Vec<String> = all.iter().map(|(r, _)| r.clone()).collect();
         registries.sort();
@@ -359,6 +358,8 @@ impl Ferro {
                         planner
                             .fixed
                             .insert(spec.name.as_str().to_owned(), formulas);
+                    } else if options.force && planner.pool(spec.name.as_str())?.is_empty() {
+                        self.no_longer_offered(spec.name.as_str())?;
                     }
                     (
                         spec.name.as_str().to_owned(),
@@ -406,6 +407,27 @@ impl Ferro {
             }
         }
         Ok(plan)
+    }
+
+    /// The registry of an installed package has nothing to install it again from.
+    fn no_longer_offered(&self, name: &str) -> Result<(), Error> {
+        let Some(installed) = self.db.installed(name)? else {
+            return Ok(());
+        };
+        let formulas = self.registries.formulas();
+        let mut others: Vec<String> = formulas
+            .filter(|(_, formula)| formula.package.name == name)
+            .map(|(registry, _)| registry.to_owned())
+            .collect();
+        others.sort();
+        others.dedup();
+        let mut known = self.registries.registries().into_iter();
+        Err(Error::NoLongerOffered {
+            name: name.to_owned(),
+            gone: !known.any(|(registry, _)| *registry == installed.registry),
+            registry: installed.registry,
+            others,
+        })
     }
 
     /// A plan where each package of `fixed` can only be the formula given (a bundle:

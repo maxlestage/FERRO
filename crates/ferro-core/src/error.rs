@@ -227,6 +227,23 @@ pub enum Error {
         if packages.len() == 1 { "it" } else { "them" }
     )]
     TapInUse { name: String, packages: Vec<String> },
+    #[error(
+        "`{name}` was installed from the registry `{registry}`, which {}: it cannot be installed again from there{}",
+        if *gone { "was removed" } else { "no longer offers it" },
+        match others.as_slice() {
+            [] => String::new(),
+            [other, ..] => format!(
+                ". `ferro install --force {other}/{name}` would put the `{name}` of {} in its place",
+                others.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(" or ")
+            ),
+        }
+    )]
+    NoLongerOffered {
+        name: String,
+        registry: String,
+        gone: bool,
+        others: Vec<String>,
+    },
     #[error("cannot fetch {origin}: {message}")]
     Git { origin: String, message: String },
     #[error(transparent)]

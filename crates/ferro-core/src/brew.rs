@@ -27,6 +27,7 @@ use ferro_cache::ArtifactCache;
 use ferro_downloader::Downloader;
 use ferro_installer::{Progress, Step};
 use ferro_model::{Arch, Os, TransactionStatus};
+use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
 use crate::graph::Names;
@@ -152,6 +153,25 @@ impl Ferro {
             aside.push((root.to_path_buf(), why));
         }
         aside
+    }
+
+    /// The Homebrews of this machine whose packages are not shown, and why: the others, and
+    /// the one of `place` as long as FERRO does not take care of it.
+    pub(crate) fn brew_passed_over(
+        &self,
+        place: &Place,
+        taken: bool,
+    ) -> Result<Vec<(PathBuf, String)>, Error> {
+        let mut passed_over = self.brew_aside(place);
+        if !taken && !(place.prefix.names().is_empty() && self.cask_list()?.is_empty()) {
+            let root = place.prefix.root();
+            let why = format!(
+                "FERRO does not take care of it (`ferro config set homebrew.prefix {}`)",
+                root.display()
+            );
+            passed_over.insert(0, (root.to_path_buf(), why));
+        }
+        Ok(passed_over)
     }
 
     fn brew_directory(&self) -> PathBuf {
@@ -988,6 +1008,9 @@ impl Ferro {
             cache: cache.as_ref(),
             downloads: &downloads,
             bottles: &self.config.homebrew.bottles,
+            environments: (self.paths.environments().into_iter())
+                .map(|environment| environment.root)
+                .collect(),
         };
         let next = AtomicUsize::new(0);
         let stop = AtomicBool::new(false);
@@ -1611,6 +1634,8 @@ struct Workshop<'a> {
     cache: Option<&'a ArtifactCache>,
     downloads: &'a Path,
     bottles: &'a str,
+    /// Where each environment of FERRO is.
+    environments: Vec<PathBuf>,
 }
 
 /// A package to prepare, and what its receipt will say.
@@ -1662,7 +1687,19 @@ impl Workshop<'_> {
         };
         tell(Step::Extract);
         let place = self.place;
-        let staged = pour::stage(&place.prefix, &place.tag, formula, &archive, &job.origin)?;
+        // In this prefix, and in those FERRO made for its other environments.
+        let racks = [place.prefix.rack(&formula.name)]
+            .into_iter()
+            .chain((self.environments.iter()).map(|root| Prefix::new(root).rack(&formula.name)));
+        let twins = Twins::among(racks, &formula.version);
+        let staged = pour::stage(
+            &place.prefix,
+            &place.tag,
+            formula,
+            &archive,
+            &job.origin,
+            twins,
+        )?;
         if downloaded {
             if let Some(cache) = self.cache
                 && let Err(error) = cache.store(&archive, &digest)

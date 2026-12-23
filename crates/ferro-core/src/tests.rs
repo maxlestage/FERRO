@@ -775,6 +775,32 @@ fn cleanup_makes_room_on_a_full_disk() {
     assert_eq!((report.interrupted, report.waiting), (1, 0));
 }
 
+/// One thing that cannot be removed is said, and does not keep the rest.
+#[test]
+fn cleanup_goes_on_after_what_it_cannot_remove() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let mut ferro = world.ferro();
+    let paths = ferro.paths().clone();
+    std::fs::write(paths.tmp().join("leftover"), "12345").unwrap();
+    let partial = paths.downloads().join("abc.part");
+    std::fs::write(&partial, "123").unwrap();
+    let rights = |mode| {
+        std::fs::set_permissions(paths.tmp(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    rights(0o500);
+    // Whoever has every right (root) cannot be refused.
+    let refused = std::fs::write(paths.tmp().join("probe"), "").is_err();
+    let done = ferro.cleanup(false, false);
+    rights(0o700);
+    assert!(!partial.exists());
+    if refused {
+        let error = done.unwrap_err().to_string();
+        assert!(error.contains("leftover"), "{error}");
+        assert_eq!(ferro.cleanup(false, false).unwrap().leftovers, 1);
+    }
+}
+
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
     let world = World::new();
@@ -916,6 +942,59 @@ fn a_local_directory_becomes_a_registry_and_stays_the_users() {
         "and are no longer compared"
     );
     assert!(package_names(&ferro, "mine").is_empty());
+}
+
+/// The name is the same, not the package: another registry's is no newer version of it,
+/// whether its own registry stopped offering it or is gone.
+#[test]
+fn an_installed_package_never_moves_to_another_registry_by_itself() {
+    let world = World::new();
+    let publish = |registry: &str, name: &str, version: &str| {
+        let root = world.dir.path();
+        publish_tool(&world.server, root, registry, name, version, &[]);
+    };
+    publish("mine", "tool", "1.0.0");
+    publish("mine", "rest", "1.0.0");
+    publish("other", "tool", "2.0.0");
+    let mut ferro = world.ferro();
+    for name in ["mine", "other"] {
+        let directory = world.dir.path().join(name);
+        ferro
+            .tap_add(name, directory.to_str().unwrap(), None)
+            .unwrap();
+    }
+    install(&mut ferro, &["mine/tool"], InstallOptions::default()).unwrap();
+    let stays = |ferro: &mut Ferro| {
+        assert!(ferro.plan_upgrade(&[]).unwrap().steps.is_empty());
+        assert!(ferro.outdated().unwrap().is_empty());
+        let force = InstallOptions {
+            force: true,
+            ..InstallOptions::default()
+        };
+        let error = install(ferro, &["tool"], force).unwrap_err().to_string();
+        assert!(
+            error.contains("`ferro install --force other/tool`"),
+            "{error}"
+        );
+        let _ = install(ferro, &["tool"], InstallOptions::default());
+        let installed = ferro.list().unwrap().remove(0);
+        assert_eq!(
+            (installed.registry, installed.version),
+            ("mine".into(), "1.0.0".into())
+        );
+    };
+    std::fs::remove_dir_all(world.dir.path().join("mine/formulas/tool")).unwrap();
+    ferro.update(None).unwrap();
+    stays(&mut ferro);
+    ferro.tap_remove("mine", true).unwrap();
+    stays(&mut ferro);
+    // Asked for by its whole name, it takes its place.
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut ferro, &["other/tool"], force).unwrap();
+    assert_eq!(ferro.list().unwrap()[0].version, "2.0.0");
 }
 
 #[test]

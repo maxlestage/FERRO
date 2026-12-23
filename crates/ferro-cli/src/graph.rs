@@ -59,6 +59,7 @@ pub fn run(ferro: &Ferro, asked: &GraphArgs, out: &Output) -> Result<(), Error> 
         None => {
             show(&graph, &ids, asked, out);
             stand_out(&whole, &graph, &summary, asked.reverse, out);
+            crate::sbom::hint_left_out(&graph.passed_over, out);
         }
     }
     Ok(())
@@ -76,6 +77,7 @@ pub fn options(consent: bool) -> CaskOptions {
 fn json(graph: &Graph, summary: &Summary) {
     let mut value = json!(graph);
     value["summary"] = json!(summary);
+    value["homebrew_left_out"] = crate::sbom::left_out(&graph.passed_over);
     say(&format!("{value:#}\n"));
 }
 

@@ -868,7 +868,15 @@ fn a_package_is_built_twice_and_compared() {
     };
     publish("steady", "echo same > data");
     publish("dated", "date +%H:%M:%S > data");
+    publish("broken", "exit 3");
+    publish(
+        "jobs",
+        "case $MAKEFLAGS in *j1) echo one;; *) echo more;; esac > data",
+    );
     world.ok(&["config", "set", "build.sandbox", "auto"]);
+    let output = world.ferro(&["reproduce", "--yes"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("<PACKAGES>"));
 
     // Shown and accepted first, like any build.
     let refused = world.fails(&["reproduce", "steady"]);
@@ -916,6 +924,31 @@ fn a_package_is_built_twice_and_compared() {
     assert_eq!(reports[1]["differences"][0]["kind"], "content");
     assert_eq!(reports[1]["differences"][0]["causes"][0], "time");
     assert!(reports[1]["made_with"]["system"].is_string());
+
+    // A build that fails does not take away what was proved before it.
+    let output = world.ferro(&["reproduce", "steady", "broken", "--yes", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let reports: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reports.as_array().unwrap().len(), 1);
+    assert_eq!(reports[0]["name"], "steady");
+    assert!(text(&output.stderr).contains("the build failed"));
+
+    // The number of jobs is said to have changed. Then its content is, by hand, for what a
+    // new build gives: not its permissions.
+    world.ok(&["config", "set", "build.jobs", "1"]);
+    world.ok(&["install", "jobs", "--yes"]);
+    world.ok(&["config", "set", "build.jobs", "4"]);
+    let shown = text(&world.ferro(&["reproduce", "jobs", "--yes"]).stdout);
+    assert!(shown.contains("parallel jobs: 1 → 4"), "{shown}");
+    assert!(!shown.contains("of both builds is the same"), "{shown}");
+    let data = world.home().join("packages/jobs/1.0.0/data");
+    std::fs::write(data, "more\n").unwrap();
+    let shown = text(&world.ferro(&["reproduce", "jobs", "--yes"]).stdout);
+    assert!(
+        shown.contains("its content was changed after it was installed"),
+        "{shown}"
+    );
+    assert!(!shown.contains("only permissions"), "{shown}");
 }
 
 #[test]
@@ -2107,6 +2140,15 @@ fn a_homebrew_not_taken_over_is_left_alone() {
     };
     let status = run(&["brew", "status"]);
     assert!(status.contains("3 packages"), "{status}");
+    // The graph and the bill of materials say that they do not show it.
+    let graph: Value = serde_json::from_str(&run(&["graph", "--json"])).unwrap();
+    assert_eq!(graph["packages"], serde_json::json!([]));
+    let left_out = &graph["homebrew_left_out"];
+    assert_eq!(left_out[0]["path"], prefix.to_str().unwrap());
+    let bill = world.dir.path().join("all.spdx.json");
+    let bill = run(&["sbom", "--json", "--output", bill.to_str().unwrap()]);
+    let bill: Value = serde_json::from_str(&bill).unwrap();
+    assert_eq!(&bill["homebrew_left_out"], left_out);
     run(&["install", "tool"]);
     assert_eq!(world.run_installed("tool"), "tool 3.0.0");
     assert_eq!(run(&["list"]), "tool\n");
@@ -3480,6 +3522,149 @@ fn a_cargo_build_uses_the_settings_of_the_user_and_none_of_their_credentials() {
     );
     assert!(log("private").contains("# credentials not given: registries.corp.token"));
     assert!(!log("private").contains("s3cret") && !shown.contains("s3cret"));
+
+    // A mirror whose address holds a password: Cargo is not given it, and the user is told.
+    let hidden = mirror.replace("http://", "http://me:s3cret@");
+    let config = format!(
+        "[source.crates-io]\nreplace-with = \"mirror\"\n[source.mirror]\nregistry = \"{hidden}\"\n"
+    );
+    std::fs::write(user.join(".cargo/config.toml"), config).unwrap();
+    let (ok, shown) = ferro(&["install", "app", "--force", "--build-from-source", "--yes"]);
+    assert!(!ok);
+    assert!(
+        shown.contains("the mirror mirror, whose address holds one,"),
+        "{shown}\n{}",
+        log("app")
+    );
+    assert!(!log("app").contains("s3cret") && !shown.contains("s3cret"));
+}
+
+/// A tool installed in the home, like `meson` by `pip install --user`: its modules are
+/// not next to it. Told how to show them, then they are found.
+#[test]
+fn a_tool_in_the_home_of_the_user_finds_its_files_when_they_are_shown() {
+    use ferro_testkit::{Entry, publish_source};
+    let world = World::new();
+    let user = world.dir.path().join("user");
+    let bin = user.join(".local/bin");
+    let modules = user.join(".local/lib/python3/site-packages");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::write(user.join("private"), "s3cret").unwrap();
+    std::fs::write(modules.join("main.sh"), include_str!("meson.sh")).unwrap();
+    let meson = "#!/bin/sh\nmain=${PYTHONUSERBASE:-$HOME/.local}/lib/python3/site-packages/main.sh\n[ -f \"$main\" ] || { echo no module mesonbuild >&2; exit 1; }\n. \"$main\"\n";
+    std::fs::write(bin.join("meson"), meson).unwrap();
+    std::fs::set_permissions(
+        bin.join("meson"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    publish_source(
+        &world.server,
+        &world.home().join("registries/test"),
+        ("thing", "1.0.0"),
+        &[(Entry::file("thing.sh", "#!/bin/sh\necho thing\n"), 0)],
+        "system = \"meson\"",
+        &["build/thing"],
+    );
+    let path = std::env::var("PATH").unwrap_or_default();
+    let ferro = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(args)
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1")
+            .env("HOME", &user)
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env_remove("PYTHONUSERBASE")
+            .env("NO_PROXY", "127.0.0.1,localhost")
+            .env("no_proxy", "127.0.0.1,localhost")
+            .output()
+            .unwrap();
+        let shown = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        (output.status.success(), shown)
+    };
+    assert!(ferro(&["config", "set", "build.sandbox", "required"]).0);
+    let (ok, shown) = ferro(&["install", "thing", "--yes"]);
+    if shown.contains("builds are isolated, and cannot be here") {
+        eprintln!("builds cannot be isolated here: test skipped");
+        return;
+    }
+    assert!(!ok);
+    let lib = user.join(".local/lib").canonicalize().unwrap();
+    let lib = lib.display().to_string();
+    let command = "ferro config set build.readable ";
+    assert!(shown.contains("no module mesonbuild"), "{shown}");
+    let (_, rest) = shown.split_once(command).expect(&shown);
+    let readable = rest.split('`').next().unwrap();
+    assert_eq!(
+        Path::new(readable)
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string(),
+        lib
+    );
+    assert!(ferro(&["config", "set", "build.readable", readable]).0);
+    let (ok, shown) = ferro(&["install", "thing", "--yes"]);
+    let log = std::fs::read_to_string(world.home().join("logs/build-thing-1.0.0.log"));
+    let log = log.unwrap_or_default();
+    assert!(ok, "{shown}\n{log}");
+    // The rest of the home is not there.
+    assert!(log.contains("home: hidden"), "{log}");
+}
+
+/// The disk of the machine may clone or not: each profile has its package whole in both
+/// cases, and what is said is what was done.
+#[test]
+fn a_package_in_two_profiles_is_whole_in_both() {
+    use ferro_testkit::{Entry, sha256, tar_gz};
+    let world = World::new();
+    let archive = tar_gz(&[
+        Entry::bin("tool-1.0.0/bin/tool", "#!/bin/sh\necho tool 1.0.0\n"),
+        Entry::file("tool-1.0.0/share/data", &"0123456789".repeat(10_000)),
+    ]);
+    let url = world.server.serve("/tool.tar.gz", archive.clone());
+    let formula = ferro_testkit::tool_formula("tool", "1.0.0", &url, &sha256(&archive), &[]);
+    let offer = world.dir.path().join("offer");
+    std::fs::create_dir_all(offer.join("formulas/tool")).unwrap();
+    std::fs::write(offer.join("formulas/tool/tool.toml"), formula).unwrap();
+    let registry = "schema = 1\nname = \"offer\"\ndescription = \"Tools\"\n";
+    std::fs::write(offer.join("registry.toml"), registry).unwrap();
+
+    world.ok(&["profile", "create", "work"]);
+    for profile in ["default", "work"] {
+        let offer = offer.to_str().unwrap();
+        world.ok(&["--profile", profile, "tap", "add", "offer", offer]);
+        world.ok(&["--profile", profile, "install", "offer/tool"]);
+    }
+    // Written the first time: there was nothing to clone.
+    let first = world.json(&["cache", "info"])["cloned"].clone();
+    assert_eq!(first, serde_json::json!({ "files": 0, "bytes": 0 }));
+    assert!(!world.ok(&["cache", "info"]).contains("cloned"));
+    let work = world.json(&["--profile", "work", "cache", "info"])["cloned"].clone();
+    let said = world.ok(&["--profile", "work", "cache", "info"]);
+    if work["files"] == 0 {
+        eprintln!("the disk of this machine has no clones");
+        assert!(!said.contains("cloned"), "{said}");
+    } else {
+        assert_eq!(work, serde_json::json!({ "files": 1, "bytes": 100_000 }));
+        assert!(
+            said.contains("1 file(s) of the installed packages"),
+            "{said}"
+        );
+    }
+    // Changed here, it is not there.
+    let data = world.home().join("packages/tool/1.0.0/share/data");
+    std::fs::write(&data, "changed").unwrap();
+    world.fails(&["verify"]);
+    world.ok(&["--profile", "work", "verify"]);
+    // Installed again from a copy that is whole, over one that is not.
+    world.ok(&["install", "--force", "offer/tool"]);
+    world.ok(&["verify"]);
+    // Removed here, it stays there.
+    world.ok(&["uninstall", "tool"]);
+    world.ok(&["--profile", "work", "verify"]);
 }
 
 /// The registry in `directory`, as an archive on the server.

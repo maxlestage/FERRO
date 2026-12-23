@@ -7,7 +7,7 @@
 //! with `schema` when it cannot be read as before; a formula that this FERRO cannot read
 //! is left out, that one alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ferro_model::{Formula, format_date, parse_date};
@@ -127,47 +127,53 @@ impl Catalog {
     }
 
     /// Its formulas, what it withdraws, and what this FERRO cannot read. A package none of
-    /// whose formulas can be read has the ones embedded in FERRO.
+    /// whose formulas can be read has the ones embedded in FERRO, unless what was withdrawn
+    /// of it cannot be read either: they may be it.
     pub fn contents(&self) -> (Vec<Formula>, Vec<Withdrawal>, Vec<Unreadable>) {
-        let mut formulas = Vec::new();
         let mut unreadable = Vec::new();
+        let mut withdrawals = Vec::new();
+        let mut unknown = BTreeSet::new();
+        for (package, file, content) in &self.withdrawn {
+            match read_withdrawal(package, file, content) {
+                Ok(withdrawal) => withdrawals.push(withdrawal),
+                Err(problem) => {
+                    unknown.insert(package);
+                    unreadable.push(Unreadable {
+                        package: package.clone(),
+                        used: None,
+                        problem,
+                    });
+                }
+            }
+        }
+        let mut formulas = Vec::new();
         for (package, files) in &self.packages {
-            let mut problems = Vec::new();
             let mut readable = Vec::new();
             for (file, content) in files {
                 match read_formula(package, file, content) {
                     Ok(formula) => readable.push(formula),
-                    Err(problem) => problems.push(problem),
+                    Err(problem) => unreadable.push(Unreadable {
+                        package: package.clone(),
+                        used: None,
+                        problem,
+                    }),
                 }
             }
-            if readable.is_empty() {
+            if readable.is_empty() && !unknown.contains(package) {
                 readable = embedded(package);
             }
-            let version = |formula: &Formula| {
-                ferro_model::parse_version(&formula.package.version)
-                    .ok()
-                    .map(|version| (version, formula.package.version.clone()))
-            };
-            let used = readable.iter().filter_map(version).max();
-            unreadable.extend(problems.into_iter().map(|problem| Unreadable {
-                package: package.clone(),
-                used: used.as_ref().map(|(_, text)| text.clone()),
-                problem,
-            }));
             formulas.extend(readable);
         }
-        let mut withdrawals = Vec::new();
-        for (package, file, content) in &self.withdrawn {
-            match read_withdrawal(package, file, content) {
-                Ok(withdrawal) => withdrawals.push(withdrawal),
-                Err(problem) => unreadable.push(Unreadable {
-                    package: package.clone(),
-                    used: None,
-                    problem,
-                }),
-            }
-        }
         crate::withdrawn::apply(&mut formulas, &mut withdrawals);
+        // What is used in the place of the others: what is withdrawn is not.
+        for left in &mut unreadable {
+            let versions = formulas.iter().map(|f| &f.package);
+            left.used = versions
+                .filter(|package| package.name == left.package)
+                .max_by_key(|package| ferro_model::parse_version(&package.version).ok())
+                .map(|package| package.version.clone());
+        }
+        unreadable.sort_by(|a, b| a.package.cmp(&b.package));
         (formulas, withdrawals, unreadable)
     }
 }
@@ -292,6 +298,27 @@ mod tests {
             ]
         );
         assert!(unreadable[1].problem.contains("shared"), "{unreadable:?}");
+    }
+
+    /// The embedded one may be the one that was withdrawn, as dangerous.
+    #[test]
+    fn a_withdrawn_version_does_not_come_back_from_the_embedded_catalog() {
+        let later = |name: &str| {
+            formula(name, &format!("{name}.toml"), |t| {
+                t.replace("schema = 1", "schema = 2")
+            })
+        };
+        let files = vec![
+            later("jq"),
+            ("formulas/jq/1.8.2.withdrawn".into(), b"?".to_vec()),
+            later("bat"),
+            ("formulas/fd/all.withdrawn".into(), b"?".to_vec()),
+        ];
+        let (formulas, _, unreadable) = catalog(files).unwrap().contents();
+        let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
+        assert_eq!(names, ["bat"]);
+        let jq = unreadable.iter().find(|u| u.package == "jq").unwrap();
+        assert_eq!(jq.used, None);
     }
 
     /// Its place says which package a formula is of, as in a registry that delegates.

@@ -258,7 +258,7 @@ does not ask; `--dry-run` only counts):
 | Cached artifacts | those nothing needs (neither an installed package nor a recent rollback) | all of them (downloaded again when needed) |
 | Dependencies nothing needs any more (`autoremove`) | ✓ | ✓ |
 | Snapshots beyond the `snapshots.keep` most recent | ✓ | ✓ |
-| Crates kept for the next builds, build logs | | ✓ |
+| Crates kept for the next builds, logs of builds and of `ferro reproduce` | | ✓ |
 
 Packages you asked for, versions kept side by side and files FERRO did not create are
 never touched. A dependency that stays is said with the reason, as `autoremove` does.
@@ -349,10 +349,36 @@ it is.
 
 ## `ferro cache info|list|clean|clear`
 
-`info`: how many artifacts and how much space. `list`: each artifact, its size and
-the installed package it belongs to, the version a rollback would install again
-(`(rollback)`), or `unused`. `clean`: the same as
-`ferro cleanup`. `clear`: removes every cached artifact.
+`info`: how many artifacts and how much space; then how many files of the packages of
+FERRO installed in this environment were cloned from another copy instead of written
+([below](#files-already-on-the-disk)), and their size (`cloned` in `--json`). `list`:
+each artifact, its size and the installed package it belongs to, the version a rollback
+would install again (`(rollback)`), or `unused`. `clean`: the same as `ferro cleanup`.
+`clear`: removes every cached artifact.
+
+### Files already on the disk
+
+The same package in two [profiles](#ferro-profile-isolated-profiles), or two versions of
+it [side by side](#versions-side-by-side), have files in common. On a disk that can
+(APFS on macOS; Btrfs and XFS on Linux), FERRO clones those of 32 KB and more instead of
+writing them again: each copy is a file of its own, which can be changed or removed
+without anything happening to the other, and the disk keeps once what is the same in
+both. There is nothing to set. The other copy is not trusted: what it holds is compared,
+to the last byte, with what the verified artifact holds, and a file that was changed is
+written. It is the same for the packages of Homebrew, from one version to the next and
+between profiles whose prefixes are apart; those of its files that hold the path of the
+prefix differ, and are written.
+
+Elsewhere (ext4, another disk, a file of another user), files are written as before. It
+saves room, not time: [figures](../development/README.md#files-cloned-between-profiles),
+on Linux; it was not tried on a Mac yet.
+
+What `ferro cache info` counts is what was cloned when the packages were installed. How
+much of it the disk still has only once, FERRO does not know: if one of the copies was
+changed or removed since, the other keeps all of its own. For the same reason, removing
+one of two copies frees less than the size of its files. An executable published alone,
+not in an archive, is copied from the cache, and not counted: the system clones it by
+itself where it can.
 
 ## `ferro tap`
 
@@ -391,6 +417,10 @@ came from it.
 
 `ferro tap remove` refuses while packages installed from the registry remain;
 `--force` removes it anyway: they stay installed, but are no longer upgraded.
+
+A package stays with the registry it came from: another registry's package of the same
+name is never taken for a newer version of it, also when its own registry is gone or offers
+it no more. `ferro install --force other/tool` puts that one in its place.
 
 ### Signed registries
 
@@ -852,8 +882,9 @@ its packages and their versions, its settings (`config.toml`, security included)
 its registries, its policy, its history and snapshots, its services (named
 `<profile>-<package>` for the service manager, so two profiles can run the same
 package). Only the cache of verified artifacts is shared: an artifact is known by its
-SHA-256. The default environment is `~/.ferro` itself. The profile in use is
-remembered; `~/.ferro/active` points at it, so that `~/.ferro/active/bin` on the
+SHA-256. On [a disk that can clone files](#files-already-on-the-disk), the large files of
+a package that two profiles have take their room once. The default environment is
+`~/.ferro` itself. The profile in use is remembered; `~/.ferro/active` points at it, so that `~/.ferro/active/bin` on the
 `PATH` (instead of `~/.ferro/bin`) gives the commands of whichever profile is in use,
 and `ferro doctor` accepts either. The profile in use and the default environment
 cannot be deleted. `FERRO_PROFILE` does what `--profile` does.
@@ -1249,7 +1280,7 @@ $ ferro reproduce tree --yes
           SHA-256 513a53cb…, verified
   not the same for the two builds:
     directory: …/tmp/reproduce-30086/build-a/sources / …/tmp/reproduce-30086/build-b/sources
-    time: 2026-12-23 16:34:35 UTC / 2026-12-23 16:34:37 UTC
+    time: 2026-12-23 16:34:35 UTC / 2026-12-23 16:34:38 UTC
     parallel jobs: 2 / 1
   note: tree holds the path of its build (/ferro/build): the same for every build isolated by bubblewrap, another one elsewhere
 ✓ the installed tree 2.3.2 is what this source gives, file by file
@@ -1258,12 +1289,14 @@ $ ferro reproduce tree --yes
 It takes the packages and the formula files `ferro install` takes, if they have a
 `[source]` and a `[build]`, even when the formula has a precompiled binary for this
 machine. An installed package that was built from source is taken in its installed
-version, with the formula it was built from. The commands are shown and accepted first,
+version, with the formula it was built from; so is a version kept side by side, when it
+is the one asked for (`ferro reproduce tool@2.0.0`). The commands are shown and accepted first,
 the builds isolated, exactly as [for an installation](#builds-from-source); `--yes`
 accepts them.
 
 What is made different for the two builds, because it should change nothing: the
-directory on the disk, the time (by seconds, not by days), the number of parallel jobs
+directory on the disk, the time (by two seconds at least, and never by days: the dates
+in a `.zip` are of two seconds, so FERRO waits for that long), the number of parallel jobs
 (half of `build.jobs`, or 2 instead of 1), and the order in which the disk lists the
 files of the sources where the file system lets it (not ext4, which sorts them its own
 way: the report names the order only when it did change). What FERRO makes the same for
@@ -1280,7 +1313,7 @@ certain, no cause is given.
 | Cause | Shown when |
 |---|---|
 | The path of its build directory | each file holds the path of its own build, the same directory at the same place |
-| The time of its build | each file holds a moment of its own build: a date, a time of the day, seconds since 1970, as text (written the same way in both) or as a number |
+| The time of its build | each file holds a moment of its own build: a date, a time of the day, seconds since 1970, as text (written the same way in both), as a number or in a `.zip`, `.jar` or `.whl`. Digits after a time are its fraction only when there are as many as programs write (3, 6, 9, or 7 after a point) |
 | A temporary file of the compiler | `cc7Qx2Lp.o`, `rustc4dF9kQ/`: names taken at random, right after the temporary directory of the build, or the name of a file among the symbols of a Linux program |
 | The build identifier | the build ID of a Linux program, the UUID and the signature of a macOS one, which the linker makes from the rest |
 | An order | a text with the same lines, in another order; never for a program |
@@ -1291,7 +1324,7 @@ line, or the byte and the section of the program) with what each file has there.
 What the build was made with is shown when something differs (always with `--json`): the
 system, the compiler, the linker, the build tools and their versions, the variables that
 count, the FERRO packages its formula depends on (with a digest of their files), the
-names of your settings of Cargo. It is written down with every package built from
+names of your settings of Cargo, the number of parallel jobs. It is written down with every package built from
 source, so an installed package that is not what its source gives now says what changed
 since. Another tool the build may use (Python, Perl, `pkg-config`…) is not written down:
 FERRO says what it compared, and no more.
@@ -1299,9 +1332,9 @@ FERRO says what it compared, and no more.
 | The installed package is | Meaning |
 |---|---|
 | what this source gives | the same files, to the byte |
-| changed since it was installed, or in quarantine | some of its files, or their permissions, are no longer those FERRO installed (`ferro verify`); said before anything else |
-| not proved: only what two new builds differ by | the same causes, or bytes that are not the same for the new builds either |
-| not what this source gives here now: what FERRO wrote down is not the same | what changed is named; whether it is the reason is not proved |
+| changed since it was installed, or in quarantine | some of its files, or their permissions, are no longer those FERRO installed (`ferro verify`), or a directory was added; said before anything else |
+| not proved: only what two new builds differ by | its files are those of the second new build, or differ by the same causes, or by bytes that are not the same for the new builds either |
+| not what this source gives here now: what FERRO wrote down is not the same | what changed is named, the number of jobs included; whether it is the reason is not proved |
 | not proved: and not only by that | it differs in files that the new builds do not agree on either, and elsewhere in them |
 | not what this source gives here now | what FERRO wrote down is the same, two new builds agree, and its files are others |
 
@@ -1315,9 +1348,11 @@ conditions: it may well differ, and FERRO says so. Building it again once
 
 Notes tell what the comparison cannot see: a file that holds the path of its build (the
 same for every build isolated by bubblewrap, another one elsewhere), the date of the day
-or the hour and minute of its build, or a directory of your home (that of a toolchain). The logs of the builds are kept in
-`~/.ferro/logs/reproduce-1-<name>-<version>.log` and `reproduce-2-…`. Exit code `1` when
-the two builds, or the installed package, are not the same.
+(when the source is of today too, FERRO says that it cannot tell whose date it is) or the hour and minute of its build, or a directory of your home (that of a toolchain). The logs of the builds are kept in
+`~/.ferro/logs/reproduce-1-<name>-<version>.log` and `reproduce-2-…`, until
+`ferro clean --deep`. Exit code `1` when the two builds, or the installed package, are not
+the same. When a build fails, the packages that follow are not built, and `--json` gives
+the reports of those before it.
 
 ## `ferro quarantine <package> [--reason …]`, `inspect`, `restore`, `list`
 
@@ -1482,6 +1517,9 @@ whatever its length. What stands out follows, if there is something:
 | At a version that is not accepted | A requirement (`library <2`) the installed version does not meet |
 | In a circle | Packages that need each other |
 | On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or from the registry it came from, or [withdrawn](#withdrawn-versions) by it |
+
+A Homebrew whose packages are not in it is named, with the reason (`homebrew_left_out` in
+the JSON), as `ferro sbom` does.
 
 It is worked out on all that is installed, then shown for the packages named: a
 missing one is "needed by" all that need it, drawn or not.
@@ -1728,7 +1766,7 @@ rename); the one it replaces is kept next to it as `ferro.previous`. A published
 version older than this one, or the same, is not installed unless `--force`.
 
 It works whatever the state of the installation, which it does not open: a FERRO older
-than the database, which refuses it everywhere else, can always go forward again. (0.40
+than the database, which refuses it everywhere else, can always go forward again. (0.40.1
 and those before cannot: put `ferro.previous`, the newer one, back in its place.) When
 the published FERRO would refuse the database here or of a profile, or changes it so
 that this one would refuse it, it is said before anything is replaced, with `--check`

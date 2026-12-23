@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.40.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.44.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
@@ -56,14 +56,14 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord et les paquets téléchargés et extraits plusieurs à la fois (`download.parallel`) |
-| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, toujours isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, lecture du système et des chaînes d'outils seulement : rien du dossier personnel ni du reste de la machine) ; commandes affichées et acceptées d'abord (`--yes`) |
+| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, toujours isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, lecture du système et des chaînes d'outils seulement : rien du dossier personnel ni du reste de la machine) ; commandes affichées et acceptées d'abord (`--yes`) ; `reproduce` compile un paquet deux fois, compare les résultats fichier par fichier, puis avec celui qui est installé |
 | **Prend la suite de Homebrew** | `ferro install wget` installe n'importe quel paquet compilé de Homebrew avec tout ce qu'il lui faut, sans Homebrew ni Ruby : catalogue signé et vérifié, empreintes contrôlées ; `ferro brew install --cask zed`, ses applications et ses polices. Sur une machine qui a déjà Homebrew, FERRO reprend ses paquets là où ils sont, sans rien réinstaller ; `ferro brew retire` met Homebrew de côté (`brew` appelle alors FERRO) et `ferro brew restore` le remet ; les `Brewfile` sont lus ([en détail](docs/homebrew/README.md)) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
 | **Suit le dossier** | `ferro use go@1.26` choisit la version d'un paquet pour un dossier (écrite dans son `ferro.toml`) et l'installe au besoin ; avec le hook du shell (`ferro activate`, une ligne), les commandes suivent quand on change de dossier, sans rien entre le shell et la commande ; `ferro exec` lance une commande avec ces versions, partout |
 | **Bascule** | `profile save` et `profile use` : des environnements enregistrés sous un nom, ou le `Ferrofile.toml` d'un projet, rendus courants en une commande ; plusieurs versions d'un paquet côte à côte (`install --side-by-side`, `switch`) |
 | **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version |
-| **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise |
+| **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise, et le catalogue officiel aussi, signé par la CI |
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers ; un cache de taille bornée (`cache.max_size_mb`) qui garde ce que réinstaller et annuler demandent |
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
 | **Audite** | `audit` compare chaque fichier installé à son SHA-256 enregistré et dit d'où vient chaque paquet ; `audit --vulnerabilities` liste les vulnérabilités connues de ce qui est installé, paquets de Homebrew compris ; `sbom` écrit ce qui est installé en SPDX ou CycloneDX, pour un client, un auditeur ou un scanner |

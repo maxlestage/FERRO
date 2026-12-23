@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use ferro_cache::{ArtifactCache, Usage};
+use ferro_db::Cloned;
 use ferro_installer::InstallError;
 use ferro_model::{
     InstalledPackage, PackageName, PackageSpec, TransactionStatus, Version, parse_version,
@@ -123,8 +124,8 @@ impl Ferro {
 
     // ----- Upgrades ----------------------------------------------------------------------
 
-    /// The newest formula of an installed package, from the registry it came from
-    /// (any registry, when that one is gone); `None` for a formula file.
+    /// The newest formula of an installed package, from the registry it came from; `None`
+    /// when that one is gone or offers it no more, and for a formula file.
     pub(crate) fn newest(
         &self,
         package: &InstalledPackage,
@@ -134,11 +135,11 @@ impl Ferro {
             .registries()
             .iter()
             .any(|(name, _)| *name == package.registry);
-        if package.registry == "file" {
+        if !known || package.registry == "file" {
             return Ok(None);
         }
         let spec = PackageSpec {
-            registry: known.then(|| package.registry.clone()),
+            registry: Some(package.registry.clone()),
             name: PackageName::new(&package.name)?,
             version: None,
         };
@@ -300,7 +301,8 @@ impl Ferro {
 
     /// Removes what is left of interrupted operations (staging directories, partial
     /// downloads), closes them in the history, and the cached artifacts no installed
-    /// package uses (`all`: every cached artifact). Nothing changes with `dry_run`.
+    /// package uses (`all`: every cached artifact). Nothing changes with `dry_run`. What
+    /// cannot be removed is an error, given at the end: the rest is removed all the same.
     pub fn cleanup(&mut self, all: bool, dry_run: bool) -> Result<Cleanup, Error> {
         // Holding the lock, no other FERRO has an operation running: whatever is in
         // tmp/ belongs to an operation that died.
@@ -310,6 +312,7 @@ impl Ferro {
             self.lock_to_clean()?;
         }
         let mut report = Cleanup::default();
+        let mut failed = None;
         for (dir, counter) in [
             (self.paths.tmp(), &mut report.leftovers),
             (self.paths.downloads(), &mut report.partial_downloads),
@@ -324,11 +327,16 @@ impl Ferro {
                 {
                     continue;
                 }
-                report.bytes += size_of(&path);
-                *counter += 1;
+                let bytes = size_of(&path);
                 if !dry_run {
-                    remove(&path)?;
+                    ferro_platform::make_removable(&path);
+                    if let Err(error) = remove(&path) {
+                        failed.get_or_insert(error);
+                        continue;
+                    }
                 }
+                report.bytes += bytes;
+                *counter += 1;
             }
         }
         let cache = ArtifactCache::new(self.paths.cache());
@@ -354,7 +362,7 @@ impl Ferro {
             Err(error) => tracing::warn!("the history could not be written: {error}"),
         }
         report.waiting = self.db.interrupted()?.len() as u64;
-        Ok(report)
+        failed.map_or(Ok(report), Err)
     }
 
     /// The artifacts the cache keeps whatever its size: those of the installed
@@ -446,6 +454,13 @@ impl Ferro {
 
     pub fn cache_usage(&self) -> Usage {
         ArtifactCache::new(self.paths.cache()).usage()
+    }
+
+    /// What was cloned from files already on the disk, instead of written, when the
+    /// packages of FERRO installed here were. Whether the disk still has it only once is
+    /// not known: the other copy may be gone, or changed since.
+    pub fn cloned(&self) -> Result<Cloned, Error> {
+        Ok(self.db.cloned()?)
     }
 
     /// Empties the cache; returns what was freed.

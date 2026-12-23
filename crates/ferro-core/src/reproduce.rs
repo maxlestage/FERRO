@@ -86,18 +86,26 @@ impl Reproduction {
 
 impl Ferro {
     /// What `target` means for [`Ferro::reproduce`]: the installed package when it was
-    /// built from source, in its version and from the formula it was built with; the
-    /// formula of the registry otherwise.
+    /// built from source, in its version and from the formula it was built with, the one in
+    /// use first, then those kept side by side; the formula of the registry otherwise.
     pub fn subject(&self, target: &Target) -> Result<Subject, Error> {
         let named = match target {
-            Target::Package(spec) => self.db.installed(spec.name.as_str())?.filter(|p| {
-                let version = ferro_model::parse_version(&p.version).ok();
-                p.built
-                    && spec.registry.as_ref().is_none_or(|r| *r == p.registry)
-                    && spec.version.as_ref().is_none_or(|asked| {
-                        version.is_some_and(|version| asked.to_req().matches(&version))
-                    })
-            }),
+            Target::Package(spec) => {
+                let fits = |p: &InstalledPackage| {
+                    let version = ferro_model::parse_version(&p.version).ok();
+                    p.built
+                        && spec.registry.as_ref().is_none_or(|r| *r == p.registry)
+                        && spec.version.as_ref().is_none_or(|asked| {
+                            version.is_some_and(|version| asked.to_req().matches(&version))
+                        })
+                };
+                let name = spec.name.as_str();
+                let mut kept = self.db.kept_versions(name)?;
+                // Without a version, the one in use is meant, however it was installed.
+                kept.retain(|p| spec.version.is_some() && fits(p));
+                kept.sort_by_key(|p| ferro_model::parse_version(&p.version).ok());
+                self.db.installed(name)?.filter(fits).or(kept.pop())
+            }
             Target::File(_) => None,
         };
         let kept = named.as_ref().and_then(|package| {
@@ -151,7 +159,9 @@ impl Ferro {
             installed: None,
             apart: None,
         };
-        if let Some(package) = self.db.installed(&name)? {
+        let version = &subject.formula.package.version;
+        let kept = self.db.kept(&name, version)?;
+        if let Some(package) = kept.or(self.db.installed(&name)?) {
             let source = subject.formula.source.as_ref();
             let digest = source.and_then(|s| s.sha256.as_deref()).unwrap_or("");
             let kept = package.formula.as_deref();
@@ -198,7 +208,7 @@ impl Ferro {
             .tmp()
             .join(format!("reproduce-{}", std::process::id()));
         let result = self.reproduce_in(subject, &directory, progress);
-        let _ = std::fs::remove_dir_all(&directory);
+        let _ = ferro_platform::remove_tree(&directory);
         result
     }
 
@@ -235,8 +245,13 @@ impl Ferro {
             reordered: number == 2,
         };
         let first = installer.try_build(&self.db, formula, &trial(1, jobs), progress)?;
-        // Another second at least, for what is written with the time.
-        while now() <= first.record.finished_at {
+        // Not the same moment, however it is written: a `.zip` counts by two seconds, and
+        // some formats keep only whether a second is odd. Three seconds at most, unless the
+        // clock was set back: then it is not waited for.
+        for _ in 0..80 {
+            if apart(&first.record, now()) {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let other = if jobs == 1 { 2 } else { jobs.div_ceil(2) };
@@ -317,27 +332,48 @@ impl Ferro {
         let empty = ferro_security::Hasher::new().finish();
         differences.retain(|d| !ferro_installer::is_mark(d.path(), empty.as_str()));
         let modified = self.modified(package, record.as_ref(), &directory)?;
-        let quarantined = self.db.quarantine(&package.name)?.is_some();
+        let quarantined = self.db.quarantine(&package.name)?;
+        let quarantined = quarantined.is_some_and(|q| q.version == package.version);
         let changes = record
             .as_ref()
             .map(|record| record.changes(&first.record))
             .unwrap_or_default();
         let known: BTreeSet<&str> = unstable.iter().map(Difference::path).collect();
+        // A file that is what the second build gave is one the source gives.
+        let others = match differences.is_empty() {
+            true => Vec::new(),
+            false => ferro_build::compare(mine, side(second)).map_err(io)?,
+        };
+        let mode = |d: &Difference| matches!(d, Difference::Mode { .. });
+        let content = |d: &Difference| matches!(d, Difference::Content { .. });
         let mut only_unstable = true;
         for difference in &differences {
+            // The content of a file and its permissions are looked at each on its own.
+            let apart = |other: &Difference| {
+                mode(difference) && content(other) || content(difference) && mode(other)
+            };
+            let path = difference.path();
+            let given = !others.iter().any(|d| d.path() == path && !apart(d));
             only_unstable = only_unstable
-                && matches!(difference, Difference::Content { .. })
-                && known.contains(difference.path())
-                && ferro_build::only_unstable(mine, side(first), side(second), difference.path())
-                    .map_err(io)?;
+                && known.contains(path)
+                && (given
+                    || content(difference)
+                        && ferro_build::only_unstable(mine, side(first), side(second), path)
+                            .map_err(io)?);
         }
+        // Both new builds agree with another number of jobs: when it is that of the
+        // installed package, it explains nothing.
+        let tried = record
+            .as_ref()
+            .is_some_and(|r| r.jobs == second.record.jobs);
+        let explains = |change: &Change| change.what != ferro_build::JOBS || !tried;
         let verdict = if !modified.is_empty() || quarantined {
             "modified"
         } else if differences.is_empty() {
             "same"
         } else if only_unstable {
             "unstable"
-        } else if !changes.is_empty() {
+        } else if changes.iter().any(explains) {
             "toolchain"
         } else if differences.iter().any(|d| known.contains(d.path())) {
             "undecided"
@@ -362,12 +398,14 @@ impl Ferro {
         record: Option<&Record>,
         directory: &std::path::Path,
     ) -> Result<Vec<String>, Error> {
-        let recorded: BTreeMap<String, String> = self
-            .db
-            .files(&package.name)?
-            .into_iter()
-            .map(|f| (f.path, f.digest))
-            .collect();
+        // A version kept side by side comes with its own.
+        let kept = self.db.kept(&package.name, &package.version)?;
+        let files = match kept {
+            Some(kept) => kept.files,
+            None => self.db.files(&package.name)?,
+        };
+        let recorded: BTreeMap<String, String> =
+            files.into_iter().map(|f| (f.path, f.digest)).collect();
         let present: BTreeMap<String, String> = ferro_security::digest_tree(directory)
             .map_err(InstallError::from)?
             .into_iter()
@@ -384,7 +422,10 @@ impl Ferro {
                 .filter(std::fs::Metadata::is_file)
                 .map(|meta| meta.permissions().mode() & 0o7777);
             // FERRO gives a file it built one of two, and makes the commands executable.
-            let command = package.bins.contains(name);
+            // That of a version kept side by side is called `tool@1.0.0`.
+            let command = package.bins.iter().any(|bin| {
+                bin == name || bin.strip_suffix(&package.version) == Some(&format!("{name}@"))
+            });
             let executable = match executables {
                 Some(executables) => Some(command || executables.contains(name)),
                 None => command.then_some(true),
@@ -401,6 +442,29 @@ impl Ferro {
                 modified.push(format!("{name} (permissions)"));
             }
         }
+        // A package that was built holds no directory but those of its files.
+        let holds = |directory: &str| {
+            let files = recorded.keys().chain(present.keys());
+            files.into_iter().any(|name| name.starts_with(directory))
+        };
+        let mut pending = vec![String::new()];
+        while let Some(inside) = pending.pop() {
+            for entry in std::fs::read_dir(directory.join(&inside))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let path = format!("{inside}{}/", entry.file_name().to_string_lossy());
+                if holds(&path) {
+                    pending.push(path);
+                } else {
+                    modified.push(path);
+                }
+            }
+        }
         Ok(modified)
     }
 }
@@ -410,6 +474,11 @@ fn builds_alike(one: &Formula, other: &Formula) -> bool {
     one.build == other.build
         && one.install == other.install
         && one.dependencies == other.dependencies
+}
+
+/// Whether a build that starts at `now` writes other dates than `first`.
+pub(crate) fn apart(first: &Record, now: u64) -> bool {
+    now >= first.finished_at + 2 && now.saturating_sub(first.started_at) % 2 == 1
 }
 
 fn now() -> u64 {

@@ -397,9 +397,10 @@ fn unfit(
     directory: &Path,
 ) -> Option<String> {
     let format = binary.format()?;
-    if let Err(error) =
-        ferro_installer::place_artifact(formula, binary, format, artifact, directory)
-    {
+    let mut twins = ferro_platform::Twins::none();
+    let placed =
+        ferro_installer::place_artifact(formula, binary, format, artifact, directory, &mut twins);
+    if let Err(error) = placed {
         return Some(error.to_string());
     }
     formula.install.bin.iter().find_map(|bin| {

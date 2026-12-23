@@ -5,7 +5,7 @@
 #
 #   FERRO=target/release/ferro scripts/validate-macos.sh [part...]
 #
-# Parts: survey packages upgrade casks installers services retire (default: all).
+# Parts: survey packages upgrade own casks installers services retire (default: all).
 # It installs and removes packages and applications, one with an administrator's
 # installer: for a machine made for tests, not for yours. It refuses to run elsewhere
 # than in CI unless VALIDATE_ANYWAY=1.
@@ -46,6 +46,7 @@ part() { echo; echo "== $1"; }
 # may have none, as those Homebrew compiled there: a wrong one is refused there too.
 signed() {
     local bad=0 file
+    [ -d "$1" ] || { echo "$1 is not there"; return 1; }
     while IFS= read -r file; do
         case "$(file -b "$file")" in
             *Mach-O*)
@@ -185,6 +186,46 @@ upgrade() {
     tail -n 6 "$work/out" | cut -c 1-160 | sed 's/^/        /'
 }
 
+own() {
+    part "What FERRO knows of all this, and its own packages"
+    local file="$work/installed" some answer name
+    check "the catalog and the registries" "$ferro" update
+    check "tree and node, of FERRO" "$ferro" install --yes tree node
+    check "node runs" "$FERRO_HOME/bin/node" --version
+    check "their signatures" signed "$FERRO_HOME/packages"
+    # One of Homebrew that is there: the same everywhere below.
+    some=$(brew list --formula | grep -Fvx -e tree -e node | head -n 1)
+    check "the graph" "$ferro" graph
+    "$ferro" graph --format json > "$file.json"
+    for name in tree node "$some"; do
+        check "$name is in it" grep -Fq "\"$name\"" "$file.json"
+    done
+    check "a bill of materials (SPDX)" "$ferro" sbom --output "$file.spdx.json"
+    check "a bill of materials (CycloneDX)" "$ferro" sbom --format cyclonedx --output "$file.cdx.json"
+    for name in tree node "$some"; do
+        check "$name is in SPDX" jq -e --arg name "$name" 'any(.packages[]; .name == $name)' "$file.spdx.json"
+        check "$name is in CycloneDX" jq -e --arg name "$name" 'any(.components[]; .name == $name)' "$file.cdx.json"
+    done
+    # Some may be known: 3 is an answer, 1 is not.
+    "$ferro" audit --vulnerabilities > "$file.known" 2>&1
+    answer=$?
+    check "the known vulnerabilities (answer $answer)" grep -qx '[03]' <(echo $answer)
+    tail -n 5 "$file.known" | cut -c 1-160 | sed 's/^/        /'
+    # The same package again, in a profile: the disk keeps once what is the same.
+    check "a profile" "$ferro" profile create second
+    check "node in it" "$ferro" --profile second install --yes node
+    check "it runs" "$FERRO_HOME/envs/second/bin/node" --version
+    "$ferro" --profile second cache info --json > "$file.cache"
+    check "its files are clones ($(jq -c .cloned "$file.cache"))" jq -e '.cloned.files > 0' "$file.cache"
+    check "their signatures" signed "$FERRO_HOME/envs/second/packages"
+    check "the profile verifies" "$ferro" --profile second verify
+    check "the profile goes" "$ferro" profile delete --yes second
+    check "the first node still runs" "$FERRO_HOME/bin/node" --version
+    check "tree, built twice from its source, is the same" "$ferro" reproduce --yes tree
+    check "verify" "$ferro" verify
+    check "uninstall" "$ferro" uninstall tree node
+}
+
 # What an application must be once in place: sealed, notarised, and marked as coming from
 # the Internet, so that macOS checks it.
 application() {
@@ -281,10 +322,10 @@ retire() {
     check "in order for itself" git -C "$(brew --repository)" status --porcelain
 }
 
-[ $# -gt 0 ] || set -- survey packages upgrade casks installers services retire
+[ $# -gt 0 ] || set -- survey packages upgrade own casks installers services retire
 for name in "$@"; do
     case $name in
-        survey | packages | upgrade | casks | installers | services | retire) $name ;;
+        survey | packages | upgrade | own | casks | installers | services | retire) $name ;;
         *) echo "unknown part: $name" >&2; exit 2 ;;
     esac
 done

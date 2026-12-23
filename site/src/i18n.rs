@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 41],
+    pub history_list: [(&'static str, &'static str); 42],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.40 · ",
+        "Version 0.44 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -427,7 +427,7 @@ pub const EN: Texts = Texts {
             env!("CATALOG_COUNT"),
             " packages, verified on four platforms."
         ),
-        lead: "The official catalog, built into ferro: every artifact checked against its SHA-256, every package installed and run by the CI on macOS and Linux, Intel and ARM.",
+        lead: "The official catalog, built into ferro and refreshed by ferro update: every artifact checked against its SHA-256, every package installed and run by the CI on macOS and Linux, Intel and ARM.",
     },
     catalog_search: "Search packages…",
     // Those whose own description names a site this one does not.
@@ -563,7 +563,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Stay up to date",
-                "ferro update refreshes the registries you added (the official one comes with FERRO itself). ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro pin holds a package at its version, ferro unpin releases it.",
+                "ferro update refreshes the official catalog, signed by FERRO's CI, and the registries you added. ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro pin holds a package at its version, ferro unpin releases it.",
             ),
             (
                 "Build from source",
@@ -607,7 +607,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Check",
-                "ferro doctor checks the system, the directories, the database, the PATH, the registries and the installed packages. ferro audit compares the installed files with what was recorded at installation; --deep also with the artifact of their registry, checked again. ferro info shows where a package comes from: its registry, its signing key and, when its project publishes one, its verified build attestation. ferro sbom writes what is installed as a bill of materials, SPDX or CycloneDX, for a customer, an auditor or a scanner: versions, licences, addresses, SHA-256, dependencies, and neither your name nor your machine's.",
+                "ferro doctor checks the system, the directories, the database, the PATH, the registries and the installed packages. ferro audit compares the installed files with what was recorded at installation; --deep also with the artifact of their registry, checked again; --vulnerabilities lists the vulnerabilities known of what is installed, Homebrew's packages included, and says what it could not check: it asks the public service OSV about the projects, never without being asked to. ferro info shows where a package comes from: its registry, its signing key and, when its project publishes one, its verified build attestation. ferro sbom writes what is installed as a bill of materials, SPDX or CycloneDX, for a customer, an auditor or a scanner: versions, licences, addresses, SHA-256, dependencies, and neither your name nor your machine's.",
             ),
             (
                 "Prove and quarantine",
@@ -680,7 +680,7 @@ pub const EN: Texts = Texts {
         lead: "An extensible system of registries, synchronized into a fast local index.",
     },
     tap_list: [
-        "Official registry, built into ferro",
+        "Official registry, built into ferro and refreshed between versions",
         "Community registries",
         "Private registries",
         "Local directories",
@@ -795,7 +795,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "Thirty-three phases done: FERRO takes over from Homebrew, explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.40: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.44: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1084,11 +1084,15 @@ pub const EN: Texts = Texts {
             "0.40.1",
             "A security correction for signed registries: a key trusted with some packages can no longer publish others. Update FERRO if you use a registry that delegates packages.",
         ),
+        (
+            "0.44",
+            "Know what is installed: known vulnerabilities (ferro audit --vulnerabilities), the graph of dependencies (ferro graph), an SBOM (ferro sbom), and packages built twice and compared (ferro reproduce). The official catalog is refreshed by ferro update, and profiles share the room of their packages where the disk can.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.40.",
+        lead: "Short answers, true to FERRO 0.44.",
     },
     faq_list: [
         (
@@ -1226,7 +1230,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.40 · ",
+        "Version 0.44 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -1360,7 +1364,7 @@ pub const FR: Texts = Texts {
             env!("CATALOG_COUNT"),
             " paquets, vérifiés sur quatre plateformes."
         ),
-        lead: "Le catalogue officiel, intégré à ferro : chaque artefact vérifié par son SHA-256, chaque paquet installé et exécuté par la CI sur macOS et Linux, Intel et ARM.",
+        lead: "Le catalogue officiel, intégré à ferro et rafraîchi par ferro update : chaque artefact vérifié par son SHA-256, chaque paquet installé et exécuté par la CI sur macOS et Linux, Intel et ARM.",
     },
     catalog_search: "Chercher un paquet…",
     catalog_descriptions: &[
@@ -1895,7 +1899,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Rester à jour",
-                "ferro update rafraîchit les registres que vous avez ajoutés (l'officiel vient avec FERRO lui-même). ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
+                "ferro update rafraîchit le catalogue officiel, signé par la CI de FERRO, et les registres que vous avez ajoutés. ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
             ),
             (
                 "Compiler depuis les sources",
@@ -1939,7 +1943,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Vérifier",
-                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été enregistré lors de l'installation ; --deep aussi à l'artefact de leur registre, revérifié. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée. ferro sbom écrit ce qui est installé sous forme de nomenclature logicielle, SPDX ou CycloneDX, pour un client, un auditeur ou un scanner : versions, licences, adresses, SHA-256, dépendances, sans votre nom ni celui de votre machine.",
+                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été enregistré lors de l'installation ; --deep aussi à l'artefact de leur registre, revérifié ; --vulnerabilities liste les vulnérabilités connues de ce qui est installé, paquets de Homebrew compris, et dit ce qui n'a pas pu être vérifié : il interroge le service public OSV sur les projets, jamais sans qu'on le lui demande. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée. ferro sbom écrit ce qui est installé sous forme de nomenclature logicielle, SPDX ou CycloneDX, pour un client, un auditeur ou un scanner : versions, licences, adresses, SHA-256, dépendances, sans votre nom ni celui de votre machine.",
             ),
             (
                 "Prouver et mettre en quarantaine",
@@ -2012,7 +2016,7 @@ pub const FR: Texts = Texts {
         lead: "Un système de registres extensible, synchronisé dans un index local rapide.",
     },
     tap_list: [
-        "Registre officiel, intégré à ferro",
+        "Registre officiel, intégré à ferro et rafraîchi entre deux versions",
         "Registres communautaires",
         "Registres privés",
         "Dossiers locaux",
@@ -2130,7 +2134,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "Trente-trois phases réalisées : FERRO prend la suite de Homebrew, explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.40 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.44 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2428,11 +2432,15 @@ pub const FR: Texts = Texts {
             "0.40.1",
             "Une correction de sécurité pour les registres signés : une clé à qui l'on confie certains paquets ne peut plus en publier d'autres. Mettez FERRO à jour si vous utilisez un registre qui délègue des paquets.",
         ),
+        (
+            "0.44",
+            "Savoir ce qui est installé : les vulnérabilités connues (ferro audit --vulnerabilities), le graphe des dépendances (ferro graph), un inventaire SBOM (ferro sbom), et des paquets compilés deux fois et comparés (ferro reproduce). Le catalogue officiel est rafraîchi par ferro update, et les profils partagent la place de leurs paquets quand le disque le permet.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.40.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.44.",
     },
     faq_list: [
         (
@@ -2578,7 +2586,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.40 · ",
+        "Versión 0.44 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -2712,7 +2720,7 @@ pub const ES: Texts = Texts {
             env!("CATALOG_COUNT"),
             " paquetes, verificados en cuatro plataformas."
         ),
-        lead: "El catálogo oficial, integrado en ferro: cada artefacto comprobado con su SHA-256, cada paquete instalado y ejecutado por la CI en macOS y Linux, Intel y ARM.",
+        lead: "El catálogo oficial, integrado en ferro y renovado con ferro update: cada artefacto comprobado con su SHA-256, cada paquete instalado y ejecutado por la CI en macOS y Linux, Intel y ARM.",
     },
     catalog_search: "Buscar un paquete…",
     catalog_descriptions: &[
@@ -3235,7 +3243,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Mantenerse al día",
-                "ferro update refresca los registros que añadiste (el oficial viene con el propio FERRO). ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
+                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
             ),
             (
                 "Compilar desde el código fuente",
@@ -3279,7 +3287,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Comprobar",
-                "ferro doctor comprueba el sistema, las carpetas, la base de datos, el PATH, los registros y los paquetes instalados. ferro audit compara los archivos instalados con lo que se instaló; --deep también con el artefacto de su registro, comprobado de nuevo. ferro info dice de dónde viene un paquete: su registro, su clave de firma y, cuando su proyecto la publica, su atestación de compilación verificada. ferro sbom escribe lo instalado como lista de materiales de software, SPDX o CycloneDX, para un cliente, un auditor o un escáner: versiones, licencias, direcciones, SHA-256, dependencias, sin tu nombre ni el de tu máquina.",
+                "ferro doctor comprueba el sistema, las carpetas, la base de datos, el PATH, los registros y los paquetes instalados. ferro audit compara los archivos instalados con lo que se instaló; --deep también con el artefacto de su registro, comprobado de nuevo; --vulnerabilities enumera las vulnerabilidades conocidas de lo instalado, paquetes de Homebrew incluidos, y dice lo que no se pudo comprobar: pregunta al servicio público OSV por los proyectos, nunca sin que se le pida. ferro info dice de dónde viene un paquete: su registro, su clave de firma y, cuando su proyecto la publica, su atestación de compilación verificada. ferro sbom escribe lo instalado como lista de materiales de software, SPDX o CycloneDX, para un cliente, un auditor o un escáner: versiones, licencias, direcciones, SHA-256, dependencias, sin tu nombre ni el de tu máquina.",
             ),
             (
                 "Demostrar y poner en cuarentena",
@@ -3352,7 +3360,7 @@ pub const ES: Texts = Texts {
         lead: "Un sistema de registros extensible, sincronizado en un índice local rápido.",
     },
     tap_list: [
-        "Registro oficial, integrado en ferro",
+        "Registro oficial, integrado en ferro y renovado entre versiones",
         "Registros comunitarios",
         "Registros privados",
         "Carpetas locales",
@@ -3467,7 +3475,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "Treinta y tres fases hechas: FERRO toma el relevo de Homebrew, explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.40: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.44: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -3762,11 +3770,15 @@ pub const ES: Texts = Texts {
             "0.40.1",
             "Una corrección de seguridad para los registros firmados: una clave a la que se confían ciertos paquetes ya no puede publicar otros. Actualiza FERRO si usas un registro que delega paquetes.",
         ),
+        (
+            "0.44",
+            "Saber qué está instalado: las vulnerabilidades conocidas (ferro audit --vulnerabilities), el grafo de dependencias (ferro graph), un inventario SBOM (ferro sbom), y paquetes compilados dos veces y comparados (ferro reproduce). El catálogo oficial se renueva con ferro update, y los perfiles comparten el espacio de sus paquetes cuando el disco lo permite.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.40.",
+        lead: "Respuestas breves, fieles a FERRO 0.44.",
     },
     faq_list: [
         (

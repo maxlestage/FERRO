@@ -81,7 +81,7 @@ impl Installer<'_> {
             reordered: false,
         };
         let compiled = self.compile(db, formula, &workshop, &room.staging, progress)?;
-        let _ = fs::remove_dir_all(&workshop.sources);
+        let _ = ferro_platform::remove_tree(&workshop.sources);
         Ok(compiled)
     }
 
@@ -101,10 +101,10 @@ impl Installer<'_> {
             reordered: trial.reordered,
         };
         let package = trial.directory.join("package");
-        let _ = fs::remove_dir_all(&package);
+        let _ = ferro_platform::remove_tree(&package);
         let compiled = self.compile(db, formula, &workshop, &package, progress)?;
         crate::check_commands(&formula.package.name, &compiled.bins, &package)?;
-        let _ = fs::remove_dir_all(&workshop.sources);
+        let _ = ferro_platform::remove_tree(&workshop.sources);
         Ok(Tried {
             package,
             record: compiled.record,
@@ -159,7 +159,7 @@ impl Installer<'_> {
         let archive = self.artifact(name, url, &digest, progress)?;
         progress.step(name, Step::Extract);
         let sources = &workshop.sources;
-        let _ = fs::remove_dir_all(sources);
+        ferro_platform::remove_tree(sources).map_err(|e| io_error("empty", sources, e))?;
         let options = ExtractOptions {
             dates: true,
             ..ExtractOptions::default()
