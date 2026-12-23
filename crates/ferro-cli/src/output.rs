@@ -198,6 +198,11 @@ impl Output {
         self.note(&format!("{} {name:<12} {detail}", self.paint(GREEN, "✓")));
     }
 
+    /// `✓ what holds`, in a report.
+    pub fn passed(&self, text: &str) {
+        self.line(&format!("{} {text}", self.paint(GREEN, "✓")));
+    }
+
     /// `✗ what went wrong`, on the standard output (a report, not an error of FERRO).
     pub fn failed(&self, text: &str) {
         self.line(&format!("{} {text}", self.paint(RED, "✗")));

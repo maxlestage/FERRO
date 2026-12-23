@@ -328,6 +328,7 @@ impl Opener<'_> {
             // climbs out.
             hard_links: true,
             prefix: Some(InPrefix { levels: 0 }),
+            dates: false,
         };
         match format {
             Format::Plain => {

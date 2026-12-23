@@ -9,6 +9,7 @@ mod general;
 mod graph;
 mod here;
 mod output;
+mod reproduce;
 mod sbom;
 mod shell;
 mod vulns;
@@ -745,6 +746,9 @@ fn own(
             if !report.intact() {
                 return Ok(ExitCode::FAILURE);
             }
+        }
+        Command::Reproduce { packages, yes } => {
+            return reproduce::run(ferro, packages, *yes, out);
         }
         Command::Quarantine {
             command,

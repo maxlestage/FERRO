@@ -139,10 +139,10 @@ impl Ferro {
             audit.notes.insert(0, note);
         };
         if package.built {
-            audit.notes.push(
-                "built from source: there is no artifact of its registry to compare it with (builds are not reproduced)"
-                    .to_owned(),
-            );
+            audit.notes.push(format!(
+                "built from source: there is no artifact of its registry to compare it with (`ferro reproduce {}` builds it again and compares)",
+                package.name
+            ));
             return Ok(());
         }
         // The formula of its registry for this version, or the one FERRO kept.

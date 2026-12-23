@@ -27,6 +27,7 @@ mod policy;
 mod profiles;
 mod quarantine;
 mod report;
+mod reproduce;
 mod rollback;
 mod sbom;
 mod selfupdate;
@@ -73,7 +74,7 @@ pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
 /// The packages of Homebrew.
 pub use ferro_brew as homebrew;
-pub use ferro_build::Isolation;
+pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
@@ -90,6 +91,7 @@ pub use policy::{Policy, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use report::TITLE as REPORT_TITLE;
+pub use reproduce::{Condition, InstalledCheck, Reproduction, Subject};
 pub use rollback::{Rollback, RollbackAction};
 pub use sbom::{Sbom, SbomFormat, is_sbom};
 pub use selfupdate::{PUBLISHED_AT, Published, SelfCheck, SelfUpdated, Signer};
@@ -605,5 +607,7 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
 
 #[cfg(test)]
 mod brewtests;
+#[cfg(test)]
+mod reproducetests;
 #[cfg(test)]
 mod tests;

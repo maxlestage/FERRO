@@ -702,6 +702,43 @@ fn a_package_is_built_from_its_verified_sources() {
     assert!(matches!(error, InstallError::NoBinary { .. }), "{error}");
 }
 
+/// The files of a source keep their dates: `make` does not make again, with a program
+/// that may not be there, what the archive has already.
+#[test]
+fn a_source_with_generated_files_is_not_generated_again() {
+    let mut world = World::new();
+    let makefile = "all: parser.c\n\tmkdir -p out\n\tcp parser.c out/dated\n\tchmod +x out/dated\nparser.c: parser.y\n\tno-such-yacc parser.y\n";
+    let file = ferro_testkit::publish_source(
+        &world.server,
+        world.dir.path(),
+        ("dated", "1.0.0"),
+        &[
+            (
+                Entry::file("parser.c", "#!/bin/sh\necho generated\n"),
+                1_600_000_100,
+            ),
+            // Extracted after what is made from it.
+            (Entry::file("parser.y", "grammar"), 1_600_000_000),
+            (Entry::file("Makefile", makefile), 1_600_000_000),
+        ],
+        "system = \"make\"",
+        &["out/dated"],
+    );
+    let formula = ferro_formula::load(&file).unwrap();
+    let cache = ArtifactCache::new(world.paths.cache());
+    let installer = Installer::new(&world.paths, &world.downloader, Some(cache), LINUX);
+    let package = installer
+        .install(&mut world.db, build_request(&formula), &mut Silent)
+        .unwrap();
+    assert_eq!(world.run("dated"), "generated");
+    // Its build is told the date of its newest file, and what it was made with is kept.
+    let kept = world.db.installed("dated").unwrap().unwrap().made_with;
+    assert_eq!(kept, package.made_with);
+    let record: ferro_build::Record = serde_json::from_str(&kept.unwrap()).unwrap();
+    assert_eq!(record.source_date, 1_600_000_100);
+    assert!(record.tools.iter().any(|t| t.name == "make"), "{record:?}");
+}
+
 #[test]
 fn a_failed_build_leaves_nothing_installed() {
     let mut world = World::new();

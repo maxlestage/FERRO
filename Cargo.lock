@@ -711,8 +711,11 @@ name = "ferro-build"
 version = "0.40.0"
 dependencies = [
  "ferro-model",
+ "ferro-security",
  "ferro-testkit",
+ "serde",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -832,6 +835,7 @@ dependencies = [
  "ferro-platform",
  "ferro-security",
  "ferro-testkit",
+ "serde_json",
  "thiserror",
  "tracing",
 ]

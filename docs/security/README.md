@@ -35,12 +35,18 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   signature included (refused).
 - **Isolated builds.** A build from source is isolated: with bubblewrap on Linux
   (namespaces: no network, no other processes, a private `/tmp`), with `sandbox-exec`
-  on macOS (a Seatbelt profile). It can write only in its build directory, its
-  temporary directory and FERRO's Cargo cache (on macOS, also the private temporary
-  directories of the user under `/var/folders`, where the developer tools keep their
-  caches). Only `cargo fetch` gets the network. Where builds cannot be isolated
+  on macOS (a Seatbelt profile). It can write only in directories of its own, thrown
+  away with it: its sources, its temporary files, its Cargo cache and its home (on
+  macOS, also the private temporary directories of the user under `/var/folders`, where
+  the developer tools keep their caches). Only `cargo fetch` gets the network, and the
+  proxy variables. Where builds cannot be isolated
   (Linux without bubblewrap), nothing is built: `build.sandbox` is `required` unless
   you choose `auto` or `off`.
+- **A build cannot change what another one compiles.** The only thing builds share is
+  the crates they downloaded, which FERRO copies itself and checks against the SHA-256
+  of `Cargo.lock` before each use; never the sources Cargo unpacked, nor an index, nor
+  anything a build wrote. Older versions had one Cargo cache that every build
+  could write: it is removed at the first build.
 - **Builds read only what they need.** An isolated build sees neither your home
   directory (SSH and signing keys, FERRO's included, cloud and registry credentials,
   browser profiles, documents) nor the rest of the machine (other users, `/var`,
@@ -51,7 +57,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   its toolchains (`~/.cargo` and `~/.rustup`, the directories of your `PATH`, the
   certificate files named by `SSL_CERT_FILE`, `SSL_CERT_DIR` or `CARGO_HTTP_CAINFO`);
   FERRO's packages and commands; and what you add with `build.readable`. Even there,
-  Cargo's `credentials` and `credentials.toml` are hidden. On Linux the build starts
+  Cargo's `credentials` and `credentials.toml` are hidden, and `config.toml`, of which
+  the build gets [a copy without any credential](../formulas/README.md#cargo). On Linux the build starts
   from an empty root into which these are mounted read-only; on macOS the profile
   denies every read but these (and the metadata, not the content, of the directories
   on the way to them, which resolving a path needs, of the build log the tools write
@@ -217,7 +224,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   again, so a change hidden in the database is found too. Someone who controls your
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
-  is compared with the database only: builds are not reproduced bit for bit.
+  is compared with the database only; `ferro reproduce` builds it again and compares it
+  with what its source gives, which says something only for a source that gives the
+  same files twice, with the tools it was built with.
 - **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does: almost half of
   the most installed packages cannot be checked, and most of the vulnerabilities known of
   the others are neither proved nor ruled out, because their entries do not say enough.
@@ -228,7 +237,6 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   received and 256 MB kept in memory for a run), and their control and invisible
   characters are removed before they are shown. A redirection of the service is refused:
   the question is never sent to another address.
-
 - **What programs are made of.** `ferro sbom` lists the packages, not the libraries
   compiled into them: a vulnerable library inside a static program does not show there.
   The file is not signed, and tells the state of the moment, not that files are still

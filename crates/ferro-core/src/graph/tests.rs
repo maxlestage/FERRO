@@ -66,6 +66,7 @@ fn package(name: &str, version: &str, needs: &[&str]) -> InstalledPackage {
         built: false,
         signed_by: None,
         attestation: None,
+        made_with: None,
         files: Vec::new(),
     }
 }
