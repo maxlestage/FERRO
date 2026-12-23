@@ -918,8 +918,10 @@ mod tests {
             fs::read_to_string(root.join("bin/perl5")).unwrap(),
             "#!perl"
         );
-        // A copy: changing one leaves the other alone.
-        fs::write(root.join("bin/perl"), "changed").unwrap();
+        // A copy: changing one, which is made writable first, leaves the other alone.
+        let program = root.join("bin/perl");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(&program, "changed").unwrap();
         assert_eq!(
             fs::read_to_string(root.join("bin/perl5")).unwrap(),
             "#!perl"
