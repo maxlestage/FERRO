@@ -1551,3 +1551,98 @@ fn versions_follow_the_directory() {
         "tool 3.0.0\n"
     );
 }
+
+/// `ferro` with the packages of Homebrew in a prefix made here: `tool`, which needs
+/// `library`, and `other`.
+fn with_homebrew(world: &World, args: &[&str]) -> Command {
+    let prefix = world.dir.path().join("prefix");
+    for (name, asked, needs) in [
+        ("library", false, ""),
+        ("tool", true, "library"),
+        ("other", true, ""),
+    ] {
+        let keg = prefix.join("Cellar").join(name).join("1.0");
+        if keg.is_dir() {
+            continue;
+        }
+        std::fs::create_dir_all(keg.join("bin")).unwrap();
+        std::fs::write(keg.join("bin").join(name), "").unwrap();
+        let needs: Vec<Value> = needs
+            .split_whitespace()
+            .map(|n| serde_json::json!({ "full_name": n }))
+            .collect();
+        let receipt = serde_json::json!({
+            "installed_on_request": asked, "poured_from_bottle": true, "runtime_dependencies": needs,
+        });
+        std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+    }
+    std::fs::create_dir_all(world.home()).unwrap();
+    let config = format!("[homebrew]\nprefix = \"{}\"\n", prefix.display());
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+    command
+        .args(args)
+        .env("FERRO_HOME", world.home())
+        .env_remove("FERRO_HOMEBREW")
+        .env("NO_COLOR", "1");
+    command
+}
+
+#[test]
+fn a_command_about_homebrew_has_one_answer_in_json() {
+    let world = World::new();
+    for args in [
+        "brew list tool other",
+        "brew list --versions tool other",
+        "brew pin tool other",
+        "brew unpin tool",
+        "brew unlink tool other",
+        "brew link tool other",
+        "brew shellenv bash",
+        "brew autoremove --dry-run",
+        "autoremove --dry-run",
+        "list",
+        "pins",
+        "why library",
+        "uninstall other",
+        "cleanup --all",
+    ] {
+        let mut args: Vec<&str> = args.split(' ').collect();
+        args.push("--json");
+        let output = with_homebrew(&world, &args).output().unwrap();
+        let printed = text(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+        if let Err(error) = serde_json::from_str::<Value>(&printed) {
+            panic!("{args:?}: {error}\n{printed}");
+        }
+    }
+    let output = with_homebrew(&world, &["uninstall", "library"]).output();
+    assert!(text(&output.unwrap().stderr).contains("library is needed by tool"));
+}
+
+#[test]
+fn an_output_nobody_reads_stops_nothing() {
+    let world = World::new();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = with_homebrew(&world, &["brew", "pin", "tool", "other"])
+        .stdout(writer.try_clone().unwrap())
+        .stderr(writer)
+        .status();
+    assert!(status.unwrap().success());
+    let pins = with_homebrew(&world, &["pins"]).output().unwrap();
+    assert_eq!(text(&pins.stdout).lines().count(), 2);
+}
+
+#[test]
+fn homebrew_turned_off_is_said() {
+    let world = World::new();
+    for args in [["install", "homebrew/tool"], ["info", "homebrew/tool"]] {
+        let error = world.fails(&args);
+        assert!(error.contains("are turned off"), "{error}");
+    }
+}

@@ -47,7 +47,7 @@ pub enum BrewError {
     #[error("the local copy of Homebrew's catalog: {0}")]
     Index(String),
     #[error(
-        "{}`{name}`, which Homebrew's catalog does not have", needed_by.as_ref().map(|n| format!("{n} needs ")).unwrap_or_default()
+        "Homebrew's catalog does not have `{name}`{}", needed_by.as_ref().map(|n| format!(", which {n} needs")).unwrap_or_default()
     )]
     Missing {
         name: String,
@@ -85,6 +85,11 @@ pub enum BrewError {
     Cask { name: String },
     #[error("{name} is not installed")]
     NotInstalled { name: String },
+    /// Installed from elsewhere, or no longer published.
+    #[error(
+        "{name} {version} is installed, but Homebrew's catalog does not have it: it stays as it is"
+    )]
+    Gone { name: String, version: String },
     #[error("{name} {version} is the version in use")]
     InUse { name: String, version: String },
     #[error(

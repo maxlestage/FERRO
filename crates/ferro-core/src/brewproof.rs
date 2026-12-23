@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use ferro_brew::{BrewError, Installed, Keg, Receipt};
+use ferro_brew::{BrewError, Installed, Keg, Prefix, Receipt};
 use ferro_installer::{Progress, Step};
 use serde::{Deserialize, Serialize};
 
@@ -153,15 +153,22 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<VerifyReport, Error> {
         let mut packages = Vec::new();
-        let all = self.brew_list()?;
+        let place = self.brew_place()?;
+        let prefix = &place.prefix;
+        let all = prefix.all();
         for name in names {
             if !all.iter().any(|p| p.keg.name == *name) {
                 return Err(BrewError::NotInstalled { name: name.clone() }.into());
             }
         }
+        // What is prepared again would be taken for what an interruption left.
+        let _alone = match deep && !all.is_empty() {
+            true => Some(self.brew_alone(&place)?),
+            false => None,
+        };
         for package in &all {
             if names.is_empty() || names.contains(&package.keg.name) {
-                packages.push(self.brew_check(package, &all, deep, progress)?);
+                packages.push(self.brew_check(prefix, package, &all, deep, progress)?);
             }
         }
         Ok(VerifyReport::new(deep, packages))
@@ -169,6 +176,7 @@ impl Ferro {
 
     fn brew_check(
         &self,
+        prefix: &Prefix,
         package: &Installed,
         all: &[Installed],
         deep: bool,
@@ -193,7 +201,7 @@ impl Ferro {
                     .to_owned(),
             );
         }
-        for dependency in package.receipt.dependencies() {
+        for dependency in prefix.dependencies(package) {
             if !all.iter().any(|p| p.keg.name == dependency) {
                 issues.push(Issue {
                     kind: "dependency",

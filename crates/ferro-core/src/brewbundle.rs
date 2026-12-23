@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use ferro_brew::brewfile::{self, Brewfile, FormulaEntry, Link, Restart};
-use ferro_brew::plan::{Mode, Plan};
-use ferro_brew::service::State;
+use ferro_brew::plan::{self, Mode, Plan, Planner};
+use ferro_brew::service::{Manager, State};
 use ferro_brew::{BrewError, Lookup, survey};
 
 use crate::brew::today;
@@ -75,6 +75,10 @@ impl Ferro {
     /// What `file` asks for that is not there; `upgrade`: or is not the newest.
     pub fn brew_bundle_needs(&self, file: &Brewfile, upgrade: bool) -> Result<BundleNeeds, Error> {
         let index = self.brew_index()?;
+        let place = self.brew_place()?;
+        let today = today();
+        let system = Self::brew_system(&place, &index, &today)?;
+        let planner = Planner::new(&index, &system)?;
         let outdated = if upgrade {
             self.brew_outdated()?
         } else {
@@ -123,14 +127,21 @@ impl Ferro {
                 .and_then(|i| outdated.iter().find(|o| o.name == i.keg.name));
             match (&installed, old) {
                 (None, _) => {
-                    // One that cannot be installed here is said, and does not keep the
-                    // others back.
+                    // One that cannot be installed here, or that needs one that cannot,
+                    // is said, and does not keep the others back.
                     let refusal = match index.resolve(name)? {
                         Lookup::Unknown => Some("no package of Homebrew has this name".to_owned()),
                         Lookup::Cask(_) => Some("it is an application now".to_owned()),
-                        Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => {
-                            self.brew_info(&formula.name)?.refusal
+                        // The packages in its way are unlinked first.
+                        Lookup::Formula(formula) | Lookup::Renamed { formula, .. }
+                            if !entry.conflicts_with.is_empty() =>
+                        {
+                            plan::refusal(&formula, &system).map(|e| e.to_string())
                         }
+                        Lookup::Formula(_) | Lookup::Renamed { .. } => self
+                            .brew_possible(&planner, name)
+                            .err()
+                            .map(|e| e.to_string()),
                     };
                     if let Some(refusal) = refusal {
                         gap(entry.line, format!("{name}: {refusal}"), false);
@@ -139,7 +150,10 @@ impl Ferro {
                     gap(entry.line, format!("{name} is not installed"), true);
                     needs.packages.push(name.to_owned());
                 }
-                (Some(_), Some(old)) if !old.pinned => {
+                // One that stays as it is still is what the file asks for.
+                (Some(_), Some(old))
+                    if !old.pinned && self.brew_possible(&planner, name).is_ok() =>
+                {
                     let what = format!("{name} {} can be {}", old.installed, old.available);
                     gap(entry.line, what, true);
                     needs.packages.push(name.to_owned());
@@ -229,16 +243,25 @@ impl Ferro {
         if needs.packages.is_empty() {
             return Ok(Plan::default());
         }
+        let mut unlinked = Vec::new();
         for entry in &file.formulas {
             let wanted =
                 core_name(&entry.name).is_some_and(|n| needs.packages.iter().any(|p| p == n));
             for name in entry.conflicts_with.iter().filter(|_| wanted) {
                 if self.brew_installed(name)?.is_some_and(|i| i.linked) {
                     self.brew_link(name, false, false)?;
+                    unlinked.push(name);
                 }
             }
         }
-        self.brew_plan(&needs.packages, Mode::Install)
+        let plan = self.brew_plan(&needs.packages, Mode::Install);
+        if plan.is_err() {
+            // Nothing takes their place.
+            for name in unlinked {
+                self.brew_link(name, true, false)?;
+            }
+        }
+        plan
     }
 
     /// What installing the applications of a bundle that go to the same places comes to.
@@ -343,8 +366,8 @@ impl Ferro {
 
     /// Whether the service of a package runs, or waits for its time.
     fn brew_is_on(&self, name: &str) -> Result<bool, Error> {
-        let services = self.brew_services()?;
-        Ok(services.iter().any(|s| s.name == name && is_on(&s.state)))
+        let manager = Manager::for_system(&self.brew_place()?.prefix, &crate::brew::home());
+        Ok(is_on(&manager.state(name)))
     }
 
     /// A Brewfile of what is installed here.

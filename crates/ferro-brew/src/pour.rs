@@ -326,9 +326,81 @@ pub fn remove(prefix: &Prefix, name: &str) -> Result<Vec<Keg>, BrewError> {
         }
         let rack = prefix.rack(name);
         journal.remove(&rack).map_err(failed("remove", &rack))?;
+        // Its former names, or a package that takes one could not be installed.
+        for link in links_to(prefix.cellar(), &rack) {
+            journal.remove(&link).map_err(failed("remove", &link))?;
+        }
         sweep(prefix, name, journal)
     })?;
     Ok(kegs)
+}
+
+/// The links of a directory that lead to `target`.
+fn links_to(directory: &Path, target: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(directory).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_symlink()))
+        .map(|entry| entry.path())
+        .filter(|path| resolved(path) == target)
+        .collect()
+}
+
+/// Gives a package the name Homebrew has for it now, as `brew migrate`: its versions
+/// move to the `Cellar` of this name, linked and pinned as they were. The former name
+/// leads to it, for the packages made with it.
+pub fn rename(prefix: &Prefix, former: &str, name: &str, linux: bool) -> Result<Keg, BrewError> {
+    let active = prefix
+        .active(former)
+        .ok_or_else(|| BrewError::NotInstalled {
+            name: former.to_owned(),
+        })?;
+    let (linked, pinned) = (prefix.linked(former).is_some(), prefix.pinned(former));
+    let (from, to) = (prefix.rack(former), prefix.rack(name));
+    if !crate::valid_name(name) || !prefix.kegs(name).is_empty() {
+        return Err(BrewError::Refused(format!(
+            "{former} is now called {name}, which is installed already"
+        )));
+    }
+    in_a_journal(prefix, name, |journal| {
+        link::unlink(prefix, &active, journal)?;
+        for keg in prefix.kegs(former) {
+            link::forget(prefix, &keg, journal)?;
+        }
+        if present(&to) {
+            // Without a receipt: what an interruption left.
+            journal.remove(&to).map_err(failed("remove", &to))?;
+        }
+        journal.rename(&from, &to).map_err(failed("move", &from))?;
+        let mut names = links_to(prefix.cellar(), &from);
+        names.push(from.clone());
+        for link in names {
+            journal
+                .remove(&link)
+                .and_then(|()| journal.symlink(Path::new(name), &link))
+                .map_err(failed("write", &link))?;
+        }
+        let keg = prefix.keg(name, &active.version);
+        if linked {
+            link_or_fail(prefix, &keg, false, linux, journal)?;
+        } else {
+            link::optlink(prefix, &keg, journal)?;
+        }
+        let opt = prefix.root().join("opt");
+        let links = [
+            Some((opt.join(former), &active.version)),
+            pinned.as_ref().map(|v| (prefix.pin_record(name), v)),
+        ];
+        for (link, version) in links.into_iter().flatten() {
+            if !present(&link) {
+                let directory = link.parent().unwrap_or(prefix.root());
+                let target = relative(directory, &prefix.keg(name, version).path);
+                journal
+                    .symlink(&target, &link)
+                    .map_err(failed("write", &link))?;
+            }
+        }
+        Ok(keg)
+    })
 }
 
 /// Removes the links that led to a package that is gone and are not those of
@@ -356,9 +428,12 @@ fn sweep(prefix: &Prefix, name: &str, journal: &mut Journal) -> Result<(), BrewE
     Ok(())
 }
 
-/// Removes a version that is not the one in use.
+/// Removes a version that is not the one in use, nor the one `opt` leads other
+/// packages to.
 pub fn remove_version(prefix: &Prefix, keg: &Keg) -> Result<(), BrewError> {
-    if prefix.active(&keg.name).as_ref() == Some(keg) {
+    if prefix.active(&keg.name).as_ref() == Some(keg)
+        || prefix.in_opt(&keg.name).as_ref() == Some(&keg.version)
+    {
         return Err(BrewError::InUse {
             name: keg.name.clone(),
             version: keg.version.clone(),
@@ -407,15 +482,26 @@ pub struct Recovered {
     pub version: Option<String>,
 }
 
+/// Held while a FERRO is the only one changing a prefix.
+#[derive(Debug)]
+pub struct Alone(fs::File);
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        // Closing the file is not enough while a program just started still has it.
+        let _ = self.0.unlock();
+    }
+}
+
 /// Only one FERRO changes a prefix at a time, whatever its own directory. Until the
 /// result is dropped.
-pub fn lock(prefix: &Prefix) -> Result<fs::File, BrewError> {
+pub fn lock(prefix: &Prefix) -> Result<Alone, BrewError> {
     let staging = prefix.staging();
     fs::create_dir_all(&staging).map_err(failed("create", &staging))?;
     let path = staging.join("lock");
     let file = fs::File::create(&path).map_err(failed("lock", &path))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Alone(file)),
         Err(fs::TryLockError::WouldBlock) => Err(BrewError::Working),
         Err(fs::TryLockError::Error(error)) => Err(failed("lock", &path)(error)),
     }
@@ -644,6 +730,59 @@ mod tests {
     }
 
     #[test]
+    fn a_package_takes_the_name_homebrew_has_for_it_now() {
+        let dir = TempDir::new("brew-pour-rename");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        let keg = put_in(dir.path(), &prefix, "tool", "1.1", false).keg;
+        pin(&prefix, &keg, true).unwrap();
+        // One more former name.
+        std::os::unix::fs::symlink("tool", prefix.cellar().join("first")).unwrap();
+
+        rename(&prefix, "tool", "utensil", false).unwrap();
+        assert_eq!(prefix.names(), ["utensil"]);
+        let now = prefix.installed("utensil").unwrap();
+        assert_eq!((now.keg.version.as_str(), now.linked), ("1.1", true));
+        assert_eq!(now.pinned.as_deref(), Some("1.1"));
+        assert_eq!(now.others, ["1.0"]);
+        assert_eq!(run(&prefix).as_deref(), Some("1.1"));
+        // What was made with the former names still finds it.
+        assert_eq!(prefix.owner(&prefix.opt("tool")).unwrap(), now.keg);
+        for former in ["tool", "first"] {
+            assert_eq!(prefix.current_name(former.to_owned()), "utensil");
+            assert!(prefix.rack(former).join("1.1/bin/tool").is_file());
+        }
+
+        put_in(dir.path(), &prefix, "other", "1", true);
+        assert!(rename(&prefix, "other", "utensil", false).is_err());
+        assert_eq!(prefix.names(), ["other", "utensil"]);
+
+        // Its former names go with it, and can be used again.
+        remove(&prefix, "utensil").unwrap();
+        for name in ["tool", "first"] {
+            assert!(!present(&prefix.rack(name)) && !present(&prefix.opt(name)));
+        }
+        put_in(dir.path(), &prefix, "tool", "3.0", true);
+        assert_eq!(prefix.names(), ["other", "tool"]);
+    }
+
+    #[test]
+    fn the_version_other_packages_use_is_not_removed() {
+        let dir = TempDir::new("brew-pour-opt");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        let new = put_in(dir.path(), &prefix, "tool", "1.1", false).keg;
+        let record = prefix.linked_record("tool");
+        fs::remove_file(&record).unwrap();
+        std::os::unix::fs::symlink(prefix.keg("tool", "1.0").path, &record).unwrap();
+        assert_eq!(prefix.active("tool").unwrap().version, "1.0");
+        assert!(matches!(
+            remove_version(&prefix, &new),
+            Err(BrewError::InUse { .. })
+        ));
+    }
+
+    #[test]
     fn what_is_not_the_package_said_is_refused() {
         let dir = TempDir::new("brew-pour-other");
         let prefix = Prefix::new(&dir.path().join("prefix"));
@@ -695,6 +834,7 @@ mod tests {
         match what.as_str() {
             "upgrade" => drop(put_in(&dir, &prefix, "tool", "2.0", true)),
             "again" => drop(put_in(&dir, &prefix, "tool", "1.0", true)),
+            "rename" => drop(rename(&prefix, "tool", "utensil", false).unwrap()),
             _ => drop(remove(&prefix, "tool").unwrap()),
         }
     }
@@ -728,7 +868,7 @@ mod tests {
 
     #[test]
     fn an_interruption_is_undone_or_finished() {
-        for what in ["upgrade", "again", "remove"] {
+        for what in ["upgrade", "again", "rename", "remove"] {
             let mut after = 0;
             loop {
                 let dir = TempDir::new("brew-pour-cut");
@@ -737,8 +877,10 @@ mod tests {
                 fs::write(prefix.root().join("etc/tool.conf"), "mine").unwrap();
                 // A file in the way of the new version, which is asked to replace it.
                 let man = prefix.root().join("share/man/man1/tool.1");
-                fs::remove_file(&man).unwrap();
-                fs::write(&man, "a page of mine").unwrap();
+                if what != "rename" {
+                    fs::remove_file(&man).unwrap();
+                    fs::write(&man, "a page of mine").unwrap();
+                }
                 let before = picture(prefix.root());
                 let child = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", "--ignored", "pour::tests::interrupted"])

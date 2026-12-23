@@ -288,12 +288,41 @@ impl Prefix {
         Some(self.keg(name, version))
     }
 
+    /// The name a package has here, when `name` is a former one: a link in the
+    /// `Cellar` leads from one to the other.
+    pub fn current_name(&self, name: String) -> String {
+        let rack = self.rack(&name);
+        if !valid_name(&name) || !is_link(&rack) {
+            return name;
+        }
+        let target = resolved(&rack);
+        match target.file_name().and_then(|n| n.to_str()) {
+            Some(current) if target.parent() == Some(&self.cellar) && is_real_dir(&target) => {
+                current.to_owned()
+            }
+            _ => name,
+        }
+    }
+
+    /// What a package needs to run, by the names they have here: its receipt has those
+    /// of the day it was installed.
+    pub fn dependencies(&self, package: &Installed) -> Vec<String> {
+        let needs = package.receipt.dependencies().into_iter();
+        needs.map(|name| self.current_name(name)).collect()
+    }
+
+    /// Those its formula names itself.
+    pub fn direct_dependencies(&self, package: &Installed) -> Vec<String> {
+        let needs = package.receipt.direct_dependencies().into_iter();
+        needs.map(|name| self.current_name(name)).collect()
+    }
+
     /// The names of the packages that need `name` to run.
     pub fn dependents(&self, name: &str) -> Vec<String> {
         self.all()
             .into_iter()
             .filter(|p| p.keg.name != name)
-            .filter(|p| p.receipt.dependencies().iter().any(|d| d == name))
+            .filter(|p| self.dependencies(p).iter().any(|d| d == name))
             .map(|p| p.keg.name)
             .collect()
     }
@@ -354,6 +383,10 @@ mod tests {
 
         fs::remove_file(prefix.linked_record("jq")).unwrap();
         assert_eq!(prefix.dependents("oniguruma"), ["jq"]);
+        // The library has another name now, which its dependents did not record.
+        fs::rename(prefix.rack("oniguruma"), prefix.rack("onig")).unwrap();
+        symlink("onig", prefix.rack("oniguruma")).unwrap();
+        assert_eq!(prefix.dependents("onig"), ["jq"]);
         fs::write(prefix.keg("jq", "1.9").path.join("x"), "").unwrap();
         assert_eq!(
             prefix.owner(&prefix.opt("jq").join("x")).unwrap(),

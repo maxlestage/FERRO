@@ -137,6 +137,8 @@ pub struct Ferro {
     lock: Option<File>,
     /// The rules of the environment (`policy.toml`).
     policy: policy::Policy,
+    /// Why Homebrew's catalog could not be refreshed: it is asked for once.
+    brew_unreachable: std::cell::RefCell<Option<String>>,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
@@ -190,6 +192,7 @@ impl Ferro {
             platform,
             lock: None,
             policy,
+            brew_unreachable: std::cell::RefCell::default(),
         })
     }
 

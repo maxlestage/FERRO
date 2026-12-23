@@ -166,7 +166,7 @@ pub fn run(
             let count = ferro.brew_index()?.len()?;
             let new = refreshed == ferro_core::homebrew::store::Refreshed::New;
             if out.json {
-                out.json(&json!({ "packages": count, "changed": new }));
+                out.json(&json!({ "name": "homebrew", "packages": count, "changed": new }));
             } else if new {
                 out.done("homebrew", &format!("{count} packages"));
             } else {
@@ -370,33 +370,37 @@ pub fn run(
         BrewCommand::Switch { package, version } => {
             let package = ferro.brew_switch(package, version)?;
             told(&package, "is the version in use", out);
+            if out.json {
+                out.json(&package_json(&package));
+            }
         }
         BrewCommand::Pin { packages } => {
-            for package in packages {
-                told(&ferro.brew_pin(package, true)?, "pinned", out);
-            }
+            each(packages, |name| ferro.brew_pin(name, true), "pinned", out)?;
         }
         BrewCommand::Unpin { packages } => {
-            for package in packages {
-                told(&ferro.brew_pin(package, false)?, "no longer pinned", out);
-            }
+            let unpin = |name: &str| ferro.brew_pin(name, false);
+            each(packages, unpin, "no longer pinned", out)?;
         }
         BrewCommand::Link { packages, force } => {
-            for package in packages {
-                told(&ferro.brew_link(package, true, *force)?, "linked", out);
-            }
+            let link = |name: &str| ferro.brew_link(name, true, *force);
+            each(packages, link, "linked", out)?;
         }
         BrewCommand::Unlink { packages } => {
-            for package in packages {
-                told(&ferro.brew_link(package, false, false)?, "unlinked", out);
-            }
+            let unlink = |name: &str| ferro.brew_link(name, false, false);
+            each(packages, unlink, "unlinked", out)?;
         }
         BrewCommand::Postinstall { packages } => {
+            let mut done = Vec::new();
             for package in packages {
-                for message in ferro.brew_postinstall(package)? {
-                    out.line(&message);
+                let messages = ferro.brew_postinstall(package)?;
+                for message in &messages {
+                    out.line(message);
                 }
                 out.done(package, "done again");
+                done.push(json!({ "name": package, "messages": messages }));
+            }
+            if out.json {
+                out.json(&done);
             }
         }
         BrewCommand::Services { command } => services(ferro, command.as_ref(), out)?,
@@ -461,9 +465,13 @@ pub fn run(
                 let shell = std::env::var("SHELL").ok()?;
                 shell.rsplit('/').next().map(str::to_owned)
             });
-            crate::output::say(&ferro.brew_shellenv(&shell.unwrap_or_default())?);
+            let text = ferro.brew_shellenv(&shell.unwrap_or_default())?;
+            if out.json {
+                out.json(&json!({ "shellenv": text }));
+            }
+            out.line(text.trim_end());
         }
-        BrewCommand::Setup { yes } => setup(ferro, *yes, out)?,
+        BrewCommand::Setup { yes } => return setup(ferro, *yes, out),
         BrewCommand::Retire { yes } => return retire(ferro, *yes, out),
         BrewCommand::Restore => {
             let restored = ferro.brew_restore()?;
@@ -758,29 +766,30 @@ fn list(
         return Ok(());
     }
     let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
+    // Of all those named: one answer, once it is known that they are all there.
+    let mut files = Vec::new();
+    let mut found = Vec::new();
+    let mut found_casks = Vec::new();
     for name in &casks {
         let cask = ferro
             .cask_installed(name)?
             .ok_or_else(|| BrewError::NotInstalled { name: name.clone() })?;
         if versions {
-            let version = cask.version.as_deref().unwrap_or("?");
-            out.line(&format!("{} {version}", cask.token));
+            found_casks.push(cask);
             continue;
         }
-        for artifact in &cask.artifacts {
-            out.line(&artifact.to_string());
-        }
+        files.extend(cask.artifacts.iter().map(Value::to_string));
     }
     for name in &packages {
         let package = ferro
             .brew_installed(name)?
             .ok_or_else(|| BrewError::NotInstalled { name: name.clone() })?;
         if versions {
-            out.line(&format!("{} {}", package.keg.name, package.keg.version));
+            found.push(package);
             continue;
         }
+        let first = files.len();
         let mut stack = vec![package.keg.path];
-        let mut files = Vec::new();
         while let Some(directory) = stack.pop() {
             for entry in std::fs::read_dir(&directory)
                 .into_iter()
@@ -794,8 +803,26 @@ fn list(
                 }
             }
         }
-        files.sort();
+        files[first..].sort();
+    }
+    if !versions {
         names(&files, out);
+    } else if out.json {
+        let casks = found_casks.iter().map(cask::json);
+        out.json(
+            &found
+                .iter()
+                .map(package_json)
+                .chain(casks)
+                .collect::<Vec<_>>(),
+        );
+    }
+    for cask in &found_casks {
+        let version = cask.version.as_deref().unwrap_or("?");
+        out.line(&format!("{} {version}", cask.token));
+    }
+    for package in &found {
+        out.line(&format!("{} {}", package.keg.name, package.keg.version));
     }
     Ok(())
 }
@@ -906,14 +933,39 @@ fn path(path: &std::path::Path, out: &Output) {
 }
 
 fn told(package: &Installed, what: &str, out: &Output) {
-    if out.json {
-        out.json(&package_json(package));
-    } else {
-        out.done(
-            &package.keg.name,
-            &format!("{} {what}", package.keg.version),
-        );
+    let detail = format!("{} {what}", package.keg.version);
+    out.done(&package.keg.name, &detail);
+}
+
+/// Does the same to each package. With `--json`, one answer: the package, or a list
+/// when several are named.
+fn each(
+    names: &[String],
+    mut act: impl FnMut(&str) -> Result<Installed, Error>,
+    what: &str,
+    out: &Output,
+) -> Result<(), Error> {
+    let mut done = Vec::new();
+    let mut result = Ok(());
+    for name in names {
+        match act(name) {
+            Ok(package) => {
+                told(&package, what, out);
+                done.push(package_json(&package));
+            }
+            Err(error) => {
+                result = Err(error);
+                break;
+            }
+        }
     }
+    match done.as_slice() {
+        _ if !out.json => {}
+        [] => {}
+        [package] if names.len() == 1 => out.json(package),
+        packages => out.json(&packages),
+    }
+    result
 }
 
 pub fn show_outdated(outdated: &[BrewOutdated], casks: &[CaskOutdated], out: &Output) {
@@ -1130,17 +1182,16 @@ pub fn hit_line(hit: &Hit) -> String {
     format!("{:<20} {:<12} {}", hit.name, hit.version, hit.description)
 }
 
-fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<(), Error> {
+fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Error> {
     let Some(setup) = ferro.brew_setup()? else {
         let place = ferro.brew_place()?;
-        out.done(
-            "homebrew",
-            &format!(
-                "the packages are in {} already",
-                place.prefix.root().display()
-            ),
-        );
-        return Ok(());
+        let prefix = place.prefix.root();
+        if out.json {
+            out.json(&json!({ "prefix": prefix, "changed": false }));
+        }
+        let detail = format!("the packages are in {} already", prefix.display());
+        out.done("homebrew", &detail);
+        return Ok(ExitCode::SUCCESS);
     };
     if !setup.command.is_empty() {
         let line = setup.command.join(" ");
@@ -1149,13 +1200,15 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<(), Error> {
             setup.prefix.display()
         ));
         if !yes && !out.ask("Run it?") {
+            if out.json {
+                out.json(
+                    &json!({ "prefix": setup.prefix, "changed": false, "command": setup.command }),
+                );
+            }
             out.line("Nothing was changed. Run it yourself, then `ferro brew setup` again.");
-            return Ok(());
+            return Ok(ExitCode::FAILURE);
         }
-        let ran = std::process::Command::new("sh")
-            .args(["-c", &line])
-            .status();
-        if !ran.is_ok_and(|status| status.success()) {
+        if !shell(&line, out) {
             return Err(BrewError::Refused(format!("this command failed: {line}")).into());
         }
     }
@@ -1166,13 +1219,28 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<(), Error> {
         ));
     }
     let done = ferro.brew_move(&setup.prefix, out)?;
+    if out.json {
+        out.json(&json!({ "prefix": setup.prefix, "changed": true, "installed": done }));
+        return Ok(ExitCode::SUCCESS);
+    }
     show_done(&done, Mode::Install, out);
     out.done(
         "homebrew",
         &format!("the packages go to {}", setup.prefix.display()),
     );
     out.hint("`eval \"$(ferro brew shellenv)\"` in the file of your shell puts them on the PATH.");
-    Ok(())
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Runs a command the user accepted; whether it succeeded. With `--json`, standard
+/// output is for the answer of FERRO alone.
+fn shell(line: &str, out: &Output) -> bool {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", line]);
+    if out.json {
+        command.stdout(std::io::stderr());
+    }
+    command.status().is_ok_and(|status| status.success())
 }
 
 fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error> {
@@ -1186,6 +1254,12 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
             text.push_str(&format!("\n    and {} more", finding.paths.len() - 10));
         }
         out.warning(&text);
+    }
+    if !yes && out.json {
+        return Err(BrewError::Refused(
+            "Homebrew is put aside only if you accept it: `--yes`".to_owned(),
+        )
+        .into());
     }
     if !yes {
         out.line(
@@ -1286,23 +1360,29 @@ fn bundle(
     for line in &said {
         out.note(&format!("  {line}"));
     }
+    let mut left = needs.gaps;
+    left.retain(|gap| !gap.possible);
     for (line, package, command) in &needs.commands {
         out.line(&format!(
             "Line {line} asks to run, for {package}:\n\n  {command}\n"
         ));
         if !options.yes && !out.ask("Run it?") {
             out.line("It was not run.");
+            left.push(BundleGap {
+                line: *line,
+                what: format!("{package}: this command was not run: {command}"),
+                possible: false,
+            });
             continue;
         }
-        let ran = std::process::Command::new("sh")
-            .args(["-c", command])
-            .status();
-        if !ran.is_ok_and(|status| status.success()) {
-            out.warning(&format!("this command of line {line} failed: {command}"));
+        if !shell(command, out) {
+            left.push(BundleGap {
+                line: *line,
+                what: format!("{package}: this command failed: {command}"),
+                possible: false,
+            });
         }
     }
-    let mut left = needs.gaps;
-    left.retain(|gap| !gap.possible);
     if out.json {
         out.json(&json!({
             "installed": done, "casks": casks, "settled": said, "left": left,

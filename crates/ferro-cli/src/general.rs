@@ -17,6 +17,15 @@ use crate::output::Output;
 /// command to FERRO's own packages.
 pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<ExitCode>, Error> {
     if !ferro.brew_enabled() {
+        // Not a registry of FERRO's that would be missing.
+        let named = match &cli.command {
+            Command::Install { packages, .. } => packages.as_slice(),
+            Command::Info { package } => std::slice::from_ref(package),
+            _ => &[],
+        };
+        if named.iter().any(|name| name.starts_with("homebrew/")) {
+            return Err(Error::HomebrewDisabled);
+        }
         return Ok(None);
     }
     match &cli.command {
@@ -90,8 +99,20 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 dry_run: *dry_run,
                 yes: *yes,
             };
-            let named = matches!(&own, Command::Upgrade { packages, .. } if packages.is_empty());
-            let own = (packages.is_empty() || !named).then_some(own);
+            let none = matches!(&own, Command::Upgrade { packages, .. } if packages.is_empty());
+            // Nothing to say about FERRO's own packages: only Homebrew's are shown.
+            let nothing = match packages.is_empty() && !out.json && !cli.explain {
+                true => {
+                    let plan = ferro.plan_upgrade(&[])?;
+                    plan.steps.is_empty() && plan.held.is_empty()
+                }
+                false => false,
+            };
+            let own = (!nothing && (packages.is_empty() || !none)).then_some(own);
+            // What cannot be done is said before anything is.
+            if own.is_some() && !theirs.is_empty() {
+                ferro.brew_plan(&theirs, Mode::Upgrade)?;
+            }
             let dry_run = *dry_run || cli.explain;
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 let asked = Asked {
@@ -115,6 +136,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 packages: own,
                 force: *force,
             });
+            if own.is_some() {
+                ferro.brew_removal(&theirs, *force)?;
+            }
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 let command = BrewCommand::Uninstall {
                     packages: theirs,
@@ -257,7 +281,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             if !ferro.brew_adopted()? || ferro.brew_orphans()?.is_empty() {
                 return Ok(None);
             }
-            let own = (!ferro.plan_autoremove()?.is_empty()).then_some(&cli.command);
+            // With `--json`, the answer has the same form whoever has orphans.
+            let own = out.json || !ferro.plan_autoremove()?.is_empty();
+            let own = own.then_some(&cli.command);
             let command = BrewCommand::Autoremove { dry_run: *dry_run };
             both(ferro, cli, own, out, |ferro, out| {
                 brew::run(ferro, &command, &BrewKind::default(), out).map(drop)

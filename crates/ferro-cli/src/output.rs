@@ -50,12 +50,31 @@ fn joined(own: Value, homebrew: Value) -> Value {
             own.extend(more);
             Value::Array(own)
         }
+        (Value::Array(mut own), more) => {
+            own.push(more);
+            Value::Array(own)
+        }
         (Value::Object(mut own), more) => {
             own.insert("homebrew".to_owned(), more);
             Value::Object(own)
         }
         (_, more) => more,
     }
+}
+
+/// Prints a line. Nobody may be there to read it (`| head`): what is being done, an
+/// installation for instance, goes on all the same.
+macro_rules! say {
+    ($($text:tt)*) => {{
+        say(&(format!($($text)*) + "\n"));
+    }};
+}
+
+/// The same on standard error.
+macro_rules! complain {
+    ($($text:tt)*) => {{
+        let _ = writeln!(std::io::stderr(), $($text)*);
+    }};
 }
 
 impl Output {
@@ -76,7 +95,7 @@ impl Output {
     }
 
     /// Prints as one answer what FERRO's own packages gave and what Homebrew's did:
-    /// one list, or the second under `homebrew`.
+    /// one list, or the second under `homebrew` in the first.
     pub fn join(&mut self) {
         let parts = self.parts.take().map(RefCell::into_inner);
         let Some(whole) = parts.unwrap_or_default().into_iter().reduce(joined) else {
@@ -100,7 +119,7 @@ impl Output {
     /// A line of the result: shown unless JSON was asked for.
     pub fn line(&self, text: &str) {
         if !self.json {
-            say(&format!("{text}\n"));
+            say!("{text}");
         }
     }
 
@@ -114,21 +133,21 @@ impl Output {
     /// A line about what is going on: left out with `--quiet` and `--json`.
     pub fn note(&self, text: &str) {
         if !self.quiet && !self.json {
-            say(&format!("{text}\n"));
+            say!("{text}");
         }
     }
 
     /// Something to know, on standard error.
     pub fn warning(&self, text: &str) {
         if !self.json {
-            eprintln!("{} {text}", self.paint(YELLOW, "warning:"));
+            complain!("{} {text}", self.paint(YELLOW, "warning:"));
         }
     }
 
     /// A hint for a person, on standard error: the output stays usable by a script.
     pub fn hint(&self, text: &str) {
         if !self.quiet && !self.json {
-            eprintln!("{text}");
+            complain!("{text}");
         }
     }
 
@@ -138,8 +157,8 @@ impl Output {
             return;
         }
         match serde_json::to_string_pretty(value) {
-            Ok(text) => say(&format!("{text}\n")),
-            Err(error) => eprintln!("error: {error}"),
+            Ok(text) => say!("{text}"),
+            Err(error) => complain!("error: {error}"),
         }
     }
 
@@ -152,16 +171,16 @@ impl Output {
                 causes.push(cause.to_string());
                 source = cause.source();
             }
-            eprintln!(
+            complain!(
                 "{}",
                 json!({ "error": error.to_string(), "causes": causes })
             );
             return;
         }
-        eprintln!("{} {error}", self.paint(RED, "error:"));
+        complain!("{} {error}", self.paint(RED, "error:"));
         let mut source = error.source();
         while let Some(cause) = source {
-            eprintln!("  {} {cause}", self.paint(DIM, "caused by:"));
+            complain!("  {} {cause}", self.paint(DIM, "caused by:"));
             source = cause.source();
         }
     }
@@ -213,7 +232,7 @@ impl Output {
         }
         if !plan.missing_dependencies.is_empty() && !self.json {
             // Never silent: the packages will be installed without what they need.
-            eprintln!(
+            complain!(
                 "{} installed without these dependencies, which are missing: {}",
                 self.paint(YELLOW, "warning:"),
                 plan.missing_dependencies.join(", ")
@@ -242,19 +261,19 @@ impl Output {
             return;
         }
         match isolation {
-            Some(isolation) => eprintln!(
+            Some(isolation) => complain!(
                 "{} these packages are built from source. Their build runs these commands, isolated with {isolation}: no network (but to fetch Cargo dependencies), writes only in its build directory, reads only the system and its toolchains (nothing of your home directory):",
                 self.paint(YELLOW, "note:")
             ),
-            None => eprintln!(
+            None => complain!(
                 "{} these packages are built from source. Their build runs these commands with your rights, without a sandbox:",
                 self.paint(YELLOW, "warning:")
             ),
         }
         for (name, version, steps) in builds {
-            eprintln!("  {name} {version}:");
+            complain!("  {name} {version}:");
             for step in steps {
-                eprintln!("    $ {step}");
+                complain!("    $ {step}");
             }
         }
     }
@@ -465,7 +484,7 @@ impl Output {
             &format!("added, {} formula(s){signed}", info.formulas),
         );
         for warning in &info.warnings {
-            eprintln!(
+            complain!(
                 "{} {}",
                 self.paint(YELLOW, "warning:"),
                 warning.replace('\n', " ")
