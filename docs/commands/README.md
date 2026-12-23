@@ -52,7 +52,7 @@ ferro services start web      # run a package in the background
 ferro ui                      # the interactive interface
 ferro formula new tool        # write a formula to fill in
 ferro completions zsh         # completion of the shell
-ferro version
+ferro version                 # also `ferro --version`, `ferro -V`
 ```
 
 Options accepted by every command:

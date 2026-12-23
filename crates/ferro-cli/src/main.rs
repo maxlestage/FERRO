@@ -65,7 +65,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         if out.json {
             out.json(&json!({ "version": ferro_core::VERSION, "platform": platform }));
         } else {
-            out.line(&format!("ferro {} ({platform})", ferro_core::VERSION));
+            out.line(&format!("ferro {}", *args::VERSION));
         }
         return Ok(ExitCode::SUCCESS);
     }
