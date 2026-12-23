@@ -848,8 +848,8 @@ answer in which something could not be read is not kept.
 about its project, at any version, which may mean that nobody follows it; its entries
 have no version that can be compared; its receipt is damaged, and nothing else says
 where it comes from. When Homebrew is turned off, the command says that its packages
-were not looked at (`homebrew` in `--json`). Of the 200 packages of Homebrew installed the most, 133 can be
-checked, and 41 of the 92 of FERRO's own registry.
+were not looked at (`homebrew` in `--json`). Of the 200 packages of Homebrew installed
+the most, 133 can be checked, and 57 of the 123 of FERRO's own registry.
 
 **"No vulnerability known" is said only when every entry was read and compared.** An
 entry whose bounds are missing, are a sentence that is not understood, or name commits

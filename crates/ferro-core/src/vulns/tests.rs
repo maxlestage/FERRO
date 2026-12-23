@@ -691,12 +691,36 @@ fn a_list_of_several_repositories_is_not_of_each() {
         });
         read(&raw, &project("https://github.com/a/tool")).unwrap()
     };
-    let read = of(json!([{ "introduced": "0" }, { "fixed": "1.3" }]));
-    for (version, expected) in [("1.2", IN), ("1.4", IN), ("1.22.0", OUT)] {
-        assert_eq!(verdict(&read, version), expected, "{version}");
+    let entry = of(json!([{ "introduced": "0" }, { "fixed": "1.3" }]));
+    for (version, expected) in [
+        ("1.2", IN),
+        ("1.4", IN),
+        ("1.22.0", UNKNOWN),
+        ("1.23.0", OUT),
+    ] {
+        assert_eq!(verdict(&entry, version), expected, "{version}");
     }
     let unread = of(json!([]));
     assert_eq!(verdict(&unread, "1.22.0"), UNKNOWN);
+    // Nor does it say what the commits of this one come to.
+    let commit = "9b4c6e1f0a2d3b5c7e8f9a0b1c2d3e4f5a6b7c8d";
+    let ranges = json!([
+        { "source": "CPE_RANGE", "range": [{ "introduced": "0" }, { "fixed": "1.3" }] },
+        { "source": "REFERENCES", "range": [{ "introduced": "0" }, { "fixed": commit }] },
+    ]);
+    let raw = json!({
+        "id": "CVE-2026-2",
+        "affected": [{
+            "ranges": [
+                { "type": "GIT", "repo": "https://github.com/a/tool",
+                  "database_specific": { "extracted_events": ranges } },
+                { "type": "GIT", "repo": "https://github.com/a/b" },
+            ],
+            "versions": ["v1.22.0"],
+        }],
+    });
+    let both = read(&raw, &project("https://github.com/a/tool")).unwrap();
+    assert_eq!(verdict(&both, "2.0"), UNKNOWN);
 }
 
 #[test]

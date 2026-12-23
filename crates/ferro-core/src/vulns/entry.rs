@@ -722,6 +722,8 @@ impl Entry {
             .flat_map(|affected| &affected.ranges)
             .all(|range| range.r#type != "GIT" || is_ours(range));
         let (mut listed, mut others) = (BTreeSet::new(), BTreeSet::new());
+        // Whether some of the versions listed are surely of the project.
+        let mut tagged = false;
         let mut resolved = BTreeSet::new();
         let mut about = false;
         let mut ratings = vec![raw.database_specific.as_ref()];
@@ -817,20 +819,18 @@ impl Entry {
                     }
                 }
             }
-            // The list is of all the repositories of the block together: 10.1.0 of one says
-            // nothing of another, unless the tag has its name.
+            // The list is of all the repositories of the block together: whose 10.1.0 is
+            // it? It cannot be told, unless the tag has the name of the project.
             let mixed = affected
                 .ranges
                 .iter()
                 .any(|range| range.r#type == "GIT" && !is_ours(range));
-            let read = found.spans.iter().any(|span| span.worth == Worth::Said);
             for text in &affected.versions {
                 let named = text
                     .get(..short.len())
                     .is_some_and(|start| start.eq_ignore_ascii_case(short));
                 if mixed && !named {
-                    // Its own ranges say all, when they were read.
-                    if !read && let Some(version) = bounds::plain(text, short) {
+                    if let Some(version) = bounds::plain(text, short) {
                         others.insert(version);
                     }
                     continue;
@@ -840,8 +840,8 @@ impl Entry {
                     continue;
                 }
                 match bounds::of_tag(text, short, &found.names) {
-                    Some(Ok(version)) if version != "0" => drop(listed.insert(version)),
-                    Some(Err(version)) => drop(others.insert(version)),
+                    Some(Ok(version)) if version != "0" => tagged |= listed.insert(version),
+                    Some(Err(version)) => tagged |= others.insert(version),
                     _ => {}
                 }
             }
@@ -899,7 +899,7 @@ impl Entry {
         if found.others && !found.spans.iter().any(|span| span.worth <= Worth::Untied) {
             found.spans.insert(Span::unread());
         }
-        if found.commits && listed.is_empty() && others.is_empty() && !found.spans.is_empty() {
+        if found.commits && !tagged && !found.spans.is_empty() {
             found.spans.insert(Span::unread());
         }
         // The ranges say whether they are concerned.
