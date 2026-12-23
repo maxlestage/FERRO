@@ -25,7 +25,7 @@ pub const FRESH: i64 = 24 * 3600;
 /// How long one stays on the disk.
 const KEPT: i64 = 30 * 24 * 3600;
 /// Changes with what is written in the cache.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 /// How many questions fit in one request, and how many requests are made at a time.
 const BATCH: usize = 1000;
 const PARALLEL: usize = 8;

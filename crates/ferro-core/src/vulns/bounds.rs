@@ -70,13 +70,51 @@ const DENIALS: &[&str] = &[
     "without",
 ];
 
-/// The names a project goes by in these texts, besides the parts of its address.
+/// Other names a repository goes by in the entries, besides the parts of its address.
+/// Those of the packages of Homebrew, taken from the entries about them.
 const NAMES: &[(&str, &str)] = &[
+    ("7zip", "7-zip"),
+    ("aflplusplus", "afl++"),
+    ("aide", "advanced_intrusion_detection_environment"),
+    ("apr", "portable_runtime"),
+    ("cgal", "computational_geometry_algorithms_library"),
     ("cpython", "python"),
-    ("httpd", "http server"),
-    ("krb5", "kerberos"),
+    ("cryptopp", "crypto++"),
+    ("faac", "freeware_advanced_audio_coder"),
+    ("faad2", "freeware_advanced_audio_decoder_2"),
+    ("fbthrift", "thrift"),
+    ("gdcm", "grassroots_dicom"),
+    ("ghostpdl-downloads", "ghostscript"),
+    ("graphite", "graphite2"),
+    ("httpd", "http_server"),
+    ("icu", "international_components_for_unicode"),
+    ("iperf", "iperf3"),
+    ("ispc", "implicit_spmd_program_compiler"),
+    ("krb5", "kerberos kerberos_5"),
+    ("mc", "midnight_commander"),
+    ("mediainfolib", "mediainfo"),
+    ("mpd", "music_player_daemon"),
+    ("mxml", "mini-xml"),
+    ("mysql-server", "mysql mysql_server"),
+    ("nagioscore", "nagios nagios_core"),
+    ("nginx", "nginx_open_source"),
+    ("nrpe", "remote_plug_in_executor"),
+    ("nsd", "name_server_daemon"),
+    ("opencc", "open_chinese_convert"),
+    ("otp", "erlang_otp"),
+    ("p7zip", "p7zip-zstd"),
+    ("pcl", "point_cloud_library"),
+    ("pdns", "authoritative authoritative_server"),
     ("php-src", "php"),
+    ("podman", "libpod"),
     ("postgres", "postgresql"),
+    ("sdl", "simple_directmedia_layer"),
+    ("sleuthkit", "the_sleuth_kit"),
+    ("snort3", "snort"),
+    ("srt", "secure_reliable_transport"),
+    ("vorbis", "libvorbis"),
+    ("vscode", "visual_studio_code"),
+    ("zstd", "zstandard"),
 ];
 
 /// The words of a name: `github.com/apache/kafka` is `apache` and `kafka`.
@@ -94,7 +132,10 @@ pub fn names(project: &str) -> Vec<String> {
     names.extend(words(short));
     names.extend(parts.next().map(words).unwrap_or_default());
     for (_, others) in NAMES.iter().filter(|(name, _)| *name == short) {
-        names.extend(others.split(' ').map(str::to_owned));
+        for other in others.split(' ') {
+            names.push(other.to_owned());
+            names.extend(words(other));
+        }
     }
     names
 }
@@ -152,13 +193,28 @@ fn tag<'a>(text: &'a str, project: &str) -> Option<(&'a str, String)> {
     }
     let digit = start + first_digit(&text[start..])?;
     let version = text[digit..].to_lowercase();
-    let version = version.strip_suffix("-na").unwrap_or(&version);
+    let version = version.strip_suffix("+incompatible").unwrap_or(&version);
+    let version = version.strip_suffix("-na").unwrap_or(version);
     let version = version.strip_suffix("-final").unwrap_or(version);
+    let version = milestone(version);
     let usable = version.len() <= 60
         && version
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.+~:".contains(&b));
     usable.then(|| (&text[start..digit], version.replace('_', ".")))
+}
+
+/// `9.0.0-M1`, `9.0.0.M1` and `9.0.0-milestone1` come before 9.0.0, as a beta does.
+fn milestone(version: &str) -> String {
+    for mark in ["-milestone", "-m", ".m"] {
+        if let Some((base, number)) = version.split_once(mark)
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+        {
+            return format!("{base}-beta{number}");
+        }
+    }
+    version.to_owned()
 }
 
 /// See [`tag`]: the version alone.
@@ -313,6 +369,16 @@ pub fn read(text: &str, project: &str, names: &[String]) -> Said {
         _ => {}
     }
     let last = text.rsplit(' ').next().unwrap_or(text);
+    // `0.0.0-20260107132229-b28ec5463ec5`: a commit, as Go names it.
+    let mut parts = text.rsplit('-');
+    if let (Some(commit), Some(time), Some(_)) = (parts.next(), parts.next(), parts.next())
+        && commit.len() == 12
+        && commit.bytes().all(|b| b.is_ascii_hexdigit())
+        && time.len() >= 14
+        && time[time.len() - 14..].bytes().all(|b| b.is_ascii_digit())
+    {
+        return Said::Commit;
+    }
     if is_commit(text) || (text.to_lowercase().contains("commit") && is_commit(last)) {
         return Said::Commit;
     }
@@ -367,6 +433,8 @@ fn ranges(tokens: &[Token]) -> Option<Vec<Range>> {
     // `Fixed in 6.9.12-26, 7.1.0-11`: what is said of the first is said of each.
     let mut before = false;
     let mut bare = 0;
+    // `<= 3.6.10, < 2.11.24`: two ends, and no start to tell which versions each is of.
+    let mut ends = 0;
     let mut rest = tokens;
     while !rest.is_empty() {
         let (range, used) = match rest {
@@ -417,7 +485,10 @@ fn ranges(tokens: &[Token]) -> Option<Vec<Range>> {
                 Version(from),
                 ..,
             ] if sign.starts_with('<') => (between(Some(from), sign, to), 5),
-            [Sign(sign), Version(to), ..] if sign.starts_with('<') => (between(None, sign, to), 2),
+            [Sign(sign), Version(to), ..] if sign.starts_with('<') => {
+                ends += 1;
+                (between(None, sign, to), 2)
+            }
             // Written alone: `>= 3.0.0, 3.5.0` is not understood.
             [Sign(">=" | ">"), Version(from)] => (Range::Since(from.clone()), 2),
             [Sign("="), Version(version), ..] => (Range::Exactly(version.clone()), 2),
@@ -472,7 +543,8 @@ fn ranges(tokens: &[Token]) -> Option<Vec<Range>> {
         rest = &rest[used..];
     }
     // `4.18.1, 4.17.7`: the versions concerned, or those that correct it?
-    (!found.is_empty() && (bare < 2) && (bare == 0 || found.len() == 1)).then_some(found)
+    (!found.is_empty() && (ends < 2) && (bare < 2) && (bare == 0 || found.len() == 1))
+        .then_some(found)
 }
 
 fn between(from: Option<&String>, sign: &str, to: &str) -> Range {

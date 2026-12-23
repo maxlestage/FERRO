@@ -10,13 +10,16 @@
 mod bounds;
 mod cvss;
 mod entry;
+mod judge;
 mod osv;
 mod project;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 
 use ferro_brew::index::{Index, Lookup};
+use ferro_brew::plan::{Mode, Planner};
 use ferro_brew::prefix::Prefix;
 use ferro_brew::survey::Cask;
 use ferro_brew::version;
@@ -26,11 +29,13 @@ use serde::Serialize;
 
 use crate::{Error, Ferro};
 use bounds::plain;
-use entry::{End, Entry, Verdict, printable};
+use entry::{Entry, printable};
+use judge::{Branches, Case, Verdict};
 use osv::{Known, Service};
-use project::{Project, projects};
+use project::{Project, modules, projects};
 
 pub use entry::Severity;
+pub use judge::{Because, Unknown};
 
 /// Whose package it is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
@@ -52,7 +57,7 @@ pub enum NotChecked {
     NoProject,
     /// The service has no entry about its project, at any version.
     NothingOnProject,
-    /// None of the entries about its project could be compared: they name commits only.
+    /// None of the entries about its project tells whether its version has it.
     NoVersions,
     /// None of the entries about its project could be read.
     Unreadable,
@@ -76,7 +81,7 @@ impl NotChecked {
                 "the service has no entry about its project, at any version"
             }
             NotChecked::NoVersions => {
-                "the entries about its project have no version that can be compared"
+                "none of the entries about its project tells whether its version has it"
             }
             NotChecked::Unreadable => "the entries about its project could not be read",
             NotChecked::Unversioned => "it has no version that can be compared",
@@ -93,10 +98,10 @@ impl NotChecked {
 #[serde(rename_all = "snake_case")]
 pub enum VulnerabilityStatus {
     Vulnerable,
-    /// No vulnerability was found, but some entries could not be compared with its
-    /// version.
+    /// No vulnerability was found, but for some it cannot be told, or something about it
+    /// was not asked.
     CheckedInPart,
-    /// All the entries were compared with its version, and none is about it.
+    /// For each vulnerability of its project, there is a proof that it does not have it.
     NothingKnown,
     NotChecked,
 }
@@ -117,9 +122,19 @@ pub struct Finding {
     pub fixed: Option<String>,
     /// The last version known to have it, when no version is said to correct it.
     pub last_affected: Option<String>,
-    /// The version an upgrade would install here is not affected.
-    pub corrected_by_upgrade: bool,
+    /// Whether the version available here is known not to have it (`true`), known to
+    /// have it (`false`), or neither (`None`).
+    pub corrected_by_upgrade: Option<bool>,
+    /// What says that the installed version has it.
+    pub because: Because,
     pub url: String,
+}
+
+/// Why a vulnerability of the project is not said to be one of the package.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct Reason {
+    pub id: String,
+    pub because: Because,
 }
 
 /// What was found about one installed package.
@@ -138,10 +153,18 @@ pub struct Checked {
     pub needed_by: Vec<String>,
     /// How a package that was asked for comes to need it: `git`, `curl`, `openssl`.
     pub because: Vec<String>,
-    /// The version an upgrade would install, when there is one.
+    /// The newer version there is, if any.
     pub available: Option<String>,
+    /// Why an upgrade does not install it: it is pinned, disabled, held by another one.
+    /// Looked for when the package has a vulnerability.
+    pub held: Option<String>,
+    /// Where it is, when it is in a Homebrew FERRO does not use.
+    pub other_homebrew: Option<PathBuf>,
     /// The projects the service was asked about.
     pub projects: Vec<String>,
+    /// The registries of the languages it is written in that were not asked: its name
+    /// there is not known.
+    pub not_asked: Vec<String>,
     /// Worst first.
     pub vulnerabilities: Vec<Finding>,
     /// Reported by a robot (OSS-Fuzz) for this version, and confirmed by nobody.
@@ -150,11 +173,22 @@ pub struct Checked {
     pub patched: Vec<String>,
     /// How many vulnerabilities of its project, in all versions, the service knows.
     pub known: usize,
-    /// How many of them could not be compared with its version: the entry names commits
-    /// only, or a part of it was not understood.
+    /// How many of them its version may have or not: nothing proves either.
     pub not_compared: usize,
+    /// Which these are, and why it cannot be told.
+    pub undecided: Vec<Reason>,
+    /// Those its version does not have, and what proves it.
+    pub clear: Vec<Reason>,
     /// How many entries were not in the form they should be.
     pub unreadable: usize,
+}
+
+impl Checked {
+    /// Whether something of what may be known of it was not looked at, or tells nothing:
+    /// "nothing known" would not be true.
+    pub fn is_partial(&self) -> bool {
+        self.not_compared > 0 || self.unreadable > 0 || !self.not_asked.is_empty()
+    }
 }
 
 /// Whether the packages of Homebrew were looked at.
@@ -168,6 +202,17 @@ pub enum HomebrewLooked {
     Unsupported,
 }
 
+/// A Homebrew of this machine that FERRO does not use: its packages are read all the
+/// same, nothing is written there.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct OtherHomebrew {
+    pub path: PathBuf,
+    /// Why FERRO does not use it.
+    pub why: String,
+    /// Whether its packages could be read.
+    pub read: bool,
+}
+
 /// The answer to `ferro audit --vulnerabilities`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Vulnerabilities {
@@ -175,6 +220,7 @@ pub struct Vulnerabilities {
     /// When the service was asked (the oldest of the answers used).
     pub asked_at: Option<i64>,
     pub homebrew: HomebrewLooked,
+    pub other_homebrews: Vec<OtherHomebrew>,
     pub packages: Vec<Checked>,
 }
 
@@ -272,12 +318,17 @@ impl Needs {
                 needed_by: dependents.into_iter().collect(),
                 because: self.because(name),
                 available: None,
+                held: None,
+                other_homebrew: None,
                 projects: Vec::new(),
+                not_asked: Vec::new(),
                 vulnerabilities: Vec::new(),
                 to_confirm: Vec::new(),
                 patched: Vec::new(),
                 known: 0,
                 not_compared: 0,
+                undecided: Vec::new(),
+                clear: Vec::new(),
                 unreadable: 0,
             },
             projects: Vec::new(),
@@ -295,9 +346,24 @@ impl Ferro {
     pub fn vulnerabilities(&self, names: &[String]) -> Result<Vulnerabilities, Error> {
         let mut unknown: BTreeSet<&String> = names.iter().collect();
         let mut subjects = self.own_subjects(names, &mut unknown)?;
+        let mut other_homebrews = Vec::new();
         let homebrew = match self.brew_place() {
             Ok(place) => {
-                subjects.extend(self.brew_subjects(&place.prefix, names, &mut unknown)?);
+                subjects.extend(self.brew_subjects(&place.prefix, None, names, &mut unknown)?);
+                for (path, why) in place.passed_over {
+                    let prefix = Prefix::new(&path);
+                    if prefix.root() == place.prefix.root() {
+                        continue;
+                    }
+                    let other = OtherHomebrew {
+                        read: std::fs::read_dir(prefix.cellar()).is_ok(),
+                        path,
+                        why,
+                    };
+                    let found = self.brew_subjects(&prefix, Some(&other), names, &mut unknown)?;
+                    subjects.extend(found);
+                    other_homebrews.push(other);
+                }
                 HomebrewLooked::LookedAt
             }
             // The package named may be one of Homebrew: it cannot be said not to be there.
@@ -309,6 +375,12 @@ impl Ferro {
             Err(error) => return Err(error),
         };
         if let Some(name) = unknown.first() {
+            if let Some(other) = other_homebrews.iter().find(|other| !other.read) {
+                return Err(Error::OtherHomebrew {
+                    name: (*name).clone(),
+                    path: other.path.clone(),
+                });
+            }
             return Err(Error::Install(
                 ferro_installer::InstallError::NotInstalled {
                     name: (*name).clone(),
@@ -330,15 +402,72 @@ impl Ferro {
             .map(|subject| check(subject, &known))
             .collect();
         packages.sort_by(|a, b| {
-            let by = |c: &Checked| (c.name.clone(), c.source, c.beside);
+            let by = |c: &Checked| (c.name.clone(), c.source, c.other_homebrew.clone(), c.beside);
             by(a).cmp(&by(b))
         });
+        self.say_what_is_held(&mut packages)?;
         Ok(Vulnerabilities {
             service: self.config.security.advisories.clone(),
             asked_at: known.values().map(|answer| answer.at).min(),
             homebrew,
+            other_homebrews,
             packages,
         })
+    }
+
+    /// Asks the planners whether the newer versions can be installed: a pinned package,
+    /// or one that is disabled, is not to be corrected by `ferro upgrade`.
+    fn say_what_is_held(&self, packages: &mut [Checked]) -> Result<(), Error> {
+        let wanted = |p: &&mut Checked| {
+            p.available.is_some() && !p.beside && p.status == VulnerabilityStatus::Vulnerable
+        };
+        let (own, brewed): (Vec<_>, Vec<_>) = packages
+            .iter_mut()
+            .filter(wanted)
+            .partition(|p| p.source == Source::Ferro);
+        for package in own {
+            let name = &package.name;
+            package.held = match self.db.pinned(name)? {
+                Some(at) => Some(format!("it is pinned at {at}: `ferro unpin {name}` first")),
+                None => match self.plan_upgrade(std::slice::from_ref(name)) {
+                    Ok(plan)
+                        if plan
+                            .steps
+                            .iter()
+                            .any(|step| step.formula.package.name.as_str() == name) =>
+                    {
+                        None
+                    }
+                    Ok(_) => Some("another package keeps it as it is".to_owned()),
+                    Err(error) => Some(printable(&error.to_string(), 300)),
+                },
+            };
+        }
+        if brewed.iter().all(|p| p.other_homebrew.is_some()) {
+            return Ok(());
+        }
+        let place = self.brew_place()?;
+        let index = self.brew_index()?;
+        let today = crate::brew::today();
+        let system = Self::brew_system(&place, &index, &today)?;
+        let planner = Planner::new(&index, &system)?;
+        for package in brewed.into_iter().filter(|p| p.other_homebrew.is_none()) {
+            let name = &package.name;
+            let pinned = place.prefix.installed(name).and_then(|here| here.pinned);
+            package.held = if pinned.is_some() {
+                Some(format!("it is pinned: `ferro unpin {name}` first"))
+            } else if let Some(why) = system.held.get(name) {
+                Some(why.clone())
+            } else {
+                let plan = planner.plan(std::slice::from_ref(name), Mode::Upgrade);
+                let plan = plan.map_err(Error::from);
+                match plan.and_then(|plan| self.brew_allowed(plan)) {
+                    Ok(_) => None,
+                    Err(error) => Some(printable(&error.to_string(), 300)),
+                }
+            };
+        }
+        Ok(())
     }
 
     /// The packages of FERRO's own registries.
@@ -391,7 +520,9 @@ impl Ferro {
             .and_then(|text| ferro_formula::parse(text, &package.name).ok())
             .and_then(|formula| formula.package.repository)
             .unwrap_or_default();
-        subject.projects = projects(&package.name, &[&repository, &package.source_url]);
+        let addresses = [repository.as_str(), &package.source_url];
+        subject.projects = projects(&package.name, &addresses);
+        subject.projects.extend(modules(&package.name, &addresses));
         if let Some((found, newest)) = self.newest(package)?
             && ferro_model::Version::parse(&package.version).is_ok_and(|v| newest > v)
         {
@@ -406,6 +537,7 @@ impl Ferro {
     fn brew_subjects(
         &self,
         prefix: &Prefix,
+        other: Option<&OtherHomebrew>,
         names: &[String],
         unknown: &mut BTreeSet<&String>,
     ) -> Result<Vec<Subject>, Error> {
@@ -419,7 +551,11 @@ impl Ferro {
                 dependencies,
             );
         }
-        let mut applications = self.cask_list()?;
+        // The applications are in one place, whatever the Homebrew.
+        let mut applications = match other {
+            None => self.cask_list()?,
+            Some(_) => Vec::new(),
+        };
         // An application needs formulas too. Under a name no formula has: some have the
         // same as one.
         let applied = |token: &str| format!("{token} (application)");
@@ -436,9 +572,16 @@ impl Ferro {
         let mut named = Vec::new();
         let mut chosen = HashSet::new();
         for name in names {
-            if let Some(package) = self.brew_installed(name)? {
+            let package = match other {
+                None => self.brew_installed(name)?,
+                Some(_) => prefix.installed(name),
+            };
+            if let Some(package) = package {
                 named.push(package.keg.name);
                 unknown.remove(name);
+            }
+            if other.is_some() {
+                continue;
             }
             if let Some(cask) = self.cask_installed(name)? {
                 named.extend(below(&cask));
@@ -480,6 +623,14 @@ impl Ferro {
             for (whole, beside) in versions {
                 let mut subject = needs.subject(name, whole, Source::Homebrew, beside);
                 subject.upstream = version::split(whole).0.to_owned();
+                if let Some(other) = other {
+                    subject.checked.other_homebrew = Some(other.path.clone());
+                    subject.checked.held = Some(format!(
+                        "it is in {}, which FERRO does not use: {}",
+                        other.path.display(),
+                        other.why
+                    ));
+                }
                 subject.checked.reason = if damaged {
                     Some(NotChecked::UnknownOrigin)
                 } else if !core {
@@ -495,7 +646,21 @@ impl Ferro {
                     && subject.checked.reason.is_none()
                 {
                     let addresses = [&formula.source, &formula.head, &formula.homepage];
-                    subject.projects = projects(&formula.name, &addresses.map(String::as_str));
+                    let addresses = addresses.map(String::as_str);
+                    subject.projects = projects(&formula.name, &addresses);
+                    for language in &formula.built_with {
+                        let registry = match language.as_str() {
+                            "go" => {
+                                subject.projects.extend(modules(&formula.name, &addresses));
+                                "Go"
+                            }
+                            "rust" => "crates.io",
+                            _ => "npm",
+                        };
+                        if !subject.projects.iter().any(|p| p.ecosystem == registry) {
+                            subject.checked.not_asked.push(registry.to_owned());
+                        }
+                    }
                     subject.corrected.clone_from(&formula.corrected);
                     match version::compare(&formula.version, whole) {
                         Ordering::Greater => {
@@ -534,6 +699,7 @@ fn check(subject: Subject, known: &BTreeMap<Project, Known>) -> Checked {
         return checked;
     }
     checked.projects = subject.projects.iter().map(Project::shown).collect();
+    checked.projects.dedup();
     let Some(installed) = plain(&subject.upstream, "") else {
         checked.reason = Some(NotChecked::Unversioned);
         return checked;
@@ -555,29 +721,33 @@ fn check(subject: Subject, known: &BTreeMap<Project, Known>) -> Checked {
         return checked;
     }
     let vulnerabilities = Vulnerability::all(&entries);
+    let branches = Branches::of(&entries);
     checked.known = vulnerabilities.len();
-    let mut compared = false;
     // Those that are listed, for the entries that are about several at once.
     let mut told: HashSet<&str> = HashSet::new();
     for vulnerability in &vulnerabilities {
-        let verdict = vulnerability.judge(&installed);
         if vulnerability.several.iter().any(|cve| told.contains(cve)) {
-            compared = true;
             continue;
         }
-        match verdict {
-            Verdict::Unknown | Verdict::Silent => {
-                checked.not_compared += 1;
+        let case = Case::new(vulnerability.entries.clone(), branches);
+        let judged = case.judge(&installed);
+        let reason = |because| Reason {
+            id: vulnerability.id(),
+            because,
+        };
+        match judged.verdict {
+            Verdict::Unknown => {
+                checked.undecided.push(reason(judged.because));
                 continue;
             }
             Verdict::Clear => {
-                compared = true;
+                checked.clear.push(reason(judged.because));
                 continue;
             }
-            Verdict::Affected | Verdict::Doubtful => compared = true,
+            Verdict::Affected | Verdict::Doubtful => {}
         }
         told.extend(vulnerability.cve);
-        let mut finding = vulnerability.finding(&installed);
+        let mut finding = vulnerability.finding(&case, &installed, judged.because);
         let corrected = subject
             .corrected
             .iter()
@@ -589,25 +759,29 @@ fn check(subject: Subject, known: &BTreeMap<Project, Known>) -> Checked {
             checked.patched.push(finding.id);
             continue;
         }
-        finding.corrected_by_upgrade = upgrade
-            .as_deref()
-            .is_some_and(|version| corrected || vulnerability.judge(version) == Verdict::Clear);
-        if verdict == Verdict::Affected {
+        finding.corrected_by_upgrade = match upgrade.as_deref().map(|v| case.judge(v).verdict) {
+            Some(_) if corrected => Some(true),
+            Some(Verdict::Clear) => Some(true),
+            Some(Verdict::Affected) => Some(false),
+            Some(Verdict::Doubtful | Verdict::Unknown) | None => None,
+        };
+        if judged.verdict == Verdict::Affected {
             checked.vulnerabilities.push(finding);
         } else {
             checked.to_confirm.push(finding);
         }
     }
+    checked.not_compared = checked.undecided.len();
     for findings in [&mut checked.vulnerabilities, &mut checked.to_confirm] {
         findings.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| b.id.cmp(&a.id)));
     }
-    if !compared {
+    if checked.not_compared == checked.known {
         checked.reason = Some(NotChecked::NoVersions);
         return checked;
     }
     checked.status = if !checked.vulnerabilities.is_empty() {
         VulnerabilityStatus::Vulnerable
-    } else if checked.not_compared > 0 || checked.unreadable > 0 {
+    } else if checked.is_partial() {
         VulnerabilityStatus::CheckedInPart
     } else {
         VulnerabilityStatus::NothingKnown
@@ -623,7 +797,6 @@ struct Vulnerability<'a> {
     /// vulnerabilities of rsync, of which a version may have four.
     several: Vec<&'a str>,
     entries: Vec<&'a Entry>,
-    corrections: Vec<&'a String>,
 }
 
 fn is_cve(name: &str) -> bool {
@@ -709,50 +882,30 @@ impl<'a> Vulnerability<'a> {
         let mut found: Vec<Vulnerability<'a>> = by_cve.into_values().collect();
         found.extend(joined.into_values());
         found.extend(last);
-        for one in &mut found {
-            one.corrections = one.entries.iter().flat_map(|e| e.corrections()).collect();
-        }
         found
     }
 
-    fn judge(&self, version: &str) -> Verdict {
-        let verdicts = self.entries.iter();
-        let verdicts = verdicts.map(|entry| entry.judge(version, &self.corrections));
-        verdicts.min().unwrap_or(Verdict::Silent)
+    /// The name it is given: its CVE, or that of its first entry, a GHSA if there is one.
+    fn id(&self) -> String {
+        let kind = |id: &&String| (!id.starts_with("GHSA-"), (*id).clone());
+        let first = self.entries.iter().map(|entry| &entry.id).min_by_key(kind);
+        let cve = self.cve.map(str::to_owned);
+        cve.or_else(|| first.cloned()).unwrap_or_default()
     }
 
-    /// What the entries that are about `version` say of it.
-    fn finding(&self, version: &str) -> Finding {
-        let about = |entry: &&&Entry| {
-            let verdict = entry.judge(version, &self.corrections);
-            matches!(verdict, Verdict::Affected | Verdict::Doubtful)
-        };
-        let entries: Vec<&Entry> = self.entries.iter().filter(about).copied().collect();
-        let names: BTreeSet<&String> = self
-            .entries
+    /// What its entries say of it, for `version`, which has it.
+    fn finding(&self, case: &Case<'_>, version: &str, because: Because) -> Finding {
+        let entries = &self.entries;
+        let names: BTreeSet<&String> = entries
             .iter()
             .flat_map(|entry| std::iter::once(&entry.id).chain(&entry.aliases))
             .collect();
-        let id = self.cve.map(str::to_owned).or_else(|| {
-            let kind = |name: &String| !name.starts_with("GHSA-");
-            let ids = entries.iter().map(|entry| &entry.id);
-            ids.min_by_key(|id| (kind(id), (*id).clone())).cloned()
-        });
-        let id = id.unwrap_or_default();
+        let id = self.id();
         // The entry with that very name first: it is the one to read.
         let main = entries.iter().find(|entry| entry.id == id);
         let main = main.or(entries.first());
-        let ends = || entries.iter().flat_map(|entry| entry.ends(version));
-        let fixed = ends().filter_map(|end| match end {
-            End::Fixed(fixed) => Some(fixed),
-            _ => None,
-        });
-        let fixed = fixed.min_by(|a, b| version::compare(a, b)).cloned();
-        let last = ends().filter_map(|end| match end {
-            End::Last(last) | End::Branch(last) => Some(last),
-            _ => None,
-        });
-        let last = last.max_by(|a, b| version::compare(a, b)).cloned();
+        let fixed = case.fixed(version);
+        let last = case.last(version);
         let mut vectors: Vec<String> = entries.iter().flat_map(|e| e.vectors.clone()).collect();
         vectors.sort();
         vectors.dedup();
@@ -771,7 +924,8 @@ impl<'a> Vulnerability<'a> {
             summary: summary.map(|s| printable(s, 300)).unwrap_or_default(),
             last_affected: last.filter(|_| fixed.is_none()),
             fixed,
-            corrected_by_upgrade: false,
+            corrected_by_upgrade: None,
+            because,
             url: main
                 .map(|entry| format!("https://osv.dev/vulnerability/{}", entry.id))
                 .unwrap_or_default(),

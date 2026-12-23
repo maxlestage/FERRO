@@ -44,13 +44,36 @@ impl Project {
         if self.ecosystem == GIT {
             place(&self.name)
         } else {
-            format!("{} {}", self.ecosystem, self.name)
+            format!("{} {}", self.ecosystem, self.path())
         }
+    }
+
+    /// Its name, and the first number of the versions it has: a module of Go has that
+    /// number at the end of its name from the second on (`github.com/caddyserver/caddy/v2`).
+    fn split(&self) -> (&str, Option<&str>) {
+        if self.ecosystem != "Go" || !self.name.contains('/') {
+            return (&self.name, None);
+        }
+        match self.name.rsplit_once("/v") {
+            Some((name, line)) if line.parse::<u32>().is_ok() => (name, Some(line)),
+            _ => (&self.name, Some("1")),
+        }
+    }
+
+    /// Its name without the number of a line of versions.
+    pub fn path(&self) -> &str {
+        self.split().0
+    }
+
+    /// The first number of its versions, when its name gives it. A module of Go without
+    /// one has 0 and 1.
+    pub fn line(&self) -> Option<&str> {
+        self.split().1
     }
 
     /// The last part of its name: what its tags may start with (`curl-8_10_0`).
     pub fn short(&self) -> &str {
-        self.name.rsplit('/').next().unwrap_or(&self.name)
+        self.path().rsplit('/').next().unwrap_or(&self.name)
     }
 
     /// The names it must be asked under. OSV tells `GNOME` from `gnome`, and has entries
@@ -166,6 +189,17 @@ fn parts(address: &str) -> Option<(String, &str)> {
 /// The repository an address is in: `https://github.com/curl/curl/releases/…` is in
 /// `github.com/curl/curl`.
 fn repository(address: &str) -> Option<Project> {
+    let name = spelled(address)?;
+    // GitHub does not tell capitals apart, OSV does: it has them all in small letters.
+    Some(Project::repository(&if name.starts_with("github.com/") {
+        name.to_lowercase()
+    } else {
+        name
+    }))
+}
+
+/// See [`repository`]: with the capitals of the address.
+fn spelled(address: &str) -> Option<String> {
     let (host, path) = parts(address)?;
     if !FORGES.contains(&host.as_str()) {
         return None;
@@ -191,12 +225,7 @@ fn repository(address: &str) -> Option<Project> {
     if !repository.contains('/') || repository.split('/').any(|name| name.starts_with('.')) {
         return None;
     }
-    // GitHub does not tell capitals apart, OSV does: it has them all in small letters.
-    Some(Project::repository(&if host == "github.com" {
-        format!("{host}/{}", repository.to_lowercase())
-    } else {
-        format!("{host}/{repository}")
-    }))
+    Some(format!("{host}/{repository}"))
 }
 
 /// `name-1.2.3.tar.gz` without its version.
@@ -270,6 +299,67 @@ fn by_host(address: &str) -> Vec<Project> {
     }
 }
 
+/// The highest number a module of Go is asked under. All are, so that the question does
+/// not tell which version is installed; none of the packages of Homebrew has more.
+const GO_LINES: u32 = 12;
+
+/// The modules of Go whose name is not the address of their repository, or that had
+/// another one.
+#[rustfmt::skip]
+const MODULES: &[(&str, &str)] = &[
+    ("github.com/chainguard-dev/apko", "chainguard.dev/apko"),
+    ("github.com/chainguard-dev/melange", "chainguard.dev/melange"),
+    ("github.com/dagucloud/dagu", "github.com/dagu-org/dagu"),
+    ("github.com/devspace-sh/devspace", "github.com/loft-sh/devspace"),
+    ("github.com/etcd-io/etcd", "go.etcd.io/etcd"),
+    ("github.com/filosottile/age", "filippo.io/age"),
+    ("github.com/go-gitea/gitea", "code.gitea.io/gitea"),
+    ("github.com/goshs-labs/goshs", "goshs.de/goshs"),
+    ("github.com/helm/helm", "helm.sh/helm"),
+    ("github.com/istio/istio", "istio.io/istio"),
+    ("github.com/kubernetes/kops", "k8s.io/kops"),
+    ("github.com/kubernetes/kubernetes", "k8s.io/kubernetes"),
+    ("github.com/kubernetes/minikube", "k8s.io/minikube"),
+    ("github.com/kubevela/kubevela", "github.com/oam-dev/kubevela"),
+    ("github.com/kubevirt/kubevirt", "kubevirt.io/kubevirt"),
+    ("github.com/meshery/meshery", "github.com/layer5io/meshery"),
+    ("github.com/miniflux/v2", "miniflux.app"),
+    ("github.com/moby/moby", "github.com/docker/docker"),
+    ("github.com/oras-project/oras", "oras.land/oras"),
+    ("github.com/podman-container-tools/podman", "github.com/containers/podman"),
+    ("github.com/protocolbuffers/protobuf-go", "google.golang.org/protobuf"),
+    ("github.com/velero-io/velero", "github.com/vmware-tanzu/velero"),
+    ("github.com/vitessio/vitess", "vitess.io/vitess"),
+    ("github.com/volcano-sh/volcano", "volcano.sh/volcano"),
+    ("github.com/woodpecker-ci/woodpecker", "go.woodpecker-ci.org/woodpecker"),
+];
+
+/// The modules of Go the repository of `addresses` may be: Go names them by their
+/// address, so nothing is guessed. One that does not exist has no entry.
+pub fn modules(name: &str, addresses: &[&str]) -> Vec<Project> {
+    let mut names: Vec<String> = Vec::new();
+    let name = name.split('@').next().unwrap_or(name);
+    if APART.contains(&name) || addresses.iter().any(|address| is_part(address)) {
+        return Vec::new();
+    }
+    let written = addresses.iter().find_map(|address| spelled(address));
+    if let Some(written) = written.filter(|name| name.starts_with("github.com/")) {
+        let small = written.to_lowercase();
+        let others = MODULES
+            .iter()
+            .filter(|(repository, _)| *repository == small);
+        names.extend(others.map(|(_, module)| (*module).to_owned()));
+        names.extend([written, small]);
+        names.dedup();
+    }
+    let mut found = Vec::new();
+    for name in names {
+        found.push(Project::new("Go", &name));
+        found.extend((2..=GO_LINES).map(|line| Project::new("Go", &format!("{name}/v{line}"))));
+    }
+    found
+}
+
 /// The projects `name` is the package of; empty when it is not known. `addresses` are
 /// those of its sources, then of its next version, then of its site: the first that is
 /// in a repository gives it.
@@ -313,12 +403,19 @@ pub fn projects(name: &str, addresses: &[&str]) -> Vec<Project> {
 ///
 /// Left out on purpose, because their entries would mislead: `openjdk` (versions
 /// written in several ways, `8u402` and `1.8.0`), `mysql` of Bitnami (it is MariaDB),
-/// `sqlite` of Bitnami (it leaves out since when).
-/// The crates are those whose own page on crates.io names the same repository.
+/// `sqlite` of Bitnami (it leaves out since when), `keydb` of Bitnami (the numbers are
+/// those of Redis).
+/// The crates are those whose own page on crates.io names the same repository. The names
+/// in the other registries come from the advisories that link to the repository.
 #[rustfmt::skip]
 const TABLE: &[(&str, &str)] = &[
+    ("activemq", "Bitnami:activemq"),
     ("alsa-lib", "github.com/alsa-project/alsa-lib"),
     ("aom", "aomedia.googlesource.com/aom"),
+    ("apache-spark", "PyPI:pyspark Bitnami:spark"),
+    ("appwrite", "npm:appwrite-cli"),
+    ("apr", "Bitnami:apr"),
+    ("apr-util", "Bitnami:apr-util"),
     ("arti", "crates.io:arti"),
     ("aspell", "github.com/gnuaspell/aspell"),
     ("avro-c", "github.com/apache/avro"),
@@ -330,93 +427,164 @@ const TABLE: &[(&str, &str)] = &[
     ("bingrep", "crates.io:bingrep"),
     ("binutils", "sourceware.org/git/binutils-gdb"),
     ("bluez", "github.com/bluez/bluez"),
+    ("boa", "crates.io:boa_engine"),
+    ("brotli", "PyPI:brotli Bitnami:brotli"),
     ("buffa", "crates.io:buffa"),
+    ("bun", "npm:bun"),
     ("cargo-component", "crates.io:cargo-component"),
     ("cargo-nextest", "crates.io:cargo-nextest"),
+    ("cassandra", "Bitnami:cassandra"),
     ("cfitsio", "github.com/heasarc/cfitsio"),
-    ("composer", "github.com/composer/composer"),
+    ("checkov", "Bitnami:checkov"),
+    ("cloudflare-quiche", "crates.io:quiche"),
+    ("composer", "github.com/composer/composer Bitnami:composer"),
     ("comrak", "crates.io:comrak"),
     ("coreutils", "github.com/coreutils/coreutils cgit.git.savannah.gnu.org/cgit/coreutils"),
+    ("cosign", "Bitnami:cosign"),
+    ("couchdb", "Bitnami:couchdb"),
+    ("crossplane", "Bitnami:crossplane"),
     ("dav1d", "code.videolan.org/videolan/dav1d"),
     ("deno", "crates.io:deno"),
     ("dnsmasq", "thekelleys.org.uk/dnsmasq"),
     ("dpkg", "git.dpkg.org/cgit/dpkg/dpkg"),
+    ("duckdb", "PyPI:duckdb"),
     ("e2fsprogs", "github.com/tytso/e2fsprogs"),
     ("elfutils", "sourceware.org/git/elfutils"),
+    ("envd", "PyPI:envd"),
+    ("envoy", "Bitnami:envoy"),
+    ("esbuild", "npm:esbuild"),
+    ("etcd", "Bitnami:etcd"),
     ("evtx", "crates.io:evtx"),
     ("exiftool", "github.com/exiftool/exiftool"),
     ("exim", "github.com/exim/exim"),
     ("eza", "crates.io:eza"),
     ("faac", "github.com/knik0/faac"),
     ("faad2", "github.com/knik0/faad2"),
-    ("fallow", "crates.io:fallow"),
+    ("fallow", "crates.io:fallow npm:fallow"),
     ("fetchmail", "gitlab.com/fetchmail/fetchmail"),
     ("flac", "github.com/xiph/flac"),
+    ("flawfinder", "PyPI:flawfinder"),
+    ("fluent-bit", "Bitnami:fluent-bit"),
     ("freetype", "gitlab.freedesktop.org/freetype/freetype github.com/freetype/freetype"),
     ("fuseki", "github.com/apache/jena"),
     ("gawk", "cgit.git.savannah.gnu.org/cgit/gawk"),
     ("gcc", "github.com/gcc-mirror/gcc"),
+    ("gdal", "PyPI:gdal Bitnami:gdal"),
     ("gdb", "sourceware.org/git/binutils-gdb"),
     ("git", "github.com/git/git Bitnami:git"),
     ("git-delta", "crates.io:git-delta"),
+    ("git-lfs", "Bitnami:git-lfs"),
+    ("gitea", "Bitnami:gitea"),
+    ("gitlab-runner", "Bitnami:gitlab-runner"),
     ("gitoxide", "crates.io:gitoxide"),
     ("glibc", "sourceware.org/git/glibc github.com/bminor/glibc"),
     ("gnupg", "github.com/gpg/gnupg git.gnupg.org/gnupg"),
     ("gnutls", "gitlab.com/gnutls/gnutls github.com/gnutls/gnutls"),
-    ("go", "github.com/golang/go Go:stdlib Go:toolchain"),
-    ("gradle", "github.com/gradle/gradle"),
+    ("go", "github.com/golang/go Go:stdlib Go:toolchain Bitnami:golang"),
+    ("gradle", "github.com/gradle/gradle Bitnami:gradle"),
+    ("grafana", "Bitnami:grafana"),
+    ("grafana-alloy", "Bitnami:grafana-alloy"),
     ("grin", "crates.io:grin"),
+    ("grpc", "PyPI:grpcio"),
+    ("hadoop", "Bitnami:hadoop"),
     ("haproxy", "github.com/haproxy/haproxy Bitnami:haproxy"),
+    ("helm", "Bitnami:helm"),
+    ("hermes-agent", "PyPI:hermes-agent"),
+    ("httpd", "Bitnami:apache"),
+    ("httpie", "PyPI:httpie"),
     ("hurl", "crates.io:hurl"),
     ("iperf3", "github.com/esnet/iperf"),
+    ("jenkins", "Bitnami:jenkins"),
+    ("jj", "crates.io:jj-cli"),
+    ("json-c", "Bitnami:json-c"),
+    ("json5", "npm:json5"),
+    ("jupyterlab", "Bitnami:jupyterlab"),
     ("jxl-oxide", "crates.io:jxl-oxide"),
-    ("kafka", "github.com/apache/kafka"),
+    ("kafka", "github.com/apache/kafka Bitnami:kafka"),
     ("krb5", "github.com/krb5/krb5"),
+    ("kustomize", "Bitnami:kustomize"),
+    ("kyverno", "Bitnami:kyverno"),
     ("ldns", "github.com/nlnetlabs/ldns"),
     ("libarchive", "github.com/libarchive/libarchive"),
     ("libgcrypt", "github.com/gpg/libgcrypt git.gnupg.org/libgcrypt"),
     ("libidn", "cgit.git.savannah.gnu.org/cgit/libidn"),
     ("libksba", "github.com/gpg/libksba"),
+    ("libmaxminddb", "Bitnami:libmaxminddb"),
+    ("libmemcached", "Bitnami:libmemcached"),
     ("libpng", "github.com/pnggroup/libpng"),
     ("libpq", "github.com/postgres/postgres Bitnami:postgresql"),
     ("librsvg", "crates.io:librsvg"),
     ("libssh", "git.libssh.org/projects/libssh"),
     ("libtasn1", "gitlab.com/gnutls/libtasn1"),
+    ("libtensorflow", "PyPI:tensorflow Bitnami:tensorflow"),
     ("libtiff", "gitlab.com/libtiff/libtiff"),
     ("libvorbis", "gitlab.xiph.org/xiph/vorbis github.com/xiph/vorbis"),
     ("libzip", "github.com/nih-at/libzip"),
+    ("lief", "PyPI:lief"),
+    ("lightgbm", "PyPI:lightgbm"),
     ("little-cms2", "github.com/mm2/little-cms"),
     ("lldpd", "github.com/lldpd/lldpd"),
+    ("logstash", "Bitnami:logstash"),
     ("lol-html", "crates.io:lol-html"),
     ("lua", "github.com/lua/lua Bitnami:lua"),
     ("mariadb", "github.com/mariadb/server Bitnami:mariadb"),
     ("mariadb-connector-c", "github.com/mariadb-corporation/mariadb-connector-c"),
+    ("maven", "Bitnami:maven"),
+    ("mcp-server-kubernetes", "npm:mcp-server-kubernetes"),
     ("mdbook", "crates.io:mdbook"),
+    ("memcached", "Bitnami:memcached"),
     ("miniserve", "crates.io:miniserve"),
     ("mise", "crates.io:mise"),
+    ("mlx", "PyPI:mlx"),
+    ("modsecurity", "Bitnami:modsecurity"),
     ("mosquitto", "github.com/eclipse-mosquitto/mosquitto github.com/eclipse/mosquitto"),
     ("mujs", "github.com/ccxvii/mujs"),
     ("mysql", "github.com/mysql/mysql-server"),
     ("mysql-client", "github.com/mysql/mysql-server"),
+    ("nanopb", "PyPI:nanopb"),
+    ("nats-server", "Bitnami:nats"),
     ("ncurses", "github.com/mirror/ncurses"),
+    ("neo4j", "Bitnami:neo4j"),
     ("nginx", "github.com/nginx/nginx Bitnami:nginx"),
+    ("nifi", "Bitnami:nifi"),
     ("nifi-toolkit", "github.com/apache/nifi"),
     ("nmap", "github.com/nmap/nmap"),
     ("node", "github.com/nodejs/node Bitnami:node"),
+    ("nono", "crates.io:nono-cli"),
     ("nsd", "github.com/nlnetlabs/nsd"),
+    ("onnx", "PyPI:onnx"),
+    ("open-babel", "PyPI:openbabel"),
+    ("openbao", "Bitnami:openbao"),
+    ("openblas", "Bitnami:openblas"),
+    ("opencode", "npm:opencode-ai"),
+    ("opencolorio", "PyPI:opencolorio"),
+    ("openexr", "PyPI:openexr"),
     ("openldap", "github.com/openldap/openldap git.openldap.org/openldap/openldap Bitnami:openldap"),
     ("openvpn", "github.com/openvpn/openvpn"),
+    ("oras", "Bitnami:oras"),
     ("ouch", "crates.io:ouch"),
+    ("percona-xtrabackup", "Bitnami:percona-xtrabackup"),
     ("perl", "github.com/perl/perl5"),
+    ("pgbouncer", "Bitnami:pgbouncer"),
     ("php", "github.com/php/php-src Bitnami:php"),
-    ("phpmyadmin", "github.com/phpmyadmin/phpmyadmin"),
+    ("phpmyadmin", "github.com/phpmyadmin/phpmyadmin Bitnami:phpmyadmin"),
+    ("pillow", "Bitnami:pillow"),
     ("pixman", "gitlab.freedesktop.org/pixman/pixman"),
+    ("pnpm", "npm:pnpm"),
+    ("postgis", "Bitnami:postgis"),
     ("postgresql", "github.com/postgres/postgres Bitnami:postgresql"),
+    ("powershell", "Bitnami:powershell"),
+    ("prometheus", "Bitnami:prometheus"),
+    ("protobuf", "Bitnami:protobuf"),
     ("python", "github.com/python/cpython Bitnami:python"),
+    ("pytorch", "PyPI:torch Bitnami:pytorch"),
     ("qtbase", "github.com/qt/qtbase code.qt.io/qt/qtbase"),
     ("qtsvg", "github.com/qt/qtsvg code.qt.io/qt/qtsvg"),
     ("quickjs", "github.com/bellard/quickjs"),
+    ("rabbitmq", "Bitnami:rabbitmq"),
+    ("rabbitmq-c", "Bitnami:rabbitmq-c"),
     ("rage", "crates.io:rage"),
+    ("rclone", "Bitnami:rclone"),
     ("redis", "github.com/redis/redis Bitnami:redis"),
     ("ripgrep", "crates.io:ripgrep"),
     ("rojo", "crates.io:rojo"),
@@ -427,7 +595,12 @@ const TABLE: &[(&str, &str)] = &[
     ("samba", "github.com/samba-team/samba gitlab.com/samba-team/samba"),
     ("sccache", "crates.io:sccache"),
     ("sd", "crates.io:sd"),
-    ("solr", "github.com/apache/solr"),
+    ("seaweedfs", "Bitnami:seaweedfs"),
+    ("semver", "npm:semver"),
+    ("sentencepiece", "PyPI:sentencepiece"),
+    ("serverless", "npm:serverless"),
+    ("sickchill", "PyPI:sickchill"),
+    ("solr", "github.com/apache/solr Bitnami:solr"),
     ("speex", "github.com/xiph/speex"),
     ("spytrap-adb", "crates.io:spytrap-adb"),
     ("sqlite", "github.com/sqlite/sqlite"),
@@ -436,21 +609,36 @@ const TABLE: &[(&str, &str)] = &[
     ("static-web-server", "crates.io:static-web-server"),
     ("subversion", "Bitnami:subversion"),
     ("suricata", "github.com/oisf/suricata"),
+    ("svgo", "npm:svgo"),
+    ("syncthing", "Bitnami:syncthing"),
     ("tika", "github.com/apache/tika"),
     ("tomcat", "github.com/apache/tomcat Bitnami:tomcat"),
     ("topgrade", "crates.io:topgrade"),
     ("tor", "gitlab.torproject.org/tpo/core/tor github.com/torproject/tor"),
-    ("uv", "crates.io:uv"),
+    ("ungit", "npm:ungit"),
+    ("unicorn", "PyPI:unicorn"),
+    ("unixodbc", "Bitnami:unixodbc"),
+    ("uutils-coreutils", "crates.io:coreutils"),
+    ("uv", "crates.io:uv PyPI:uv"),
     ("valkey", "github.com/valkey-io/valkey Bitnami:valkey"),
+    ("varnish", "Bitnami:varnish"),
+    ("vite-plus", "npm:vite-plus"),
     ("w3m", "github.com/tats/w3m"),
     ("wasmer", "crates.io:wasmer"),
     ("wasmtime", "crates.io:wasmtime"),
     ("webp", "chromium.googlesource.com/webm/libwebp github.com/webmproject/libwebp"),
     ("wget", "cgit.git.savannah.gnu.org/cgit/wget gitlab.com/gnuwget/wget git.savannah.gnu.org/git/wget http.git.savannah.gnu.org/git/wget"),
+    ("workerd", "npm:workerd"),
+    ("xgrammar", "PyPI:xgrammar"),
+    ("xrootd", "PyPI:xrootd"),
     ("yara-x", "crates.io:yara-x"),
+    ("yarn", "npm:yarn"),
+    ("yt-dlp", "PyPI:yt-dlp"),
     ("zeptoclaw", "crates.io:zeptoclaw"),
+    ("zizmor", "PyPI:zizmor"),
     ("zlib-rs", "crates.io:zlib-rs"),
     ("znc", "github.com/znc/znc"),
+    ("zookeeper", "Bitnami:zookeeper"),
     ("zsh", "github.com/zsh-users/zsh"),
 ];
 
@@ -779,5 +967,45 @@ mod tests {
         assert!(ffmpeg.contains(&"https://git.ffmpeg.org/ffmpeg".to_owned()));
         let crates = Project::new("crates.io", "ripgrep");
         assert_eq!(asked(&crates), ["ripgrep"]);
+    }
+
+    #[test]
+    fn a_program_of_go_is_asked_for_by_its_address() {
+        let names = |name: &str, address: &str| -> Vec<String> {
+            let modules = modules(name, &[address]);
+            modules.into_iter().map(|module| module.name).collect()
+        };
+        // No table has goreleaser: its module is named by its address, one a line.
+        let goreleaser = names("goreleaser", "https://github.com/goreleaser/goreleaser.git");
+        assert_eq!(goreleaser[0], "github.com/goreleaser/goreleaser");
+        for line in ["v2", "v12"] {
+            let module = format!("github.com/goreleaser/goreleaser/{line}");
+            assert!(goreleaser.contains(&module), "{line}: {goreleaser:?}");
+        }
+        // Names are kept as they are written: that is how the service has them.
+        let task = names(
+            "go-task",
+            "https://github.com/Masterminds/glide/archive/v1.zip",
+        );
+        assert!(task.contains(&"github.com/Masterminds/glide".to_owned()));
+        assert!(names("tool", "https://example.com/tool.tgz").is_empty());
+        // What `/v3` says is said of 3 alone, and without a number, of 0 and 1.
+        let line = |name: &str| Project::new("Go", name).line().map(str::to_owned);
+        assert_eq!(line("github.com/a/b/v3").as_deref(), Some("3"));
+        assert_eq!(line("github.com/a/b").as_deref(), Some("1"));
+        assert_eq!(Project::new("npm", "b").line(), None);
+    }
+
+    #[test]
+    fn a_program_in_a_registry_under_another_name_is_asked_for_there() {
+        let forge = |path: &str| format!("https://github.com/{path}/archive/v1.tar.gz");
+        for (name, path, expected) in [
+            ("bun", "oven-sh/bun", "npm bun"),
+            ("jj", "jj-vcs/jj", "crates.io jj-cli"),
+            ("pnpm", "pnpm/pnpm", "npm pnpm"),
+        ] {
+            let shown = shown(name, &[&forge(path)]);
+            assert!(shown.contains(&expected.to_owned()), "{name}: {shown:?}");
+        }
     }
 }

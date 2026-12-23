@@ -117,7 +117,9 @@ fn what_is_known_of_each_package_and_what_is_not() {
     let backdoor = &xz.vulnerabilities[0];
     assert_eq!(backdoor.id, "CVE-2024-3094");
     assert_eq!(backdoor.severity, Some(Severity::Critical));
-    assert!(backdoor.corrected_by_upgrade);
+    // "Up to 5.6.1": whether 5.8.1 has it is not said. What 5.8.1 corrects is.
+    assert_eq!(backdoor.corrected_by_upgrade, None);
+    assert_eq!(xz.vulnerabilities[1].corrected_by_upgrade, Some(true));
 
     // The service was told the names of public projects, and nothing else.
     let batch: Value = serde_json::from_str(&world.server.sent(BATCH)[0]).unwrap();
@@ -346,4 +348,37 @@ fn packages_of_ones_own_are_named_to_nobody() {
     assert_eq!(report.packages.len(), 1);
     assert_eq!(report.asked_at, None);
     assert_eq!(world.server.hits(BATCH), 1);
+}
+
+#[test]
+fn a_package_that_cannot_be_upgraded_is_said_to_stay() {
+    let (world, ferro) = World::new();
+    world.answers();
+    let retired = |date: &str| {
+        let retired = ferro_brew::Retired {
+            date: date.into(),
+            because: "is not maintained".into(),
+            replacement: None,
+        };
+        let xz = BrewFormula {
+            disabled: Some(retired),
+            source: "https://github.com/tukaani-project/xz/archive/v5.8.1.tar.gz".into(),
+            ..super::formula(&world.server, "xz", "5.8.1", &[])
+        };
+        publish(&ferro, vec![xz], &[]);
+        let packages = ferro.vulnerabilities(&[]).unwrap().packages;
+        packages.into_iter().find(|p| p.name == "xz").unwrap()
+    };
+    world
+        .server
+        .serve(BATCH, r#"{"results":[{"vulns":[{"id":"CVE-2024-3094"}]}]}"#);
+    let disabled = retired("2020-01-01");
+    let held = disabled.held.unwrap();
+    assert!(held.contains("disabled"), "{held}");
+    // The version is still told, and what is known of it.
+    assert_eq!(disabled.available.as_deref(), Some("5.8.1"));
+    // From a day to come, it can be installed, where the packages of Homebrew work.
+    if cfg!(target_os = "macos") || !missing_runtime().any() {
+        assert_eq!(retired("2999-01-01").held, None);
+    }
 }

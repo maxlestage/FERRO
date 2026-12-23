@@ -457,7 +457,7 @@ impl Ferro {
     }
 
     /// A plan, unless the policy refuses a package of it.
-    fn brew_allowed(&self, plan: Plan) -> Result<Plan, Error> {
+    pub(crate) fn brew_allowed(&self, plan: Plan) -> Result<Plan, Error> {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
             if let Some(reason) = self.brew_refusal(name, version) {

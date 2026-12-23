@@ -95,8 +95,8 @@ pub use taps::{
 pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};
 pub use vulns::{
-    Checked, Finding, HomebrewLooked, NotChecked, Severity, Source, Vulnerabilities,
-    VulnerabilityStatus,
+    Because, Checked, Finding, HomebrewLooked, NotChecked, OtherHomebrew, Reason, Severity, Source,
+    Unknown, Vulnerabilities, VulnerabilityStatus,
 };
 pub use watch::{Watch, WatchEvent};
 pub use why::{Tree, Why};

@@ -1,16 +1,17 @@
-//! An entry of OSV, reduced to what is needed: what it is about, and the versions of a
-//! project it is true of. Everything in it was written by others and came through the
-//! network: it is cleaned and shortened here, once, before it goes anywhere.
+//! An entry of OSV, reduced to what is needed: what it is about, and what it states of
+//! the versions of a project. Everything in it was written by others and came through the
+//! network: it is cleaned and shortened here, once, before it goes anywhere. Nothing is
+//! decided here (see `judge.rs`): what is stated is written down with who states it, and
+//! what is there but could not be read is written down too.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ferro_brew::version;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::bounds::{self, Nothing, Range, Said, Stop};
 use super::cvss;
+use super::judge::{End, Gap, Of, Start, Statement, Voice};
 use super::project::{GIT, Project, place};
 
 /// The ratings of a vulnerability, from the least severe.
@@ -47,233 +48,10 @@ impl Severity {
     }
 }
 
-/// Where a range of versions stops.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum End {
-    /// The first version without the vulnerability.
-    Fixed(String),
-    /// The last version with it.
-    Last(String),
-    /// The last branch with it, by its start: `6` for 6.0, 6.0.1 and 6.1.
-    Branch(String),
-    /// It is in every version since.
-    Never,
-}
-
-/// What a range is worth.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Worth {
-    /// The entry says it of the project.
-    Said,
-    /// The entry says it, but its bounds could not be tied to the versions of the
-    /// project: releases just out, or another product, or a mistake.
-    Untied,
-    /// Its end is not given: whether a version after its start has the vulnerability
-    /// is not said.
-    Open,
-    /// A part of it could not be read, or it may be about something else than the
-    /// project: nothing can be said of a version in it.
-    Unread,
-}
-
-/// A range of versions with the vulnerability.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub struct Span {
-    /// Its first version; `None`: since the beginning.
-    pub from: Option<String>,
-    pub until: End,
-    pub worth: Worth,
-}
-
-/// The number a version starts with.
-fn first(version: &str) -> &str {
-    let end = version.find(|c: char| !c.is_ascii_digit());
-    &version[..end.unwrap_or(version.len())]
-}
-
-/// Whether a version starts with a year (`2026.4.30`).
-fn is_dated(version: &str) -> bool {
-    matches!(first(version).parse(), Ok(1990..=2100)) && version.contains(['.', '-'])
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Place {
-    In,
-    Out,
-    /// The two are not written the same way.
-    Unsure,
-}
-
-/// `15` of `7.1.1-15`, `p1` of `9.8p1`: whether `version` is `base` and a number of
-/// patch or of packaging, which some entries leave out. `1.1.2` is not: it is another
-/// version than 1.1.
-fn is_patch_of(version: &str, base: &str) -> bool {
-    let Some(rest) = version.strip_prefix(base) else {
-        return false;
-    };
-    let cut = rest.strip_prefix(['-', '+', '~', '.']).unwrap_or(rest);
-    let words = ["patch", "post", "pl", "p", "r"];
-    let digits = match words.iter().find_map(|word| cut.strip_prefix(word)) {
-        Some(digits) => digits,
-        None if rest.starts_with(['-', '+', '~']) => cut,
-        None => return false,
-    };
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// Whether two versions written apart are the same: `1.0` and `1.0.0`.
-fn same(a: &str, b: &str) -> bool {
-    // Comparing is long, and some lists are of a thousand.
-    a.as_bytes().first() == b.as_bytes().first() && version::compare(a, b) == Ordering::Equal
-}
-
-/// Whether `version` is of the branch that starts with `start`.
-fn is_of_branch(version: &str, start: &str) -> bool {
-    let rest = version.strip_prefix(start);
-    rest.is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
-}
-
-impl Span {
-    fn unread() -> Span {
-        Span {
-            from: None,
-            until: End::Never,
-            worth: Worth::Unread,
-        }
-    }
-
-    /// Whether it tells since when: not when it is one version alone.
-    fn has_start(&self) -> bool {
-        let one = |from: &String| matches!(&self.until, End::Last(last) if last == from);
-        self.from.as_ref().is_some_and(|from| !one(from))
-    }
-
-    /// Whether it says all that `other` does, and more: the same end, and since when.
-    fn replaces(&self, other: &Span) -> bool {
-        let no_later = |a: &str, b: &str| version::compare(a, b) != Ordering::Greater;
-        self.worth == Worth::Said
-            && match (&self.from, &other.from) {
-                (Some(a), Some(b)) if other.until == End::Never => {
-                    a == b && self.until != End::Never
-                }
-                _ if other.until == End::Never || self.until != other.until => false,
-                (None, _) => true,
-                (Some(_), None) => self.has_start(),
-                (Some(a), Some(b)) => no_later(a, b),
-            }
-    }
-
-    fn place(&self, version: &str) -> Place {
-        let end = match &self.until {
-            End::Fixed(end) | End::Last(end) | End::Branch(end) => Some(end),
-            End::Never => None,
-        };
-        // A project that counted its builds and then gave versions: `1.2.0` is not
-        // before `8492`.
-        // Nor before a day: `0.22.4` and `2026.4.30`.
-        let other = |bound: &String| {
-            counted(bound) != counted(version) || (is_dated(bound) && !is_dated(version))
-        };
-        if self.from.iter().chain(end).any(other) {
-            return Place::Unsure;
-        }
-        let compare = |other: &str| version::compare(version, other);
-        if let Some(from) = &self.from
-            && compare(from) == Ordering::Less
-        {
-            return Place::Out;
-        }
-        let inside = match &self.until {
-            End::Fixed(fixed) => compare(fixed) == Ordering::Less,
-            End::Last(last) => {
-                let inside = compare(last) != Ordering::Greater;
-                if !inside && is_patch_of(version, last) {
-                    return Place::Unsure;
-                }
-                inside
-            }
-            End::Branch(start) => {
-                compare(start) != Ordering::Greater || is_of_branch(version, start)
-            }
-            End::Never => true,
-        };
-        // "Before 22.4.0", for 3.33: of the project, if it is, but of which branch?
-        let far = |end: &String| first(end) != first(version);
-        if inside && self.worth == Worth::Untied && self.from.is_none() && end.is_some_and(far) {
-            return Place::Unsure;
-        }
-        if inside { Place::In } else { Place::Out }
-    }
-}
-
-/// How many numbers two versions start with in common: 2 for `9.0.125` and `9.0.72`, 3
-/// for `1.3.9b` and `1.3.9g`.
-fn shared(a: &str, b: &str) -> usize {
-    let number = |part: &str| {
-        let digits = first(part).len();
-        let letters = &part[digits..];
-        let patch = letters.len() <= 2 && letters.bytes().all(|b| b.is_ascii_lowercase());
-        part[..if patch { digits } else { part.len() }].to_owned()
-    };
-    let same = |a: &str, b: &str| a == b || (!number(a).is_empty() && number(a) == number(b));
-    let (a, b) = (a.split(['.', '-']), b.split(['.', '-']));
-    a.zip(b).take_while(|(a, b)| same(a, b)).count()
-}
-
-/// What the entries about a vulnerability say of the ends of the branches.
-struct Ends<'a> {
-    /// The corrections of all of them.
-    all: &'a [&'a String],
-    /// Those of the entry that is read.
-    own: Vec<&'a String>,
-    /// The last versions concerned it gives, as ends of ranges.
-    last: Vec<&'a String>,
-}
-
-/// Many ranges say "all before 10.1.6", and leave out that 9.0.72 corrected it too for
-/// those who stay with 9.0: such a correction, when an entry has it, is the one that
-/// counts for 9.0.125. Not for 9.1.0, which may have come out before it. Others say
-/// "all since 0.5.33" next to the corrections of the last two branches, or "up to
-/// 8.0.39" and "up to 8.4.2": only what the same entry says counts for these.
-fn corrected_in_its_branch(span: &Span, version: &str, ends: &Ends<'_>) -> bool {
-    let branch = version.split(['.', '-']).count() - 1;
-    let after = |ends: &[&String], least: usize, order: Ordering| {
-        ends.iter()
-            .any(|end| shared(end, version) >= least && version::compare(version, end) >= order)
-    };
-    match &span.until {
-        End::Fixed(end) | End::Last(end) if span.from.is_none() => {
-            let least = branch.max(shared(end, version) + 1);
-            let fixed =
-                matches!(span.until, End::Fixed(_)) && after(ends.all, least, Ordering::Equal);
-            fixed
-                || after(&ends.own, least, Ordering::Equal)
-                || after(&ends.last, least, Ordering::Greater)
-        }
-        End::Never => branch > 0 && after(&ends.own, branch, Ordering::Equal),
-        _ => false,
-    }
-}
-
-/// What an entry says of a version, from what weighs the most when several entries are
-/// about the same vulnerability.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Verdict {
-    Affected,
-    /// Only a test robot says so, with a list of versions nobody has looked at.
-    Doubtful,
-    /// A part of it that may be about this version could not be read or compared.
-    Unknown,
-    /// It was read whole, and is not about this version.
-    Clear,
-    /// It gives no version to compare: commits only, or a start without an end.
-    Silent,
-}
-
-/// More than any entry has; what is left out is said to be unread.
-const MOST_SPANS: usize = 5000;
+/// More statements than any entry has; what is left out is said not to be read.
+const MOST_STATEMENTS: usize = 5000;
+/// How many other names of an entry are kept.
+const MOST_NAMES: usize = 50;
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Entry {
@@ -283,7 +61,15 @@ pub struct Entry {
     pub severity: Option<Severity>,
     /// The vectors it is rated with (`CVSS:3.1/AV:N/…`).
     pub vectors: Vec<String>,
-    pub spans: Vec<Span>,
+    /// What it states of the versions of the project.
+    pub statements: Vec<Statement>,
+    /// What it states of them and could not be read.
+    pub gaps: Vec<(Voice, Gap)>,
+    /// The ranges it gives of other products and systems: the versions it lists may come
+    /// from these.
+    pub foreign: Vec<Statement>,
+    /// Whether it names the commit of a correction.
+    pub commits: bool,
     /// The versions it lists, one a line: some list a thousand.
     pub versions: String,
     /// Those of a part of the project with its own numbers, perhaps.
@@ -346,21 +132,52 @@ fn identifier(text: &str) -> Option<String> {
     fits.then(|| text.to_owned())
 }
 
-/// Whether a version is one number that counts builds or days (`8492`, `20160923`).
-fn counted(version: &str) -> bool {
-    version.len() > 3 && version.bytes().all(|b| b.is_ascii_digit())
+/// Who the entries of a database speak for. Those of GitHub (GHSA) are written by the
+/// project, or checked by GitHub with the registry the package comes from.
+fn voice_of(id: &str, project: &Project) -> Voice {
+    let kind = id.split('-').next().unwrap_or_default();
+    match kind {
+        "GHSA" | "CURL" | "PSF" | "EEF" | "OSEC" => Voice::Project,
+        // Bitnami writes the ranges of the NIST again, for the versions it packages.
+        "BIT" => Voice::Nvd,
+        // The library and the tools of Go are those of the people who keep the list.
+        "GO" if matches!(project.name.as_str(), "stdlib" | "toolchain") => Voice::Project,
+        _ => Voice::Advisory,
+    }
 }
 
-/// The ranges found in an entry about a project.
+/// The authorities that number the vulnerabilities of their own programs, and of those
+/// alone: what they write of the versions is the word of the project. `GitHub_M` writes
+/// what the project published on GitHub. An authority that is not here is somebody else.
+#[rustfmt::skip]
+const OWN_NAMES: &[&str] = &[
+    "DSF", "Docker", "EEF", "Gitea", "GitHub_M", "Go", "GRAFANA", "HDFG", "HashiCorp", "Kong",
+    "Linaro", "Mattermost", "OpenVPN", "PSF", "PostgreSQL", "Tcpdump", "Tigera", "Vim",
+    "apache", "chainguard", "curl", "elastic", "f5", "glibc", "harborist", "kubernetes",
+    "mongodb", "openssl", "php", "wolfSSL",
+];
+
+/// Who says it and of what, for the ranges that are read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct By {
+    voice: Voice,
+    of: Of,
+    /// Whether a range without an end is in every version since: true in the registries
+    /// of languages; elsewhere, nobody wrote the correction.
+    endless: bool,
+}
+
+/// What an entry says about a project.
 struct Found<'a> {
     /// What its tags may start with, and the names it goes by.
     project: &'a str,
     names: Vec<String>,
-    spans: BTreeSet<Span>,
-    /// Bounds that are commits: the list of versions says what they come to.
+    /// The first number of its versions, when its name gives it (`/v3` in Go).
+    line: Option<&'a str>,
+    statements: BTreeSet<Statement>,
+    foreign: BTreeSet<Statement>,
+    gaps: BTreeSet<(Voice, Gap)>,
     commits: bool,
-    /// Whether some name something else than the project.
-    others: bool,
     /// Versions OSV lists because it took a sentence for one: 2.11.15 of `< 2.11.15`.
     misread: BTreeSet<String>,
 }
@@ -368,17 +185,58 @@ struct Found<'a> {
 type Events = Vec<BTreeMap<String, Value>>;
 
 impl Found<'_> {
-    fn add(&mut self, from: Option<String>, until: End, worth: Worth) {
-        if self.spans.len() >= MOST_SPANS {
-            self.spans.insert(Span::unread());
-            return;
+    /// Something was there and is not understood.
+    fn gap(&mut self, by: By, gap: Gap) {
+        // Of something else, it takes nothing from what is known of the project.
+        if by.of != Of::Another {
+            self.gaps.insert((by.voice, gap));
         }
-        self.spans.insert(Span { from, until, worth });
     }
 
-    /// The ranges a list of events draws, each worth `worth` at most, or `open` when it
-    /// has no end.
-    fn events(&mut self, events: &Events, worth: Worth, open: Worth) {
+    fn add(&mut self, from: Start, until: End, by: By) {
+        // A module without a number may have versions from 2 on, of before the numbers.
+        let is_later = |bound: Option<&str>| {
+            let first = bound.and_then(|b| b.split('.').next()?.parse::<u64>().ok());
+            first.is_some_and(|first| first > 1)
+        };
+        let start = match &from {
+            Start::At(start) => Some(start.as_str()),
+            _ => None,
+        };
+        let whole = self.line == Some("1") && (is_later(start) || is_later(until.version()));
+        let line = self.line.filter(|_| !whole).map(str::to_owned);
+        // It goes on, or ends, in the module with a number.
+        let until = match until {
+            End::Never if whole => End::Open,
+            until => until,
+        };
+        let statement = Statement {
+            from,
+            until,
+            voice: by.voice,
+            of: by.of,
+            line,
+        };
+        if statement.has_suffix() {
+            // `2.45.1-5.el9` is numbered by a distribution, not by the project.
+            return;
+        }
+        if statement.is_impossible() {
+            return self.gap(by, Gap::Impossible);
+        }
+        if self.statements.len() + self.foreign.len() >= MOST_STATEMENTS {
+            self.gaps.insert((by.voice, Gap::TooMany));
+            return;
+        }
+        if by.of == Of::Another {
+            self.foreign.insert(statement);
+        } else {
+            self.statements.insert(statement);
+        }
+    }
+
+    /// The ranges a list of events draws.
+    fn events(&mut self, events: &Events, by: By) {
         let mut start: Option<&str> = None;
         for event in events {
             for (kind, text) in event {
@@ -389,21 +247,21 @@ impl Found<'_> {
                     _ => continue,
                 };
                 let Some(text) = text.as_str() else {
-                    self.spans.insert(Span::unread());
+                    self.gap(by, Gap::NotUnderstood);
                     continue;
                 };
                 match end {
                     None => {
                         if let Some(start) = start.replace(text) {
-                            self.since(start, worth, open);
+                            self.since(start, by);
                         }
                     }
-                    Some(fixed) => self.pair(start.take(), text, fixed, worth),
+                    Some(fixed) => self.pair(start.take(), text, fixed, by),
                 }
             }
         }
         if let Some(start) = start {
-            self.since(start, worth, open);
+            self.since(start, by);
         }
     }
 
@@ -411,82 +269,65 @@ impl Found<'_> {
         bounds::read(text, self.project, &self.names)
     }
 
-    /// What a range is worth, whether it is of the project or names something else.
-    fn of_ours(&mut self, ours: bool, worth: Worth) -> Worth {
-        self.others |= !ours;
-        if ours { worth } else { Worth::Unread }
-    }
-
     /// A range without an end.
-    fn since(&mut self, start: &str, worth: Worth, open: Worth) {
+    fn since(&mut self, start: &str, by: By) {
         if bounds::is_of_another(start, self.project) {
             return;
         }
+        let until = if by.endless { End::Never } else { End::Open };
         match self.start(start) {
-            Some(Ok(from)) => self.add(from, End::Never, worth.max(open)),
-            Some(Err(())) => self.add(None, End::Never, Worth::Unread),
-            None => self.commits = true,
+            Ok(from) => self.add(from, until, by),
+            Err(gap) => self.gap(by, gap),
         }
     }
 
-    /// The version a range starts with. `None`: a commit.
-    fn start(&self, text: &str) -> Option<Result<Option<String>, ()>> {
-        Some(match self.read(text) {
-            Said::Commit => return None,
-            Said::Nothing(_) => Ok(None),
+    /// The version a range starts with.
+    fn start(&self, text: &str) -> Result<Start, Gap> {
+        match self.read(text) {
+            Said::Commit => Err(Gap::Commit),
+            // "8.4.3 and prior": that it is all of them is not said.
+            Said::Nothing(Nothing::Any) => Ok(Start::Unsaid),
+            Said::Nothing(_) => Ok(Start::Beginning),
             Said::Ranges { ranges, ours: true } => match ranges.as_slice() {
                 [Range::Exactly(from) | Range::Since(from) | Range::Branch(from)] => {
-                    Ok(Some(from.clone()))
+                    Ok(Start::At(from.clone()))
                 }
-                _ => Err(()),
+                _ => Err(Gap::NotUnderstood),
             },
-            Said::Ranges { ours: false, .. } | Said::NotUnderstood => Err(()),
-        })
+            Said::Ranges { ours: false, .. } | Said::NotUnderstood => Err(Gap::NotUnderstood),
+        }
     }
 
-    fn pair(&mut self, start: Option<&str>, end: &str, fixed: bool, worth: Worth) {
+    fn pair(&mut self, start: Option<&str>, end: &str, fixed: bool, by: By) {
         let other = |text: &str| bounds::is_of_another(text, self.project);
         if other(end) || start.is_some_and(other) {
             return;
         }
         // "1.24.14, <=" is up to that version.
         if let (Some(last), "<=" | "<") = (start, end.trim()) {
-            return self.pair(None, last, end.trim() == "<", worth);
+            return self.pair(None, last, end.trim() == "<", by);
         }
         // One text given as both ends is a whole sentence: `<= 2.5.3`.
         if start == Some(end) && !fixed {
-            return self.sentence(end, worth);
+            return self.sentence(end, by);
         }
-        let from = match start.map_or(Some(Ok(None)), |start| self.start(start)) {
-            Some(from) => from,
-            None => {
-                self.commits = true;
-                if self.read(end) != Said::Commit {
-                    self.add(None, End::Never, Worth::Unread);
-                }
-                return;
-            }
-        };
-        let (from, worth) = match from {
-            Ok(from) => (from, worth),
-            Err(()) => (None, Worth::Unread),
+        let from = match start.map_or(Ok(Start::Unsaid), |start| self.start(start)) {
+            Ok(from) => from,
+            Err(gap) => return self.gap(by, gap),
         };
         match self.read(end) {
-            Said::Commit => {
-                self.commits = true;
-                if from.is_some() {
-                    self.add(from, End::Never, Worth::Unread);
-                }
+            Said::Commit => self.gap(by, Gap::Commit),
+            Said::Nothing(Nothing::Any) => self.add(from, End::Never, by),
+            // "2.1 and later, corrected in 0" has no correction.
+            Said::Nothing(Nothing::Zero) if fixed && matches!(from, Start::At(_)) => {
+                let known = by.endless || by.voice >= Voice::Advisory;
+                self.add(from, if known { End::Never } else { End::Open }, by);
             }
-            Said::Nothing(Nothing::Any) => self.add(from, End::Never, worth),
-            // "2.1 and later, corrected in 0" has no correction; "all up to 0" says
-            // that no version was given.
-            Said::Nothing(Nothing::Zero) if fixed && from.is_some() => {
-                self.add(from, End::Never, worth);
-            }
-            Said::Nothing(_) | Said::NotUnderstood => self.add(from, End::Never, Worth::Unread),
+            // "All up to 0" says that no version was given.
+            Said::Nothing(_) => {}
+            Said::NotUnderstood => self.gap(by, Gap::NotUnderstood),
             Said::Ranges { ranges, ours } => {
-                let worth = self.of_ours(ours, worth);
+                let by = of_ours(by, ours);
                 for range in ranges {
                     let until = match range {
                         Range::Exactly(end) | Range::Branch(end) if fixed => End::Fixed(end),
@@ -495,52 +336,60 @@ impl Found<'_> {
                         Range::Between(None, Stop::Before(end)) => End::Fixed(end),
                         Range::Between(None, Stop::At(end)) => End::Last(end),
                         Range::Between(Some(_), _) | Range::Since(_) => {
-                            self.add(None, End::Never, Worth::Unread);
+                            self.gap(by, Gap::NotUnderstood);
                             continue;
                         }
                     };
-                    self.add(from.clone(), until, worth);
+                    self.add(from.clone(), until, by);
                 }
             }
         }
     }
 
-    fn sentence(&mut self, text: &str, worth: Worth) {
+    fn sentence(&mut self, text: &str, by: By) {
         let (ranges, ours) = match self.read(text) {
-            Said::Commit => {
-                self.commits = true;
-                return;
-            }
-            Said::Nothing(_) | Said::NotUnderstood => {
-                return self.add(None, End::Never, Worth::Unread);
-            }
+            Said::Commit => return self.gap(by, Gap::Commit),
+            // Words, and no version: nothing is stated.
+            Said::Nothing(_) => return,
+            Said::NotUnderstood => return self.gap(by, Gap::NotUnderstood),
             Said::Ranges { ranges, ours } => (ranges, ours),
         };
-        let worth = self.of_ours(ours, worth);
+        let by = of_ours(by, ours);
         if !matches!(ranges.as_slice(), [Range::Exactly(_)]) {
             let words = text.split([' ', ',', ';', '(', ')', '<', '>', '=']);
             let words = words.filter_map(|word| bounds::plain(word, self.project));
             self.misread.extend(words);
         }
+        let since = |from: Option<String>| from.map_or(Start::Unsaid, Start::At);
         for range in ranges {
             match range {
                 Range::Exactly(version) => {
-                    self.add(Some(version.clone()), End::Last(version), worth);
+                    self.add(Start::At(version.clone()), End::Last(version), by);
                 }
-                Range::Branch(start) => self.add(Some(start.clone()), End::Branch(start), worth),
-                Range::Between(from, Stop::Before(end)) => self.add(from, End::Fixed(end), worth),
-                Range::Between(from, Stop::At(end)) => self.add(from, End::Last(end), worth),
-                Range::Since(from) => self.add(Some(from), End::Never, worth.max(Worth::Open)),
+                Range::Branch(start) => {
+                    self.add(Start::At(start.clone()), End::Branch(start), by);
+                }
+                Range::Between(from, Stop::Before(end)) => {
+                    self.add(since(from), End::Fixed(end), by);
+                }
+                Range::Between(from, Stop::At(end)) => self.add(since(from), End::Last(end), by),
+                Range::Since(from) => self.add(Start::At(from), End::Open, by),
             }
         }
     }
 
     /// What was read in the text of an entry: a list of events, each list with where it
-    /// was read, or of an older form, the events themselves.
-    fn extracted(&mut self, lists: &Value, mut worth: impl FnMut(&Value) -> Option<Worth>) {
+    /// was read, or of an older form, the events themselves. `whose` says of a list who
+    /// states it, and of what.
+    fn extracted(&mut self, lists: &Value, own: bool, whose: impl Fn(&Value) -> Of) {
+        let unknown = By {
+            voice: Voice::Nvd,
+            of: whose(&Value::Null),
+            endless: false,
+        };
         let Some(lists) = lists.as_array() else {
             if !lists.is_null() {
-                self.spans.insert(Span::unread());
+                self.gap(unknown, Gap::NotUnderstood);
             }
             return;
         };
@@ -549,35 +398,68 @@ impl Found<'_> {
             if list.get("range").is_none() {
                 match Events::deserialize(&Value::Array(vec![list.clone()])) {
                     Ok(event) => bare.extend(event),
-                    Err(_) => drop(self.spans.insert(Span::unread())),
+                    Err(_) => self.gap(unknown, Gap::NotUnderstood),
                 }
                 continue;
             }
             let source = list["source"].as_str().unwrap_or_default();
+            let strategy = list["strategy"].as_str().unwrap_or_default();
             // What it links to is not always the correction; and the packages of a
             // distribution have numbers of their own.
-            if source.starts_with("REFERENCES_") || list["strategy"] == "InverseAffectedRanges" {
+            if source.starts_with("REFERENCES_") {
+                self.commits = true;
                 continue;
             }
-            let Some(worth) = worth(list) else {
+            if strategy == "InverseAffectedRanges" {
                 continue;
+            }
+            let voice =
+                match source {
+                    "DESCRIPTION" => Voice::Text,
+                    _ if strategy == "VersionTextExtraction" => Voice::Text,
+                    _ if source.starts_with("CPE_FIELD") || source.starts_with("AFFECTED") => {
+                        if own { Voice::Project } else { Voice::Advisory }
+                    }
+                    _ => Voice::Nvd,
+                };
+            let by = By {
+                voice,
+                of: whose(list),
+                endless: false,
             };
             match Events::deserialize(&list["range"]) {
-                Ok(events) => self.events(&events, worth, Worth::Open),
-                Err(_) => drop(self.spans.insert(Span::unread())),
+                // The numbers in a story are of anything: `introduced: 3`, for S3.
+                Ok(mut events) if source == "DESCRIPTION" => {
+                    let is_version = |event: &BTreeMap<String, Value>| {
+                        let mut texts = event.values().filter_map(Value::as_str);
+                        texts.any(|text| text.contains('.'))
+                    };
+                    events.retain(is_version);
+                    if events.iter().any(|event| !event.contains_key("introduced")) {
+                        self.events(&events, by);
+                    }
+                }
+                Ok(events) => self.events(&events, by),
+                Err(_) => self.gap(by, Gap::NotUnderstood),
             }
         }
-        if let Some(worth) = worth(&Value::Null) {
-            self.events(&bare, worth, Worth::Open);
-        }
+        self.events(&bare, unknown);
     }
+}
+
+/// Of the project, unless the text names something else (`cranelift-codegen: < 0.93.1`).
+fn of_ours(by: By, ours: bool) -> By {
+    let of = if ours { by.of } else { by.of.max(Of::Unsure) };
+    By { of, ..by }
 }
 
 /// What a CPE names (`cpe:2.3:a:openbsd:openssh:9.8:…`): `a` for a program, its vendor
 /// and its name.
-fn product(cpe: &str) -> Option<(&str, &str, &str)> {
+fn product(cpe: &str) -> Option<(&str, &str)> {
     let mut parts = cpe.strip_prefix("cpe:2.3:")?.split(':');
-    Some((parts.next()?, parts.next()?, parts.next()?))
+    let kind = parts.next()?;
+    let _vendor = parts.next()?;
+    Some((kind, parts.next()?))
 }
 
 fn compact(name: &str) -> String {
@@ -585,45 +467,22 @@ fn compact(name: &str) -> String {
     letters.flat_map(char::to_lowercase).collect()
 }
 
-/// What a range OSV read in an entry, and could not tie to a repository, is worth for
-/// the project: `None` when it names something else. `cpes` are the names it was found
-/// under, `resolved` those of the ranges that were tied to the project.
-fn unresolved(
-    cpes: &Value,
-    resolved: &BTreeSet<(String, String)>,
-    names: &[String],
-    alone: bool,
-) -> Option<Worth> {
-    let cpes: Vec<(&str, &str, &str)> = cpes
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|cpe| product(cpe.as_str()?))
-        .collect();
+/// Whether the names OSV found a range under are the one of the project. The service
+/// files under a repository what an entry says of every system it is in.
+fn named(cpes: &[&str], names: &[String]) -> Of {
     let is_near = |name: &str| bounds::names(name).iter().any(|word| names.contains(word));
-    if cpes.is_empty() {
-        // The record is about one project, or it cannot be told which one this is of: a
-        // tool for Kubernetes is filed under its repository.
-        let other = !resolved.is_empty() && !resolved.iter().any(|(_, name)| is_near(name));
-        return Some(if alone && !other {
-            Worth::Untied
-        } else {
-            Worth::Unread
+    let mut of = Of::Another;
+    for cpe in cpes {
+        of = of.min(match product(cpe) {
+            Some((_, name)) if names.iter().any(|ours| compact(ours) == compact(name)) => {
+                Of::Project
+            }
+            Some(("a", name)) if is_near(name) => Of::Unsure,
+            Some(_) => Of::Another,
+            None => Of::Unsure,
         });
     }
-    let is_ours = |(_, vendor, name): &(&str, &str, &str)| {
-        let name = compact(name);
-        resolved
-            .iter()
-            .any(|(v, n)| v == vendor && compact(n) == name)
-            || names.iter().any(|ours| compact(ours) == name)
-    };
-    if cpes.iter().any(is_ours) {
-        Some(Worth::Untied)
-    } else {
-        let near = |(part, _, name): &(&str, &str, &str)| *part == "a" && is_near(name);
-        cpes.iter().any(near).then_some(Worth::Unread)
-    }
+    of
 }
 
 // The format of OSV: https://ossf.github.io/osv-schema/. Only what is used.
@@ -717,22 +576,33 @@ impl Entry {
         let short = project.short();
         let mut found = Found {
             project: short,
-            names: bounds::names(&project.name),
-            spans: BTreeSet::new(),
+            names: bounds::names(project.path()),
+            line: project.line(),
+            statements: BTreeSet::new(),
+            foreign: BTreeSet::new(),
+            gaps: BTreeSet::new(),
             commits: false,
-            others: false,
             misread: BTreeSet::new(),
         };
+        let names = found.names.clone();
         // Whether every repository of the entry is this one.
         let alone = raw
             .affected
             .iter()
             .flat_map(|affected| &affected.ranges)
             .all(|range| range.r#type != "GIT" || is_ours(range));
+        let specific = raw.database_specific.as_ref().unwrap_or(&Value::Null);
+        let own = specific["cna_assigner"]
+            .as_str()
+            .is_some_and(|name| OWN_NAMES.contains(&name));
+        let registered = By {
+            voice: voice_of(&id, project),
+            of: Of::Project,
+            // Those of Bitnami are often those of a correction nobody noted, and so are
+            // those a program added to the list of Go.
+            endless: project.ecosystem != "Bitnami" && specific["review_status"] != "UNREVIEWED",
+        };
         let (mut listed, mut others) = (BTreeSet::new(), BTreeSet::new());
-        // Whether some of the versions listed are surely of the project.
-        let mut tagged = false;
-        let mut resolved = BTreeSet::new();
         let mut about = false;
         let mut ratings = vec![raw.database_specific.as_ref()];
         let mut vectors: Vec<&RawSeverity> = raw.severity.iter().collect();
@@ -742,11 +612,10 @@ impl Entry {
             } else {
                 Vec::new()
             };
-            let named = affected
-                .package
-                .as_ref()
+            let package = affected.package.as_ref();
+            let is_named = package
                 .is_some_and(|package| !git && project.is(&package.ecosystem, &package.name));
-            if ours.is_empty() && !named {
+            if ours.is_empty() && !is_named {
                 continue;
             }
             about = true;
@@ -754,17 +623,14 @@ impl Entry {
             let specific = affected.database_specific.as_ref();
             ratings.push(specific);
             vectors.extend(&affected.severity);
-            // The ranges that never end are true in the registries of languages; those
-            // of Bitnami are often those of a correction nobody noted.
-            let open = if project.ecosystem == "Bitnami" {
-                Worth::Open
-            } else {
-                Worth::Said
-            };
+            // A library for Python made from this repository may have its own numbers.
+            let apart = git && package.is_some_and(|p| !names.contains(&p.name.to_lowercase()));
+            let registered = of_ours(registered, !apart);
             // GitHub writes there the end of those that nothing corrects.
             let known = specific.and_then(|s| s["last_known_affected_version_range"].as_str());
             for range in &affected.ranges {
                 if range.r#type == "GIT" {
+                    found.commits = true;
                     continue;
                 }
                 let mut events = range.events.clone();
@@ -777,53 +643,47 @@ impl Entry {
                     let end = BTreeMap::from([("last_affected".to_owned(), known.into())]);
                     events.push(end);
                 }
-                found.events(&events, Worth::Said, open);
+                found.events(&events, registered);
             }
             // For a repository, what OSV read in the text of the entry.
             for range in ours {
                 let more = range.database_specific.as_ref().unwrap_or(&Value::Null);
-                let said = if project.is_line_of(&place(&range.repo)) {
-                    Worth::Said
+                let tied = if project.is_line_of(&place(&range.repo)) {
+                    Of::Project
                 } else {
-                    Worth::Untied
+                    Of::Untied
                 };
-                found.extracted(&more["extracted_events"], |list| {
+                found.extracted(&more["extracted_events"], own, |list| {
                     let cpe = list.get("cpe").or(more.get("cpe"));
-                    let cpe = cpe.and_then(Value::as_str).unwrap_or_default();
-                    if let Some(("a", vendor, name)) = product(cpe) {
-                        resolved.insert((vendor.to_owned(), name.to_owned()));
+                    match cpe.and_then(Value::as_str) {
+                        Some(cpe) => tied.max(named(&[cpe], &names)),
+                        None => tied,
                     }
-                    // The versions of a system it is in are not its own.
-                    (!cpe.starts_with("cpe:2.3:o:")).then_some(said)
                 });
                 // Older entries do not say where they read these: of other products too.
-                let worth = if affected.versions.is_empty() {
-                    Worth::Said
-                } else {
-                    Worth::Unread
-                };
                 if let Ok(events) = Events::deserialize(&more["versions"]) {
-                    found.events(&events, worth, Worth::Open);
-                }
-                // A range of commits without an end is in every version since.
-                let ends =
-                    |event: &BTreeMap<String, Value>| event.keys().any(|kind| kind != "introduced");
-                if found.spans.is_empty()
-                    && !range.events.is_empty()
-                    && !range.events.iter().any(ends)
-                {
-                    found.add(None, End::Never, Worth::Open);
+                    let by = By {
+                        voice: Voice::Nvd,
+                        of: tied.max(if affected.versions.is_empty() {
+                            Of::Project
+                        } else {
+                            Of::Unsure
+                        }),
+                        endless: false,
+                    };
+                    found.events(&events, by);
                 }
             }
-            if let Some(specific) = specific {
-                for left in specific["unresolved_ranges"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                {
+            if let Some(left) = specific.and_then(|s| s["unresolved_ranges"].as_array()) {
+                for left in left {
                     // Of this entry, or of a system it is in: it is not said.
                     if let Ok(events) = Events::deserialize(&left["events"]) {
-                        found.events(&events, Worth::Unread, Worth::Unread);
+                        let by = By {
+                            voice: Voice::Nvd,
+                            of: Of::Unsure,
+                            endless: false,
+                        };
+                        found.events(&events, by);
                     }
                 }
             }
@@ -837,7 +697,7 @@ impl Entry {
                 let named = text
                     .get(..short.len())
                     .is_some_and(|start| start.eq_ignore_ascii_case(short));
-                if mixed && !named {
+                if (mixed || apart) && !named {
                     if let Some(version) = bounds::plain(text, short) {
                         others.insert(version);
                     }
@@ -847,9 +707,9 @@ impl Entry {
                 if text.contains([' ', '<', '>', '=']) {
                     continue;
                 }
-                match bounds::of_tag(text, short, &found.names) {
-                    Some(Ok(version)) if version != "0" => tagged |= listed.insert(version),
-                    Some(Err(version)) => tagged |= others.insert(version),
+                match bounds::of_tag(text, short, &names) {
+                    Some(Ok(version)) if version != "0" => drop(listed.insert(version)),
+                    Some(Err(version)) => drop(others.insert(version)),
                     _ => {}
                 }
             }
@@ -858,73 +718,38 @@ impl Entry {
             return Reading::Elsewhere;
         }
         // What OSV read and could not tie to a tag: releases just out, among others.
-        let specific = raw.database_specific.as_ref().unwrap_or(&Value::Null);
-        for left in specific["unresolved_ranges"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|_| git)
-        {
-            let Some(worth) = unresolved(&left["cpes"], &resolved, &found.names, alone) else {
-                continue;
-            };
-            let mut more = Found {
-                project: short,
-                names: found.names.clone(),
-                spans: BTreeSet::new(),
-                commits: false,
-                others: false,
-                misread: BTreeSet::new(),
-            };
-            let empty = Vec::new();
-            let lists = left["extracted_events"].as_array().unwrap_or(&empty);
-            // Events that are not in lists go together.
-            let whole = lists.iter().all(|list| list.get("range").is_some());
-            for list in lists.chunks(if whole { 1 } else { lists.len() }) {
-                more.spans.clear();
-                more.extracted(&Value::Array(list.to_vec()), |_| Some(worth));
-                // The numbers in a story are of anything.
-                let told = found.spans.iter().any(|span| span.worth == Worth::Said);
-                if list[0]["source"] == "DESCRIPTION" {
-                    if told {
-                        continue;
-                    }
-                    more.spans.retain(|span| match &span.until {
-                        End::Fixed(end) | End::Last(end) => end.contains('.'),
-                        End::Branch(_) => true,
-                        End::Never => false,
-                    });
+        // Unless it is written by the maker of another program: a tool for Kubernetes is
+        // filed under Kubernetes.
+        let alone = alone && !(own && found.statements.is_empty() && !found.foreign.is_empty());
+        let empty = Vec::new();
+        let left = specific["unresolved_ranges"].as_array().unwrap_or(&empty);
+        let is_sentence = |list: &Value| list["source"] == "DESCRIPTION";
+        let lists = left.iter().map(|left| left["extracted_events"].as_array());
+        let only_sentences = found.statements.is_empty()
+            && found.foreign.is_empty()
+            && lists.flatten().flatten().all(is_sentence);
+        for left in left.iter().filter(|_| git) {
+            let cpes = left["cpes"].as_array().unwrap_or(&empty);
+            let cpes: Vec<&str> = cpes.iter().filter_map(Value::as_str).collect();
+            found.extracted(&left["extracted_events"], own, |list| {
+                // Next to anything else, a sentence may be of that: it is believed when
+                // it is all there is.
+                if !only_sentences && is_sentence(list) {
+                    return Of::Unsure;
                 }
-                // "Before 3.43.2" does not say since when: the range that does is right.
-                let left = |span: &&Span| !found.spans.iter().any(|known| known.replaces(span));
-                let left: Vec<Span> = more.spans.iter().filter(left).cloned().collect();
-                found.spans.extend(left);
-            }
-            found.commits |= more.commits;
-            found.others |= more.others;
-        }
-        // Nothing is said of the project itself: these numbers may not be its own.
-        if found.others && !found.spans.iter().any(|span| span.worth <= Worth::Untied) {
-            found.spans.insert(Span::unread());
-        }
-        if found.commits && !tagged && !found.spans.is_empty() {
-            found.spans.insert(Span::unread());
+                let own = list["cpe"].as_str().map(|cpe| vec![cpe]);
+                let cpes = own.as_ref().unwrap_or(&cpes);
+                match cpes.is_empty() {
+                    // The entry is about one repository, or it cannot be told which one
+                    // this is of.
+                    true if alone => Of::Untied,
+                    true => Of::Unsure,
+                    false => named(cpes, &names).max(Of::Untied),
+                }
+            });
         }
         // The ranges say whether they are concerned.
         listed.retain(|version| !found.misread.contains(version));
-        // Of two ranges with the same end, the one that says since when is right; if it
-        // is not, the version is in the list all the same.
-        if !listed.is_empty() {
-            let since: BTreeSet<Span> = found
-                .spans
-                .iter()
-                .filter(|span| span.has_start())
-                .cloned()
-                .collect();
-            let is_less =
-                |span: &Span| span.from.is_none() && since.iter().any(|known| known.replaces(span));
-            found.spans.retain(|span| !is_less(span));
-        }
         let mut severity = ratings
             .into_iter()
             .flatten()
@@ -940,8 +765,7 @@ impl Entry {
         } else {
             &raw.summary
         };
-        let mut aliases: Vec<String> = raw.aliases.iter().filter_map(|a| identifier(a)).collect();
-        aliases.truncate(50);
+        let aliases = raw.aliases.iter().filter_map(|a| identifier(a));
         let mut vectors: Vec<String> = vectors
             .into_iter()
             .take(100)
@@ -953,96 +777,38 @@ impl Entry {
         let lines = |versions: BTreeSet<String>| Vec::from_iter(versions).join("\n");
         Reading::Entry(Box::new(Entry {
             id,
-            aliases,
+            aliases: aliases.take(MOST_NAMES).collect(),
             summary: printable(summary, 300),
             severity,
             vectors,
-            spans: found.spans.into_iter().collect(),
+            statements: found.statements.into_iter().collect(),
+            gaps: found.gaps.into_iter().collect(),
+            foreign: found.foreign.into_iter().collect(),
+            commits: found.commits,
             versions: lines(listed),
             others: lines(others),
         }))
     }
 
     /// Whether it is a report of OSS-Fuzz, made by a robot.
-    fn by_robot(&self) -> bool {
+    pub fn by_robot(&self) -> bool {
         self.id.starts_with("OSV-")
     }
 
     /// Whether it gives no version at all: commits only.
     pub fn is_silent(&self) -> bool {
-        self.spans.is_empty() && self.versions.is_empty()
+        self.statements.is_empty() && self.versions.is_empty()
     }
 
-    /// About how much memory it takes.
+    /// About how much memory it takes: what is written in it, and what holds it.
     pub fn weight(&self) -> usize {
-        500 + self.versions.len() + self.others.len() + 150 * self.spans.len()
-    }
-
-    /// The versions its ranges say correct it.
-    pub fn corrections(&self) -> impl Iterator<Item = &String> {
-        self.spans.iter().filter_map(|span| match &span.until {
-            End::Fixed(fixed) if span.worth <= Worth::Untied => Some(fixed),
-            _ => None,
-        })
-    }
-
-    /// What it says of `version`, in the form of [`plain`]. `corrections` are those of
-    /// all the entries about the same vulnerability.
-    ///
-    /// [`plain`]: bounds::plain
-    pub fn judge(&self, version: &str, corrections: &[&String]) -> Verdict {
-        let lists = |versions: &str| {
-            let mut versions = versions.lines();
-            versions.any(|other| other == version || same(version, other))
-        };
-        if lists(&self.versions) {
-            return if self.by_robot() {
-                Verdict::Doubtful
-            } else {
-                Verdict::Affected
-            };
-        }
-        let mut verdict = if self.is_silent() {
-            Verdict::Silent
-        } else {
-            Verdict::Clear
-        };
-        let mut open = false;
-        let last = self.spans.iter();
-        let last = last.filter(|span| span.from.is_none() || span.has_start());
-        let last = last.filter_map(|span| match &span.until {
-            End::Last(last) if span.worth <= Worth::Untied => Some(last),
-            _ => None,
-        });
-        let ends = Ends {
-            all: corrections,
-            own: self.corrections().collect(),
-            last: last.collect(),
-        };
-        for span in &self.spans {
-            match (span.place(version), span.worth) {
-                (Place::Out, _) => {}
-                _ if corrected_in_its_branch(span, version, &ends) => {}
-                (Place::In, Worth::Said | Worth::Untied) => return Verdict::Affected,
-                (Place::In, Worth::Open) => open = true,
-                (Place::In, Worth::Unread) | (Place::Unsure, _) => verdict = Verdict::Unknown,
-            }
-        }
-        if verdict == Verdict::Clear && lists(&self.others) {
-            verdict = Verdict::Unknown;
-        }
-        if verdict == Verdict::Clear && open {
-            verdict = Verdict::Silent;
-        }
-        verdict
-    }
-
-    /// The ends of its ranges `version` is in.
-    pub fn ends<'a>(&'a self, version: &'a str) -> impl Iterator<Item = &'a End> {
-        let around = self
-            .spans
-            .iter()
-            .filter(|span| span.worth <= Worth::Untied && span.place(version) == Place::In);
-        around.map(|span| &span.until)
+        let texts = self.aliases.iter().chain(&self.vectors);
+        let texts: usize = texts.map(|text| 32 + text.len()).sum();
+        500 + texts
+            + self.summary.len()
+            + self.versions.len()
+            + self.others.len()
+            + 150 * (self.statements.len() + self.foreign.len())
+            + 2 * self.gaps.len()
     }
 }
