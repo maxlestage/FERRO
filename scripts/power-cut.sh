@@ -8,19 +8,26 @@
 #
 # Each time twice: as the disk is at that moment, and once another program has asked
 # for a file of its own to be written, which on ext4 writes what was done to names and
-# links, but not what the new files hold.
+# links, but not what the new files hold. And a third time: the FERRO that puts that back
+# in order is cut too, at one of its changes, a later one each time.
+#
+# Other scenarios: a package whose files changed since it was installed (`touched`), a
+# disk that is full from one of the changes on (`full`), and what an older FERRO leaves
+# when it is stopped, for this one to put in order (`older`: OLDER is its binary).
 #
 # Linux only, as root, with strace; nothing outside a temporary directory is touched.
 # The packages of Homebrew are downloaded once, for real: `ONLY=own` does without.
 #
 #   scripts/power-cut.sh [step]        1: at every change; 5: at one in five
 #   ONLY="own-upgrade brew-remove" VERBOSE=9 scripts/power-cut.sh 3
+#   OLDER=/usr/local/bin/ferro-0.39 scripts/power-cut.sh
 set -euo pipefail
 step=${1:-1}
 only=${ONLY:-own brew}
 verbose=${VERBOSE:-}
 fs=${FS:-ext4}
 ferro=$(realpath "${FERRO:-./target/release/ferro}")
+older=${OLDER:+$(realpath "$OLDER")}
 [ "$(id -u)" = 0 ] || { echo "it mounts disks: run it as root" >&2; exit 2; }
 command -v strace >/dev/null || { echo "strace is needed" >&2; exit 2; }
 
@@ -77,6 +84,13 @@ own_picture() { picture "$disk/home/packages" "$disk/home/bin"; }
 brew_picture() {
     picture "$brew/Cellar" "$brew/opt" "$brew/bin" "$brew/lib" "$brew/include" \
         "$brew/share" "$brew/etc" "$brew/var/homebrew/linked"
+}
+
+# What the files hold, wherever they are: those of the packages, and those set aside.
+contents() {
+    find "$disk/home/packages" "$disk/home/tmp" "$disk/home/recovered" "$brew/Cellar" \
+        "$brew/var/homebrew" -type f -size +0 -print0 2>/dev/null |
+        xargs -0r sha256sum | cut -c1-64 | sort -u
 }
 
 # What FERRO says is installed: `name version`, one a line.
@@ -161,16 +175,22 @@ is_there() {
         grep -qvxFf "$work/found"
 }
 
+# What FERRO says of files that are not there any more, or not known any more.
+lost="not all as they were installed|its files are missing|is not recorded: it stays there"
+
 # What the copy $1 holds after the restart. $2: when it was cut; $3: whether the
 # command had said that it was done.
 judge() {
-    local when=$2 done=$3 kind=${name%%-*} list state
+    local when=$2 done=$3 kind=${name%%-*} list state way=${name#*-}
+    way=${way%%-*}
     total=$((total + 1))
     plug "$1"
     # Before anything is put back in order: what is said installed is whole.
     list=$(said || echo "ferro list fails")
     "${kind}_picture" >"$work/found"
-    if [ "$list" != "$(cat "$work/old.said")" ] && [ "$list" != "$(cat "$work/new.said")" ]; then
+    if [ "$way" = older ]; then
+        : # It put nothing in order by itself.
+    elif [ "$list" != "$(cat "$work/old.said")" ] && [ "$list" != "$(cat "$work/new.said")" ]; then
         broken "$when" "after the restart, neither the old nor the new is said installed: $(echo "$list" | tr '\n' ' ')"
     elif ! is_there old && ! is_there new; then
         broken "$when" "after the restart, a package that is not whole is said installed"
@@ -180,25 +200,41 @@ judge() {
         broken "$when" "it was said done, and it is not as it should be"
     fi
     # A command that changes nothing by itself puts it back in order.
-    if ! "${kind}_settle" >"$work/log" 2>&1; then
-        broken "$when" "the next command fails: $(tail -1 "$work/log")"
+    if ! FERRO_LOG=warn "${kind}_settle" >"$work/settled" 2>&1; then
+        broken "$when" "the next command fails: $(tail -1 "$work/settled")"
     fi
     "${kind}_picture" >"$work/found"
     list=$(said || echo "ferro list fails")
+    if [ "$name" = own-older-upgrade ] && [ "$list" = "$(cat "$work/old.said")" ]; then
+        # It did not mark the files it was installing: whose they are is not known, and
+        # they stay where they are.
+        grep -v "/packages/tool/2.0.0/" "$work/found" >"$work/without" || true
+        mv "$work/without" "$work/found"
+    fi
     if cmp -s "$work/found" "$work/old" && [ "$list" = "$(cat "$work/old.said")" ]; then
         state=old
     elif cmp -s "$work/found" "$work/new" && [ "$list" = "$(cat "$work/new.said")" ]; then
         state=new
+    elif [ "$way" = older ] && grep -qE "$lost" "$work/settled"; then
+        # What it had deleted cannot come back: it is enough that it is said. What it
+        # had left must all be there.
+        state=said
+        contents >"$work/found-contents"
+        local gone
+        gone=$(comm -23 "$work/left-contents" "$work/found-contents" | wc -l)
+        [ "$gone" = 0 ] || broken "$when" "$gone file(s) that the older one had left are lost"
     else
         show old
         broken "$when" "once put back in order, it is neither the old nor the new"
         state=neither
     fi
-    if ! "$ferro" verify >"$work/log" 2>&1; then
+    if [ $state = said ] || { [ "$way" = touched ] && [ $state = old ]; }; then
+        : # As it was: changed.
+    elif ! "$ferro" verify >"$work/log" 2>&1; then
         broken "$when" "\`ferro verify\` finds something wrong"
     fi
     # And the work can be done again.
-    if [ $state != new ]; then
+    if [ $state != new ] && [ $state != said ]; then
         "${kind}_ready"
         if ! "$scenario" >"$work/log" 2>&1; then
             broken "$when" "it cannot be done again: $(grep -m1 error "$work/log")"
@@ -214,6 +250,31 @@ judge() {
 }
 
 calls=rename,renameat,renameat2,link,linkat,symlink,symlinkat,unlink,unlinkat,mkdir,mkdirat,rmdir,write,pwrite64,fsync,fdatasync,syncfs
+# Another cut, of the FERRO that puts the copy $1 back in order, at one of its changes.
+second=1
+cut_again() {
+    local kind=${name%%-*} at
+    while :; do
+        at=$second
+        cp --sparse=always "$1" "$work/now.img"
+        plug "$work/now.img"
+        if "${kind}_settle_cut" "$at" >"$work/log" 2>&1; then
+            # It ended before that many changes.
+            unplug
+            second=1
+            [ "$at" != 1 ] || return 0
+            continue
+        fi
+        second=$((second + 1))
+        copy_disk "$work/cut-3.img"
+        unplug
+        judge "$work/cut-3.img" "$2, then at the change $at of what puts it in order" no
+        return 0
+    done
+}
+# Stops what it runs at its change $1.
+stopped() { strace -qq -o /dev/null -e trace=$calls -e "inject=$calls:signal=KILL:when=$1" "${@:2}"; }
+
 cut_at() {
     local at=$1 when done=no
     cp --sparse=always "$work/start.img" "$work/now.img"
@@ -224,7 +285,7 @@ cut_at() {
         done=yes
     else
         when="at its change $at"
-        run="strace -qq -o /dev/null -e trace=$calls -e inject=$calls:signal=KILL:when=$at"
+        run="stopped $at"
         if "$scenario" >"$work/log" 2>&1; then
             # It ended before that many changes.
             run=
@@ -237,9 +298,59 @@ cut_at() {
     dd if=/dev/zero of="$disk/other" bs=1 count=1 conv=fsync status=none
     copy_disk "$work/cut-2.img"
     unplug
+    # Judging it puts it in order.
+    cp --sparse=always "$work/cut-1.img" "$work/cut-0.img"
     judge "$work/cut-1.img" "$when" $done
     judge "$work/cut-2.img" "$when, then a flush by another" $done
+    [ "$at" = end ] || cut_again "$work/cut-0.img" "$when"
 }
+
+# From its change $1 on, nothing can be written any more; then the power is cut.
+filled() {
+    strace -f -qq -o "$work/trace" -e trace=$fills -e "inject=$fills:error=ENOSPC:when=$1+" "${@:2}"
+}
+fills=write,pwrite64,mkdir,mkdirat,symlink,symlinkat,fsync,fdatasync,syncfs
+full_at() {
+    local at=$1 done=no
+    [ "$at" != end ] || return 0
+    cp --sparse=always "$work/start.img" "$work/now.img"
+    plug "$work/now.img"
+    run="filled $at"
+    ! "$scenario" >"$work/log" 2>&1 || done=yes
+    run=
+    if ! grep -q INJECTED "$work/trace"; then
+        unplug
+        return 1
+    fi
+    copy_disk "$work/cut-1.img"
+    unplug
+    judge "$work/cut-1.img" "full at its change $at" $done
+}
+
+# An older FERRO stopped at its change $1; what it wrote is on the disk, which it did not
+# see to.
+older_at() {
+    local at=$1 ferro=$older
+    [ "$at" != end ] || return 0
+    cp --sparse=always "$work/start.img" "$work/now.img"
+    plug "$work/now.img"
+    run="stopped $at"
+    if "$scenario" >"$work/log" 2>&1; then
+        run=
+        unplug
+        return 1
+    fi
+    run=
+    sync -f "$disk"
+    contents >"$work/left-contents"
+    copy_disk "$work/cut-1.img"
+    unplug
+    ferro=$new_ferro
+    cp --sparse=always "$work/cut-1.img" "$work/cut-0.img"
+    judge "$work/cut-1.img" "the older one stopped at its change $at" no
+    cut_again "$work/cut-0.img" "the older one stopped at its change $at"
+}
+new_ferro=$ferro
 run=
 f() { $run "$ferro" "$@"; }
 
@@ -251,7 +362,8 @@ try() {
         case "$name" in "$wanted"*) wanted=yes; break ;; esac
     done
     [ "$wanted" = yes ] || return 0
-    local kind=${name%%-*}
+    local kind=${name%%-*} how=cut_at
+    case "$name" in *-full-*) how=full_at ;; *-older-*) how=older_at ;; esac
     cp --sparse=always "$work/$kind.img" "$work/start.img"
     plug "$work/start.img"
     $2 >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
@@ -264,12 +376,15 @@ try() {
     "${kind}_picture" >"$work/new"
     said >"$work/new.said"
     unplug
-    cut_at end
-    while cut_at $at; do
+    $how end
+    while $how $at; do
         at=$((at + step))
+        # The thousands of writes of an extraction are all alike.
+        [ $how != full_at ] || at=$((at + at / 20))
     done
-    printf '%-14s %4s changes, %4s old, %4s new, %4s neither, %4s problems\n' "$name" "$at" \
+    printf '%-19s %4s changes, %4s old, %4s new, %4s neither, %4s said lost, %4s problems\n' "$name" "$at" \
         "${counts[$name-old]:-0}" "${counts[$name-new]:-0}" "${counts[$name-neither]:-0}" \
+        "${counts[$name-said]:-0}" \
         "${counts[$name]:-0}"
     [ ! -f "$work/reasons-$name" ] || sed 's/^/    /' "$work/reasons-$name"
 }
@@ -290,6 +405,7 @@ cp -r "$disk/home/cache" "$work/cache"
 unplug
 
 own_settle() { "$ferro" cleanup; }
+own_settle_cut() { stopped "$1" "$ferro" cleanup; }
 # What cleaning up removed, instead of downloading it.
 own_ready() { cp -r "$work/cache" "$disk/home/"; }
 nothing() { :; }
@@ -300,6 +416,14 @@ own_upgrade() { f upgrade tool; }
 own_again() { f install --force offer/tool; }
 own_remove() { f uninstall tool; }
 own_both() { own_second && "$ferro" install --side-by-side offer/tool@2.0.0; }
+# Its use changed it: it is still the only copy.
+own_touched() {
+    own_first
+    mkdir "$disk/home/packages/tool/1.0.0/share/__pycache__"
+    echo made >"$disk/home/packages/tool/1.0.0/share/__pycache__/tool.pyc"
+    echo changed >"$disk/home/packages/tool/1.0.0/share/file-3"
+}
+own_touched_second() { own_touched && offer 2.0.0 && "$ferro" update; }
 own_beside() { f install --side-by-side offer/tool@2.0.0; }
 own_switch() { f switch tool 2.0.0; }
 try own-install nothing own_install
@@ -308,6 +432,22 @@ try own-again own_first own_again
 try own-remove own_first own_remove
 try own-beside own_second own_beside
 try own-switch own_both own_switch
+try own-touched-upgrade own_touched_second own_upgrade
+try own-touched-again own_touched own_again
+try own-touched-remove own_touched own_remove
+try own-touched-full-remove own_touched own_remove
+try own-full-install nothing own_install
+try own-full-upgrade own_second own_upgrade
+try own-full-again own_first own_again
+try own-full-remove own_first own_remove
+try own-full-switch own_both own_switch
+if [ -n "$older" ]; then
+    try own-older-install nothing own_install
+    try own-older-upgrade own_second own_upgrade
+    try own-older-again own_first own_again
+    try own-older-remove own_first own_remove
+    try own-older-switch own_both own_switch
+fi
 
 # ----- Homebrew's packages ---------------------------------------------------------------
 
@@ -326,6 +466,7 @@ esac
 # `tree` is not touched: this only puts back in order what was interrupted.
 brew_ready() { :; }
 brew_settle() { "$ferro" brew install tree; }
+brew_settle_cut() { stopped "$1" "$ferro" brew install tree; }
 brew_install() { f brew install jq; }
 brew_first() { "$ferro" brew install jq; }
 # There is only one version to download: an older one is made of it.
@@ -344,6 +485,16 @@ try brew-upgrade brew_second brew_upgrade
 try brew-again brew_first brew_again
 try brew-remove brew_first brew_remove
 try brew-switch brew_older brew_switch
+try brew-full-install nothing brew_install
+try brew-full-upgrade brew_second brew_upgrade
+try brew-full-again brew_first brew_again
+try brew-full-remove brew_first brew_remove
+if [ -n "$older" ]; then
+    try brew-older-install nothing brew_install
+    try brew-older-upgrade brew_second brew_upgrade
+    try brew-older-again brew_first brew_again
+    try brew-older-remove brew_first brew_remove
+fi
 
 echo "$total cuts, $failures problems"
 [ $failures = 0 ]

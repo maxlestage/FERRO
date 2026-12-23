@@ -134,7 +134,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Transactions.** A failed installation leaves nothing behind and puts the previous
   version back. An interrupted one, by a power cut included, is reported by `ferro
   doctor`, and undone or finished by the next command that changes something: what is
-  said installed is whole on the disk
+  said installed is whole on the disk. Putting it back in order never deletes the last
+  copy of anything: what FERRO cannot decide about stays or goes to `~/.ferro/recovered`,
+  it says where, and the other packages go on
   ([how it is tried, and where it is not](../development/README.md#power-cuts)).
 - **Rollbacks verify too.** Undoing an operation installs the previous version from
   the formula that was kept, with its digest: from the cache after a fresh check, or

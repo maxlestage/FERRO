@@ -29,41 +29,62 @@ operation can be done again. Each cut is tried twice: at once, and after another
 had a file of its own written, which on ext4 writes the names of new files before what
 they hold.
 
-At every change of eleven operations (install, upgrade, install again, remove, keep a
-version beside another and switch, for FERRO's own packages and for Homebrew's),
-23 December 2026:
+And a third time: the FERRO that puts it back in order is stopped too, at a later one of
+its changes each time. Other scenarios start from a package whose files changed since it
+was installed, fill the disk from one of the changes on, and have this FERRO put in order
+what 0.39 leaves when it is stopped (`OLDER` is its binary).
+
+At every change, 23 December 2026:
 
 | | Cuts | Neither the state of before nor the one of after | Problems found |
 |---|---|---|---|
-| Before the files were flushed | 1,414 | 223 | 609 |
-| Now | 1,318 | 0 | 0 |
+| Eleven operations, before the files were flushed | 1,414 | 223 | 609 |
+| Eleven operations, now, the second cut included | 1,966 | 0 | 0 |
+| A package changed since its installation: upgrade, install again, remove | 729 | 0 | 0 |
+| A full disk, ten operations | 634 | 0 | 0 |
+| What 0.39 leaves, nine operations | 1,162 | 102 | 0 |
 
-There are fewer cuts now because there are fewer changes to cut. Before, a package
-installed a moment ago had all its files empty after the cut.
+The eleven operations are install, upgrade, install again, remove, and switch, for
+FERRO's own packages and for Homebrew's, and keep a version beside another. On the full
+disk, the thousands of writes of an extraction are not tried one by one.
 
-What it costs, from a warm cache, nothing downloaded, the median of 60 installations
-(15 for go), one version of FERRO after the other in turn, Linux x86_64, 4 processors, a
-cloud container:
+0.39 deleted the files of a package before it forgot it: of those 102 cuts, all but two
+stopped it in the middle, and what is gone cannot come back. FERRO puts back what is left
+and says that it is not all there; the script checks that nothing else is lost. The two
+others left a version that nothing recorded: it stays, and FERRO says where. So do the
+files of an upgrade that 0.39 had not finished: the script leaves them out when it
+compares with the state of before.
 
-| Installed | Before | Now |
+What it costs, from a warm cache, nothing downloaded, the median of 60 installations (15
+for go), one version of FERRO after the other in turn, Linux x86_64, 4 processors, a cloud
+container on which other programs were compiling:
+
+| Installed | 0.39 | Now |
 |---|---|---|
-| tree, from Homebrew | 27.4 ms | 30.9 ms |
-| jq, from Homebrew | 36.1 ms | 41.0 ms |
-| jq, from the official registry | 314 ms | 322 ms |
-| go, from Homebrew | 1.21 s | 1.31 s |
-| go, from the official registry | 1.00 s | 1.08 s |
+| `tree`, from Homebrew | 32 ms | 33 ms |
+| `jq`, from Homebrew | 41 ms | 45 ms |
+| `go`, from Homebrew | 1,464 ms | 1,588 ms |
+| `jq`, from the official registry | 27 ms | 25 ms |
+| `go`, from the official registry | 1,268 ms | 1,413 ms |
 
 What is left is the time the disk takes to write the files. That container's disk is
 fast, and mounted so that it does not wait for its own cache to be emptied (`nobarrier`):
 a slower disk costs more. The request is for the whole disk, so that FERRO also waits for
 what other programs were writing to it.
 
-Not tried: macOS, where the requests are others; disks other than ext4; a second cut while
-the first is being put right, but for the journal of Homebrew's packages, which the tests
-interrupt while it undoes; applications (*casks*), `ferro self update` and the update of a
-registry, which are written to the disk first too but are not in the script; the services
-and the steps after an installation. A disk that says something is written when it is not
-cannot be helped.
+The request for the whole disk is trusted only where it is known to answer: ext4, XFS,
+Btrfs and tmpfs, on Linux 5.8 and later. Elsewhere each file is asked for by itself. On a
+FUSE disk (bindfs), tried by hand by copying it right after `ferro brew install jq`, 28 of
+its 35 files were empty with 0.39; now they are all there (one is empty in the package
+too). That costs little for a small package and much for one of thousands of files: 81 ms
+then 83 ms for `jq` (10 installations), 4.3 s then 14.9 s for `go` (3 installations).
+
+Not tried: macOS, where the requests are others; disks other than ext4 and that FUSE;
+applications (*casks*), `ferro self update` and the update of a registry, which are
+written to the disk first too but are not in the script; the services and the steps after
+an installation. On a disk that is asked file by file, what those steps write is handed to
+the disk, but what it could not write is not known. A disk that says something is written
+when it is not cannot be helped.
 
 ## Rules
 
