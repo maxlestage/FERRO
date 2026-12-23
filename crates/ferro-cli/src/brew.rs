@@ -358,9 +358,15 @@ pub fn run(
                     out.hint("No unused dependency.");
                 }
             } else {
-                let removed = uninstall(ferro, &orphans, false, out)?;
+                let (removed, left) = ferro.brew_autoremove()?;
+                uninstalled(&removed, out);
+                out.left(&left);
                 if out.json {
-                    out.json(&json!({ "uninstalled": removed }));
+                    let removed: Vec<Value> = removed.iter().map(package_json).collect();
+                    out.json(&json!({ "uninstalled": removed, "left": left }));
+                }
+                if !left.is_empty() {
+                    return Ok(ExitCode::FAILURE);
                 }
             }
         }
@@ -619,13 +625,15 @@ pub fn uninstall(
     out: &Output,
 ) -> Result<Vec<Value>, Error> {
     let removed = ferro.brew_uninstall(packages, force)?;
-    for package in &removed {
-        out.done(
-            &package.keg.name,
-            &format!("{} uninstalled", package.keg.version),
-        );
-    }
+    uninstalled(&removed, out);
     Ok(removed.iter().map(package_json).collect())
+}
+
+fn uninstalled(removed: &[Installed], out: &Output) {
+    for package in removed {
+        let done = format!("{} uninstalled", package.keg.version);
+        out.done(&package.keg.name, &done);
+    }
 }
 
 pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Result<(), Error> {

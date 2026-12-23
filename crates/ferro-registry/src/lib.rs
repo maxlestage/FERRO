@@ -81,7 +81,7 @@ pub struct Trust {
 }
 
 /// Every registry FERRO knows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct RegistrySet {
     registries: Vec<Registry>,
     warnings: Vec<String>,

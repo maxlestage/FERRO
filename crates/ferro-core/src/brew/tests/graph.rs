@@ -1126,3 +1126,30 @@ fn the_audit_does_without_a_catalog_for_links_alone() {
     assert!(ferro.vulnerabilities(&[]).is_err());
     assert_eq!(audited(&ferro, &["mine"]).len(), 2);
 }
+
+/// One that cannot be removed stays, with what it needs, and the others go.
+#[test]
+fn an_orphan_that_cannot_be_removed_does_not_stop_the_others() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let orphan = || json!({ DEPENDENCY: false, "poured_from_bottle": true });
+    world.keg("base", "1", &[], orphan());
+    world.keg("tool", "1", &[("base", true)], orphan());
+    world.keg("shared", "1", &[], orphan());
+    world.keg("zed", "1", &[("shared", true)], orphan());
+    let database = rusqlite::Connection::open(ferro.paths().db_file()).unwrap();
+    let refuse = "CREATE TRIGGER no BEFORE INSERT ON transactions WHEN NEW.package = 'tool'
+                  BEGIN SELECT RAISE(ABORT, 'not this one'); END";
+    database.execute_batch(refuse).unwrap();
+    let (removed, left) = ferro.brew_autoremove().unwrap();
+    let removed: Vec<&str> = removed.iter().map(|p| p.keg.name.as_str()).collect();
+    // What needs another goes before it.
+    assert_eq!(removed, ["zed", "shared"]);
+    let names: Vec<&str> = left.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["tool", "base"]);
+    assert!(left[0].reason.contains("not this one"), "{left:?}");
+    assert!(left[1].reason.contains("tool needs it"), "{left:?}");
+    database.execute_batch("DROP TRIGGER no").unwrap();
+    assert_eq!(ferro.brew_autoremove().unwrap().0.len(), 2);
+    assert!(ferro.brew_orphans().unwrap().is_empty());
+}

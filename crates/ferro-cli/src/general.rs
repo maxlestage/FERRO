@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::{BrewError, Installed, valid_name};
-use ferro_core::{BrewWhy, Error, Ferro, VerifyReport};
+use ferro_core::{Autoremove, BrewWhy, Error, Ferro, VerifyReport};
 use serde_json::{Value, json};
 
 use crate::args::{BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand};
@@ -305,12 +305,21 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 return Ok(None);
             }
             // With `--json`, the answer has the same form whoever has orphans.
-            let own = out.json || !ferro.plan_autoremove()?.is_empty();
+            let own = out.json || ferro.plan_autoremove()? != Autoremove::default();
             let own = own.then_some(&cli.command);
             let command = BrewCommand::Autoremove { dry_run: *dry_run };
-            both(ferro, cli, own, out, |ferro, out| {
-                brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
-            })
+            let mut theirs = ExitCode::SUCCESS;
+            let ours = both(ferro, cli, own, out, |ferro, out| {
+                theirs = brew::run(ferro, &command, &BrewKind::default(), out)?;
+                Ok(())
+            })?;
+            Ok(ours.map(|code| {
+                if code == ExitCode::SUCCESS {
+                    theirs
+                } else {
+                    code
+                }
+            }))
         }
         // The versions kept to go back to are not leftovers: only `--all` takes them.
         Command::Cleanup { all: true, dry_run } if ferro.brew_adopted()? => {
@@ -495,7 +504,8 @@ fn both(
     };
     out.split();
     let result = crate::own(ferro, cli, own, out).and_then(|code| {
-        if code == ExitCode::SUCCESS {
+        // A dependency that stays does not stop the others.
+        if code == ExitCode::SUCCESS || matches!(own, Command::Autoremove { .. }) {
             theirs(ferro, out)?;
         }
         Ok(code)
@@ -566,6 +576,9 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
     }
     if chains.len() > 8 {
         row("", format!("and {} more", chains.len() - 8));
+    }
+    if !asked && chains.is_empty() {
+        row("Asked for:", "nothing that needs it".to_owned());
     }
     row("Needs:", package.receipt.dependencies().join(", "));
     row("In:", package.keg.path.display().to_string());

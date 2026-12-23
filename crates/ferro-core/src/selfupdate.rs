@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use ferro_attest::{Attestation, Digests, TrustRoot};
+use ferro_config::Paths;
 use ferro_model::Version;
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +70,9 @@ pub struct Published {
     #[serde(default)]
     pub commit: Option<String>,
     pub sha256: String,
+    /// The schema of the database it knows; 0.40 and those before do not say.
+    #[serde(default)]
+    pub schema: Option<u32>,
     /// Where it was found (filled in by FERRO).
     #[serde(default)]
     pub source: String,
@@ -84,6 +88,23 @@ pub struct SelfCheck {
     pub published: Published,
     /// `newer`, `same` or `older`.
     pub comparison: &'static str,
+    /// The published one is older than the database, here or of a profile: it would refuse
+    /// it.
+    pub refuses_database: bool,
+    /// The published one brings the database to a schema that this one refuses.
+    pub no_way_back: bool,
+}
+
+impl Published {
+    /// The schema of the database it knows.
+    fn schema(&self, version: &Version) -> u32 {
+        let before = if *version < Version::new(0, 34, 0) {
+            12
+        } else {
+            13
+        };
+        self.schema.unwrap_or(before)
+    }
 }
 
 /// What `ferro self update` did.
@@ -146,6 +167,7 @@ impl Ferro {
                     })?;
                     let current =
                         Version::parse(crate::VERSION).map_err(|_| failed("this version"))?;
+                    let schema = published.schema(&version);
                     published.source = base.clone();
                     published.archive = archive;
                     return Ok(SelfCheck {
@@ -155,6 +177,8 @@ impl Ferro {
                             std::cmp::Ordering::Equal => "same",
                             std::cmp::Ordering::Less => "older",
                         },
+                        refuses_database: self.database_schema() > schema,
+                        no_way_back: schema > ferro_db::SCHEMA,
                         published,
                     });
                 }
@@ -166,6 +190,21 @@ impl Ferro {
             self.platform,
             problems.join("; ")
         )))
+    }
+
+    /// The highest schema of the databases here: this one's, and those of the profiles.
+    fn database_schema(&self) -> u32 {
+        let base = &self.paths.base;
+        let profiles = std::fs::read_dir(self.paths.envs()).into_iter().flatten();
+        let profiles = profiles.flatten().map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            Paths::profile(base, &name)
+        });
+        std::iter::once(Paths::at(base.clone()))
+            .chain(profiles)
+            .filter_map(|paths| ferro_db::Database::schema_at(&paths.db_file()))
+            .max()
+            .unwrap_or_default()
     }
 
     /// Downloads the published binary, verifies it (SHA-256, signature of FERRO's

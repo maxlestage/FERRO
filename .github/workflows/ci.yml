@@ -164,11 +164,14 @@ jobs:
           tar -czf "dl/$ASSET.tar.gz" -C package ferro LICENSE
           (cd dl && shasum -a 256 "$ASSET.tar.gz" > "$ASSET.tar.gz.sha256" && cat "$ASSET.tar.gz.sha256")
           if [ "$RUNNER_OS" = Linux ]; then file "target/$TARGET/release/ferro" | grep -q "static"; fi
-          # What `ferro self update` reads first: the version, the commit, the SHA-256.
+          # What `ferro self update` reads first: the version, the commit, the SHA-256, and
+          # the schema of the database, for a FERRO that would be replaced by an older one.
           version=$("target/$TARGET/release/ferro" version --json | jq -r .version)
+          schema=$("target/$TARGET/release/ferro" version --json | jq -r .schema)
           jq -n --arg version "$version" --arg commit "$GITHUB_SHA" \
             --arg sha256 "$(cut -d ' ' -f 1 "dl/$ASSET.tar.gz.sha256")" \
-            '{version: $version, commit: $commit, sha256: $sha256}' > "dl/$ASSET.tar.gz.json"
+            --argjson schema "$schema" \
+            '{version: $version, commit: $commit, sha256: $sha256, schema: $schema}' > "dl/$ASSET.tar.gz.json"
           cat "dl/$ASSET.tar.gz.json"
       # The binary signed by this workflow: a build attestation (SLSA provenance)
       # with Sigstore, kept next to it. `ferro self update` installs nothing that

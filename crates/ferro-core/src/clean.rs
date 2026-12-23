@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use ferro_cache::ArtifactCache;
 use serde::Serialize;
 
-use crate::maintain::{remove, size_of};
+use crate::maintain::{Left, remove, size_of};
 use crate::{Error, Ferro};
 
 /// One kind of thing that can go.
@@ -30,10 +30,20 @@ pub struct CleanItem {
 pub struct CleanPlan {
     pub deep: bool,
     pub items: Vec<CleanItem>,
+    /// The dependencies nothing needs any more that stay.
+    pub left: Vec<Left>,
     #[serde(skip)]
-    orphans: Vec<String>,
+    orphans: Vec<(String, u64)>,
     #[serde(skip)]
     paths: Vec<PathBuf>,
+}
+
+/// What `ferro clean` did.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct Cleaned {
+    /// In bytes.
+    pub freed: u64,
+    pub left: Vec<Left>,
 }
 
 impl CleanPlan {
@@ -106,25 +116,19 @@ impl Ferro {
 
         // Dependencies nothing needs any more.
         let orphans = self.plan_autoremove()?;
-        let bytes = orphans
-            .iter()
-            .map(|p| size_of(&self.paths.package_dir(&p.name, &p.version)))
-            .sum();
-        push(
-            &mut plan,
-            "orphans",
-            format!(
-                "dependencies nothing needs any more ({})",
-                orphans
-                    .iter()
-                    .map(|p| p.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            orphans.len(),
-            bytes,
-        );
-        plan.orphans = orphans.into_iter().map(|p| p.name).collect();
+        plan.left = orphans.left;
+        plan.orphans = orphans
+            .removed
+            .into_iter()
+            .map(|p| {
+                let bytes = size_of(&self.paths.package_dir(&p.name, &p.version));
+                (p.name, bytes)
+            })
+            .collect();
+        let names: Vec<&str> = plan.orphans.iter().map(|(name, _)| name.as_str()).collect();
+        let label = format!("dependencies nothing needs any more ({})", names.join(", "));
+        let (count, bytes) = (names.len(), plan.orphans.iter().map(|(_, b)| b).sum());
+        push(&mut plan, "orphans", label, count, bytes);
 
         // Snapshots beyond those kept.
         let expired = self.snapshots_expired()?;
@@ -176,8 +180,8 @@ impl Ferro {
         Ok(plan)
     }
 
-    /// Removes what the plan shows. Returns the space freed.
-    pub fn clean(&mut self, plan: &CleanPlan) -> Result<u64, Error> {
+    /// Removes what the plan shows.
+    pub fn clean(&mut self, plan: &CleanPlan) -> Result<Cleaned, Error> {
         let mut freed = 0;
         // Leftovers and the cache, as `ferro cleanup` does (all of the cache: --deep).
         let report = self.cleanup(plan.deep, false)?;
@@ -187,15 +191,16 @@ impl Ferro {
             freed += size_of(path);
             remove(path)?;
         }
+        let mut left = plan.left.clone();
         if !plan.orphans.is_empty() {
-            let before: u64 = plan
-                .items
-                .iter()
-                .find(|item| item.kind == "orphans")
-                .map_or(0, |item| item.bytes);
-            self.autoremove()?;
-            freed += before;
+            let done = self.autoremove()?;
+            for (name, bytes) in &plan.orphans {
+                if done.removed.iter().any(|p| p.name == *name) {
+                    freed += bytes;
+                }
+            }
+            left = done.left;
         }
-        Ok(freed)
+        Ok(Cleaned { freed, left })
     }
 }

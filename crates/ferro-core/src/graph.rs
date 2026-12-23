@@ -98,6 +98,9 @@ pub struct GraphPackage {
     pub pinned: bool,
     /// Nothing needs it any more: `ferro autoremove` removes it.
     pub unneeded: bool,
+    /// Nothing needs it any more, but `ferro autoremove` leaves it, for this reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stays: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retired: Option<Retirement>,
     /// An old version kept beside the one in use, which nothing leads to. `ferro graph`
@@ -132,6 +135,7 @@ impl GraphPackage {
             explicit: false,
             pinned: false,
             unneeded: false,
+            stays: None,
             retired: None,
             beside: false,
         }
@@ -198,6 +202,8 @@ pub struct Summary {
     /// The most shared first.
     pub shared: Vec<Shared>,
     pub unneeded: Vec<String>,
+    /// Those that stay all the same.
+    pub stays: Vec<String>,
     /// Packages that need each other: each leads to the next, the last to the first.
     pub cycles: Vec<Vec<String>>,
     pub missing: Vec<Needed>,
@@ -214,6 +220,7 @@ impl Summary {
         let there = |id: &String| part.package(id).is_some();
         self.shared.retain(|shared| there(&shared.package));
         self.unneeded.retain(there);
+        self.stays.retain(there);
         self.cycles.retain(|cycle| cycle.iter().any(there));
         self.missing.retain(|needed| there(&needed.package));
         self.refused.retain(|link| there(&link.to));
@@ -429,6 +436,9 @@ impl Graph {
             }
             if package.unneeded {
                 summary.unneeded.push(id.to_owned());
+            }
+            if package.stays.is_some() {
+                summary.stays.push(id.to_owned());
             }
             if users.len() > 1 {
                 let mut all = reach(id, &needed_by);
@@ -1134,10 +1144,14 @@ impl Ferro {
         let installed = self.db.all_installed()?;
         let mut graph = own(&installed);
         let pins: BTreeSet<String> = self.db.pins()?.into_iter().map(|(name, ..)| name).collect();
-        let unneeded = self.plan_autoremove()?.into_iter().map(|p| p.name);
+        let plan = self.plan_autoremove()?;
+        let unneeded = plan.removed.into_iter().map(|p| p.name);
         let mut unneeded: BTreeSet<String> = unneeded.collect();
+        let mut stays: BTreeMap<String, String> =
+            plan.left.into_iter().map(|p| (p.name, p.reason)).collect();
         for package in &mut graph.packages {
             package.pinned = pins.contains(&package.id);
+            package.stays = stays.remove(&package.id);
         }
         // A registry that could not be read says nothing of its packages.
         let known = self.registries.registries();

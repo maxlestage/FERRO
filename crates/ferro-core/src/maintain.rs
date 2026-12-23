@@ -1,6 +1,7 @@
 //! Keeping an installation in shape: searching the registries, finding and applying
 //! upgrades, pins, removing what is no longer needed, and cleaning up files.
 
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -54,6 +55,41 @@ pub struct Cleanup {
     pub waiting: u64,
     /// Space freed, in bytes.
     pub bytes: u64,
+}
+
+/// What `ferro autoremove` removes (or would remove), and what it leaves.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct Autoremove {
+    pub removed: Vec<InstalledPackage>,
+    pub left: Vec<Left>,
+}
+
+/// A dependency nothing needs any more, that stays.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct Left {
+    pub name: String,
+    pub version: String,
+    pub reason: String,
+    /// It was to be removed, and could not be.
+    pub failed: bool,
+}
+
+impl Left {
+    fn new(package: &InstalledPackage, reason: String) -> Left {
+        Left {
+            name: package.name.clone(),
+            version: package.version.clone(),
+            reason,
+            failed: false,
+        }
+    }
+}
+
+pub(crate) fn kept_versions(name: &str, versions: Vec<String>) -> Error {
+    Error::KeptVersions {
+        name: name.to_owned(),
+        versions,
+    }
 }
 
 /// An artifact of the cache, and the installed package it belongs to.
@@ -180,43 +216,79 @@ impl Ferro {
     // ----- Removing what is not needed ---------------------------------------------------
 
     /// The packages installed as dependencies that nothing needs any more, in an order
-    /// that can be removed (what needed another comes before it). Pinned ones stay.
-    pub fn plan_autoremove(&self) -> Result<Vec<InstalledPackage>, Error> {
+    /// that can be removed (what needed another comes before it), and those that stay all
+    /// the same: pinned, or with versions kept side by side.
+    pub fn plan_autoremove(&self) -> Result<Autoremove, Error> {
         let mut remaining = self.db.all_installed()?;
-        let mut removed = Vec::new();
+        let mut kept: BTreeMap<String, Vec<InstalledPackage>> = BTreeMap::new();
+        for package in self.db.all_kept()? {
+            kept.entry(package.name.clone()).or_default().push(package);
+        }
+        // What a version kept side by side needs is needed.
+        let beside: Vec<String> = kept
+            .values()
+            .flatten()
+            .flat_map(|p| p.dependencies.iter().cloned())
+            .collect();
+        let mut plan = Autoremove::default();
         loop {
-            let needed: std::collections::HashSet<String> = remaining
+            let needed: HashSet<String> = remaining
                 .iter()
-                .flat_map(|p| p.dependencies.iter().cloned())
+                .flat_map(|p| p.dependencies.iter())
+                .chain(&beside)
+                .cloned()
                 .collect();
             let mut unused = Vec::new();
+            plan.left.clear();
             for package in &remaining {
-                if !package.explicit
-                    && !needed.contains(&package.name)
-                    && self.db.pinned(&package.name)?.is_none()
-                {
-                    unused.push(package.name.clone());
+                let name = &package.name;
+                if package.explicit || needed.contains(name) {
+                    continue;
                 }
+                let reason = match (self.db.pinned(name)?, kept.get(name)) {
+                    (Some(_), _) => format!("it is pinned: `ferro unpin {name}` first"),
+                    (None, Some(kept)) => {
+                        let versions = kept.iter().map(|p| p.version.clone()).collect();
+                        kept_versions(name, versions).to_string()
+                    }
+                    (None, None) => {
+                        unused.push(name.clone());
+                        continue;
+                    }
+                };
+                plan.left.push(Left::new(package, reason));
             }
             if unused.is_empty() {
-                return Ok(removed);
+                return Ok(plan);
             }
-            let (gone, kept): (Vec<_>, Vec<_>) = remaining
+            let (gone, stay): (Vec<_>, Vec<_>) = remaining
                 .into_iter()
                 .partition(|p| unused.contains(&p.name));
-            removed.extend(gone);
-            remaining = kept;
+            plan.removed.extend(gone);
+            remaining = stay;
         }
     }
 
-    /// Removes what [`plan_autoremove`](Self::plan_autoremove) finds.
-    pub fn autoremove(&mut self) -> Result<Vec<InstalledPackage>, Error> {
+    /// Removes what [`plan_autoremove`](Self::plan_autoremove) finds. One that cannot be
+    /// removed stays, with the reason, and the others go all the same.
+    pub fn autoremove(&mut self) -> Result<Autoremove, Error> {
         let plan = self.plan_autoremove()?;
-        let mut removed = Vec::new();
-        for package in plan {
-            removed.push(self.uninstall(&package.name, false)?);
+        if plan.removed.is_empty() {
+            return Ok(plan);
         }
-        Ok(removed)
+        self.lock()?;
+        // Again: another command may have ended just before.
+        let mut plan = self.plan_autoremove()?;
+        for package in std::mem::take(&mut plan.removed) {
+            match self.uninstall(&package.name, false) {
+                Ok(package) => plan.removed.push(package),
+                Err(error) => plan.left.push(Left {
+                    failed: true,
+                    ..Left::new(&package, error.to_string())
+                }),
+            }
+        }
+        Ok(plan)
     }
 
     // ----- Files -------------------------------------------------------------------------
@@ -228,9 +300,9 @@ impl Ferro {
         // Holding the lock, no other FERRO has an operation running: whatever is in
         // tmp/ belongs to an operation that died.
         if dry_run {
-            self.hold()?;
+            self.hold_to_look()?;
         } else {
-            self.lock()?;
+            self.lock_to_clean()?;
         }
         let mut report = Cleanup::default();
         for (dir, counter) in [
@@ -270,6 +342,7 @@ impl Ferro {
             report.interrupted = self.db.interrupted()?.len() as u64;
             return Ok(report);
         }
+        self.db.catch_up();
         report.interrupted = std::mem::take(&mut self.recovered);
         match self.db.close_interrupted(&self.open) {
             Ok(closed) => report.interrupted += closed as u64,
@@ -372,7 +445,7 @@ impl Ferro {
 
     /// Empties the cache; returns what was freed.
     pub fn cache_clear(&mut self) -> Result<Usage, Error> {
-        self.lock()?;
+        self.lock_to_clean()?;
         Ok(ArtifactCache::new(self.paths.cache()).clear()?)
     }
 }

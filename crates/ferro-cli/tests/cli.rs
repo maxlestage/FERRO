@@ -1996,6 +1996,153 @@ fn the_graph_does_not_promise_what_the_other_commands_do_not_do() {
     assert!(run(&["autoremove", "--dry-run"]).contains("library"));
 }
 
+/// A FERRO put back in the place of a newer one, whose database it refuses.
+#[test]
+fn a_ferro_older_than_the_database_can_still_be_updated() {
+    let world = World::new();
+    world.ok(&["list"]);
+    let database = world.home().join("db/ferro.sqlite");
+    let set = |version: u32| {
+        let database = rusqlite::Connection::open(&database).unwrap();
+        database
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+    };
+    let schema = world.json(&["version"])["schema"].as_u64().unwrap() as u32;
+    let archive = format!(
+        "ferro-{}-{}.tar.gz",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let publish = |version: &str| {
+        let text = format!(r#"{{"version":"{version}","sha256":"00"}}"#);
+        world.server.serve(&format!("/dl/{archive}.json"), text);
+    };
+    let update = |args: &[&str]| {
+        let mut command = with_environment(&world, &["self", "update"]);
+        command.env("FERRO_DOWNLOAD_URL", world.server.url("/dl"));
+        command.args(args).output().unwrap()
+    };
+    set(schema + 1);
+    let error = world.fails(&["list"]);
+    assert!(error.contains("`ferro self update`"), "{error}");
+    world.ok(&["version"]);
+    world.ok(&["help"]);
+    publish("999.0.0");
+    let output = update(&["--check"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("A newer FERRO is published"));
+    // Said before anything is replaced.
+    publish("0.0.1");
+    for args in [&["--check"][..], &["--force", "--yes"]] {
+        let printed = text(&update(args).stdout);
+        assert!(printed.contains("would refuse the database"), "{printed}");
+        assert!(printed.contains("ferro.previous"), "{printed}");
+    }
+    set(schema);
+    publish("0.40.0");
+    let printed = text(&update(&["--check"]).stdout);
+    assert!(!printed.contains("refuse"), "{printed}");
+}
+
+/// Where nothing can be written, with the database of an older FERRO.
+#[test]
+fn what_only_reads_works_where_nothing_can_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &["library"]);
+    world.ok(&["install", "tool"]);
+    // As 0.33 left it.
+    let database = world.home().join("db/ferro.sqlite");
+    let older = rusqlite::Connection::open(&database).unwrap();
+    older
+        .execute_batch("DROP TABLE quarantine; PRAGMA user_version = 12")
+        .unwrap();
+    drop(older);
+    let before = std::fs::read(&database).unwrap();
+    let mode = |mode: u32, directory: u32| {
+        std::fs::set_permissions(&database, std::fs::Permissions::from_mode(mode)).unwrap();
+        for path in [world.home(), world.home().join("db")] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(directory)).unwrap();
+        }
+    };
+    mode(0o444, 0o555);
+    // Root writes everywhere: nothing to see here.
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(&database)
+        .is_err()
+    {
+        for args in [
+            &["list"][..],
+            &["graph"],
+            &["why", "library"],
+            &["sbom"],
+            &["audit"],
+            &["info", "tool"],
+            &["history"],
+            &["outdated"],
+            &["clean", "--dry-run"],
+            &["cleanup", "--dry-run"],
+        ] {
+            world.ok(args);
+        }
+        let error = world.fails(&["pin", "tool"]);
+        assert!(error.contains("could not be brought up to date"), "{error}");
+        assert_eq!(std::fs::read(&database).unwrap(), before);
+    }
+    mode(0o644, 0o755);
+    world.ok(&["pin", "tool"]);
+    assert_ne!(std::fs::read(&database).unwrap(), before);
+}
+
+#[test]
+fn what_nothing_needs_and_stays_is_said_with_the_reason() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("library", "2.0.0", &[]);
+    world.publish("middle", "1.0.0", &["library"]);
+    world.publish("app", "1.0.0", &["middle"]);
+    world.ok(&["install", "app"]);
+    world.ok(&["install", "--side-by-side", "library@1.0.0"]);
+    world.ok(&["uninstall", "app"]);
+    let why = world.ok(&["why", "library"]);
+    assert!(why.contains("middle → library"), "{why}");
+    assert!(
+        why.contains("nothing that needs it any more; it stays"),
+        "{why}"
+    );
+    let why = world.ok(&["why", "middle"]);
+    assert!(
+        why.contains("any more: `ferro autoremove` removes it"),
+        "{why}"
+    );
+    let stays = "library has versions kept side by side (1.0.0)";
+    let graph = world.ok(&["graph"]);
+    assert!(graph.contains("removes them)\n  middle\n"), "{graph}");
+    assert!(
+        graph.contains("but they stay") && graph.contains(stays),
+        "{graph}"
+    );
+    for args in [
+        &["autoremove", "--dry-run"][..],
+        &["clean", "--dry-run"],
+        &["autoremove"],
+        &["autoremove"],
+        &["clean", "--yes"],
+    ] {
+        let printed = world.ok(args);
+        assert!(printed.contains(stays), "{args:?}: {printed}");
+    }
+    assert_eq!(world.ok(&["list"]).trim(), "library");
+    let left = &world.json(&["autoremove"])["left"][0];
+    assert_eq!(
+        (&left["name"], &left["failed"]),
+        (&"library".into(), &false.into())
+    );
+}
+
 #[test]
 fn what_is_installed_is_written_for_others() {
     let world = World::new();

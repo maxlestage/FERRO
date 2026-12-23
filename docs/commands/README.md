@@ -234,7 +234,10 @@ package releases its pin.
 
 Removes the packages that were installed as dependencies and that no installed
 package needs any more, including dependencies of dependencies. Packages you asked
-for, and pinned ones, stay. `--dry-run` shows the list.
+for stay. So do pinned ones, those with versions kept side by side and what these
+versions need: a dependency nothing needs any more that stays is said, with the reason
+(`left` with `--json`). One that cannot be removed does not stop the others: it is said
+too, and the exit code is `1`. `--dry-run` shows the list.
 
 ## `ferro clean [--dry-run] [--deep] [--yes]`
 
@@ -250,7 +253,8 @@ does not ask; `--dry-run` only counts):
 | Crates kept for the next builds, build logs | | ✓ |
 
 Packages you asked for, versions kept side by side and files FERRO did not create are
-never touched. `--json` gives the plan and the space freed.
+never touched. A dependency that stays is said with the reason, as `autoremove` does.
+`--json` gives the plan and the space freed.
 
 ## `ferro policy show | test [--file f] | apply <file> [--force] | clear`
 
@@ -331,7 +335,9 @@ disk, it makes room even if the history cannot be written: the operation it put 
 order is then closed by a later command, and it says so.
 
 A dry run, of this command or of another, changes nothing, not even what an interruption
-left. Only FERRO's log, its lock and its copy of Homebrew's catalog may be written.
+left. Only FERRO's log, its lock and its copy of Homebrew's catalog may be written. The
+database of a FERRO older than 0.34 is brought up to date by the first command, whatever
+it is.
 
 ## `ferro cache info|list|clean|clear`
 
@@ -1250,7 +1256,9 @@ FERRO is never replaced.
 ## `ferro why <package> [--tree | --reverse]`
 
 Why a package is installed: asked for or as a dependency, when and by which
-operation, its pin, what needs it directly, each chain from a package you asked for
+operation, its pin, what needs it directly, whether anything you asked for needs it
+(if not, `ferro autoremove` removes it, or the reason why it stays), each chain from a
+package you asked for, or that nothing needs any more,
 down to it (`git → curl → openssl`; for a package of Homebrew, the shortest from each,
 applications included), what it needs, every installed package its
 removal would break, where it comes from (registry, signature, origin, attestation)
@@ -1286,7 +1294,7 @@ whatever its length. What stands out follows, if there is something:
 | Part | What it holds |
 |---|---|
 | Shared | The packages that several others need directly, the most needed first |
-| Nothing needs them any more | What `ferro autoremove` removes, the same list (nothing of a Homebrew that FERRO [does not take care of](../homebrew/README.md)) |
+| Nothing needs them any more | What `ferro autoremove` removes, the same list, then what it leaves and why (nothing of a Homebrew that FERRO [does not take care of](../homebrew/README.md)) |
 | Not installed | What an installed package needs and that is not there |
 | At a version that is not accepted | A requirement (`library <2`) the installed version does not meet |
 | In a circle | Packages that need each other |
@@ -1532,6 +1540,16 @@ offline against the roots of trust shipped in FERRO, and the binary runs here an
 says it is the version announced. The binary in use is then replaced in one step (a
 rename); the one it replaces is kept next to it as `ferro.previous`. A published
 version older than this one, or the same, is not installed unless `--force`.
+
+It works whatever the state of the installation, which it does not open: a FERRO older
+than the database, which refuses it everywhere else, can always go forward again. (0.40
+and those before cannot: put `ferro.previous`, the newer one, back in its place.) When
+the published FERRO would refuse the database here or of a profile, or changes it so
+that this one would refuse it, it is said before anything is replaced, with `--check`
+too, and `--json` has `refuses_database` and `no_way_back`. The databases of 0.34 and
+later are the same for all of them: going back as far as 0.34 loses nothing but what
+packages built from source were built with, for those installed again meanwhile (`ferro
+reproduce` then has no record to compare with).
 
 ## `ferro completions <shell>`
 

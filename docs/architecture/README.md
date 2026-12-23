@@ -164,11 +164,22 @@ and `ferro install` go through the engine, like any installation.
 
 ## Database
 
-SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
+SQLite, schema version in `PRAGMA user_version`, upgraded step by step, in one
+transaction, by the first FERRO that opens it: several can start at once.
+
+A FERRO refuses a database whose schema is above the one it knows. So the schema goes up
+only for what an older FERRO must not ignore. A column that may be empty is added without
+it, by the first write that has something to put in it, and read as empty while it is not
+there: FERRO always names the columns it reads and writes, so an older one goes on
+working and leaves it empty. `made_with` is the first.
+
+Where the database cannot be brought up to date (full disk, nothing can be written), a
+copy in memory is, and is only read: the commands that only read work, `ferro cleanup`,
+`clean` and `cache clear` make room, and the others are refused before they do anything.
 
 | Table | Content |
 |---|---|
-| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency, the formula it came from (schema 4), built from source or not and the key of its signed registry (schema 6), its build attestation (schema 11), what it was built with (schema 14: system, tools, packages, names of settings) |
+| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency, the formula it came from (schema 4), built from source or not and the key of its signed registry (schema 6), its build attestation (schema 11), what it was built with (`made_with`, no schema of its own: system, tools, packages, names of settings) |
 | `commands` | Which package owns each command of `bin/` |
 | `dependencies` | What each installed package needs |
 | `transactions` | The history: action, package, version, status, dates, reason of a failure; since schema 4, a snapshot (the formula installed or removed, and the version replaced) and the links between an operation and its rollback |

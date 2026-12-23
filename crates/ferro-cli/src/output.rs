@@ -5,8 +5,8 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, Rollback, RollbackAction,
-    SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
+    Autoremove, CacheEntry, Check, Cleanup, Info, Left, Outdated, Plan, Progress, Rollback,
+    RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -379,7 +379,8 @@ impl Output {
         }
     }
 
-    pub fn autoremoved(&self, removed: &[InstalledPackage], dry_run: bool) {
+    pub fn autoremoved(&self, done: &Autoremove, dry_run: bool) {
+        let removed = &done.removed;
         for package in removed {
             if dry_run {
                 self.line(&format!("  {} {}", package.name, package.version));
@@ -387,12 +388,22 @@ impl Output {
                 self.done(&package.name, &format!("{} removed", package.version));
             }
         }
+        self.left(&done.left);
         match (removed.len(), dry_run) {
+            (0, _) if !done.left.is_empty() => self.note("No package can be removed."),
             (0, _) => self.note("No unused dependency."),
             (n, true) => self.note(&format!(
                 "Dry run: {n} package(s) would be removed, nothing was changed."
             )),
             (n, false) => self.summary(n, "removed"),
+        }
+    }
+
+    /// The dependencies nothing needs any more that stay.
+    pub fn left(&self, left: &[Left]) {
+        for package in left {
+            let Left { name, version, .. } = package;
+            self.line(&format!("  {name} {version} stays: {}", package.reason));
         }
     }
 
@@ -1143,7 +1154,11 @@ impl Output {
     /// What `ferro clean` would remove.
     pub fn clean_plan(&self, plan: &ferro_core::CleanPlan) {
         if plan.is_empty() {
-            self.line("Nothing to clean: FERRO holds nothing it does not need.");
+            self.line(match plan.left.is_empty() {
+                true => "Nothing to clean: FERRO holds nothing it does not need.",
+                false => "Nothing can be cleaned.",
+            });
+            self.left(&plan.left);
             return;
         }
         self.line(&self.paint(BOLD, "FERRO clean"));
@@ -1156,6 +1171,7 @@ impl Output {
             ));
         }
         self.line(&self.paint(BOLD, &format!("  {:>10}  can be freed", size(plan.total()))));
+        self.left(&plan.left);
     }
 
     /// `ferro why`.
@@ -1193,6 +1209,14 @@ impl Output {
         }
         if !why.roots.is_empty() {
             row("Asked for:", why.roots.join(", "));
+        } else if !why.explicit {
+            let mut text = "nothing that needs it".to_owned();
+            if why.unneeded {
+                text.push_str(" any more: `ferro autoremove` removes it");
+            } else if let Some(reason) = &why.stays {
+                text.push_str(&format!(" any more; it stays: {reason}"));
+            }
+            row("Asked for:", text);
         }
         row(
             "Needs:",

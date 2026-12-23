@@ -21,10 +21,15 @@ pub struct Why {
     /// The installed packages that need it directly.
     pub needed_by: Vec<String>,
     /// Each chain from a package the user asked for down to this one (`git → curl →
-    /// openssl`); empty when it was asked for and nothing else needs it.
+    /// openssl`), or from one that nothing needs any more; empty when nothing needs this
+    /// one.
     pub chains: Vec<Vec<String>>,
     /// The packages the user asked for that, in the end, need it.
     pub roots: Vec<String>,
+    /// Nothing needs it any more: `ferro autoremove` removes it.
+    pub unneeded: bool,
+    /// Nothing needs it any more, but `ferro autoremove` leaves it, for this reason.
+    pub stays: Option<String>,
     /// What it needs, directly.
     pub dependencies: Vec<String>,
     /// Every installed package that needs it, directly or not: those its removal
@@ -76,7 +81,10 @@ impl Ferro {
         let roots: BTreeSet<String> = chains
             .iter()
             .filter_map(|chain| chain.first().cloned())
+            .filter(|first| by_name.get(first.as_str()).is_some_and(|p| p.explicit))
             .collect();
+
+        let plan = self.plan_autoremove()?;
 
         let transaction = self
             .db
@@ -100,6 +108,10 @@ impl Ferro {
             needed_by: owned(dependents.get(name).cloned().unwrap_or_default()),
             chains: chains.into_iter().filter(|chain| chain.len() > 1).collect(),
             roots: roots.into_iter().filter(|root| root != name).collect(),
+            unneeded: plan.removed.iter().any(|p| p.name == name),
+            stays: (plan.left.into_iter())
+                .find(|p| p.name == name)
+                .map(|p| p.reason),
             dependencies: package.dependencies.clone(),
             // Directly or not.
             impacted: owned(reach(name, &dependents).into_iter().collect()),
