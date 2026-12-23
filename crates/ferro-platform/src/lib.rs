@@ -1,6 +1,6 @@
 //! What depends on the operating system: which platform this is, where the home
-//! directory is, symbolic links and executable files, what is really on the disk. The
-//! engine goes through this crate instead of calling the system itself.
+//! directory is, symbolic links and executable files, what is really on the disk,
+//! files cloned rather than written. The engine goes through this crate instead of calling the system itself.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,10 +9,12 @@ use ferro_model::{Arch, Os, Platform};
 
 mod boot;
 mod disk;
+mod twins;
 pub use boot::{Boot, boot};
 pub use disk::{
     exchange, flush, flush_alone, flush_file, flush_since, flushing, watch, write_flushed,
 };
+pub use twins::{Draft, Twins};
 
 #[cfg(not(unix))]
 compile_error!("FERRO supports macOS and Linux.");

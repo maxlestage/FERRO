@@ -509,8 +509,15 @@ fn own(
             CacheCommand::Info => {
                 let usage = ferro.cache_usage();
                 let path = ferro.paths().cache();
+                let cloned = ferro.cloned()?;
                 if out.json {
-                    out.json(&json!({ "files": usage.files, "bytes": usage.bytes, "path": path, "enabled": ferro.config().cache.enabled }));
+                    out.json(&json!({
+                        "files": usage.files,
+                        "bytes": usage.bytes,
+                        "path": path,
+                        "enabled": ferro.config().cache.enabled,
+                        "cloned": { "files": cloned.files, "bytes": cloned.bytes },
+                    }));
                 } else {
                     out.cache_info(
                         usage.files,
@@ -518,6 +525,7 @@ fn own(
                         &path,
                         ferro.config().cache.enabled,
                     );
+                    out.cloned(cloned.files, cloned.bytes);
                 }
             }
             CacheCommand::List => {

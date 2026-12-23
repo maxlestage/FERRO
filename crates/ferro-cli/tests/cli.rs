@@ -3613,3 +3613,56 @@ fn a_tool_in_the_home_of_the_user_finds_its_files_when_they_are_shown() {
     // The rest of the home is not there.
     assert!(log.contains("home: hidden"), "{log}");
 }
+
+/// The disk of the machine may clone or not: each profile has its package whole in both
+/// cases, and what is said is what was done.
+#[test]
+fn a_package_in_two_profiles_is_whole_in_both() {
+    use ferro_testkit::{Entry, sha256, tar_gz};
+    let world = World::new();
+    let archive = tar_gz(&[
+        Entry::bin("tool-1.0.0/bin/tool", "#!/bin/sh\necho tool 1.0.0\n"),
+        Entry::file("tool-1.0.0/share/data", &"0123456789".repeat(10_000)),
+    ]);
+    let url = world.server.serve("/tool.tar.gz", archive.clone());
+    let formula = ferro_testkit::tool_formula("tool", "1.0.0", &url, &sha256(&archive), &[]);
+    let offer = world.dir.path().join("offer");
+    std::fs::create_dir_all(offer.join("formulas/tool")).unwrap();
+    std::fs::write(offer.join("formulas/tool/tool.toml"), formula).unwrap();
+    let registry = "schema = 1\nname = \"offer\"\ndescription = \"Tools\"\n";
+    std::fs::write(offer.join("registry.toml"), registry).unwrap();
+
+    world.ok(&["profile", "create", "work"]);
+    for profile in ["default", "work"] {
+        let offer = offer.to_str().unwrap();
+        world.ok(&["--profile", profile, "tap", "add", "offer", offer]);
+        world.ok(&["--profile", profile, "install", "offer/tool"]);
+    }
+    // Written the first time: there was nothing to clone.
+    let first = world.json(&["cache", "info"])["cloned"].clone();
+    assert_eq!(first, serde_json::json!({ "files": 0, "bytes": 0 }));
+    assert!(!world.ok(&["cache", "info"]).contains("cloned"));
+    let work = world.json(&["--profile", "work", "cache", "info"])["cloned"].clone();
+    let said = world.ok(&["--profile", "work", "cache", "info"]);
+    if work["files"] == 0 {
+        eprintln!("the disk of this machine has no clones");
+        assert!(!said.contains("cloned"), "{said}");
+    } else {
+        assert_eq!(work, serde_json::json!({ "files": 1, "bytes": 100_000 }));
+        assert!(
+            said.contains("1 file(s) of the installed packages"),
+            "{said}"
+        );
+    }
+    // Changed here, it is not there.
+    let data = world.home().join("packages/tool/1.0.0/share/data");
+    std::fs::write(&data, "changed").unwrap();
+    world.fails(&["verify"]);
+    world.ok(&["--profile", "work", "verify"]);
+    // Installed again from a copy that is whole, over one that is not.
+    world.ok(&["install", "--force", "offer/tool"]);
+    world.ok(&["verify"]);
+    // Removed here, it stays there.
+    world.ok(&["uninstall", "tool"]);
+    world.ok(&["--profile", "work", "verify"]);
+}

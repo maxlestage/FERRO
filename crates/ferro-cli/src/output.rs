@@ -459,6 +459,16 @@ impl Output {
         }
     }
 
+    pub fn cloned(&self, files: u64, bytes: u64) {
+        if files > 0 {
+            self.line(&format!(
+                "{files} file(s) of the installed packages, {}, were cloned when they were \
+                 installed: already on the disk, they took no more room.",
+                size(bytes)
+            ));
+        }
+    }
+
     pub fn cache_list(&self, entries: &[CacheEntry]) {
         for entry in entries {
             let owner = entry.package.as_deref().unwrap_or("unused");

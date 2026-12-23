@@ -191,6 +191,20 @@ pub const SCHEMA: u32 = MIGRATIONS.len() as u32;
 /// does not see this column: a package it records again has none.
 const MADE_WITH: &str = "ALTER TABLE installed ADD COLUMN made_with TEXT";
 
+/// What an installation cloned from files that were on the disk already, instead of writing
+/// them. Not a step of the schema: an older FERRO does not know this table, and goes on
+/// without it. `operation` is the line of the history it is about: an older FERRO that
+/// installs the same again writes nothing here, but has a later line there.
+const CLONED: &str = "
+    CREATE TABLE IF NOT EXISTS cloned (
+        name      TEXT NOT NULL,
+        version   TEXT NOT NULL,
+        operation INTEGER NOT NULL,
+        files     INTEGER NOT NULL,
+        bytes     INTEGER NOT NULL,
+        PRIMARY KEY (name, version)
+    )";
+
 fn schema_of(connection: &Connection) -> rusqlite::Result<u32> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
@@ -261,6 +275,13 @@ pub struct QuarantineRecord {
     pub links: String,
     /// The report of the incident (JSON).
     pub report: String,
+}
+
+/// Files cloned when packages were installed, not written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Cloned {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 #[derive(Debug)]
@@ -398,6 +419,69 @@ impl Database {
     }
 
     // ----- Installed packages ----------------------------------------------------------
+
+    /// Records what an operation, which installs this version, cloned.
+    pub fn record_cloned(
+        &self,
+        operation: i64,
+        (name, version): (&str, &str),
+        cloned: Cloned,
+    ) -> Result<(), DbError> {
+        // Of an installation that cloned nothing, there is nothing to say: what is there is
+        // of another one.
+        if cloned.files > 0 {
+            self.connection.execute(CLONED, [])?;
+            self.connection.execute(
+                "INSERT OR REPLACE INTO cloned (name, version, operation, files, bytes)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    name,
+                    version,
+                    operation,
+                    cloned.files.cast_signed(),
+                    cloned.bytes.cast_signed()
+                ],
+            )?;
+        } else if self.has_cloned()? {
+            self.connection.execute(
+                "DELETE FROM cloned WHERE name = ?1 AND version = ?2",
+                [name, version],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn has_cloned(&self) -> rusqlite::Result<bool> {
+        self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cloned')",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    /// What was cloned when the packages that are here, in use or kept, were installed.
+    pub fn cloned(&self) -> Result<Cloned, DbError> {
+        if !self.has_cloned()? {
+            return Ok(Cloned::default());
+        }
+        Ok(self.connection.query_row(
+            "SELECT COALESCE(SUM(files), 0), COALESCE(SUM(bytes), 0) FROM cloned
+             WHERE (name, version) IN (SELECT name, version FROM installed
+                                       UNION SELECT name, version FROM kept_versions)
+             AND NOT EXISTS (
+                 SELECT 1 FROM transactions
+                 WHERE id > operation AND action IN ('install', 'keep') AND status != 'failed'
+                 AND package = cloned.name AND version = cloned.version)",
+            [],
+            |row| {
+                let count = |index| row.get(index).map(i64::cast_unsigned);
+                Ok(Cloned {
+                    files: count(0)?,
+                    bytes: count(1)?,
+                })
+            },
+        )?)
+    }
 
     /// Records a package, replacing what was recorded under the same name.
     pub fn record_installed(&mut self, package: &InstalledPackage) -> Result<(), DbError> {
@@ -1439,6 +1523,68 @@ mod tests {
     }
 
     /// A database of an older schema is brought up to date, its data kept.
+    /// Those of the versions that are here, whichever is in use.
+    #[test]
+    fn what_was_cloned_counts_while_it_is_installed() {
+        let mut db = Database::in_memory().unwrap();
+        let of = |files, bytes| Cloned { files, bytes };
+        let jq = package("jq", &["jq"], &[]);
+        db.record_installed(&jq).unwrap();
+        // Read before anything was cloned, and nothing made for nothing.
+        let (one, two) = (("jq", "1.0.0"), ("jq", "2.0.0"));
+        db.record_cloned(1, one, Cloned::default()).unwrap();
+        assert_eq!(db.cloned().unwrap(), Cloned::default());
+        assert!(!db.has_cloned().unwrap());
+
+        db.record_cloned(1, one, of(2, 5_000_000_000)).unwrap();
+        db.record_cloned(2, ("gone", "1.0.0"), of(7, 7)).unwrap();
+        db.record_cloned(3, two, of(1, 1)).unwrap();
+        assert_eq!(db.cloned().unwrap(), of(2, 5_000_000_000));
+        let mut other = jq.clone();
+        other.version = "2.0.0".to_owned();
+        db.record_kept(&other).unwrap();
+        assert_eq!(db.cloned().unwrap(), of(3, 5_000_000_001));
+        // Installed again, all of it written.
+        db.record_cloned(4, one, Cloned::default()).unwrap();
+        assert_eq!(db.cloned().unwrap(), of(1, 1));
+        db.forget_kept("jq", "2.0.0").unwrap();
+        assert_eq!(db.cloned().unwrap(), Cloned::default());
+    }
+
+    /// FERRO 0.34 to 0.40 opens a database that has it. What it installs again, in the same
+    /// second too, or removes, does not count, though it says nothing of it.
+    #[test]
+    fn what_was_cloned_does_not_outlive_what_an_older_one_does() {
+        let mut db = Database::in_memory().unwrap();
+        let begin = |db: &Database, action, name| db.begin(action, name, "1.0.0").unwrap();
+        let end = |db: &Database, id, status| db.finish(id, status, None).unwrap();
+        for name in ["again", "beside", "removed", "failed", "other"] {
+            let id = begin(&db, "install", name);
+            db.record_installed(&package(name, &[], &[])).unwrap();
+            let cloned = Cloned { files: 1, bytes: 1 };
+            db.record_cloned(id, (name, "1.0.0"), cloned).unwrap();
+            end(&db, id, TransactionStatus::Committed);
+        }
+        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.cloned().unwrap().files, 5);
+
+        let id = begin(&db, "install", "again");
+        end(&db, id, TransactionStatus::Committed);
+        assert_eq!(db.cloned().unwrap().files, 4);
+        let id = begin(&db, "keep", "beside");
+        end(&db, id, TransactionStatus::Committed);
+        assert_eq!(db.cloned().unwrap().files, 3);
+        db.forget_installed("removed").unwrap();
+        assert_eq!(db.cloned().unwrap().files, 2);
+        // The files are still those of before.
+        let id = begin(&db, "install", "failed");
+        end(&db, id, TransactionStatus::Failed);
+        let id = db.begin("install", "other", "2.0.0").unwrap();
+        end(&db, id, TransactionStatus::Committed);
+        begin(&db, "switch", "other");
+        assert_eq!(db.cloned().unwrap().files, 2);
+    }
+
     #[test]
     fn an_older_database_is_upgraded() {
         let path = std::env::temp_dir().join(format!("ferro-db-old-{}.sqlite", std::process::id()));
