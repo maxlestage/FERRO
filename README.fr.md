@@ -8,7 +8,7 @@ Forgez votre environnement. Rapide. Fiable. Sécurisé. Natif.
 
 [English](README.md) · **Français** · [Español](README.es.md)
 
-[Site](https://ferro-c71e6a3f34d3.herokuapp.com/fr/) · [Démo interactive](https://ferro-c71e6a3f34d3.herokuapp.com/fr/demo/) · [Miroir](https://maxlestage.github.io/FERRO/fr/) · [Documentation](docs/README.md) (en anglais)
+[Site](https://ferro-bqd2.onrender.com/fr/) · [Démo interactive](https://ferro-bqd2.onrender.com/fr/demo/) · [Miroir](https://maxlestage.github.io/FERRO/fr/) · [Documentation](docs/README.md) (en anglais)
 
 </div>
 
@@ -86,12 +86,12 @@ Plateformes : macOS (Apple Silicon et Intel) et Linux (x86_64 et ARM64).
 
 ## Installer FERRO
 
-Ni Rust, ni Cargo, ni root (ensuite le [guide d'utilisation](https://ferro-c71e6a3f34d3.herokuapp.com/fr/guide/) ; pas à pas, avec les binaires à la main : la
-[page Installer](https://ferro-c71e6a3f34d3.herokuapp.com/fr/install/), aussi sur son
+Ni Rust, ni Cargo, ni root (ensuite le [guide d'utilisation](https://ferro-bqd2.onrender.com/fr/guide/) ; pas à pas, avec les binaires à la main : la
+[page Installer](https://ferro-bqd2.onrender.com/fr/install/), aussi sur son
 [miroir](https://maxlestage.github.io/FERRO/fr/install/)) :
 
 ```sh
-curl -fsSL https://ferro-c71e6a3f34d3.herokuapp.com/install.sh | sh
+curl -fsSL https://ferro-bqd2.onrender.com/install.sh | sh
 echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # ferro, et les commandes qu'il installe
 ferro doctor
 ```
