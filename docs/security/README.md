@@ -21,8 +21,15 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   the sources: FERRO shows each of them first, and builds only what you accepted (an
   answer on the terminal, or `--yes`); `build.enabled = false` turns builds off.
   Sources are verified against their SHA-256 and extracted safely like any artifact,
-  the build runs with a cleared environment, and its output is logged. Test commands
-  are read, not run.
+  the build runs with a cleared environment, and its output is logged. Installing runs
+  no test command.
+- **Test commands, only when you ask.** `ferro verify --run`, `ferro formula check --run` and
+  `ferro formula bump --run` run the programs of others, isolated like builds and with less in
+  view: no network, no other process, only the system and the packages of FERRO to read (on
+  macOS, what the limits below say), an empty home to write in, thrown away, an environment with
+  nothing of yours, 60 seconds. `build.sandbox = "off"` does not change it. Where FERRO cannot
+  isolate, nothing runs, unless you add `--allow-no-isolation`; a program that detaches
+  itself can then outlive its time.
 - **FERRO itself, signed.** Every binary of FERRO is signed by its CI: a build
   attestation (SLSA provenance) made with Sigstore, published next to it as
   `<archive>.sigstore.json` with its SHA-256 and its manifest. `ferro self update`

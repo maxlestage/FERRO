@@ -1225,7 +1225,7 @@ What the answer is worth depends on the entries, which are not all precise:
 - Reports of robots (OSS-Fuzz) that nobody confirmed are listed apart, and do not change
   the exit code.
 
-## `ferro verify [package]... [--package <name>] [--deep]`
+## `ferro verify [package]... [--package <name>] [--deep] [--run]`
 
 The proof of what is installed and of its state, for every package or those named:
 
@@ -1256,6 +1256,14 @@ Action: review recommended
 Each package is `verified`, `modified` (exit code `1`) or `attention` (intact, but its
 trust or a quarantine deserves a look). `--json` gives every expected and actual
 digest.
+
+`--run` also runs the test commands of the formulas (`jq --version`), once the files are
+verified, and looks at the processor each program is made for. Installing a package runs
+none of them. The programs are those of others, so they run as
+[`formula check --run`](#is-a-registry-ready-to-be-published) does: isolated, with only the
+packages of FERRO and the directories of the system in the `PATH`. A command that fails, that
+is not one of the package, or a program for another processor gives the exit code `1`. A
+package whose files were changed, or that is in quarantine, is not run.
 
 ## `ferro sbom [package]... [--format spdx|cyclonedx] [--output <file>]`
 
@@ -1780,8 +1788,8 @@ other commands do not.
 ```sh
 ferro formula new <name> [--version 1.0.0] [-o file]   # <name>.toml by default
 ferro formula digest <file or https://…>               # the SHA-256 to write in it
-ferro formula check <file>...                          # exit code 1 if one is invalid
-ferro formula bump <file>... [--check] [--version V]   # the latest release of each
+ferro formula check <file or directory>...             # exit code 1 if one is invalid
+ferro formula bump <file or directory>...              # the latest release of each
 ```
 
 `new` writes a formula with every section, marked `REPLACE` where it must be filled
@@ -1793,6 +1801,47 @@ nothing to install. A file in a directory `formulas/<package>/` should be a form
 `<package>`: another one is refused if the registry delegates packages, else pointed out. A formula still holding the placeholders of the template is
 refused.
 
+### Is a registry ready to be published?
+
+One command says it, for a registry on your disk:
+
+```sh
+ferro formula check my-registry --run
+```
+
+```
+Test commands run isolated with bubblewrap 0.9.0: no network, nothing of yours, writes only in a temporary home.
+✓ jq 1.8.2
+    `jq --version`: jq-1.8.2
+✗ my-registry/formulas/tool/tool.toml   tool 1.4.0
+    https://example.org/tool-1.4.0-macos.tar.gz: for macos aarch64: `bin/tool` is made for macOS Intel
+2 formulas, 1 not run: 1 problem in 1 file, to correct before this is published.
+```
+
+It goes through every file and lists every problem at the end; the exit code is `1` when there
+is one. Each level does what the one before does:
+
+| | What is checked |
+|---|---|
+| `ferro formula check <directory>` | The text: every formula and every [withdrawal](#withdrawn-versions), its place, two files for one version, what `ferro tap sign` would refuse. Nothing is downloaded |
+| `--deep` | What the formulas give, for the four platforms, whatever yours is: each artifact downloaded, its SHA-256, the commands it must hold and the processor they are made for, the build attestation |
+| `--run` | Each formula installed for your platform in a home of its own, thrown away at the end, then its `[test]` commands. What has no binary for your platform is "not run", unless `--build` builds it from source |
+
+| Option | |
+|---|---|
+| `--strict` | Also what the official registry asks: the four platforms, a licence, a homepage, a repository that the artifacts come from, a test command. A registry that has `rules = "strict"` in [`registry.toml`](../formulas/README.md#rules-of-a-registry) is always checked so |
+| `--against <directory or address>` | `--deep` and `--run` only for the formulas that are not the same in this registry: the one already published, for a quick check of what changed. Every text is still checked |
+| `--json` | Everything, for a script |
+
+**The test commands are programs of others.** They run without network, see nothing of your
+files nor of your environment, write only in the temporary home, and are ended after 60
+seconds with all they started. This takes bubblewrap on Linux, and nothing to install on
+macOS. Where FERRO cannot isolate them it runs nothing and says so; `--allow-no-isolation`
+accepts that they run with your rights, there only. The first word of a command must be a
+command of the package: `ls` in the formula of `tool` would only try the system.
+
+### The latest release of each
+
 `bump` brings formulas to the latest release of their project, or to `--version` for
 one formula. The latest release is the one GitHub's `releases/latest` leads to (never a
 pre-release), or GitLab's; for artifacts on `nodejs.org` (the newest version with
@@ -1803,9 +1852,26 @@ artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
 formula is checked before it is written. When an artifact is not where the new
 version should put it (the project renamed its files), does not hold the commands of
 the formula, or holds them for another system or processor than the formula says, the
-formula is left as it was and the reason is shown. `--check` only says which formulas have a newer
-release. A formula published anywhere else is left as it is. The CI runs
-it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
+formula is left as it was and the reason is shown. A formula published anywhere else is left as
+it is.
+
+```sh
+ferro formula bump my-registry                 # every formula of a directory
+ferro formula bump my-registry --check         # only say which have a newer release
+ferro formula bump my-registry --run           # write only those whose test commands pass
+ferro formula bump tool.toml --version 1.4.0   # one formula, one version
+```
+
+- Of the versions of a package, only the newest is brought forward. In a file named after its
+  version (`tool-1.4.0.toml`) the new one is written beside, and the older ones stay; a file
+  with another name (`tool.toml`) is written again.
+- A version that a formula has already is never written again, even if its artifact is no longer
+  the same: that is what the SHA-256 is there to see, and `formula check --deep` says it.
+- With `--run` (and `--build`), the new formula is installed and tried as `formula check --run`
+  does, before it is written. One that fails leaves its file as it was.
+- A file that cannot be read is said, and does not stop the others; the exit code is then `1`.
+
+The CI runs it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
 the packages that changed are installed and run, then committed to `dev`, whose CI
 tests the four platforms before the new catalog reaches `master` and is published for
 [`ferro update`](#the-official-catalog).

@@ -168,7 +168,17 @@ Write `registry/official/formulas/<name>/<name>.toml` (see
 - its licence (an SPDX expression, as the project states it), homepage and a test
   command.
 
-`ferro formula check` and the tests check the formula. The CI installs **every**
+One command says whether the registry can be published, all of it or what you changed:
+
+```sh
+ferro formula check registry/official                                    # the texts, at once
+ferro formula check registry/official/formulas/tool --run                # one package, tried
+ferro formula check registry/official --run --against <another copy>     # what changed
+```
+
+`registry/official/registry.toml` asks for the [strict
+rules](../formulas/README.md#rules-of-a-registry), and says which packages come from another
+site than their repository. The tests of the repository check the same. The CI installs **every**
 official package on the four platforms, builds from source included, runs its test
 commands and audits the installation.
 
@@ -456,7 +466,7 @@ order, and what is there already is built upon, not made again:
 | 37. Cache Engine 2.0 (0.43) | Files stored once and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | **Done** for the files: those another profile or another version has already are [cloned](../architecture/README.md#an-installation), once compared with the artifact, on APFS, Btrfs and XFS; `ferro cache info` counts them; [measured](#files-cloned-between-profiles) on Btrfs and XFS, not on a Mac yet. A store by content was measured on 24 packages of Homebrew and left out: inside one environment, 1 % of what is installed is there twice. Differential downloads are left out for now: patches would save 17 % of the downloads on the same packages, but no server offers any, and making and hosting them is for the owner of the project to decide |
 | 38. Reproducible builds (0.44) | The same formula built twice and compared, file by file; the toolchain written down; differences explained | Isolated builds, verified sources, attestations | Done: [`ferro reproduce`](../commands/README.md#ferro-reproduce-package), [the same conditions for every build](../formulas/README.md#the-same-conditions-for-every-build), [measured](#reproducible-builds) on Linux; not on a Mac yet |
 | 39. SBOM (0.44) | What is installed, as SPDX and CycloneDX | The licence, version, source and SHA-256 of each package | **Done**: `ferro sbom` writes FERRO's packages, those of Homebrew and its applications, or those named with all they need, as SPDX 2.3 or CycloneDX 1.6: address downloaded and SHA-256 checked, licence declared, purl, the dependencies of `ferro graph`, and the sources and patches Homebrew compiled each from. What is not known, or not complete, is said to be; neither the login nor the name of the machine; the same state gives the same file (`SOURCE_DATE_EPOCH`). Accepted by the official schemas, the tools of both projects, syft and osv-scanner |
-| 40. Registry platform (0.45) | Several maintainers, publication and validation of formulas made automatic, history, replication | Signed registries, private or not, delegated keys, `ferro formula check` and `bump` | Begun: `ferro update` also refreshes the official catalog, signed by the CI, so that a formula no longer waits for a version of FERRO |
+| 40. Registry platform (0.45) | Several maintainers, publication and validation of formulas made automatic, history, replication | Signed registries, private or not, delegated keys, `ferro formula check` and `bump` | Begun: `ferro update` also refreshes the official catalog, signed by the CI, so that a formula no longer waits for a version of FERRO; [`ferro formula check`](../commands/README.md#is-a-registry-ready-to-be-published) says whether a whole registry can be published, artifacts and test commands included |
 | 41. Package health | Packages without a release for long, deprecated, or whose source is gone | Homebrew's deprecations | To do |
 | 42. FERRO Desktop | A graphical application, in Rust like the rest | `ferro ui`, in the terminal | To do |
 | 43. Central policies | The same policy for many machines, from one place | `ferro policy`, signed registries | To do |
