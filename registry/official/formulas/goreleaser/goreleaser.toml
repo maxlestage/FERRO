@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "goreleaser"
-version = "2.20.5"
+version = "2.20.7"
 description = "Build, package and publish releases, simply"
 homepage = "https://goreleaser.com"
 repository = "https://github.com/goreleaser/goreleaser"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.5/goreleaser_Darwin_arm64.tar.gz"
-sha256 = "9e7f980b6d09e98d257570f2404232c4dfbec734d3812eabff6bf0d99277a3cf"
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Darwin_arm64.tar.gz"
+sha256 = "30d38311cc19305a727cba6f2ead250202d9e8842b26ff84d73b4a047e0d62fe"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.5/goreleaser_Darwin_x86_64.tar.gz"
-sha256 = "d2d2e8431681a97f9ea4fa6d260c090f24e3ffb7b332ab06460b49ee69cf9dd0"
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Darwin_x86_64.tar.gz"
+sha256 = "fa7a72b3d16ecedace04b1dbdf0a339ea75c817eb036b3701e4476a0c67b8942"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.5/goreleaser_Linux_x86_64.tar.gz"
-sha256 = "ec0820f23721d75a7ab89286ef21d5bcc4693c499c8a4e2872de34bc7289fa7f"
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Linux_x86_64.tar.gz"
+sha256 = "64e922d54505a8ac65e01b8d494833092c28310c49f4601a41a9d5bc7cda8553"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.5/goreleaser_Linux_arm64.tar.gz"
-sha256 = "c2abfb9d843cf9883274678ad169633c3c27889c531d72c814241b1032026eb3"
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Linux_arm64.tar.gz"
+sha256 = "afd3adc9721a82a754d79bb0f5e9c985dd763e76b08fa055fcca4e3630585672"
 
 [install]
 bin = ["goreleaser"]

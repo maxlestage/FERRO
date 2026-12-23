@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "dua-cli"
-version = "3.1.1"
+version = "3.2.0"
 description = "View disk space usage and delete unwanted data, fast"
 homepage = "https://github.com/Byron/dua-cli"
 repository = "https://github.com/Byron/dua-cli"
@@ -16,29 +16,29 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/Byron/dua-cli/releases/download/v3.1.1/dua-v3.1.1-aarch64-apple-darwin.tar.gz"
-sha256 = "d83e3ee1182cad50629368b58adc0e6486b1609f0f20c0087d3013cb2b3393c9"
+url = "https://github.com/Byron/dua-cli/releases/download/v3.2.0/dua-v3.2.0-aarch64-apple-darwin.tar.gz"
+sha256 = "a3ec2effc788733bb97c544f64278089bc6fc7ae29d025f9b6f93bf6967539f1"
 strip_components = 1
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/Byron/dua-cli/releases/download/v3.1.1/dua-v3.1.1-x86_64-apple-darwin.tar.gz"
-sha256 = "85f68eab6b6d9bdae605f453b7be1fefb9707fd3a8bfc186d07a30466f1d297f"
+url = "https://github.com/Byron/dua-cli/releases/download/v3.2.0/dua-v3.2.0-x86_64-apple-darwin.tar.gz"
+sha256 = "e8b5aaa08d4984eb19ac63ee4258389f2d6d00f4e32bb43751ffa48a9779a710"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/Byron/dua-cli/releases/download/v3.1.1/dua-v3.1.1-x86_64-unknown-linux-musl.tar.gz"
-sha256 = "4f2e1dcc0ab536e9fdc84d586e275095f9496cbe878ad351e5d206aef873c75f"
+url = "https://github.com/Byron/dua-cli/releases/download/v3.2.0/dua-v3.2.0-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "063fc6dc41db74008445b79e4fe907afb6cbd93c2e00d5df987c8ae03d621398"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/Byron/dua-cli/releases/download/v3.1.1/dua-v3.1.1-aarch64-unknown-linux-musl.tar.gz"
-sha256 = "61347bfec3aa6a5d38c71da239321ebb9510dc8473f586c362f72c0ff8faeacb"
+url = "https://github.com/Byron/dua-cli/releases/download/v3.2.0/dua-v3.2.0-aarch64-unknown-linux-musl.tar.gz"
+sha256 = "ccbfca9a77b35193a4bbcec2c3dfc372aec4435c207b044a2061d4e5675fa42c"
 strip_components = 1
 
 [install]

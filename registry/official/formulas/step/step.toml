@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "step"
-version = "0.31.0"
+version = "0.31.1"
 description = "A toolkit for working with a public key infrastructure"
 homepage = "https://smallstep.com/cli/"
 repository = "https://github.com/smallstep/cli"
@@ -16,29 +16,29 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_darwin_0.31.0_arm64.tar.gz"
-sha256 = "91963c7c1ef6654dda61ff2f99cff2b8e95efce198d8c7b3532a00a8f253bf41"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.1/step_darwin_0.31.1_arm64.tar.gz"
+sha256 = "143f182df2c9ee0912ea67c34fdd1bd003e13492abb7657e0395aafb9a41144f"
 strip_components = 1
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_darwin_0.31.0_amd64.tar.gz"
-sha256 = "4b928a936e9d2ff3bfa6f7638003a9e46c702a27cf515169c6e5996ade8cd23e"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.1/step_darwin_0.31.1_amd64.tar.gz"
+sha256 = "7ad6d76992ff2f0c71ea74ea3e95242a5906d436521ce0360034345930529830"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_linux_0.31.0_amd64.tar.gz"
-sha256 = "a7e13726efa8782f3d5459174dacf602ab3514b9431f2d42a6a75950b7685e5f"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.1/step_linux_0.31.1_amd64.tar.gz"
+sha256 = "8144fbbfb63ed28516ede7d13c09c6d3f108b78cf127f6c0394a4d72ae545cb0"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/smallstep/cli/releases/download/v0.31.0/step_linux_0.31.0_arm64.tar.gz"
-sha256 = "9937964c7d47de47a511cd775bd07101b8ee9854db210abd402c69093f0a6fd4"
+url = "https://github.com/smallstep/cli/releases/download/v0.31.1/step_linux_0.31.1_arm64.tar.gz"
+sha256 = "8472edb64146a65b1806efb30067e8cfc064c511e60d8c63a41d402f5d88caae"
 strip_components = 1
 
 [install]

@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "deno"
-version = "2.9.8"
+version = "2.9.10"
 description = "A modern runtime for JavaScript and TypeScript"
 homepage = "https://deno.com"
 repository = "https://github.com/denoland/deno"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip"
-sha256 = "9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e"
+url = "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-apple-darwin.zip"
+sha256 = "ca251cc3a3e5372d6e3e45fe897f618b85b810996d23397d5c07c2581e7d0b85"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-apple-darwin.zip"
-sha256 = "4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c"
+url = "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-apple-darwin.zip"
+sha256 = "23cf3f22b41bed39eb3b417f75420125241a6813f82d2e13c582b3d7da54f26c"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip"
-sha256 = "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609"
+url = "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-unknown-linux-gnu.zip"
+sha256 = "8ce63c0f2940d01c56d01c24669876398f2308ace98791f0648e882e09cb2b63"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-unknown-linux-gnu.zip"
-sha256 = "d49596c20b9788cf8f5d8ddf644103d4bde56ed239753f0bdb92ba9361d51905"
+url = "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-unknown-linux-gnu.zip"
+sha256 = "1bd35139f9c0834e9b79d251584109cbe645954262f6378de313dae527d98e2c"
 
 [install]
 bin = ["deno"]
