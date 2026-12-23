@@ -558,6 +558,7 @@ impl Ferro {
             return Err(BrewError::Refused(what).into());
         }
         let staged = self.brew_stage(&place, plan, progress)?;
+        pour::flush(&staged)?;
         for (former, now) in &plan.renames {
             self.brew_rename(&place, former, now)?;
         }
@@ -708,7 +709,17 @@ impl Ferro {
                 package.package.notes.push(note);
             }
         }
+        self.brew_settled(place);
         after.unfinished.end();
+    }
+
+    /// Writes to the disk what was done in the prefix and outside of any journal, before
+    /// it is forgotten that it was to be done.
+    fn brew_settled(&self, place: &Place) {
+        let disks = [place.prefix.root(), self.paths.root.as_path()];
+        if let Err(error) = ferro_platform::flush_disks(disks) {
+            tracing::warn!("what was done may not survive a power cut: {error}");
+        }
     }
 
     /// Gives a package its new name in Homebrew's catalog.
@@ -752,6 +763,14 @@ impl Ferro {
         Ok(pour::lock(&place.prefix)?)
     }
 
+    /// The same, with what an interruption left put back in order. Everything that
+    /// changes packages goes through here, before it looks at them.
+    pub(crate) fn brew_settle(&self, place: &Place) -> Result<Alone, Error> {
+        let alone = self.brew_alone(place)?;
+        self.brew_recover(place)?;
+        Ok(alone)
+    }
+
     /// Puts back in order what an interruption left.
     pub(crate) fn brew_recover(&self, place: &Place) -> Result<(), Error> {
         for recovered in pour::recover(&place.prefix)? {
@@ -793,6 +812,7 @@ impl Ferro {
         for (name, error) in self.brew_record(&packages, since) {
             tracing::warn!("`ferro verify` will not know the files of {name}: {error}");
         }
+        self.brew_settled(place);
         Ok(unfinished::forget(prefix)?)
     }
 
@@ -1067,11 +1087,11 @@ impl Ferro {
     /// Does again what has to be done once a package is in place.
     pub fn brew_postinstall(&mut self, name: &str) -> Result<Vec<String>, Error> {
         self.lock()?;
-        let installed = self.brew_need(name)?;
         let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let installed = self.brew_need(name)?;
         let index = self.brew_index()?;
         let names = std::slice::from_ref(&installed.keg.name);
-        let _alone = self.brew_alone(&place)?;
         let _locks = survey::locked(&place.prefix, names)?;
         let formula = index
             .get(&installed.keg.name)?
@@ -1102,8 +1122,7 @@ impl Ferro {
     ) -> Result<Vec<Installed>, Error> {
         self.lock()?;
         let place = self.brew_place()?;
-        let _alone = self.brew_alone(&place)?;
-        self.brew_recover(&place)?;
+        let _alone = self.brew_settle(&place)?;
         // Before looking at what needs them: Homebrew may be installing such a package.
         let going = names.iter().map(|name| Ok(self.brew_need(name)?.keg.name));
         let going = going.collect::<Result<Vec<_>, Error>>()?;
@@ -1262,11 +1281,7 @@ impl Ferro {
         }
         let _alone = match dry_run {
             true => None,
-            false => {
-                let alone = self.brew_alone(&place)?;
-                self.brew_recover(&place)?;
-                Some(alone)
-            }
+            false => Some(self.brew_settle(&place)?),
         };
         let mut removed = Vec::new();
         for package in place.prefix.all() {
@@ -1293,10 +1308,10 @@ impl Ferro {
     /// Goes back to a version still there (the one before an upgrade).
     pub fn brew_switch(&mut self, name: &str, version: &str) -> Result<Installed, Error> {
         self.lock()?;
-        let installed = self.brew_need(name)?;
         let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let installed = self.brew_need(name)?;
         let name = installed.keg.name;
-        let _alone = self.brew_alone(&place)?;
         let _locks = survey::locked(&place.prefix, std::slice::from_ref(&name))?;
         let id = self.db.begin("brew-switch", &name, version)?;
         let switched = pour::switch(&place.prefix, &name, version);
@@ -1315,10 +1330,10 @@ impl Ferro {
     /// Holds a package at its version, or releases it.
     pub fn brew_pin(&mut self, name: &str, pin: bool) -> Result<Installed, Error> {
         self.lock()?;
-        let installed = self.brew_need(name)?;
         let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let installed = self.brew_need(name)?;
         let names = std::slice::from_ref(&installed.keg.name);
-        let _alone = self.brew_alone(&place)?;
         let _locks = survey::locked(&place.prefix, names)?;
         pour::pin(&place.prefix, &installed.keg, pin)?;
         self.brew_need(&installed.keg.name)
@@ -1328,10 +1343,10 @@ impl Ferro {
     /// away (`opt/<name>` stays: other packages use it).
     pub fn brew_link(&mut self, name: &str, link: bool, force: bool) -> Result<Installed, Error> {
         self.lock()?;
-        let installed = self.brew_need(name)?;
         let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let installed = self.brew_need(name)?;
         let names = std::slice::from_ref(&installed.keg.name);
-        let _alone = self.brew_alone(&place)?;
         let _locks = survey::locked(&place.prefix, names)?;
         pour::relink(&place.prefix, &installed.keg, link, force)?;
         self.brew_need(&installed.keg.name)

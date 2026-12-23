@@ -18,6 +18,53 @@ Intel, Linux x86_64 and ARM64), then installs and runs the official packages wit
 the freshly built binary, and audits the dependencies with cargo-deny
 (`deny.toml`, `site/deny.toml`). The website (`site/`) is a separate Cargo workspace.
 
+## Power cuts
+
+[`scripts/power-cut.sh`](../../scripts/power-cut.sh) cuts the power under FERRO, on Linux,
+as root, in a disk made in a file (ext4). It stops `ferro` at one of its changes, copies
+the disk as it is at that moment, without unmounting nor flushing it, mounts the copy in
+the same place, and checks that `ferro list` and `ferro verify` tell the truth, that the
+next command leaves the package of before or the one of after, whole, and that the
+operation can be done again. Each cut is tried twice: at once, and after another program
+had a file of its own written, which on ext4 writes the names of new files before what
+they hold.
+
+At every change of eleven operations (install, upgrade, install again, remove, keep a
+version beside another and switch, for FERRO's own packages and for Homebrew's),
+23 December 2026:
+
+| | Cuts | Neither the state of before nor the one of after | Problems found |
+|---|---|---|---|
+| Before the files were flushed | 1,414 | 223 | 609 |
+| Now | 1,318 | 0 | 0 |
+
+There are fewer cuts now because there are fewer changes to cut. Before, a package
+installed a moment ago had all its files empty after the cut.
+
+What it costs, from a warm cache, nothing downloaded, the median of 60 installations
+(15 for go), one version of FERRO after the other in turn, Linux x86_64, 4 processors, a
+cloud container:
+
+| Installed | Before | Now |
+|---|---|---|
+| tree, from Homebrew | 27.4 ms | 30.9 ms |
+| jq, from Homebrew | 36.1 ms | 41.0 ms |
+| jq, from the official registry | 314 ms | 322 ms |
+| go, from Homebrew | 1.21 s | 1.31 s |
+| go, from the official registry | 1.00 s | 1.08 s |
+
+What is left is the time the disk takes to write the files. That container's disk is
+fast, and mounted so that it does not wait for its own cache to be emptied (`nobarrier`):
+a slower disk costs more. The request is for the whole disk, so that FERRO also waits for
+what other programs were writing to it.
+
+Not tried: macOS, where the requests are others; disks other than ext4; a second cut while
+the first is being put right, but for the journal of Homebrew's packages, which the tests
+interrupt while it undoes; applications (*casks*), `ferro self update` and the update of a
+registry, which are written to the disk first too but are not in the script; the services
+and the steps after an installation. A disk that says something is written when it is not
+cannot be helped.
+
 ## Rules
 
 - One crate per responsibility; no circular dependencies; the engine does not know
@@ -26,6 +73,7 @@ the freshly built binary, and audits the dependencies with cargo-deny
 - A dependency is added with its reason, next to it in `Cargo.toml`.
 - Nothing is installed in place: every change goes through a transaction that can be
   undone.
+- What is said to be done is on the disk, not only in memory (`ferro_platform::flush`).
 - An error says what happened and, when FERRO knows, what to do.
 
 ## Adding a package to the official registry

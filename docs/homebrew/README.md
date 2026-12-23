@@ -134,7 +134,10 @@ is shown first and run only if you accept it, or with `--yes`.
 
 Every change is written in a journal before it is made. If FERRO is killed or the
 machine stops, the next command that changes something first undoes what was not
-finished. After an upgrade, the previous version is kept: `ferro switch <package>
+finished. A power cut is no exception: a package is on the disk, not only in the
+memory of the system, before anything leads to it, and all that was done is there
+before the journal says that it is finished. This is
+[tried](../development/README.md#power-cuts) on Linux, not on a Mac. After an upgrade, the previous version is kept: `ferro switch <package>
 <version>` goes back to it, `ferro brew cleanup` removes it.
 
 ## What is checked

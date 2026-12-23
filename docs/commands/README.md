@@ -313,12 +313,12 @@ too. `create` never replaces a snapshot; `ferro clean` removes those beyond
 
 ## `ferro cleanup`
 
-Removes what interrupted operations left (staging directories, unfinished
-downloads), closes them in the history, and removes the cached artifacts nothing
-needs: neither an installed package nor `ferro rollback` of one of the last 20
-operations (the version an installation replaced, a removed package). `--all` also removes the cached artifacts of installed
-packages (they are downloaded again if needed). `--dry-run` shows what would go and
-the space it would free.
+Puts back in order what was interrupted, as any command that changes something does,
+removes what is left of it (staging directories, unfinished downloads), and removes the
+cached artifacts nothing needs: neither an installed package nor `ferro rollback` of one
+of the last 20 operations (the version an installation replaced, a removed package).
+`--all` also removes the cached artifacts of installed packages (they are downloaded
+again if needed). `--dry-run` shows what would go and the space it would free.
 
 ## `ferro cache info|list|clean|clear`
 

@@ -1043,3 +1043,178 @@ fn versions_are_kept_side_by_side_and_switched() {
         .collect();
     assert_eq!(actions[..4], ["remove-kept", "switch", "switch", "keep"]);
 }
+
+/// The files and the links of the installation, in text.
+fn picture(paths: &Paths) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![paths.packages(), paths.bin()];
+    while let Some(directory) = stack.pop() {
+        for entry in fs::read_dir(&directory).unwrap().flatten() {
+            let (path, kind) = (entry.path(), entry.file_type().unwrap());
+            let what = if kind.is_symlink() {
+                format!("-> {}", fs::read_link(&path).unwrap().display())
+            } else if kind.is_dir() {
+                stack.push(path.clone());
+                "directory".to_owned()
+            } else {
+                fs::read_to_string(&path).unwrap()
+            };
+            found.push(format!("{} {what}", path.display()));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A world with `tool` 1.0.0, and what the rest of an interrupted version is made of.
+fn interrupted_world() -> (World, PathBuf) {
+    let mut world = World::new();
+    world.install(&world.tool("tool", "1.0.0"), false).unwrap();
+    let half = world.dir.path().join("half");
+    fs::create_dir_all(half.join("bin")).unwrap();
+    // As a power cut leaves what was not on the disk.
+    fs::write(half.join("bin/tool"), "").unwrap();
+    (world, half)
+}
+
+/// Copies a directory of files.
+fn copy(from: &Path, to: &Path) {
+    let done = std::process::Command::new("cp")
+        .args([Path::new("-R"), from, to])
+        .status();
+    assert!(done.unwrap().success());
+}
+
+#[test]
+fn what_was_not_recorded_is_undone_after_an_interruption() {
+    let (mut world, half) = interrupted_world();
+    let (paths, bin) = (world.paths.clone(), world.paths.bin());
+    fs::write(bin.join("mine"), "the user's own").unwrap();
+    let before = picture(&paths);
+    let undone = |world: &mut World| {
+        let recovered = recover(&world.paths, &mut world.db).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].version.as_deref(), Some("1.0.0"));
+        assert!(!recovered[0].done);
+        assert_eq!(picture(&world.paths), before);
+        assert_eq!(world.last_status().1, TransactionStatus::Failed);
+        world.assert_clean();
+        assert!(recover(&world.paths, &mut world.db).unwrap().is_empty());
+    };
+
+    // An upgrade, once linked: the version that was there is still in its place.
+    let id = world.db.begin("install", "tool", "2.0.0").unwrap();
+    let new = paths.package_dir("tool", "2.0.0");
+    copy(&half, &new);
+    for link in ["tool", ".tool.ferro-1", "helper"] {
+        let _ = fs::remove_file(bin.join(link));
+        ferro_platform::symlink(&new.join("bin/tool"), &bin.join(link)).unwrap();
+    }
+    fs::create_dir(paths.tmp().join(format!("txn-{id}"))).unwrap();
+    undone(&mut world);
+
+    // The same version again, on a disk where they do not trade places in one step.
+    let id = world.db.begin("install", "tool", "1.0.0").unwrap();
+    let old = paths.package_dir("tool", "1.0.0");
+    fs::rename(&old, paths.tmp().join(format!("txn-{id}-previous"))).unwrap();
+    undone(&mut world);
+    // On one where they do: the old one is where the new one was prepared.
+    let id = world.db.begin("install", "tool", "1.0.0").unwrap();
+    fs::rename(&old, paths.tmp().join(format!("txn-{id}"))).unwrap();
+    copy(&half, &old);
+    undone(&mut world);
+
+    // A command taken away, and nothing else.
+    world.db.begin("switch", "tool", "2.0.0").unwrap();
+    fs::remove_file(bin.join("tool")).unwrap();
+    undone(&mut world);
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+}
+
+#[test]
+fn what_was_recorded_is_finished_after_an_interruption() {
+    let (mut world, half) = interrupted_world();
+    let (paths, bin) = (world.paths.clone(), world.paths.bin());
+    let old = paths.package_dir("tool", "1.0.0");
+    let finished = |world: &mut World, version: Option<&str>| {
+        // As if it had stopped before the line of the history was closed.
+        let last = world.db.history(1).unwrap().remove(0);
+        world
+            .db
+            .finish(last.id, TransactionStatus::Started, None)
+            .unwrap();
+        let recovered = recover(&world.paths, &mut world.db).unwrap();
+        assert_eq!(recovered[0].version.as_deref(), version);
+        assert!(recovered[0].done);
+        assert_eq!(world.last_status().1, TransactionStatus::Committed);
+        world.assert_clean();
+    };
+
+    // An upgrade: the older version had not gone yet.
+    world.install(&world.tool("tool", "2.0.0"), true).unwrap();
+    let after = picture(&paths);
+    copy(&half, &old);
+    ferro_platform::symlink(&old.join("bin/tool"), &bin.join("former")).unwrap();
+    finished(&mut world, Some("2.0.0"));
+    assert_eq!(picture(&paths), after);
+    let id = world.db.history(1).unwrap()[0].id;
+    let snapshot = world.db.snapshot(id).unwrap().unwrap();
+    assert_eq!(snapshot.previous.unwrap().version, "1.0.0");
+
+    // A removal: it was no longer installed, and still there. A file of the user stays.
+    let new = paths.package_dir("tool", "2.0.0");
+    world.uninstall("tool", false).unwrap();
+    fs::write(bin.join("mine"), "the user's own").unwrap();
+    let after = picture(&paths);
+    fs::create_dir_all(new.parent().unwrap()).unwrap();
+    copy(&half, &new);
+    ferro_platform::symlink(&new.join("bin/tool"), &bin.join("tool")).unwrap();
+    finished(&mut world, None);
+    assert_eq!(picture(&paths), after);
+}
+
+#[test]
+fn an_interruption_brings_back_no_command_of_a_package_in_quarantine() {
+    let (mut world, _) = interrupted_world();
+    let record = ferro_db::QuarantineRecord {
+        name: "tool".into(),
+        version: "1.0.0".into(),
+        at: 0,
+        reason: String::new(),
+        modes: "{}".into(),
+        links: "{}".into(),
+        report: "{}".into(),
+    };
+    world.db.quarantine_add(&record).unwrap();
+    let link = world.paths.bin().join("tool");
+    fs::remove_file(&link).unwrap();
+    world.db.begin("install", "tool", "2.0.0").unwrap();
+    recover(&world.paths, &mut world.db).unwrap();
+    assert!(fs::symlink_metadata(&link).is_err());
+}
+
+/// A removal that fails leaves the package as it was, and says that it is installed.
+#[test]
+fn a_removal_that_fails_changes_nothing() {
+    let (mut world, _) = interrupted_world();
+    let before = picture(&world.paths);
+    // Something is where the package would go before it is deleted.
+    let next = world.db.history(1).unwrap()[0].id + 1;
+    let blocked = world.paths.tmp().join(format!("txn-{next}-removed"));
+    fs::write(&blocked, "").unwrap();
+    let installed = next - 1;
+    let installer = Installer::new(&world.paths, &world.downloader, None, LINUX);
+    let failed = installer.uninstall(&mut world.db, "tool", false, Some(installed));
+    drop(installer);
+    assert!(failed.is_err());
+    fs::remove_file(&blocked).unwrap();
+    let record = world.db.transaction(installed).unwrap().unwrap();
+    assert_eq!(record.reverted_by, None, "it is not undone");
+    assert!(world.db.snapshot(next).unwrap().is_none());
+    assert_eq!(picture(&world.paths), before);
+    assert_eq!(world.last_status().1, TransactionStatus::Failed);
+    let (package, files) = (world.db.installed("tool"), world.db.files("tool"));
+    assert_eq!(package.unwrap().unwrap().version, "1.0.0");
+    assert_eq!(files.unwrap().len(), 2);
+    world.uninstall("tool", false).unwrap();
+}

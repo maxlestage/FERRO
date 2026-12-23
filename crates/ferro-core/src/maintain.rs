@@ -221,7 +221,11 @@ impl Ferro {
     pub fn cleanup(&mut self, all: bool, dry_run: bool) -> Result<Cleanup, Error> {
         // Holding the lock, no other FERRO has an operation running: whatever is in
         // tmp/ belongs to an operation that died.
-        self.lock()?;
+        if dry_run {
+            self.hold()?;
+        } else {
+            self.lock()?;
+        }
         let mut report = Cleanup::default();
         for (dir, counter) in [
             (self.paths.tmp(), &mut report.leftovers),
@@ -239,7 +243,7 @@ impl Ferro {
         report.interrupted = if dry_run {
             self.db.interrupted()?.len() as u64
         } else {
-            self.db.close_interrupted()? as u64
+            std::mem::take(&mut self.recovered) + self.db.close_interrupted()? as u64
         };
         let cache = ArtifactCache::new(self.paths.cache());
         let kept = self.kept_digests()?;
