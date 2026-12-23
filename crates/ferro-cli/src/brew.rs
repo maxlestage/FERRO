@@ -4,12 +4,16 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use ferro_core::homebrew::index::Hit;
 use ferro_core::homebrew::plan::{Mode, Plan};
 use ferro_core::homebrew::{BrewError, Fate, Installed};
-use ferro_core::{BrewDone, BrewInfo, BrewOutdated, BrewStatus, Error, Ferro, ServiceAction};
+use ferro_core::{
+    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, Error, Ferro,
+    ServiceAction,
+};
 use serde_json::{Value, json};
 
-use crate::args::{BrewCommand, BrewServicesCommand};
+use crate::args::{BrewBundleCommand, BrewCommand, BrewServicesCommand};
 use crate::output::Output;
 
 /// The options of `brew` that are commands (`brew --prefix jq`), as commands of ours.
@@ -31,6 +35,21 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
 
 pub fn run(ferro: &mut Ferro, command: &BrewCommand, out: &mut Output) -> Result<ExitCode, Error> {
     match command {
+        BrewCommand::Bundle {
+            command,
+            file,
+            global,
+            no_upgrade,
+            yes,
+        } => {
+            let options = BundleOptions {
+                path: &Ferro::brewfile_path(file.as_deref(), *global),
+                upgrade: !no_upgrade,
+                yes: *yes,
+            };
+            let command = command.as_ref().unwrap_or(&BrewBundleCommand::Install);
+            return bundle(ferro, command, &options, out);
+        }
         BrewCommand::Status => {
             let status = ferro.brew_status()?;
             show_status(ferro, &status, out);
@@ -89,17 +108,11 @@ pub fn run(ferro: &mut Ferro, command: &BrewCommand, out: &mut Output) -> Result
         BrewCommand::Search { query } => {
             let hits = ferro.brew_search(query, 50)?;
             if out.json {
-                let hits: Vec<Value> = hits
-                    .iter()
-                    .map(|h| json!({ "name": h.name, "version": h.version, "description": h.description }))
-                    .collect();
+                let hits: Vec<Value> = hits.iter().map(hit_json).collect();
                 out.json(&hits);
             } else {
                 for hit in &hits {
-                    out.line(&format!(
-                        "{:<20} {:<12} {}",
-                        hit.name, hit.version, hit.description
-                    ));
+                    out.line(&hit_line(hit));
                 }
                 if hits.is_empty() {
                     out.hint("No package of Homebrew matches.");
@@ -594,19 +607,7 @@ fn services(
         None | Some(BrewServicesCommand::List) => {
             let services = ferro.brew_services()?;
             if out.json {
-                let services: Vec<Value> = services
-                    .iter()
-                    .map(|s| {
-                        json!({
-                            "name": s.name,
-                            "version": s.version,
-                            "state": s.state.to_string(),
-                            "file": s.registered.as_ref().map(|r| &r.file),
-                            "timed": s.timed,
-                            "root": s.root,
-                        })
-                    })
-                    .collect();
+                let services: Vec<Value> = services.iter().map(service_json).collect();
                 out.json(&services);
             } else {
                 for service in &services {
@@ -633,6 +634,31 @@ fn services(
         out.done(package, what);
     }
     Ok(())
+}
+
+pub fn service_json(service: &BrewService) -> Value {
+    json!({
+        "package": service.name,
+        "version": service.version,
+        "state": service.state.to_string(),
+        "file": service.registered.as_ref().map(|r| &r.file),
+        "timed": service.timed,
+        "root": service.root,
+        "source": "homebrew",
+    })
+}
+
+pub fn hit_json(hit: &Hit) -> Value {
+    json!({
+        "name": hit.name,
+        "version": hit.version,
+        "description": hit.description,
+        "source": "homebrew",
+    })
+}
+
+pub fn hit_line(hit: &Hit) -> String {
+    format!("{:<20} {:<12} {}", hit.name, hit.version, hit.description)
 }
 
 fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<(), Error> {
@@ -712,4 +738,107 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+struct BundleOptions<'a> {
+    path: &'a std::path::Path,
+    upgrade: bool,
+    yes: bool,
+}
+
+fn bundle(
+    ferro: &mut Ferro,
+    command: &BrewBundleCommand,
+    options: &BundleOptions<'_>,
+    out: &mut Output,
+) -> Result<ExitCode, Error> {
+    let path = options.path;
+    if let BrewBundleCommand::Dump { force } = command {
+        let text = ferro.brew_bundle_dump()?;
+        if out.json {
+            out.json(&json!({ "brewfile": text }));
+            return Ok(ExitCode::SUCCESS);
+        }
+        if path.exists() && !force {
+            let there = format!("{} is there already: `--force` replaces it", path.display());
+            return Err(BrewError::Refused(there).into());
+        }
+        std::fs::write(path, text).map_err(|source| Error::Io {
+            action: "write",
+            path: path.display().to_string(),
+            source,
+        })?;
+        out.done(&path.display().to_string(), "written");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let file = ferro.brewfile(path)?;
+    if let BrewBundleCommand::List = command {
+        let listed: Vec<String> = file.formulas.iter().map(|f| f.name.clone()).collect();
+        names(&listed, out);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let needs = ferro.brew_bundle_needs(&file, options.upgrade)?;
+    if let BrewBundleCommand::Check = command {
+        if out.json {
+            out.json(&json!({ "satisfied": needs.gaps.is_empty(), "missing": needs.gaps }));
+        } else {
+            show_gaps(&needs.gaps, out);
+            if needs.gaps.is_empty() {
+                out.line("Everything the Brewfile lists is there.");
+            }
+        }
+        return Ok(if needs.gaps.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    let plan = ferro.brew_bundle_plan(&file, &needs)?;
+    show_plan(ferro, &plan, false, out)?;
+    let done = ferro.brew_install(&plan, false, out)?;
+    if !out.json {
+        show_done(&done, Mode::Install, out);
+    }
+    let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
+    let said = ferro.brew_bundle_settle(path, &file, &changed)?;
+    for line in &said {
+        out.note(&format!("  {line}"));
+    }
+    for (line, package, command) in &needs.commands {
+        out.line(&format!(
+            "Line {line} asks to run, for {package}:\n\n  {command}\n"
+        ));
+        if !options.yes && !out.ask("Run it?") {
+            out.line("It was not run.");
+            continue;
+        }
+        let ran = std::process::Command::new("sh")
+            .args(["-c", command])
+            .status();
+        if !ran.is_ok_and(|status| status.success()) {
+            out.warning(&format!("this command of line {line} failed: {command}"));
+        }
+    }
+    let mut left = needs.gaps;
+    left.retain(|gap| !gap.possible);
+    if out.json {
+        out.json(&json!({ "installed": done, "settled": said, "left": left }));
+    } else {
+        show_gaps(&left, out);
+        if left.is_empty() {
+            out.done("bundle", "everything the Brewfile lists is there");
+        }
+    }
+    Ok(if left.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn show_gaps(gaps: &[BundleGap], out: &Output) {
+    for gap in gaps {
+        let left = if gap.possible { "" } else { "  (left to you)" };
+        out.line(&format!("  line {}: {}{left}", gap.line, gap.what));
+    }
 }

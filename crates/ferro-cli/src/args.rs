@@ -1211,6 +1211,23 @@ mod tests {
 /// `ferro brew …`, with the words of Homebrew.
 #[derive(Debug, Subcommand)]
 pub enum BrewCommand {
+    /// Install what a Brewfile lists, check it, or write one of this machine
+    Bundle {
+        #[command(subcommand)]
+        command: Option<BrewBundleCommand>,
+        /// The Brewfile (`./Brewfile` by default)
+        #[arg(long, global = true, value_name = "FILE")]
+        file: Option<std::path::PathBuf>,
+        /// The one of the user, `~/.Brewfile`
+        #[arg(short, long, global = true, conflicts_with = "file")]
+        global: bool,
+        /// Leave the packages already there at their version
+        #[arg(long, global = true)]
+        no_upgrade: bool,
+        /// Run the commands the file asks for without asking
+        #[arg(short, long, global = true)]
+        yes: bool,
+    },
     /// What FERRO finds of Homebrew here, and what it does with each package
     Status,
     /// Install packages, with all they need
@@ -1327,6 +1344,22 @@ pub enum BrewCommand {
     },
     /// Put Homebrew back as it was
     Restore,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BrewBundleCommand {
+    /// Install and upgrade what the file lists
+    Install,
+    /// Say what is missing (exit code 1 when something is)
+    Check,
+    /// Write down what is installed here
+    Dump {
+        /// Replace the file if it is there
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// The packages the file lists
+    List,
 }
 
 #[derive(Debug, Subcommand)]

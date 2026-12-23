@@ -41,6 +41,7 @@ impl World {
         Command::new(env!("CARGO_BIN_EXE_ferro"))
             .args(args)
             .env("FERRO_HOME", self.home())
+            .env("FERRO_HOMEBREW", "0")
             .env("NO_COLOR", "1")
             .output()
             .expect("ferro runs")
@@ -64,6 +65,7 @@ impl World {
             .args(args)
             .current_dir(directory)
             .env("FERRO_HOME", self.home())
+            .env("FERRO_HOMEBREW", "0")
             .env("NO_COLOR", "1")
             .env_remove("__FERRO_SHELL")
             .env_remove("__FERRO_ENV")
@@ -402,6 +404,7 @@ fn doctor_and_config() {
     let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .arg("doctor")
         .env("FERRO_HOME", world.home())
+        .env("FERRO_HOMEBREW", "0")
         .env(
             "PATH",
             format!(
@@ -1077,6 +1080,7 @@ fn a_bundle_is_exported_compared_and_imported_elsewhere() {
         Command::new(env!("CARGO_BIN_EXE_ferro"))
             .args(args)
             .env("FERRO_HOME", &other)
+            .env("FERRO_HOMEBREW", "0")
             .env("NO_COLOR", "1")
             .output()
             .unwrap()
@@ -1311,6 +1315,7 @@ fn profiles_save_and_switch_environments() {
         .args(["profile", "diff"])
         .current_dir(project.join("src"))
         .env("FERRO_HOME", world.home())
+        .env("FERRO_HOMEBREW", "0")
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&no_project.stderr).contains("no Ferrofile.toml"));
@@ -1320,6 +1325,7 @@ fn profiles_save_and_switch_environments() {
         .args(["profile", "use"])
         .current_dir(project.join("src"))
         .env("FERRO_HOME", world.home())
+        .env("FERRO_HOMEBREW", "0")
         .env("NO_COLOR", "1")
         .output()
         .unwrap();
@@ -1477,6 +1483,7 @@ fn versions_follow_the_directory() {
     let shell = Command::new("bash")
         .args(["--noprofile", "--norc", "-c", &script])
         .env("FERRO_HOME", world.home())
+        .env("FERRO_HOMEBREW", "0")
         .env("PATH", "/usr/bin:/bin")
         .env_remove("__FERRO_ENV")
         .output()

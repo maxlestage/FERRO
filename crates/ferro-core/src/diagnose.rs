@@ -205,10 +205,16 @@ impl Ferro {
     /// Files in `bin/` that no package of FERRO put there.
     fn check_unmanaged(&self, commands: &BTreeSet<String>) -> Check {
         let bin = self.paths.bin();
+        let cellar = std::fs::canonicalize(self.paths.root.join("Cellar"));
         let unknown: Vec<String> = std::fs::read_dir(&bin)
             .map(|entries| {
                 entries
                     .flatten()
+                    // Those of Homebrew's packages, when they live here.
+                    .filter(|e| {
+                        !std::fs::canonicalize(e.path())
+                            .is_ok_and(|to| cellar.as_ref().is_ok_and(|c| to.starts_with(c)))
+                    })
                     .map(|e| e.file_name().to_string_lossy().into_owned())
                     .filter(|name| {
                         !commands.contains(name) && !name.starts_with('.') && name != "ferro"

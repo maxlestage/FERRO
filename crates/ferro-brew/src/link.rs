@@ -298,6 +298,12 @@ fn link_all(target: &mut impl Target, keg: &Keg) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Whether `place` is a command of a package from FERRO's own registries, in the
+/// directory they share: it stays, and the one of Homebrew is run through `opt`.
+pub fn is_ferro(prefix: &Prefix, place: &Path) -> bool {
+    is_link(place) && resolved(place).starts_with(prefix.root().join("packages"))
+}
+
 /// Whether a file of a package has no place in the prefix, whatever the rules.
 fn never_linked(prefix: &Prefix, file: &Path, place: &Path) -> bool {
     if file.file_name() == Some(OsStr::new(".DS_Store")) {
@@ -309,7 +315,7 @@ fn never_linked(prefix: &Prefix, file: &Path, place: &Path) -> bool {
         return true;
     }
     let end = resolved(file);
-    if end == place {
+    if end == place || is_ferro(prefix, place) {
         return true;
     }
     // The same file of another package, through `opt`: the other one links it.
@@ -1840,6 +1846,26 @@ mod tests {
         linked(&prefix, &c);
         assert!(prefix.root().join("share/man/man1/c.1").exists());
         assert_eq!(unlinked(&prefix, &c), 1);
+    }
+
+    #[test]
+    fn a_command_of_ferro_stays() {
+        let dir = TempDir::new("link-ferro");
+        let prefix = prefix(&dir);
+        fill(prefix.root(), &["packages/jq/1/bin/jq"]);
+        fs::create_dir_all(prefix.root().join("bin")).unwrap();
+        let own = Path::new("../packages/jq/1/bin/jq");
+        symlink(own, prefix.root().join("bin/jq")).unwrap();
+        let theirs = keg(&prefix, "jq", &["bin/jq", "bin/jq-more"]);
+        assert_eq!(linked(&prefix, &theirs), 1);
+        assert_eq!(fs::read_link(prefix.root().join("bin/jq")).unwrap(), own);
+        assert_eq!(
+            target(&prefix, "bin/jq-more"),
+            "../Cellar/jq/1.0/bin/jq-more"
+        );
+        assert_eq!(missing(&prefix, &theirs).unwrap(), [] as [PathBuf; 0]);
+        unlinked(&prefix, &theirs);
+        assert_eq!(fs::read_link(prefix.root().join("bin/jq")).unwrap(), own);
     }
 
     #[test]

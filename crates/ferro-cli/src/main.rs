@@ -3,6 +3,7 @@
 
 mod args;
 mod brew;
+mod general;
 mod here;
 mod output;
 mod shell;
@@ -216,13 +217,35 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         tracing::warn!("{}", warning.replace('\n', " "));
     }
 
-    match &cli.command {
+    if let Command::Exec {
+        packages,
+        command,
+        yes,
+    } = &cli.command
+    {
+        return here::exec_with(ferro, packages, command, *yes, out);
+    }
+    if let Some(code) = general::run(&mut ferro, cli, out)? {
+        return Ok(code);
+    }
+    own(&mut ferro, cli, &cli.command, out)
+}
+
+/// A command, for the packages of FERRO's own registries.
+fn own(
+    ferro: &mut Ferro,
+    cli: &Cli,
+    command: &Command,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
+    match command {
         Command::Version
         | Command::Completions { .. }
         | Command::Activate { .. }
         | Command::HookEnv { .. }
         | Command::Current
         | Command::Which { .. }
+        | Command::Exec { .. }
         | Command::Unuse { .. } => unreachable!("handled above"),
         Command::Install {
             packages,
@@ -230,18 +253,13 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             yes,
             ..
         } if packages.is_empty() => {
-            return here::install_asked(&mut ferro, *dry_run || cli.explain, *yes, out);
+            return here::install_asked(ferro, *dry_run || cli.explain, *yes, out);
         }
         Command::Use {
             packages,
             global,
             yes,
-        } => return here::use_versions(&mut ferro, packages, *global, *yes, out),
-        Command::Exec {
-            packages,
-            command,
-            yes,
-        } => return here::exec_with(ferro, packages, command, *yes, out),
+        } => return here::use_versions(ferro, packages, *global, *yes, out),
         Command::Install {
             packages,
             yes,
@@ -253,7 +271,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             for spec in packages {
                 let plan = ferro.plan_side_by_side(spec)?;
                 out.plan(&plan, false);
-                confirm_builds(&ferro, &plan, *yes, out)?;
+                confirm_builds(ferro, &plan, *yes, out)?;
                 let package = ferro.install_side_by_side(&plan, out)?;
                 out.done(
                     &package.name,
@@ -301,9 +319,9 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
             out.plan(&plan, *dry_run);
             if !*force {
-                note_held(&ferro, &plan, out);
+                note_held(ferro, &plan, out);
             }
-            confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
+            confirm_builds(ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {
                     out.json(&output::plan_json(&plan, &[]));
@@ -410,8 +428,8 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 return Ok(ExitCode::SUCCESS);
             }
             out.plan(&plan, *dry_run);
-            note_held(&ferro, &plan, out);
-            confirm_builds(&ferro, &plan, *yes || *dry_run, out)?;
+            note_held(ferro, &plan, out);
+            confirm_builds(ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {
                     out.json(&output::plan_json(&plan, &[]));
@@ -425,7 +443,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 out.upgraded(&upgraded, &plan);
             }
         }
-        Command::Brew { command } => return brew::run(&mut ferro, command, out),
+        Command::Brew { command } => return brew::run(ferro, command, out),
         Command::Pin { package } => {
             let (name, version) = ferro.pin(package)?;
             if out.json {
@@ -619,7 +637,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 out.rolled_back(&rollback, restored.as_ref());
             }
         }
-        Command::Snapshot { command } => return snapshot(&mut ferro, command, out),
+        Command::Snapshot { command } => return snapshot(ferro, command, out),
         Command::Policy { command } => match command {
             PolicyCommand::Show => {
                 let policy = ferro.policy().clone();
@@ -711,7 +729,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             deep,
         } => {
             let names: Vec<String> = packages.iter().chain(package).cloned().collect();
-            let report = ferro.verify(&names, *deep, out)?;
+            let report = general::verify(ferro, &names, *deep, out)?;
             if out.json {
                 out.json(&report);
             } else {
@@ -832,7 +850,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 out.done("clean", &format!("{} freed", output::size(freed)));
             }
         }
-        Command::Update { tap } => update(&mut ferro, tap.as_deref(), out)?,
+        Command::Update { tap } => update(ferro, tap.as_deref(), out)?,
         Command::Tap { command } => match command {
             TapCommand::List => {
                 let taps = ferro.taps()?;
@@ -872,7 +890,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                     out.tap_info(&info);
                 }
             }
-            TapCommand::Update { name } => update(&mut ferro, name.as_deref(), out)?,
+            TapCommand::Update { name } => update(ferro, name.as_deref(), out)?,
             TapCommand::Verify { name } => {
                 let verified = ferro.tap_verify(name)?;
                 if out.json {
@@ -944,8 +962,8 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             }
         },
         Command::Key { .. } => unreachable!("handled above"),
-        Command::Bundle { command } => return bundle(&mut ferro, command, out),
-        Command::Profile { command } => return profile(&mut ferro, command, out),
+        Command::Bundle { command } => return bundle(ferro, command, out),
+        Command::Profile { command } => return profile(ferro, command, out),
         Command::Versions { package } => {
             let (active, kept) = ferro.versions(package)?;
             if out.json {
@@ -985,15 +1003,15 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
                 );
             }
         }
-        Command::Formula { command } => return formula(&ferro, command, out),
-        Command::FerroSelf { command } => return ferro_self(&ferro, command, out),
+        Command::Formula { command } => return formula(ferro, command, out),
+        Command::FerroSelf { command } => return ferro_self(ferro, command, out),
         Command::Watch {
             packages,
             interval,
             once,
             quarantine,
-        } => return watch(&mut ferro, packages, *interval, *once, *quarantine, out),
-        Command::Env { command } => return environment(&ferro, command.as_ref(), out),
+        } => return watch(ferro, packages, *interval, *once, *quarantine, out),
+        Command::Env { command } => return environment(ferro, command.as_ref(), out),
         Command::Conflict { packages } => {
             let path: Vec<std::path::PathBuf> = std::env::var_os("PATH")
                 .map(|p| std::env::split_paths(&p).collect())
@@ -1027,7 +1045,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
                 return Err(ferro_core::Error::NoTerminal);
             }
-            ferro_tui::run(&mut ferro)?;
+            ferro_tui::run(ferro)?;
         }
         Command::Services { command } => match command {
             ServicesCommand::List => {

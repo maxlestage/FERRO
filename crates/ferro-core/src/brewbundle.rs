@@ -1,0 +1,314 @@
+//! `ferro brew bundle`: what a `Brewfile` asks for, installed, checked or written.
+
+use std::path::{Path, PathBuf};
+
+use ferro_brew::brewfile::{self, Brewfile, FormulaEntry, Link, Restart};
+use ferro_brew::plan::{Mode, Plan};
+use ferro_brew::service::State;
+use ferro_brew::{BrewError, Lookup, survey};
+
+use crate::brew::today;
+use crate::{Error, Ferro, ServiceAction};
+
+/// A line of a Brewfile that is not as it asks.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct BundleGap {
+    pub line: usize,
+    pub what: String,
+    /// FERRO can do it.
+    pub possible: bool,
+}
+
+/// What a Brewfile asks for that is not there, or not so.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct BundleNeeds {
+    /// To install, or to upgrade.
+    pub packages: Vec<String>,
+    pub gaps: Vec<BundleGap>,
+    /// Commands of the shell its author wants run: line, package, command.
+    pub commands: Vec<(usize, String, String)>,
+}
+
+/// The name in Homebrew's catalog, or `None` when it comes from another source.
+fn core_name(name: &str) -> Option<&str> {
+    name.strip_prefix("homebrew/core/")
+        .or_else(|| (!name.contains('/')).then_some(name))
+}
+
+fn is_on(state: &State) -> bool {
+    matches!(state, State::Running { .. } | State::Scheduled)
+}
+
+impl Ferro {
+    /// Where a Brewfile is: the one named, the one of the user, or that of the
+    /// current directory.
+    pub fn brewfile_path(file: Option<&Path>, global: bool) -> PathBuf {
+        match file {
+            Some(file) => file.to_path_buf(),
+            None if global => {
+                let named = std::env::var_os("HOMEBREW_BUNDLE_FILE_GLOBAL");
+                named.map_or_else(|| crate::brew::home().join(".Brewfile"), PathBuf::from)
+            }
+            None => std::env::var_os("HOMEBREW_BUNDLE_FILE")
+                .map_or_else(|| PathBuf::from("Brewfile"), PathBuf::from),
+        }
+    }
+
+    pub fn brewfile(&self, path: &Path) -> Result<Brewfile, Error> {
+        let text = std::fs::read_to_string(path).map_err(|source| Error::Io {
+            action: "read",
+            path: path.display().to_string(),
+            source,
+        })?;
+        let place = self.brew_place()?;
+        let arm = self.platform.arch == ferro_model::Arch::Aarch64;
+        brewfile::parse(&text, place.tag.is_linux(), arm)
+            .map_err(|e| BrewError::Refused(format!("{}: {e}", path.display())).into())
+    }
+
+    /// What `file` asks for that is not there; `upgrade`: or is not the newest.
+    pub fn brew_bundle_needs(&self, file: &Brewfile, upgrade: bool) -> Result<BundleNeeds, Error> {
+        let index = self.brew_index()?;
+        let outdated = if upgrade {
+            self.brew_outdated()?
+        } else {
+            Vec::new()
+        };
+        let mut needs = BundleNeeds::default();
+        let mut gap = |line, what: String, possible| {
+            needs.gaps.push(BundleGap {
+                line,
+                what,
+                possible,
+            });
+        };
+        for tap in &file.taps {
+            if !tap.name.starts_with("homebrew/") {
+                gap(
+                    tap.line,
+                    format!(
+                        "tap {}: only Homebrew's own packages are installed",
+                        tap.name
+                    ),
+                    false,
+                );
+            }
+        }
+        for entry in &file.formulas {
+            let Some(name) = core_name(&entry.name) else {
+                gap(
+                    entry.line,
+                    format!("{}: from another source", entry.name),
+                    false,
+                );
+                continue;
+            };
+            if !entry.args.is_empty() {
+                let what = format!(
+                    "{name}: compiled with {}, and FERRO installs compiled packages",
+                    entry.args.join(", ")
+                );
+                gap(entry.line, what, false);
+                continue;
+            }
+            let installed = self.brew_installed(name)?;
+            let old = installed
+                .as_ref()
+                .and_then(|i| outdated.iter().find(|o| o.name == i.keg.name));
+            match (&installed, old) {
+                (None, _) => {
+                    // One that cannot be installed here is said, and does not keep the
+                    // others back.
+                    let refusal = match index.resolve(name)? {
+                        Lookup::Unknown => Some("no package of Homebrew has this name".to_owned()),
+                        Lookup::Cask(_) => Some("it is an application now".to_owned()),
+                        Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => {
+                            self.brew_info(&formula.name)?.refusal
+                        }
+                    };
+                    if let Some(refusal) = refusal {
+                        gap(entry.line, format!("{name}: {refusal}"), false);
+                        continue;
+                    }
+                    gap(entry.line, format!("{name} is not installed"), true);
+                    needs.packages.push(name.to_owned());
+                }
+                (Some(_), Some(old)) if !old.pinned => {
+                    let what = format!("{name} {} can be {}", old.installed, old.available);
+                    gap(entry.line, what, true);
+                    needs.packages.push(name.to_owned());
+                }
+                _ => {}
+            }
+            if let Some(installed) = &installed {
+                if entry.pin && installed.pinned.is_none() {
+                    gap(entry.line, format!("{name} is not pinned"), true);
+                }
+                let wanted = entry.start_service == Some(true)
+                    || entry.restart_service.is_some_and(|r| r != Restart::No);
+                if wanted && !self.brew_is_on(&installed.keg.name)? {
+                    let what = format!("the service of {name} is stopped");
+                    gap(entry.line, what, true);
+                }
+            }
+            if let Some(command) = &entry.postinstall
+                && (installed.is_none() || old.is_some())
+            {
+                needs
+                    .commands
+                    .push((entry.line, name.to_owned(), command.clone()));
+            }
+        }
+        for cask in &file.casks {
+            let there = self
+                .brew_place()?
+                .prefix
+                .root()
+                .join("Caskroom")
+                .join(&cask.token)
+                .is_dir();
+            if !there {
+                gap(cask.line, format!("the application {}", cask.token), false);
+            }
+        }
+        for other in &file.others {
+            let what = format!("{} {}: not a package of Homebrew", other.kind, other.name);
+            gap(other.line, what, false);
+        }
+        Ok(needs)
+    }
+
+    /// Before a bundle is installed: what would be, and the packages to unlink because
+    /// an entry says that they conflict.
+    pub fn brew_bundle_plan(
+        &mut self,
+        file: &Brewfile,
+        needs: &BundleNeeds,
+    ) -> Result<Plan, Error> {
+        if needs.packages.is_empty() {
+            return Ok(Plan::default());
+        }
+        for entry in &file.formulas {
+            let wanted =
+                core_name(&entry.name).is_some_and(|n| needs.packages.iter().any(|p| p == n));
+            for name in entry.conflicts_with.iter().filter(|_| wanted) {
+                if self.brew_installed(name)?.is_some_and(|i| i.linked) {
+                    self.brew_link(name, false, false)?;
+                }
+            }
+        }
+        self.brew_plan(&needs.packages, Mode::Install)
+    }
+
+    /// Once the packages of a bundle are there: links, pins, services, version files.
+    /// `changed`: the packages just installed. Returns what was done or could not be.
+    pub fn brew_bundle_settle(
+        &mut self,
+        path: &Path,
+        file: &Brewfile,
+        changed: &[String],
+    ) -> Result<Vec<String>, Error> {
+        let mut said = Vec::new();
+        for entry in &file.formulas {
+            let Some(name) = core_name(&entry.name) else {
+                continue;
+            };
+            let Some(installed) = self.brew_installed(name)? else {
+                continue;
+            };
+            let name = installed.keg.name.clone();
+            let link = match entry.link {
+                Some(Link::No) if installed.linked => Some((false, false)),
+                Some(Link::Yes) if !installed.linked => Some((true, false)),
+                Some(Link::Overwrite) if !installed.linked => Some((true, true)),
+                _ => None,
+            };
+            if let Some((link, force)) = link {
+                self.brew_link(&name, link, force)?;
+                said.push(format!(
+                    "{name} {}",
+                    if link { "linked" } else { "unlinked" }
+                ));
+            }
+            if entry.pin && installed.pinned.is_none() {
+                self.brew_pin(&name, true)?;
+                said.push(format!("{name} pinned"));
+            }
+            if let Some(action) = self.brew_bundle_service(entry, &name, changed)? {
+                match self.brew_service(&name, action) {
+                    Ok(messages) => {
+                        said.push(format!("the service of {name} is started"));
+                        said.extend(messages);
+                    }
+                    Err(error) => said.push(format!("the service of {name}: {error}")),
+                }
+            }
+            if let Some(version_file) = &entry.version_file {
+                let beside = path.parent().unwrap_or(Path::new(""));
+                let target = beside.join(version_file);
+                let version = installed.keg.version.split('_').next().unwrap_or_default();
+                std::fs::write(&target, format!("{version}\n")).map_err(|source| Error::Io {
+                    action: "write",
+                    path: target.display().to_string(),
+                    source,
+                })?;
+            }
+        }
+        Ok(said)
+    }
+
+    fn brew_bundle_service(
+        &self,
+        entry: &FormulaEntry,
+        name: &str,
+        changed: &[String],
+    ) -> Result<Option<ServiceAction>, Error> {
+        let changed = changed.iter().any(|c| c == name);
+        let restart = match entry.restart_service {
+            Some(Restart::Always) => true,
+            Some(Restart::Changed) => changed,
+            Some(Restart::No) | None => false,
+        };
+        if restart {
+            return Ok(Some(ServiceAction::Restart));
+        }
+        let wanted = entry.start_service == Some(true)
+            || entry.restart_service.is_some_and(|r| r != Restart::No);
+        if !wanted {
+            return Ok(None);
+        }
+        Ok((!self.brew_is_on(name)?).then_some(ServiceAction::Start))
+    }
+
+    /// Whether the service of a package runs, or waits for its time.
+    fn brew_is_on(&self, name: &str) -> Result<bool, Error> {
+        let services = self.brew_services()?;
+        Ok(services.iter().any(|s| s.name == name && is_on(&s.state)))
+    }
+
+    /// A Brewfile of what is installed here.
+    pub fn brew_bundle_dump(&self) -> Result<String, Error> {
+        let place = self.brew_place()?;
+        let index = self.brew_known()?;
+        let survey = survey::survey(&place.as_homebrew(), index.as_ref(), &today())?;
+        let running: Vec<String> = self
+            .brew_services()?
+            .into_iter()
+            .filter(|s| is_on(&s.state))
+            .map(|s| s.name)
+            .collect();
+        Ok(brewfile::dump(&survey, &running))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_packages_of_homebrew_are_named_shortly() {
+        assert_eq!(core_name("jq"), Some("jq"));
+        assert_eq!(core_name("homebrew/core/jq"), Some("jq"));
+        assert_eq!(core_name("someone/tools/jq"), None);
+    }
+}

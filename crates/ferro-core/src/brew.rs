@@ -623,6 +623,32 @@ impl Ferro {
         }
     }
 
+    /// The package `name` of the catalog, prepared again but not put in place, if its
+    /// archive still is the one of this digest.
+    pub(crate) fn brew_again(&self, name: &str, digest: &str) -> Result<Option<Staged>, Error> {
+        let Some(index) = self.brew_known()? else {
+            return Ok(None);
+        };
+        let formula = index.get(name)?;
+        let same = |f: &BrewFormula| f.bottle.as_ref().is_some_and(|b| b.sha256 == digest);
+        let Some(formula) = formula.filter(same) else {
+            return Ok(None);
+        };
+        let plan = Plan {
+            steps: vec![plan::Step {
+                formula,
+                replaces: None,
+                on_request: false,
+                linking: pour::Linking::OptOnly,
+                unlink: Vec::new(),
+            }],
+            ..Plan::default()
+        };
+        let place = self.brew_place()?;
+        let mut staged = self.brew_stage(&place, &plan, &mut ferro_installer::Silent)?;
+        Ok(staged.pop())
+    }
+
     fn brew_put(
         &self,
         place: &Place,
@@ -658,6 +684,18 @@ impl Ferro {
                 notes.push(format!("{} was moved to {}", was.display(), now.display()));
             }
         }
+        for command in commands(&poured.keg.path) {
+            if ferro_brew::link::is_ferro(prefix, &prefix.root().join("bin").join(&command)) {
+                notes.push(format!(
+                    "`{command}` stays FERRO's own; this one is {}",
+                    prefix
+                        .opt(&formula.name)
+                        .join("bin")
+                        .join(&command)
+                        .display()
+                ));
+            }
+        }
         for file in &poured.configuration {
             notes.push(format!(
                 "your configuration is kept; the new default is {}",
@@ -666,6 +704,7 @@ impl Ferro {
         }
         // What has to be done in place. If it fails the package stays: it can be done
         // again, and often only an accessory is missing.
+        let since = std::time::SystemTime::now();
         let context = Context::new(prefix, &poured.keg, linux);
         match steps::run(&context, &formula.steps) {
             Ok(messages) => notes.extend(messages),
@@ -673,6 +712,13 @@ impl Ferro {
                 "{error}. `ferro brew postinstall {}` does it again",
                 formula.name
             )),
+        }
+        let url = formula.bottle_url(&self.config.homebrew.bottles);
+        let digest = formula.bottle.as_ref().map(|b| b.sha256.as_str());
+        if let (Some(url), Some(digest)) = (url, digest)
+            && let Err(error) = self.brew_record(&poured.keg, &url, digest, since)
+        {
+            notes.push(format!("`ferro verify` will not know its files: {error}"));
         }
         // A service goes on with the new version.
         if step.replaces.is_some()
@@ -807,6 +853,7 @@ impl Ferro {
             };
             self.db.finish(id, status, detail.as_deref())?;
             removed?;
+            self.brew_forget(&keg.name);
         }
         drop(locks);
         Ok(packages)

@@ -1,5 +1,6 @@
 //! What the user sees: plain lines, with colors on a terminal, or JSON.
 
+use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
@@ -8,7 +9,7 @@ use ferro_core::{
     SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const ORANGE: &str = "\x1b[1;38;5;208m";
 const GREEN: &str = "\x1b[32m";
@@ -28,6 +29,22 @@ pub struct Output {
     /// Packages whose artifact was downloaded ahead: their installation does not say
     /// again that it comes from the cache.
     prefetched: Vec<String>,
+    /// The JSON of a command made of several parts, kept to be printed as one.
+    parts: Option<RefCell<Vec<Value>>>,
+}
+
+fn joined(own: Value, homebrew: Value) -> Value {
+    match (own, homebrew) {
+        (Value::Array(mut own), Value::Array(more)) => {
+            own.extend(more);
+            Value::Array(own)
+        }
+        (Value::Object(mut own), more) => {
+            own.insert("homebrew".to_owned(), more);
+            Value::Object(own)
+        }
+        (_, more) => more,
+    }
 }
 
 impl Output {
@@ -38,7 +55,23 @@ impl Output {
             color: colors_wanted(Color::Auto),
             downloading: None,
             prefetched: Vec::new(),
+            parts: None,
         }
+    }
+
+    /// Keeps the JSON printed from now on, until [`Output::join`].
+    pub fn split(&mut self) {
+        self.parts = Some(RefCell::default());
+    }
+
+    /// Prints as one answer what FERRO's own packages gave and what Homebrew's did:
+    /// one list, or the second under `homebrew`.
+    pub fn join(&mut self) {
+        let parts = self.parts.take().map(RefCell::into_inner);
+        let Some(whole) = parts.unwrap_or_default().into_iter().reduce(joined) else {
+            return;
+        };
+        self.json(&whole);
     }
 
     pub fn configure(&mut self, config: &Config) {
@@ -82,6 +115,10 @@ impl Output {
     }
 
     pub fn json(&self, value: &impl serde::Serialize) {
+        if let Some(parts) = &self.parts {
+            parts.borrow_mut().extend(serde_json::to_value(value));
+            return;
+        }
         match serde_json::to_string_pretty(value) {
             Ok(text) => println!("{text}"),
             Err(error) => eprintln!("error: {error}"),
@@ -984,8 +1021,22 @@ impl Output {
                 "unexpected files",
             ));
         }
+        // The same note about many packages is said once.
+        let mut same: std::collections::BTreeMap<&[String], Vec<&str>> = Default::default();
+        for package in report.packages.iter().filter(|p| p.issues.is_empty()) {
+            let names = same.entry(&package.notes).or_default();
+            names.push(&package.name);
+        }
+        same.retain(|notes, names| !notes.is_empty() && names.len() > 3);
+        for (notes, names) in &same {
+            self.line(&format!("\n{} packages: {}", names.len(), names.join(", ")));
+            for note in *notes {
+                self.line(&format!("  {} {note}", self.paint(DIM, "note:")));
+            }
+        }
         for package in &report.packages {
-            if package.issues.is_empty() && package.notes.is_empty() {
+            let said = same.contains_key(package.notes.as_slice());
+            if package.issues.is_empty() && (package.notes.is_empty() || said) {
                 continue;
             }
             self.line("");

@@ -55,6 +55,23 @@ pub struct VerifyReport {
 }
 
 impl VerifyReport {
+    pub(crate) fn new(deep: bool, packages: Vec<PackageCheck>) -> VerifyReport {
+        let verdicts = |verdict| packages.iter().filter(|p| p.verdict == verdict).count();
+        let issues = |kind| {
+            let all = packages.iter().flat_map(|p| &p.issues);
+            all.filter(|i| i.kind == kind).count()
+        };
+        VerifyReport {
+            deep,
+            checked: packages.len(),
+            verified: verdicts("verified"),
+            modified: verdicts("modified"),
+            missing: issues("missing"),
+            unexpected: issues("unexpected"),
+            packages,
+        }
+    }
+
     /// Everything is what was installed.
     pub fn intact(&self) -> bool {
         self.modified == 0
@@ -224,22 +241,6 @@ impl Ferro {
                 provenance: audit.provenance,
             });
         }
-        Ok(VerifyReport {
-            deep,
-            checked: packages.len(),
-            verified: packages.iter().filter(|p| p.verdict == "verified").count(),
-            modified: packages.iter().filter(|p| p.verdict == "modified").count(),
-            missing: packages
-                .iter()
-                .flat_map(|p| &p.issues)
-                .filter(|i| i.kind == "missing")
-                .count(),
-            unexpected: packages
-                .iter()
-                .flat_map(|p| &p.issues)
-                .filter(|i| i.kind == "unexpected")
-                .count(),
-            packages,
-        })
+        Ok(VerifyReport::new(deep, packages))
     }
 }

@@ -41,6 +41,12 @@ pub struct Staged {
     keep: bool,
 }
 
+impl Staged {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl Drop for Staged {
     fn drop(&mut self) {
         if !self.keep {
