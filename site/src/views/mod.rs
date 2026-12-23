@@ -50,6 +50,7 @@ pub fn render(ctx: &Ctx) -> Page {
         PageKind::Guide => pages::guide(ctx),
         PageKind::Demo => pages::demo(ctx),
         PageKind::Legal => pages::legal(ctx),
+        PageKind::Offline => pages::offline(ctx),
         PageKind::NotFound => pages::not_found(ctx),
     }
 }
