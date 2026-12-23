@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferro_model::ArchiveFormat;
 
@@ -76,7 +76,9 @@ pub struct Options {
     /// For the packages of Homebrew, made to live in a prefix.
     pub prefix: Option<InPrefix>,
     /// Files keep the dates the archive gives them. For sources: `make` compares them,
-    /// and generates again a file that looks older than what it is made from.
+    /// and generates again a file that looks older than what it is made from. None is
+    /// before 1980 (a `.zip` cannot hold it) nor after the extraction (Ninja would make
+    /// everything again without an end).
     pub dates: bool,
 }
 
@@ -253,12 +255,19 @@ fn io_error(action: &'static str, path: &Path, source: io::Error) -> ArchiveErro
     }
 }
 
+/// 1 January 1980, the first date of a `.zip`.
+const FIRST_DATE: u64 = 315_532_800;
+/// The last second of the year 9999.
+const LAST_DATE: u64 = 253_402_300_799;
+
 struct Extractor {
     /// The destination, without symbolic links in its own path.
     root: PathBuf,
     options: Options,
     entries: u64,
     summary: Summary,
+    /// When the extraction started, in seconds since the Unix epoch.
+    started: u64,
     /// Directories already checked or created, relative to the destination: real
     /// directories, never links. An entry can neither remove nor replace one (a file
     /// or a link cannot be written over a directory), so they need no new check.
@@ -281,6 +290,9 @@ impl Extractor {
             options: *options,
             entries: 0,
             summary: Summary::default(),
+            started: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
             directories: HashSet::new(),
             written: HashSet::new(),
             buffer: vec![0; 64 * 1024],
@@ -416,11 +428,16 @@ impl Extractor {
         // created with.
         file.set_permissions(fs::Permissions::from_mode(mode))
             .map_err(|e| io_error("write", &path, e))?;
-        if (self.options.prefix.is_some() || self.options.dates)
-            && let Some(date) =
+        if self.options.prefix.is_some() || self.options.dates {
+            let modified = match self.options.dates {
+                true => modified.map(|date| self.settled(date)),
+                false => modified,
+            };
+            if let Some(date) =
                 modified.and_then(|s| UNIX_EPOCH.checked_add(Duration::from_secs(s)))
-        {
-            let _ = file.set_modified(date);
+            {
+                let _ = file.set_modified(date);
+            }
         }
         if self.options.hard_links {
             self.written.insert(relative.to_path_buf());
@@ -428,6 +445,19 @@ impl Extractor {
         self.summary.files += 1;
         self.summary.bytes += written;
         Ok(())
+    }
+
+    /// The date given to a file of a source, from the one its archive has.
+    fn settled(&self, date: u64) -> u64 {
+        // A negative number: before 1970.
+        let date = if i64::try_from(date).is_ok() { date } else { 0 };
+        date.min(self.started).max(FIRST_DATE)
+    }
+
+    /// Counts the date of a file, unless it is not one: negative, or after the year 9999.
+    fn dated(&mut self, date: Option<u64>) {
+        let date = date.filter(|date| *date <= LAST_DATE);
+        self.summary.newest = self.summary.newest.max(date);
     }
 
     fn symlink(&mut self, relative: &Path, target: &Path) -> Result<(), ArchiveError> {
@@ -545,7 +575,7 @@ impl Extractor {
                 tar::EntryType::Regular | tar::EntryType::Continuous => {
                     let mode = entry.header().mode().ok();
                     let modified = entry.header().mtime().ok();
-                    self.summary.newest = self.summary.newest.max(modified);
+                    self.dated(modified);
                     self.file(&relative, &mut entry, mode, modified)?;
                 }
                 tar::EntryType::Directory => self.directory(&relative)?,
@@ -602,7 +632,7 @@ impl Extractor {
             } else {
                 let mode = entry.unix_mode();
                 let modified = self.options.dates.then(|| zip_date(&entry)).flatten();
-                self.summary.newest = self.summary.newest.max(modified);
+                self.dated(modified);
                 self.file(&relative, &mut entry, mode, modified)?;
             }
         }
@@ -1000,8 +1030,6 @@ mod tests {
         let entries = [
             (Entry::file("tool/configure", "made"), 1_600_000_000),
             (Entry::file("tool/configure.ac", "source"), 1_500_000_000),
-            // No clock goes that far: the file is there, with another date.
-            (Entry::file("tool/odd", ""), 0o77_777_777_777),
         ];
         let bytes = ferro_testkit::tar_gz_dated(&entries);
         let date = |dir: &TempDir, name: &str| {
@@ -1014,7 +1042,7 @@ mod tests {
             ..Options::default()
         };
         let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &sources);
-        assert_eq!(result.unwrap().newest, Some(0o77_777_777_777));
+        assert_eq!(result.unwrap().newest, Some(1_600_000_000));
         assert_eq!(date(&dir, "tool/configure"), 1_600_000_000);
         assert_eq!(date(&dir, "tool/configure.ac"), 1_500_000_000);
         let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &Options::default());
@@ -1026,6 +1054,48 @@ mod tests {
         let (dir, result) = unpack(&bytes, ArchiveFormat::Zip, &sources);
         assert_eq!(result.unwrap().newest, Some(315_532_800));
         assert_eq!(date(&dir, "tool/a"), 315_532_800);
+    }
+
+    /// Dates that tools cannot take: Ninja never ends with a source from the future,
+    /// Python makes no `.zip` of a file from before 1980, GCC refuses a negative
+    /// `SOURCE_DATE_EPOCH`.
+    #[test]
+    fn the_dates_of_a_source_are_after_1980_and_not_in_the_future() {
+        let now = || {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            since.unwrap().as_secs()
+        };
+        let sources = Options {
+            dates: true,
+            ..Options::default()
+        };
+        let started = now();
+        let bytes = ferro_testkit::tar_gz_dated(&[
+            (Entry::file("tool/zero", ""), 0),
+            // One day before 1970, as GNU tar writes it.
+            (Entry::file("tool/negative", ""), 86_400_u64.wrapping_neg()),
+            (Entry::file("tool/later", ""), started + 7_200),
+        ]);
+        let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &sources);
+        // What the archive says, the same whenever it is extracted.
+        assert_eq!(result.unwrap().newest, Some(started + 7_200));
+        let date = |name: &str| {
+            let meta = fs::metadata(dir.path().join("out/tool").join(name)).unwrap();
+            let since = meta.modified().unwrap().duration_since(UNIX_EPOCH);
+            since.unwrap().as_secs()
+        };
+        assert_eq!(date("zero"), FIRST_DATE);
+        assert_eq!(date("negative"), FIRST_DATE);
+        assert!((started..=now()).contains(&date("later")));
+        // A negative date is not the newest one, nor one after the year 9999.
+        for odd in [86_400_u64.wrapping_neg(), LAST_DATE + 1] {
+            let bytes = ferro_testkit::tar_gz_dated(&[
+                (Entry::file("tool/odd", ""), odd),
+                (Entry::file("tool/other", ""), 1_500_000_000),
+            ]);
+            let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &sources);
+            assert_eq!(result.unwrap().newest, Some(1_500_000_000));
+        }
     }
 
     #[test]
