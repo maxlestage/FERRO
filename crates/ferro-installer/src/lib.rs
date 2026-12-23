@@ -586,7 +586,7 @@ impl<'a> Installer<'a> {
             }
         })?;
         undo.commit();
-        let _ = fs::remove_file(room.mark(&destination));
+        room.unmark(&destination);
         tracing::debug!(package = name, "recorded in {:?}", started.elapsed());
 
         // What is left of the previous version goes, with the commands the new one no

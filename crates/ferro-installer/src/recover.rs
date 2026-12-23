@@ -78,6 +78,18 @@ impl Room {
         directory.join(format!("{MARK}{}", self.id))
     }
 
+    /// Takes the mark off files that are recorded, or were put back. It is written to the
+    /// disk before the history says that the operation is done: nothing would look for it
+    /// afterwards, and a power cut brings it back on Btrfs, which writes what was asked for
+    /// and not all that was done before it.
+    pub fn unmark(&self, place: &Path) {
+        if fs::remove_file(self.mark(place)).is_ok()
+            && let Err(error) = ferro_platform::flush_alone([place])
+        {
+            tracing::warn!("{} was not written to the disk: {error}", place.display());
+        }
+    }
+
     /// Nothing of it outlives the operation, once all is in its place.
     pub fn clear(&self) {
         for directory in [
@@ -589,7 +601,7 @@ pub(crate) fn settle(
             ));
         }
     }
-    let _ = fs::remove_file(room.mark(&place));
+    room.unmark(&place);
     room.clear();
     Ok(settled)
 }

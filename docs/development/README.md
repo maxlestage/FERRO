@@ -58,7 +58,9 @@ the changes it said it had. All were measured again with the script as it is now
 | A file of the user that `--force` takes the place of | 177, all | 533 | 0 | 0 |
 | A package changed since its installation: upgrade, install again, remove | 127 of 632 | 387 | 0 | 0 |
 | What 0.39 leaves, nine operations | 279 of 1,379 | 555 | 58 | 0 |
-| XFS, files cloned from another profile: install, install again, remove | 571, all | 1,719 | 0 | 0 |
+| Btrfs, files cloned from another profile: install, install again, remove | 567, all | 1,707 | 0 | 0 |
+| XFS, the same | 567, all | 1,707 | 0 | 0 |
+| Btrfs, all that is tried on FERRO's own packages | one in six | 1,774 | 0 | 0 |
 | A full disk, ten operations | see below | 333 | 0 | 0 |
 
 The eleven operations are install, upgrade, install again, remove, and switch, for
@@ -73,14 +75,15 @@ left a version that nothing recorded: it stays, and FERRO says where, on the scr
 it is cut at that moment, in `ferro history`. So do the files of an upgrade that 0.39 had
 not finished: the script leaves them out when it compares with the state of before.
 
-On Btrfs (`FS=btrfs`), one change in six was tried, and one thing found, with or without
-clones, and in the FERRO of before them too: cut right after an installation is done, the
-empty file that marks it (`.ferro-txn-N`) may come back in the directory of the package,
-and stays. Nothing else differs, and `ferro verify` finds nothing wrong. It is not put
-right yet.
-
-These runs found one more defect, corrected since: a package with a service was in its
-place before the files of that service were.
+These runs found two more defects, corrected since. A package with a service was in its
+place before the files of that service were. And on Btrfs, cut right after an installation
+was done, the empty file that marks the files being installed (`.ferro-txn-N`) came back
+in the directory of the package, and stayed: Btrfs writes what it is asked to, not all
+that was done before. It is now taken off for good before the history says that the
+operation is done, which costs nothing that could be measured (60 installations of `jq`
+and of `ripgrep` on each of ext4, XFS and Btrfs: 1 ms more or less). One that an older
+FERRO left goes with the next upgrade of the package; `verify` and `audit` never took it
+for a file of the package.
 
 What it costs, 23 December 2026, from a warm cache, nothing downloaded and the attestations
 not asked for, the median of 60 installations (15
