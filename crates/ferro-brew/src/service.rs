@@ -615,6 +615,7 @@ fn write_file(path: &Path, content: &str, mode: u32) -> Result<(), BrewError> {
             .open(&aside)?;
         file.write_all(content.as_bytes())?;
         file.set_permissions(Permissions::from_mode(mode))?;
+        ferro_platform::flush_alone([&*aside])?;
         fs::rename(&aside, path)
     };
     write().map_err(|source| {

@@ -232,6 +232,17 @@ fn put(
     journal: &mut Journal,
 ) -> Result<Poured, BrewError> {
     let formula = placement.formula;
+    // Before it is in its place, where it is never seen without them.
+    if let Some(service) = service::Service::read(formula, prefix, placement.home, placement.linux)
+    {
+        let keg = Keg {
+            path: staged.path.clone(),
+            ..keg.clone()
+        };
+        service::write_into_keg(&service, &keg, placement.linux)?;
+        ferro_platform::flush_alone([&*staged.path])
+            .map_err(failed("write to the disk", &staged.path))?;
+    }
     prefix.prepare()?;
     journal
         .linking(&keg.path)
@@ -277,10 +288,6 @@ fn put(
                 Err(found) => conflict = Some(found),
             }
         }
-    }
-    if let Some(service) = service::Service::read(formula, prefix, placement.home, placement.linux)
-    {
-        service::write_into_keg(&service, keg, placement.linux)?;
     }
     if placement.linux {
         runtime::dynamic_linker(prefix)?;
@@ -791,6 +798,9 @@ mod tests {
                 cellar: ":any".into(),
                 tag: None,
             }),
+            service: Some(serde_json::json!({
+                "service_run_args": [["$HOMEBREW_PREFIX/opt/tool/bin/tool"]],
+            })),
             ..BrewFormula::default()
         }
     }
@@ -1212,6 +1222,33 @@ mod tests {
                 assert_eq!(run(&prefix).as_deref(), Some("2.0"));
             }
         }
+    }
+
+    /// From the moment it is in its place, a package has all its files, those of its
+    /// service included, which FERRO writes itself.
+    #[test]
+    fn a_package_is_never_in_its_place_without_all_its_files() {
+        let files = |prefix: &Prefix| {
+            let keg = prefix.keg("tool", "2.0").path;
+            let found = picture(prefix.root()).into_iter();
+            let of_it = |line: &String| line.starts_with(&*keg.to_string_lossy());
+            let relative = |line: String| line.replace(&*prefix.root().to_string_lossy(), "");
+            found.filter(of_it).map(relative).collect::<Vec<_>>()
+        };
+        let whole = {
+            let dir = TempDir::new("brew-pour-whole");
+            files(&cut_upgrade(&dir, None).0)
+        };
+        assert!(whole.iter().any(|line| line.contains(".service ")));
+        let mut seen = 0;
+        for changes in 0..12 {
+            let dir = TempDir::new("brew-pour-whole");
+            let (prefix, _) = cut_upgrade(&dir, Some(changes));
+            let found = files(&prefix);
+            seen += usize::from(!found.is_empty());
+            assert!(found.is_empty() || found == whole, "{changes}: {found:?}");
+        }
+        assert!(seen > 2, "{seen}");
     }
 
     /// `brew cleanup` removed the version before: the new one is the only one, and stays,
