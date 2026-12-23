@@ -25,10 +25,23 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         let command = match first.to_str() {
             Some("--prefix") => "prefix",
             Some("--cellar") => "cellar",
+            Some("--repository" | "--repo") => "repository",
+            Some("--version" | "-v") => "version",
             Some("-S") => "search",
-            _ => return arguments,
+            Some("config") => "status",
+            Some("doctor" | "dr") => {
+                // The whole installation is checked at once.
+                arguments.remove(1);
+                arguments[1] = "doctor".into();
+                return arguments;
+            }
+            _ => first.to_str().unwrap_or_default(),
         };
-        *first = command.into();
+        if !command.is_empty() {
+            *first = command.to_owned().into();
+        }
+        // Said by scripts to leave the applications out: here it is always so.
+        arguments.retain(|a| a != "--formula" && a != "--formulae");
     }
     arguments
 }
@@ -217,6 +230,35 @@ pub fn run(ferro: &mut Ferro, command: &BrewCommand, out: &mut Output) -> Result
                 out,
             );
         }
+        BrewCommand::Repository => {
+            let status = ferro.brew_status()?;
+            let root = status.place.prefix.root().to_path_buf();
+            path(&status.survey.repository.unwrap_or(root), out);
+        }
+        BrewCommand::Version => {
+            let index = ferro.brew_index()?;
+            let homebrew = index.homebrew_version();
+            if out.json {
+                out.json(&json!({ "homebrew": homebrew, "ferro": ferro_core::VERSION }));
+            } else {
+                out.line(&format!(
+                    "Homebrew {homebrew} (its packages, by FERRO {})",
+                    ferro_core::VERSION
+                ));
+            }
+        }
+        BrewCommand::Tap { name: Some(name) } if !name.starts_with("homebrew/") => {
+            return Err(BrewError::Refused(format!(
+                "{name} is not added: its packages are programs in Ruby that only Homebrew \
+                 runs. FERRO installs those Homebrew publishes itself, and has registries of \
+                 its own (`ferro tap add`)"
+            ))
+            .into());
+        }
+        BrewCommand::Tap { .. } => {
+            let taps = ferro.brew_status()?.survey.taps;
+            names(&taps.into_iter().map(|t| t.name).collect::<Vec<_>>(), out);
+        }
         BrewCommand::Shellenv { shell } => {
             let shell = shell.clone().or_else(|| {
                 let shell = std::env::var("SHELL").ok()?;
@@ -258,6 +300,26 @@ pub fn install(
         out.json(&plan_json(&plan, &done));
     } else if !dry_run {
         show_done(&done, mode, out);
+        show_path(ferro, &done, out)?;
+    }
+    Ok(())
+}
+
+/// How to run the commands just installed, when the shell does not find them.
+fn show_path(ferro: &Ferro, done: &[BrewDone], out: &Output) -> Result<(), Error> {
+    let prefix = ferro.brew_place()?.prefix;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path: Vec<_> = std::env::split_paths(&path).collect();
+    let hidden = ["bin", "sbin"].into_iter().any(|name| {
+        let directory = prefix.root().join(name);
+        let mut commands = done.iter().filter(|p| p.on_request && p.linked);
+        commands.any(|p| prefix.opt(&p.name).join(name).is_dir()) && !path.contains(&directory)
+    });
+    if hidden {
+        out.hint(
+            "To run them by their name, put `eval \"$(ferro brew shellenv)\"` in the file of \
+             your shell (fish: `ferro brew shellenv fish | source`).",
+        );
     }
     Ok(())
 }
@@ -840,5 +902,29 @@ fn show_gaps(gaps: &[BundleGap], out: &Output) {
     for gap in gaps {
         let left = if gap.possible { "" } else { "  (left to you)" };
         out.line(&format!("  line {}: {}{left}", gap.line, gap.what));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_ferro;
+
+    #[test]
+    fn the_options_of_brew_are_commands() {
+        let read = |line: &str| -> String {
+            let words = as_ferro(line.split(' ').map(Into::into));
+            let words: Vec<&str> = words.iter().filter_map(|w| w.to_str()).collect();
+            words.join(" ")
+        };
+        assert_eq!(read("ferro brew --prefix jq"), "ferro brew prefix jq");
+        assert_eq!(read("ferro brew --repo"), "ferro brew repository");
+        assert_eq!(read("ferro brew doctor"), "ferro doctor");
+        assert_eq!(read("ferro brew list --formula"), "ferro brew list");
+        assert_eq!(
+            read("ferro brew install --force x"),
+            "ferro brew install --force x"
+        );
+        assert_eq!(read("ferro install --prefix"), "ferro install --prefix");
+        assert_eq!(read("ferro brew"), "ferro brew");
     }
 }

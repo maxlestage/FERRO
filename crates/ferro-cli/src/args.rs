@@ -1328,6 +1328,13 @@ pub enum BrewCommand {
     Prefix { package: Option<String> },
     /// Where the versions of the packages are, or of one (also `--cellar`)
     Cellar { package: Option<String> },
+    /// Where Homebrew's own code is (also `--repository`)
+    Repository,
+    /// The version of the catalog of Homebrew, and of FERRO (also `--version`)
+    Version,
+    /// The sources of packages a Homebrew has here. FERRO installs those of Homebrew
+    /// itself: the others are programs in Ruby, which only Homebrew runs
+    Tap { name: Option<String> },
     /// What to evaluate to have the packages on the PATH
     Shellenv { shell: Option<String> },
     /// Prepare the place where every package of Homebrew works, once, as root
