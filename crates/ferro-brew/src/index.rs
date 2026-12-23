@@ -93,6 +93,9 @@ impl Index {
         }
         let result = fill(&aside, catalog, tag)
             .map_err(|e| failed(&e))
+            // On the disk before it takes the place of the other: half a catalog could be
+            // opened, and would not be downloaded again.
+            .and_then(|()| ferro_platform::flush_alone([&*aside]).map_err(io))
             .and_then(|()| std::fs::rename(&aside, path).map_err(io));
         if result.is_err() {
             let _ = std::fs::remove_file(&aside);

@@ -10,6 +10,10 @@
 //!
 //! If any step fails, what was done is undone: the staging directory is removed, the
 //! links and the previous version are put back, and the history says why.
+//!
+//! The machine itself may stop at any moment. The files are on the disk before they are
+//! put in place, the previous version stays in its own until the new one is recorded,
+//! and [`recover`] finishes, or undoes, what was interrupted.
 
 use std::collections::HashMap;
 use std::fs;
@@ -29,8 +33,18 @@ use ferro_model::{
 };
 use ferro_security::{SecurityError, Sha256Hex, verify_file};
 
+mod recover;
+pub use recover::{Recovered, is_mark, recover};
+use recover::{Room, Settled, commands_of, point, settle};
+
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
+    #[error("{error}. Besides, {}", notes.join("; "))]
+    NotPutBack {
+        #[source]
+        error: Box<InstallError>,
+        notes: Vec<String>,
+    },
     #[error("{name} {version} is already installed (use --force to install it again)")]
     AlreadyInstalled { name: String, version: String },
     #[error("{name} is not installed")]
@@ -291,37 +305,61 @@ impl<'a> Installer<'a> {
             transaction,
             progress,
         );
-        // Staging and backup directories never outlive the transaction.
-        let _ = fs::remove_dir_all(self.staging(transaction));
-        let _ = fs::remove_dir_all(self.backup(transaction));
-        let _ = fs::remove_dir_all(self.sources(transaction));
+        let result = self.end(db, transaction, result);
         match &result {
             Ok(package) => {
-                db.finish(transaction, TransactionStatus::Committed, None)?;
-                // What it changed, to undo it later.
-                db.set_snapshot(
-                    transaction,
-                    &Snapshot {
-                        package: state(package),
-                        previous: previous.as_ref().map(state),
-                    },
-                )?;
-                if let Some(reverted) = request.reverts {
-                    db.mark_reverted(reverted, transaction)?;
-                }
                 tracing::info!(package = name, version, "installed {}", package.name);
             }
+            // The caller reports the error; the log file keeps it.
             Err(error) => {
-                db.finish(
-                    transaction,
-                    TransactionStatus::Failed,
-                    Some(&error.to_string()),
-                )?;
-                // The caller reports the error; the log file keeps it.
                 tracing::info!(package = name, version, "installation failed: {error}");
             }
         }
         result
+    }
+
+    /// Closes an operation. One that failed leaves everything as the database says; if
+    /// that fails too, it stays open for the next FERRO, and nothing of it is removed.
+    fn end<T>(
+        &self,
+        db: &Database,
+        transaction: i64,
+        result: Result<T, InstallError>,
+    ) -> Result<T, InstallError> {
+        let error = match result {
+            Ok(value) => {
+                // The directories it had never outlive the operation.
+                self.room(transaction).clear();
+                db.finish(transaction, TransactionStatus::Committed, None)?;
+                return Ok(value);
+            }
+            Err(error) => error,
+        };
+        let settled = db
+            .transaction(transaction)
+            .map_err(InstallError::from)
+            .and_then(|record| match record {
+                Some(record) => settle(self.paths, db, &record),
+                None => Ok(Settled::default()),
+            });
+        let notes = match settled {
+            Ok(settled) => {
+                let detail = std::iter::once(error.to_string()).chain(settled.notes.clone());
+                let detail = detail.collect::<Vec<_>>().join("; ");
+                db.finish(transaction, TransactionStatus::Failed, Some(&detail))?;
+                settled.notes
+            }
+            Err(again) => vec![format!(
+                "it could not be put back as it was ({again}): the next command tries again"
+            )],
+        };
+        Err(match notes.is_empty() {
+            true => error,
+            false => InstallError::NotPutBack {
+                error: Box::new(error),
+                notes,
+            },
+        })
     }
 
     /// The commands the package provides, after checking that it may take them.
@@ -356,12 +394,8 @@ impl<'a> Installer<'a> {
         Ok(commands)
     }
 
-    fn staging(&self, transaction: i64) -> PathBuf {
-        self.paths.tmp().join(format!("txn-{transaction}"))
-    }
-
-    fn backup(&self, transaction: i64) -> PathBuf {
-        self.paths.tmp().join(format!("txn-{transaction}-previous"))
+    fn room(&self, transaction: i64) -> Room {
+        Room::new(self.paths, transaction)
     }
 
     fn perform(
@@ -380,7 +414,8 @@ impl<'a> Installer<'a> {
         let formula = request.formula;
         let name = formula.package.name.as_str();
         let version = formula.package.version.as_str();
-        let staging = self.staging(transaction);
+        let room = self.room(transaction);
+        let staging = room.staging.clone();
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;
 
@@ -389,7 +424,7 @@ impl<'a> Installer<'a> {
         let started = std::time::Instant::now();
         let mut digested = None;
         let (bin_paths, source_url, digest) = if request.build {
-            self.build(request, transaction, &staging, progress)?
+            self.build(request, &room, progress)?
         } else if let Some(prepared) = self.take_prepared(formula) {
             // Extracted ahead: its directory becomes the staging one.
             fs::remove_dir(&staging).map_err(|e| io_error("replace", &staging, e))?;
@@ -432,81 +467,48 @@ impl<'a> Installer<'a> {
         // place, once nothing changes it any more.
         tracing::debug!(package = name, "files ready in {:?}", started.elapsed());
         let started = std::time::Instant::now();
-        let files = match digested {
-            Some(files) => files,
-            None => installed_files(&staging)?,
+        let mark = room.mark(&staging);
+        fs::write(&mark, "").map_err(|e| io_error("write", &mark, e))?;
+        let digest_them = || match digested {
+            Some(files) => Ok(files),
+            None => installed_files(&staging),
         };
+        // On the disk while nothing leads to them: a power cut leaves them whole, or not
+        // installed. Both only read them.
+        let (files, flushed) = std::thread::scope(|scope| {
+            let flushed = scope.spawn(|| ferro_platform::flush(&[&staging], &[]));
+            (digest_them(), flushed.join())
+        });
+        let files = files?;
+        if let Ok(Err(error)) = flushed {
+            return Err(io_error("write to the disk", &staging, error));
+        }
 
-        tracing::debug!(package = name, "files digested in {:?}", started.elapsed());
+        tracing::debug!(
+            package = name,
+            "files digested and flushed in {:?}",
+            started.elapsed()
+        );
         let started = std::time::Instant::now();
         // 4. Committed: from here on, each change registers how to undo it.
         progress.step(name, Step::Install);
         let mut undo = Undo::default();
         let destination = self.paths.package_dir(name, version);
-        let backup = self.backup(transaction);
-        fs::create_dir_all(&backup).map_err(|e| io_error("create", &backup, e))?;
-        // The installed version steps aside (the same version, or another one).
-        let mut replaced = Vec::new();
-        if let Some(previous) = previous {
-            replaced.push(self.paths.package_dir(name, &previous.version));
-        }
-        if !replaced.contains(&destination) && destination.exists() {
-            // Left behind by an interrupted FERRO: not recorded, in the way.
-            replaced.push(destination.clone());
-        }
-        for (index, directory) in replaced.iter().enumerate().filter(|(_, d)| d.exists()) {
-            let aside = backup.join(index.to_string());
-            fs::rename(directory, &aside).map_err(|e| io_error("move", directory, e))?;
-            let (from, to) = (aside, directory.clone());
-            undo.push(move || {
-                let _ = fs::rename(&from, &to);
-            });
-        }
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
-        }
-        fs::rename(&staging, &destination).map_err(|e| io_error("install", &destination, e))?;
-        {
-            let destination = destination.clone();
-            undo.push(move || {
-                let _ = fs::remove_dir_all(&destination);
-            });
-        }
+        put(&room, &destination)?;
 
-        // The commands, linked into bin/. Links of the previous version go away,
-        // including those of commands the new version no longer has.
+        // The commands, linked into bin/. Each takes the place of the one of the previous
+        // version, whose directory is still there.
         let bin_dir = self.paths.bin();
         fs::create_dir_all(&bin_dir).map_err(|e| io_error("create", &bin_dir, e))?;
-        let mut stale: Vec<String> = previous.map(|p| p.bins.clone()).unwrap_or_default();
-        stale.extend(commands.iter().cloned());
-        stale.sort();
-        stale.dedup();
-        for command in &stale {
-            let link = bin_dir.join(command);
-            let Ok(meta) = fs::symlink_metadata(&link) else {
-                continue;
-            };
-            let old_target = meta
-                .file_type()
-                .is_symlink()
-                .then(|| fs::read_link(&link).ok())
-                .flatten();
-            fs::remove_file(&link).map_err(|e| io_error("replace", &link, e))?;
-            if let Some(target) = old_target {
-                undo.push(move || {
-                    let _ = fs::remove_file(&link);
-                    let _ = ferro_platform::symlink(&target, &link);
-                });
-            }
-        }
         for (bin, command) in bin_paths.iter().zip(commands) {
-            let link = bin_dir.join(command);
-            ferro_platform::symlink(&destination.join(bin), &link)
-                .map_err(|e| io_error("link", &link, e))?;
-            undo.push(move || {
-                let _ = fs::remove_file(&link);
-            });
+            relink(
+                &bin_dir.join(command),
+                Some(&destination.join(bin)),
+                &mut undo,
+            )?;
         }
+        ferro_platform::flush_alone(destination.parent().into_iter().chain([&*bin_dir]))
+            .map_err(|e| io_error("write to the disk", &destination, e))?;
 
         // 5. Recorded. Only then is the transaction final.
         let package = InstalledPackage {
@@ -552,13 +554,42 @@ impl<'a> Installer<'a> {
             started.elapsed()
         );
         let started = std::time::Instant::now();
-        if side_by_side {
-            db.record_kept(&package)?;
-        } else {
+        db.together(|db| {
+            if side_by_side {
+                return db.record_kept(&package);
+            }
             db.record_installed(&package)?;
-        }
+            // Its files replaced by those just verified: a quarantine ends.
+            if db.quarantine_remove(name)? {
+                tracing::info!(package = name, "installed again: out of quarantine");
+            }
+            // What it changed, to undo it later.
+            db.set_snapshot(
+                transaction,
+                &Snapshot {
+                    package: state(&package),
+                    previous: previous.map(state),
+                },
+            )?;
+            match request.reverts {
+                Some(reverted) => db.mark_reverted(reverted, transaction),
+                None => Ok(()),
+            }
+        })?;
         undo.commit();
+        let _ = fs::remove_file(room.mark(&destination));
         tracing::debug!(package = name, "recorded in {:?}", started.elapsed());
+
+        // What is left of the previous version goes, with the commands the new one no
+        // longer has.
+        if let Some(previous) = previous {
+            let gone = previous.bins.iter().filter(|c| !commands.contains(c));
+            let same = previous.version == version;
+            let old = (!same).then(|| self.paths.package_dir(name, &previous.version));
+            if let Err(error) = self.take_away(name, gone, old.as_deref(), &room) {
+                tracing::warn!("something of {name} {} is left: {error}", previous.version);
+            }
+        }
         Ok(package)
     }
 
@@ -620,12 +651,11 @@ impl<'a> Installer<'a> {
     }
 
     /// The package built from its sources: the source archive verified and extracted,
-    /// the build run, its artifacts copied into `staging` under their file names.
+    /// the build run, its artifacts copied into its staging directory under their file names.
     fn build(
         &self,
         request: Request<'_>,
-        transaction: i64,
-        staging: &Path,
+        room: &Room,
         progress: &mut dyn Progress,
     ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
         let formula = request.formula;
@@ -657,7 +687,7 @@ impl<'a> Installer<'a> {
         // The sources: verified like any artifact, extracted safely.
         let archive = self.artifact(name, url, &digest, progress)?;
         progress.step(name, Step::Extract);
-        let sources = self.sources(transaction);
+        let sources = room.sources.clone();
         let _ = fs::remove_dir_all(&sources);
         extract(&archive.path, format, &sources, &ExtractOptions::default())?;
         archive.discard();
@@ -671,10 +701,7 @@ impl<'a> Installer<'a> {
                 .logs()
                 .join(format!("build-{name}-{version}.log")),
             label: format!("{name} {version}"),
-            temp: self
-                .paths
-                .tmp()
-                .join(format!("txn-{transaction}-build-tmp")),
+            temp: room.build.clone(),
             // FERRO's own Cargo cache: dependencies fetched once, reused offline.
             cargo_home: Some(self.paths.root.join("build-cache").join("cargo")),
             isolation: self.isolation.clone(),
@@ -691,7 +718,7 @@ impl<'a> Installer<'a> {
             "building from source"
         );
         ferro_build::run(build, &root, &steps, &options)?;
-        ferro_build::collect(&root, &formula.install.artifacts, staging)?;
+        ferro_build::collect(&root, &formula.install.artifacts, &room.staging)?;
         let _ = fs::remove_dir_all(&sources);
         // A built package holds its artifacts by file name.
         let bins = formula
@@ -701,10 +728,6 @@ impl<'a> Installer<'a> {
             .filter_map(|bin| command_name(bin).map(str::to_owned))
             .collect();
         Ok((bins, url.to_owned(), digest))
-    }
-
-    fn sources(&self, transaction: i64) -> PathBuf {
-        self.paths.tmp().join(format!("txn-{transaction}-sources"))
     }
 
     /// The verified artifact of a package.
@@ -935,31 +958,10 @@ impl<'a> Installer<'a> {
             });
         }
         let transaction = db.begin("uninstall", name, &package.version)?;
-        let result = self.remove(db, &package, transaction);
-        match &result {
-            Ok(()) => {
-                db.finish(transaction, TransactionStatus::Committed, None)?;
-                db.set_snapshot(
-                    transaction,
-                    &Snapshot {
-                        package: state(&package),
-                        previous: None,
-                    },
-                )?;
-                if let Some(reverted) = reverts {
-                    db.mark_reverted(reverted, transaction)?;
-                }
-            }
-            Err(error) => db.finish(
-                transaction,
-                TransactionStatus::Failed,
-                Some(&error.to_string()),
-            )?,
-        }
-        result.map(|()| {
-            tracing::info!(package = name, "uninstalled");
-            package
-        })
+        let result = self.remove(db, &package, transaction, reverts);
+        self.end(db, transaction, result)?;
+        tracing::info!(package = name, "uninstalled");
+        Ok(package)
     }
 
     /// Installs another version of an installed package side by side with the
@@ -1012,17 +1014,7 @@ impl<'a> Installer<'a> {
             transaction,
             progress,
         );
-        let _ = fs::remove_dir_all(self.staging(transaction));
-        let _ = fs::remove_dir_all(self.backup(transaction));
-        let _ = fs::remove_dir_all(self.sources(transaction));
-        let error = result.as_ref().err().map(ToString::to_string);
-        let status = if error.is_none() {
-            TransactionStatus::Committed
-        } else {
-            TransactionStatus::Failed
-        };
-        db.finish(transaction, status, error.as_deref())?;
-        result
+        self.end(db, transaction, result)
     }
 
     /// Removes a version kept side by side: its commands `<command>@<version>` and
@@ -1041,30 +1033,15 @@ impl<'a> Installer<'a> {
             })?;
         let transaction = db.begin("remove-kept", name, version)?;
         let directory = self.paths.package_dir(name, version);
-        let result = (|| {
-            for command in &kept.bins {
-                let link = self.paths.bin().join(command);
-                if fs::read_link(&link).is_ok_and(|target| target.starts_with(&directory)) {
-                    fs::remove_file(&link).map_err(|e| io_error("remove", &link, e))?;
-                }
-            }
-            if directory.exists() {
-                let trash = self.paths.tmp().join(format!("txn-{transaction}-removed"));
-                fs::create_dir_all(self.paths.tmp()).map_err(|e| io_error("create", &trash, e))?;
-                fs::rename(&directory, &trash).map_err(|e| io_error("remove", &directory, e))?;
-                fs::remove_dir_all(&trash).map_err(|e| io_error("remove", &trash, e))?;
-            }
-            db.forget_kept(name, version)?;
-            Ok(())
-        })();
-        let error = result.as_ref().err().map(ToString::to_string);
-        let status = if error.is_none() {
-            TransactionStatus::Committed
-        } else {
-            TransactionStatus::Failed
-        };
-        db.finish(transaction, status, error.as_deref())?;
-        result.map(|()| kept)
+        // Forgotten first: at no moment is it said to be there while it is not.
+        db.together(|db| db.forget_kept(name, version))?;
+        let room = self.room(transaction);
+        let result = self.take_away(name, &kept.bins, Some(&directory), &room);
+        if result.is_err() {
+            db.together(|db| db.record_kept(&kept))?;
+        }
+        self.end(db, transaction, result)?;
+        Ok(kept)
     }
 
     /// Makes a kept version the active one: its commands take the plain names, and
@@ -1094,31 +1071,8 @@ impl<'a> Installer<'a> {
         };
         // The paths of the commands, from the formulas the versions were installed
         // from.
-        let commands_of =
-            |package: &InstalledPackage| -> Result<Vec<(String, String)>, InstallError> {
-                let text = package.formula.as_deref().ok_or_else(|| {
-                    cannot(format!(
-                        "{} {} was installed without its formula being kept",
-                        package.name, package.version
-                    ))
-                })?;
-                let formula =
-                    ferro_formula::parse(text, name).map_err(|e| cannot(e.to_string()))?;
-                formula
-                    .install
-                    .bin
-                    .iter()
-                    .map(|bin| {
-                        command_name(bin)
-                            .map(|command| (command.to_owned(), bin.clone()))
-                            .ok_or_else(|| {
-                                cannot(format!("`{bin}` is not a path inside the package"))
-                            })
-                    })
-                    .collect()
-            };
-        let old = commands_of(&active)?;
-        let new = commands_of(&kept)?;
+        let old = commands_of(&active).map_err(cannot)?;
+        let new = commands_of(&kept).map_err(cannot)?;
         for (command, _) in &new {
             if let Some(owner) = db.command_owner(command)?
                 && owner != name
@@ -1130,66 +1084,49 @@ impl<'a> Installer<'a> {
                 });
             }
         }
-        let transaction = db.begin("switch", name, version)?;
         let bin = self.paths.bin();
         let (active_dir, kept_dir) = (
             self.paths.package_dir(name, &active.version),
             self.paths.package_dir(name, version),
         );
+        let beside = |command: &str, version: &str| format!("{command}@{version}");
+        // The links that go, and those that come or lead elsewhere.
+        let come: Vec<(String, PathBuf)> =
+            new.iter()
+                .map(|(command, path)| (command.clone(), kept_dir.join(path)))
+                .chain(old.iter().map(|(command, path)| {
+                    (beside(command, &active.version), active_dir.join(path))
+                }))
+                .collect();
+        let go: Vec<String> = old
+            .iter()
+            .map(|(command, _)| command.clone())
+            .chain(new.iter().map(|(command, _)| beside(command, version)))
+            .filter(|command| !come.iter().any(|(kept, _)| kept == command))
+            .collect();
+        let own = self.paths.packages().join(name);
+        for command in come.iter().map(|(command, _)| command).chain(&go) {
+            let link = bin.join(command);
+            let ours = fs::read_link(&link).is_ok_and(|target| target.starts_with(&own));
+            if fs::symlink_metadata(&link).is_ok() && !ours {
+                return Err(InstallError::UnmanagedFile {
+                    name: name.to_owned(),
+                    path: link.display().to_string(),
+                });
+            }
+        }
+        // On the disk before the links change.
+        let transaction = db.together(|db| db.begin("switch", name, version))?;
         let mut undo = Undo::default();
         let result = (|| {
-            // Every link involved goes, then comes back pointing where it now must.
-            let mut gone: Vec<PathBuf> = Vec::new();
-            let links = old
-                .iter()
-                .map(|(c, _)| c.clone())
-                .chain(new.iter().map(|(c, _)| format!("{c}@{version}")))
-                .chain(new.iter().map(|(c, _)| c.clone()))
-                .chain(old.iter().map(|(c, _)| format!("{c}@{}", active.version)));
-            for command in links {
-                let link = bin.join(&command);
-                if gone.contains(&link) {
-                    continue;
-                }
-                let Ok(meta) = fs::symlink_metadata(&link) else {
-                    continue;
-                };
-                let target = fs::read_link(&link).ok();
-                let ours = target
-                    .as_ref()
-                    .is_some_and(|t| t.starts_with(self.paths.packages().join(name)));
-                if !meta.file_type().is_symlink() || !ours {
-                    return Err(InstallError::UnmanagedFile {
-                        name: name.to_owned(),
-                        path: link.display().to_string(),
-                    });
-                }
-                fs::remove_file(&link).map_err(|e| io_error("replace", &link, e))?;
-                gone.push(link.clone());
-                undo.push(move || {
-                    let _ = fs::remove_file(&link);
-                    if let Some(target) = target {
-                        let _ = ferro_platform::symlink(&target, &link);
-                    }
-                });
+            for (command, target) in &come {
+                relink(&bin.join(command), Some(target), &mut undo)?;
             }
-            let mut make = |command: String, path: PathBuf| -> Result<(), InstallError> {
-                let link = bin.join(command);
-                ferro_platform::symlink(&path, &link).map_err(|e| io_error("link", &link, e))?;
-                undo.push(move || {
-                    let _ = fs::remove_file(&link);
-                });
-                Ok(())
-            };
-            for (command, path) in &new {
-                make(command.clone(), kept_dir.join(path))?;
+            for command in &go {
+                relink(&bin.join(command), None, &mut undo)?;
             }
-            for (command, path) in &old {
-                make(
-                    format!("{command}@{}", active.version),
-                    active_dir.join(path),
-                )?;
-            }
+            ferro_platform::flush_alone([&*bin])
+                .map_err(|e| io_error("write to the disk", &bin, e))?;
             let mut now_active = kept.clone();
             now_active.bins = new.iter().map(|(c, _)| c.clone()).collect();
             now_active.bins.sort();
@@ -1201,25 +1138,17 @@ impl<'a> Installer<'a> {
                 .map(|(c, _)| format!("{c}@{}", active.version))
                 .collect();
             now_kept.bins.sort();
-            db.record_installed(&now_active)?;
-            db.record_kept(&now_kept)?;
-            db.forget_kept(name, version)?;
+            db.together(|db| {
+                db.record_installed(&now_active)?;
+                db.record_kept(&now_kept)?;
+                db.forget_kept(name, version)
+            })?;
             Ok((now_active, now_kept))
         })();
-        let error = result.as_ref().err().map(ToString::to_string);
-        if error.is_none() {
+        if result.is_ok() {
             undo.commit();
         }
-        db.finish(
-            transaction,
-            if error.is_none() {
-                TransactionStatus::Committed
-            } else {
-                TransactionStatus::Failed
-            },
-            error.as_deref(),
-        )?;
-        result
+        self.end(db, transaction, result)
     }
 
     fn remove(
@@ -1227,28 +1156,100 @@ impl<'a> Installer<'a> {
         db: &mut Database,
         package: &InstalledPackage,
         transaction: i64,
+        reverts: Option<i64>,
     ) -> Result<(), InstallError> {
-        let directory = self.paths.package_dir(&package.name, &package.version);
-        // Only the links that lead into the package: a file the user put there
-        // under the same name is not FERRO's to delete.
-        let own = self.paths.packages().join(&package.name);
-        for command in &package.bins {
-            let link = self.paths.bin().join(command);
+        let name = package.name.as_str();
+        let mut record = package.clone();
+        record.files = db.files(name)?;
+        // Forgotten first: at no moment is it said to be there while it is not.
+        db.together(|db| {
+            db.forget_installed(name)?;
+            db.set_snapshot(
+                transaction,
+                &Snapshot {
+                    package: state(package),
+                    previous: None,
+                },
+            )?;
+            match reverts {
+                Some(reverted) => db.mark_reverted(reverted, transaction),
+                None => Ok(()),
+            }
+        })?;
+        let directory = self.paths.package_dir(name, &package.version);
+        let room = self.room(transaction);
+        let result = self.take_away(name, &package.bins, Some(&directory), &room);
+        if result.is_err() {
+            db.together(|db| {
+                db.record_installed(&record)?;
+                db.clear_snapshot(transaction)
+            })?;
+        }
+        result
+    }
+
+    /// Takes away commands of a package and the directory of a version, once they are no
+    /// longer recorded.
+    fn take_away<'b>(
+        &self,
+        name: &str,
+        commands: impl IntoIterator<Item = &'b String>,
+        directory: Option<&Path>,
+        room: &Room,
+    ) -> Result<(), InstallError> {
+        // Only the links that lead into the package: a file the user put there under the
+        // same name is not FERRO's to delete.
+        let (bin, own) = (self.paths.bin(), self.paths.packages().join(name));
+        for command in commands {
+            let link = bin.join(command);
             if fs::read_link(&link).is_ok_and(|target| target.starts_with(&own)) {
                 fs::remove_file(&link).map_err(|e| io_error("remove", &link, e))?;
             }
         }
-        if directory.exists() {
+        if let Some(directory) = directory.filter(|directory| directory.exists()) {
             // Moved away in one step, then deleted: never half a package in place.
-            let trash = self.paths.tmp().join(format!("txn-{transaction}-removed"));
-            fs::create_dir_all(self.paths.tmp()).map_err(|e| io_error("create", &trash, e))?;
-            fs::rename(&directory, &trash).map_err(|e| io_error("remove", &directory, e))?;
-            fs::remove_dir_all(&trash).map_err(|e| io_error("remove", &trash, e))?;
+            fs::create_dir_all(self.paths.tmp())
+                .map_err(|e| io_error("create", &self.paths.tmp(), e))?;
+            fs::rename(directory, &room.removed).map_err(|e| io_error("remove", directory, e))?;
         }
         let _ = fs::remove_dir(&own);
-        db.forget_installed(&package.name)?;
-        Ok(())
+        ferro_platform::flush_alone([&*bin, &own, &self.paths.packages()])
+            .map_err(|e| io_error("write to the disk", &own, e))
     }
+}
+
+/// Puts the files of an operation at `destination`. What is there (the same version, or
+/// what an old FERRO left) trades places with them, in one step where the disk can.
+/// [`settle`] puts it back.
+fn put(room: &Room, destination: &Path) -> Result<(), InstallError> {
+    if fs::symlink_metadata(destination).is_ok() {
+        if ferro_platform::exchange(&room.staging, destination).is_ok() {
+            return Ok(());
+        }
+        fs::rename(destination, &room.replaced).map_err(|e| io_error("move", destination, e))?;
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
+    }
+    fs::rename(&room.staging, destination).map_err(|e| io_error("install", destination, e))
+}
+
+/// Makes a link lead to `target`, or removes it; what it was comes back if undone.
+fn relink(link: &Path, target: Option<&Path>, undo: &mut Undo) -> Result<(), InstallError> {
+    let before = fs::read_link(link).ok();
+    match target {
+        Some(target) => point(link, target)?,
+        None if before.is_some() => {
+            fs::remove_file(link).map_err(|e| io_error("remove", link, e))?;
+        }
+        None => return Ok(()),
+    }
+    let link = link.to_path_buf();
+    undo.push(move || match before {
+        Some(before) => drop(point(&link, &before)),
+        None => drop(fs::remove_file(&link)),
+    });
+    Ok(())
 }
 
 /// Where an installation puts a package.
@@ -1309,7 +1310,7 @@ pub fn place_artifact(
             hard_links: true,
             ..ExtractOptions::default()
         };
-        extract(artifact, format, directory, &options)?;
+        ferro_platform::flushing(directory, || extract(artifact, format, directory, &options))?;
     }
     Ok(())
 }
@@ -1318,6 +1319,8 @@ pub fn place_artifact(
 fn installed_files(directory: &Path) -> Result<Vec<ferro_model::InstalledFile>, InstallError> {
     Ok(ferro_security::digest_tree(directory)?
         .into_iter()
+        // Not of the package.
+        .filter(|entry| !is_mark(&entry.path, &entry.digest))
         .map(|entry| ferro_model::InstalledFile {
             path: entry.path,
             digest: entry.digest,
