@@ -104,6 +104,13 @@ impl Output {
         }
     }
 
+    /// The same, only with `--json`.
+    pub fn json_only(&self, value: &impl serde::Serialize) {
+        if self.json {
+            self.json(value);
+        }
+    }
+
     /// A line about what is going on: left out with `--quiet` and `--json`.
     pub fn note(&self, text: &str) {
         if !self.quiet && !self.json {

@@ -154,7 +154,15 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             })
         }
         Command::Info { package } => match takes(ferro, package, out)? {
-            Some(package) => run_brew(ferro, BrewCommand::Info { package }, out),
+            Some(package) => run_brew(
+                ferro,
+                BrewCommand::Info {
+                    packages: vec![package],
+                    installed: false,
+                    format: None,
+                },
+                out,
+            ),
             None => Ok(None),
         },
         Command::Search {

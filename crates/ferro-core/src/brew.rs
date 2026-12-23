@@ -1091,7 +1091,7 @@ fn commands(keg: &Path) -> Vec<String> {
 }
 
 /// Today, as in the catalog of Homebrew (`2026-12-23`).
-pub(crate) fn today() -> String {
+pub fn today() -> String {
     ferro_model::format_date(ferro_db::now())
 }
 

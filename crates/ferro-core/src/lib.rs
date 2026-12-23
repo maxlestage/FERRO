@@ -48,7 +48,7 @@ use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, Tran
 use ferro_registry::{RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
-pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place};
+pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
 pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
 pub use bump::{Bump, tag_version};

@@ -3,6 +3,7 @@
 
 mod args;
 mod brew;
+mod brewjson;
 mod cask;
 mod general;
 mod here;

@@ -1,0 +1,236 @@
+//! What Homebrew's own command says with `--json=v1` and `--json=v2`, for the scripts
+//! that read it (<https://docs.brew.sh/Querying-Brew>). FERRO's own `--json` says it
+//! in its own way.
+
+use ferro_core::homebrew::cask::CaskEntry;
+use ferro_core::homebrew::survey::Cask;
+use ferro_core::homebrew::version::{compare, split};
+use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Receipt, Retired};
+use ferro_core::{BrewOutdated, CaskOutdated, Error, Ferro, today};
+use serde_json::{Value, json};
+
+use crate::args::BrewKind;
+use crate::cask;
+
+/// `brew info --json=v1` (packages only) or `v2`. Without names, all that is installed.
+pub fn info(
+    ferro: &Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    version: &str,
+) -> Result<Value, Error> {
+    let (packages, casks) = if names.is_empty() {
+        let packages = ferro.brew_list()?.into_iter().map(|p| p.keg.name);
+        let casks = ferro.cask_list()?.into_iter().map(|c| c.token);
+        (
+            packages.filter(|_| !kind.cask).collect(),
+            casks.filter(|_| !kind.formula).collect(),
+        )
+    } else {
+        cask::split(ferro, names, kind)?
+    };
+    let outdated = ferro.brew_outdated()?;
+    let mut formulae = Vec::new();
+    for name in &packages {
+        let (formula, installed) = match ferro.brew_info(name) {
+            Ok(info) => (info.formula, info.installed),
+            // Of another source, or no longer published: what its receipt says.
+            Err(Error::Homebrew(e)) if matches!(*e, BrewError::Missing { .. }) => {
+                let Some(installed) = ferro.brew_installed(name)? else {
+                    return Err(missing(name));
+                };
+                let formula = BrewFormula {
+                    name: installed.keg.name.clone(),
+                    version: installed.keg.version.clone(),
+                    ..BrewFormula::default()
+                };
+                (formula, Some(installed))
+            }
+            Err(error) => return Err(error),
+        };
+        let old = outdated.iter().any(|o| o.name == formula.name);
+        formulae.push(package(&formula, installed.as_ref(), old));
+    }
+    if version == "v1" {
+        return Ok(formulae.into());
+    }
+    let outdated = match casks.is_empty() {
+        true => Vec::new(),
+        false => ferro.cask_outdated(false)?,
+    };
+    let mut entries = Vec::new();
+    for name in &casks {
+        let info = ferro.cask_info(name)?;
+        let old = outdated.iter().any(|o| o.name == info.cask.token);
+        entries.push(application(&info.cask, info.installed.as_ref(), old));
+    }
+    Ok(json!({ "formulae": formulae, "casks": entries }))
+}
+
+fn missing(name: &str) -> Error {
+    let error = BrewError::Missing {
+        name: name.to_owned(),
+        needed_by: None,
+    };
+    error.into()
+}
+
+fn package(formula: &BrewFormula, installed: Option<&Installed>, outdated: bool) -> Value {
+    let (stable, revision) = split(&formula.version);
+    let tap = installed
+        .and_then(|i| i.receipt.tap())
+        .unwrap_or_else(|| "homebrew/core".to_owned());
+    let full_name = match tap.as_str() {
+        "homebrew/core" => formula.name.clone(),
+        tap => format!("{tap}/{}", formula.name),
+    };
+    let mut said = json!({
+        "name": formula.name,
+        "full_name": full_name,
+        "tap": tap,
+        "oldnames": [],
+        "aliases": formula.aliases,
+        "versioned_formulae": formula.versioned,
+        "desc": formula.description,
+        "license": formula.license,
+        "homepage": formula.homepage,
+        "versions": {
+            "stable": stable,
+            "head": null,
+            "bottle": formula.bottle.is_some(),
+        },
+        "revision": revision,
+        "version_scheme": formula.version_scheme,
+        "keg_only": formula.keg_only.is_some(),
+        "keg_only_reason": formula.keg_only.as_ref()
+            .map(|reason| json!({ "reason": reason, "explanation": "" })),
+        "options": [],
+        "build_dependencies": [],
+        "dependencies": formula.dependencies,
+        "test_dependencies": [],
+        "recommended_dependencies": [],
+        "optional_dependencies": [],
+        "requirements": [],
+        "conflicts_with": formula.conflicts.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        "conflicts_with_reasons": formula.conflicts.iter().map(|(_, why)| why).collect::<Vec<_>>(),
+        "link_overwrite": formula.link_overwrite,
+        "caveats": formula.caveats,
+        "installed": installed.map(kegs).unwrap_or_default(),
+        "linked_keg": installed.filter(|i| i.linked).map(|i| &i.keg.version),
+        "pinned": installed.is_some_and(|i| i.pinned.is_some()),
+        "outdated": outdated,
+        "executables": formula.executables,
+    });
+    retired(
+        &mut said,
+        "deprecated",
+        "deprecation",
+        formula.deprecated.as_ref(),
+    );
+    retired(&mut said, "disabled", "disable", formula.disabled.as_ref());
+    said
+}
+
+/// Every version there, oldest first as Homebrew has them.
+fn kegs(installed: &Installed) -> Vec<Value> {
+    let rack = installed.keg.path.parent();
+    let others = installed.others.iter().filter_map(|version| {
+        let receipt = Receipt::read(&rack?.join(version));
+        Some((version, receipt.unwrap_or_default()))
+    });
+    let current = (&installed.keg.version, installed.receipt.clone());
+    let mut all: Vec<(&String, Receipt)> = others.chain([current]).collect();
+    all.sort_by(|a, b| compare(a.0, b.0));
+    let all = all.into_iter().map(|(version, receipt)| {
+        let written = receipt.as_value();
+        json!({
+            "version": version,
+            "used_options": receipt.options(),
+            "built_as_bottle": written["built_as_bottle"],
+            "poured_from_bottle": written["poured_from_bottle"],
+            "time": written["time"],
+            "runtime_dependencies": written["runtime_dependencies"],
+            "installed_as_dependency": !receipt.on_request(),
+            "installed_on_request": receipt.on_request(),
+        })
+    });
+    all.collect()
+}
+
+fn application(cask: &CaskEntry, installed: Option<&Cask>, outdated: bool) -> Value {
+    let mut said = json!({
+        "token": cask.token,
+        "full_token": cask.token,
+        "old_tokens": cask.old_tokens,
+        "tap": "homebrew/cask",
+        "name": cask.names,
+        "desc": cask.description,
+        "homepage": cask.homepage,
+        "url": cask.urls.first(),
+        "version": cask.version,
+        "installed": installed.and_then(|i| i.version.as_ref()),
+        "installed_time": installed.and_then(|i| i.time),
+        "pinned": installed.is_some_and(|i| i.pinned.is_some()),
+        "pinned_version": installed.and_then(|i| i.pinned.as_ref()),
+        "outdated": outdated,
+        "sha256": cask.sha256.as_deref().unwrap_or("no_check"),
+        "artifacts": cask.artifacts,
+        "caveats": cask.caveats,
+        "depends_on": {
+            "formula": cask.depends_on.formulas,
+            "cask": cask.depends_on.casks,
+        },
+        "conflicts_with": match cask.conflicts.is_empty() {
+            true => Value::Null,
+            false => json!({ "cask": cask.conflicts }),
+        },
+        "auto_updates": cask.auto_updates.then_some(true),
+    });
+    retired(
+        &mut said,
+        "deprecated",
+        "deprecation",
+        cask.deprecated.as_ref(),
+    );
+    retired(&mut said, "disabled", "disable", cask.disabled.as_ref());
+    said
+}
+
+/// Whether it is on its way out, under `state`; since when and why, under names that
+/// start with `noun`.
+fn retired(said: &mut Value, state: &str, noun: &str, why: Option<&Retired>) {
+    said[state] = json!(why.is_some_and(|w| w.date <= today()));
+    said[format!("{noun}_date")] = json!(why.map(|w| &w.date));
+    said[format!("{noun}_reason")] = json!(why.map(|w| &w.because));
+    said[format!("{noun}_replacement_formula")] = json!(why.and_then(|w| w.replacement.as_ref()));
+}
+
+/// `brew outdated --json`: only `v2` is left.
+pub fn outdated(
+    ferro: &Ferro,
+    packages: &[BrewOutdated],
+    casks: &[CaskOutdated],
+) -> Result<Value, Error> {
+    let mut formulae = Vec::new();
+    for old in packages {
+        let installed = ferro.brew_installed(&old.name)?;
+        let others = installed.iter().flat_map(|i| i.others.iter());
+        let mut versions: Vec<&String> = others.collect();
+        versions.push(&old.installed);
+        formulae.push(json!({
+            "name": old.name,
+            "installed_versions": versions,
+            "current_version": old.available,
+            "pinned": old.pinned,
+            "pinned_version": installed.as_ref().and_then(|i| i.pinned.as_ref()),
+        }));
+    }
+    let casks = casks.iter().map(|old| {
+        json!({
+            "name": old.name,
+            "installed_versions": [old.installed],
+            "current_version": old.available,
+        })
+    });
+    Ok(json!({ "formulae": formulae, "casks": casks.collect::<Vec<_>>() }))
+}

@@ -1298,7 +1298,22 @@ pub enum BrewCommand {
     Leaves,
     /// Show what is known about a package
     #[command(visible_alias = "abv")]
-    Info { package: String },
+    Info {
+        #[arg(required_unless_present = "installed")]
+        packages: Vec<String>,
+        /// All that is installed
+        #[arg(long, conflicts_with = "packages")]
+        installed: bool,
+        /// With `--json`: as Homebrew's command says it (also `--json=v2`)
+        #[arg(long = "as", value_name = "FORMAT", value_parser = ["v1", "v2"], requires = "json")]
+        format: Option<String>,
+    },
+    /// Say in a line what packages are
+    #[command(arg_required_else_help = true)]
+    Desc { packages: Vec<String> },
+    /// Show the web page of packages
+    #[command(arg_required_else_help = true, visible_alias = "homepage")]
+    Home { packages: Vec<String> },
     /// Search the catalog of Homebrew
     Search { query: String },
     /// List the packages that have a newer version (exit code 1 when one of those named has)
@@ -1307,9 +1322,23 @@ pub enum BrewCommand {
         /// Also the applications that update themselves, or have no version
         #[arg(long)]
         greedy: bool,
+        /// With `--json`: as Homebrew's command says it (also `--json=v2`)
+        #[arg(long = "as", value_name = "FORMAT", value_parser = ["v1", "v2"], requires = "json")]
+        format: Option<String>,
     },
     /// All that a package needs, itself left out
-    Deps { package: String },
+    Deps {
+        #[arg(required_unless_present = "installed")]
+        package: Option<String>,
+        /// What needs what, as a tree
+        #[arg(long, conflicts_with = "installed")]
+        tree: bool,
+        /// What each installed package needs
+        #[arg(long, conflicts_with = "package")]
+        installed: bool,
+    },
+    /// The installed packages without all that they need (exit code 1 when there is one)
+    Missing { packages: Vec<String> },
     /// The installed packages that need this one
     Uses { package: String },
     /// Remove the dependencies nothing needs any more
@@ -1354,6 +1383,15 @@ pub enum BrewCommand {
     Prefix { packages: Vec<String> },
     /// Where the versions of the packages are, or of some (also `--cellar`)
     Cellar { packages: Vec<String> },
+    /// Where applications are kept (also `--caskroom`)
+    Caskroom { applications: Vec<String> },
+    /// Where downloads are kept (also `--cache`)
+    Cache,
+    /// FERRO sends nothing to anyone: accepted for the scripts that say `off`
+    Analytics {
+        #[arg(value_parser = ["on", "off", "state"])]
+        state: Option<String>,
+    },
     /// Where Homebrew's own code is (also `--repository`)
     Repository,
     /// The version of the catalog of Homebrew, and of FERRO (also `--version`)

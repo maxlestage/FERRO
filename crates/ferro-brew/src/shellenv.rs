@@ -81,7 +81,7 @@ pub fn shim(ferro: &Path) -> String {
 ferro='{ferro}'
 [ -x "$ferro" ] || ferro=$(command -v ferro)
 if [ -n "$ferro" ]; then
-  exec "$ferro" brew "$@"
+  FERRO_AS_BREW=1 exec "$ferro" brew "$@"
 fi
 prefix=$(cd "$(dirname "$0")/.." && pwd -P)
 case "${{1-}}" in
