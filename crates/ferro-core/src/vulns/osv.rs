@@ -230,7 +230,7 @@ impl Service<'_> {
     fn unreadable(&self, what: impl std::fmt::Display) -> Error {
         Error::AdvisoriesUnreadable {
             service: self.address.to_owned(),
-            what: super::entry::printable(&what.to_string(), 200),
+            what: ferro_security::printable(&what.to_string(), 200),
         }
     }
 
