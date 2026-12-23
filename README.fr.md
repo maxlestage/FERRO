@@ -40,11 +40,13 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.38.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.39.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
-> compilation là où les projets les publient, et audite ce qu'il a installé. Tout le
+> compilation là où les projets les publient, et audite ce qu'il a installé. Il installe
+> aussi les paquets de Homebrew et peut
+> [prendre la suite](docs/homebrew/README.md) d'un Homebrew déjà là. Tout le
 > cahier des charges est réalisé ; son catalogue officiel compte 92 paquets, tenus à jour par la CI, et il
 > prépare plusieurs paquets à la fois ([mesuré](docs/development/README.md#measurements) ;
 > voir la [feuille de route](docs/development/README.md#roadmap-from-015)).
@@ -55,6 +57,7 @@ Installing ripgrep...
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord et les paquets téléchargés et extraits plusieurs à la fois (`download.parallel`) |
 | **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, toujours isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, lecture du système et des chaînes d'outils seulement : rien du dossier personnel ni du reste de la machine) ; commandes affichées et acceptées d'abord (`--yes`) |
+| **Prend la suite de Homebrew** | `ferro install wget` installe n'importe quel paquet compilé de Homebrew avec tout ce qu'il lui faut, sans Homebrew ni Ruby : catalogue signé et vérifié, empreintes contrôlées. Sur une machine qui a déjà Homebrew, FERRO reprend ses paquets là où ils sont, sans rien réinstaller ; `ferro brew retire` met Homebrew de côté (`brew` appelle alors FERRO) et `ferro brew restore` le remet ; les `Brewfile` sont lus ([en détail](docs/homebrew/README.md)) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
 | **Suit le dossier** | `ferro use go@1.26` choisit la version d'un paquet pour un dossier (écrite dans son `ferro.toml`) et l'installe au besoin ; avec le hook du shell (`ferro activate`, une ligne), les commandes suivent quand on change de dossier, sans rien entre le shell et la commande ; `ferro exec` lance une commande avec ces versions, partout |
@@ -122,6 +125,8 @@ ferro tap add communaute https://example.org/ferro-registry.git && ferro update
 ferro list --versions
 ferro info ripgrep
 ferro uninstall ripgrep
+ferro install wget               # un paquet de Homebrew
+ferro brew status                # le Homebrew de cette machine, et comment en prendre la suite
 ferro history
 ferro rollback                   # annuler la dernière opération
 ferro doctor
@@ -135,7 +140,7 @@ formule : [docs/formulas](docs/formulas/README.md).
 
 | Dossier | Contenu |
 |---|---|
-| [`crates/`](crates) | Le gestionnaire de paquets : 21 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
+| [`crates/`](crates) | Le gestionnaire de paquets : 22 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
 | [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire |
 | [`docs/`](docs/README.md) | Commandes, formules, architecture, sécurité, développement |
 | [`site/`](site) | Le site, écrit uniquement en Rust avec [Paquets](https://github.com/maxlestage/Paquets), et sa démo interactive ([egui](https://github.com/emilk/egui)) |

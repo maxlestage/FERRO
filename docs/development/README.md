@@ -217,6 +217,12 @@ The four ideas the owner of the project kept in reserve, done in 0.38:
 | 31. Portable bundles | An installation bundle that installs without a network | **Done (0.38)**: `ferro bundle pack` (`--all-platforms`): the bundle with every formula, every artifact named by its SHA-256 and the attestations, in one `.tar.gz`; `import`, `sync` and `diff` read it, check every artifact before it joins the cache and download nothing; attestations kept in the cache and verified again offline |
 | 32. Conflicts | `ferro conflict`: conflicts between packages, files, commands and dependencies, found and explained | **Done (0.38)**: commands claimed twice, hidden on the `PATH` or leading elsewhere, dependencies missing or refused, pins in the way, names in several registries; with packages, what installing them would meet; each with what would settle it |
 
+## Roadmap from 0.39
+
+| Phase | Content | State |
+|---|---|---|
+| 33. Homebrew | Every package of Homebrew installed with all it needs, and a Homebrew already there taken over without a problem | **Done (0.39)** for the compiled packages: the signed catalog verified, a prefix laid out as Homebrew's, paths rewritten in ELF and Mach-O programs, the steps after an installation carried out without Ruby, services, `Brewfile`, `ferro brew` with the words of `brew`; the general commands about both kinds; `ferro brew retire` and `restore`. 484 packages (the 200 most installed, with all they need) installed on Linux x86_64: no missing library in their 5,768 programs and libraries. In [detail](../homebrew/README.md), with what it does not do |
+
 ## Measurements
 
 Measured with [`scripts/bench-install.sh`](../../scripts/bench-install.sh), which anyone

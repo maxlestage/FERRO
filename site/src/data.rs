@@ -314,7 +314,7 @@ pub fn other_origin(origin: &str) -> &'static str {
 
 /// The usage guide: the anchor of each section and its commands, in the order of
 /// `Guide::sections` (the same in every language).
-pub const GUIDE: [(&str, &[&str]); 22] = [
+pub const GUIDE: [(&str, &[&str]); 23] = [
     (
         "start",
         &[
@@ -343,6 +343,18 @@ pub const GUIDE: [(&str, &[&str]); 22] = [
             "ferro install community/tool",
             "ferro install ./tool.toml",
             "ferro install bat --dry-run",
+        ],
+    ),
+    (
+        "homebrew",
+        &[
+            "ferro install wget",
+            "ferro install homebrew/jq",
+            "ferro brew status",
+            "ferro upgrade",
+            "ferro brew bundle",
+            "ferro brew retire",
+            "ferro brew restore",
         ],
     ),
     (

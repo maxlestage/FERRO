@@ -122,7 +122,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 22],
+    pub sections: [(&'static str, &'static str); 23],
     pub more: &'static str,
 }
 
@@ -222,12 +222,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 21],
+    pub roadmap: [(&'static str, &'static str, &'static str); 22],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 38],
+    pub history_list: [(&'static str, &'static str); 39],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -280,7 +280,7 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.38 · 92 packages",
+    status: "Version 0.39 · 92 packages, and Homebrew's",
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -525,6 +525,10 @@ pub const EN: Texts = Texts {
                 "Name one package or several: their dependencies are installed first, each once, and every artifact is checked by SHA-256 before anything is put in place. A version can be asked for (deno@2 is any 2.x.y), a registry too (community/tool), or a formula file. --dry-run shows the plan and changes nothing. If an installation fails, nothing is left behind.",
             ),
             (
+                "The packages of Homebrew",
+                "A name FERRO's registries do not have is looked for in the catalog of Homebrew: ferro install wget installs it with all it needs, without Homebrew or Ruby. The catalog is used only if Homebrew's signature on it is genuine, and each package only if its SHA-256 is the one published. On a machine that has Homebrew, ferro brew status shows its packages and nothing has to be installed again: ferro upgrade upgrades them with the others. ferro brew retire then puts Homebrew aside, and the brew command calls FERRO; ferro brew restore puts it back. ferro brew bundle reads a Brewfile.",
+            ),
+            (
                 "Remove",
                 "ferro uninstall removes the links, the files and the record of a package; a package that another one needs is kept unless you add --force. ferro autoremove then removes the dependencies nothing needs anymore; --dry-run shows them first.",
             ),
@@ -760,11 +764,11 @@ pub const EN: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Status",
-        title: "Thirty-two phases done: FERRO explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
-        lead: "Version 0.38: the whole specification is implemented, from the installer to the interface in the terminal, with 92 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        title: "Thirty-three phases done: FERRO takes over from Homebrew, explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
+        lead: "Version 0.39: the whole specification is implemented, from the installer to the interface in the terminal, with 92 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
     },
     product_roles: [
-        "46 commands, text or JSON output, completions for five shells",
+        "47 commands, text or JSON output, completions for five shells",
         "92 official packages, community registries, signed or not",
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
@@ -878,6 +882,11 @@ pub const EN: Texts = Texts {
             "32 · Conflicts",
             "Done",
             "ferro conflict finds and explains conflicts between commands, dependencies, pins and registries.",
+        ),
+        (
+            "33 · Homebrew",
+            "Done",
+            "The packages of Homebrew with all they need, and a Homebrew already there taken over, without reinstalling.",
         ),
     ],
     platforms: Head {
@@ -1024,11 +1033,15 @@ pub const EN: Texts = Texts {
             "0.38",
             "ferro watch, ferro env, ferro conflict, and portable bundles that install without a network (ferro bundle pack).",
         ),
+        (
+            "0.39",
+            "The packages of Homebrew: installed without Homebrew or Ruby, from its signed catalog; ferro brew takes over from a Homebrew already there, and can put it back.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.38.",
+        lead: "Short answers, true to FERRO 0.39.",
     },
     faq_list: [
         (
@@ -1037,7 +1050,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Does FERRO replace Homebrew?",
-            "FERRO is an independent project, not affiliated with Homebrew. It lives in its own directory, ~/.ferro, and can sit next to any other package manager.",
+            "It can. FERRO installs the compiled packages of Homebrew without Homebrew, and takes over those already on your machine where they are. ferro brew retire puts Homebrew aside, ferro brew restore puts it back. The packages of third-party taps, programs in Ruby, stay with Homebrew. FERRO is an independent project, not affiliated with Homebrew.",
         ),
         (
             "Which systems does it run on?",
@@ -1144,7 +1157,7 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.38 · 92 paquets",
+    status: "Version 0.39 · 92 paquets, et ceux de Homebrew",
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif en Rust",
@@ -1686,6 +1699,10 @@ pub const FR: Texts = Texts {
                 "Nommez un paquet ou plusieurs : leurs dépendances sont installées d'abord, chacune une fois, et chaque artefact est vérifié par SHA-256 avant que rien ne soit mis en place. On peut demander une version (deno@2 : n'importe quelle 2.x.y), un registre (community/tool), ou un fichier de formule. --dry-run montre le plan sans rien changer. Si une installation échoue, rien ne reste.",
             ),
             (
+                "Les paquets de Homebrew",
+                "Un nom que les registres de FERRO n'ont pas est cherché dans le catalogue de Homebrew : ferro install wget l'installe avec tout ce qu'il lui faut, sans Homebrew ni Ruby. Le catalogue ne sert que si la signature de Homebrew est authentique, et chaque paquet que si son SHA-256 est celui publié. Sur une machine qui a Homebrew, ferro brew status montre ses paquets et rien n'est à réinstaller : ferro upgrade les met à niveau avec les autres. ferro brew retire met ensuite Homebrew de côté, et la commande brew appelle FERRO ; ferro brew restore le remet. ferro brew bundle lit un Brewfile.",
+            ),
+            (
                 "Supprimer",
                 "ferro uninstall retire les liens, les fichiers et l'enregistrement d'un paquet ; un paquet dont un autre a besoin est gardé, sauf avec --force. ferro autoremove retire ensuite les dépendances dont plus rien n'a besoin ; --dry-run les montre d'abord.",
             ),
@@ -1924,11 +1941,11 @@ pub const FR: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Où en est FERRO",
-        title: "Trente-deux phases réalisées : FERRO explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
-        lead: "Version 0.38 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 92 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
+        title: "Trente-trois phases réalisées : FERRO prend la suite de Homebrew, explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
+        lead: "Version 0.39 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 92 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
     },
     product_roles: [
-        "46 commandes, sortie texte ou JSON, complétion pour cinq shells",
+        "47 commandes, sortie texte ou JSON, complétion pour cinq shells",
         "92 paquets officiels, registres communautaires, signés ou non",
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
@@ -2042,6 +2059,11 @@ pub const FR: Texts = Texts {
             "32 · Conflits",
             "Fait",
             "ferro conflict trouve et explique les conflits entre commandes, dépendances, épinglages et registres.",
+        ),
+        (
+            "33 · Homebrew",
+            "Fait",
+            "Les paquets de Homebrew avec tout ce qu'il leur faut, et la suite d'un Homebrew déjà là, sans rien réinstaller.",
         ),
     ],
     platforms: Head {
@@ -2197,11 +2219,15 @@ pub const FR: Texts = Texts {
             "0.38",
             "ferro watch, ferro env, ferro conflict, et des bundles portables qui s'installent sans réseau (ferro bundle pack).",
         ),
+        (
+            "0.39",
+            "Les paquets de Homebrew : installés sans Homebrew ni Ruby, depuis son catalogue signé ; ferro brew prend la suite d'un Homebrew déjà là, et sait le remettre.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.38.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.39.",
     },
     faq_list: [
         (
@@ -2210,7 +2236,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "FERRO remplace-t-il Homebrew ?",
-            "FERRO est un projet indépendant, sans lien avec Homebrew. Il vit dans son propre dossier, ~/.ferro, et peut cohabiter avec n'importe quel autre gestionnaire de paquets.",
+            "Il le peut. FERRO installe les paquets compilés de Homebrew sans Homebrew, et reprend ceux de votre machine là où ils sont. ferro brew retire met Homebrew de côté, ferro brew restore le remet. Les paquets des dépôts tiers, qui sont des programmes en Ruby, restent à Homebrew. FERRO est un projet indépendant, sans lien avec Homebrew.",
         ),
         (
             "Sur quels systèmes fonctionne-t-il ?",
@@ -2322,7 +2348,7 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.38 · 92 paquetes",
+    status: "Versión 0.39 · 92 paquetes, y los de Homebrew",
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2855,6 +2881,10 @@ pub const ES: Texts = Texts {
                 "Nombra uno o varios paquetes: sus dependencias se instalan primero, cada una solo una vez, y cada artefacto se comprueba por SHA-256 antes de poner nada en su sitio. Se puede pedir una versión (deno@2 es cualquier 2.x.y), un registro (community/tool) o un archivo de fórmula. --dry-run muestra el plan sin cambiar nada. Si una instalación falla, no queda nada.",
             ),
             (
+                "Los paquetes de Homebrew",
+                "Un nombre que los registros de FERRO no tienen se busca en el catálogo de Homebrew: ferro install wget lo instala con todo lo que necesita, sin Homebrew ni Ruby. El catálogo solo se usa si la firma de Homebrew es auténtica, y cada paquete solo si su SHA-256 es el publicado. En una máquina que tiene Homebrew, ferro brew status muestra sus paquetes y no hay que reinstalar nada: ferro upgrade los actualiza con los demás. ferro brew retire aparta después Homebrew, y el comando brew llama a FERRO; ferro brew restore lo devuelve. ferro brew bundle lee un Brewfile.",
+            ),
+            (
                 "Eliminar",
                 "ferro uninstall quita los enlaces, los archivos y la entrada en la base de datos de un paquete; un paquete que otro necesita se conserva, salvo con --force. ferro autoremove quita después las dependencias que ya nada necesita; --dry-run las muestra antes.",
             ),
@@ -3090,11 +3120,11 @@ pub const ES: Texts = Texts {
     ],
     ecosystem: Head {
         label: "Estado",
-        title: "Treinta y dos fases hechas: FERRO explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
-        lead: "Versión 0.38: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 92 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        title: "Treinta y tres fases hechas: FERRO toma el relevo de Homebrew, explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
+        lead: "Versión 0.39: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 92 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
     },
     product_roles: [
-        "46 comandos, salida en texto o JSON, autocompletado para cinco shells",
+        "47 comandos, salida en texto o JSON, autocompletado para cinco shells",
         "92 paquetes oficiales, registros comunitarios, firmados o no",
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
@@ -3208,6 +3238,11 @@ pub const ES: Texts = Texts {
             "32 · Conflictos",
             "Hecho",
             "ferro conflict encuentra y explica los conflictos entre comandos, dependencias, versiones fijadas y registros.",
+        ),
+        (
+            "33 · Homebrew",
+            "Hecho",
+            "Los paquetes de Homebrew con todo lo que necesitan, y el relevo de un Homebrew ya presente, sin reinstalar nada.",
         ),
     ],
     platforms: Head {
@@ -3360,11 +3395,15 @@ pub const ES: Texts = Texts {
             "0.38",
             "ferro watch, ferro env, ferro conflict y bundles portables que se instalan sin red (ferro bundle pack).",
         ),
+        (
+            "0.39",
+            "Los paquetes de Homebrew: instalados sin Homebrew ni Ruby, desde su catálogo firmado; ferro brew toma el relevo de un Homebrew ya presente, y sabe devolverlo.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.38.",
+        lead: "Respuestas breves, fieles a FERRO 0.39.",
     },
     faq_list: [
         (
@@ -3373,7 +3412,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿FERRO sustituye a Homebrew?",
-            "FERRO es un proyecto independiente, sin relación con Homebrew. Vive en su propia carpeta, ~/.ferro, y puede convivir con cualquier otro gestor de paquetes.",
+            "Puede hacerlo. FERRO instala los paquetes compilados de Homebrew sin Homebrew, y toma los que ya están en tu máquina donde están. ferro brew retire aparta Homebrew, ferro brew restore lo devuelve. Los paquetes de repositorios de terceros, que son programas en Ruby, siguen siendo de Homebrew. FERRO es un proyecto independiente, sin relación con Homebrew.",
         ),
         (
             "¿En qué sistemas funciona?",
