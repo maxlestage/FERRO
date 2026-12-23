@@ -760,7 +760,9 @@ impl Ferro {
             ))
             .into());
         }
-        Ok(pour::lock(&place.prefix)?)
+        let alone = pour::lock(&place.prefix)?;
+        ferro_platform::watch([place.prefix.root(), &place.prefix.staging()]);
+        Ok(alone)
     }
 
     /// The same, with what an interruption left put back in order. Everything that
@@ -779,9 +781,20 @@ impl Ferro {
                 recovered.name,
                 match recovered.version {
                     Some(version) => format!("{version} is in use"),
+                    // A journal that cannot be read does not say.
+                    None if !recovered.problems.is_empty() => "it is not undone yet".to_owned(),
                     None => "it is not installed".to_owned(),
                 }
             );
+            for problem in &recovered.problems {
+                tracing::warn!(
+                    "{}: {problem}: nothing of it is removed, and the next command tries again",
+                    recovered.name
+                );
+            }
+            for note in &recovered.notes {
+                tracing::warn!("{}: {note}", recovered.name);
+            }
         }
         let (prefix, linux) = (&place.prefix, place.tag.is_linux());
         let Some((since, tasks)) = unfinished::left(prefix) else {

@@ -576,6 +576,41 @@ fn the_next_command_puts_back_in_order_what_was_interrupted() {
     assert!(link.exists());
 }
 
+/// What cannot be put right keeps neither the other packages nor `cleanup` from working,
+/// and nothing of it is removed: it may be the only copy.
+#[test]
+fn what_cannot_be_put_right_yet_is_kept_and_the_rest_goes_on() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let own = ferro.paths().packages().join("tool");
+    let id = ferro.db.begin("install", "tool", "2.0.0").unwrap();
+    let aside = ferro.paths().tmp().join(format!("txn-{id}-previous/0"));
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::rename(own.join("1.0.0"), &aside).unwrap();
+    std::fs::remove_dir(&own).unwrap();
+    std::fs::write(&own, "in the way").unwrap();
+    drop(ferro);
+
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+    ferro.cleanup(true, false).unwrap();
+    assert!(aside.join("bin/tool").exists());
+    drop(ferro);
+    std::fs::remove_file(&own).unwrap();
+    let mut ferro = world.ferro();
+    ferro.cleanup(true, false).unwrap();
+    assert!(own.join("1.0.0/bin/tool").exists() && !aside.exists());
+
+    // What was kept for the user is said until they have looked at it.
+    let warned = |ferro: &Ferro| ferro.doctor().iter().any(|check| check.name == "recovered");
+    assert!(!warned(&ferro));
+    std::fs::create_dir_all(ferro.paths().recovered().join("tool-1")).unwrap();
+    assert!(warned(&ferro));
+}
+
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
     let world = World::new();

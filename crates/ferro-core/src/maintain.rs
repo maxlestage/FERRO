@@ -233,6 +233,11 @@ impl Ferro {
         ] {
             for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let path = entry.path();
+                // What an operation still to be put right left is not a leftover: it may
+                // be the only copy.
+                if (self.open.iter()).any(|id| is_of(&entry.file_name().to_string_lossy(), *id)) {
+                    continue;
+                }
                 report.bytes += size_of(&path);
                 *counter += 1;
                 if !dry_run {
@@ -243,7 +248,7 @@ impl Ferro {
         report.interrupted = if dry_run {
             self.db.interrupted()?.len() as u64
         } else {
-            std::mem::take(&mut self.recovered) + self.db.close_interrupted()? as u64
+            std::mem::take(&mut self.recovered) + self.db.close_interrupted(&self.open)? as u64
         };
         let cache = ArtifactCache::new(self.paths.cache());
         let kept = self.kept_digests()?;
@@ -381,4 +386,10 @@ pub(crate) fn remove(path: &Path) -> Result<(), Error> {
         path: path.display().to_string(),
         source,
     })
+}
+
+/// Whether something in `tmp/` is of the operation `id`.
+fn is_of(name: &str, id: i64) -> bool {
+    let rest = name.strip_prefix(&format!("txn-{id}"));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }

@@ -871,16 +871,15 @@ fn unlink_at(source: &Path, place: &Path, dirs: &mut Vec<PathBuf>, links: &mut V
     }
 }
 
-/// Removes the links to the files of the package `name`, or of the cask of that name,
-/// that are not there: a power cut may keep a link and not the journal that said it was
-/// about to be made. To call once the journal is undone.
-pub(crate) fn sweep_lost(prefix: &Prefix, name: &str) {
+/// Removes the links that lead into `places`, where an operation had put something that
+/// is not there any more: a power cut may keep a link and not the journal that said it
+/// was about to be made. To call once the journal is undone.
+pub(crate) fn sweep_lost(prefix: &Prefix, places: &BTreeSet<PathBuf>) {
     let root = prefix.root();
-    let places = [
-        prefix.rack(name),
-        prefix.opt(name),
-        root.join("Caskroom").join(name),
-    ];
+    let gone: Vec<&PathBuf> = places.iter().filter(|place| !present(place)).collect();
+    if gone.is_empty() {
+        return;
+    }
     let mut stack: Vec<PathBuf> = LINKED.iter().map(|(name, _)| root.join(name)).collect();
     stack.extend(["opt", "var/homebrew/linked", "var/homebrew/pinned"].map(|d| root.join(d)));
     while let Some(directory) = stack.pop() {
@@ -890,8 +889,7 @@ pub(crate) fn sweep_lost(prefix: &Prefix, name: &str) {
                 stack.push(path);
             } else if kind.is_symlink() {
                 let target = resolved(&path);
-                let lost = places.iter().any(|place| target.starts_with(place));
-                if lost && !present(&target) {
+                if gone.iter().any(|place| target.starts_with(place)) {
                     let _ = fs::remove_file(&path);
                 }
             }

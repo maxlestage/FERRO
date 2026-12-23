@@ -258,13 +258,25 @@ impl Database {
     }
 
     /// Makes several changes in one step: all are recorded, or none, whatever happens to
-    /// the machine.
+    /// the machine, and they are on the disk when this returns.
     pub fn together<T, E: From<DbError>>(
         &mut self,
         work: impl FnOnce(&mut Database) -> Result<T, E>,
     ) -> Result<T, E> {
         let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
-        run(self, "SAVEPOINT together")?;
+        // macOS: the disk itself is asked, not only the system. Here only, it is slow: the
+        // rest is history and settings.
+        run(self, "PRAGMA fullfsync = 1; SAVEPOINT together")?;
+        let result = self.within(work);
+        run(self, "PRAGMA fullfsync = 0")?;
+        result
+    }
+
+    fn within<T, E: From<DbError>>(
+        &mut self,
+        work: impl FnOnce(&mut Database) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
         let result = work(self);
         let end = match &result {
             Ok(_) => "RELEASE together",
@@ -747,18 +759,17 @@ impl Database {
     }
 
     /// Closes the operations that never finished (FERRO was interrupted) as failed;
-    /// returns how many there were.
-    pub fn close_interrupted(&self) -> Result<usize, DbError> {
-        Ok(self.connection.execute(
-            "UPDATE transactions SET status = ?1, finished_at = ?2,
-                    detail = 'interrupted: FERRO stopped before the end'
-             WHERE status = ?3",
-            params![
-                TransactionStatus::Failed.as_str(),
-                now(),
-                TransactionStatus::Started.as_str()
-            ],
-        )?)
+    /// returns how many there were. Not those in `open`, which are still to be put right.
+    pub fn close_interrupted(&self, open: &[i64]) -> Result<usize, DbError> {
+        let mut closed = 0;
+        for record in self.interrupted()? {
+            if !open.contains(&record.id) {
+                let detail = "interrupted: FERRO stopped before the end";
+                self.finish(record.id, TransactionStatus::Failed, Some(detail))?;
+                closed += 1;
+            }
+        }
+        Ok(closed)
     }
 
     /// The operations that never finished.
@@ -1267,12 +1278,13 @@ mod tests {
         db.finish(done, TransactionStatus::Committed, None).unwrap();
         db.begin("install", "b", "1.0.0").unwrap();
         assert_eq!(db.interrupted().unwrap().len(), 1);
-        assert_eq!(db.close_interrupted().unwrap(), 1);
+        assert_eq!(db.close_interrupted(&[1, 2, 3, 4]).unwrap(), 0);
+        assert_eq!(db.close_interrupted(&[]).unwrap(), 1);
         assert!(db.interrupted().unwrap().is_empty());
         let record = db.history(1).unwrap().remove(0);
         assert_eq!(record.status, TransactionStatus::Failed);
         assert!(record.detail.unwrap().contains("interrupted"));
-        assert_eq!(db.close_interrupted().unwrap(), 0);
+        assert_eq!(db.close_interrupted(&[]).unwrap(), 0);
     }
 
     /// A database of an older schema is brought up to date, its data kept.
@@ -1327,8 +1339,16 @@ mod tests {
     #[test]
     fn several_changes_are_recorded_together_or_not_at_all() {
         let mut db = Database::in_memory().unwrap();
+        let asked = |db: &Database| -> bool {
+            let ask = |row: &rusqlite::Row<'_>| row.get(0);
+            db.connection
+                .pragma_query_value(None, "fullfsync", ask)
+                .unwrap()
+        };
         let work = |db: &mut Database, good: bool| {
             db.together(|db| {
+                // What macOS needs for the disk itself to be asked.
+                assert!(asked(db));
                 db.pin("tool", "1.0.0")?;
                 db.begin("install", "tool", "1.0.0")?;
                 match good {
@@ -1338,6 +1358,7 @@ mod tests {
             })
         };
         assert!(work(&mut db, false).is_err());
+        assert!(!asked(&db));
         assert_eq!(db.pinned("tool").unwrap(), None);
         assert!(db.interrupted().unwrap().is_empty());
         work(&mut db, true).unwrap();

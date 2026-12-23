@@ -185,6 +185,12 @@ impl Paths {
         self.root.join("tmp")
     }
 
+    /// What was found after an interruption and could not be put back: kept for the user,
+    /// never removed by FERRO. Made when it is needed.
+    pub fn recovered(&self) -> PathBuf {
+        self.root.join("recovered")
+    }
+
     pub fn state(&self) -> PathBuf {
         self.root.join("state")
     }

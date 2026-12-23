@@ -34,11 +34,17 @@ use ferro_model::{
 use ferro_security::{SecurityError, Sha256Hex, verify_file};
 
 mod recover;
-pub use recover::{Recovered, recover};
-use recover::{Room, commands_of, point, settle};
+pub use recover::{Recovered, is_mark, recover};
+use recover::{Room, Settled, commands_of, point, settle};
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
+    #[error("{error}. Besides, {}", notes.join("; "))]
+    NotPutBack {
+        #[source]
+        error: Box<InstallError>,
+        notes: Vec<String>,
+    },
     #[error("{name} {version} is already installed (use --force to install it again)")]
     AlreadyInstalled { name: String, version: String },
     #[error("{name} is not installed")]
@@ -299,24 +305,61 @@ impl<'a> Installer<'a> {
             transaction,
             progress,
         );
-        // Staging and backup directories never outlive the transaction.
-        self.room(transaction).clear();
+        let result = self.end(db, transaction, result);
         match &result {
             Ok(package) => {
-                db.finish(transaction, TransactionStatus::Committed, None)?;
                 tracing::info!(package = name, version, "installed {}", package.name);
             }
+            // The caller reports the error; the log file keeps it.
             Err(error) => {
-                db.finish(
-                    transaction,
-                    TransactionStatus::Failed,
-                    Some(&error.to_string()),
-                )?;
-                // The caller reports the error; the log file keeps it.
                 tracing::info!(package = name, version, "installation failed: {error}");
             }
         }
         result
+    }
+
+    /// Closes an operation. One that failed leaves everything as the database says; if
+    /// that fails too, it stays open for the next FERRO, and nothing of it is removed.
+    fn end<T>(
+        &self,
+        db: &Database,
+        transaction: i64,
+        result: Result<T, InstallError>,
+    ) -> Result<T, InstallError> {
+        let error = match result {
+            Ok(value) => {
+                // The directories it had never outlive the operation.
+                self.room(transaction).clear();
+                db.finish(transaction, TransactionStatus::Committed, None)?;
+                return Ok(value);
+            }
+            Err(error) => error,
+        };
+        let settled = db
+            .transaction(transaction)
+            .map_err(InstallError::from)
+            .and_then(|record| match record {
+                Some(record) => settle(self.paths, db, &record),
+                None => Ok(Settled::default()),
+            });
+        let notes = match settled {
+            Ok(settled) => {
+                let detail = std::iter::once(error.to_string()).chain(settled.notes.clone());
+                let detail = detail.collect::<Vec<_>>().join("; ");
+                db.finish(transaction, TransactionStatus::Failed, Some(&detail))?;
+                settled.notes
+            }
+            Err(again) => vec![format!(
+                "it could not be put back as it was ({again}): the next command tries again"
+            )],
+        };
+        Err(match notes.is_empty() {
+            true => error,
+            false => InstallError::NotPutBack {
+                error: Box::new(error),
+                notes,
+            },
+        })
     }
 
     /// The commands the package provides, after checking that it may take them.
@@ -424,6 +467,8 @@ impl<'a> Installer<'a> {
         // place, once nothing changes it any more.
         tracing::debug!(package = name, "files ready in {:?}", started.elapsed());
         let started = std::time::Instant::now();
+        let mark = room.mark(&staging);
+        fs::write(&mark, "").map_err(|e| io_error("write", &mark, e))?;
         let digest_them = || match digested {
             Some(files) => Ok(files),
             None => installed_files(&staging),
@@ -449,7 +494,7 @@ impl<'a> Installer<'a> {
         progress.step(name, Step::Install);
         let mut undo = Undo::default();
         let destination = self.paths.package_dir(name, version);
-        put(&room, &destination, &mut undo)?;
+        put(&room, &destination)?;
 
         // The commands, linked into bin/. Each takes the place of the one of the previous
         // version, whose directory is still there.
@@ -514,6 +559,10 @@ impl<'a> Installer<'a> {
                 return db.record_kept(&package);
             }
             db.record_installed(&package)?;
+            // Its files replaced by those just verified: a quarantine ends.
+            if db.quarantine_remove(name)? {
+                tracing::info!(package = name, "installed again: out of quarantine");
+            }
             // What it changed, to undo it later.
             db.set_snapshot(
                 transaction,
@@ -528,6 +577,7 @@ impl<'a> Installer<'a> {
             }
         })?;
         undo.commit();
+        let _ = fs::remove_file(room.mark(&destination));
         tracing::debug!(package = name, "recorded in {:?}", started.elapsed());
 
         // What is left of the previous version goes, with the commands the new one no
@@ -909,18 +959,9 @@ impl<'a> Installer<'a> {
         }
         let transaction = db.begin("uninstall", name, &package.version)?;
         let result = self.remove(db, &package, transaction, reverts);
-        match &result {
-            Ok(()) => db.finish(transaction, TransactionStatus::Committed, None)?,
-            Err(error) => db.finish(
-                transaction,
-                TransactionStatus::Failed,
-                Some(&error.to_string()),
-            )?,
-        }
-        result.map(|()| {
-            tracing::info!(package = name, "uninstalled");
-            package
-        })
+        self.end(db, transaction, result)?;
+        tracing::info!(package = name, "uninstalled");
+        Ok(package)
     }
 
     /// Installs another version of an installed package side by side with the
@@ -973,15 +1014,7 @@ impl<'a> Installer<'a> {
             transaction,
             progress,
         );
-        self.room(transaction).clear();
-        let error = result.as_ref().err().map(ToString::to_string);
-        let status = if error.is_none() {
-            TransactionStatus::Committed
-        } else {
-            TransactionStatus::Failed
-        };
-        db.finish(transaction, status, error.as_deref())?;
-        result
+        self.end(db, transaction, result)
     }
 
     /// Removes a version kept side by side: its commands `<command>@<version>` and
@@ -1001,22 +1034,14 @@ impl<'a> Installer<'a> {
         let transaction = db.begin("remove-kept", name, version)?;
         let directory = self.paths.package_dir(name, version);
         // Forgotten first: at no moment is it said to be there while it is not.
-        db.forget_kept(name, version)?;
+        db.together(|db| db.forget_kept(name, version))?;
         let room = self.room(transaction);
         let result = self.take_away(name, &kept.bins, Some(&directory), &room);
         if result.is_err() {
-            db.record_kept(&kept)?;
-            settle(self.paths, db, name, &[&room.removed])?;
+            db.together(|db| db.record_kept(&kept))?;
         }
-        room.clear();
-        let error = result.as_ref().err().map(ToString::to_string);
-        let status = if error.is_none() {
-            TransactionStatus::Committed
-        } else {
-            TransactionStatus::Failed
-        };
-        db.finish(transaction, status, error.as_deref())?;
-        result.map(|()| kept)
+        self.end(db, transaction, result)?;
+        Ok(kept)
     }
 
     /// Makes a kept version the active one: its commands take the plain names, and
@@ -1090,7 +1115,8 @@ impl<'a> Installer<'a> {
                 });
             }
         }
-        let transaction = db.begin("switch", name, version)?;
+        // On the disk before the links change.
+        let transaction = db.together(|db| db.begin("switch", name, version))?;
         let mut undo = Undo::default();
         let result = (|| {
             for (command, target) in &come {
@@ -1119,20 +1145,10 @@ impl<'a> Installer<'a> {
             })?;
             Ok((now_active, now_kept))
         })();
-        let error = result.as_ref().err().map(ToString::to_string);
-        if error.is_none() {
+        if result.is_ok() {
             undo.commit();
         }
-        db.finish(
-            transaction,
-            if error.is_none() {
-                TransactionStatus::Committed
-            } else {
-                TransactionStatus::Failed
-            },
-            error.as_deref(),
-        )?;
-        result
+        self.end(db, transaction, result)
     }
 
     fn remove(
@@ -1168,9 +1184,7 @@ impl<'a> Installer<'a> {
                 db.record_installed(&record)?;
                 db.clear_snapshot(transaction)
             })?;
-            settle(self.paths, db, name, &[&room.removed])?;
         }
-        room.clear();
         result
     }
 
@@ -1206,24 +1220,18 @@ impl<'a> Installer<'a> {
 
 /// Puts the files of an operation at `destination`. What is there (the same version, or
 /// what an old FERRO left) trades places with them, in one step where the disk can.
-fn put(room: &Room, destination: &Path, undo: &mut Undo) -> Result<(), InstallError> {
-    let install = |e| io_error("install", destination, e);
-    let (staging, target) = (room.staging.clone(), destination.to_path_buf());
+/// [`settle`] puts it back.
+fn put(room: &Room, destination: &Path) -> Result<(), InstallError> {
     if fs::symlink_metadata(destination).is_ok() {
-        if ferro_platform::exchange(&staging, destination).is_ok() {
-            undo.push(move || drop(ferro_platform::exchange(&staging, &target)));
+        if ferro_platform::exchange(&room.staging, destination).is_ok() {
             return Ok(());
         }
-        let (backup, target) = (room.backup.clone(), target.clone());
-        fs::rename(&target, &backup).map_err(|e| io_error("move", destination, e))?;
-        undo.push(move || drop(fs::rename(&backup, &target)));
+        fs::rename(destination, &room.replaced).map_err(|e| io_error("move", destination, e))?;
     }
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
     }
-    fs::rename(&staging, destination).map_err(install)?;
-    undo.push(move || drop(fs::remove_dir_all(&target)));
-    Ok(())
+    fs::rename(&room.staging, destination).map_err(|e| io_error("install", destination, e))
 }
 
 /// Makes a link lead to `target`, or removes it; what it was comes back if undone.
@@ -1301,11 +1309,7 @@ fn place_artifact(
             strip_components: binary.strip_components,
             ..ExtractOptions::default()
         };
-        return ferro_platform::flushing(
-            directory,
-            || Ok(extract(artifact, format, directory, &options).map(drop)?),
-            |e| io_error("write to the disk", directory, e),
-        );
+        ferro_platform::flushing(directory, || extract(artifact, format, directory, &options))?;
     }
     Ok(())
 }
@@ -1314,6 +1318,8 @@ fn place_artifact(
 fn installed_files(directory: &Path) -> Result<Vec<ferro_model::InstalledFile>, InstallError> {
     Ok(ferro_security::digest_tree(directory)?
         .into_iter()
+        // Not of the package.
+        .filter(|entry| !is_mark(&entry.path, &entry.digest))
         .map(|entry| ferro_model::InstalledFile {
             path: entry.path,
             digest: entry.digest,

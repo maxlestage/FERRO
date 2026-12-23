@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use ferro_model::{Arch, Os, Platform};
 
 mod disk;
-pub use disk::{exchange, flush, flush_alone, flush_disks, flushing, write_flushed};
+pub use disk::{
+    exchange, flush, flush_alone, flush_disks, flush_file, flushing, watch, write_flushed,
+};
 
 #[cfg(not(unix))]
 compile_error!("FERRO supports macOS and Linux.");
