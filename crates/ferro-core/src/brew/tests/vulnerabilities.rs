@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::*;
 use super::publish;
-use crate::{NotChecked, Severity, Source, VulnerabilityStatus};
+use crate::{HomebrewLooked, NotChecked, Severity, Source, VulnerabilityStatus};
 
 const XZ: &str = include_str!("../../vulns/fixtures/xz.json");
 const BATCH: &str = "/v1/querybatch";
@@ -167,8 +167,133 @@ fn an_answer_in_pages_is_read_to_its_end() {
     let report = ferro.vulnerabilities(&[]).unwrap();
     let xz = report.packages.iter().find(|p| p.name == "xz").unwrap();
     assert_eq!(xz.vulnerabilities.len(), 2);
-    // What is not an entry is counted, not forgotten.
-    assert_eq!(xz.not_compared, 1);
+    // What is not an entry is counted, not forgotten; and that answer is not kept.
+    assert_eq!(xz.unreadable, 1);
+    // (Asked for alone, it is refused as above.)
+    assert!(ferro.vulnerabilities(&[]).is_err());
+    assert_eq!(server.hits(BATCH), 3);
+}
+
+#[test]
+fn an_error_with_the_status_of_a_success_is_one() {
+    let some = json!({ "results": [{}, { "vulns": [{ "id": "CVE-2024-3094" }] }] });
+    let more = json!({ "vulns": [], "next_page_token": "more" });
+    let announced = |answer: &str| (some.to_string(), answer.to_owned());
+    for (batch, answer) in [
+        announced("{}"),
+        announced(r#"{"code":13,"message":"internal"}"#),
+        announced(r#"{"vulns":[]}"#),
+        announced(r#"{"vulns":null}"#),
+        announced(r#"{"vulns":{}}"#),
+        announced("[[],\"\"]"),
+        // It never ends.
+        (some.to_string(), more.to_string()),
+        (
+            json!({ "results": [null, null] }).to_string(),
+            XZ.to_owned(),
+        ),
+        (json!({ "results": [{}] }).to_string(), XZ.to_owned()),
+        (
+            json!({ "results": [{}, {}, {}] }).to_string(),
+            XZ.to_owned(),
+        ),
+        (json!({ "code": 13 }).to_string(), XZ.to_owned()),
+    ] {
+        let (world, ferro) = World::new();
+        world.server.serve(BATCH, batch.clone());
+        world.server.serve(QUERY, answer.clone());
+        let error = ferro.vulnerabilities(&[]).unwrap_err().to_string();
+        assert!(
+            error.contains("cannot be read"),
+            "{batch} {answer}: {error}"
+        );
+        let kept = std::fs::read_dir(ferro.paths().cache().join("advisories"));
+        assert_eq!(kept.map_or(0, Iterator::count), 0, "{batch} {answer}");
+    }
+}
+
+#[test]
+fn an_entry_about_something_else_is_counted() {
+    let (world, ferro) = World::new();
+    let some = json!({ "results": [{}, { "vulns": [{ "id": "CVE-2024-3094" }] }] });
+    world.server.serve(BATCH, some.to_string());
+    let other = r#"{"vulns":[{"id":"CVE-2026-1","aliases":null,"affected":[{"ranges":[
+        {"type":"GIT","repo":"https://github.com/a/b"}]}]},{"id":"?"}]}"#;
+    world.server.answer_to(QUERY, "tukaani-project/xz", other);
+    let report = ferro.vulnerabilities(&["xz".into(), "quiet".into()]);
+    let packages = report.unwrap().packages;
+    let xz = packages.iter().find(|p| p.name == "xz").unwrap();
+    assert_eq!(xz.unreadable, 2);
+    assert_eq!(xz.reason, Some(NotChecked::Unreadable));
+}
+
+#[test]
+fn an_application_comes_with_the_packages_it_needs() {
+    let (world, ferro) = World::new();
+    world.answers();
+    // Named as a formula it needs.
+    let room = world.dir.path().join("prefix/Caskroom/quiet");
+    std::fs::create_dir_all(room.join("3.0")).unwrap();
+    let saved = room.join(".metadata/3.0/20260101000000.000/Casks");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(saved.join("quiet.json"), "{}").unwrap();
+    let receipt = json!({ "runtime_dependencies": { "formula": [
+        { "full_name": "homebrew/core/quiet" }, { "full_name": "lost" }] } });
+    std::fs::write(
+        room.join(".metadata/INSTALL_RECEIPT.json"),
+        receipt.to_string(),
+    )
+    .unwrap();
+    world.keg("lost", "1.0", false, "homebrew/core", &["xz"]);
+    let report = ferro.vulnerabilities(&[]).unwrap();
+    let of = |name: &str, source: Source| {
+        let mut packages = report.packages.iter();
+        packages.find(|p| p.name == name && p.source == source)
+    };
+    let quiet = of("quiet", Source::Homebrew).unwrap();
+    assert!(quiet.needed_by.contains(&"quiet (application)".to_owned()));
+    let lost = of("lost", Source::Homebrew).unwrap();
+    assert_eq!(lost.because, ["quiet (application)", "lost"]);
+    let cask = of("quiet", Source::Application).unwrap();
+    assert_eq!(cask.reason, Some(NotChecked::Application));
+}
+
+#[test]
+fn a_damaged_receipt_does_not_say_where_a_package_comes_from() {
+    let (world, ferro) = World::new();
+    let cellar = world.dir.path().join("prefix/Cellar");
+    std::fs::write(cellar.join("quiet/2.0/INSTALL_RECEIPT.json"), "{").unwrap();
+    std::fs::write(cellar.join("lost/1.0/INSTALL_RECEIPT.json"), "").unwrap();
+    world.keg("mine", "1.0", true, "Someone/Secret", &[]);
+    let names = ["quiet", "lost", "mine"].map(str::to_owned);
+    let report = ferro.vulnerabilities(&names).unwrap();
+    let reasons: Vec<_> = report.packages.iter().map(|p| p.reason.unwrap()).collect();
+    let unknown = NotChecked::UnknownOrigin;
+    assert_eq!(reasons, [unknown, NotChecked::Private, unknown]);
+    // Nobody was told of them.
+    assert!(world.server.sent(BATCH).is_empty());
+}
+
+#[test]
+fn homebrew_turned_off_is_said() {
+    let (_world, mut ferro) = World::new();
+    ferro.set_config("homebrew.enabled", "false").unwrap();
+    let report = ferro.vulnerabilities(&[]).unwrap();
+    assert_eq!(report.homebrew, HomebrewLooked::TurnedOff);
+    assert!(report.packages.is_empty());
+    let error = ferro.vulnerabilities(&["xz".to_owned()]).unwrap_err();
+    assert!(matches!(error, Error::HomebrewDisabled), "{error}");
+}
+
+#[test]
+fn a_question_is_not_sent_elsewhere() {
+    let (world, ferro) = World::new();
+    world.answers();
+    let elsewhere = TestServer::start();
+    let address = elsewhere.serve("/taken", r#"{"results":[{},{}]}"#);
+    world.server.redirect(BATCH, &address);
+    assert!(ferro.vulnerabilities(&[]).is_err());
+    assert_eq!(elsewhere.hits("/taken"), 0);
 }
 
 #[test]

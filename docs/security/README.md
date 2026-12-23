@@ -105,7 +105,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   asks [OSV](https://osv.dev), and only when it is run: the service is told the names of
   the public projects of the packages, not the versions installed, and nothing of what
   comes from your own registries, taps or files. What cannot be looked up is said not to
-  be checked, and a failure of the network is an error, never a good answer. See [the
+  be checked, what could not be compared is counted and said, and a failure of the network is an error, never a good answer. See [the
   command](../commands/README.md#ferro-audit---vulnerabilities-package).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
@@ -209,8 +209,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   of the most installed packages cannot be checked. It compares versions: it does not
   know whether you use what is vulnerable, does not see libraries copied into a package,
   and may list an old branch that was corrected too. The answers are not signed: they are
-  trusted as the HTTPS server they come from, are limited in size, and their control
-  characters are removed before they are shown.
+  trusted as the HTTPS server they come from, are limited in size (32 MB each, 1 GB
+  received and 256 MB kept in memory for a run), and their control and invisible
+  characters are removed before they are shown. A redirection of the service is refused:
+  the question is never sent to another address.
 
 - **The first installation.** `install.sh` checks the SHA-256 of the binary it
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.

@@ -807,10 +807,12 @@ less 710 (Homebrew), asked for
 sqlite 3.55.0 (Homebrew), there because git → curl → openldap → util-linux → sqlite
     CVE-2026-154740     high      SQLite through 3.55.0 Heap Buffer Overflow via FTS5 fts5MergePrefixLists()
         in the versions up to 3.55.0 at least; there is no newer version here
+Checked in part: these vulnerabilities of their projects, at any version, could not be compared
+    curl 8.24.0 (Homebrew): 24 of 272
 Not checked: nothing can be said about these
     no public project is known that has its versions: bzip2, readline
     the service has no entry about its project, at any version: libxcrypt
-23 package(s) checked: 16 vulnerabilities known, in 7 of them. 9 not checked.
+23 package(s) checked: 16 vulnerabilities known, in 7 of them. 1 checked in part: 24 not compared. 9 not checked.
 From https://api.osv.dev, asked on 2026-12-23 14:07:39 UTC.
 ```
 
@@ -822,7 +824,7 @@ gives to the vector of the entry; without either, it is `not rated`.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | Nothing is known against what was checked. Packages may not have been: see `not_checked` in `--json` |
+| `0` | Nothing is known against what was checked. Packages may not have been, or only in part: see `not_checked` and `checked_in_part` in `--json` |
 | `1` | It could not be done (no network, an answer that cannot be read, a package that is not installed): nothing is said |
 | `3` | Vulnerabilities are known |
 
@@ -834,13 +836,24 @@ are named to nobody. `ferro config set security.advisories <address>` asks anoth
 service that answers as OSV does.
 
 **The answers are kept 24 hours** in the cache, and used again without a network. Later,
-without a network, the command fails and says when the last answers were given.
+without a network, the command fails and says when the last answers were given. An
+answer in which something could not be read is not kept.
 
 **A package that is not checked is said not to be**, with the reason (`reason` in
 `--json`): no public project is known that has its versions; the service has no entry
 about its project, at any version, which may mean that nobody follows it; its entries
-name commits only. Of the 200 packages of Homebrew installed the most, 133 can be
+have no version that can be compared; its receipt is damaged, and nothing else says
+where it comes from. When Homebrew is turned off, the command says that its packages
+were not looked at (`homebrew` in `--json`). Of the 200 packages of Homebrew installed the most, 133 can be
 checked, and 41 of the 92 of FERRO's own registry.
+
+**"No vulnerability known" is said only when every entry was read and compared.** An
+entry whose bounds are missing, are a sentence that is not understood, or name commits
+only is counted, and its package is `checked in part`: `not_compared` of the `known` ones
+in `--json`, and `unreadable` for what is not an entry. It says nothing against the
+package: most are old. An installed version that the entry itself lists is concerned,
+whatever its bounds say. For the 200 packages of Homebrew installed the most, about 1
+entry in 28 is not compared, and 52 of the 133 packages checked have one at least.
 
 What the answer is worth depends on the entries, which are not all precise:
 
@@ -848,7 +861,11 @@ What the answer is worth depends on the entries, which are not all precise:
   library copied into a package, or of the packages a language installs (npm, pip).
 - When a project keeps old branches and an entry names only the correction of the newest,
   the old branch (`python@3.12`) is listed even if it was corrected too.
-- Entries that name commits only are not compared; `not_compared` counts them.
+- OSV files an entry about several repositories under one of them only. FERRO asks about
+  the others it knows of, for the projects where it was seen to matter; an entry about a
+  project may still be out of its reach.
+- What only the text of an entry says is not read: when its bounds forget a branch, so
+  does the answer.
 - What a patch of the Homebrew formula corrects is left out, when the formula says so
   (`patched` in `--json`).
 - Reports of robots (OSS-Fuzz) that nobody confirmed are listed apart, and do not change

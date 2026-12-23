@@ -119,6 +119,8 @@ enum Failure {
 #[derive(Debug)]
 pub struct Downloader {
     client: reqwest::Client,
+    /// Follows no redirection: for what is sent, not only asked for.
+    direct: reqwest::Client,
     runtime: tokio::runtime::Runtime,
     retries: u32,
     /// The pause before the second attempt; doubled before each of the next ones.
@@ -138,22 +140,25 @@ impl Downloader {
                 attempt.follow()
             }
         });
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(options.timeout)
-            .read_timeout(options.timeout)
-            // Where a file came from is nobody's business, and a `Referer` that is asked
-            // for must stay the same through the redirections.
-            .referer(false)
-            .redirect(redirects)
-            .build()
-            .map_err(|e| DownloadError::Setup(e.to_string()))?;
+        let client = |redirects| {
+            reqwest::Client::builder()
+                .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(options.timeout)
+                .read_timeout(options.timeout)
+                // Where a file came from is nobody's business, and a `Referer` that is
+                // asked for must stay the same through the redirections.
+                .referer(false)
+                .redirect(redirects)
+                .build()
+                .map_err(|e| DownloadError::Setup(e.to_string()))
+        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DownloadError::Setup(e.to_string()))?;
         Ok(Downloader {
-            client,
+            client: client(redirects)?,
+            direct: client(reqwest::redirect::Policy::none())?,
             runtime,
             retries: options.retries,
             backoff: Duration::from_millis(500),
@@ -199,18 +204,22 @@ impl Downloader {
     }
 
     /// Asks a service questions, each a JSON document sent to an address (`POST`), at
-    /// most `parallel` at a time. The answers, each of at most `limit` bytes, are in
-    /// the order of the questions; one that cannot be had is an error for all.
-    pub fn post(
+    /// most `parallel` at a time. `answered` takes each answer, of at most `limit`
+    /// bytes, as it comes, with the place of its question: no more than `parallel` are
+    /// in memory. One that cannot be had, or that `answered` refuses, ends it all.
+    ///
+    /// No redirection is followed: the questions are for that service alone, and must
+    /// not be sent again to a service of this machine.
+    pub fn post<E: From<DownloadError>>(
         &self,
         questions: Vec<(String, String)>,
         parallel: usize,
         limit: usize,
-    ) -> Result<Vec<Vec<u8>>, DownloadError> {
+        mut answered: impl FnMut(usize, Vec<u8>) -> Result<(), E>,
+    ) -> Result<(), E> {
         for (url, _) in &questions {
-            check_url(url)?;
+            check_url(url).map_err(DownloadError::from)?;
         }
-        let mut answers = vec![Vec::new(); questions.len()];
         let mut waiting = questions.into_iter().enumerate();
         self.runtime.block_on(async {
             // What is still running is stopped when this is dropped, at the first error.
@@ -219,7 +228,7 @@ impl Downloader {
                 while running.len() < parallel.max(1)
                     && let Some((place, (url, body))) = waiting.next()
                 {
-                    let client = self.client.clone();
+                    let client = self.direct.clone();
                     let (retries, backoff) = (self.retries, self.backoff);
                     running.spawn(async move {
                         let answer = post(&client, &url, &body, limit, retries, backoff).await;
@@ -227,9 +236,9 @@ impl Downloader {
                     });
                 }
                 match running.join_next().await {
-                    None => return Ok(answers),
-                    Some(Ok((place, answer))) => answers[place] = answer?,
-                    Some(Err(error)) => return Err(DownloadError::Setup(error.to_string())),
+                    None => return Ok(()),
+                    Some(Ok((place, answer))) => answered(place, answer?)?,
+                    Some(Err(error)) => return Err(DownloadError::Setup(error.to_string()).into()),
                 }
             }
         })
@@ -718,14 +727,41 @@ mod tests {
             let ask = |name: &&str| (url.clone(), format!("{{\"name\":\"{name}\"}}"));
             names.iter().map(ask).collect()
         };
-        let answers = downloader(2)
-            .post(questions(&["c", "x", "a", "b"]), 2, 1000)
+        let mut answers = std::collections::BTreeMap::new();
+        downloader(2)
+            .post(
+                questions(&["c", "x", "a", "b"]),
+                2,
+                1000,
+                |place, answer| {
+                    answers.insert(place, answer);
+                    Ok::<(), DownloadError>(())
+                },
+            )
             .unwrap();
+        let answers: Vec<Vec<u8>> = answers.into_values().collect();
         assert_eq!(answers, [&b"for c"[..], b"nobody", b"for a", b"for b"]);
         assert_eq!(server.hits("/ask"), 6);
         let kinds = server.asked_with("/ask", "content-type");
         assert!(kinds.iter().all(|kind| kind == "application/json"));
-        assert!(downloader(0).post(Vec::new(), 2, 10).unwrap().is_empty());
+        // The first one refused is the last.
+        let refused = downloader(0).post(questions(&["a", "b", "c"]), 1, 1000, |_, _| {
+            Err(DownloadError::Setup("enough".into()))
+        });
+        assert!(matches!(refused, Err(DownloadError::Setup(_))));
+        assert_eq!(server.hits("/ask"), 7);
+    }
+
+    #[test]
+    fn a_question_does_not_follow_a_redirection() {
+        let server = TestServer::start();
+        let elsewhere = server.serve("/elsewhere", "an answer");
+        let url = server.redirect("/ask", &elsewhere);
+        let refused = downloader(3).post(vec![(url, "{}".to_owned())], 1, 1000, |_, _| {
+            Ok::<(), DownloadError>(())
+        });
+        assert!(refused.is_err());
+        assert_eq!(server.hits("/elsewhere"), 0);
     }
 
     #[test]
@@ -734,7 +770,7 @@ mod tests {
         let url = server.serve("/ask", vec![b'x'; 100]);
         let ask = |url: &str, retries| {
             let question = vec![(url.to_owned(), "{}".to_owned())];
-            downloader(retries).post(question, 4, 99)
+            downloader(retries).post(question, 4, 99, |_, _| Ok::<(), DownloadError>(()))
         };
         assert!(matches!(
             ask(&url, 3),

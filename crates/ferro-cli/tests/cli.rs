@@ -1838,6 +1838,60 @@ fn audit_lists_the_known_vulnerabilities() {
 }
 
 #[test]
+fn what_is_known_of_vulnerabilities_only_in_part_is_said() {
+    let world = World::new();
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2026-1"}]}]}"#;
+    world.server.serve("/v1/querybatch", batch);
+    // One whose bounds are read, one that names no version, and one that is not an entry.
+    let entry = |id: &str, from: &str, to: &str| {
+        serde_json::json!({ "id": id, "affected": [{ "ranges": [{
+            "type": "GIT", "repo": "https://github.com/tukaani-project/xz",
+            "database_specific": { "extracted_events": [{ "source": "CPE_RANGE",
+                "range": [{ "introduced": from }, { "last_affected": to }] }] },
+        }]}]})
+    };
+    let entries = [
+        entry("CVE-2026-1", "1.0", "1.1"),
+        entry("CVE-2026-2", "0", "0"),
+        7.into(),
+    ];
+    let answer = serde_json::json!({ "vulns": entries });
+    world.server.serve("/v1/query", answer.to_string());
+
+    let output = vulnerabilities(&world, &[]);
+    let printed = text(&output.stdout);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    for expected in [
+        "library 5.6.0 (Homebrew): 1 of 2, and 1 entries that could not be read",
+        "1 package(s) checked: none found in what could be compared. 1 checked in part: 2 not \
+         compared. 2 not checked.",
+    ] {
+        assert!(printed.contains(expected), "{expected}\n{printed}");
+    }
+    assert!(!printed.contains("no vulnerability known"), "{printed}");
+    let output = vulnerabilities(&world, &["library", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    assert_eq!(report["checked_in_part"], 1);
+    assert_eq!(report["homebrew"], "looked_at");
+    let library = &report["packages"][0];
+    assert_eq!(library["status"], "checked_in_part");
+    assert_eq!(
+        (&library["not_compared"], &library["unreadable"]),
+        (&1.into(), &1.into())
+    );
+}
+
+#[test]
+fn packages_of_homebrew_that_are_not_looked_at_are_said() {
+    let world = World::new();
+    let output = world.ferro(&["audit", "--vulnerabilities"]);
+    let printed = text(&output.stdout);
+    assert!(output.status.success());
+    assert!(printed.contains("Homebrew were not looked at"), "{printed}");
+    assert!(!printed.contains("No package is installed"), "{printed}");
+}
+
+#[test]
 fn no_answer_about_vulnerabilities_is_an_error() {
     let world = World::new();
     world.server.serve("/v1/querybatch", "{}");

@@ -8,13 +8,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use ferro_downloader::{DownloadError, Downloader};
+use ferro_downloader::Downloader;
 use ferro_model::format_timestamp;
 use ferro_security::hash_reader;
+use serde::de::{Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
-use super::entry::{Entry, Raw};
+use super::entry::{Entry, Raw, Reading};
 use super::project::Project;
 use crate::Error;
 
@@ -23,12 +25,18 @@ pub const FRESH: i64 = 24 * 3600;
 /// How long one stays on the disk.
 const KEPT: i64 = 30 * 24 * 3600;
 /// Changes with what is written in the cache.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// How many questions fit in one request, and how many requests are made at a time.
 const BATCH: usize = 1000;
 const PARALLEL: usize = 8;
-/// How much an answer can hold, and in how many pages one can be.
-const LIMIT: usize = 64 * 1024 * 1024;
+/// How much an answer can hold, one entry, all that is asked for at once, and what is
+/// kept of it, in bytes. The largest seen are 12, 4 and 200 MB, the last one for all the
+/// packages of Homebrew.
+const LIMIT: usize = 32 * 1024 * 1024;
+const ENTRY: usize = 8 * 1024 * 1024;
+const TOTAL: usize = 1024 * 1024 * 1024;
+const RETAINED: usize = 256 * 1024 * 1024;
+/// In how many pages an answer can be.
 const PAGES: usize = 200;
 
 /// All that is known of a project.
@@ -40,8 +48,49 @@ pub struct Known {
     /// When it was asked.
     pub at: i64,
     pub entries: Vec<Entry>,
-    /// Entries that could not be read.
+    /// Entries that could not be read, or that the service gave without saying what they
+    /// have to do with the project. They are said, and the answer is not kept.
+    #[serde(skip)]
     pub unreadable: usize,
+}
+
+/// An entry, when it has the form of one.
+fn read(text: &RawValue) -> Option<Raw> {
+    let text = text.get();
+    // A list of the values would be taken for the fields.
+    if text.len() > ENTRY || !text.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(text).ok()
+}
+
+impl Known {
+    /// Adds an entry given for `asked`, once; returns how much memory that takes.
+    fn take(&mut self, raw: &Option<Raw>, asked: &Project, seen: &mut HashSet<String>) -> usize {
+        let Some(raw) = raw else {
+            self.unreadable += 1;
+            return 0;
+        };
+        if seen.contains(raw.id()) {
+            return 0;
+        }
+        let mut weight = 0;
+        match Entry::read(raw, &self.project) {
+            Reading::Entry(entry) => {
+                weight = entry.weight();
+                self.entries.push(*entry);
+            }
+            Reading::Nothing => {}
+            // Expected of a project that is only asked about to find entries of this one.
+            Reading::Elsewhere if !self.project.is_same(asked) => {}
+            Reading::Elsewhere | Reading::Refused => {
+                self.unreadable += 1;
+                return 0;
+            }
+        }
+        seen.insert(raw.id().to_owned());
+        weight
+    }
 }
 
 #[cfg(test)]
@@ -67,17 +116,71 @@ pub struct Service<'a> {
     pub now: i64,
 }
 
-/// A page of an answer.
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct Page {
-    vulns: Vec<Value>,
+/// A page of an answer. An error said with the status of a success (`{"code":13}`) is
+/// not one.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page<'a> {
+    /// Each is read on its own: what is wrong with one does not spoil the others.
+    #[serde(borrow, default)]
+    vulns: Entries<'a>,
+    #[serde(default)]
     next_page_token: String,
 }
 
+impl Page<'_> {
+    fn is_empty(&self) -> bool {
+        self.vulns.0 == 0 && self.next_page_token.is_empty()
+    }
+}
+
+/// How many entries a page has, and where they are in its text: listing them would take
+/// more room than the text itself, if it were made of nothing but commas.
+#[derive(Default)]
+struct Entries<'a>(usize, Option<&'a RawValue>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for Entries<'a> {
+    fn deserialize<D: Deserializer<'de>>(given: D) -> Result<Self, D::Error> {
+        let text = <&RawValue>::deserialize(given)?;
+        let mut count = 0;
+        each(text, |_| {
+            count += 1;
+            Ok(())
+        })
+        .map_err(serde::de::Error::custom)?;
+        Ok(Entries(count, Some(text)))
+    }
+}
+
+/// Gives the elements of a list to `take`, one after the other.
+fn each<'a>(
+    list: &'a RawValue,
+    take: impl FnMut(&'a RawValue) -> Result<(), String>,
+) -> serde_json::Result<()> {
+    struct Each<F>(F);
+    impl<'de, F: FnMut(&'de RawValue) -> Result<(), String>> Visitor<'de> for Each<F> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a list")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(mut self, mut list: A) -> Result<(), A::Error> {
+            while let Some(element) = list.next_element::<&RawValue>()? {
+                (self.0)(element).map_err(serde::de::Error::custom)?;
+            }
+            Ok(())
+        }
+    }
+    let mut text = serde_json::Deserializer::from_str(list.get());
+    text.deserialize_seq(Each(take))
+}
+
 #[derive(Deserialize)]
-struct Batch {
-    results: Vec<Option<Page>>,
+#[serde(deny_unknown_fields)]
+struct Batch<'a> {
+    #[serde(borrow)]
+    results: &'a RawValue,
 }
 
 impl Service<'_> {
@@ -115,7 +218,9 @@ impl Service<'_> {
             other => other,
         })?;
         for answer in answers {
-            self.write(&answer);
+            if answer.unreadable == 0 {
+                self.write(&answer);
+            }
             known.insert(answer.project.clone(), answer);
         }
         self.forget_old();
@@ -129,10 +234,24 @@ impl Service<'_> {
         }
     }
 
-    fn post(&self, path: &str, bodies: Vec<Value>) -> Result<Vec<Vec<u8>>, DownloadError> {
+    fn post(
+        &self,
+        path: &str,
+        bodies: Vec<Value>,
+        received: &mut usize,
+        mut answered: impl FnMut(usize, &[u8]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let url = format!("{}{path}", self.address);
         let questions = bodies.into_iter().map(|b| (url.clone(), b.to_string()));
-        self.downloader.post(questions.collect(), PARALLEL, LIMIT)
+        let questions = questions.collect();
+        self.downloader
+            .post(questions, PARALLEL, LIMIT, |place, answer| {
+                *received += answer.len();
+                if *received > TOTAL {
+                    return Err(self.unreadable("it never ends"));
+                }
+                answered(place, &answer)
+            })
     }
 
     fn ask(&self, projects: &[&Project]) -> Result<Vec<Known>, Error> {
@@ -160,57 +279,74 @@ impl Service<'_> {
             })
             .collect();
         // By their place among the names, with the page to ask for.
-        let mut some = Vec::new();
-        let mut place = 0;
-        let answers = self.post("/v1/querybatch", batches)?;
-        for (names, answer) in names.chunks(BATCH).zip(answers) {
-            let batch: Batch = serde_json::from_slice(&answer).map_err(|e| self.unreadable(e))?;
-            if batch.results.len() != names.len() {
+        let mut some = BTreeMap::new();
+        let mut received = 0;
+        self.post("/v1/querybatch", batches, &mut received, |batch, answer| {
+            let from = batch * BATCH;
+            let asked = BATCH.min(names.len() - from);
+            let batch: Batch<'_> =
+                serde_json::from_slice(answer).map_err(|e| self.unreadable(e))?;
+            let mut count = 0;
+            let result = |text: &RawValue| {
+                let page: Page<'_> = serde_json::from_str(text.get()).map_err(|e| e.to_string())?;
+                if !page.is_empty() {
+                    some.insert(from + count, String::new());
+                }
+                count += 1;
+                let fits = count <= asked;
+                fits.then_some(()).ok_or("too many answers".to_owned())
+            };
+            each(batch.results, result).map_err(|e| self.unreadable(e))?;
+            if count != asked {
                 return Err(self.unreadable("it has not one answer for each question"));
             }
-            for page in batch.results {
-                let page = page.unwrap_or_default();
-                if !page.vulns.is_empty() || !page.next_page_token.is_empty() {
-                    some.push((place, String::new()));
-                }
-                place += 1;
-            }
-        }
+            Ok(())
+        })?;
         // Then all about those, page after page, reduced as it comes: some answers are
         // of several megabytes.
         let mut known: Vec<Known> = projects.iter().map(|p| self.nothing_on(p)).collect();
         let mut seen: Vec<HashSet<String>> = vec![HashSet::new(); projects.len()];
+        let mut kept = 0;
         let mut pages = 0;
         while !some.is_empty() {
             pages += 1;
             if pages > PAGES {
                 return Err(self.unreadable("it never ends"));
             }
-            let bodies = some.iter().map(|(at, page)| question(&names[*at], page));
-            let answers = self.post("/v1/query", bodies.collect())?;
-            let mut next = Vec::new();
-            for ((name, _), answer) in some.into_iter().zip(answers) {
-                let page: Page = serde_json::from_slice(&answer).map_err(|e| self.unreadable(e))?;
-                drop(answer);
-                for entry in page.vulns {
-                    let id = entry["id"].as_str().unwrap_or_default().to_owned();
-                    let entry = Raw::deserialize(entry);
-                    for &at in &about[name] {
-                        if !id.is_empty() && !seen[at].insert(id.clone()) {
-                            continue;
-                        }
-                        let known = &mut known[at];
-                        match &entry {
-                            Ok(raw) => known.entries.extend(Entry::read(raw, &known.project)),
-                            Err(_) => known.unreadable += 1,
-                        }
+            let asked: Vec<(usize, String)> = std::mem::take(&mut some).into_iter().collect();
+            let bodies = asked.iter().map(|(at, page)| question(&names[*at], page));
+            self.post(
+                "/v1/query",
+                bodies.collect(),
+                &mut received,
+                |place, answer| {
+                    let name = asked[place].0;
+                    let page: Page<'_> =
+                        serde_json::from_slice(answer).map_err(|e| self.unreadable(e))?;
+                    // It said that there is something about it, or that more follows.
+                    if page.is_empty() {
+                        return Err(self.unreadable("what it announced is missing"));
                     }
-                }
-                if !page.next_page_token.is_empty() {
-                    next.push((name, page.next_page_token));
-                }
-            }
-            some = next;
+                    if let Some(entries) = page.vulns.1 {
+                        let entry = |text| {
+                            let entry = read(text);
+                            for &at in &about[name] {
+                                let known = &mut known[at];
+                                kept += known.take(&entry, &names[name], &mut seen[at]);
+                            }
+                            if kept > RETAINED {
+                                return Err("it holds too much".to_owned());
+                            }
+                            Ok(())
+                        };
+                        each(entries, entry).map_err(|e| self.unreadable(e))?;
+                    }
+                    if !page.next_page_token.is_empty() {
+                        some.insert(name, page.next_page_token);
+                    }
+                    Ok(())
+                },
+            )?;
         }
         Ok(known)
     }

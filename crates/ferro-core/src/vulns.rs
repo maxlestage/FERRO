@@ -7,23 +7,26 @@
 //! named to it. What cannot be looked up is said not to be checked: no answer is not a
 //! good answer.
 
+mod bounds;
 mod cvss;
 mod entry;
 mod osv;
 mod project;
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use ferro_brew::index::{Index, Lookup};
 use ferro_brew::prefix::Prefix;
+use ferro_brew::survey::Cask;
 use ferro_brew::version;
 use ferro_model::InstalledPackage;
 use ferro_registry::OFFICIAL_REGISTRY;
 use serde::Serialize;
 
 use crate::{Error, Ferro};
-use entry::{End, Entry, Verdict, plain, printable};
+use bounds::plain;
+use entry::{End, Entry, Verdict, printable};
 use osv::{Known, Service};
 use project::{Project, projects};
 
@@ -49,10 +52,14 @@ pub enum NotChecked {
     NoProject,
     /// The service has no entry about its project, at any version.
     NothingOnProject,
-    /// All the entries about its project name commits only.
+    /// None of the entries about its project could be compared: they name commits only.
     NoVersions,
+    /// None of the entries about its project could be read.
+    Unreadable,
     /// Built from the latest sources: it has no version to compare.
     Unversioned,
+    /// Its receipt, which says where it comes from, is damaged.
+    UnknownOrigin,
     /// It is no longer in the catalog that would say what it is.
     NotInCatalog,
     Application,
@@ -68,8 +75,14 @@ impl NotChecked {
             NotChecked::NothingOnProject => {
                 "the service has no entry about its project, at any version"
             }
-            NotChecked::NoVersions => "the entries about its project name commits, no version",
+            NotChecked::NoVersions => {
+                "the entries about its project have no version that can be compared"
+            }
+            NotChecked::Unreadable => "the entries about its project could not be read",
             NotChecked::Unversioned => "it has no version that can be compared",
+            NotChecked::UnknownOrigin => {
+                "its receipt is damaged, and nothing else says where it comes from"
+            }
             NotChecked::NotInCatalog => "no longer in the catalog that says what it is",
             NotChecked::Application => "applications are not looked up",
         }
@@ -80,7 +93,10 @@ impl NotChecked {
 #[serde(rename_all = "snake_case")]
 pub enum VulnerabilityStatus {
     Vulnerable,
-    /// Entries were compared with its version, and none is about it.
+    /// No vulnerability was found, but some entries could not be compared with its
+    /// version.
+    CheckedInPart,
+    /// All the entries were compared with its version, and none is about it.
     NothingKnown,
     NotChecked,
 }
@@ -132,8 +148,24 @@ pub struct Checked {
     pub to_confirm: Vec<Finding>,
     /// Those its version would have, which a patch of its formula corrects.
     pub patched: Vec<String>,
-    /// How many entries about its project name commits only: they were not compared.
+    /// How many vulnerabilities of its project, in all versions, the service knows.
+    pub known: usize,
+    /// How many of them could not be compared with its version: the entry names commits
+    /// only, or a part of it was not understood.
     pub not_compared: usize,
+    /// How many entries were not in the form they should be.
+    pub unreadable: usize,
+}
+
+/// Whether the packages of Homebrew were looked at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomebrewLooked {
+    LookedAt,
+    /// Turned off by the settings, or by `FERRO_HOMEBREW`.
+    TurnedOff,
+    /// Homebrew has no packages for this system.
+    Unsupported,
 }
 
 /// The answer to `ferro audit --vulnerabilities`.
@@ -142,6 +174,7 @@ pub struct Vulnerabilities {
     pub service: String,
     /// When the service was asked (the oldest of the answers used).
     pub asked_at: Option<i64>,
+    pub homebrew: HomebrewLooked,
     pub packages: Vec<Checked>,
 }
 
@@ -243,7 +276,9 @@ impl Needs {
                 vulnerabilities: Vec::new(),
                 to_confirm: Vec::new(),
                 patched: Vec::new(),
+                known: 0,
                 not_compared: 0,
+                unreadable: 0,
             },
             projects: Vec::new(),
             upstream: String::new(),
@@ -260,12 +295,19 @@ impl Ferro {
     pub fn vulnerabilities(&self, names: &[String]) -> Result<Vulnerabilities, Error> {
         let mut unknown: BTreeSet<&String> = names.iter().collect();
         let mut subjects = self.own_subjects(names, &mut unknown)?;
-        match self.brew_place() {
-            Ok(place) => subjects.extend(self.brew_subjects(&place.prefix, names, &mut unknown)?),
-            // Turned off, or a system Homebrew has no packages for.
-            Err(Error::HomebrewDisabled | Error::NoHomebrew) => {}
+        let homebrew = match self.brew_place() {
+            Ok(place) => {
+                subjects.extend(self.brew_subjects(&place.prefix, names, &mut unknown)?);
+                HomebrewLooked::LookedAt
+            }
+            // The package named may be one of Homebrew: it cannot be said not to be there.
+            Err(Error::HomebrewDisabled) if !unknown.is_empty() => {
+                return Err(Error::HomebrewDisabled);
+            }
+            Err(Error::HomebrewDisabled) => HomebrewLooked::TurnedOff,
+            Err(Error::NoHomebrew) => HomebrewLooked::Unsupported,
             Err(error) => return Err(error),
-        }
+        };
         if let Some(name) = unknown.first() {
             return Err(Error::Install(
                 ferro_installer::InstallError::NotInstalled {
@@ -294,6 +336,7 @@ impl Ferro {
         Ok(Vulnerabilities {
             service: self.config.security.advisories.clone(),
             asked_at: known.values().map(|answer| answer.at).min(),
+            homebrew,
             packages,
         })
     }
@@ -376,8 +419,21 @@ impl Ferro {
                 dependencies,
             );
         }
-        let mut named = Vec::new();
         let mut applications = self.cask_list()?;
+        // An application needs formulas too. Under a name no formula has: some have the
+        // same as one.
+        let applied = |token: &str| format!("{token} (application)");
+        let below = |cask: &Cask| -> Vec<String> {
+            let names = cask.dependencies.iter();
+            let names = names.map(|name| name.rsplit('/').next().unwrap_or(name));
+            names
+                .map(|name| prefix.current_name(name.to_owned()))
+                .collect()
+        };
+        for cask in &applications {
+            needs.add(&applied(&cask.token), true, below(cask));
+        }
+        let mut named = Vec::new();
         let mut chosen = HashSet::new();
         for name in names {
             if let Some(package) = self.brew_installed(name)? {
@@ -385,6 +441,7 @@ impl Ferro {
                 unknown.remove(name);
             }
             if let Some(cask) = self.cask_installed(name)? {
+                named.extend(below(&cask));
                 chosen.insert(cask.token);
                 unknown.remove(name);
             }
@@ -400,6 +457,7 @@ impl Ferro {
                 continue;
             }
             let core = package.receipt.tap().as_deref() == Some("homebrew/core");
+            let damaged = package.keg.receipt().is_none();
             let formula = if core {
                 if index.is_none() {
                     index = Some(self.brew_index()?);
@@ -422,7 +480,9 @@ impl Ferro {
             for (whole, beside) in versions {
                 let mut subject = needs.subject(name, whole, Source::Homebrew, beside);
                 subject.upstream = version::split(whole).0.to_owned();
-                subject.checked.reason = if !core {
+                subject.checked.reason = if damaged {
+                    Some(NotChecked::UnknownOrigin)
+                } else if !core {
                     Some(NotChecked::Private)
                 } else if whole.starts_with("HEAD") {
                     Some(NotChecked::Unversioned)
@@ -485,28 +545,28 @@ fn check(subject: Subject, known: &BTreeMap<Project, Known>) -> Checked {
         .filter_map(|p| known.get(p))
         .collect();
     let entries: Vec<&Entry> = answers.iter().flat_map(|answer| &answer.entries).collect();
-    let unreadable: usize = answers.iter().map(|answer| answer.unreadable).sum();
-    if entries.is_empty() && unreadable == 0 {
-        checked.reason = Some(NotChecked::NothingOnProject);
+    checked.unreadable = answers.iter().map(|answer| answer.unreadable).sum();
+    if entries.is_empty() {
+        checked.reason = Some(if checked.unreadable > 0 {
+            NotChecked::Unreadable
+        } else {
+            NotChecked::NothingOnProject
+        });
         return checked;
     }
+    let vulnerabilities = Vulnerability::all(&entries);
+    checked.known = vulnerabilities.len();
     let mut compared = false;
-    checked.not_compared = unreadable;
-    for group in same(&entries) {
-        let corrections: Vec<&String> = group.iter().flat_map(|e| e.corrections()).collect();
-        let judge = |version: &str| {
-            let verdicts: Vec<Verdict> = group
-                .iter()
-                .map(|entry| entry.judge(version, &corrections))
-                .collect();
-            [Verdict::Affected, Verdict::Doubtful, Verdict::Clear]
-                .into_iter()
-                .find(|verdict| verdicts.contains(verdict))
-                .unwrap_or(Verdict::Unknown)
-        };
-        let verdict = judge(&installed);
+    // Those that are listed, for the entries that are about several at once.
+    let mut told: HashSet<&str> = HashSet::new();
+    for vulnerability in &vulnerabilities {
+        let verdict = vulnerability.judge(&installed);
+        if vulnerability.several.iter().any(|cve| told.contains(cve)) {
+            compared = true;
+            continue;
+        }
         match verdict {
-            Verdict::Unknown => {
+            Verdict::Unknown | Verdict::Silent => {
                 checked.not_compared += 1;
                 continue;
             }
@@ -516,18 +576,22 @@ fn check(subject: Subject, known: &BTreeMap<Project, Known>) -> Checked {
             }
             Verdict::Affected | Verdict::Doubtful => compared = true,
         }
-        let mut finding = finding(&group, &installed);
+        told.extend(vulnerability.cve);
+        let mut finding = vulnerability.finding(&installed);
         let corrected = subject
             .corrected
             .iter()
-            .any(|id| *id == finding.id || finding.aliases.contains(id));
+            .any(|id| *id == finding.id || finding.aliases.contains(id))
+            // One that is about several is corrected when all are.
+            && (subject.corrected.contains(&finding.id)
+                || vulnerability.several.iter().all(|cve| subject.corrected.iter().any(|id| id == cve)));
         if corrected && subject.current {
             checked.patched.push(finding.id);
             continue;
         }
         finding.corrected_by_upgrade = upgrade
             .as_deref()
-            .is_some_and(|version| corrected || judge(version) == Verdict::Clear);
+            .is_some_and(|version| corrected || vulnerability.judge(version) == Verdict::Clear);
         if verdict == Verdict::Affected {
             checked.vulnerabilities.push(finding);
         } else {
@@ -541,97 +605,178 @@ fn check(subject: Subject, known: &BTreeMap<Project, Known>) -> Checked {
         checked.reason = Some(NotChecked::NoVersions);
         return checked;
     }
-    checked.status = if checked.vulnerabilities.is_empty() {
-        VulnerabilityStatus::NothingKnown
-    } else {
+    checked.status = if !checked.vulnerabilities.is_empty() {
         VulnerabilityStatus::Vulnerable
+    } else if checked.not_compared > 0 || checked.unreadable > 0 {
+        VulnerabilityStatus::CheckedInPart
+    } else {
+        VulnerabilityStatus::NothingKnown
     };
     checked
 }
 
-/// The entries that are about the same vulnerability, together: they share a name.
-fn same<'a>(entries: &[&'a Entry]) -> Vec<Vec<&'a Entry>> {
-    let mut groups: Vec<Vec<&Entry>> = Vec::new();
-    // The group each name leads to.
-    let mut places: BTreeMap<&str, usize> = BTreeMap::new();
-    for entry in entries {
-        let names = || std::iter::once(&entry.id).chain(&entry.aliases);
-        let mut found: Vec<usize> = names()
-            .filter_map(|name| places.get(name.as_str()).copied())
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        let target = found.first().copied().unwrap_or_else(|| {
-            groups.push(Vec::new());
-            groups.len() - 1
-        });
-        for other in found.into_iter().skip(1) {
-            let moved = std::mem::take(&mut groups[other]);
-            groups[target].extend(moved);
-            places
-                .values_mut()
-                .filter(|place| **place == other)
-                .for_each(|place| *place = target);
-        }
-        groups[target].push(entry);
-        for name in names() {
-            places.insert(name, target);
-        }
-    }
-    groups.retain(|group| !group.is_empty());
-    groups
+/// The entries that are about the same vulnerability.
+#[derive(Default, Debug)]
+struct Vulnerability<'a> {
+    cve: Option<&'a str>,
+    /// The CVE of an entry that is about several at once: GHSA-p5pg-x43v-mvqj is five
+    /// vulnerabilities of rsync, of which a version may have four.
+    several: Vec<&'a str>,
+    entries: Vec<&'a Entry>,
+    corrections: Vec<&'a String>,
 }
 
-/// What the entries about one vulnerability say of it, for `version`.
-fn finding(group: &[&Entry], version: &str) -> Finding {
-    let names: BTreeSet<&String> = group
-        .iter()
-        .flat_map(|entry| std::iter::once(&entry.id).chain(&entry.aliases))
-        .collect();
-    let kind = |name: &str| {
-        let kinds = ["CVE-", "GHSA-"];
-        kinds.iter().position(|start| name.starts_with(start))
-    };
-    let id = names
-        .iter()
-        .min_by_key(|name| (kind(name).unwrap_or(9), name.as_str()))
-        .map(|name| (*name).clone())
-        .unwrap_or_default();
-    // The entry with that very name first: it is the one to read.
-    let main = group.iter().find(|entry| entry.id == id);
-    let main = main.or(group.first());
-    let ends = || group.iter().flat_map(|entry| entry.ends(version));
-    let fixed = ends().filter_map(|end| match end {
-        End::Fixed(fixed) => Some(fixed),
-        _ => None,
-    });
-    let fixed = fixed.min_by(|a, b| version::compare(a, b)).cloned();
-    let last = ends().filter_map(|end| match end {
-        End::Last(last) => Some(last),
-        _ => None,
-    });
-    let last = last.max_by(|a, b| version::compare(a, b)).cloned();
-    let mut vectors: Vec<String> = group.iter().flat_map(|e| e.vectors.clone()).collect();
-    vectors.sort();
-    vectors.dedup();
-    // A title is better than the start of an explanation.
-    let summary = group
-        .iter()
-        .map(|entry| &entry.summary)
-        .filter(|summary| !summary.is_empty())
-        .min_by_key(|summary| summary.len());
-    Finding {
-        aliases: names.into_iter().filter(|n| **n != id).cloned().collect(),
-        severity: group.iter().filter_map(|entry| entry.severity).max(),
-        vectors,
-        summary: summary.map(|s| printable(s, 300)).unwrap_or_default(),
-        last_affected: last.filter(|_| fixed.is_none()),
-        fixed,
-        corrected_by_upgrade: false,
-        url: main
-            .map(|entry| format!("https://osv.dev/vulnerability/{}", entry.id))
-            .unwrap_or_default(),
-        id,
+fn is_cve(name: &str) -> bool {
+    name.starts_with("CVE-")
+}
+
+impl<'a> Vulnerability<'a> {
+    /// Those of a project. A CVE is one vulnerability, whatever other names it shares;
+    /// the entries of other databases join the one they name. Entries about several
+    /// come last.
+    fn all(entries: &[&'a Entry]) -> Vec<Vulnerability<'a>> {
+        fn names(entry: &Entry) -> impl Iterator<Item = &str> {
+            std::iter::once(&entry.id)
+                .chain(&entry.aliases)
+                .map(String::as_str)
+        }
+        fn cves(entry: &Entry) -> BTreeSet<&str> {
+            if is_cve(&entry.id) {
+                BTreeSet::from([entry.id.as_str()])
+            } else {
+                names(entry).filter(|name| is_cve(name)).collect()
+            }
+        }
+        // The other names of each CVE: an entry may give a GHSA whose own gives the CVE.
+        let mut known: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for entry in entries {
+            let cves = cves(entry);
+            for name in names(entry).filter(|name| !is_cve(name)) {
+                known.entry(name).or_default().extend(&cves);
+            }
+        }
+        // Without a CVE, the names they share tell which are the same: each leads to a
+        // group, and a group to the one it was joined to.
+        let mut groups: Vec<usize> = Vec::new();
+        fn root(groups: &mut [usize], mut at: usize) -> usize {
+            while groups[at] != at {
+                groups[at] = groups[groups[at]];
+                at = groups[at];
+            }
+            at
+        }
+        let mut group_of: HashMap<&str, usize> = HashMap::new();
+        let mut without: Vec<(usize, &'a Entry)> = Vec::new();
+        let mut by_cve: BTreeMap<&str, Vulnerability<'a>> = BTreeMap::new();
+        let mut last: Vec<Vulnerability<'a>> = Vec::new();
+        for entry in entries {
+            let mut cves = cves(entry);
+            if cves.is_empty() {
+                let others = names(entry).filter_map(|name| known.get(name));
+                cves = others.flatten().copied().collect();
+            }
+            if let (Some(cve), 1) = (cves.first().copied(), cves.len()) {
+                let one = by_cve.entry(cve).or_default();
+                one.cve = Some(cve);
+                one.entries.push(entry);
+            } else if !cves.is_empty() {
+                last.push(Vulnerability {
+                    several: cves.into_iter().collect(),
+                    entries: vec![entry],
+                    ..Vulnerability::default()
+                });
+            } else {
+                groups.push(groups.len());
+                let own = groups.len() - 1;
+                for name in names(entry) {
+                    let other = *group_of.entry(name).or_insert(own);
+                    let (a, b) = (root(&mut groups, own), root(&mut groups, other));
+                    groups[a.max(b)] = a.min(b);
+                }
+                without.push((own, entry));
+            }
+        }
+        let mut joined: BTreeMap<usize, Vulnerability<'a>> = BTreeMap::new();
+        for (own, entry) in without {
+            let one = joined.entry(root(&mut groups, own)).or_default();
+            one.entries.push(entry);
+        }
+        // An entry about several says nothing more than theirs, when it says nothing.
+        last.retain(|one| {
+            !one.entries.iter().all(|entry| entry.is_silent())
+                || !one.several.iter().any(|cve| by_cve.contains_key(cve))
+        });
+        let mut found: Vec<Vulnerability<'a>> = by_cve.into_values().collect();
+        found.extend(joined.into_values());
+        found.extend(last);
+        for one in &mut found {
+            one.corrections = one.entries.iter().flat_map(|e| e.corrections()).collect();
+        }
+        found
+    }
+
+    fn judge(&self, version: &str) -> Verdict {
+        let verdicts = self.entries.iter();
+        let verdicts = verdicts.map(|entry| entry.judge(version, &self.corrections));
+        verdicts.min().unwrap_or(Verdict::Silent)
+    }
+
+    /// What the entries that are about `version` say of it.
+    fn finding(&self, version: &str) -> Finding {
+        let about = |entry: &&&Entry| {
+            let verdict = entry.judge(version, &self.corrections);
+            matches!(verdict, Verdict::Affected | Verdict::Doubtful)
+        };
+        let entries: Vec<&Entry> = self.entries.iter().filter(about).copied().collect();
+        let names: BTreeSet<&String> = self
+            .entries
+            .iter()
+            .flat_map(|entry| std::iter::once(&entry.id).chain(&entry.aliases))
+            .collect();
+        let id = self.cve.map(str::to_owned).or_else(|| {
+            let kind = |name: &String| !name.starts_with("GHSA-");
+            let ids = entries.iter().map(|entry| &entry.id);
+            ids.min_by_key(|id| (kind(id), (*id).clone())).cloned()
+        });
+        let id = id.unwrap_or_default();
+        // The entry with that very name first: it is the one to read.
+        let main = entries.iter().find(|entry| entry.id == id);
+        let main = main.or(entries.first());
+        let ends = || entries.iter().flat_map(|entry| entry.ends(version));
+        let fixed = ends().filter_map(|end| match end {
+            End::Fixed(fixed) => Some(fixed),
+            _ => None,
+        });
+        let fixed = fixed.min_by(|a, b| version::compare(a, b)).cloned();
+        let last = ends().filter_map(|end| match end {
+            End::Last(last) | End::Branch(last) => Some(last),
+            _ => None,
+        });
+        let last = last.max_by(|a, b| version::compare(a, b)).cloned();
+        let mut vectors: Vec<String> = entries.iter().flat_map(|e| e.vectors.clone()).collect();
+        vectors.sort();
+        vectors.dedup();
+        // A title is better than the start of an explanation.
+        let summary = entries
+            .iter()
+            .map(|entry| &entry.summary)
+            .filter(|summary| !summary.is_empty())
+            .min_by_key(|summary| summary.len());
+        // Another CVE is another vulnerability, unless this is an entry about several.
+        let alias = |name: &&&String| ***name != id && (self.cve.is_none() || !is_cve(name));
+        Finding {
+            aliases: names.iter().filter(alias).map(|n| (*n).clone()).collect(),
+            severity: entries.iter().filter_map(|entry| entry.severity).max(),
+            vectors,
+            summary: summary.map(|s| printable(s, 300)).unwrap_or_default(),
+            last_affected: last.filter(|_| fixed.is_none()),
+            fixed,
+            corrected_by_upgrade: false,
+            url: main
+                .map(|entry| format!("https://osv.dev/vulnerability/{}", entry.id))
+                .unwrap_or_default(),
+            id,
+        }
     }
 }
 

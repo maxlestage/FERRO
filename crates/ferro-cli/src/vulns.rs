@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use ferro_core::{Checked, Error, Ferro, Finding, NotChecked, Source, VulnerabilityStatus};
+use ferro_core::{
+    Checked, Error, Ferro, Finding, HomebrewLooked, NotChecked, Source, VulnerabilityStatus,
+};
 use ferro_model::format_timestamp;
 use serde_json::json;
 
@@ -18,13 +20,16 @@ pub fn run(ferro: &Ferro, packages: &[String], out: &Output) -> Result<ExitCode,
     let count = |status| report.with(status).count();
     let vulnerable = count(VulnerabilityStatus::Vulnerable);
     let clear = count(VulnerabilityStatus::NothingKnown);
+    let part = count(VulnerabilityStatus::CheckedInPart);
     let skipped = count(VulnerabilityStatus::NotChecked);
     if out.json {
         out.json(&json!({
             "service": report.service,
             "asked_at": report.asked_at,
-            "checked": vulnerable + clear,
+            "homebrew": report.homebrew,
+            "checked": vulnerable + clear + part,
             "vulnerable": vulnerable,
+            "checked_in_part": report.packages.iter().filter(|p| is_partial(p)).count(),
             "not_checked": skipped,
             "packages": report.packages,
         }));
@@ -40,8 +45,9 @@ pub fn run(ferro: &Ferro, packages: &[String], out: &Output) -> Result<ExitCode,
             let ids: Vec<&str> = package.to_confirm.iter().map(|f| f.id.as_str()).collect();
             out.line(&format!("    {}: {}", title(package), ids.join(", ")));
         }
+        in_part(&report, out);
         not_checked(report.with(VulnerabilityStatus::NotChecked), out);
-        for line in summary(&report, vulnerable, clear, skipped) {
+        for line in summary(&report, vulnerable, vulnerable + clear + part, skipped) {
             out.line(&line);
         }
         advise(&report, out);
@@ -120,6 +126,36 @@ fn correction(finding: &Finding, package: &Checked) -> String {
     }
 }
 
+/// Whether some of what is known of a package that was checked could not be compared.
+fn is_partial(package: &Checked) -> bool {
+    package.status != VulnerabilityStatus::NotChecked
+        && (package.not_compared > 0 || package.unreadable > 0)
+}
+
+/// The packages of which something could not be compared: "nothing known" would not be
+/// true of them.
+fn in_part(report: &ferro_core::Vulnerabilities, out: &Output) {
+    let mut first = true;
+    for package in report.packages.iter().filter(|p| is_partial(p)) {
+        if first {
+            out.line(&out.paint_bold(
+                "Checked in part: these vulnerabilities of their projects, at any version, could \
+                 not be compared",
+            ));
+            first = false;
+        }
+        let mut line = format!("    {}: {}", title(package), package.not_compared);
+        line.push_str(&format!(" of {}", package.known));
+        if package.unreadable > 0 {
+            line.push_str(&format!(
+                ", and {} entries that could not be read",
+                package.unreadable
+            ));
+        }
+        out.line(&line);
+    }
+}
+
 fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
     let mut reasons: BTreeMap<NotChecked, Vec<String>> = BTreeMap::new();
     for package in packages {
@@ -143,29 +179,55 @@ fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
 fn summary(
     report: &ferro_core::Vulnerabilities,
     vulnerable: usize,
-    clear: usize,
+    checked: usize,
     skipped: usize,
 ) -> Vec<String> {
+    let off = match report.homebrew {
+        HomebrewLooked::LookedAt => None,
+        HomebrewLooked::TurnedOff => Some(
+            "The packages of Homebrew were not looked at: they are turned off, by \
+             FERRO_HOMEBREW=0 or by the settings.",
+        ),
+        HomebrewLooked::Unsupported => {
+            Some("The packages of Homebrew were not looked at: it publishes none for this system.")
+        }
+    };
+    let mut lines = Vec::new();
+    if report.packages.is_empty() {
+        lines.push(match off {
+            None => "No package is installed.".to_owned(),
+            Some(_) => "FERRO has installed no package of its registries.".to_owned(),
+        });
+        lines.extend(off.map(str::to_owned));
+        return lines;
+    }
     let known: usize = report
         .packages
         .iter()
         .map(|p| p.vulnerabilities.len())
         .sum();
-    let checked = vulnerable + clear;
-    let mut lines = Vec::new();
-    if report.packages.is_empty() {
-        return vec!["No package is installed.".to_owned()];
-    }
-    lines.push(match (checked, vulnerable) {
+    let partial = report.packages.iter().filter(|p| is_partial(p));
+    let (partial, left) = partial.fold((0, 0), |(packages, left), p| {
+        (packages + 1, left + p.not_compared + p.unreadable)
+    });
+    let mut line = match (checked, vulnerable) {
         (0, _) => "No package could be checked.".to_owned(),
+        (_, 0) if partial > 0 => {
+            format!("{checked} package(s) checked: none found in what could be compared.")
+        }
         (_, 0) => format!("{checked} package(s) checked: no vulnerability known."),
         _ => format!(
             "{checked} package(s) checked: {known} vulnerabilities known, in {vulnerable} of them."
         ),
-    });
-    if skipped > 0 && checked > 0 {
-        lines[0].push_str(&format!(" {skipped} not checked."));
+    };
+    if partial > 0 {
+        line.push_str(&format!(" {partial} checked in part: {left} not compared."));
     }
+    if skipped > 0 && checked > 0 {
+        line.push_str(&format!(" {skipped} not checked."));
+    }
+    lines.push(line);
+    lines.extend(off.map(str::to_owned));
     if let Some(at) = report.asked_at {
         lines.push(format!(
             "From {}, asked on {}.",

@@ -4,6 +4,8 @@
 //! a name alone: it is an address the catalog gives, a rule about the place the sources
 //! are downloaded from, or the table below, checked one by one.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 /// A project, as OSV names it: an ecosystem and a name in it (`GIT` and the address of
@@ -18,14 +20,14 @@ pub struct Project {
 pub const GIT: &str = "GIT";
 
 impl Project {
-    fn new(ecosystem: &str, name: &str) -> Project {
+    pub fn new(ecosystem: &str, name: &str) -> Project {
         Project {
             ecosystem: ecosystem.to_owned(),
             name: name.to_owned(),
         }
     }
 
-    fn repository(place: &str) -> Project {
+    pub fn repository(place: &str) -> Project {
         Project::new(GIT, &format!("https://{place}"))
     }
 
@@ -56,17 +58,76 @@ impl Project {
     pub fn asked(&self) -> Vec<Project> {
         let mut names = vec![self.clone()];
         if self.ecosystem == GIT {
-            let lower = Project::new(GIT, &self.name.to_lowercase());
-            if lower != *self {
-                names.push(lower);
-            }
             let place = place(&self.name);
+            names.extend(mirrors(&place).iter().map(|name| Project::repository(name)));
             if let Some((_, through)) = THROUGH.iter().find(|(name, _)| *name == place) {
                 names.extend(through.split(' ').map(Project::repository));
             }
+            for at in 0..names.len() {
+                names.push(Project::new(GIT, &names[at].name.to_lowercase()));
+            }
+            let mut seen = BTreeSet::new();
+            names.retain(|name| seen.insert(name.clone()));
         }
         names
     }
+
+    /// The addresses of its repository and of its copies, as [`place`] writes them.
+    pub fn places(&self) -> Vec<String> {
+        let mut places = vec![place(&self.name)];
+        let mirrors = mirrors(&places[0]);
+        places.extend(mirrors.iter().map(|name| place(name)));
+        places
+    }
+
+    /// Whether what is said of the repository at `place`, one of [`places`], is said of
+    /// this line of versions.
+    ///
+    /// [`places`]: Project::places
+    pub fn is_line_of(&self, at: &str) -> bool {
+        let own = place(&self.name);
+        own == at || !OLDER_LINES.contains(&own.as_str())
+    }
+
+    /// Whether `other` is a name of this project, not of another it is asked through.
+    pub fn is_same(&self, other: &Project) -> bool {
+        self.ecosystem == other.ecosystem
+            && (self.ecosystem != GIT || self.places().contains(&place(&other.name)))
+    }
+
+    /// Whether a package of an entry is this one. The registries of Rust and of Python
+    /// do not tell `mdBook` from `mdbook`, nor `a_b` from `a-b`.
+    pub fn is(&self, ecosystem: &str, name: &str) -> bool {
+        // `Debian:12`: an ecosystem may have a version.
+        self.ecosystem == ecosystem
+            && match ecosystem {
+                "crates.io" | "PyPI" => same_name(&self.name) == same_name(name),
+                _ => self.name == name,
+            }
+    }
+}
+
+fn same_name(name: &str) -> String {
+    name.to_lowercase().replace(['_', '.'], "-")
+}
+
+/// The other addresses of a repository, given as [`place`] writes it: the same sources,
+/// with the same versions.
+fn mirrors(place: &str) -> Vec<String> {
+    let mut found: Vec<String> = MIRRORS
+        .iter()
+        .filter(|group| group.iter().any(|name| name.to_lowercase() == place))
+        .flat_map(|group| group.iter().map(|name| (*name).to_owned()))
+        .collect();
+    // GNOME keeps a copy of each of its repositories on GitHub.
+    if let Some(name) = place.strip_prefix("gitlab.gnome.org/gnome/") {
+        found.push(format!("github.com/gnome/{name}"));
+    }
+    if let Some(name) = place.strip_prefix("github.com/gnome/") {
+        found.push(format!("gitlab.gnome.org/GNOME/{name}"));
+    }
+    found.retain(|name| name.to_lowercase() != place);
+    found
 }
 
 /// An address of a repository without what does not count to compare it.
@@ -215,7 +276,11 @@ fn by_host(address: &str) -> Vec<Project> {
 pub fn projects(name: &str, addresses: &[&str]) -> Vec<Project> {
     let mut found: Vec<Project> = Vec::new();
     let mut add = |project: Project| {
-        if !found.contains(&project) {
+        let copy = project.ecosystem == GIT
+            && found.iter().any(|other| {
+                other.ecosystem == GIT && other.places().contains(&place(&project.name))
+            });
+        if !copy && !found.contains(&project) {
             found.push(project);
         }
     };
@@ -248,7 +313,7 @@ pub fn projects(name: &str, addresses: &[&str]) -> Vec<Project> {
 ///
 /// Left out on purpose, because their entries would mislead: `openjdk` (versions
 /// written in several ways, `8u402` and `1.8.0`), `mysql` of Bitnami (it is MariaDB),
-/// `sqlite` and `nginx` of Bitnami (entries that never end, or about other programs).
+/// `sqlite` of Bitnami (it leaves out since when).
 /// The crates are those whose own page on crates.io names the same repository.
 #[rustfmt::skip]
 const TABLE: &[(&str, &str)] = &[
@@ -334,7 +399,7 @@ const TABLE: &[(&str, &str)] = &[
     ("mysql", "github.com/mysql/mysql-server"),
     ("mysql-client", "github.com/mysql/mysql-server"),
     ("ncurses", "github.com/mirror/ncurses"),
-    ("nginx", "github.com/nginx/nginx"),
+    ("nginx", "github.com/nginx/nginx Bitnami:nginx"),
     ("nifi-toolkit", "github.com/apache/nifi"),
     ("nmap", "github.com/nmap/nmap"),
     ("node", "github.com/nodejs/node Bitnami:node"),
@@ -391,7 +456,8 @@ const TABLE: &[(&str, &str)] = &[
 
 /// Packages of a part of a repository whose entries are about the other parts, or that
 /// are not numbered as the entries are (`lrzip` 0.7.4 comes after 0.651): the
-/// comparison would be wrong, so the repository is not used.
+/// comparison would be wrong, so the repository is not used. `openjdk@8` is `1.8.0-402`
+/// where entries say `8u402`.
 const APART: &[&str] = &[
     "appium",
     "dbx-cli",
@@ -401,29 +467,179 @@ const APART: &[&str] = &[
     "lrzip",
     "macvim",
     "msgpack",
+    "openjdk",
     "rattler-index",
     "rure",
 ];
 
-/// Entries about two repositories are sometimes found by asking for one alone. For
-/// these, the other must be asked for too; only what is about the first is then kept.
+/// The addresses of the same repository: copies, former names, a move. Entries are filed
+/// under one or another. Each was looked at among those OSV has entries about.
+#[rustfmt::skip]
+const MIRRORS: &[&[&str]] = &[
+    &["chromium.googlesource.com/webm/libvpx", "github.com/webmproject/libvpx"],
+    &["chromium.googlesource.com/webm/libwebp", "github.com/webmproject/libwebp"],
+    &["cgit.git.savannah.gnu.org/cgit/coreutils", "https.git.savannah.gnu.org/git/coreutils", "github.com/coreutils/coreutils"],
+    &["cgit.git.savannah.gnu.org/cgit/emacs", "https.git.savannah.gnu.org/git/emacs", "github.com/emacs-mirror/emacs"],
+    &["cgit.git.savannah.gnu.org/cgit/wget", "git.savannah.gnu.org/git/wget", "github.com/mirror/wget", "gitlab.com/gnuwget/wget", "http.git.savannah.gnu.org/git/wget", "https.git.savannah.gnu.org/git/wget"],
+    &["code.ffmpeg.org/FFmpeg/FFmpeg", "git.ffmpeg.org/ffmpeg", "github.com/ffmpeg/ffmpeg"],
+    &["code.qt.io/qt/qtbase", "github.com/qt/qtbase"],
+    &["code.qt.io/qt/qtsvg", "github.com/qt/qtsvg"],
+    &["gcc.gnu.org/cgit/gcc", "github.com/gcc-mirror/gcc"],
+    &["git.code.sf.net/p/matio/matio", "github.com/tbeu/matio"],
+    &["git.ghostscript.com/jbig2dec", "github.com/artifexsoftware/jbig2dec"],
+    &["git.ghostscript.com/mupdf", "github.com/artifexsoftware/mupdf"],
+    &["git.gnupg.org/gnupg", "github.com/gpg/gnupg"],
+    &["git.gnupg.org/libgcrypt", "github.com/gpg/libgcrypt"],
+    &["git.haproxy.org/git/haproxy", "github.com/haproxy/haproxy"],
+    &["git.openldap.org/openldap/openldap", "github.com/openldap/openldap"],
+    &["git.qemu.org/git/qemu", "github.com/qemu/qemu", "gitlab.com/qemu-project/qemu"],
+    &["git.samba.org/rsync", "github.com/rsyncproject/rsync"],
+    &["anongit.freedesktop.org/git/poppler/poppler", "gitlab.freedesktop.org/poppler/poppler"],
+    &["bitbucket.org/mpyne/game-music-emu", "github.com/libgme/game-music-emu"],
+    &["codeberg.org/oath-toolkit/oath-toolkit", "gitlab.com/oath-toolkit/oath-toolkit"],
+    &["codeberg.org/soundtouch/soundtouch", "gitlab.com/soundtouch/soundtouch"],
+    &["github.com/antirez/redis", "github.com/redis/redis"],
+    &["github.com/apache/lucene-solr", "github.com/apache/solr"],
+    &["github.com/apple/cups", "github.com/openprinting/cups"],
+    &["github.com/aquynh/capstone", "github.com/capstone-engine/capstone"],
+    &["github.com/artifexsoftware/mujs", "github.com/ccxvii/mujs"],
+    &["github.com/bminor/glibc", "sourceware.org/git/glibc"],
+    &["github.com/bytecodealliance/wasm-micro-runtime", "github.com/wasm-micro-runtime/wasm-micro-runtime"],
+    &["github.com/containers/podman", "github.com/podman-container-tools/podman"],
+    &["github.com/eclipse-mosquitto/mosquitto", "github.com/eclipse/mosquitto"],
+    &["github.com/ethereum/solidity", "github.com/argotorg/solidity"],
+    &["github.com/facebook/zstd", "github.com/meta/zstd"],
+    &["github.com/freetype/freetype", "gitlab.freedesktop.org/freetype/freetype"],
+    &["github.com/ggerganov/llama.cpp", "github.com/ggml-org/llama.cpp"],
+    &["github.com/git/git", "gitlab.com/git-scm/git"],
+    &["github.com/glennrp/libpng", "github.com/pnggroup/libpng"],
+    &["github.com/gnutls/gnutls", "gitlab.com/gnutls/gnutls"],
+    &["github.com/gstreamer/gstreamer", "gitlab.freedesktop.org/gstreamer/gstreamer"],
+    &["github.com/imagemagick/imagemagick", "github.com/imagemagick/imagemagick6"],
+    &["github.com/infrastructureservices/dnsmasq", "thekelleys.org.uk/dnsmasq"],
+    &["github.com/karelzak/util-linux", "github.com/util-linux/util-linux"],
+    &["github.com/kitware/cmake", "gitlab.kitware.com/cmake/cmake"],
+    &["github.com/kzalewski/openssl-1.1.1", "github.com/openssl/openssl"],
+    &["github.com/libidn/libidn2", "gitlab.com/libidn/libidn2"],
+    &["github.com/libressl-portable/portable", "github.com/libressl/portable"],
+    &["github.com/libsdl-org/libtiff", "github.com/vadz/libtiff", "gitlab.com/freedesktop-sdk/mirrors/gitlab/libtiff/libtiff", "gitlab.com/libtiff/libtiff"],
+    &["github.com/libsixel/libsixel", "github.com/saitoha/libsixel"],
+    &["github.com/libvirt/libvirt", "gitlab.com/libvirt/libvirt"],
+    &["github.com/lilypond/lilypond", "gitlab.com/lilypond/lilypond"],
+    &["github.com/mesa/mesa", "gitlab.freedesktop.org/mesa/mesa"],
+    &["github.com/mirror/libx11", "gitlab.freedesktop.org/xorg/lib/libx11"],
+    &["github.com/muttmua/mutt", "gitlab.com/muttmua/mutt"],
+    &["github.com/ndevilla/iniparser", "gitlab.com/iniparser/iniparser"],
+    &["github.com/polkit-org/polkit", "gitlab.freedesktop.org/polkit/polkit"],
+    &["github.com/python-imaging/pillow", "github.com/python-pillow/pillow"],
+    &["github.com/radare/radare2", "github.com/radareorg/radare2"],
+    &["github.com/samba-team/samba", "gitlab.com/samba-team/samba"],
+    &["github.com/systemd/systemd", "github.com/systemd/systemd-stable"],
+    &["github.com/torproject/tor", "gitlab.com/torproject/tor", "gitlab.torproject.org/tpo/core/tor"],
+    &["github.com/wireshark/wireshark", "gitlab.com/wireshark/wireshark"],
+    &["github.com/xiph/vorbis", "gitlab.xiph.org/xiph/vorbis"],
+];
+
+/// Repositories of an older line, whose entries are often about the main one: "before
+/// 7.0.8-8" may not be said of ImageMagick 6.
+const OLDER_LINES: &[&str] = &["github.com/imagemagick/imagemagick6"];
+
+/// The service files an entry about several repositories under one of them, the first by
+/// its name, and does not give it to those who ask for another: Terrapin, of every
+/// program with SSH, is found under `eugeny/russh`. For these projects, the others must
+/// be asked for too; only what is about the first is then kept. Measured in December
+/// 2026 on all the entries about repositories, for the packages of Homebrew.
 #[rustfmt::skip]
 const THROUGH: &[(&str, &str)] = &[
-    ("github.com/ffmpeg/ffmpeg", "git.ffmpeg.org/ffmpeg code.ffmpeg.org/FFmpeg/FFmpeg"),
+    ("github.com/ansible/ansible", "github.com/ansible-collections/amazon.aws"),
+    ("github.com/apache/arrow", "github.com/andybalholm/brotli"),
+    ("github.com/apache/solr", "github.com/akka/akka-http"),
+    ("github.com/apache/spark", "github.com/apache/hive"),
+    ("github.com/apache/tomcat", "github.com/akka/akka-http"),
+    ("github.com/apache/trafficserver", "github.com/akka/akka-http"),
+    ("github.com/aquasecurity/trivy", "github.com/aquasecurity/setup-trivy"),
+    ("github.com/artifexsoftware/ghostpdl-downloads", "github.com/artifexsoftware/ghostpdl"),
+    ("github.com/caddyserver/caddy", "github.com/akka/akka-http"),
+    ("github.com/dart-lang/sdk", "github.com/dart-lang/pub"),
+    ("github.com/django/django", "github.com/django/asgiref"),
+    ("github.com/docker/compose", "github.com/docker/cli"),
+    ("github.com/drakkan/sftpgo", "github.com/eugeny/russh"),
+    ("github.com/duckdb/duckdb", "github.com/andybalholm/brotli"),
+    ("github.com/envoyproxy/envoy", "github.com/akka/akka-http github.com/andybalholm/brotli"),
+    ("github.com/erlang/otp", "github.com/eugeny/russh"),
+    ("github.com/erlang/rebar3", "github.com/erlang/otp"),
+    ("github.com/flux159/mcp-server-kubernetes", "github.com/cyanheads/git-mcp-server"),
+    ("github.com/freeglut/freeglut", "github.com/artifexsoftware/mupdf"),
     ("github.com/git/git", "github.com/git-for-windows/git"),
+    ("github.com/golang/go", "github.com/akka/akka-http"),
+    ("github.com/google/brotli", "github.com/andybalholm/brotli github.com/bugsink/bugsink"),
+    ("github.com/gpac/gpac", "github.com/enocknt/gpac"),
+    ("github.com/grpc/grpc", "github.com/akka/akka-http"),
+    ("github.com/grpc/grpc-java", "github.com/akka/akka-http github.com/grpc/grpc"),
+    ("github.com/helm/helm", "github.com/fluxcd/flux2"),
     ("github.com/imagemagick/imagemagick", "github.com/dlemstra/magick.net"),
-    ("github.com/openssl/openssl", "github.com/kzalewski/openssl-1.1.1 github.com/nodejs/node"),
-    ("github.com/perl/perl5", "github.com/jkeenan/file-path"),
-    ("github.com/rsyncproject/rsync", "git.samba.org/rsync"),
+    ("github.com/imagemagick/imagemagick6", "github.com/dlemstra/magick.net"),
+    ("github.com/istio/istio", "github.com/akka/akka-http github.com/andybalholm/brotli github.com/golang/go"),
+    ("github.com/jenkinsci/jenkins", "github.com/akka/akka-http"),
+    ("github.com/jtesta/ssh-audit", "github.com/eugeny/russh"),
+    ("github.com/krb5/krb5", "github.com/heimdal/heimdal"),
+    ("github.com/kubernetes/kubernetes", "github.com/kubernetes-csi/csi-proxy github.com/kubernetes/apiserver github.com/kubernetes/client-go github.com/kubernetes/ingress-nginx github.com/kubernetes/kubelet"),
+    ("github.com/libressl/portable", "github.com/libressl/openbsd"),
+    ("github.com/libssh2/libssh2", "github.com/eugeny/russh"),
+    ("github.com/lxc/incus", "github.com/canonical/lxd"),
+    ("github.com/mackron/miniaudio", "github.com/mackron/dr_libs"),
+    ("github.com/mariadb/server", "github.com/aws/audit-plugin-for-mysql"),
+    ("github.com/merbanan/rtl_433", "github.com/dd32/rtl_433"),
+    ("github.com/meta/proxygen", "github.com/akka/akka-http"),
+    ("github.com/meta/redex", "github.com/facebook/redex"),
+    ("github.com/micropython/micropython", "github.com/dpgeorge/micropython github.com/jimmo/micropython"),
+    ("github.com/mkj/dropbear", "github.com/eugeny/russh"),
+    ("github.com/mruby/mruby", "github.com/makesoftwaresafe/mruby"),
+    ("github.com/mystenlabs/sui", "github.com/aptos-labs/aptos-core"),
+    ("github.com/nats-io/nats-streaming-server", "github.com/nats-io/nats-server"),
+    ("github.com/nghttp2/nghttp2", "github.com/akka/akka-http github.com/envoyproxy/envoy"),
+    ("github.com/nginx/nginx", "github.com/akka/akka-http"),
+    ("github.com/nodejs/node", "github.com/akka/akka-http github.com/andybalholm/brotli"),
+    ("github.com/openbao/openbao", "github.com/go-viper/mapstructure github.com/hashicorp/vault"),
+    ("github.com/openfga/openfga", "github.com/openfga/helm-charts"),
+    ("github.com/openpubkey/opkssh", "github.com/openpubkey/openpubkey"),
+    ("github.com/openresty/luajit2", "github.com/luajit/luajit"),
+    ("github.com/opensearch-project/opensearch", "github.com/opensearch-project/anomaly-detection"),
+    ("github.com/openssh/openssh-portable", "github.com/eugeny/russh github.com/openbsd/src github.com/openela-main/openssh"),
+    ("github.com/openssl/openssl", "github.com/nodejs/node"),
+    ("github.com/p7zip-project/p7zip", "github.com/andybalholm/brotli github.com/ip7z/7zip"),
+    ("github.com/pdm-project/pdm", "github.com/frostming/unearth"),
+    ("github.com/perl/perl5", "github.com/andk/cpanpm github.com/chansen/p5-http-tiny github.com/jkeenan/file-path"),
+    ("github.com/pjsip/pjproject", "github.com/asterisk/asterisk"),
+    ("github.com/podman-container-tools/podman", "github.com/containers/netavark"),
+    ("github.com/powershell/powershell", "github.com/dotnet/core"),
+    ("github.com/proftpd/proftpd", "github.com/eugeny/russh"),
+    ("github.com/qt/qtbase", "github.com/qt/qt5"),
+    ("github.com/quickjs-ng/quickjs", "github.com/bellard/quickjs github.com/paralin/quickjs"),
+    ("github.com/radareorg/radare2", "github.com/mengzhisuoliu/radare2 github.com/oldzhu/radare2 github.com/phix33/radare2"),
+    ("github.com/renovatebot/renovate", "github.com/nodemailer/nodemailer"),
+    ("github.com/rofl0r/proxychains-ng", "github.com/httpsgithu/proxychains-ng"),
+    ("github.com/romkatv/powerlevel10k", "github.com/romkatv/gitstatus"),
+    ("github.com/rusq/slackdump", "github.com/rusq/fsadapter"),
+    ("github.com/rust-lang/rust", "github.com/rust-lang/cargo"),
+    ("github.com/samba-team/samba", "github.com/heimdal/heimdal"),
+    ("github.com/semgrep/semgrep", "github.com/coala/git-url-parse"),
+    ("github.com/stackrox/stackrox", "github.com/akka/akka-http github.com/axios/axios github.com/eugeny/russh github.com/immutable-js/immutable-js github.com/mholt/archiver"),
+    ("github.com/tencent/rapidjson", "github.com/fmalita/rapidjson"),
+    ("github.com/tesseract-ocr/tesseract", "github.com/danbloomberg/leptonica"),
+    ("github.com/traefik/traefik", "github.com/akka/akka-http github.com/golang/go"),
+    ("github.com/valkey-io/valkey", "github.com/redis/redis"),
     ("github.com/vim/vim", "github.com/neovim/neovim"),
-    ("gitlab.com/gnutls/gnutls", "github.com/gnutls/gnutls"),
-    ("gitlab.com/libtiff/libtiff", "gitlab.com/freedesktop-sdk/mirrors/gitlab/libtiff/libtiff github.com/libsdl-org/libtiff"),
-    ("gitlab.com/qemu-project/qemu", "github.com/qemu/qemu"),
-    ("gitlab.com/wireshark/wireshark", "github.com/wireshark/wireshark"),
-    ("gitlab.freedesktop.org/gstreamer/gstreamer", "github.com/gstreamer/gstreamer"),
-    ("gitlab.gnome.org/gnome/libxml2", "github.com/gnome/libxml2"),
+    ("github.com/voidzero-dev/vite-plus", "github.com/vitejs/vite"),
+    ("github.com/wildfly/wildfly", "github.com/wildfly-security/wildfly-elytron"),
+    ("gitlab.com/gitlab-org/gitlab-runner", "github.com/gitlabhq/gitlab-runner"),
+    ("gitlab.com/gpsd/gpsd", "github.com/ntpsec/gpsd"),
+    ("gitlab.com/libtiff/libtiff", "gitlab.com/gitlab-org/build/omnibus-mirror/libtiff"),
+    ("gitlab.freedesktop.org/freetype/freetype", "github.com/aseprite/freetype2"),
+    ("gitlab.freedesktop.org/xorg/lib/libxpm", "gitlab.freedesktop.org/xorg/lib/libx11"),
+    ("gitlab.gnome.org/gnome/gegl", "github.com/gnome/gimp"),
     ("gitlab.gnome.org/gnome/libxslt", "github.com/gnome/libxml2"),
-    ("sourceware.org/git/glibc", "github.com/bminor/glibc"),
+    ("sourceware.org/git/binutils-gdb", "gitlab.com/gnutools/binutils-gdb"),
 ];
 
 #[cfg(test)]
@@ -537,7 +753,11 @@ mod tests {
         let python = shown("python@3.12", &["https://www.python.org/ftp/x.tgz"]);
         assert_eq!(python, ["github.com/python/cpython", "Bitnami python"]);
         assert_eq!(python, shown("python", &[]));
-        assert!(shown("openjdk", &[]).is_empty());
+        // `openjdk@8` is 1.8.0-402, where entries say 8u402.
+        for name in ["openjdk", "openjdk@8", "openjdk@21"] {
+            let source = "https://github.com/openjdk/jdk8u/archive/jdk8u402-ga.tar.gz";
+            assert!(shown(name, &[source]).is_empty(), "{name}");
+        }
     }
 
     #[test]
@@ -550,10 +770,13 @@ mod tests {
             asked(&gnome),
             [
                 "https://gitlab.gnome.org/GNOME/libxslt",
+                "https://github.com/gnome/libxslt",
+                "https://github.com/gnome/libxml2",
                 "https://gitlab.gnome.org/gnome/libxslt",
-                "https://github.com/gnome/libxml2"
             ]
         );
+        let ffmpeg = asked(&Project::repository("github.com/ffmpeg/ffmpeg"));
+        assert!(ffmpeg.contains(&"https://git.ffmpeg.org/ffmpeg".to_owned()));
         let crates = Project::new("crates.io", "ripgrep");
         assert_eq!(asked(&crates), ["ripgrep"]);
     }
