@@ -434,10 +434,13 @@ fn own(
         Command::Outdated => {
             let outdated = ferro.outdated()?;
             let withdrawn = ferro.withdrawn()?;
+            let unfollowed = ferro.unfollowed()?;
             if out.json {
-                out.json(&withdrawn::outdated_json(&outdated, &withdrawn));
+                let mut rows = withdrawn::outdated_json(&outdated, &withdrawn);
+                rows.extend(output::unfollowed_json(&unfollowed, &ferro.pins()?));
+                out.json(&rows);
             } else {
-                withdrawn::outdated(out, &outdated, &withdrawn);
+                withdrawn::outdated(out, &outdated, &withdrawn, &unfollowed);
             }
         }
         Command::Upgrade {
@@ -460,6 +463,7 @@ fn own(
             }
             out.plan(&plan, *dry_run);
             note_held(ferro, &plan, out);
+            out.unfollowed(&plan.unfollowed);
             confirm_builds(ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {

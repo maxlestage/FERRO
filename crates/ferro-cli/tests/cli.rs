@@ -596,6 +596,153 @@ fn search_outdated_upgrade_and_pins() {
     );
 }
 
+/// A package whose registry was removed is not said to be up to date.
+#[test]
+fn packages_no_longer_followed_are_told() {
+    let world = World::new();
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "mine", "tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("base", "1.0.0", &[]);
+    let mine = root.join("mine");
+    world.ok(&["tap", "add", "mine", mine.to_str().unwrap()]);
+    world.ok(&["install", "mine/tool", "base"]);
+    world.ok(&["tap", "remove", "mine", "--force"]);
+    let line = "tool: no longer upgraded, its registry `mine` was removed. \
+                `ferro install --force test/tool` installs the one of `test`, which is another package";
+    for command in ["outdated", "upgrade"] {
+        let output = world.ferro(&[command]);
+        let (said, warned) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success() && warned.contains(line), "{warned}");
+        let all = said + &warned;
+        assert!(!all.contains("up to date"), "{command}: {all}");
+        assert!(all.contains("Nothing to upgrade."), "{command}: {all}");
+    }
+    let upgrade = world.json(&["upgrade", "--dry-run"]);
+    let left = &upgrade["unfollowed"][0];
+    assert_eq!(
+        (&left["name"], &left["why"]),
+        (&"tool".into(), &"removed".into())
+    );
+    assert_eq!(left["others"][0], "test");
+    assert!(world.ok(&["doctor"]).contains(line));
+    assert!(
+        world
+            .ok(&["upgrade", "base"])
+            .contains("Everything is up to date.")
+    );
+
+    // What a version kept beside needs is drawn too, under the name commands take.
+    world.ok(&["install", "--force", "test/tool"]);
+    world.publish("tool", "1.5.0", &["base"]);
+    world.ok(&["install", "tool@1.5.0", "--side-by-side"]);
+    let graph = world.ok(&["graph"]);
+    assert!(graph.contains("2 packages: 2 asked for"), "{graph}");
+    assert!(graph.contains("1 version kept beside"), "{graph}");
+    assert!(graph.contains("(kept beside)"), "{graph}");
+    let kept = world.json(&["graph", "tool@1.5.0"]);
+    let kept = kept["packages"].as_array().unwrap();
+    assert!(
+        kept.iter()
+            .any(|p| p["id"] == "tool@1.5.0" && p["beside"] == true)
+    );
+}
+
+/// A package that its registry withdrew is not said to be no longer offered as well.
+#[test]
+fn what_was_withdrawn_is_told_once() {
+    let world = World::new();
+    let root = world.dir.path();
+    let mine = root.join("mine");
+    let mine = mine.to_str().unwrap();
+    for name in ["bad", "gone", "rest"] {
+        publish_tool(&world.server, root, "mine", name, "1.0.0", &[]);
+    }
+    let url = serve_registry(&world, Path::new(mine));
+    world.ok(&["tap", "add", "mine", &url]);
+    world.ok(&["install", "bad", "gone"]);
+    world.publish("bad", "2.0.0", &[]);
+    world.publish("gone", "2.0.0", &[]);
+    world.ok(&["tap", "withdraw", mine, "bad", "--reason", "it fails"]);
+    std::fs::remove_dir_all(root.join("mine/formulas/gone")).unwrap();
+    serve_registry(&world, Path::new(mine));
+    world.ok(&["update", "mine"]);
+
+    let instead = |name: &str| {
+        format!(
+            "`ferro install --force test/{name}` installs the one of `test`, which is another package"
+        )
+    };
+    let withdrew = "bad 1.0.0: registry `mine` withdrew it on ";
+    let lost = "gone: no longer upgraded, its registry `mine` no longer offers it";
+    for command in [
+        &["outdated"][..],
+        &["upgrade"],
+        &["upgrade", "--explain"],
+        &["doctor"],
+    ] {
+        let output = world.ferro(command);
+        let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        for (name, line) in [("bad", withdrew), ("gone", lost)] {
+            assert_eq!(said.matches(line).count(), 1, "{command:?}: {said}");
+            assert_eq!(said.matches(&instead(name)).count(), 1, "{said}");
+        }
+        assert_eq!(said.matches("no longer offers").count(), 1, "{said}");
+        assert!(!said.contains("up to date"), "{command:?}: {said}");
+    }
+
+    let name = |row: &serde_json::Value| row["name"].as_str().unwrap().to_owned();
+    let names = |rows: &serde_json::Value| -> Vec<String> {
+        rows.as_array().unwrap().iter().map(name).collect()
+    };
+    let upgrade = world.json(&["upgrade", "--dry-run"]);
+    assert_eq!(names(&upgrade["withdrawn"]), ["bad"]);
+    assert_eq!(names(&upgrade["unfollowed"]), ["gone"]);
+    world.ok(&["pin", "gone"]);
+    let outdated = world.json(&["outdated"]);
+    assert_eq!(names(&outdated), ["bad", "gone"]);
+    for (row, (told, other)) in outdated
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([("withdrawn", "unfollowed"), ("unfollowed", "withdrawn")])
+    {
+        assert!(row["available"].is_null() && row[other].is_null(), "{row}");
+        assert_eq!(row[told]["name"], row["name"]);
+    }
+    assert_eq!(outdated[1]["pinned"], "1.0.0");
+    assert_eq!(outdated[1]["unfollowed"]["why"], "not_offered");
+    let info = |name: &str| (world.json(&["info", name]), world.ok(&["info", name]));
+    let (json, said) = info("bad");
+    assert!(json["unfollowed"].is_null() && json["withdrawn"][0]["name"] == "bad");
+    assert!(
+        said.contains("Withdrawn:") && !said.contains("Followed:"),
+        "{said}"
+    );
+    let (json, said) = info("gone");
+    assert_eq!(json["unfollowed"]["others"][0], "test");
+    assert_eq!(json["withdrawn"].as_array().unwrap().len(), 0);
+    assert!(
+        said.contains(lost) && !said.contains("Withdrawn:"),
+        "{said}"
+    );
+}
+
+/// The official registry is not always the one built into ferro.
+#[test]
+fn where_an_official_formula_comes_from_is_not_made_up() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    let official = "UPDATE installed SET registry = 'official'";
+    database.execute(official, []).unwrap();
+    drop(database);
+    let info = world.ok(&["audit", "tool"]);
+    assert!(info.contains("official, precompiled, from"), "{info}");
+    assert!(!info.contains("built into"), "{info}");
+}
+
 #[test]
 fn autoremove_cleanup_and_cache() {
     let world = World::new();

@@ -348,7 +348,7 @@ fn the_versions_kept_beside_have_their_own_needs() {
     old.explicit = false;
     let both = own_with(&[new], &[old]);
     let links: Vec<_> = both.links.iter().map(|l| (&*l.from, &*l.to)).collect();
-    assert_eq!(links, [("tool", "right"), ("tool 1.0.0", "left")]);
-    let old = both.package("tool 1.0.0").unwrap();
+    assert_eq!(links, [("tool", "right"), ("tool@1.0.0", "left")]);
+    let old = both.package("tool@1.0.0").unwrap();
     assert!(old.beside && old.explicit);
 }

@@ -20,6 +20,7 @@ mod environ;
 mod envs;
 mod error;
 mod explain;
+mod followed;
 mod graph;
 mod impact;
 mod maintain;
@@ -91,6 +92,7 @@ pub use ferro_registry::withdrawn::Request as WithdrawalRequest;
 pub use ferro_registry::{
     Severity as WithdrawalSeverity, Verified, Withdrawal, Withdrew, manifest::out_of_place,
 };
+pub use followed::{Lost, Unfollowed};
 pub use graph::{
     Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
 };
@@ -158,6 +160,8 @@ pub struct Info {
     pub installed: Option<InstalledPackage>,
     /// What its registry withdrew of this package.
     pub withdrawn: Vec<Withdrawal>,
+    /// It is installed, and gets nothing newer from its registry.
+    pub unfollowed: Option<Unfollowed>,
 }
 
 #[derive(Debug)]
@@ -452,7 +456,8 @@ impl Ferro {
             let signed_by = self
                 .registries
                 .signer_of(&step.registry, &step.formula)
-                .map(|signer| signer.to_string());
+                .map(|signer| signer.to_string())
+                .or_else(|| self.signed_before(&step.registry, &step.formula));
             let request = Request {
                 formula: &step.formula,
                 registry: &step.registry,
@@ -666,20 +671,25 @@ impl Ferro {
         let name = &formula.package.name;
         let withdrawn = self.registries.withdrawals();
         let withdrawn = withdrawn.filter(|(of, w)| *of == registry && w.name == *name);
+        let installed = self.db.installed(name)?;
+        let own = installed.as_ref().filter(|p| p.registry == registry);
+        let unfollowed = own.map(|p| self.unfollowed_one(p)).transpose()?;
         Ok(Info {
+            unfollowed: unfollowed.flatten(),
             withdrawn: withdrawn
                 .map(|(_, withdrawal)| withdrawal.clone())
                 .collect(),
             binary: formula.binary_for(self.platform).cloned(),
-            installed: self.db.installed(&formula.package.name)?,
+            installed,
             platform: self.platform,
             formula,
             registry,
         })
     }
 
-    /// The formula kept with an installed package that was withdrawn, when it is the version
-    /// asked for: there is no other one to say what it is.
+    /// The formula kept with an installed package that was withdrawn, or that its registry
+    /// has no more, when it is the version asked for: there is no other one to say what it is.
+    /// With its registry named, what this one has is asked for.
     fn installed_formula(&self, target: &Target) -> Option<(Formula, String)> {
         let Target::Package(spec) = target else {
             return None;
@@ -689,7 +699,11 @@ impl Ferro {
         let from = spec.registry.as_ref();
         let asked = spec.version.is_none_or(|wanted| wanted.matches(&version))
             && from.is_none_or(|registry| *registry == package.registry);
-        if !asked || self.withdrawal_of(&package).is_none() {
+        if !asked {
+            return None;
+        }
+        let withdrawn = self.withdrawal_of(&package).is_some();
+        if !withdrawn && (from.is_some() || self.unfollowed_one(&package).ok()?.is_none()) {
             return None;
         }
         let formula = ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()?;

@@ -493,3 +493,95 @@ fn a_ferro_no_ci_built_uses_its_own_catalog_unless_told_otherwise() {
     assert!(wanted(Published, 0) && wanted(Published, 40_100));
     assert!(!wanted(Embedded, 0) && !wanted(Embedded, 40_100));
 }
+
+/// A package that only the catalog downloaded has is not gone because that one is set aside.
+#[test]
+fn a_catalog_set_aside_withdraws_nothing() {
+    let site = Site::new();
+    let mut ferro = site.ferro();
+    ferro.set_config("homebrew.enabled", "false").unwrap();
+    let new = |(_, text): (String, String)| {
+        let text = text.replacen(&format!("name = \"{}\"", name()), "name = \"new\"", 1);
+        ("formulas/new/new.toml".to_owned(), text)
+    };
+    let mut published = catalog(40_101, "1.90.0");
+    published.files.push(new(jq("1.0.0")));
+    site.publish("dl", &published);
+    site.update(&mut ferro);
+    let formula = ferro_formula::parse(&new(jq("1.0.0")).1, "new").unwrap();
+    let package = |name: &str| ferro_model::InstalledPackage {
+        name: name.to_owned(),
+        version: "1.0.0".to_owned(),
+        description: String::new(),
+        license: None,
+        homepage: None,
+        registry: OFFICIAL_REGISTRY.to_owned(),
+        source_url: String::new(),
+        sha256: String::new(),
+        explicit: true,
+        installed_at: 0,
+        formula: Some(ferro_formula::to_toml(&formula)),
+        built: false,
+        signed_by: None,
+        attestation: None,
+        made_with: None,
+        files: Vec::new(),
+        bins: Vec::new(),
+        dependencies: Vec::new(),
+    };
+    for name in ["new", "withdrawn"] {
+        ferro.db.record_installed(&package(name)).unwrap();
+    }
+    let gone = |ferro: &Ferro| {
+        let again = Ferro::open(ferro.paths.clone()).unwrap();
+        let retired = again.graph(&[]).unwrap().summary().retired;
+        let retired: Vec<String> = retired.into_iter().map(|r| r.package).collect();
+        let lost = again.unfollowed().unwrap().into_iter();
+        let lost: Vec<String> = lost.map(|l| format!("{:?}", l.lost)).collect();
+        (retired, lost)
+    };
+    let steps = |ferro: &Ferro| {
+        let target = crate::Target::parse(&name()).unwrap();
+        let plan = ferro.plan_install(&[target], crate::InstallOptions::default());
+        let explained = ferro.explain_plan(&plan.unwrap());
+        explained.steps[0].actions.join("; ")
+    };
+    assert_eq!(
+        gone(&ferro),
+        (vec!["withdrawn".into()], vec!["NotOffered".into()])
+    );
+    let said = steps(&ferro);
+    assert!(
+        said.contains("catalog 40101 is signed by FERRO's CI"),
+        "{said}"
+    );
+    assert!(!said.contains("built into"), "{said}");
+
+    // Turned off, then damaged.
+    ferro.set_config("registry.official", "embedded").unwrap();
+    let (retired, lost) = gone(&ferro);
+    assert!(
+        retired.is_empty() && lost.iter().all(|l| l.contains("left aside")),
+        "{lost:?}"
+    );
+    let again = Ferro::open(ferro.paths.clone()).unwrap();
+    assert!(steps(&again).contains("built into ferro"));
+    ferro.set_config("registry.official", "published").unwrap();
+    let state = read_state(&ferro.paths).unwrap().unwrap();
+    let [archive, _] = files(&ferro.paths, &state.sha256);
+    std::fs::write(&archive, "damaged").unwrap();
+    let (retired, lost) = gone(&ferro);
+    assert!(
+        retired.is_empty() && lost.iter().all(|l| l.contains("cannot be used")),
+        "{lost:?}"
+    );
+    // Nor is it got round.
+    let again = Ferro::open(ferro.paths.clone()).unwrap();
+    let force = crate::InstallOptions {
+        force: true,
+        ..crate::InstallOptions::default()
+    };
+    let new = crate::Target::parse("new").unwrap();
+    let error = again.plan_install(&[new], force).unwrap_err();
+    assert!(matches!(error, Error::NoLongerOffered(_)), "{error}");
+}

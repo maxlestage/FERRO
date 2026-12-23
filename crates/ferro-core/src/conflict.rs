@@ -202,6 +202,11 @@ impl Ferro {
             if let Some(registries) = registries_of.get(package.name.as_str())
                 && registries.len() > 1
             {
+                let other = registries.iter().find(|other| **other != package.registry);
+                let other = other.map(|other| {
+                    let named = [format!("{other}/{}", package.name)];
+                    crate::followed::from_another("--force ", &named, &format!("`{other}`"))
+                });
                 conflicts.push(Conflict {
                     kind: "registry",
                     packages: vec![package.name.clone()],
@@ -212,8 +217,9 @@ impl Ferro {
                         registries.join(", ")
                     ),
                     fix: Some(format!(
-                        "name the registry to upgrade it: `ferro upgrade {}/{}`",
-                        package.registry, package.name
+                        "it is upgraded from `{}` only. {}",
+                        package.registry,
+                        other.unwrap_or_default()
                     )),
                 });
             }

@@ -11,8 +11,10 @@ use ferro_registry::withdrawn::{Request, undo, withdraw};
 use ferro_registry::{Found, OFFICIAL_REGISTRY, RegistryError, Withdrawal, Withdrew};
 use serde::Serialize;
 
+use crate::followed::from_another;
+use crate::graph::kept_id;
 use crate::plan::{Asking, unusable};
-use crate::{Error, Ferro, InstallOptions, Target};
+use crate::{Error, Ferro, InstallOptions, Lost, Target};
 
 const BESIDE: &str = "--side-by-side ";
 
@@ -39,6 +41,11 @@ impl WithdrawnPackage {
     pub fn told(&self) -> String {
         let told = self.withdrawal.told_of(&self.registry, "it");
         format!("{told}. {}", self.remedy)
+    }
+
+    /// The same, with the name and the version.
+    pub fn line(&self) -> String {
+        format!("{} {}: {}", self.name, self.version, self.told())
     }
 }
 
@@ -182,7 +189,7 @@ impl Ferro {
             .db
             .kept_versions(name)?
             .into_iter()
-            .filter(|kept| self.withdrawal_of(kept).is_none())
+            .filter(|kept| self.withdrawal_of(kept).is_none() && self.has_its_files(kept))
             .filter_map(|kept| Some((parse_version(&kept.version).ok()?, kept.version)))
             .filter(|(version, _)| refusing(version).is_none())
             .collect();
@@ -200,6 +207,14 @@ impl Ferro {
             ));
         }
         ways.push(self.removal(name)?);
+        if newer.is_empty() && older.is_empty() {
+            let mut others = self.others(package)?.into_iter();
+            let command = |other: &String| format!("{other}/{name}");
+            if let Some(other) = others.find(|o| self.would_install(&command(o), true, asking)) {
+                let instead = from_another("--force ", &[command(&other)], &format!("`{other}`"));
+                ways.push(format!("{unpin}{instead}"));
+            }
+        }
         let ways = ways.join(", ");
         let why = match newer.first() {
             Some((version, text)) => match refusing(version) {
@@ -218,6 +233,13 @@ impl Ferro {
         Ok((None, format!("{why}: {ways}")))
     }
 
+    /// Whether `ferro switch` can put a version kept beside in use.
+    fn has_its_files(&self, kept: &InstalledPackage) -> bool {
+        let there = |command: &String| self.paths.bin().join(command).is_file();
+        let directory = self.paths.package_dir(&kept.name, &kept.version);
+        directory.is_dir() && kept.bins.iter().all(there)
+    }
+
     /// Whether `ferro install [--force] <what>` finds what to do.
     pub(crate) fn would_install(&self, what: &str, force: bool, asking: Asking<'_>) -> bool {
         let options = InstallOptions {
@@ -234,14 +256,18 @@ impl Ferro {
         let mut order: Vec<String> = Vec::new();
         self.before_removing(name, &mut order, &mut BTreeSet::new())?;
         let others: Vec<String> = order.iter().filter(|n| *n != name).cloned().collect();
-        let mut targets = Vec::new();
+        let mut targets: Vec<String> = Vec::new();
         let mut beside = false;
-        for package in &order {
-            for kept in self.db.kept_versions(package)? {
-                targets.push(format!("{package}@{}", kept.version));
-                beside = true;
+        for package in order {
+            let kept = self.db.kept_versions(&package)?.into_iter();
+            let kept: Vec<String> = kept.map(|p| kept_id(&p)).collect();
+            beside |= !kept.is_empty();
+            // One kept beside that needs it is in the order already.
+            for target in kept.into_iter().chain([package]) {
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
             }
-            targets.push(package.clone());
         }
         let with = match (others.as_slice(), beside) {
             ([], false) => String::new(),
@@ -282,13 +308,14 @@ impl Ferro {
     }
 
     /// The registries a package called `name` is expected from: that of the one installed, or
-    /// those of the installed packages that need it.
+    /// those of the installed packages that need it, the versions kept beside them included.
     pub(crate) fn origins(&self, name: &str) -> Result<BTreeSet<String>, Error> {
         if let Some(package) = self.db.installed(name)? {
             return Ok(BTreeSet::from([package.registry]));
         }
         let mut origins = BTreeSet::new();
-        for package in self.db.all_installed()? {
+        let kept = self.db.all_kept()?;
+        for package in self.db.all_installed()?.into_iter().chain(kept) {
             if package.dependencies.iter().any(|needed| needed == name) {
                 origins.insert(package.registry);
             }
@@ -296,26 +323,49 @@ impl Ferro {
         Ok(origins)
     }
 
-    /// What `spec` asks for. Without a registry, that of the package that is installed
-    /// answers first: another one that has a package of this name is not what the user has.
+    /// What `spec` asks for. Without a registry named, only the one an installed package came
+    /// from answers for it: another one that has a package of this name is not what the user
+    /// has. For a package that is not installed, or came from a file, all of them do, but for
+    /// what [`held_back`](ferro_registry::RegistrySet::held_back) says.
     pub(crate) fn find(&self, spec: &PackageSpec) -> Result<Found, Error> {
-        let origins = self.origins(spec.name.as_str())?;
-        if let (None, Some(package)) = (&spec.registry, self.db.installed(spec.name.as_str())?) {
-            let own = PackageSpec {
-                registry: Some(package.registry.clone()),
-                ..spec.clone()
-            };
-            match self.registries.find(&own) {
-                Ok(found) => return Ok(found),
-                Err(RegistryError::Withdrawn { name, told, .. }) => {
-                    let mut others = self.registries.offering(spec);
-                    others.retain(|registry| *registry != package.registry);
-                    return Err(RegistryError::Withdrawn { name, told, others }.into());
-                }
-                Err(_) => {}
-            }
+        let name = spec.name.as_str();
+        let installed = self.db.installed(name)?;
+        let Some(package) = installed.filter(|p| spec.registry.is_none() && p.registry != "file")
+        else {
+            return Ok(self.registries.find_from(spec, &self.origins(name)?)?);
+        };
+        let own = PackageSpec {
+            registry: Some(package.registry.clone()),
+            ..spec.clone()
+        };
+        let error = match self.registries.find(&own) {
+            Ok(found) => return Ok(found),
+            Err(error) => error,
+        };
+        let lost = match self.gets_more(&package) {
+            true => None,
+            false => Some(self.lost(&package)?),
+        };
+        let aside = matches!(lost, Some(Lost::Aside(_)));
+        // What it withdrew is known also while it is not used. It says nothing of the package
+        // when the version that is installed is another one.
+        let there = self.withdrawal_of(&package);
+        let mut withdrawn = self.registries.withdrawn_for(&own).into_iter();
+        let withdrawn = withdrawn.next().map(|(_, withdrawal)| withdrawal);
+        let withdrawn = withdrawn.filter(|_| spec.version.is_some() || there.is_some());
+        // Nothing is left of what was withdrawn: this is why there is no other version.
+        let withdrawn = withdrawn.or(there.filter(|_| lost == Some(Lost::NotOffered)));
+        if let Some(withdrawal) = withdrawn {
+            let mut others = self.registries.offering(spec);
+            others.retain(|registry| !aside && *registry != package.registry);
+            let told = withdrawal.told(&package.registry);
+            let name = package.name;
+            return Err(RegistryError::Withdrawn { name, told, others }.into());
         }
-        Ok(self.registries.find_from(spec, &origins)?)
+        Err(match lost {
+            Some(lost) => Error::NoLongerOffered(self.without(&package, lost)?),
+            None => error.into(),
+        })
     }
 
     /// Refuses a package asked for that was withdrawn, unless it is there and nothing is to
@@ -375,15 +425,15 @@ impl Ferro {
                 _ => self.would_install(&what, flag == "--force ", asking),
             }
         });
+        let from = |registry: &str, called: &str| {
+            let what = format!("{registry}/{name}{version}");
+            format!("{told}. {}", from_another(flag, &[what], called))
+        };
         let reason = match other {
-            Some(other) => format!(
-                "{told}. `ferro install {flag}{other}/{name}{version}` installs the one of `{other}`, which is another package"
-            ),
+            Some(other) => from(other, &format!("`{other}`")),
             // Looked for in what is known of its packages: a refusal needs no network.
             None if flag.is_empty() && version.is_empty() && self.homebrew_knows(&name) => {
-                format!(
-                    "{told}. `ferro install homebrew/{name}` installs the one of Homebrew, which is another package"
-                )
+                from("homebrew", "Homebrew")
             }
             None => told,
         };
@@ -408,10 +458,8 @@ impl Ferro {
         };
         let origins = self.origins(spec.name.as_str())?;
         let by = self.registries.withdrawn_for(spec);
-        Ok(!others.is_empty()
-            || by
-                .iter()
-                .any(|(by, _)| *by == OFFICIAL_REGISTRY || origins.contains(*by)))
+        let has_a_say = |by: &str| by == OFFICIAL_REGISTRY || origins.contains(by);
+        Ok(!by.is_empty() && (!others.is_empty() || by.iter().any(|(by, _)| has_a_say(by))))
     }
 
     /// The registries that withdrew their own package of this name, when the one of `from`

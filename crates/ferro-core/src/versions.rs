@@ -15,7 +15,10 @@ impl Ferro {
     /// machine (which must be accepted, like any build).
     pub fn plan_side_by_side(&self, spec: &str) -> Result<Plan, Error> {
         let parsed = PackageSpec::parse(spec)?;
-        let named = parsed.registry.is_some();
+        // The user said which one, or has it.
+        let followed = |package: InstalledPackage| package.registry != "file";
+        let installed = self.db.installed(parsed.name.as_str())?;
+        let known = parsed.registry.is_some() || installed.is_some_and(followed);
         if parsed.version.is_none() {
             return Err(Error::NoVersion(spec.to_owned()));
         }
@@ -40,7 +43,7 @@ impl Ferro {
         if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
             return Err(Error::Policy { name, reason });
         }
-        let elsewhere = match named {
+        let elsewhere = match known {
             true => Vec::new(),
             false => self.withdrawn_elsewhere(&name, &registry),
         };

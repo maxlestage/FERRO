@@ -7,7 +7,7 @@ use ferro_config::{Color, Config};
 use ferro_core::{
     Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, Left, Official, Outdated, Plan,
     Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo,
-    TapUpdate, Verified,
+    TapUpdate, Unfollowed, Verified, WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -324,10 +324,7 @@ impl Output {
             self.done(&package.name, &detail);
         }
         if upgraded.is_empty() {
-            self.note(match plan.withdrawn.is_empty() {
-                true => "Everything is up to date.",
-                false => "Nothing to upgrade.",
-            });
+            self.note(up_to_date(&plan.withdrawn, &plan.unfollowed));
         } else {
             self.summary(upgraded.len(), "upgraded");
         }
@@ -356,6 +353,13 @@ impl Output {
         }
     }
 
+    /// The packages that get no newer version any more.
+    pub fn unfollowed(&self, unfollowed: &[Unfollowed]) {
+        for line in Unfollowed::lines(unfollowed) {
+            self.warning(&line);
+        }
+    }
+
     pub fn outdated(&self, outdated: &[Outdated]) {
         for package in outdated {
             let mut line = format!(
@@ -372,9 +376,6 @@ impl Output {
                 line.push_str(&format!("  {}", self.paint(YELLOW, "(withdrawn)")));
             }
             self.line(&line);
-        }
-        if outdated.is_empty() {
-            self.hint("Everything is up to date.");
         }
     }
 
@@ -973,6 +974,9 @@ impl Output {
                 "Withdrawn:",
                 format!("{}{here}", crate::withdrawn::row(withdrawal)),
             );
+        }
+        for line in Unfollowed::lines(info.unfollowed.as_slice()) {
+            row("Followed:", line);
         }
         if let Some(installed) = &info.installed {
             row(
@@ -1591,6 +1595,7 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
         })).collect::<Vec<_>>(),
         "up_to_date": plan.up_to_date,
         "withdrawn": plan.withdrawn,
+        "unfollowed": plan.unfollowed,
         "notes": plan.notes,
         "installed": installed,
     })
@@ -1605,15 +1610,42 @@ pub fn info_json(info: &Info) -> serde_json::Value {
         "binary": info.binary,
         "installed": info.installed,
         "withdrawn": info.withdrawn,
+        "unfollowed": info.unfollowed,
     })
+}
+
+/// When there is no newer version.
+pub fn up_to_date(withdrawn: &[WithdrawnPackage], unfollowed: &[Unfollowed]) -> &'static str {
+    match withdrawn.is_empty() && unfollowed.is_empty() {
+        true => "Everything is up to date.",
+        false => "Nothing to upgrade.",
+    }
+}
+
+/// The rows of `ferro outdated --json` for the packages that get nothing newer any more.
+pub fn unfollowed_json(unfollowed: &[Unfollowed], pins: &[(String, String, i64)]) -> Vec<Value> {
+    let rows = unfollowed.iter().map(|package| {
+        let pinned = pins.iter().find(|(name, ..)| *name == package.name);
+        json!({
+            "name": package.name,
+            "installed": package.version,
+            "available": null,
+            "registry": package.registry,
+            "pinned": pinned.map(|(_, version, _)| version),
+            "major": false,
+            "unfollowed": package,
+        })
+    });
+    rows.collect()
 }
 
 /// Where a package comes from, on one line.
 fn provenance(provenance: &ferro_core::Provenance) -> String {
     let signed = match &provenance.signed_by {
-        Some(key) => format!("signed by {}…", &key[..key.len().min(24)]),
-        None if provenance.registry == "official" => "built into ferro".to_owned(),
-        None => "unsigned".to_owned(),
+        Some(key) => format!(" (signed by {}…)", &key[..key.len().min(24)]),
+        // Built into ferro, or in a catalog that ferro verified.
+        None if provenance.registry == "official" => String::new(),
+        None => " (unsigned)".to_owned(),
     };
     let how = if provenance.built {
         "built from source"
@@ -1625,7 +1657,7 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
         None => String::new(),
     };
     format!(
-        "{} ({signed}), {how}, from {}{attested}",
+        "{}{signed}, {how}, from {}{attested}",
         provenance.registry, provenance.origin
     )
 }

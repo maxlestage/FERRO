@@ -1205,3 +1205,6 @@ fn update_says_when_the_keys_change() {
     assert_eq!(change.from.as_deref(), Some(&*root_public));
     assert_eq!(change.to.as_deref(), Some(&*next_public));
 }
+
+/// With what a registry gives nothing of any more, without a word.
+mod followed;

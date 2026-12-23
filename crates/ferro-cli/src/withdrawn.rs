@@ -4,13 +4,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ferro_core::{
-    Changes, Error, KeyChange, Outdated, Withdrawal, WithdrawalRequest, WithdrawalSeverity,
-    WithdrawnPackage, undo_withdrawal, withdraw_version,
+    Changes, Error, KeyChange, Outdated, Unfollowed, Withdrawal, WithdrawalRequest,
+    WithdrawalSeverity, WithdrawnPackage, undo_withdrawal, withdraw_version,
 };
 use ferro_model::InstalledPackage;
 use serde_json::{Value, json};
 
-use crate::output::Output;
+use crate::output::{Output, up_to_date};
 
 /// The most items said of a kind: `--json` has them all.
 const MOST: usize = 10;
@@ -91,7 +91,7 @@ pub fn withdraw(
 
 /// The rows of `ferro outdated --json`: what has a newer version, then what was withdrawn
 /// and has none.
-pub fn outdated_json(outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) -> Value {
+pub fn outdated_json(outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) -> Vec<Value> {
     let remedy = |name: &str| {
         let mut active = withdrawn.iter().filter(|w| !w.kept);
         active.find(|w| w.name == name).map(|w| w.remedy.clone())
@@ -117,7 +117,7 @@ pub fn outdated_json(outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) -> V
             "remedy": package.remedy,
         }));
     }
-    json!(rows)
+    rows
 }
 
 /// Those that are not among the packages that have a newer version.
@@ -129,10 +129,13 @@ fn stuck<'a>(
     withdrawn.iter().filter(move |w| !there(w))
 }
 
-pub fn outdated(out: &Output, outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) {
-    if withdrawn.is_empty() || !outdated.is_empty() {
-        out.outdated(outdated);
-    }
+pub fn outdated(
+    out: &Output,
+    outdated: &[Outdated],
+    withdrawn: &[WithdrawnPackage],
+    unfollowed: &[Unfollowed],
+) {
+    out.outdated(outdated);
     for package in stuck(withdrawn, outdated) {
         let kept = if package.kept { "  (kept beside)" } else { "" };
         out.line(&format!(
@@ -140,18 +143,17 @@ pub fn outdated(out: &Output, outdated: &[Outdated], withdrawn: &[WithdrawnPacka
             package.name, package.version
         ));
     }
+    if outdated.is_empty() {
+        out.hint(up_to_date(withdrawn, unfollowed));
+    }
     warn(out, withdrawn);
+    out.unfollowed(unfollowed);
 }
 
 /// Each installed version that was withdrawn: why, and what to do.
 pub fn warn(out: &Output, withdrawn: &[WithdrawnPackage]) {
     for package in withdrawn {
-        out.warning(&format!(
-            "{} {}: {}",
-            package.name,
-            package.version,
-            package.told()
-        ));
+        out.warning(&package.line());
     }
 }
 
