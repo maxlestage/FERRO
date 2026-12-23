@@ -83,10 +83,8 @@ impl Ferro {
             .with_isolation(isolation);
         let signed_by = self
             .registries
-            .verified()
-            .iter()
-            .find(|(n, _)| *n == step.registry)
-            .map(|(_, verified)| verified.key.clone());
+            .signer_of(&step.registry, &step.formula)
+            .map(|signer| signer.to_string());
         let attestation = self.attest(&step.formula, step.build, &downloader)?;
         let request = Request {
             formula: &step.formula,

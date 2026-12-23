@@ -980,6 +980,242 @@ fn registries_are_signed_and_verified() {
     );
 }
 
+/// A key delegated `tool` publishes, in `formulas/tool/`, formulas named otherwise.
+#[test]
+fn a_delegated_key_publishes_only_its_packages() {
+    let world = World::new();
+    let root = world.dir.path().join("root.key");
+    let team = world.dir.path().join("team.key");
+    let key = |file: &Path| {
+        let printed = world.ok(&["key", "generate", file.to_str().unwrap()]);
+        printed.lines().last().unwrap().to_owned()
+    };
+    let (root_public, team_public) = (key(&root), key(&team));
+    let (root, team_arg) = (root.to_str().unwrap(), team.to_str().unwrap());
+    // Two registries have `other`; in the first one, `tool` is delegated.
+    let publish = |registry: &str, name: &str, version: &str| {
+        publish_tool(
+            &world.server,
+            world.dir.path(),
+            registry,
+            name,
+            version,
+            &[],
+        )
+    };
+    publish("d", "tool", "1.0.0");
+    publish("d", "other", "1.0.0");
+    publish("e", "other", "1.0.0");
+    let d = world.dir.path().join("d");
+    let e = world.dir.path().join("e");
+    let (d_arg, e_arg) = (d.to_str().unwrap(), e.to_str().unwrap());
+    world.ok(&[
+        "tap",
+        "delegate",
+        d_arg,
+        "team",
+        "--to",
+        &team_public,
+        "--packages",
+        "tool",
+        "--key",
+        root,
+    ]);
+    world.ok(&[
+        "tap",
+        "sign",
+        d_arg,
+        "--key",
+        team_arg,
+        "--delegation",
+        "team",
+    ]);
+    world.ok(&["tap", "sign", e_arg, "--key", root]);
+    for (name, directory) in [("d", d_arg), ("e", e_arg)] {
+        world.ok(&["tap", "add", name, directory, "--key", &root_public]);
+    }
+    // A bundle made before: it names what the registry must have.
+    world.ok(&["install", "d/other"]);
+    let bundle = world.dir.path().join("before.toml");
+    world.ok(&["bundle", "export", bundle.to_str().unwrap()]);
+
+    // The attack: a newer `other`, a package of its own, and `tool` needing it.
+    let into = |name: &str, version: &str| {
+        let from = publish("elsewhere", name, version);
+        let file = format!("formulas/tool/{name}-{version}.toml");
+        std::fs::copy(from, d.join(&file)).unwrap();
+        file
+    };
+    let files = [into("other", "9.9.9"), into("evil", "1.0.0")];
+    publish_tool(
+        &world.server,
+        world.dir.path(),
+        "d",
+        "tool",
+        "2.0.0",
+        &["evil"],
+    );
+    let mut listed: Vec<&str> = files.iter().map(String::as_str).collect();
+    listed.push("formulas/tool/tool-2.0.0.toml");
+    ferro_testkit::sign_by_hand(&d, "team", &team, &listed);
+
+    let refused = world.fails(&[
+        "tap",
+        "sign",
+        d_arg,
+        "--key",
+        team_arg,
+        "--delegation",
+        "team",
+    ]);
+    assert!(
+        refused.contains("2 formulas are not valid, nothing was written")
+            && refused.contains(
+                "other-9.9.9.toml is the formula of `other`: it belongs in formulas/other/"
+            ),
+        "{refused}"
+    );
+
+    // The registry verifies, and is used without them.
+    world.ok(&["tap", "verify", "d"]);
+    for name in ["evil", "d/evil"] {
+        let refused = world.fails(&["install", name]);
+        assert!(refused.contains("no package named `evil`"), "{refused}");
+    }
+    let info = world.json(&["tap", "info", "d"]);
+    assert_eq!(info["formulas"], 3, "{info}");
+    let warnings = info["warnings"].to_string();
+    assert!(
+        warnings.contains(
+            "other-9.9.9.toml is not used: it is the formula of `other` in the directory of `tool`"
+        ) && warnings.contains("evil-1.0.0.toml is not used"),
+        "{warnings}"
+    );
+    let said = text(&world.ferro(&["outdated"]).stderr);
+    assert!(
+        said.contains("Its maintainer has to move it to formulas/other/ and sign again"),
+        "{said}"
+    );
+    let update = world.json(&["update", "d"]);
+    assert_eq!(update[0]["formulas"], 3, "{update}");
+
+    for beside in [&[][..], &["--side-by-side"]] {
+        let refused = world.fails(&[&["install", "d/other@9.9.9"], beside].concat());
+        assert!(refused.contains("no version matching `9.9.9`"), "{refused}");
+    }
+    assert!(world.fails(&["install", "d/tool@2"]).contains("evil"));
+    assert!(world.fails(&["info", "evil"]).contains("evil"));
+    let found = world.json(&["search", "other"]);
+    assert_eq!(found[0]["name"], "other");
+    assert!(!found.to_string().contains("9.9.9"), "{found}");
+    assert_eq!(world.json(&["search", "evil"]).as_array().unwrap().len(), 0);
+    // `other` is still the one of the registry's keys, for an upgrade, for the user who
+    // has to choose, and for a bundle.
+    world.ok(&["upgrade"]);
+    assert_eq!(world.run_installed("other"), "other 1.0.0");
+    world.ok(&["uninstall", "other"]);
+    let refused = world.fails(&["install", "other"]);
+    assert!(refused.contains("several registries"), "{refused}");
+    world.ok(&["install", "d/other"]);
+    assert_eq!(world.run_installed("other"), "other 1.0.0");
+    let forged = std::fs::read_to_string(&bundle)
+        .unwrap()
+        .replace("\"1.0.0\"", "\"9.9.9\"");
+    std::fs::write(&bundle, forged).unwrap();
+    let refused = world.fails(&["bundle", "import", bundle.to_str().unwrap()]);
+    assert!(refused.contains("no such version"), "{refused}");
+    // And what is delegated is installed, under the delegated key.
+    world.ok(&["install", "d/tool@1"]);
+    assert_eq!(world.run_installed("tool"), "tool 1.0.0");
+    let audit = world.json(&["audit", "tool"]).to_string();
+    assert!(
+        audit.contains(&format!(
+            "{team_public} (delegation `team` of {root_public})"
+        )),
+        "{audit}"
+    );
+
+    // Without a key, or without a delegation, there is nothing to get round: used as it
+    // always was.
+    for signed in [false, true] {
+        let (registry, name) = if signed {
+            ("whole", "odd2")
+        } else {
+            ("plain", "odd")
+        };
+        let odd = publish("elsewhere", name, "1.0.0");
+        let directory = world.dir.path().join(registry);
+        std::fs::create_dir_all(directory.join("formulas/box")).unwrap();
+        std::fs::copy(odd, directory.join("formulas/box/odd.toml")).unwrap();
+        let directory = directory.to_str().unwrap();
+        let mut add = vec!["tap", "add", registry, directory];
+        if signed {
+            let output = world.ferro(&["tap", "sign", directory, "--key", root]);
+            assert!(output.status.success());
+            let said = text(&output.stderr);
+            assert!(
+                said.contains("formulas/box/odd.toml is the formula of `odd2`: it belongs in formulas/odd2/. It is used as long as the registry delegates no package"),
+                "{said}"
+            );
+            add.extend(["--key", &root_public]);
+        }
+        world.ok(&add);
+        let output = world.ferro(&["install", name]);
+        assert!(output.status.success());
+        assert!(!text(&output.stderr).contains("odd.toml"));
+        assert_eq!(world.run_installed(name), format!("{name} 1.0.0"));
+        assert_eq!(world.json(&["update", registry])[0]["formulas"], 1);
+        let info = world.json(&["tap", "info", registry]);
+        assert_eq!(info["formulas"], 1, "{info}");
+        assert_eq!(info["warnings"].as_array().unwrap().len(), 0, "{info}");
+        assert_eq!(
+            world.json(&["audit", name])[0]["notes"],
+            serde_json::json!([])
+        );
+    }
+}
+
+/// A delegation to two keys that both have to sign: the second one adds its signature.
+#[test]
+fn a_delegation_is_signed_with_several_keys() {
+    let world = World::new();
+    let file = |name: &str| world.dir.path().join(format!("{name}.key"));
+    let files = ["root", "ana", "bob"].map(file);
+    let [root, ana, bob] = files.each_ref().map(|file| file.to_str().unwrap());
+    let [root_public, ana_public, bob_public] = [root, ana, bob].map(|file| {
+        let printed = world.ok(&["key", "generate", file]);
+        printed.lines().last().unwrap().to_owned()
+    });
+    publish_tool(&world.server, world.dir.path(), "d", "libz", "1.0.0", &[]);
+    let directory = world.dir.path().join("d");
+    let d = directory.to_str().unwrap();
+    let mut delegate = vec!["tap", "delegate", d, "team", "--packages", "lib*"];
+    delegate.extend(["--to", &ana_public, "--to", &bob_public, "--threshold", "2"]);
+    delegate.extend(["--key", root]);
+    world.ok(&delegate);
+    let sign = ["tap", "sign", d, "--delegation", "team", "--key"];
+    world.ok(&[&sign[..], &[ana]].concat());
+    let add = ["tap", "add", "d", d, "--key", &root_public];
+    let refused = world.fails(&add);
+    assert!(refused.contains("1 of the keys"), "{refused}");
+
+    let manifest = directory.join("delegations/team.toml");
+    let before = std::fs::read_to_string(&manifest).unwrap();
+    let signed = world.ok(&[&sign[..], &[bob, "--add"]].concat());
+    assert!(
+        signed.contains(&bob_public) && signed.contains("version 1"),
+        "{signed}"
+    );
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), before);
+    world.ok(&add);
+    world.ok(&["install", "libz"]);
+    assert_eq!(world.run_installed("libz"), "libz 1.0.0");
+    // Once each, and only the keys it is delegated to.
+    for key in [bob, root] {
+        world.fails(&[&sign[..], &[key, "--add"]].concat());
+    }
+}
+
 #[test]
 fn audit_checks_installed_files() {
     let world = World::new();
@@ -1265,6 +1501,44 @@ fn formulas_are_written_checked_and_digested() {
     let json = world.json(&["formula", "check", file_arg]);
     assert_eq!(json[0]["valid"], true);
     assert_eq!(json[0]["platforms"].as_array().unwrap().len(), 4);
+
+    // In a registry, its directory is the name of the package.
+    let formulas = world.dir.path().join("formulas");
+    for name in ["tool", "other"] {
+        std::fs::create_dir_all(formulas.join(name)).unwrap();
+        std::fs::copy(&file, formulas.join(name).join("tool.toml")).unwrap();
+    }
+    // It has to be once the registry delegates packages, and is said before.
+    let output = world.ferro_in(&formulas, &["formula", "check", "other/tool.toml"]);
+    assert!(output.status.success());
+    assert!(text(&output.stdout).contains("tool 1.2.0 is valid"));
+    let said = text(&output.stderr);
+    assert!(
+        said.contains(
+            "it belongs in formulas/tool/. It is used as long as the registry delegates no package"
+        ),
+        "{said}"
+    );
+    std::fs::write(
+        world.dir.path().join("ferro-registry.toml"),
+        "schema = 1\nversion = 1\nsigned_at = \"\"\nexpires = \"\"\n[[delegation]]\nname = \"team\"\nkey = \"\"\npackages = [\"lib*\"]\n",
+    )
+    .unwrap();
+    world.ok_in(&formulas, &["formula", "check", "tool/tool.toml"]);
+    world.ok_in(&formulas.join("tool"), &["formula", "check", "tool.toml"]);
+    for (directory, named) in [
+        (&formulas, "other/tool.toml"),
+        (&formulas, "tool/../other/tool.toml"),
+        (&formulas.join("other"), "tool.toml"),
+    ] {
+        let output = world.ferro_in(directory, &["formula", "check", named]);
+        assert_eq!(output.status.code(), Some(1), "{named}");
+        let printed = text(&output.stdout);
+        assert!(
+            printed.contains("is the formula of `tool`: it belongs in formulas/tool/"),
+            "{printed}"
+        );
+    }
 }
 
 #[test]

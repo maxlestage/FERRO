@@ -277,6 +277,13 @@ impl Ferro {
                         ))
                     })?,
             };
+            let found = &formula.package;
+            if (&found.name, &found.version) != (&package.name, &package.version) {
+                return Err(changed(format!(
+                    "the formula it holds is that of {} {}",
+                    found.name, found.version
+                )));
+            }
             if formula_digest(&formula) != package.formula_sha256 {
                 return Err(changed(format!(
                     "its formula in `{}` is not the one exported (another SHA-256): the environment would not be the same",

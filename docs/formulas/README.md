@@ -229,6 +229,12 @@ ferro tap add community https://github.com/example/ferro-registry.git
 the newest that matches is used. When two registries have a package of the same name,
 FERRO asks you to choose: `ferro install community/tool`.
 
+`<package>` is the `package.name` of the formula, letter for letter. A signed registry that
+[delegates](#delegations) packages is used without the formulas that are in the directory of
+another package, and `ferro formula check` refuses them; in the other registries they are
+used, and `check` points them out. Files in other places than
+`formulas/<package>/<file>.toml` are not read.
+
 ## Signed registries
 
 A registry is signed with `ferro tap sign <directory> --key <file>`, which writes two
@@ -249,7 +255,13 @@ sha256 = "<the SHA-256 of the file>"
 
 and `ferro-registry.sig`, the Ed25519 signature of `ferro-registry.toml` exactly as
 it is written (128 hexadecimal characters). Every file under `formulas/` is listed;
-links are refused. Files outside `formulas/` (a README, the CI) are not covered.
+links are refused. Files outside `formulas/` (a README, the CI) are not covered. The
+version goes from 1 to 9223372036854775807; another one is refused.
+
+`tap sign` and `tap delegate`, `--add` included, first read the formulas about to be
+signed. They list all that is wrong and write nothing when a formula is not valid, has the
+version of another one of the same package or, in a registry that delegates packages, is
+not in the directory of its name. Without a delegation, the last case is a warning.
 
 Since each formula carries the SHA-256 of its artifacts, the signature covers the
 artifacts too: a signed registry says who published the formulas and, through them,
@@ -265,6 +277,12 @@ key` changes the keys they trust.
 The keys of a registry can delegate some packages to another key, as TUF's
 delegated targets do: a team signs its own packages, without the registry's keys,
 and can sign nothing else.
+
+The packages of a delegation are the directories under `formulas/`: with `tool`, the team
+signs what is in `formulas/tool/`. Since FERRO 0.40.1 a formula there named otherwise is
+not used, whoever signed it. **FERRO 0.40.0 and earlier did not compare the two**: they
+install a formula of any name from there, and credit it to the registry's keys. See
+[what a delegated key can do](../security/README.md#what-a-delegated-key-can-do).
 
 ```toml
 # in ferro-registry.toml, signed by the registry's keys

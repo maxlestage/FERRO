@@ -8,8 +8,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use ferro_model::{InstalledFile, InstalledPackage};
-use ferro_registry::OFFICIAL_REGISTRY;
+use ferro_model::{InstalledFile, InstalledPackage, Version, parse_version};
+use ferro_registry::{OFFICIAL_REGISTRY, Verified};
 use serde::Serialize;
 
 use crate::{Error, Ferro, Status};
@@ -305,36 +305,56 @@ impl Ferro {
         } else if registry != OFFICIAL_REGISTRY {
             let tap = self.db.tap(registry)?;
             let present = tap.is_some() || self.paths.registries().join(registry).is_dir();
-            let verified = self
-                .registries
-                .verified()
-                .iter()
-                .any(|(name, _)| name == registry);
+            // A registry that verifies says more than the key recorded, which may have been
+            // replaced since, or is not known (after a rollback, or from a bundle).
+            let verified = self.verified(registry);
+            let offer = verified.map(|verified| self.offer(package, verified.delegates()));
             let key = tap.and_then(|tap| tap.key);
-            match &package.signed_by {
+            match (&package.signed_by, offer) {
                 _ if !present => warn(
                     &mut audit,
                     format!("its registry `{registry}` was removed: it is no longer upgraded"),
                 ),
-                Some(signed) if !signed_with_trusted_keys(signed, key.as_deref()) => warn(
+                (_, Some(Offer::Same)) => {}
+                (_, Some(Offer::Not { problem, remedy })) => warn(
+                    &mut audit,
+                    format!("its registry `{registry}` {problem}: {remedy}"),
+                ),
+                (Some(signed), _) if !signed_with_trusted_keys(signed, key.as_deref()) => warn(
                     &mut audit,
                     format!(
                         "its registry `{registry}` is no longer trusted with the key it was signed with"
                     ),
                 ),
-                Some(_) if !verified => warn(
+                (Some(_), _) if verified.is_none() => warn(
                     &mut audit,
                     format!(
                         "its registry `{registry}` no longer verifies (`ferro tap verify {registry}`)"
                     ),
                 ),
-                None if self.config.security.require_signatures => warn(
+                (None, _) if self.config.security.require_signatures => warn(
                     &mut audit,
                     format!(
                         "installed from `{registry}`, which was not signed, while security.require_signatures is on"
                     ),
                 ),
                 _ => {}
+            }
+        }
+        // The versions kept beside it, where another key could have published them.
+        for kept in self.db.kept_versions(&package.name)? {
+            if self
+                .verified(&kept.registry)
+                .is_some_and(Verified::delegates)
+                && let Offer::Not { problem, .. } = self.offer(&kept, true)
+            {
+                let (name, version, registry) = (&kept.name, &kept.version, &kept.registry);
+                warn(
+                    &mut audit,
+                    format!(
+                        "{version}, kept beside it: its registry `{registry}` {problem}: `ferro uninstall {name}@{version}` removes it"
+                    ),
+                );
             }
         }
         if let Some(formula) = package
@@ -353,6 +373,99 @@ impl Ferro {
         }
         Ok(audit)
     }
+
+    /// The registry `name`, when it is signed and verified.
+    fn verified(&self, name: &str) -> Option<&Verified> {
+        let mut registries = self.registries.verified().iter();
+        registries.find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+
+    /// What the registry of a package, which is signed and verified, has today of it.
+    /// Whether it `delegates` packages tells what could have happened.
+    fn offer(&self, package: &InstalledPackage, delegates: bool) -> Offer {
+        let Ok(version) = parse_version(&package.version) else {
+            return Offer::Unsure;
+        };
+        let (name, registry) = (&package.name, &package.registry);
+        let or = if delegates {
+            format!(
+                ", or published in the directory of another package, maybe by a key that does not sign for `{name}` (FERRO 0.40.0 and earlier did not check)"
+            )
+        } else {
+            String::new()
+        };
+        // A pinned package is not replaced.
+        let unpin = if self.db.pinned(name).ok().flatten().is_some() {
+            format!("`ferro unpin {name}` then ")
+        } else {
+            String::new()
+        };
+        let offered: Vec<(Version, Option<&str>)> = self
+            .registries
+            .formulas()
+            .filter(|(registry, formula)| {
+                *registry == package.registry && formula.package.name == package.name
+            })
+            .filter_map(|(_, formula)| {
+                let digest = if package.built {
+                    formula.source.as_ref().and_then(|s| s.sha256.as_deref())
+                } else {
+                    formula.binary_for(self.platform).map(|b| b.sha256.as_str())
+                };
+                Some((parse_version(&formula.package.version).ok()?, digest))
+            })
+            .collect();
+        if offered.is_empty() {
+            return Offer::Not {
+                problem: format!("no longer has this package: withdrawn{or}"),
+                remedy: format!("`ferro uninstall {name}` removes it"),
+            };
+        }
+        if offered.iter().all(|(v, _)| *v < version) {
+            return Offer::Not {
+                problem: format!("no longer has this version, and none after it: withdrawn{or}"),
+                remedy: format!(
+                    "{unpin}`ferro install --force {registry}/{name}` puts back the latest it has"
+                ),
+            };
+        }
+        let mut digests = offered.iter().filter(|(v, _)| *v == version).map(|o| o.1);
+        let is_same = |digest: &str| digest.eq_ignore_ascii_case(&package.sha256);
+        if digests.clone().any(|digest| digest.is_some_and(is_same)) {
+            Offer::Same
+        } else if digests.clone().next().is_none() {
+            // Only later ones: out of date. Where a key signs for some packages only, one it
+            // had no right to publish would look the same.
+            if !delegates {
+                return Offer::Unsure;
+            }
+            Offer::Not {
+                problem: "no longer offers this version, so nothing shows today who may sign it"
+                    .to_owned(),
+                remedy: format!("{unpin}`ferro upgrade {name}` puts a verified one in place"),
+            }
+        } else if digests.all(|digest| digest.is_some()) {
+            Offer::Not {
+                problem: format!(
+                    "gives another artifact for this version: published again since{or}"
+                ),
+                remedy: format!("{unpin}`ferro install --force {registry}/{name}` replaces it"),
+            }
+        } else {
+            Offer::Unsure
+        }
+    }
+}
+
+/// What a registry has of an installed package.
+enum Offer {
+    /// This very version, with the same artifact.
+    Same,
+    /// Only a later version (when nothing is delegated), or this one with an artifact that cannot be compared (it is
+    /// no longer installed the same way).
+    Unsure,
+    /// Neither: why, and the command that remedies.
+    Not { problem: String, remedy: String },
 }
 
 /// The files present that are not in the list.

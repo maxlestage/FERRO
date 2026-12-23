@@ -102,7 +102,6 @@ impl Ferro {
     }
 
     fn describe(&self, tap: Tap) -> Result<TapInfo, Error> {
-        let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name));
         let signature = tap.key.as_ref().map(|key| match self.check(&tap) {
             Ok(verified) => SignatureStatus::Valid(verified),
             Err(error) => SignatureStatus::Invalid {
@@ -110,6 +109,8 @@ impl Ferro {
                 problem: error.to_string(),
             },
         });
+        let delegates = matches!(&signature, Some(SignatureStatus::Valid(v)) if v.delegates());
+        let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name), delegates);
         // A registry whose signature fails is not used: none of its formulas are.
         let usable = !matches!(signature, Some(SignatureStatus::Invalid { .. }))
             && (tap.key.is_some() || !self.config.security.require_signatures);
@@ -291,7 +292,7 @@ impl Ferro {
             .tap(name)?
             .ok_or_else(|| Error::UnknownTap(name.to_owned()))?;
         let verified = self.check(&tap)?;
-        self.db.saw_tap_version(name, verified.version)?;
+        self.saw(name, &verified)?;
         Ok(verified)
     }
 
@@ -445,47 +446,62 @@ impl Ferro {
     fn refresh(&self, tap: &Tap) -> Result<usize, Error> {
         let destination = self.tap_dir(&tap.name);
         let key = tap.key.as_deref().map(key_set).transpose()?;
+        let verified;
         if tap.kind != TapKind::Local {
             let staging = self.fetch(&tap.name, tap.kind, &tap.source)?;
             // A signed registry is replaced only by a newer copy that verifies.
-            if let Some(key) = &key {
-                let seen = self.db.delegation_versions(&tap.name)?;
-                match verify(&tap.name, &staging, key, tap.signed_version, &seen) {
-                    Ok(verified) => self.saw(&tap.name, &verified)?,
-                    Err(error) => {
-                        let _ = fs::remove_dir_all(&staging);
-                        return Err(error);
+            verified = match &key {
+                Some(key) => {
+                    let seen = self.db.delegation_versions(&tap.name)?;
+                    match verify(&tap.name, &staging, key, tap.signed_version, &seen) {
+                        Ok(verified) => Some(verified),
+                        Err(error) => {
+                            let _ = fs::remove_dir_all(&staging);
+                            return Err(error);
+                        }
                     }
                 }
-            }
+                None => None,
+            };
             // The old version steps aside, the new one takes its place, then the old
             // one goes: there is always a whole registry in place.
             let previous = self.paths.tmp().join(format!("tap-{}-previous", tap.name));
             let _ = fs::remove_dir_all(&previous);
             if ferro_platform::exchange(&staging, &destination).is_ok() {
                 let _ = fs::remove_dir_all(&staging);
-                self.db.touch_tap(&tap.name)?;
-                return Ok(read_registry(&destination).0.len());
+            } else {
+                if destination.exists() {
+                    fs::rename(&destination, &previous).map_err(|e| io("move", &destination, e))?;
+                }
+                if let Err(error) = fs::rename(&staging, &destination) {
+                    let _ = fs::rename(&previous, &destination);
+                    return Err(io("install", &destination, error));
+                }
+                let _ = fs::remove_dir_all(&previous);
             }
-            if destination.exists() {
-                fs::rename(&destination, &previous).map_err(|e| io("move", &destination, e))?;
-            }
-            if let Err(error) = fs::rename(&staging, &destination) {
-                let _ = fs::rename(&previous, &destination);
-                return Err(io("install", &destination, error));
-            }
-            let _ = fs::remove_dir_all(&previous);
+            let registries = self.paths.registries();
+            ferro_platform::flush_alone([&*registries])
+                .map_err(|e| io("write to the disk", &registries, e))?;
         } else if !is_registry(&destination) {
             return Err(Error::NotARegistry {
                 origin: tap.source.clone(),
             });
         } else if let Some(key) = &key {
             let seen = self.db.delegation_versions(&tap.name)?;
-            let verified = verify(&tap.name, &destination, key, tap.signed_version, &seen)?;
-            self.saw(&tap.name, &verified)?;
+            let found = verify(&tap.name, &destination, key, tap.signed_version, &seen)?;
+            verified = Some(found);
+        } else {
+            verified = None;
+        }
+        // Once the copy is in place: an interruption before would leave the one of before,
+        // older than what was seen, and no longer used. One after is made up for when the
+        // registries are read.
+        if let Some(verified) = &verified {
+            self.saw(&tap.name, verified)?;
         }
         self.db.touch_tap(&tap.name)?;
-        Ok(read_registry(&destination).0.len())
+        let delegates = verified.is_some_and(|verified| verified.delegates());
+        Ok(read_registry(&destination, delegates).0.len())
     }
 
     /// Fetches a Git or archive registry into a staging directory, and checks it.

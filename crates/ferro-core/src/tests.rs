@@ -2197,6 +2197,337 @@ fn delegated_packages_are_trusted_through_the_root_keys() {
     assert!(error.contains("older than version 2"), "{error}");
 }
 
+/// A registry `mine` in the test's directory whose `lib*` packages are delegated to `team`,
+/// with `tool` and `libz` 1.0.0. Its directory, the keys and their public parts.
+fn delegated_registry(world: &World) -> (PathBuf, [PathBuf; 2], [String; 2]) {
+    let keys = ["root.key", "team.key"].map(|name| world.dir.path().join(name));
+    let public = [0, 1].map(|i: usize| generate_key(&keys[i]).unwrap().to_string());
+    let directory = world.dir.path().join("mine");
+    for name in ["tool", "libz"] {
+        publish_mine(world, name, "1.0.0");
+    }
+    let lib = ["lib*".to_owned()];
+    let to = Some(public[1].as_str());
+    delegate_registry(&directory, &keys[0], "team", to, &lib, None, 30).unwrap();
+    sign_delegation(&directory, &keys[1], "team", 30).unwrap();
+    (directory, keys, public)
+}
+
+fn publish_mine(world: &World, name: &str, version: &str) -> PathBuf {
+    publish_tool(&world.server, world.dir.path(), "mine", name, version, &[])
+}
+
+#[test]
+fn a_version_beside_records_the_delegated_key() {
+    let world = World::new();
+    let (directory, [_, team], [root_public, team_public]) = delegated_registry(&world);
+    publish_mine(&world, "libz", "2.0.0");
+    sign_delegation(&directory, &team, "team", 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    install(&mut ferro, &["libz"], InstallOptions::default()).unwrap();
+    let plan = ferro.plan_side_by_side("libz@1.0.0").unwrap();
+    let beside = ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+    assert_eq!(
+        beside.signed_by.unwrap(),
+        format!("{team_public} (delegation `team` of {root_public})")
+    );
+}
+
+#[test]
+fn checking_a_registry_notes_its_delegated_versions() {
+    let world = World::new();
+    let (directory, [_, team], [root_public, _]) = delegated_registry(&world);
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    assert_eq!(ferro.db.delegation_versions("mine").unwrap()["team"], 1);
+    sign_delegation(&directory, &team, "team", 30).unwrap();
+    ferro.tap_verify("mine").unwrap();
+    assert_eq!(ferro.db.delegation_versions("mine").unwrap()["team"], 2);
+}
+
+/// Stopped or failing before the new copy of a registry is in place, FERRO goes on with
+/// the one it has; stopped right after, with the new one.
+#[test]
+fn a_refresh_that_stops_leaves_a_registry_that_is_used() {
+    let world = World::new();
+    let key_file = world.dir.path().join("signing.key");
+    let public = generate_key(&key_file).unwrap().to_string();
+    let formula = |version: &str| served_formula(&world, "tool", version);
+    let (v1, v2) = (formula("1.0.0"), formula("2.0.0"));
+    let first = signed_archive(&world, &key_file, "v1", &[("tool/1.toml", v1.clone())]);
+    let both = [("tool/1.toml", v1), ("tool/2.toml", v2)];
+    let second = signed_archive(&world, &key_file, "v2", &both);
+    let url = world.server.serve("/registry.tar.gz", first);
+    let mut ferro = world.ferro();
+    ferro.tap_add("community", &url, Some(&public)).unwrap();
+    let seen = |ferro: &Ferro| ferro.db.tap("community").unwrap().unwrap().signed_version;
+
+    // The copy cannot be put in place.
+    world.server.serve("/registry.tar.gz", second);
+    let registries = ferro.paths().registries();
+    let aside = world.dir.path().join("aside");
+    std::fs::rename(&registries, &aside).unwrap();
+    let report = ferro.update(Some("community")).unwrap();
+    assert!(report[0].error.is_some(), "{report:?}");
+    assert_eq!(seen(&ferro), 1);
+    std::fs::rename(&aside, &registries).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    assert_eq!(package_names(&ferro, "community").len(), 1);
+    drop(ferro);
+
+    // It is in place, and its version is not recorded.
+    let new = world.dir.path().join("signed-v2");
+    std::fs::remove_dir_all(registries.join("community")).unwrap();
+    std::fs::rename(new, registries.join("community")).unwrap();
+    let ferro = world.ferro();
+    assert_eq!(package_names(&ferro, "community").len(), 2);
+    assert_eq!(seen(&ferro), 2);
+}
+
+#[test]
+fn an_audit_finds_what_its_signed_registry_does_not_offer() {
+    let world = World::new();
+    let (directory, [root, _], [root_public, _]) = delegated_registry(&world);
+    for version in ["1.0.0", "2.0.0", "9.9.9"] {
+        publish_mine(&world, "other", version);
+    }
+    sign_registry(&directory, &root, 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    install(&mut ferro, &["other", "tool"], InstallOptions::default()).unwrap();
+    drop(ferro);
+    let note = |name: &str| -> Option<String> {
+        let audit = world.ferro().audit(&[name.to_owned()]).unwrap().remove(0);
+        assert_eq!(audit.status == Status::Ok, audit.notes.is_empty());
+        audit.notes.first().cloned()
+    };
+    let other = |version: &str| directory.join(format!("formulas/other/other-{version}.toml"));
+    assert_eq!(note("other"), None);
+
+    // What was put among the formulas of `tool` is no longer used. The registry delegates:
+    // a key that does not sign for `other` may have published it.
+    let or = ", or published in the directory of another package, maybe by a key that does not sign for `other` (FERRO 0.40.0 and earlier did not check)";
+    let gone = |or: &str| {
+        format!(
+            "its registry `mine` no longer has this package: withdrawn{or}: `ferro uninstall other` removes it"
+        )
+    };
+    let older = |or: &str| {
+        format!(
+            "its registry `mine` no longer has this version, and none after it: withdrawn{or}: `ferro install --force mine/other` puts back the latest it has"
+        )
+    };
+    let another = |or: &str| {
+        format!(
+            "its registry `mine` gives another artifact for this version: published again since{or}: `ferro install --force mine/other` replaces it"
+        )
+    };
+    std::fs::remove_file(other("9.9.9")).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(note("other"), Some(older(or)));
+    // Removed, then put back from the formula FERRO kept: said again.
+    let mut ferro = world.ferro();
+    ferro.uninstall("other", false).unwrap();
+    let rollback = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&rollback, &mut Silent).unwrap();
+    assert_eq!(ferro.installed("other").unwrap().unwrap().signed_by, None);
+    drop(ferro);
+    assert_eq!(note("other"), Some(older(or)));
+    std::fs::remove_dir_all(directory.join("formulas/other")).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(note("other"), Some(gone(or)));
+
+    // The same version with another artifact.
+    let file = publish_mine(&world, "other", "9.9.9");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let digest = ferro_testkit::sha256(&ferro_testkit::tool_archive("other", "9.9.9"));
+    std::fs::write(&file, text.replace(&digest, &"0".repeat(64))).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(note("other"), Some(another(or)));
+
+    // Only a later one: nothing shows who may sign the one installed, pinned or not.
+    let later = publish_mine(&world, "other", "10.0.0");
+    std::fs::remove_file(&file).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    let only_later = |unpin: &str| {
+        format!(
+            "its registry `mine` no longer offers this version, so nothing shows today who may sign it: {unpin}`ferro upgrade other` puts a verified one in place"
+        )
+    };
+    assert_eq!(note("other"), Some(only_later("")));
+    world.ferro().pin("other").unwrap();
+    assert_eq!(note("other"), Some(only_later("`ferro unpin other` then ")));
+    world.ferro().unpin("other").unwrap();
+    assert_eq!(note("tool"), None);
+
+    // Nothing is delegated any more: no other key could have published it.
+    let team = "team";
+    delegate_registry(&directory, &root, team, None, &[], None, 30).unwrap();
+    // Only a later one: it is out of date, and nothing is wrong.
+    assert_eq!(note("other"), None);
+    std::fs::remove_file(&later).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(note("other"), Some(gone("")));
+    std::fs::write(&file, text.replace(&digest, &"0".repeat(64))).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(note("other"), Some(another("")));
+    std::fs::remove_file(&file).unwrap();
+    publish_mine(&world, "other", "1.0.0");
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(note("other"), Some(older("")));
+
+    // The command it gives remedies.
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut world.ferro(), &["mine/other"], force).unwrap();
+    let ferro = world.ferro();
+    assert_eq!(ferro.installed("other").unwrap().unwrap().version, "1.0.0");
+    assert_eq!(note("other"), None);
+}
+
+/// The keys of a registry are replaced: what it offers today is asked before the key that
+/// signed what is installed.
+#[test]
+fn an_audit_after_a_rotation_asks_the_registry_first() {
+    let world = World::new();
+    let (directory, [root, team], [root_public, _]) = delegated_registry(&world);
+    for name in ["gone", "later"] {
+        publish_mine(&world, name, "1.0.0");
+    }
+    sign_registry(&directory, &root, 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    let names = ["gone", "later", "libz", "tool"];
+    install(&mut ferro, &names, InstallOptions::default()).unwrap();
+
+    let new = world.dir.path().join("new.key");
+    let public = generate_key(&new).unwrap().to_string();
+    rotate_registry(&directory, &root, &public).unwrap();
+    cosign_rotation(&directory, &new).unwrap();
+    for name in ["gone", "later"] {
+        std::fs::remove_dir_all(directory.join("formulas").join(name)).unwrap();
+    }
+    publish_mine(&world, "later", "2.0.0");
+    sign_registry(&directory, &new, 30).unwrap();
+    sign_delegation(&directory, &team, "team", 30).unwrap();
+    let report = ferro.update(Some("mine")).unwrap();
+    assert_eq!(report[0].error, None);
+    assert_eq!(ferro.db.tap("mine").unwrap().unwrap().key, Some(public));
+    let audits = ferro.audit(&names.map(str::to_owned)).unwrap();
+    let notes: Vec<&[String]> = audits.iter().map(|audit| &audit.notes[..]).collect();
+    assert!(
+        notes[0][0].contains("no longer has this package"),
+        "{notes:?}"
+    );
+    assert!(
+        notes[1][0].contains("no longer offers this version"),
+        "{notes:?}"
+    );
+    assert!(notes[2].is_empty() && notes[3].is_empty(), "{notes:?}");
+
+    // Without a delegation, an old version is out of date only: the key is what is said.
+    delegate_registry(&directory, &new, "team", None, &[], None, 30).unwrap();
+    let audits = world.ferro().audit(&["later".to_owned()]).unwrap();
+    assert!(
+        audits[0].notes[0].contains("no longer trusted with the key"),
+        "{audits:?}"
+    );
+}
+
+/// A version kept beside the one in use can have been published by a key that had no right
+/// to, too.
+#[test]
+fn an_audit_looks_at_the_versions_kept_beside() {
+    let world = World::new();
+    let (directory, [root, _], [root_public, _]) = delegated_registry(&world);
+    let first = directory.join("formulas/tool/tool-1.0.0.toml");
+    publish_mine(&world, "tool", "2.0.0");
+    sign_registry(&directory, &root, 30).unwrap();
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let plan = ferro.plan_side_by_side("tool@1.0.0").unwrap();
+    ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+    drop(ferro);
+    let notes = || world.ferro().audit(&[]).unwrap().remove(0).notes;
+    assert_eq!(notes(), [""; 0]);
+    std::fs::remove_file(first).unwrap();
+    sign_registry(&directory, &root, 30).unwrap();
+    assert_eq!(
+        notes(),
+        [
+            "1.0.0, kept beside it: its registry `mine` no longer offers this version, so nothing shows today who may sign it: `ferro uninstall tool@1.0.0` removes it"
+        ]
+    );
+    // Nothing is delegated: an old version is one that was kept, and that is all.
+    delegate_registry(&directory, &root, "team", None, &[], None, 30).unwrap();
+    assert_eq!(notes(), [""; 0]);
+}
+
+/// A bundle can hold formulas, and say they are from a signed registry: nothing is
+/// credited to the keys of that registry but what it has.
+#[test]
+fn a_bundle_does_not_borrow_the_keys_of_a_registry() {
+    let world = World::new();
+    let (directory, _, [root_public, _]) = delegated_registry(&world);
+    let mut ferro = world.ferro();
+    ferro
+        .tap_add("mine", directory.to_str().unwrap(), Some(&root_public))
+        .unwrap();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let mut bundle = ferro.bundle_export().unwrap();
+    ferro.uninstall("tool", false).unwrap();
+
+    // The formula of the registry, held by the bundle: signed by its keys.
+    let held = |name: &str, version: &str| {
+        ferro_formula::parse(&served_formula(&world, name, version), name).unwrap()
+    };
+    let hold = |bundle: &mut Bundle, formula: &Formula| {
+        bundle.packages[0].formula = Some(ferro_formula::to_toml(formula));
+        bundle.packages[0].formula_sha256 = bundle::formula_digest(formula);
+    };
+    let own = directory.join("formulas/tool/tool-1.0.0.toml");
+    hold(&mut bundle, &ferro_formula::load(&own).unwrap());
+    ferro.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    let signed_by = |ferro: &Ferro| ferro.installed("tool").unwrap().unwrap().signed_by;
+    assert_eq!(signed_by(&ferro), Some(root_public));
+    ferro.uninstall("tool", false).unwrap();
+
+    // One of its own.
+    hold(&mut bundle, &held("tool", "7.0.0"));
+    "7.0.0".clone_into(&mut bundle.packages[0].version);
+    ferro.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    assert_eq!(signed_by(&ferro), None);
+    ferro.uninstall("tool", false).unwrap();
+
+    // One of another package, or version, than it says.
+    for (name, version) in [("other", "7.0.0"), ("tool", "8.0.0")] {
+        hold(&mut bundle, &held(name, version));
+        let error = ferro
+            .bundle_sync(&bundle, false, &mut Silent)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("is that of {name} {version}")),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn profiles_are_saved_made_current_and_removed() {
     let world = World::new();
