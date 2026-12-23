@@ -101,7 +101,7 @@ jobs:
           $ferro version
           # Every official package, built from source where it has no binary for
           # this platform (the build logs are shown if one fails).
-          packages=$(ls registry/official/formulas)
+          packages=$(printf '%s\n' registry/official/formulas/*/*.toml | cut -d / -f 4 | sort -u)
           # On failure: the end of the build logs.
           FERRO_HOMEBREW=0 $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
       # The test commands of each formula, with the installed commands: FERRO's own
@@ -142,7 +142,7 @@ jobs:
         run: |
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           ferro="./target/$TARGET/release/ferro"
-          packages=$(ls registry/official/formulas)
+          packages=$(printf '%s\n' registry/official/formulas/*/*.toml | cut -d / -f 4 | sort -u)
           $ferro audit
           $ferro watch --once
           $ferro conflict
