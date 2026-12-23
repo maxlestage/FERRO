@@ -140,6 +140,9 @@ impl Downloader {
             .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(options.timeout)
             .read_timeout(options.timeout)
+            // Where a file came from is nobody's business, and a `Referer` that is asked
+            // for must stay the same through the redirections.
+            .referer(false)
             .redirect(redirects)
             .build()
             .map_err(|e| DownloadError::Setup(e.to_string()))?;
@@ -467,6 +470,58 @@ mod tests {
         assert!(!part_path(&destination).exists());
         assert_eq!(seen.last(), Some(&(done.bytes, Some(done.bytes))));
         assert!(seen.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    }
+
+    #[test]
+    fn says_what_is_asked_and_reads_how_the_file_is_presented() {
+        let (server, dir) = (TestServer::start(), TempDir::new("ask"));
+        server.serve("/files/42", "content");
+        server.answer_with(
+            "/files/42",
+            "Content-Disposition",
+            "attachment; filename=\"Tool 1.2.zip\"",
+        );
+        server.answer_with("/files/42", "ETag", "\"one\"");
+        let url = server.redirect("/latest", "/files/42");
+        // The first answer is cut: what is asked must be the same when it goes on.
+        server.cut_once_after("/files/42", 3);
+        let ask = Ask {
+            accept: Some("application/zip"),
+            headers: &[
+                ("User-Agent", "Mozilla/5.0".to_owned()),
+                ("Referer", "https://example.com/download".to_owned()),
+            ],
+            ..Ask::default()
+        };
+        let answer = downloader(1)
+            .ask(&url, &ask, &dir.path().join("tool"), &mut |_, _| {})
+            .unwrap();
+        let Answer::File {
+            file,
+            etag,
+            compressed,
+            from,
+            disposition,
+        } = answer
+        else {
+            panic!("a file");
+        };
+        assert_eq!(file.sha256.as_str(), sha256(b"content"));
+        assert_eq!(etag.as_deref(), Some("\"one\""));
+        assert!(!compressed);
+        assert_eq!(from, server.url("/files/42"));
+        assert_eq!(
+            disposition.as_deref(),
+            Some("attachment; filename=\"Tool 1.2.zip\"")
+        );
+        assert_eq!(server.hits("/files/42"), 2);
+        for (name, value) in [
+            ("Accept", "application/zip"),
+            ("User-Agent", "Mozilla/5.0"),
+            ("Referer", "https://example.com/download"),
+        ] {
+            assert_eq!(server.asked_with("/files/42", name), [value; 2], "{name}");
+        }
     }
 
     #[test]
