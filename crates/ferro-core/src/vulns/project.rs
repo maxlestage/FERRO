@@ -339,7 +339,10 @@ const MODULES: &[(&str, &str)] = &[
 pub fn modules(name: &str, addresses: &[&str]) -> Vec<Project> {
     let mut names: Vec<String> = Vec::new();
     let name = name.split('@').next().unwrap_or(name);
-    if APART.contains(&name) || addresses.iter().any(|address| is_part(address)) {
+    if APART.contains(&name)
+        || PUBLISHED_APART.iter().any(|(known, _)| *known == name)
+        || addresses.iter().any(|address| is_part(address))
+    {
         return Vec::new();
     }
     let written = addresses.iter().find_map(|address| spelled(address));
@@ -376,6 +379,14 @@ pub fn projects(name: &str, addresses: &[&str]) -> Vec<Project> {
     };
     // `python@3.12` is Python.
     let name = name.split('@').next().unwrap_or(name);
+    // The project publishes its binaries in a repository of their own.
+    let addresses: Vec<&str> = match PUBLISHED_APART.iter().find(|(known, _)| *known == name) {
+        Some((_, apart)) => {
+            let others = addresses.iter().copied();
+            others.filter(|a| !place(a).contains(apart)).collect()
+        }
+        None => addresses.to_vec(),
+    };
     if !APART.contains(&name)
         && !addresses.iter().any(|address| is_part(address))
         && let Some(project) = addresses.iter().find_map(|address| repository(address))
@@ -470,7 +481,6 @@ const TABLE: &[(&str, &str)] = &[
     ("gawk", "cgit.git.savannah.gnu.org/cgit/gawk"),
     ("gcc", "github.com/gcc-mirror/gcc"),
     ("gdal", "PyPI:gdal Bitnami:gdal"),
-    ("gdb", "sourceware.org/git/binutils-gdb"),
     ("git", "github.com/git/git Bitnami:git"),
     ("git-delta", "crates.io:git-delta"),
     ("git-lfs", "Bitnami:git-lfs"),
@@ -612,6 +622,7 @@ const TABLE: &[(&str, &str)] = &[
     ("svgo", "npm:svgo"),
     ("syncthing", "Bitnami:syncthing"),
     ("tika", "github.com/apache/tika"),
+    ("tmux", "github.com/tmux/tmux"),
     ("tomcat", "github.com/apache/tomcat Bitnami:tomcat"),
     ("topgrade", "crates.io:topgrade"),
     ("tor", "gitlab.torproject.org/tpo/core/tor github.com/torproject/tor"),
@@ -643,13 +654,15 @@ const TABLE: &[(&str, &str)] = &[
 ];
 
 /// Packages of a part of a repository whose entries are about the other parts, or that
-/// are not numbered as the entries are (`lrzip` 0.7.4 comes after 0.651): the
-/// comparison would be wrong, so the repository is not used. `openjdk@8` is `1.8.0-402`
+/// are not numbered as the entries are (`lrzip` 0.7.4 comes after 0.651; the entries of
+/// the repository of `gdb` have the numbers of binutils): the comparison would be wrong,
+/// so the repository is not used. `openjdk@8` is `1.8.0-402`
 /// where entries say `8u402`.
 const APART: &[&str] = &[
     "appium",
     "dbx-cli",
     "ente-cli",
+    "gdb",
     "gitoxide",
     "linkerd",
     "lrzip",
@@ -659,6 +672,28 @@ const APART: &[&str] = &[
     "rattler-index",
     "rure",
 ];
+
+/// Packages of the repository a project publishes its binaries in, about which no entry
+/// is: the table has the one of its sources.
+const PUBLISHED_APART: &[(&str, &str)] = &[("tmux", "github.com/tmux/tmux-builds")];
+
+/// The packages of FERRO's own registry written in Rust whose name on crates.io is not in
+/// the table: it is not known, or the crate of that name is of somebody else (`rtk`).
+/// The catalog of Homebrew says it of its own packages; a formula of FERRO does not.
+#[rustfmt::skip]
+const IN_RUST: &[&str] = &[
+    "ast-grep", "atuin", "biome", "bottom", "delta", "difftastic", "dprint", "dua-cli", "dust",
+    "fd", "fnm", "git-cliff", "gitui", "herdr", "hexyl", "hyperfine", "jaq", "just", "lsd",
+    "nushell", "oha", "pastel", "procs", "rtk", "ruff", "stylua", "tailspin", "tealdeer",
+    "television", "tokei", "tree-sitter", "typos", "typst", "watchexec", "xh", "yazi", "zellij",
+    "zola", "zoxide",
+];
+
+/// The registry of the language a package of FERRO's own registry is written in, when
+/// the package may have entries there.
+pub fn language(name: &str) -> Option<&'static str> {
+    IN_RUST.contains(&name).then_some("crates.io")
+}
 
 /// The addresses of the same repository: copies, former names, a move. Entries are filed
 /// under one or another. Each was looked at among those OSV has entries about.

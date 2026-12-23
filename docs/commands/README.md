@@ -828,35 +828,51 @@ nothing of anybody.
 ```
 less 710 (Homebrew), asked for
     CVE-2026-145754     medium    less before 713 mishandles escape sequences. less -R is intended to…
-        corrected in 713; there is no newer version here
-sqlite 3.55.0 (Homebrew), there because git → curl → openldap → util-linux → sqlite
-    CVE-2026-154740     high      SQLite through 3.55.0 Heap Buffer Overflow via FTS5 fts5MergePrefixLists()
-        in the versions up to 3.55.0 at least; there is no newer version here
-Checked in part: of the vulnerabilities known of their projects, at any version, those it cannot be told whether this version has
-    less 710 (Homebrew): 1 of 5 (the version that corrects them is not given)
-    xz 5.8.5 (Homebrew): 3 of 6 (for 2 of them, the version that corrects them is not given)
-    The most frequent reason is given; `--json` has the one of each.
+        said to be corrected in 713, which nothing proves; there is no newer version here
+    not known: 3 of 5, mostly the project does not confirm that they are corrected
+openssl@4 4.1.1 (Homebrew), there because git → openssl@4
+    CVE-2026-120664     high      Quadratic RFC 3779 Path Validation Cost on Non-Canonical IPAddrBlocks…
+        corrected in 4.1.2; there is no newer version here
+    not known: 191 of 210, mostly they are corrected in other branches
+Checked in part: how many of the vulnerabilities of their project, at any version, they may have or not (`--json` tells which, and why)
+    curl 8.24.0 (Homebrew): 253 of 272, mostly they are corrected in other branches
+    xz 5.8.5 (Homebrew): 4 of 6, mostly the version that corrects them is not given
 Not checked: nothing can be said about these
     no public project is known that has its versions: bzip2, readline
-    the service has no entry about its project, at any version: libxcrypt
-17 package(s) checked: 12 vulnerabilities known, in 5 of them. 17 checked in part: 627 vulnerabilities they may have or not. 10 not checked.
-From https://api.osv.dev, asked on 2026-12-23 14:07:39 UTC.
+    the service knows no vulnerability of its project, at any version: libxcrypt
+    none of the entries about its project tells whether its version has it: brotli, git, zstd
+9 package(s) checked: 18 vulnerabilities known, in 6 of them. 9 checked in part: 637 vulnerabilities they may have or not. 20 not checked.
+From https://api.osv.dev, asked on 2026-12-23 19:41:58 UTC.
 ```
 
-Each vulnerability has its identifier (the CVE when there is one; the others, GHSA or
-OSV, are in `--json`), its severity, a line of summary, the version that corrects it when
-that version is itself judged not to have it, what is known of the newer version there
-is, and why the package is there when nobody asked for it. A newer version may have it
-or not: "whether the upgrade to 5.8.5 has it is not known" (`corrected_by_upgrade` is
-`null` in `--json`). A package that `ferro upgrade` would not move, because it is pinned,
-disabled or refused by a policy, is said to stay at its version (`held`), and is left out
-of the command advised at the end. The severity is the word the entry gives, or else the
-one the CVSS specification gives to the vector of the entry; without either, it is
-`not rated`.
+What is affected comes first; of the other packages, one line each at most. The
+vulnerabilities on which the sources disagree are named when they are three or fewer, and
+else counted ("their sources disagree on CVE-2026-22816, CVE-2026-22865"), also for a
+package that is not checked: a page of the project often settles one. Each
+vulnerability has its identifier (the CVE when there is one; the others, GHSA or OSV, are
+in `--json`), its severity, a line of summary, and the version that corrects it when that
+version is itself proved not to have it (`fixed`). When none is, those that are given are
+told as such: "said to be corrected in 713, which nothing proves" (`said_fixed`). Then
+comes what is known of the newer version there is. It may have it or not: "whether the
+upgrade to 5.8.5 has it is not known" (`corrected_by_upgrade` is `null`, and
+`upgrade_is_said_to` is `true` when that version is not older than a correction that is
+said). The severity is the word the entry gives, or else the one the CVSS specification
+gives to the vector of the entry; without either, it is `not rated`.
+
+The command advised at the end names the packages an upgrade corrects, and apart those it
+is only said to. A package of Homebrew is written `homebrew/jq` there (`called`) when
+FERRO has a `jq` of its own, since `jq` alone is FERRO's. A package that `ferro upgrade`
+would not move, because it is pinned, disabled or refused by a policy, is said to stay at
+its version (`held`), and is not in that command. Neither is an old version kept beside
+the one in use, which no upgrade replaces: what removes it is said (`ferro brew cleanup`,
+or `ferro uninstall jq@1.7.1` for one of FERRO).
+
+RustSec also has entries that are no vulnerabilities: a crate is `unmaintained`, a part of
+it is `unsound`. They are told apart (`notices`), and do not change the exit code.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | Nothing is known against what was checked. Packages may not have been, or only in part: see `not_checked` and `checked_in_part` in `--json` |
+| `0` | No vulnerability is known of what was checked; there may be notices. Packages may not have been, or only in part: see `not_checked` and `checked_in_part` in `--json` |
 | `1` | It could not be done (no network, an answer that cannot be read, a package that is not installed): nothing is said |
 | `3` | Vulnerabilities are known |
 
@@ -877,12 +893,13 @@ answer in which something could not be read is not kept. They do not count in th
 the cache of artifacts (`cache.max_size_mb`); `ferro cache clear` removes them.
 
 **A package that is not checked is said not to be**, with the reason (`reason` in
-`--json`): no public project is known that has its versions; the service has no entry
-about its project, at any version, which may mean that nobody follows it; none of its
+`--json`): no public project is known that has its versions; the service knows no
+vulnerability of its project, at any version, which may mean that nobody follows it; none of its
 entries tells whether this version has it; its receipt is damaged, and nothing else says
 where it comes from. When Homebrew is turned off, the command says that its packages
-were not looked at (`homebrew` in `--json`). A Homebrew FERRO does not use, because it is
-of another user or for another processor, is read all the same; when it cannot be, the
+were not looked at (`homebrew` in `--json`). Every other Homebrew of the machine is read
+too: one of another user or for another processor, and one FERRO could use but does not,
+such as `/usr/local` on a Mac that has `/opt/homebrew`. When one cannot be read, the
 command says that its packages were not looked at (`other_homebrews`).
 
 **A version is said to have a vulnerability, or not to have it, only with a proof**, which
@@ -890,41 +907,70 @@ command says that its packages were not looked at (`other_homebrews`).
 
 - It **has it** (`vulnerabilities`) when an entry lists that very version (`listed`), or
   gives a range that holds it (`within`, with who gives the range: the project, another
-  advisory, the NIST, or the text of the entry).
-- It **does not have it** (`clear`) when everything the entries say of the project was
-  read, and all of it leaves the version out: it comes at or after a correction of its
-  own branch (`corrected_in`), or before the start the project itself gives
-  (`before_start`). That a version is in no list proves nothing.
-  When a project corrects its branches apart, a version of a branch its entry does not
-  name is not said to be free of the vulnerability, even when it comes after all the
-  corrections given: some entries forget a branch. Django corrected CVE-2026-15830 in
-  5.2.18, 6.0.9 and 6.1.2, and its entry leaves the last one out.
+  advisory, the NIST, or the text of the entry), and no other source ends its own range on
+  the branch of this version. Against the project, only the project does that.
+- It **does not have it** (`clear`) when all of this holds:
+  1. the project itself, or the advisory it published, gives a correction on the branch
+     of this version, and the version is that one or a later one (`corrected_in`); or it
+     says that the vulnerability came later in that branch (`before_start`);
+  2. no source, whichever it is, has the version in a list or in a range, nor the
+     correction that is the proof;
+  3. everything the entries say of the vulnerability was understood.
 - Else it is **unknown** (`undecided`), for one of these reasons:
 
 | Reason in `--json` | What it means |
 |---|---|
 | `no_correction` | The entry says "up to 1.2", and not which version corrects it |
+| `not_confirmed` | It is said to be corrected, by others than the project |
 | `other_branches` | The project corrects its branches apart, and nothing is said of this one |
 | `commits_only` | The corrections are commits: which versions have them is not said |
 | `robots` | Only OSS-Fuzz reports it, for the versions it tried |
-| `not_read` | A part of the entry is not understood |
-| `start_not_confirmed` | Somebody else than the project says that it started later |
-| `disagreement` | One source accuses the version, a better one does not |
+| `not_read` | A part of the entry is not understood, or one source says both that this version has it and that it was corrected before it |
+| `start_not_confirmed` | It is said to have started later, by others than the project; or by the project, which gives there the first version of a branch, or says that older ones were not looked at |
+| `disagreement` | One source says that this version has it, or that its correction does; another one ends its range before it, on its branch. `sides` tells who says what |
 | `other_numbers` | The numbers may be those of another product |
 | `list_only`, `nothing_stated` | Versions are listed, and may not be all; or none is given |
 
-When two sources disagree, the word of the project, or of an advisory, is enough to say
-that a version has it, never to say that it has not.
+The NIST, Bitnami, the distributions, other advisories and robots can accuse a version;
+they never clear it. At most, one that ends its range on the branch of the version makes
+the wider range of another one doubtful, and the version is unknown. The word
+of the project is an advisory in its own repository on GitHub, or an entry of the
+authority that numbers its vulnerabilities (`openssl` for OpenSSL, not for Node.js). That
+a version is in no list proves nothing: no entry of OSV says that its list is whole.
 
-Unknown is frequent, and says nothing against a package: most of these entries are old.
-Of the vulnerabilities known of the 200 packages of Homebrew installed the most, at their
-newest version, about 8 in 10 are unknown. 106 of these packages are checked, 80 of them
-in part, and 45 of the 123 of FERRO's own registry.
+Two cases show why. Django gave corrections from 5.2 on, and wrote that older series "were
+not evaluated and may also be affected": 5.1 is unknown. It corrected CVE-2026-15830 in
+5.2.18, 6.0.9 and 6.1.2, and its entry leaves the last one out: 6.1.1 is unknown, though
+it comes after 6.0.9.
+
+**When the sources disagree**, `sides` in `--json` gives the version they disagree on
+(`about`: this one, or the correction that would have cleared it) and what each says of
+it, in `affected` and `not_affected`: the entry, who says it (`by`: `project`, `advisory`,
+`nist`, `bitnami`, the `text` of the entry or its `list` of versions) and its range.
+Neither side is always the right one:
+
+- CVE-2026-7210, for Python 3.12.16. The NIST has every version before 3.13.14; Bitnami
+  ends the range of 3.12 at 3.12.14, and so does the changelog of Python.
+- CVE-2025-12781, for Python 3.13.18. The NIST ends the range at 3.13.10; Bitnami has every
+  version before 3.15.0. What the project published deprecates the behavior and does not
+  change it: 3.13.18 still has it.
+- CVE-2026-27876, for Grafana 10.0.0. The NIST has every version before 11.6.0, which are
+  those that do not have it: Grafana says "11.6.0 to 11.6.14", and that "11.5 and below are
+  not affected".
+- CVE-2026-9256, for nginx 1.24.0. Bitnami ends the range there; the NIST goes on to
+  1.30.2, and nginx.org says that 1.24.0 is vulnerable.
+
+**Unknown is the most frequent answer**, and says nothing against a package: most of these
+entries are old, and what clears them is often the word of the NIST alone. Of the
+vulnerabilities known of the 200 packages of Homebrew installed the most, at their newest
+version, about 9 in 10 are unknown. 64 of these packages are checked, 54 of them in part,
+and 35 of the 123 of FERRO's own registry.
 
 **The totals of `--json`** count each package once: `checked` is the sum of `vulnerable`,
 `checked_in_part` and `nothing_known`, and `not_checked` has the others.
 `with_entries_not_compared` counts the packages checked of which something is unknown,
-those that are vulnerable included. For a package, `known` is the number of
+those that are vulnerable included, and `with_notices` those that have a notice. For a
+package, `known` is the number of
 vulnerabilities of its project, `not_compared` how many are unknown, and `unreadable` how
 many answers were no entries.
 
@@ -932,9 +978,9 @@ What the answer is worth depends on the entries, which are not all precise:
 
 - A vulnerability nobody described yet, or not in OSV, is not found; nor is one of a
   library copied into a package, or of the packages a language installs (npm, pip).
-- When a project keeps old branches and an entry names only the correction of the newest,
-  the old branch (`python@3.12`) is listed even if it was corrected too. So is a version
-  from before the vulnerability, when the entry does not say since when.
+- When a project keeps old branches and all the entries name only the correction of the
+  newest, the old branch is listed even if it was corrected too. So is a version from
+  before the vulnerability, when no entry says since when.
 - Which branches a project has is seen in its entries: a project that never gave the
   corrections of two branches is taken to have one.
 - OSV files an entry about several repositories under one of them only. FERRO asks about
@@ -945,6 +991,8 @@ What the answer is worth depends on the entries, which are not all precise:
 - A program written in Rust or for Node.js may have entries under its name in the
   registry of its language. When FERRO does not know that name, it says that nothing was
   asked there (`not_asked`). It does not say it of programs written in Python.
+- `gdb` is not compared: the entries of the repository it shares with binutils have the
+  numbers of binutils.
 - The applications (casks) of a Homebrew that FERRO does not use are not listed.
 - What a patch of the Homebrew formula corrects is left out, when the formula says so
   (`patched` in `--json`).

@@ -50,8 +50,9 @@ impl Severity {
 
 /// More statements than any entry has; what is left out is said not to be read.
 const MOST_STATEMENTS: usize = 5000;
-/// How many other names of an entry are kept.
+/// How many other names of an entry are kept, and how many versions its text names.
 const MOST_NAMES: usize = 50;
+const MOST_NAMED: usize = 200;
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Entry {
@@ -70,6 +71,12 @@ pub struct Entry {
     pub foreign: Vec<Statement>,
     /// Whether it names the commit of a correction.
     pub commits: bool,
+    /// What its text names that looks like a version, one a line, whatever it is of.
+    pub named: String,
+    /// Whether its text says that older versions may have it too, or were not looked at.
+    pub vague: bool,
+    /// What it is when it is not about a vulnerability: `unmaintained`, `unsound`.
+    pub notice: Option<String>,
     /// The versions it lists, one a line: some list a thousand.
     pub versions: String,
     /// Those of a part of the project with its own numbers, perhaps.
@@ -132,30 +139,141 @@ fn identifier(text: &str) -> Option<String> {
     fits.then(|| text.to_owned())
 }
 
-/// Who the entries of a database speak for. Those of GitHub (GHSA) are written by the
-/// project, or checked by GitHub with the registry the package comes from.
-fn voice_of(id: &str, project: &Project) -> Voice {
-    let kind = id.split('-').next().unwrap_or_default();
+/// What a text names that looks like a version: numbers with points between them.
+fn versions_named(text: &str) -> BTreeSet<String> {
+    let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'));
+    let mut found = BTreeSet::new();
+    for word in words {
+        let word = word.trim_matches('.');
+        let word = word.strip_prefix(['v', 'V']).unwrap_or(word);
+        let mut parts = word.split('.');
+        let is_one = (3..=40).contains(&word.len())
+            && word.contains('.')
+            && parts.all(|part| part.starts_with(|c: char| c.is_ascii_digit()));
+        if is_one && found.len() < MOST_NAMED {
+            found.insert(word.to_lowercase());
+        }
+    }
+    found
+}
+
+/// Whether a text says that versions it does not give may have it too: "earlier,
+/// unsupported Django series were not evaluated and may also be affected".
+fn is_vague(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let mut sentences = text.split(". ");
+    sentences.any(|sentence| {
+        let older = [
+            "earlier",
+            "older",
+            "previous",
+            "prior",
+            "unsupported",
+            "end of life",
+        ];
+        let doubt = [
+            "not evaluated",
+            "not been evaluated",
+            "not tested",
+            "not assessed",
+            "not analyzed",
+            "may also",
+            "might also",
+            "could also",
+            "are also",
+            "may be affected",
+            "might be affected",
+            "may be vulnerable",
+            "likely",
+            "no longer supported",
+        ];
+        older.iter().any(|word| sentence.contains(word))
+            && doubt.iter().any(|word| sentence.contains(word))
+    })
+}
+
+/// Whether one of the pages an entry links to is an advisory the project published on
+/// GitHub, in its own repository. For the package of a registry, whose repository is not
+/// known here, it is enough that the advisory is this very one.
+fn is_published(raw: &Raw, project: &Project) -> bool {
+    let places = project.places();
+    raw.references.iter().any(|link| {
+        let link = place(&link.url);
+        let Some((repository, advisory)) = link.split_once("/security/advisories/ghsa-") else {
+            return false;
+        };
+        if project.ecosystem == GIT {
+            places.iter().any(|place| place == repository)
+        } else {
+            raw.id.to_lowercase().strip_prefix("ghsa-") == Some(advisory)
+        }
+    })
+}
+
+/// Who the entries of a database speak for. One of GitHub (GHSA) is the word of the
+/// project when the project published it; the others were written by GitHub from what it
+/// read elsewhere.
+fn voice_of(raw: &Raw, project: &Project) -> Voice {
+    let kind = raw.id.split('-').next().unwrap_or_default();
     match kind {
-        "GHSA" | "CURL" | "PSF" | "EEF" | "OSEC" => Voice::Project,
+        "GHSA" if is_published(raw, project) => Voice::Project,
         // Bitnami writes the ranges of the NIST again, for the versions it packages.
         "BIT" => Voice::Nvd,
         // The library and the tools of Go are those of the people who keep the list.
         "GO" if matches!(project.name.as_str(), "stdlib" | "toolchain") => Voice::Project,
+        _ if is_own(kind, raw, project) => Voice::Project,
         _ => Voice::Advisory,
     }
 }
 
-/// The authorities that number the vulnerabilities of their own programs, and of those
-/// alone: what they write of the versions is the word of the project. `GitHub_M` writes
-/// what the project published on GitHub. An authority that is not here is somebody else.
+/// The authorities that number the vulnerabilities of their own programs, or the names
+/// their databases give, and where these programs are. Many number those of others too:
+/// of EEF, one in eight is of Erlang/OTP, and OpenSSL gives its own versions in entries
+/// that are also filed under Node.js. An authority that is not here is somebody else.
 #[rustfmt::skip]
-const OWN_NAMES: &[&str] = &[
-    "DSF", "Docker", "EEF", "Gitea", "GitHub_M", "Go", "GRAFANA", "HDFG", "HashiCorp", "Kong",
-    "Linaro", "Mattermost", "OpenVPN", "PSF", "PostgreSQL", "Tcpdump", "Tigera", "Vim",
-    "apache", "chainguard", "curl", "elastic", "f5", "glibc", "harborist", "kubernetes",
-    "mongodb", "openssl", "php", "wolfSSL",
+const OWN: &[(&str, &[&str])] = &[
+    ("CURL", &["github.com/curl/"]),
+    ("DSF", &["github.com/django/"]),
+    ("Docker", &["github.com/docker/", "github.com/moby/"]),
+    ("EEF", &["github.com/erlang/"]),
+    ("GRAFANA", &["github.com/grafana/"]),
+    ("Gitea", &["github.com/go-gitea/"]),
+    ("Go", &["github.com/golang/"]),
+    ("HDFG", &["github.com/hdfgroup/"]),
+    ("HashiCorp", &["github.com/hashicorp/"]),
+    ("Kong", &["github.com/kong/", "github.com/kumahq/"]),
+    ("Linaro", &["github.com/mbed-tls/"]),
+    ("Mattermost", &["github.com/mattermost/"]),
+    ("OSEC", &["github.com/ocaml/"]),
+    ("OpenVPN", &["github.com/openvpn/"]),
+    ("PSF", &["github.com/python/", "github.com/pypa/"]),
+    ("PostgreSQL", &["github.com/postgres/", "github.com/pgadmin-org/", "github.com/pgjdbc/"]),
+    ("Tcpdump", &["github.com/the-tcpdump-group/"]),
+    ("Tigera", &["github.com/projectcalico/"]),
+    ("Vim", &["github.com/vim/"]),
+    ("apache", &["github.com/apache/"]),
+    ("chainguard", &["github.com/chainguard-dev/"]),
+    ("curl", &["github.com/curl/"]),
+    ("elastic", &["github.com/elastic/"]),
+    ("f5", &["github.com/nginx/"]),
+    ("glibc", &["sourceware.org/git/glibc"]),
+    ("harborist", &["github.com/nvm-sh/"]),
+    ("kubernetes", &["github.com/kubernetes/", "github.com/kubernetes-sigs/"]),
+    ("mongodb", &["github.com/mongodb/"]),
+    ("openssl", &["github.com/openssl/"]),
+    ("php", &["github.com/php/"]),
+    ("wolfSSL", &["github.com/wolfssl/"]),
 ];
+
+/// Whether what an authority writes of the versions of a project is the word of that
+/// project. `GitHub_M` writes what a project published on GitHub, this one or another.
+fn is_own(authority: &str, raw: &Raw, project: &Project) -> bool {
+    let own = OWN.iter().filter(|(name, _)| *name == authority);
+    let mut own = own.flat_map(|(_, places)| *places);
+    let places = project.places();
+    own.any(|own| places.iter().any(|place| place.starts_with(own)))
+        || (matches!(authority, "GitHub_M" | "EEF") && is_published(raw, project))
+}
 
 /// Who says it and of what, for the ranges that are read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -266,7 +384,32 @@ impl Found<'_> {
     }
 
     fn read(&self, text: &str) -> Said {
+        // `0.50.` is a version of which a part is missing; but a sentence ends so too.
+        let is_word = |word: &str| word.len() > 1 && word.bytes().all(|b| b.is_ascii_alphabetic());
+        if text.trim_end().ends_with('.') && !text.split(' ').any(is_word) {
+            return Said::NotUnderstood;
+        }
         bounds::read(text, self.project, &self.names)
+    }
+
+    /// Leaves out the ranges that say again, of the tags of its images (`1.19.2-slim`),
+    /// what the same source says of the versions: 1.19.2 does not come before them.
+    fn drop_variants(&mut self) {
+        let is_variant = |bound: Option<&str>| bound.is_some_and(|b| variant(b).is_some());
+        let (variants, bare): (Vec<Statement>, Vec<Statement>) =
+            std::mem::take(&mut self.statements)
+                .into_iter()
+                .partition(|s| is_variant(s.until.version()));
+        let is_said = |s: &Statement| {
+            bare.iter().any(|other| {
+                let start = other.start();
+                other.voice >= s.voice
+                    && other.until.version() == s.until.version().and_then(variant)
+                    && (start.is_none() || start == s.start().map(|b| variant(b).unwrap_or(b)))
+            })
+        };
+        let left = variants.into_iter().filter(|s| !is_said(s));
+        self.statements = Vec::from_iter(left).into_iter().chain(bare).collect();
     }
 
     /// A range without an end.
@@ -447,6 +590,19 @@ impl Found<'_> {
     }
 }
 
+/// The version a tag of an image is of: `1.19.2` of `1.19.2-node-alpine`. Not of one that
+/// comes before or after that version (`1.19.2-rc1`, `1.1.1-p2`).
+fn variant(bound: &str) -> Option<&str> {
+    let (version, name) = bound.split_once('-')?;
+    let is_name = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+    let first = name.split('-').next().unwrap_or(name);
+    let others = [
+        "a", "alpha", "b", "beta", "c", "dev", "devel", "m", "next", "nightly", "p", "patch",
+        "post", "pre", "preview", "rc", "snapshot",
+    ];
+    (is_name && !others.contains(&first)).then_some(version)
+}
+
 /// Of the project, unless the text names something else (`cranelift-codegen: < 0.93.1`).
 fn of_ours(by: By, ours: bool) -> By {
     let of = if ours { by.of } else { by.of.max(Of::Unsure) };
@@ -516,7 +672,16 @@ pub struct Raw {
     severity: Vec<RawSeverity>,
     #[serde(deserialize_with = "or_default")]
     affected: Vec<RawAffected>,
+    #[serde(deserialize_with = "or_default")]
+    references: Vec<RawReference>,
     database_specific: Option<Value>,
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(default)]
+struct RawReference {
+    #[serde(deserialize_with = "or_default")]
+    url: String,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -592,11 +757,10 @@ impl Entry {
             .flat_map(|affected| &affected.ranges)
             .all(|range| range.r#type != "GIT" || is_ours(range));
         let specific = raw.database_specific.as_ref().unwrap_or(&Value::Null);
-        let own = specific["cna_assigner"]
-            .as_str()
-            .is_some_and(|name| OWN_NAMES.contains(&name));
+        let authority = specific["cna_assigner"].as_str();
+        let own = authority.is_some_and(|name| is_own(name, raw, project));
         let registered = By {
-            voice: voice_of(&id, project),
+            voice: voice_of(raw, project),
             of: Of::Project,
             // Those of Bitnami are often those of a correction nobody noted, and so are
             // those a program added to the list of Go.
@@ -604,6 +768,7 @@ impl Entry {
         };
         let (mut listed, mut others) = (BTreeSet::new(), BTreeSet::new());
         let mut about = false;
+        let mut notice = None;
         let mut ratings = vec![raw.database_specific.as_ref()];
         let mut vectors: Vec<&RawSeverity> = raw.severity.iter().collect();
         for affected in &raw.affected {
@@ -621,11 +786,23 @@ impl Entry {
             about = true;
             ratings.push(affected.ecosystem_specific.as_ref());
             let specific = affected.database_specific.as_ref();
+            // RustSec says there of a crate that it is `unmaintained` or `unsound`.
+            notice = notice.or(specific.and_then(|s| s["informational"].as_str()));
             ratings.push(specific);
             vectors.extend(&affected.severity);
             // A library for Python made from this repository may have its own numbers.
             let apart = git && package.is_some_and(|p| !names.contains(&p.name.to_lowercase()));
             let registered = of_ours(registered, !apart);
+            // "All versions", next to the commit that corrects it: it has an end, which
+            // is not said in versions.
+            let is_corrected = affected.ranges.iter().any(|range| {
+                let mut events = range.events.iter();
+                range.r#type == "GIT" && events.any(|event| event.contains_key("fixed"))
+            });
+            let registered = By {
+                endless: registered.endless && !is_corrected,
+                ..registered
+            };
             // GitHub writes there the end of those that nothing corrects.
             let known = specific.and_then(|s| s["last_known_affected_version_range"].as_str());
             for range in &affected.ranges {
@@ -720,7 +897,9 @@ impl Entry {
         // What OSV read and could not tie to a tag: releases just out, among others.
         // Unless it is written by the maker of another program: a tool for Kubernetes is
         // filed under Kubernetes.
-        let alone = alone && !(own && found.statements.is_empty() && !found.foreign.is_empty());
+        let is_maker = own || OWN.iter().any(|(name, _)| Some(*name) == authority);
+        let alone =
+            alone && !(is_maker && found.statements.is_empty() && !found.foreign.is_empty());
         let empty = Vec::new();
         let left = specific["unresolved_ranges"].as_array().unwrap_or(&empty);
         let is_sentence = |list: &Value| list["source"] == "DESCRIPTION";
@@ -775,7 +954,13 @@ impl Entry {
         vectors.dedup();
         vectors.truncate(8);
         let lines = |versions: BTreeSet<String>| Vec::from_iter(versions).join("\n");
+        found.drop_variants();
+        let text = [raw.summary.as_str(), raw.details.as_str()].join(". ");
+        let named = versions_named(&text);
         Reading::Entry(Box::new(Entry {
+            named: lines(named),
+            vague: is_vague(&text),
+            notice: notice.map(|kind| printable(kind, 40)),
             id,
             aliases: aliases.take(MOST_NAMES).collect(),
             summary: printable(summary, 300),
@@ -808,6 +993,7 @@ impl Entry {
             + self.summary.len()
             + self.versions.len()
             + self.others.len()
+            + self.named.len()
             + 150 * (self.statements.len() + self.foreign.len())
             + 2 * self.gaps.len()
     }

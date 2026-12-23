@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::*;
 use super::publish;
-use crate::{HomebrewLooked, NotChecked, Owner, Severity, VulnerabilityStatus};
+use crate::{Checked, HomebrewLooked, NotChecked, Owner, Severity, VulnerabilityStatus};
 
 const XZ: &str = include_str!("../../vulns/fixtures/xz.json");
 const BATCH: &str = "/v1/querybatch";
@@ -88,13 +88,19 @@ impl World {
     }
 }
 
+/// Without the packages of the Homebrew the machine of these tests may have.
+fn ours(packages: Vec<Checked>) -> Vec<Checked> {
+    let ours = packages.into_iter().filter(|p| p.other_homebrew.is_none());
+    ours.collect()
+}
+
 #[test]
 fn what_is_known_of_each_package_and_what_is_not() {
     let (world, ferro) = World::new();
     world.answers();
     let report = ferro.vulnerabilities(&[]).unwrap();
-    let states: Vec<_> = report
-        .packages
+    let packages = ours(report.packages.clone());
+    let states: Vec<_> = packages
         .iter()
         .map(|p| (p.name.as_str(), p.status, p.reason))
         .collect();
@@ -109,7 +115,7 @@ fn what_is_known_of_each_package_and_what_is_not() {
             ("xz", VulnerabilityStatus::Vulnerable, None),
         ]
     );
-    let xz = &report.packages[4];
+    let xz = &packages[4];
     assert_eq!((xz.source, xz.asked), (Owner::Homebrew, false));
     assert_eq!(xz.needed_by, ["app", "mine"]);
     assert_eq!(xz.because, ["app", "xz"]);
@@ -140,7 +146,8 @@ fn what_is_known_of_each_package_and_what_is_not() {
     assert_eq!(world.server.hits(BATCH), 1);
     // A package given by its name comes with what it needs.
     let named = ferro.vulnerabilities(&["app".to_owned()]).unwrap();
-    let names: Vec<_> = named.packages.iter().map(|p| p.name.as_str()).collect();
+    let named = ours(named.packages);
+    let names: Vec<_> = named.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["app", "quiet", "xz"]);
     let error = ferro.vulnerabilities(&["absent".to_owned()]).unwrap_err();
     assert!(error.to_string().contains("absent"), "{error}");
@@ -174,6 +181,34 @@ fn an_answer_in_pages_is_read_to_its_end() {
     // (Asked for alone, it is refused as above.)
     assert!(ferro.vulnerabilities(&[]).is_err());
     assert_eq!(server.hits(BATCH), 3);
+}
+
+#[test]
+fn the_last_page_may_be_empty() {
+    // The service cuts its answers without knowing whether more follows.
+    let whole: Value = serde_json::from_str(XZ).unwrap();
+    let first = json!({ "vulns": whole["vulns"], "next_page_token": "more" });
+    let some = json!({ "results": [{}, { "vulns": [{ "id": "CVE-2024-3094" }] }] });
+    let cut = json!({ "results": [{}, { "next_page_token": "x" }] });
+    for (batch, first, found) in [
+        (&some, first.to_string(), 2),
+        // Nothing was listed: it had no time to look.
+        (&cut, "{}".to_owned(), 0),
+    ] {
+        let (world, ferro) = World::new();
+        world.server.serve(BATCH, batch.to_string());
+        world
+            .server
+            .answer_to(QUERY, "\"page_token\":\"more\"", "{}");
+        world.server.serve(QUERY, first);
+        let report = ferro.vulnerabilities(&[]).unwrap();
+        let packages = ours(report.packages);
+        let xz = packages.iter().find(|p| p.name == "xz").unwrap();
+        assert_eq!(xz.vulnerabilities.len(), found, "{batch}");
+        if found == 0 {
+            assert_eq!(xz.reason, Some(NotChecked::NothingOnProject));
+        }
+    }
 }
 
 #[test]

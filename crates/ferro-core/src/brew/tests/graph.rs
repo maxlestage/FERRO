@@ -949,11 +949,13 @@ fn a_bill_of_materials_has_the_links_of_the_graph() {
     assert_eq!(links, [certs]);
 }
 
-/// What `ferro audit --vulnerabilities` looks at, by the names of the graph.
+/// What `ferro audit --vulnerabilities` looks at, by the names of the graph; without the
+/// packages of the Homebrew the machine of these tests may have, which it reads too.
 fn audited(ferro: &Ferro, named: &[&str]) -> BTreeMap<String, crate::Checked> {
     let report = ferro.vulnerabilities(&owned(named)).unwrap();
     let packages = report.packages.into_iter();
     packages
+        .filter(|p| p.other_homebrew.is_none())
         .map(|p| {
             let id = match p.source {
                 crate::Owner::Ferro => p.name.clone(),
@@ -1117,13 +1119,16 @@ fn the_audit_does_without_a_catalog_for_links_alone() {
     let broken = world.prefix().join("Cellar/broken/1/INSTALL_RECEIPT.json");
     fs::write(broken, "{").unwrap();
     world.room("font-old", "1", None);
-    let packages = audited(&ferro, &[]);
+    // Named: the Homebrew of the machine of these tests may have public ones.
+    let mut all = vec!["mine", "base", "broken", "font-old"];
+    let packages = audited(&ferro, &all);
     assert_eq!(packages.len(), 4);
     assert_eq!(packages["homebrew/base"].needed_by, ["mine"]);
     assert!(ferro.brew_known().unwrap().is_none());
     // One of Homebrew's own is looked up: then it is needed.
     world.keg("core", "1", &[], json!({}));
-    assert!(ferro.vulnerabilities(&[]).is_err());
+    all.push("core");
+    assert!(ferro.vulnerabilities(&owned(&all)).is_err());
     assert_eq!(audited(&ferro, &["mine"]).len(), 2);
 }
 
