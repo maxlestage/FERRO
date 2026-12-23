@@ -22,6 +22,10 @@ name: CI
 
 on:
   push:
+    # Tried by their own workflow (macos.yml).
+    paths-ignore:
+      - scripts/validate-macos.sh
+      - .github/workflows/macos.yml
   pull_request:
   workflow_dispatch:
 

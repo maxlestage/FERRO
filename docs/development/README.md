@@ -223,6 +223,26 @@ The four ideas the owner of the project kept in reserve, done in 0.38:
 |---|---|---|
 | 33. Homebrew | Every package of Homebrew installed with all it needs, and a Homebrew already there taken over without a problem | **Done (0.39)** for the compiled packages, and for the applications and fonts (*casks*): the signed catalog verified, a prefix laid out as Homebrew's, paths rewritten in ELF and Mach-O programs, the steps after an installation carried out without Ruby, services, `Brewfile`, `ferro brew` with the words of `brew`; the general commands about both kinds; `ferro brew retire` and `restore`; casks put in place through the journal, vendors' own installers shown and accepted first; Homebrew's JSON for the scripts that read it. The parts for macOS are checked by tests with stand-ins for its tools, not yet by hand on a Mac. 484 packages (the 200 most installed, with all they need) installed on Linux x86_64: no missing library in their 5,768 programs and libraries. In [detail](../homebrew/README.md), with what it does not do |
 
+## Roadmap from 0.40
+
+Decided by the owner of the project after 0.39: before more commands, FERRO tried on
+real Macs; then what makes it the package manager that installs, secures, understands,
+checks and restores best. More packages come after that, and Windows later. In this
+order, and what is there already is built upon, not made again:
+
+| Phase | Content | There already | State |
+|---|---|---|---|
+| 34. macOS validation (0.40) | FERRO tried on real Macs, Intel and Apple silicon, beside a real Homebrew, which judges the result with Apple's own tools ([`scripts/validate-macos.sh`](../../scripts/validate-macos.sh)); an operation that survives a power cut | The tests of the CI on both kinds of Mac; interrupted operations undone | In progress |
+| 35. Security Intelligence (0.41) | Known vulnerabilities (OSV) of what is installed, dependencies included; the version that corrects each; asked for, as it tells a service what is installed | `ferro audit`, `verify`, `quarantine`, `watch`, `policy` | To do |
+| 36. Dependency graph (0.42) | The whole graph, drawn and exported; dependencies shared, deprecated or abandoned; what an upgrade changes for the others | `ferro why`, `conflict` (before an installation too), `autoremove`, `--explain` | To do |
+| 37. Cache Engine 2.0 (0.43) | Files stored once by content and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | To do |
+| 38. Reproducible builds (0.44) | The same formula built twice and compared, file by file; the toolchain written down; differences explained | Isolated builds, verified sources, attestations | To do |
+| 39. SBOM (0.44) | What is installed, as SPDX and CycloneDX | The licence, version, source and SHA-256 of each package | To do |
+| 40. Registry platform (0.45) | Several maintainers, publication and validation of formulas made automatic, history, replication | Signed registries, private or not, delegated keys, `ferro formula check` and `bump` | To do |
+| 41. Package health | Packages without a release for long, deprecated, or whose source is gone | Homebrew's deprecations | To do |
+| 42. FERRO Desktop | A graphical application, in Rust like the rest | `ferro ui`, in the terminal | To do |
+| 43. Central policies | The same policy for many machines, from one place | `ferro policy`, signed registries | To do |
+
 ## Measurements
 
 Measured with [`scripts/bench-install.sh`](../../scripts/bench-install.sh), which anyone
