@@ -134,8 +134,21 @@ is shown first and run only if you accept it, or with `--yes`.
 
 Every change is written in a journal before it is made. If FERRO is killed or the
 machine stops, the next command that changes something first undoes what was not
-finished. After an upgrade, the previous version is kept: `ferro switch <package>
-<version>` goes back to it, `ferro brew cleanup` removes it.
+finished. A power cut is no exception: a package is on the disk, not only in the
+memory of the system, before anything leads to it, and all that was done is there
+before the journal says that it is finished. This is
+[tried](../development/README.md#power-cuts) on Linux, not on a Mac.
+
+If Homebrew, or you, changed the same package meanwhile, that stays: FERRO only undoes
+what it recognises as its own. A configuration you edited stays in its place, and if the
+version before was removed (`brew cleanup`), the new one stays and its installation is
+finished. What was there first and can no longer go back is kept in
+`var/homebrew/ferro-replaced/` of the prefix, and FERRO says where. While Homebrew is
+working on that package, FERRO leaves it as it is, for the next command, as it does with
+a change that cannot be undone; the other packages can still be changed.
+
+After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
+back to it, `ferro brew cleanup` removes it.
 
 ## What is checked
 

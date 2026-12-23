@@ -358,8 +358,10 @@ impl Ferro {
 /// The files present that are not in the list.
 fn unknown(present: &BTreeMap<String, String>, known: &[InstalledFile]) -> Vec<String> {
     let known: HashSet<&str> = known.iter().map(|file| file.path.as_str()).collect();
-    let added = present.keys().filter(|path| !known.contains(path.as_str()));
-    added.cloned().collect()
+    let added = present.iter().filter(|(path, digest)| {
+        !known.contains(path.as_str()) && !ferro_installer::is_mark(path, digest)
+    });
+    added.map(|(path, _)| path.clone()).collect()
 }
 
 /// Whether the keys a package was signed with (`ed25519:…, ed25519:…`, or

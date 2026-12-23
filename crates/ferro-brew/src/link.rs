@@ -821,15 +821,18 @@ fn is_kept(prefix: &Prefix, dir: &Path) -> bool {
 /// from its files, which must still be there: only a link to the very file it stands
 /// for is removed. `opt` keeps it.
 pub fn unlink(prefix: &Prefix, keg: &Keg, journal: &mut Journal) -> Result<usize, BrewError> {
-    let mut removed = 0;
+    let mut links = Vec::new();
     let mut dirs = Vec::new();
     for name in UNLINKED {
         let dir = keg.path.join(name);
         if dir.exists() {
             let place = prefix.root().join(name);
-            unlink_at(&dir, &place, &mut dirs, &mut removed, journal)?;
+            unlink_at(&dir, &place, &mut dirs, &mut links);
         }
     }
+    journal
+        .remove_links(&links)
+        .map_err(|(path, error)| failed("remove", &path)(error))?;
     // The names of another version that is in use are its own.
     if prefix.in_opt(&keg.name).is_none_or(|v| v == keg.version) {
         let aliases = keg.receipt().unwrap_or_default().aliases();
@@ -845,41 +848,57 @@ pub fn unlink(prefix: &Prefix, keg: &Keg, journal: &mut Journal) -> Result<usize
             journal.remove_empty_dir(dir);
         }
     }
-    Ok(removed)
+    Ok(links.len())
 }
 
-/// Removes the link at `place` if it leads to `source`, else those inside; the
+/// Adds the link at `place` to `links` if it leads to `source`, else those inside; the
 /// directories gone through are added to `dirs`.
-fn unlink_at(
-    source: &Path,
-    place: &Path,
-    dirs: &mut Vec<PathBuf>,
-    removed: &mut usize,
-    journal: &mut Journal,
-) -> Result<(), BrewError> {
+fn unlink_at(source: &Path, place: &Path, dirs: &mut Vec<PathBuf>, links: &mut Vec<PathBuf>) {
     if is_link(place) {
         if resolved(place) == source {
-            journal.remove(place).map_err(failed("remove", place))?;
-            *removed += 1;
-            return Ok(());
+            links.push(place.to_path_buf());
+            return;
         }
     } else if place.is_dir() {
         dirs.push(place.to_path_buf());
     } else {
-        return Ok(());
+        return;
     }
     if is_real_dir(source) {
         for (name, _) in entries(source) {
-            unlink_at(
-                &source.join(&name),
-                &place.join(&name),
-                dirs,
-                removed,
-                journal,
-            )?;
+            unlink_at(&source.join(&name), &place.join(&name), dirs, links);
         }
     }
-    Ok(())
+}
+
+/// Removes the links that lead into `places`, where an operation had put something that
+/// is not there any more: a power cut may keep a link and not the journal that said it
+/// was about to be made. To call once the journal is undone. Returns the directories they
+/// were in.
+pub(crate) fn sweep_lost(prefix: &Prefix, places: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    let mut changed = BTreeSet::new();
+    let root = prefix.root();
+    let gone: Vec<&PathBuf> = places.iter().filter(|place| !present(place)).collect();
+    if gone.is_empty() {
+        return changed;
+    }
+    let mut stack: Vec<PathBuf> = LINKED.iter().map(|(name, _)| root.join(name)).collect();
+    stack.extend(["opt", "var/homebrew/linked", "var/homebrew/pinned"].map(|d| root.join(d)));
+    while let Some(directory) = stack.pop() {
+        for (entry, kind) in entries(&directory) {
+            let path = directory.join(entry);
+            if kind.is_dir() {
+                stack.push(path);
+            } else if kind.is_symlink() {
+                let target = resolved(&path);
+                if gone.iter().any(|place| target.starts_with(place)) {
+                    let _ = fs::remove_file(&path);
+                    changed.insert(directory.clone());
+                }
+            }
+        }
+    }
+    changed
 }
 
 /// Removes what else says that a package is installed, once unlinked and before or

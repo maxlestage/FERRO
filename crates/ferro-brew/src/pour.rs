@@ -110,7 +110,9 @@ pub fn stage(
     origin: &Origin<'_>,
 ) -> Result<Staged, BrewError> {
     let directory = operation(prefix, &formula.name);
-    let result = prepare(prefix, tag, formula, archive, origin, &directory);
+    let result = ferro_platform::flushing(&prefix.staging(), || {
+        prepare(prefix, tag, formula, archive, origin, &directory)
+    });
     if result.is_err() {
         let _ = remove_any(&directory);
     }
@@ -172,8 +174,18 @@ fn prepare(
     })
 }
 
+/// Writes prepared packages to the disk, all at once, before the first is put in place:
+/// what is in the `Cellar` is an installed package, whatever happens to the machine.
+pub fn flush(staged: &[Staged]) -> Result<(), BrewError> {
+    let Some(first) = staged.first() else {
+        return Ok(());
+    };
+    let paths: Vec<&Path> = staged.iter().map(|s| s.path.as_path()).collect();
+    ferro_platform::flush(&paths, &[]).map_err(failed("write to the disk", &first.path))
+}
+
 /// Puts a prepared package in place and links it. If it fails, everything is as it
-/// was.
+/// was. After [`flush`].
 pub fn place(
     prefix: &Prefix,
     mut staged: Staged,
@@ -190,7 +202,9 @@ pub fn place(
         &keg,
         previous.as_ref(),
         &mut journal,
-    ) {
+    )
+    .and_then(|poured| finished(&mut journal, poured))
+    {
         Ok(poured) => {
             journal.commit();
             Ok(poured)
@@ -218,7 +232,21 @@ fn put(
     journal: &mut Journal,
 ) -> Result<Poured, BrewError> {
     let formula = placement.formula;
+    // Before it is in its place, where it is never seen without them.
+    if let Some(service) = service::Service::read(formula, prefix, placement.home, placement.linux)
+    {
+        let keg = Keg {
+            path: staged.path.clone(),
+            ..keg.clone()
+        };
+        service::write_into_keg(&service, &keg, placement.linux)?;
+        ferro_platform::flush_alone([&*staged.path])
+            .map_err(failed("write to the disk", &staged.path))?;
+    }
     prefix.prepare()?;
+    journal
+        .linking(&keg.path)
+        .map_err(failed("write to", &staged.directory))?;
     if placement.linux {
         runtime::dynamic_linker(prefix)?;
     }
@@ -236,15 +264,9 @@ fn put(
     journal
         .create_dir_all(&rack)
         .map_err(failed("create", &rack))?;
-    // The same version again, or what an interruption left.
-    if present(&keg.path) {
-        let old = staged.directory.join("old");
-        journal
-            .rename(&keg.path, &old)
-            .map_err(failed("move", &keg.path))?;
-    }
+    // The same version may be there already, or what an interruption left.
     journal
-        .rename(&staged.path, &keg.path)
+        .replace(&keg.path, &staged.path, &staged.directory.join("old"))
         .map_err(failed("move", &staged.path))?;
 
     let (mut links, mut conflict) = (None, None);
@@ -266,10 +288,6 @@ fn put(
                 Err(found) => conflict = Some(found),
             }
         }
-    }
-    if let Some(service) = service::Service::read(formula, prefix, placement.home, placement.linux)
-    {
-        service::write_into_keg(&service, keg, placement.linux)?;
     }
     if placement.linux {
         runtime::dynamic_linker(prefix)?;
@@ -299,6 +317,9 @@ pub fn switch(prefix: &Prefix, name: &str, version: &str) -> Result<Keg, BrewErr
         })?;
     let linked = prefix.linked(name).is_some();
     in_a_journal(prefix, name, |journal| {
+        journal
+            .linking(&keg.path)
+            .map_err(failed("write to", journal.directory()))?;
         if let Some(active) = prefix.active(name) {
             link::unlink(prefix, &active, journal)?;
         }
@@ -447,6 +468,14 @@ pub fn remove_version(prefix: &Prefix, keg: &Keg) -> Result<(), BrewError> {
     })
 }
 
+/// `value`, once it is on the disk that the work is done.
+pub(crate) fn finished<T>(journal: &mut Journal, value: T) -> Result<T, BrewError> {
+    journal
+        .finish()
+        .map_err(failed("write to the disk", journal.directory()))?;
+    Ok(value)
+}
+
 fn in_a_journal<T>(
     prefix: &Prefix,
     name: &str,
@@ -454,7 +483,7 @@ fn in_a_journal<T>(
 ) -> Result<T, BrewError> {
     let directory = operation(prefix, name);
     let mut journal = Journal::open(&directory, name)?;
-    match work(&mut journal) {
+    match work(&mut journal).and_then(|value| finished(&mut journal, value)) {
         Ok(value) => {
             journal.commit();
             let _ = remove_any(&directory);
@@ -480,6 +509,10 @@ pub struct Recovered {
     pub name: String,
     /// The version in use now, if any is left.
     pub version: Option<String>,
+    /// What could not be undone yet: it stays, and the next FERRO tries again.
+    pub problems: Vec<String>,
+    /// What the user should know, where things are kept among others.
+    pub notes: Vec<String>,
 }
 
 /// Held while a FERRO is the only one changing a prefix.
@@ -507,43 +540,185 @@ pub fn lock(prefix: &Prefix) -> Result<Alone, BrewError> {
     }
 }
 
-/// Undoes what an interruption (a power cut, a killed process) left half done. To
-/// call with [`lock`] held.
-pub fn recover(prefix: &Prefix) -> Result<Vec<Recovered>, BrewError> {
-    let mut recovered = Vec::new();
-    for entry in fs::read_dir(prefix.staging())
+/// The directories of the operations that were interrupted, the last one first: it may
+/// have come after one that could not be undone.
+fn interrupted_ones(prefix: &Prefix) -> Vec<PathBuf> {
+    let entries = fs::read_dir(prefix.staging())
         .into_iter()
         .flatten()
-        .flatten()
-    {
-        let directory = entry.path();
-        if !is_real_dir(&directory) {
-            continue;
-        }
-        if let Some((name, Some(journal))) = Journal::resume(&directory)? {
-            let problems = journal.undo();
-            if !problems.is_empty() {
-                return Err(BrewError::NotUndone {
-                    error: format!("an operation on {name} had been interrupted"),
-                    problems,
-                });
-            }
-            recovered.push(Recovered {
-                version: prefix.active(&name).map(|k| k.version).or_else(|| {
-                    // The casks are prepared in the same place.
-                    crate::caskroom::installed(prefix, &name)?.version
-                }),
+        .flatten();
+    let mut all: Vec<_> = entries
+        .map(|entry| entry.path())
+        .filter(|path| is_real_dir(path))
+        .map(|path| {
+            let meta = path.symlink_metadata();
+            let made = meta.and_then(|meta| meta.created().or_else(|_| meta.modified()));
+            (made.ok(), path)
+        })
+        .collect();
+    all.sort();
+    all.into_iter().rev().map(|(_, path)| path).collect()
+}
+
+/// Whether [`recover`] has something to do. Changes nothing.
+pub fn is_interrupted(prefix: &Prefix) -> bool {
+    !interrupted_ones(prefix).is_empty() || crate::unfinished::left(prefix).is_some()
+}
+
+/// Puts back in order what an interruption (a power cut, a killed process) left half
+/// done: undone, or finished when there is nothing left to go back to. To call with
+/// [`lock`] held. One that cannot be put right stays, and keeps none of the others from
+/// it.
+pub fn recover(prefix: &Prefix) -> Result<Vec<Recovered>, BrewError> {
+    let all = interrupted_ones(prefix).into_iter();
+    Ok(all
+        .filter_map(|directory| recover_one(prefix, &directory))
+        .collect())
+}
+
+fn recover_one(prefix: &Prefix, directory: &Path) -> Option<Recovered> {
+    let mut found = None;
+    let mut done = || -> Result<(), BrewError> {
+        let resumed = Journal::resume(directory).inspect_err(|_| {
+            let name = directory.file_name().unwrap_or_default();
+            found = Some(Recovered {
+                name: name.to_string_lossy().into_owned(),
+                version: None,
+                problems: Vec::new(),
+                notes: Vec::new(),
+            });
+        })?;
+        if let Some((name, Some(journal))) = resumed {
+            let found = found.insert(Recovered {
+                version: None,
+                problems: Vec::new(),
+                notes: Vec::new(),
                 name,
             });
+            // Homebrew may be changing it, or relying on it, at this moment.
+            let names = std::slice::from_ref(&found.name);
+            let locks = [
+                crate::survey::locked(prefix, names),
+                crate::survey::casks_locked(prefix, names),
+            ];
+            if locks
+                .iter()
+                .any(|lock| matches!(lock, Err(BrewError::Busy(_))))
+            {
+                found.problems.push("Homebrew is working on it".to_owned());
+            } else {
+                put_right(prefix, directory, journal, found)?;
+            }
+            found.version = prefix.active(&found.name).map(|k| k.version).or_else(|| {
+                // The casks are prepared in the same place.
+                crate::caskroom::installed(prefix, &found.name)?.version
+            });
+            if !found.problems.is_empty() {
+                return Ok(());
+            }
         }
-        remove_any(&directory).map_err(failed("remove", &directory))?;
+        remove_any(directory).map_err(failed("remove", directory))
+    };
+    let result = done();
+    match (result, &mut found) {
+        (Err(error), Some(found)) => found.problems.push(error.to_string()),
+        // Nothing depends on what could not be removed.
+        (Err(error), None) => tracing::warn!("{error}"),
+        (Ok(()), _) => {}
     }
-    Ok(recovered)
+    found
+}
+
+/// Undoes an operation, or finishes it if what it takes the place of is gone.
+fn put_right(
+    prefix: &Prefix,
+    directory: &Path,
+    journal: Journal,
+    found: &mut Recovered,
+) -> Result<(), BrewError> {
+    let kept = if let Some(new) = journal.only_one_left(&prefix.rack(&found.name)) {
+        let version = new.file_name().unwrap_or_default().to_string_lossy();
+        let keg = prefix.keg(&found.name, &version);
+        let record = prefix.linked_record(&keg.name);
+        let linked = journal.had_link(&record) || present(&record);
+        finish(prefix, &keg, linked, directory, found)?;
+        found.notes.push(format!(
+            "the version before is not there any more: {version} stays, and its installation \
+             was finished"
+        ));
+        journal.keep().map_err(failed("move", directory))?
+    } else {
+        let undone = journal.undo_left();
+        found.problems = undone.problems;
+        found.notes = undone.notes;
+        if !found.problems.is_empty() {
+            return Ok(());
+        }
+        let changed = link::sweep_lost(prefix, &undone.placed);
+        ferro_platform::flush_alone(changed.iter().map(PathBuf::as_path))
+            .map_err(failed("write to the disk", prefix.root()))?;
+        undone.kept
+    };
+    // Before the journal goes away.
+    let Some(kept) = kept else { return Ok(()) };
+    let place = replaced(prefix);
+    let above = place.parent().unwrap_or(prefix.root());
+    fs::create_dir_all(above).map_err(failed("create", above))?;
+    fs::rename(&kept, &place).map_err(failed("move", &kept))?;
+    ferro_platform::flush_alone([&*place, above, above.parent().unwrap_or(above)])
+        .map_err(failed("write to the disk", &place))?;
+    let note = format!("what was there before is kept in {}", place.display());
+    found.notes.push(note);
+    Ok(())
+}
+
+/// Does what an interrupted operation had left to do for a package that is in its place.
+/// Any of it may be done already, or interrupted again.
+fn finish(
+    prefix: &Prefix,
+    keg: &Keg,
+    linked: bool,
+    directory: &Path,
+    found: &mut Recovered,
+) -> Result<(), BrewError> {
+    // Not in a file: the one of the operation says that it is to be finished.
+    let mut journal = Journal::new(directory.join("finish"));
+    let mut work = || -> Result<(), BrewError> {
+        link::unlink(prefix, keg, &mut journal)?;
+        if !linked {
+            link::optlink(prefix, keg, &mut journal)?;
+        } else if let Err(error) = link_or_fail(prefix, keg, false, &mut journal) {
+            let BrewError::Occupied { .. } = error else {
+                return Err(error);
+            };
+            found.notes.push(error.to_string());
+        }
+        for path in defaults::install(prefix, keg, &mut journal)? {
+            let note = format!("the new configuration is in {}", path.display());
+            found.notes.push(note);
+        }
+        journal
+            .flush()
+            .map_err(failed("write to the disk", &keg.path))
+    };
+    match work() {
+        Ok(()) => {
+            journal.commit();
+            Ok(())
+        }
+        Err(error) => {
+            found.problems.extend(journal.undo());
+            Err(error)
+        }
+    }
 }
 
 /// Links a package in the prefix, or leaves only `opt/<name>`.
 pub fn relink(prefix: &Prefix, keg: &Keg, linked: bool, overwrite: bool) -> Result<(), BrewError> {
     in_a_journal(prefix, &keg.name, |journal| {
+        journal
+            .linking(&keg.path)
+            .map_err(failed("write to", journal.directory()))?;
         link::unlink(prefix, keg, journal)?;
         if linked {
             link_or_fail(prefix, keg, overwrite, journal)
@@ -594,7 +769,11 @@ fn replaced(prefix: &Prefix) -> PathBuf {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_millis());
     let directory = prefix.root().join("var/homebrew/ferro-replaced");
-    directory.join(now.to_string())
+    let mut place = directory.join(now.to_string());
+    while present(&place) {
+        place.as_mut_os_string().push("-");
+    }
+    place
 }
 
 #[cfg(test)]
@@ -619,6 +798,9 @@ mod tests {
                 cellar: ":any".into(),
                 tag: None,
             }),
+            service: Some(serde_json::json!({
+                "service_run_args": [["$HOMEBREW_PREFIX/opt/tool/bin/tool"]],
+            })),
             ..BrewFormula::default()
         }
     }
@@ -826,6 +1008,7 @@ mod tests {
         interruption::after(changes.parse().unwrap());
         match what.as_str() {
             "upgrade" => drop(put_in(&dir, &prefix, "tool", "2.0", true)),
+            "recover" => drop(recover(&prefix).unwrap()),
             "again" => drop(put_in(&dir, &prefix, "tool", "1.0", true)),
             "rename" => drop(rename(&prefix, "tool", "utensil").unwrap()),
             _ => drop(remove(&prefix, "tool").unwrap()),
@@ -840,7 +1023,9 @@ mod tests {
             for entry in fs::read_dir(&directory).unwrap().flatten() {
                 let path = entry.path();
                 let kind = entry.file_type().unwrap();
-                if path.starts_with(Prefix::new(root).staging()) {
+                if path.starts_with(Prefix::new(root).staging())
+                    || path.starts_with(root.join("var/homebrew/locks"))
+                {
                     continue;
                 }
                 let what = if kind.is_symlink() {
@@ -875,16 +1060,21 @@ mod tests {
                     fs::write(&man, "a page of mine").unwrap();
                 }
                 let before = picture(prefix.root());
-                let child = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "--ignored", "pour::tests::interrupted"])
-                    .env("FERRO_TEST_ROOT", dir.path())
-                    .env("FERRO_TEST_WHAT", what)
-                    .env("FERRO_TEST_CHANGES", after.to_string())
-                    .output()
-                    .unwrap();
+                let run = |what: &str, changes: usize| {
+                    std::process::Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "--ignored", "pour::tests::interrupted"])
+                        .env("FERRO_TEST_ROOT", dir.path())
+                        .env("FERRO_TEST_WHAT", what)
+                        .env("FERRO_TEST_CHANGES", changes.to_string())
+                        .output()
+                        .unwrap()
+                };
+                let child = run(what, after);
                 let whole = child.status.success();
                 assert!(whole || child.status.code() == Some(interruption::CODE));
                 let done = picture(prefix.root());
+                // The one that undoes it is interrupted too.
+                run("recover", after / 2);
                 let _alone = lock(&prefix).unwrap();
                 recover(&prefix).unwrap();
                 let now = picture(prefix.root());
@@ -898,5 +1088,404 @@ mod tests {
             }
             assert!(after > 3, "{what}: {after}");
         }
+    }
+
+    /// A power cut may keep a link and not the journal that said it was coming.
+    #[test]
+    fn links_to_what_never_came_go_away() {
+        let dir = TempDir::new("brew-pour-lost");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        let link = |target: &str, path: &str| {
+            std::os::unix::fs::symlink(target, prefix.root().join(path)).unwrap();
+        };
+        // The user's own, which leads nowhere either.
+        link("../gone", "bin/mine");
+        let before = picture(prefix.root());
+        let directory = operation(&prefix, "tool");
+        let mut journal = Journal::open(&directory, "tool").unwrap();
+        fs::create_dir(directory.join("new")).unwrap();
+        let keg = prefix.keg("tool", "2.0").path;
+        journal.rename(&directory.join("new"), &keg).unwrap();
+        // The keg came, or not, or went already when the undoing was interrupted.
+        assert!(journal.undo().is_empty());
+        link("../Cellar/tool/2.0/bin/tool", "bin/tool2");
+        link("../Cellar/tool/2.0", "opt/tool@2");
+        let recovered = recover(&prefix).unwrap();
+        assert_eq!(recovered[0].version.as_deref(), Some("1.0"));
+        assert_eq!(picture(prefix.root()), before);
+    }
+
+    /// `tool` 1.0 in use, and its upgrade to 2.0 interrupted before the last word, or after
+    /// so many changes.
+    fn cut_upgrade(dir: &TempDir, changes: Option<usize>) -> (Prefix, PathBuf) {
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        if let Some(changes) = changes {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--ignored", "pour::tests::interrupted"])
+                .env("FERRO_TEST_ROOT", dir.path())
+                .env("FERRO_TEST_WHAT", "upgrade")
+                .env("FERRO_TEST_CHANGES", changes.to_string())
+                .output()
+                .unwrap();
+            assert_eq!(child.status.code(), Some(interruption::CODE));
+        } else {
+            unfinished(dir.path(), &prefix, "2.0");
+        }
+        let mut left = interrupted_ones(&prefix);
+        assert_eq!(left.len(), 1);
+        (prefix, left.remove(0))
+    }
+
+    /// Puts `tool` in place, all but the last word.
+    fn unfinished(dir: &Path, prefix: &Prefix, version: &str) {
+        let formula = formula("tool", version);
+        let mut staged = staged(dir, prefix, &formula).unwrap();
+        let placement = Placement {
+            formula: &formula,
+            linking: Linking::Full,
+            unlink: &[],
+            overwrite: false,
+            linux: false,
+            home: dir,
+        };
+        let keg = prefix.keg("tool", version);
+        let previous = prefix.active("tool");
+        let mut journal = Journal::open(&staged.directory, "tool").unwrap();
+        let previous = previous.as_ref();
+        put(prefix, &staged, &placement, &keg, previous, &mut journal).unwrap();
+        staged.keep = true;
+    }
+
+    /// What Homebrew does, without a journal.
+    fn by_homebrew(dir: &Path, prefix: &Prefix, version: &str) {
+        let elsewhere = TempDir::new("brew-pour-homebrew");
+        let other = Prefix::new(&elsewhere.path().join("prefix"));
+        put_in(dir, &other, "tool", version, false);
+        fs::create_dir_all(prefix.rack("tool")).unwrap();
+        let (from, to) = (other.keg("tool", version), prefix.keg("tool", version));
+        let copied = std::process::Command::new("cp")
+            .args([Path::new("-R"), &from.path, &to.path])
+            .status();
+        assert!(copied.unwrap().success());
+        let mut journal = Journal::new(elsewhere.path().join("aside"));
+        link::unlink(prefix, &to, &mut journal).unwrap();
+        link_or_fail(prefix, &to, true, &mut journal).unwrap();
+        journal.commit();
+    }
+
+    fn recovered(prefix: &Prefix) -> Recovered {
+        let _alone = lock(prefix).unwrap();
+        let mut all = recover(prefix).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(recover(prefix).unwrap(), []);
+        all.remove(0)
+    }
+
+    /// The only thing that was kept for the user.
+    fn kept(recovered: &Recovered) -> PathBuf {
+        let place = recovered.notes.last().unwrap().rsplit(' ').next().unwrap();
+        let mut found = fs::read_dir(place).unwrap().flatten();
+        let first = found.next().unwrap().path();
+        assert!(found.next().is_none(), "{recovered:?}");
+        first
+    }
+
+    fn copy_the_disk(prefix: &Prefix) {
+        let copy = prefix.root().with_extension("copy");
+        let copied = std::process::Command::new("cp")
+            .args([Path::new("-a"), prefix.root(), &copy])
+            .status();
+        assert!(copied.unwrap().success());
+        fs::remove_dir_all(prefix.root()).unwrap();
+        fs::rename(&copy, prefix.root()).unwrap();
+    }
+
+    /// `brew upgrade` right after the interruption, before FERRO had put its version there:
+    /// what Homebrew did is in use, whether it removed the version before or not.
+    #[test]
+    fn what_homebrew_did_at_once_stays() {
+        for cleaned in [true, false] {
+            for changes in 0..6 {
+                let dir = TempDir::new("brew-pour-at-once");
+                let (prefix, _) = cut_upgrade(&dir, Some(changes));
+                assert!(!prefix.keg("tool", "2.0").path.exists(), "{changes}");
+                by_homebrew(dir.path(), &prefix, "2.0");
+                if cleaned {
+                    fs::remove_dir_all(prefix.keg("tool", "1.0").path).unwrap();
+                }
+                let before = picture(prefix.root());
+                let recovered = recovered(&prefix);
+                assert_eq!(recovered.version.as_deref(), Some("2.0"));
+                assert_eq!(picture(prefix.root()), before, "{cleaned} {changes}");
+                assert_eq!(run(&prefix).as_deref(), Some("2.0"));
+            }
+        }
+    }
+
+    /// From the moment it is in its place, a package has all its files, those of its
+    /// service included, which FERRO writes itself.
+    #[test]
+    fn a_package_is_never_in_its_place_without_all_its_files() {
+        let files = |prefix: &Prefix| {
+            let keg = prefix.keg("tool", "2.0").path;
+            let found = picture(prefix.root()).into_iter();
+            let of_it = |line: &String| line.starts_with(&*keg.to_string_lossy());
+            let relative = |line: String| line.replace(&*prefix.root().to_string_lossy(), "");
+            found.filter(of_it).map(relative).collect::<Vec<_>>()
+        };
+        let whole = {
+            let dir = TempDir::new("brew-pour-whole");
+            files(&cut_upgrade(&dir, None).0)
+        };
+        assert!(whole.iter().any(|line| line.contains(".service ")));
+        let mut seen = 0;
+        for changes in 0..12 {
+            let dir = TempDir::new("brew-pour-whole");
+            let (prefix, _) = cut_upgrade(&dir, Some(changes));
+            let found = files(&prefix);
+            seen += usize::from(!found.is_empty());
+            assert!(found.is_empty() || found == whole, "{changes}: {found:?}");
+        }
+        assert!(seen > 2, "{seen}");
+    }
+
+    /// `brew cleanup` removed the version before: the new one is the only one, and stays,
+    /// with what its installation had left to do. Stopped anywhere from there on.
+    #[test]
+    fn the_only_version_left_is_not_undone() {
+        let mut tried = 0;
+        for changes in 0.. {
+            let dir = TempDir::new("brew-pour-only");
+            let prefix = Prefix::new(&dir.path().join("prefix"));
+            put_in(dir.path(), &prefix, "tool", "1.0", false);
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--ignored", "pour::tests::interrupted"])
+                .env("FERRO_TEST_ROOT", dir.path())
+                .env("FERRO_TEST_WHAT", "upgrade")
+                .env("FERRO_TEST_CHANGES", changes.to_string())
+                .output()
+                .unwrap();
+            if child.status.success() {
+                break;
+            }
+            if !prefix.keg("tool", "2.0").path.exists() {
+                continue;
+            }
+            tried += 1;
+            fs::remove_dir_all(prefix.keg("tool", "1.0").path).unwrap();
+            let recovered = recovered(&prefix);
+            assert_eq!(recovered.version.as_deref(), Some("2.0"), "{changes}");
+            assert!(recovered.problems.is_empty(), "{recovered:?}");
+            let said = recovered.notes.iter().any(|n| n.contains("2.0 stays"));
+            assert!(said, "{recovered:?}");
+            assert_eq!(run(&prefix).as_deref(), Some("2.0"));
+            for link in [
+                "opt/tool",
+                "var/homebrew/linked/tool",
+                "share/man/man1/tool.1",
+            ] {
+                let link = prefix.root().join(link);
+                assert!(link.exists(), "{changes}: {}", link.display());
+            }
+            let conf = prefix.root().join("etc/tool.conf");
+            assert!(conf.exists());
+            assert_eq!(interrupted_ones(&prefix), Vec::<PathBuf>::new());
+        }
+        assert!(tried > 3, "{tried}");
+    }
+
+    /// A copy of the disk gives every file another number and another time.
+    #[test]
+    fn a_disk_that_was_copied_is_put_back_in_order_too() {
+        for changes in (0..).step_by(2) {
+            let dir = TempDir::new("brew-pour-copy");
+            let prefix = Prefix::new(&dir.path().join("prefix"));
+            put_in(dir.path(), &prefix, "tool", "1.0", false);
+            let before = picture(prefix.root());
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--ignored", "pour::tests::interrupted"])
+                .env("FERRO_TEST_ROOT", dir.path())
+                .env(
+                    "FERRO_TEST_WHAT",
+                    if changes % 4 == 0 {
+                        "upgrade"
+                    } else {
+                        "remove"
+                    },
+                )
+                .env("FERRO_TEST_CHANGES", changes.to_string())
+                .output()
+                .unwrap();
+            if child.status.success() {
+                assert!(changes > 6);
+                break;
+            }
+            copy_the_disk(&prefix);
+            let recovered = recovered(&prefix);
+            assert_eq!(recovered.version.as_deref(), Some("1.0"), "{changes}");
+            assert_eq!(picture(prefix.root()), before, "{changes}: {recovered:?}");
+        }
+    }
+
+    /// What was moved into the directory of the operation comes back after a copy, whatever
+    /// its name there; if its place is taken, it is kept.
+    #[test]
+    fn what_an_operation_had_put_aside_is_never_lost() {
+        for taken in [false, true] {
+            let dir = TempDir::new("brew-pour-bundle");
+            let prefix = Prefix::new(&dir.path().join("prefix"));
+            put_in(dir.path(), &prefix, "tool", "1.0", false);
+            let application = prefix.root().join("Tool.app");
+            fs::create_dir_all(application.join("Contents")).unwrap();
+            fs::write(application.join("Contents/file"), "of the application").unwrap();
+            let directory = operation(&prefix, "tool");
+            let mut journal = Journal::open(&directory, "tool").unwrap();
+            let aside = directory.join("bundle-0");
+            fs::create_dir(&aside).unwrap();
+            let contents = application.join("Contents");
+            journal.rename(&contents, &aside.join("Contents")).unwrap();
+            drop(journal);
+            if taken {
+                fs::create_dir(&contents).unwrap();
+                fs::write(contents.join("file"), "of another").unwrap();
+            }
+            copy_the_disk(&prefix);
+            let recovered = recovered(&prefix);
+            let now = fs::read_to_string(contents.join("file")).unwrap();
+            if taken {
+                assert_eq!(now, "of another");
+                let kept = fs::read_to_string(kept(&recovered).join("file"));
+                assert_eq!(kept.unwrap(), "of the application");
+            } else {
+                assert_eq!(now, "of the application");
+            }
+        }
+    }
+
+    /// The user went on with what the interrupted operation had installed, and edited its
+    /// configuration, in place or as most editors do.
+    #[test]
+    fn a_configuration_edited_since_stays_and_is_said() {
+        use std::io::Write;
+        for (first, in_place, copied) in [
+            (true, true, false),
+            (false, true, false),
+            (false, false, false),
+            (false, true, true),
+        ] {
+            let dir = TempDir::new("brew-pour-edited");
+            let prefix = Prefix::new(&dir.path().join("prefix"));
+            if !first {
+                put_in(dir.path(), &prefix, "tool", "1.0", false);
+            }
+            unfinished(dir.path(), &prefix, "2.0");
+            let conf = prefix.root().join("etc/tool.conf");
+            assert_eq!(fs::read_to_string(&conf).unwrap(), "2.0");
+            if in_place {
+                let file = fs::OpenOptions::new().append(true).open(&conf);
+                file.unwrap().write_all(b"mine").unwrap();
+            } else {
+                let new = conf.with_extension("new");
+                fs::write(&new, "2.0mine").unwrap();
+                fs::rename(&new, &conf).unwrap();
+            }
+            if copied {
+                copy_the_disk(&prefix);
+            }
+            let recovered = recovered(&prefix);
+            assert_eq!(recovered.version.as_deref(), (!first).then_some("1.0"));
+            assert_eq!(fs::read_to_string(&conf).unwrap(), "2.0mine");
+            let said = |text: &str| recovered.notes.iter().any(|note| note.contains(text));
+            assert!(
+                said("etc/tool.conf was ") && said("it stays"),
+                "{recovered:?}"
+            );
+            if !first {
+                assert_eq!(fs::read_to_string(kept(&recovered)).unwrap(), "1.0");
+            }
+        }
+    }
+
+    /// Homebrew holds the lock of the package: nothing of it changes, and the next command
+    /// puts it back in order.
+    #[test]
+    fn a_package_homebrew_is_working_on_is_left_alone() {
+        let dir = TempDir::new("brew-pour-locked");
+        let (prefix, left) = cut_upgrade(&dir, None);
+        let before = picture(prefix.root());
+        let homebrew = crate::survey::locked(&prefix, &["tool".to_owned()]).unwrap();
+        let waiting = recover(&prefix).unwrap().remove(0);
+        assert_eq!(waiting.version.as_deref(), Some("2.0"));
+        assert_eq!(waiting.problems, ["Homebrew is working on it"]);
+        assert_eq!(picture(prefix.root()), before);
+        assert!(left.exists());
+        drop(homebrew);
+        assert_eq!(recovered(&prefix).version.as_deref(), Some("1.0"));
+        assert_eq!(run(&prefix).as_deref(), Some("1.0"));
+    }
+
+    /// One that cannot be undone stays whole, and the others are undone.
+    #[test]
+    fn an_operation_that_cannot_be_undone_waits_alone() {
+        let dir = TempDir::new("brew-pour-alone");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        put_in(dir.path(), &prefix, "other", "1.0", false);
+        let before = picture(prefix.root());
+        let mut left = Vec::new();
+        for name in ["tool", "other"] {
+            let directory = operation(&prefix, name);
+            let mut journal = Journal::open(&directory, name).unwrap();
+            journal.remove(&prefix.keg(name, "1.0").path).unwrap();
+            left.push(directory);
+        }
+        let rack = prefix.rack("tool");
+        fs::remove_dir(&rack).unwrap();
+        fs::write(&rack, "").unwrap();
+        let odd = operation(&prefix, "odd");
+        fs::create_dir(&odd).unwrap();
+        fs::write(odd.join("journal"), "odd\0?").unwrap();
+        for _ in 0..2 {
+            let recovered = recover(&prefix).unwrap();
+            let of = |name: &str| recovered.iter().find(|r| r.name.starts_with(name));
+            assert!(!of("tool").unwrap().problems.is_empty());
+            assert!(!of("odd").unwrap().problems.is_empty());
+            assert!(of("other").is_none_or(|r| r.problems.is_empty()));
+        }
+        assert!(prefix.keg("other", "1.0").path.exists() && !left[1].exists());
+        assert!(left[0].join("aside/0").exists() && odd.exists());
+        fs::remove_file(&rack).unwrap();
+        fs::remove_dir_all(&odd).unwrap();
+        assert!(recover(&prefix).unwrap()[0].problems.is_empty());
+        assert_eq!(picture(prefix.root()), before);
+    }
+
+    /// Homebrew installed the package again after the interruption: it is its own, and
+    /// what was there before is kept for the user.
+    #[test]
+    fn what_homebrew_did_meanwhile_stays() {
+        let dir = TempDir::new("brew-pour-meanwhile");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        let keg = prefix.keg("tool", "1.0").path;
+        let directory = operation(&prefix, "tool");
+        let mut journal = Journal::open(&directory, "tool").unwrap();
+        journal.remove(&keg).unwrap();
+        drop(journal);
+        let aside = directory.join("aside/0");
+        let copied = std::process::Command::new("cp")
+            .args([Path::new("-pR"), &aside, &keg])
+            .status();
+        assert!(copied.unwrap().success());
+        fs::write(keg.join("new"), "of Homebrew").unwrap();
+        let after = picture(prefix.root());
+        let recovered = recover(&prefix).unwrap().remove(0);
+        assert_eq!(recovered.version.as_deref(), Some("1.0"));
+        let kept = recovered.notes.last().unwrap().rsplit(' ').next().unwrap();
+        assert!(Path::new(kept).join("0/bin/tool").exists(), "{recovered:?}");
+        fs::remove_dir_all(prefix.root().join("var/homebrew/ferro-replaced")).unwrap();
+        assert_eq!(picture(prefix.root()), after);
     }
 }

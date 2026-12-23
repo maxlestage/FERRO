@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.39.0"
+version = "0.40.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -45,6 +45,7 @@ flate2 = "1.1"                                                        # .tar.gz 
 liblzma = "0.4"                                                       # .tar.xz archives (maintained successor of xz2)
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] } # HTTPS downloads
 regex = "1"                                                          # the rules of Homebrew's linking and of its installation steps
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "system"] }  # flushing a disk (and knowing which system does), trading two directories (already there for the terminal)
 ring = "0.17"                                                         # the signature of Homebrew's catalog (RSA-PSS; already there for TLS)
 rusqlite = { version = "0.43", features = ["bundled"] }               # the local state (SQLite)
 semver = "1"                                                          # versions

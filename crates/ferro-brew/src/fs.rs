@@ -1,9 +1,11 @@
 //! Changes to files that can be undone, and the way Homebrew reads links.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 use std::{fs, io};
 
 use crate::BrewError;
@@ -72,14 +74,15 @@ pub fn relative(from: &Path, target: &Path) -> PathBuf {
     out
 }
 
-/// Writes a file in one step, with the mode and the owner it had.
+/// Writes a file in one step, with the mode and the owner it had. A power cut leaves
+/// the old one or the new one.
 pub fn write_atomically(path: &Path, content: &[u8]) -> Result<(), BrewError> {
     use std::os::unix::fs::{MetadataExt, chown};
     let mut name = path.file_name().map(OsString::from).unwrap_or_default();
     name.push(format!(".ferro-{}", std::process::id()));
     let aside = path.with_file_name(name);
     let write = || -> io::Result<()> {
-        fs::write(&aside, content)?;
+        ferro_platform::write_flushed(&aside, content)?;
         if let Ok(meta) = fs::metadata(path) {
             // Only root can keep another owner.
             let _ = chown(&aside, Some(meta.uid()), Some(meta.gid()));
@@ -188,14 +191,29 @@ pub(crate) fn move_any(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
-    let (partial, gone) = (beside(to, PARTIAL), beside(from, GONE));
+    let partial = copy_beside(from, to)?;
+    take_over(from, &partial, to)
+}
+
+/// Copies something next to where it goes, on another disk; whole when this returns.
+fn copy_beside(from: &Path, to: &Path) -> io::Result<PathBuf> {
+    let partial = beside(to, PARTIAL);
     remove_any(&partial)?;
-    remove_any(&gone)?;
-    let result = copy_all(from, &partial).and_then(|()| fs::rename(&partial, to));
-    if result.is_err() {
-        let _ = remove_any(&partial);
-        return result;
+    copy_all(from, &partial)
+        .and_then(|()| ferro_platform::flush(&[&partial], &[]))
+        .inspect_err(|_| drop(remove_any(&partial)))?;
+    Ok(partial)
+}
+
+/// Puts a copy in its place, then removes what it is a copy of.
+fn take_over(from: &Path, partial: &Path, to: &Path) -> io::Result<()> {
+    let gone = beside(from, GONE);
+    if let Err(error) = remove_any(&gone).and_then(|()| fs::rename(partial, to)) {
+        let _ = remove_any(partial);
+        return Err(error);
     }
+    // The other disk does not wait for this one: the only whole one could be lost.
+    ferro_platform::flush_alone(to.parent())?;
     if let Err(error) = fs::rename(from, &gone) {
         let _ = remove_any(to);
         return Err(error);
@@ -228,41 +246,148 @@ pub(crate) fn is_executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
+/// What tells a file or a directory from another that takes its place: its number on the
+/// disk, and when it was made, as the number is given again. It keeps both when it moves.
+/// Then, after a `/`, what it holds, which it also keeps when the disk is copied.
+/// Empty: it is not known.
+type Mark = String;
+
+fn mark(path: &Path) -> Mark {
+    match path.symlink_metadata() {
+        Ok(meta) => format!("{}/{}", number(&meta), content(path, &meta)),
+        Err(_) => Mark::new(),
+    }
+}
+
+/// The same for a file FERRO wrote, small, that the user may edit.
+fn mark_of_written(path: &Path) -> Mark {
+    match (path.symlink_metadata(), digest(path)) {
+        (Ok(meta), Some(digest)) if meta.is_file() => format!("{}/{digest}", number(&meta)),
+        _ => mark(path),
+    }
+}
+
+fn since_1970(time: io::Result<std::time::SystemTime>) -> Duration {
+    let since = time.map(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    since.ok().flatten().unwrap_or_default()
+}
+
+fn number(meta: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    // Not every disk knows when.
+    match meta.created() {
+        Ok(made) => format!("{}.{}", meta.ino(), since_1970(Ok(made)).as_nanos()),
+        Err(_) => meta.ino().to_string(),
+    }
+}
+
+/// When it was written last, and how large it is. A package is known by its receipt: files
+/// are added to its directory once it is in place.
+fn content(path: &Path, meta: &fs::Metadata) -> String {
+    let receipt = path.join(crate::receipt::FILE);
+    let receipt = meta.is_dir().then(|| receipt.symlink_metadata().ok());
+    let of = receipt.flatten().unwrap_or_else(|| meta.clone());
+    let size = if of.is_dir() { 0 } else { of.len() };
+    format!("{}.{size}", since_1970(of.modified()).as_nanos())
+}
+
+const DIGEST: &str = "sha256:";
+
+fn digest(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    let hex = digest.as_ref().iter().map(|byte| format!("{byte:02x}"));
+    Some(format!("{DIGEST}{}", hex.collect::<String>()))
+}
+
+/// Whether what is at `path` is known to be what `known` says. `copied`: the disk was
+/// copied since, and nothing has the number it had.
+fn is_that(path: &Path, known: &Mark, copied: bool) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    let (was, held) = known.split_once('/').unwrap_or((known, ""));
+    if !was.is_empty() && number(&meta) == was {
+        return true;
+    }
+    copied
+        && !held.is_empty()
+        && match held.starts_with(DIGEST) {
+            true => digest(path).as_deref() == Some(held),
+            false => content(path, &meta) == held,
+        }
+}
+
+/// Whether a file that FERRO wrote was edited in its place.
+fn is_edited(path: &Path, known: &Mark) -> bool {
+    let held = known.split_once('/').map(|(_, held)| held);
+    held.is_some_and(|held| held.starts_with(DIGEST) && digest(path).as_deref() != Some(held))
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Undo {
-    /// Something that was not there.
-    Remove(PathBuf),
+    /// Something that was not there, made by others than the journal. After an
+    /// interruption, what it is then, if it is what was made.
+    Remove { path: PathBuf, made: Option<Mark> },
     /// A directory that was not there: removed if it is empty again.
     RemoveDir(PathBuf),
     /// A link that was not there: removed if it still leads to `target`.
     Unlink { path: PathBuf, target: PathBuf },
     /// A link that was there.
     Link { path: PathBuf, target: PathBuf },
-    /// Something moved: `now` goes back to `before`.
-    Move { before: PathBuf, now: PathBuf },
+    /// Something moved: `now` goes back to `before`. `was`: what was moved. `is`: what
+    /// is at `now`, a copy on another disk.
+    Move {
+        before: PathBuf,
+        now: PathBuf,
+        was: Mark,
+        is: Mark,
+    },
     /// An empty directory that was there.
     Dir { path: PathBuf, mode: u32 },
+    /// What was at `path` traded places with `is`, which was at `aside`.
+    Trade {
+        path: PathBuf,
+        aside: PathBuf,
+        was: Mark,
+        is: Mark,
+    },
 }
 
 impl Undo {
-    /// As it is written in the file of the journal: a letter, then paths, each ended
-    /// by a NUL, which no path holds.
+    /// As it is written in the file of the journal: a letter, then paths and marks, each
+    /// ended by a NUL, which none of them holds.
     fn encode(&self) -> Vec<u8> {
-        let mode;
-        let (letter, paths): (u8, &[&Path]) = match self {
-            Undo::Remove(path) => (b'r', &[path]),
+        let number;
+        let (letter, fields): (u8, &[&Path]) = match self {
+            Undo::Remove { path, made: None } => (b'r', &[path]),
+            Undo::Remove {
+                path,
+                made: Some(made),
+            } => (b'R', &[path, Path::new(made)]),
             Undo::RemoveDir(path) => (b'd', &[path]),
             Undo::Unlink { path, target } => (b'u', &[path, target]),
             Undo::Link { path, target } => (b'l', &[path, target]),
-            Undo::Move { before, now } => (b'm', &[before, now]),
+            Undo::Move {
+                before,
+                now,
+                was,
+                is,
+            } => (b'M', &[before, now, Path::new(was), Path::new(is)]),
             Undo::Dir { path, mode: bits } => {
-                mode = bits.to_string();
-                (b'e', &[path, Path::new(&mode)])
+                number = bits.to_string();
+                (b'e', &[path, Path::new(&number)])
             }
+            Undo::Trade {
+                path,
+                aside,
+                was,
+                is,
+            } => (b'T', &[path, aside, Path::new(was), Path::new(is)]),
         };
         let mut line = vec![letter];
-        for path in paths {
-            line.extend_from_slice(path.as_os_str().as_bytes());
+        for field in fields {
+            line.extend_from_slice(field.as_os_str().as_bytes());
             line.push(0);
         }
         line
@@ -273,29 +398,109 @@ impl Undo {
 /// replaces is kept aside until [`Journal::commit`].
 ///
 /// Made by [`Journal::open`], it is also in a file, each change written before it is
-/// made: after an interruption, [`Journal::resume`] undoes it all the same.
+/// made: after an interruption, [`Journal::resume`] undoes it all the same. Others may
+/// have changed the same places meanwhile (Homebrew, the user): then only what is known
+/// to be of the operation is undone. What they put there stays, and what was there first
+/// stays aside, for the user.
+///
+/// The machine itself may stop. What takes something away is on the disk before it is
+/// done; what only adds a link is not, one by one that would take longer than the rest:
+/// such a link would be left leading nowhere, and [`crate::link::sweep_lost`] removes it.
 #[derive(Debug)]
 pub struct Journal {
+    /// The package it is about.
+    name: String,
+    /// What is replaced.
     backup: PathBuf,
     next: usize,
     done: Vec<Undo>,
     file: Option<fs::File>,
+    /// Of the file.
+    length: u64,
+    /// Whether it is what an interruption left.
+    resumed: bool,
+    /// Where something was put, undone or not, or was to be linked: links of the
+    /// operation may still lead there.
+    placed: BTreeSet<PathBuf>,
+    /// Those of them where there was nothing: until the journal says that something was
+    /// put there, what is there is of someone else.
+    coming: BTreeSet<PathBuf>,
+    /// When the interruption was, at the latest.
+    since: Duration,
+    /// The number of its directory, and the start of the machine it was written in.
+    origin: Option<(String, String)>,
+    /// The disk was copied or restored since.
+    copied: bool,
+    /// The machine did not stop since: no line of the journal is missing.
+    complete: bool,
+    /// What was left as others had made it.
+    notes: Vec<String>,
+}
+
+/// What [`Journal::undo_left`] could do.
+#[derive(Debug, Default)]
+pub(crate) struct Undone {
+    /// What failed, still in the journal: to be tried again.
+    pub problems: Vec<String>,
+    pub notes: Vec<String>,
+    /// Where something was put, and may not be any more.
+    pub placed: BTreeSet<PathBuf>,
+    /// A directory of what could not go back to its place, and may be the only copy.
+    pub kept: Option<PathBuf>,
+}
+
+/// Where changes were made: what is new with all that is in it, and the directories
+/// where only names changed.
+#[derive(Default)]
+struct Places {
+    whole: Vec<PathBuf>,
+    names: BTreeSet<PathBuf>,
+}
+
+impl Places {
+    fn flush(&self) -> io::Result<()> {
+        let whole: Vec<&Path> = self.whole.iter().map(PathBuf::as_path).collect();
+        let names: Vec<&Path> = self.names.iter().map(PathBuf::as_path).collect();
+        ferro_platform::flush(&whole, &names)
+    }
 }
 
 /// The name of the file, in the directory of the operation.
 const JOURNAL: &str = "journal";
 const UNDONE: u8 = b'-';
 const FINISHED: u8 = b'!';
+const PLACED: u8 = b'p';
+const COMING: u8 = b'c';
+const SINCE: u8 = b's';
+const ORIGIN: u8 = b'i';
+
+/// What changed this long after the last line of the journal is of someone else. Lines
+/// that only add a link are lost when the machine stops, those of this long at most:
+/// Linux writes what waits within half a minute, and may take a while to.
+const AFTER: Duration = Duration::from_secs(60);
+/// The same when the machine did not stop: every line is there, and only the last change
+/// comes after them.
+const AFTER_LAST: Duration = Duration::from_secs(2);
 
 impl Journal {
     /// `backup`: a directory of its own, on the same disk as the prefix. Made when it
     /// is needed.
     pub fn new(backup: PathBuf) -> Journal {
         Journal {
+            name: String::new(),
             backup,
             next: 0,
             done: Vec::new(),
             file: None,
+            length: 0,
+            resumed: false,
+            placed: BTreeSet::new(),
+            coming: BTreeSet::new(),
+            since: Duration::MAX,
+            origin: None,
+            copied: false,
+            complete: false,
+            notes: Vec::new(),
         }
     }
 
@@ -304,16 +509,57 @@ impl Journal {
     pub fn open(directory: &Path, name: &str) -> Result<Journal, BrewError> {
         fs::create_dir_all(directory).map_err(failed("create", directory))?;
         let path = directory.join(JOURNAL);
-        let start = || {
-            let mut file = fs::File::create_new(&path)?;
-            file.write_all(name.as_bytes())?;
-            file.write_all(&[0])?;
-            Ok(file)
-        };
-        Ok(Journal {
-            file: Some(start().map_err(failed("write", &path))?),
+        let place = directory.symlink_metadata();
+        let boot = ferro_platform::boot().map_or_else(String::new, |boot| boot.id.clone());
+        let mut journal = Journal {
+            name: name.to_owned(),
+            origin: place.ok().map(|meta| (number(&meta), boot)),
+            file: Some(fs::File::create_new(&path).map_err(failed("write", &path))?),
             ..Journal::new(directory.join("aside"))
-        })
+        };
+        let header = journal.header();
+        journal.note(&header).map_err(failed("write", &path))?;
+        Ok(journal)
+    }
+
+    fn header(&self) -> Vec<u8> {
+        let mut bytes = self.name.as_bytes().to_vec();
+        bytes.push(0);
+        if let Some((place, boot)) = &self.origin {
+            bytes.push(ORIGIN);
+            for field in [place, boot] {
+                bytes.extend_from_slice(field.as_bytes());
+                bytes.push(0);
+            }
+        }
+        bytes
+    }
+
+    /// When the interruption was at the latest, from when the journal was written last.
+    fn latest(&self, written: Duration, boot: Option<&ferro_platform::Boot>) -> Duration {
+        if self.complete {
+            return written.saturating_add(AFTER_LAST);
+        }
+        let Some(boot) = boot else {
+            return written.saturating_add(AFTER);
+        };
+        let after = written.saturating_add(AFTER);
+        // Nothing was done by an operation that the machine did not outlive.
+        if boot.at > written {
+            after.min(boot.at)
+        } else {
+            after
+        }
+    }
+
+    /// Whether what is at `path` changed after the interruption. Not known once the disk
+    /// was copied: everything has the time of the copy.
+    fn is_later(&self, path: &Path) -> bool {
+        self.resumed && !self.copied && changed(path) > self.since
+    }
+
+    fn is_that(&self, path: &Path, known: &Mark) -> bool {
+        is_that(path, known, self.copied)
     }
 
     /// The journal an interrupted operation left in `directory`: the package it was
@@ -337,13 +583,49 @@ impl Journal {
             return Ok(None);
         };
         let name = name.to_string_lossy().into_owned();
+        // Last, or else it could not be finished, and was undone.
+        if bytes.len() > at && bytes.last() == Some(&FINISHED) {
+            return Ok(Some((name, None)));
+        }
         let mut journal = Journal::new(directory.join("aside"));
+        journal.name.clone_from(&name);
+        if bytes.get(at) == Some(&ORIGIN) {
+            let mut after = at + 1;
+            if let (Some(place), Some(boot)) = (field(&mut after), field(&mut after)) {
+                let text = |field: PathBuf| field.to_string_lossy().into_owned();
+                let (place, boot) = (text(place), text(boot));
+                let now = directory.symlink_metadata();
+                journal.copied = now.is_ok_and(|meta| number(&meta) != place);
+                journal.origin = Some((place, boot));
+                at = after;
+            }
+        }
+        let boot = ferro_platform::boot();
+        let of = journal.origin.as_ref().map(|(_, boot)| boot);
+        journal.complete = boot.is_some_and(|boot| of == Some(&boot.id));
+        journal.since = journal.latest(written(&path), boot);
+        let since = journal.since;
+        // What is written without a mark, by an older FERRO among others.
+        let ours = |path: &Path| match path.starts_with(directory) || changed(path) <= since {
+            true => mark(path),
+            false => Mark::new(),
+        };
+        let (mut again, mut dated) = (false, false);
         let mut whole = at;
         while let Some(letter) = bytes.get(at) {
             at += 1;
+            let text = |field: PathBuf| field.to_string_lossy().into_owned();
             let mut step = || {
                 Some(match letter {
-                    b'r' => Undo::Remove(field(&mut at)?),
+                    b'r' => {
+                        let path = field(&mut at)?;
+                        let made = Some(ours(&path));
+                        Undo::Remove { path, made }
+                    }
+                    b'R' => Undo::Remove {
+                        path: field(&mut at)?,
+                        made: Some(text(field(&mut at)?)),
+                    },
                     b'd' => Undo::RemoveDir(field(&mut at)?),
                     b'u' => Undo::Unlink {
                         path: field(&mut at)?,
@@ -353,57 +635,205 @@ impl Journal {
                         path: field(&mut at)?,
                         target: field(&mut at)?,
                     },
-                    b'm' => Undo::Move {
+                    b'm' => {
+                        let (before, now) = (field(&mut at)?, field(&mut at)?);
+                        // Not moved, if it is not there.
+                        let was = match present(&now) {
+                            true => Mark::new(),
+                            false => mark(&before),
+                        };
+                        let is = ours(&now);
+                        Undo::Move {
+                            before,
+                            now,
+                            was,
+                            is,
+                        }
+                    }
+                    b'M' => Undo::Move {
                         before: field(&mut at)?,
                         now: field(&mut at)?,
+                        was: text(field(&mut at)?),
+                        is: text(field(&mut at)?),
                     },
                     b'e' => Undo::Dir {
                         path: field(&mut at)?,
                         mode: field(&mut at)?.to_str()?.parse().ok()?,
                     },
+                    b't' => {
+                        let (path, aside) = (field(&mut at)?, field(&mut at)?);
+                        let number = format!("{}.", field(&mut at)?.to_str()?);
+                        let is_it = |path: &Path| mark(path).starts_with(&number);
+                        let (was, is) = match (is_it(&aside), is_it(&path)) {
+                            (true, _) => (mark(&aside), ours(&path)),
+                            (_, true) => (mark(&path), mark(&aside)),
+                            _ => (Mark::new(), Mark::new()),
+                        };
+                        Undo::Trade {
+                            path,
+                            aside,
+                            was,
+                            is,
+                        }
+                    }
+                    b'T' => Undo::Trade {
+                        path: field(&mut at)?,
+                        aside: field(&mut at)?,
+                        was: text(field(&mut at)?),
+                        is: text(field(&mut at)?),
+                    },
                     _ => return None,
                 })
             };
             match *letter {
-                FINISHED => return Ok(Some((name, None))),
+                FINISHED => {}
                 UNDONE => drop(journal.done.pop()),
-                _ => match step() {
-                    Some(step) => journal.done.push(step),
+                PLACED | COMING => match field(&mut at) {
+                    Some(path) => {
+                        if *letter == COMING {
+                            journal.coming.insert(path.clone());
+                        }
+                        journal.placed.insert(path);
+                    }
                     None => break,
                 },
+                SINCE => {
+                    let seconds = field(&mut at).and_then(|f| f.to_str()?.parse().ok());
+                    let Some(seconds) = seconds else { break };
+                    journal.since = Duration::from_secs(seconds);
+                    dated = true;
+                }
+                0 | b'r' | b'R' | b'd' | b'u' | b'l' | b'm' | b'M' | b'e' | b't' | b'T' => {
+                    let Some(step) = step() else { break };
+                    again |= matches!(letter, b'r' | b'm' | b't');
+                    journal.put(step);
+                }
+                // Cut before its end, with nothing after it.
+                ORIGIN => break,
+                // Of a newer FERRO, or damaged: not to be guessed about.
+                _ => {
+                    let odd = io::Error::new(io::ErrorKind::InvalidData, "it cannot be read");
+                    return Err(failed("read", &path)(odd));
+                }
             }
             whole = at;
         }
+        journal.next = journal.done.len();
+        journal.resumed = true;
         let reopen = || {
             let file = fs::OpenOptions::new().append(true).open(&path)?;
             file.set_len(whole as u64)?;
             Ok(file)
         };
         journal.file = Some(reopen().map_err(failed("write", &path))?);
-        journal.next = journal.done.len();
+        journal.length = whole as u64;
+        // What was found out now is not later.
+        if again || !dated {
+            journal.rewrite().map_err(failed("write", &path))?;
+        }
         Ok(Some((name, Some(journal))))
     }
 
-    fn note(&mut self, line: &[u8]) -> io::Result<()> {
-        match &mut self.file {
-            Some(file) => file.write_all(line),
-            None => Ok(()),
+    /// Writes the journal again, with what is left to undo.
+    fn rewrite(&mut self) -> io::Result<()> {
+        if self.file.is_none() {
+            return Ok(());
         }
+        let path = self.directory().join(JOURNAL);
+        let aside = path.with_extension("new");
+        let mut bytes = self.header();
+        if self.resumed {
+            bytes.push(SINCE);
+            bytes.extend_from_slice(self.since.as_secs().to_string().as_bytes());
+            bytes.push(0);
+        }
+        for path in &self.placed {
+            bytes.push(match self.coming.contains(path) {
+                true => COMING,
+                false => PLACED,
+            });
+            bytes.extend_from_slice(path.as_os_str().as_bytes());
+            bytes.push(0);
+        }
+        bytes.extend(self.done.iter().flat_map(Undo::encode));
+        ferro_platform::write_flushed(&aside, &bytes)?;
+        fs::rename(&aside, &path)?;
+        self.file = Some(fs::OpenOptions::new().append(true).open(&path)?);
+        self.length = bytes.len() as u64;
+        ferro_platform::flush_alone([self.directory()])
+    }
+
+    /// Says that links are going to lead into `place`: to call before the first change
+    /// that takes something away, which has it written to the disk. If nothing is there
+    /// yet, that is said too: what comes there otherwise is of someone else.
+    pub fn linking(&mut self, place: &Path) -> io::Result<()> {
+        let coming = !present(place);
+        let mut line = vec![if coming { COMING } else { PLACED }];
+        line.extend_from_slice(place.as_os_str().as_bytes());
+        line.push(0);
+        self.note(&line)?;
+        if coming {
+            self.coming.insert(place.to_path_buf());
+        }
+        self.placed.insert(place.to_path_buf());
+        Ok(())
+    }
+
+    /// Takes note of a change.
+    fn put(&mut self, undo: Undo) {
+        if let Undo::Move { now: path, .. } | Undo::Trade { path, .. } = &undo
+            && !path.starts_with(self.directory())
+        {
+            self.placed.insert(path.clone());
+        }
+        self.done.push(undo);
+    }
+
+    /// Writes a line whole, or nothing.
+    fn note(&mut self, line: &[u8]) -> io::Result<()> {
+        let Some(file) = &mut self.file else {
+            return Ok(());
+        };
+        file.write_all(line).inspect_err(|_| {
+            let _ = file.set_len(self.length);
+        })?;
+        self.length += line.len() as u64;
+        Ok(())
+    }
+
+    /// Writes changes about to be made. One that would take something away, or be taken
+    /// for a file of the user, must be known even after a power cut.
+    fn announce(&mut self, changes: &[Undo]) -> io::Result<()> {
+        let lines: Vec<u8> = changes.iter().flat_map(Undo::encode).collect();
+        let before = self.length;
+        self.note(&lines)?;
+        let matters = |undo: &Undo| {
+            matches!(
+                undo,
+                Undo::Move { .. } | Undo::Trade { .. } | Undo::Link { .. } | Undo::Remove { .. }
+            )
+        };
+        if let Some(file) = &self.file
+            && changes.iter().any(matters)
+        {
+            // Not to be made: not to be undone.
+            ferro_platform::flush_file(file).inspect_err(|_| {
+                let _ = file.set_len(before);
+                self.length = before;
+            })?;
+        }
+        Ok(())
     }
 
     /// Makes a change that `undo` undoes, once it is written that it is about to be.
     fn change(&mut self, undo: Undo, change: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         #[cfg(test)]
         interruption::point();
-        self.note(&undo.encode())?;
-        // Something of the user leaves its place: that must survive a power cut.
-        if let (Undo::Move { .. }, Some(file)) = (&undo, &self.file) {
-            file.sync_data()?;
-        }
+        self.announce(std::slice::from_ref(&undo))?;
         change().inspect_err(|_| {
             let _ = self.note(&[UNDONE]);
         })?;
-        self.done.push(undo);
+        self.put(undo);
         Ok(())
     }
 
@@ -451,14 +881,47 @@ impl Journal {
             return self.change(undo, || fs::remove_file(path));
         }
         fs::create_dir_all(&self.backup)?;
-        let kept = loop {
-            let kept = self.backup.join(self.next.to_string());
-            self.next += 1;
-            if !present(&kept) {
-                break kept;
-            }
-        };
+        let kept = self.free(&self.backup.clone());
         self.rename(path, &kept)
+    }
+
+    /// A name that nothing has in `directory`.
+    fn free(&mut self, directory: &Path) -> PathBuf {
+        loop {
+            let name = directory.join(self.next.to_string());
+            self.next += 1;
+            if !present(&name) {
+                return name;
+            }
+        }
+    }
+
+    /// Where files are made before they are put in their place.
+    fn made(&self) -> PathBuf {
+        self.backup.with_extension("made")
+    }
+
+    /// Takes away links, all announced at once: a package may have thousands.
+    pub fn remove_links(&mut self, links: &[PathBuf]) -> Result<(), (PathBuf, io::Error)> {
+        let undo = |path: &PathBuf| {
+            Ok(Undo::Link {
+                path: path.clone(),
+                target: fs::read_link(path).map_err(|e| (path.clone(), e))?,
+            })
+        };
+        let changes = links.iter().map(undo).collect::<Result<Vec<_>, _>>()?;
+        let Some(first) = links.first() else {
+            return Ok(());
+        };
+        self.announce(&changes).map_err(|e| (first.clone(), e))?;
+        // All of them are to undo, even if one fails: those still there stay the same.
+        self.done.extend(changes);
+        for link in links {
+            #[cfg(test)]
+            interruption::point();
+            fs::remove_file(link).map_err(|e| (link.clone(), e))?;
+        }
+        Ok(())
     }
 
     /// Removes a directory if it is empty; anything else is left as it is.
@@ -485,33 +948,164 @@ impl Journal {
 
     /// Moves something to a place where there is nothing, on another disk too.
     pub fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        let undo = Undo::Move {
+        self.rename_as(from, to, mark)
+    }
+
+    /// The same, for something known by `mark`.
+    fn rename_as(&mut self, from: &Path, to: &Path, mark: fn(&Path) -> Mark) -> io::Result<()> {
+        let undo = |is: Mark| Undo::Move {
             before: from.to_path_buf(),
             now: to.to_path_buf(),
+            was: mark(from),
+            is,
         };
-        self.change(undo, || move_any(from, to))
+        match self.change(undo(mark(from)), || fs::rename(from, to)) {
+            Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {}
+            result => return result,
+        }
+        // What the copy is known by is only known once it is made.
+        self.change(undo(Mark::new()), || Ok(()))?;
+        let partial = copy_beside(from, to).inspect_err(|_| {
+            self.done.pop();
+            let _ = self.note(&[UNDONE]);
+        })?;
+        self.change(undo(mark(&partial)), || take_over(from, &partial, to))
+    }
+
+    /// Puts `new`, from the same disk, in place of what is at `path`, which goes to
+    /// `aside`. In one step where the disk can: at any moment, one of them is there.
+    pub fn replace(&mut self, path: &Path, new: &Path, aside: &Path) -> io::Result<()> {
+        if present(path) {
+            let undo = Undo::Trade {
+                path: path.to_path_buf(),
+                aside: new.to_path_buf(),
+                was: mark(path),
+                is: mark(new),
+            };
+            if self
+                .change(undo, || ferro_platform::exchange(new, path))
+                .is_ok()
+            {
+                return Ok(());
+            }
+            self.rename(path, aside)?;
+        }
+        self.rename(new, path)
     }
 
     /// Writes a file; the one it replaces is kept until the end.
     pub fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<()> {
+        self.write_as(path, content, mark_of_written)
+    }
+
+    /// The same, for a file that the operation goes on to change: that what it holds is
+    /// not this any more says nothing.
+    pub fn write_to_change(&mut self, path: &Path, content: &[u8]) -> io::Result<()> {
+        self.write_as(path, content, mark)
+    }
+
+    fn write_as(&mut self, path: &Path, content: &[u8], mark: fn(&Path) -> Mark) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(path).ok().map(|m| m.permissions().mode());
-        self.remove(path)?;
-        self.change(Undo::Remove(path.to_path_buf()), || {
-            fs::write(path, content)?;
+        self.make_as(path, mark, |new| {
+            fs::write(new, content)?;
             match mode {
-                Some(mode) => fs::set_permissions(path, fs::Permissions::from_mode(mode)),
+                Some(mode) => fs::set_permissions(new, fs::Permissions::from_mode(mode)),
                 None => Ok(()),
             }
         })
     }
 
-    /// Something made by other means at `path`, to remove if undone.
+    /// Puts at `path` the file that `make` makes elsewhere, whole at any moment; the one
+    /// it replaces is kept until the end.
+    pub fn make(
+        &mut self,
+        path: &Path,
+        make: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.make_as(path, mark_of_written, make)
+    }
+
+    fn make_as(
+        &mut self,
+        path: &Path,
+        mark: fn(&Path) -> Mark,
+        make: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let made = self.made();
+        fs::create_dir_all(&made)?;
+        let new = self.free(&made);
+        let result = make(&new)
+            .and_then(|()| self.remove(path))
+            .and_then(|()| self.rename_as(&new, path, mark));
+        if result.is_err() {
+            let _ = remove_any(&new);
+        }
+        result
+    }
+
+    /// Something about to be made by other means at `path`, to remove if undone.
     pub fn created(&mut self, path: &Path) {
-        let undo = Undo::Remove(path.to_path_buf());
+        let undo = Undo::Remove {
+            path: path.to_path_buf(),
+            made: None,
+        };
         // Not written: it would only stay after an interruption.
-        let _ = self.note(&undo.encode());
-        self.done.push(undo);
+        let _ = self.announce(std::slice::from_ref(&undo));
+        self.put(undo);
+    }
+
+    /// Whether what is at `path` is what was there first, although it is written that it
+    /// was moved away: it is known, or it is nowhere it would have gone. It came back
+    /// already, or a power cut kept the journal and not the move.
+    fn never_left(&self, path: &Path) -> bool {
+        let mut taken: Vec<&Path> = Vec::new();
+        for undo in &self.done {
+            match undo {
+                Undo::Trade { path: of, was, .. } if of == path && self.is_that(path, was) => {
+                    return self.resumed;
+                }
+                Undo::Move {
+                    before, now, was, ..
+                } if before == path || taken.contains(&before.as_path()) => {
+                    if self.is_that(path, was) {
+                        return self.resumed;
+                    }
+                    taken.push(now);
+                }
+                _ => {}
+            }
+        }
+        self.resumed && !taken.is_empty() && !taken.iter().any(|path| present(path))
+    }
+
+    /// Where something was changed.
+    fn places(&self) -> Places {
+        let parent = |path: &Path| path.parent().unwrap_or(path).to_path_buf();
+        let mut places = Places::default();
+        for undo in &self.done {
+            match undo {
+                Undo::Remove { path, .. } => places.whole.push(path.clone()),
+                Undo::Move { before, now, .. } => {
+                    places.names.insert(parent(before));
+                    // What is kept aside is going away.
+                    if !now.starts_with(&self.backup) {
+                        places.whole.push(now.clone());
+                    }
+                }
+                Undo::Trade { path, .. } => places.whole.push(path.clone()),
+                Undo::RemoveDir(path)
+                | Undo::Unlink { path, .. }
+                | Undo::Link { path, .. }
+                | Undo::Dir { path, .. } => drop(places.names.insert(parent(path))),
+            }
+        }
+        places
+    }
+
+    /// The directory of the operation.
+    pub(crate) fn directory(&self) -> &Path {
+        self.backup.parent().unwrap_or(&self.backup)
     }
 
     /// Where it is now, for [`Journal::undo_to`].
@@ -521,94 +1115,464 @@ impl Journal {
 
     /// Everything as it was, as far as it can be; what could not be is returned, and
     /// what was replaced is then still aside.
-    pub fn undo(mut self) -> Vec<String> {
-        let problems = self.undo_to(0);
+    pub fn undo(self) -> Vec<String> {
+        let mut undone = self.undo_left();
+        if let Some(kept) = undone.kept {
+            undone.problems.append(&mut undone.notes);
+            let still = format!("what was there before is still in {}", kept.display());
+            undone.problems.push(still);
+        }
+        undone.problems
+    }
+
+    /// The same, for what an interruption left.
+    pub(crate) fn undo_left(mut self) -> Undone {
+        let places = self.places();
+        let steps = self.done.clone();
+        let mut problems = self.undo_to(0);
+        if self.resumed && problems.is_empty() {
+            // Nothing of it should be: what could not go back goes to the user.
+            self.done = steps;
+            if let Err(error) = self.gather() {
+                problems.push(format!("{}: {error}", self.directory().display()));
+            }
+            self.done.clear();
+        }
+        // Before the journal goes away.
+        if self.file.is_some()
+            && let Err(error) = places.flush()
+        {
+            tracing::warn!("what was undone may not survive a power cut: {error}");
+        }
         if problems.is_empty() {
-            let _ = remove_any(&self.backup);
+            let _ = remove_any(&self.made());
+            let _ = fs::remove_dir(&self.backup);
+        }
+        Undone {
+            problems,
+            notes: self.notes,
+            placed: self.placed,
+            // Nothing is there once everything is back.
+            kept: present(&self.backup).then_some(self.backup),
+        }
+    }
+
+    /// Undoes what was done since `mark`, and goes on from there. What fails stays to be
+    /// undone.
+    pub fn undo_to(&mut self, mark: usize) -> Vec<String> {
+        let foreign = self.foreign();
+        let (mut problems, mut left) = (Vec::new(), Vec::new());
+        while self.done.len() > mark {
+            let Some(step) = self.done.pop() else { break };
+            #[cfg(test)]
+            interruption::point();
+            match self.undo_one(&step, &foreign) {
+                // The last ones first, in the file too: not once one stays.
+                Ok(()) if left.is_empty() => drop(self.note(&[UNDONE])),
+                Ok(()) => {}
+                Err((path, error)) => {
+                    problems.push(format!("{}: {error}", path.display()));
+                    left.push(step);
+                }
+            }
+        }
+        if !left.is_empty() {
+            self.done.extend(left.into_iter().rev());
+            // If it cannot be: what is undone already may be undone again.
+            if let Err(error) = self.rewrite() {
+                tracing::warn!("the journal could not be written: {error}");
+            }
         }
         problems
     }
 
-    /// Undoes what was done since `mark`, and goes on from there.
-    pub fn undo_to(&mut self, mark: usize) -> Vec<String> {
-        let mut problems = Vec::new();
-        while self.done.len() > mark {
-            let Some(step) = self.done.pop() else { break };
-            if let Err((path, error)) = undo_one(&step) {
-                problems.push(format!("{}: {error}", path.display()));
-            }
-            let _ = self.note(&[UNDONE]);
+    /// Where someone else put something since the interruption.
+    fn foreign(&self) -> Vec<PathBuf> {
+        if !self.resumed {
+            return Vec::new();
         }
-        problems
+        let mut marks: Vec<&Mark> = Vec::new();
+        let mut unknown: Vec<&Path> = Vec::new();
+        for undo in &self.done {
+            match undo {
+                Undo::Move { was, is, .. } | Undo::Trade { was, is, .. } => {
+                    marks.extend([was, is].into_iter().filter(|mark| !mark.is_empty()));
+                }
+                Undo::Remove { path, .. } | Undo::RemoveDir(path) => unknown.push(path),
+                Undo::Unlink { path, target }
+                    if fs::read_link(path).ok().as_ref() == Some(target) =>
+                {
+                    unknown.push(path);
+                }
+                _ => {}
+            }
+        }
+        let mut foreign: Vec<PathBuf> = Vec::new();
+        for undo in &self.done {
+            let places = match undo {
+                Undo::Move { before, now, .. } => vec![before, now],
+                Undo::Trade { path, .. } => vec![path],
+                _ => continue,
+            };
+            for path in places {
+                if !path.starts_with(self.directory())
+                    && !unknown.contains(&path.as_path())
+                    && present(path)
+                    && !marks.iter().any(|mark| self.is_that(path, mark))
+                {
+                    foreign.push(path.clone());
+                }
+            }
+        }
+        // Homebrew's, or the user's: the operation had not put anything there yet.
+        let put = |place: &Path| {
+            self.done.iter().any(|undo| match undo {
+                Undo::Move { now: at, .. } | Undo::Trade { path: at, .. } => at == place,
+                _ => false,
+            })
+        };
+        let others = self.coming.iter().filter(|at| present(at) && !put(at));
+        foreign.extend(others.cloned());
+        foreign
+    }
+
+    /// Whether something is at `path`, or will be once the rest is undone.
+    fn comes_back(&self, path: &Path) -> bool {
+        path.exists()
+            || self.done.iter().any(|undo| match undo {
+                Undo::Move { before, now, .. } => path.starts_with(before) && present(now),
+                _ => false,
+            })
+    }
+
+    /// The version that this interrupted operation was putting in use in `rack`, if it is
+    /// in its place and those it takes the place of are gone since: there is nothing to go
+    /// back to.
+    pub(crate) fn only_one_left(&self, rack: &Path) -> Option<PathBuf> {
+        let foreign = self.foreign();
+        let new = self.placed.iter().find(|place| {
+            place.parent() == Some(rack) && is_real_dir(place) && !foreign.contains(place)
+        })?;
+        let mut former = self.done.iter().filter_map(|undo| {
+            let Undo::Link { path, target } = undo else {
+                return None;
+            };
+            let target = normalize(&path.parent()?.join(target));
+            let version = target.strip_prefix(rack).ok()?.components().next()?;
+            Some(rack.join(version)).filter(|keg| keg != new)
+        });
+        let first = former.next()?;
+        let gone = |keg: &PathBuf| !self.comes_back(keg);
+        (gone(&first) && former.all(|keg| gone(&keg))).then(|| new.clone())
+    }
+
+    /// Whether a link that was at `path` was changed.
+    pub(crate) fn had_link(&self, path: &Path) -> bool {
+        let link = |undo: &Undo| matches!(undo, Undo::Link { path: at, .. } if at == path);
+        self.done.iter().any(link)
+    }
+
+    /// Leaves everything as the operation had made it; what it had replaced goes aside,
+    /// in the directory that is returned.
+    pub(crate) fn keep(mut self) -> io::Result<Option<PathBuf>> {
+        self.gather()?;
+        let _ = remove_any(&self.made());
+        let _ = fs::remove_dir(&self.backup);
+        Ok(present(&self.backup).then_some(self.backup))
+    }
+
+    /// Puts together what was moved into the directory of the operation and is still
+    /// there, whatever its name: that directory goes away.
+    fn gather(&mut self) -> io::Result<()> {
+        let mut left = Vec::new();
+        for undo in &self.done {
+            match undo {
+                Undo::Move { before, now, .. } if !before.starts_with(self.directory()) => {
+                    left.push(now.clone());
+                }
+                Undo::Trade { aside, was, .. } if self.is_that(aside, was) => {
+                    left.push(aside.clone());
+                }
+                _ => {}
+            }
+        }
+        for path in left {
+            if path.starts_with(self.directory()) && present(&path) {
+                self.set_aside(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves something aside, for the user.
+    fn set_aside(&mut self, path: &Path) -> io::Result<()> {
+        if path.starts_with(&self.backup) {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.backup)?;
+        let kept = self.free(&self.backup.clone());
+        move_any(path, &kept)
+    }
+
+    /// Undoes a change, which may not have been made or may be undone already.
+    fn undo_one<'a>(
+        &mut self,
+        step: &'a Undo,
+        foreign: &[PathBuf],
+    ) -> Result<(), (&'a Path, io::Error)> {
+        let parent = |path: &Path| path.parent().map_or(Ok(()), fs::create_dir_all);
+        let into_foreign = |link: &Path| {
+            let target = resolved(link);
+            foreign.iter().any(|path| target.starts_with(path))
+        };
+        let (path, result) = match step {
+            Undo::Remove { path, made } => {
+                let mut restore = || {
+                    if !present(path) || self.never_left(path) {
+                        return Ok(());
+                    }
+                    if self.resumed && !made.as_ref().is_some_and(|made| self.is_that(path, made)) {
+                        self.notes.push(format!(
+                            "{} may be of the interrupted operation or not",
+                            path.display()
+                        ));
+                        return self.set_aside(path);
+                    }
+                    remove_any(path)
+                };
+                (path, restore())
+            }
+            Undo::RemoveDir(path) => {
+                let _ = fs::remove_dir(path);
+                (path, Ok(()))
+            }
+            Undo::Unlink { path, target } => {
+                let ours = fs::read_link(path).is_ok_and(|now| now == *target);
+                let remove = ours && !self.is_later(path) && !into_foreign(path);
+                (
+                    path,
+                    if remove {
+                        fs::remove_file(path)
+                    } else {
+                        Ok(())
+                    },
+                )
+            }
+            Undo::Link { path, target } => {
+                let restore = || {
+                    parent(path)?;
+                    if is_link(path) {
+                        // Of the operation, although the line that said it was lost.
+                        let ours = || {
+                            let now = resolved(path);
+                            !self.complete
+                                && !self.is_later(path)
+                                && !into_foreign(path)
+                                && self.placed.iter().any(|place| now.starts_with(place))
+                        };
+                        let back = || {
+                            let there = path.parent().unwrap_or(path).join(target);
+                            self.comes_back(&normalize(&there))
+                        };
+                        // One that works does not give way to one that would not.
+                        if self.resumed && path.exists() && !(ours() && back()) {
+                            return Ok(());
+                        }
+                        fs::remove_file(path)?;
+                    } else if present(path) {
+                        if self.resumed {
+                            return Ok(());
+                        }
+                        remove_any(path)?;
+                    }
+                    std::os::unix::fs::symlink(target, path)?;
+                    // Whoever put a package there made the links it wants.
+                    let now = resolved(path);
+                    let beside = |place: &PathBuf| {
+                        self.placed.contains(place)
+                            && place.parent().is_some_and(|rack| now.starts_with(rack))
+                    };
+                    if into_foreign(path) || foreign.iter().any(beside) {
+                        fs::remove_file(path)?;
+                    }
+                    Ok(())
+                };
+                (path, restore())
+            }
+            Undo::Dir { path, mode } => {
+                use std::os::unix::fs::PermissionsExt;
+                let restore = || {
+                    if present(path) {
+                        return Ok(());
+                    }
+                    fs::create_dir_all(path)?;
+                    fs::set_permissions(path, fs::Permissions::from_mode(*mode))
+                };
+                (path, restore())
+            }
+            Undo::Trade {
+                path,
+                aside,
+                was,
+                is,
+            } => {
+                let mut restore = || {
+                    if !self.is_that(aside, was) {
+                        // Not traded, or not any more. If it is not known, it is kept.
+                        let known =
+                            self.is_that(path, was) || self.is_that(aside, is) || !present(aside);
+                        return if known {
+                            Ok(())
+                        } else {
+                            self.conflict(path, aside)
+                        };
+                    }
+                    if !present(path) {
+                        parent(path)?;
+                        return fs::rename(aside, path);
+                    }
+                    if self.resumed && !self.is_that(path, is) {
+                        return self.conflict(path, aside);
+                    }
+                    ferro_platform::exchange(aside, path)
+                };
+                (path, restore())
+            }
+            Undo::Move {
+                before,
+                now,
+                was,
+                is,
+            } => (before, self.move_back(before, now, was, is)),
+        };
+        result.map_err(|error| (path.as_path(), error))
+    }
+
+    /// Something else is at `path`: what was there first is kept for the user.
+    fn conflict(&mut self, path: &Path, first: &Path) -> io::Result<()> {
+        self.set_aside(first)?;
+        self.stays(path, "put there");
+        Ok(())
+    }
+
+    /// Says that what is at `path` is not touched, once.
+    fn stays(&mut self, path: &Path, why: &str) {
+        let place = format!("{} was ", path.display());
+        if !self.notes.iter().any(|note| note.starts_with(&place)) {
+            self.notes
+                .push(format!("{place}{why} after the interruption: it stays"));
+        }
+    }
+
+    fn move_back(&mut self, before: &Path, now: &Path, was: &Mark, is: &Mark) -> io::Result<()> {
+        // An interrupted move to another disk may have left them. The rest does not
+        // depend on it.
+        let gone = beside(before, GONE);
+        if !present(before) && !present(now) && present(&gone) {
+            fs::rename(&gone, before)?;
+        }
+        for path in [now, before] {
+            let _ = remove_any(&beside(path, PARTIAL));
+            let _ = remove_any(&beside(path, GONE));
+        }
+        if !present(now) {
+            return Ok(());
+        }
+        if self.never_left(now) {
+            return Ok(());
+        }
+        // In the directory of the operation, nobody else puts anything.
+        if self.resumed && !now.starts_with(self.directory()) {
+            if !self.is_that(now, is) {
+                self.stays(now, "put there");
+                return Ok(());
+            }
+            if is_edited(now, is) {
+                self.stays(now, "changed");
+                return Ok(());
+            }
+        }
+        // Made to be put there, or not moved after all: a copy on another disk.
+        if before.starts_with(self.made()) || self.is_that(before, was) {
+            return remove_any(now);
+        }
+        // Empty again, it is of no use.
+        let _ = fs::remove_dir(before);
+        if present(before) {
+            if self.resumed {
+                return self.conflict(before, now);
+            }
+            // Made since by a program of the operation.
+            remove_any(before)?;
+        }
+        before.parent().map_or(Ok(()), fs::create_dir_all)?;
+        move_any(now, before)
+    }
+
+    /// Writes all that was done to the disk.
+    pub(crate) fn flush(&self) -> io::Result<()> {
+        self.places().flush()
     }
 
     /// It is done for good, but for what is left to do outside of the journal: an
-    /// interruption does not undo it any more.
-    pub(crate) fn finish(&mut self) {
-        let _ = self.note(&[FINISHED]);
-        if let Some(file) = &self.file {
-            let _ = file.sync_data();
+    /// interruption does not undo it any more. It is all on the disk first: if that
+    /// fails, it is still to be undone.
+    pub(crate) fn finish(&mut self) -> io::Result<()> {
+        if self.file.is_none() {
+            return Ok(());
         }
+        self.places().flush()?;
+        let before = self.length;
+        self.note(&[FINISHED])?;
+        let path = self.directory().join(JOURNAL);
+        let Some(file) = self.file.take() else {
+            return Ok(());
+        };
+        let Err(error) = ferro_platform::flush_file(&file) else {
+            return Ok(());
+        };
+        // Undone or finished, not both: it is only undone if that word is taken back.
+        let back = file.set_len(before);
+        if back
+            .and_then(|()| ferro_platform::flush_file(&file))
+            .is_ok()
+        {
+            self.file = Some(file);
+            self.length = before;
+            return Err(error);
+        }
+        // Without its journal, it is finished too.
+        let gone =
+            fs::remove_file(&path).and_then(|()| ferro_platform::flush_alone([self.directory()]));
+        if let Err(error) = gone {
+            tracing::warn!("what was done may not survive a power cut: {error}");
+        }
+        Ok(())
     }
 
-    /// It is done for good: what was replaced goes away.
-    pub fn commit(mut self) {
-        self.finish();
+    /// What was replaced goes away, once [`Journal::finish`] said that it can.
+    pub fn commit(self) {
+        debug_assert!(self.file.is_none(), "not finished");
+        let _ = remove_any(&self.made());
         let _ = remove_any(&self.backup);
     }
 }
 
-/// Undoes a change, which may not have been made or may be undone already.
-fn undo_one(step: &Undo) -> Result<(), (&Path, io::Error)> {
-    let parent = |path: &Path| path.parent().map_or(Ok(()), fs::create_dir_all);
-    let (path, result) = match step {
-        Undo::Remove(path) => (path, remove_any(path)),
-        Undo::RemoveDir(path) => {
-            let _ = fs::remove_dir(path);
-            (path, Ok(()))
-        }
-        Undo::Unlink { path, target } => {
-            let ours = fs::read_link(path).is_ok_and(|now| now == *target);
-            (path, if ours { fs::remove_file(path) } else { Ok(()) })
-        }
-        Undo::Link { path, target } => {
-            let restore = || {
-                parent(path)?;
-                remove_any(path)?;
-                std::os::unix::fs::symlink(target, path)
-            };
-            (path, restore())
-        }
-        Undo::Dir { path, mode } => {
-            use std::os::unix::fs::PermissionsExt;
-            let restore = || {
-                if path.is_dir() {
-                    return Ok(());
-                }
-                fs::create_dir_all(path)?;
-                fs::set_permissions(path, fs::Permissions::from_mode(*mode))
-            };
-            (path, restore())
-        }
-        Undo::Move { before, now } => {
-            let restore = || {
-                // An interrupted move to another disk may have left them. The rest does
-                // not depend on it.
-                for path in [now, before] {
-                    let _ = remove_any(&beside(path, PARTIAL));
-                    let _ = remove_any(&beside(path, GONE));
-                }
-                if !present(now) {
-                    return Ok(());
-                }
-                parent(before)?;
-                remove_any(before)?;
-                move_any(now, before)
-            };
-            (before, restore())
-        }
-    };
-    result.map_err(|error| (path.as_path(), error))
+/// When a file was written last.
+fn written(path: &Path) -> Duration {
+    since_1970(path.symlink_metadata().and_then(|meta| meta.modified()))
+}
+
+/// When a file or a directory changed last: what it holds, its name, its place.
+fn changed(path: &Path) -> Duration {
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.symlink_metadata();
+    let time = meta.map(|meta| (meta.ctime(), meta.ctime_nsec()));
+    let (seconds, nanos) = time.unwrap_or_default();
+    Duration::new(
+        u64::try_from(seconds).unwrap_or(0),
+        u32::try_from(nanos).unwrap_or(0),
+    )
 }
 
 /// For the tests: a process that ends at a given change, as if it were killed.
@@ -734,6 +1698,282 @@ mod tests {
         found
     }
 
+    /// A power cut may keep the journal and not the changes it announced: what is still
+    /// in its place is not taken for what replaced it.
+    #[test]
+    fn what_was_announced_and_not_done_is_left_alone() {
+        let dir = TempDir::new("brew-announced");
+        let (root, operation) = (dir.path().join("prefix"), dir.path().join("operation"));
+        fs::create_dir_all(root.join("tree")).unwrap();
+        fs::write(root.join("tree/inside"), "kept").unwrap();
+        fs::write(root.join("file"), "old").unwrap();
+        std::os::unix::fs::symlink("file", root.join("link")).unwrap();
+        let before = picture(&root);
+        let at = |name: &str| root.join(name);
+        let moved = |from: PathBuf, to: PathBuf| Undo::Move {
+            was: mark(&from),
+            is: mark(&from),
+            before: from,
+            now: to,
+        };
+        let announced = [
+            moved(at("file"), operation.join("aside/0")),
+            Undo::Remove {
+                path: at("file"),
+                made: None,
+            },
+            moved(at("tree"), operation.join("old")),
+            moved(operation.join("new"), at("tree")),
+            Undo::Trade {
+                path: at("tree"),
+                aside: operation.join("new"),
+                was: mark(&at("tree")),
+                is: Mark::new(),
+            },
+            Undo::Link {
+                path: at("link"),
+                target: "file".into(),
+            },
+        ];
+        // As an older FERRO wrote them, without the marks.
+        let number = mark(&at("tree")).split('.').next().unwrap().to_owned();
+        let older: [&[&Path]; 6] = [
+            &[Path::new("m"), &at("file"), &operation.join("aside/0")],
+            &[Path::new("r"), &at("file")],
+            &[Path::new("m"), &at("tree"), &operation.join("old")],
+            &[Path::new("m"), &operation.join("new"), &at("tree")],
+            &[
+                Path::new("t"),
+                &at("tree"),
+                &operation.join("new"),
+                Path::new(&number),
+            ],
+            &[Path::new("l"), &at("link"), Path::new("file")],
+        ];
+        let older = older.iter().flat_map(|fields| {
+            let mut line = fields[0].as_os_str().as_bytes().to_vec();
+            for field in &fields[1..] {
+                line.extend_from_slice(field.as_os_str().as_bytes());
+                line.push(0);
+            }
+            line
+        });
+        for lines in [
+            announced.iter().flat_map(Undo::encode).collect::<Vec<u8>>(),
+            older.collect(),
+        ] {
+            let mut journal = Journal::open(&operation, "jq").unwrap();
+            journal.note(&lines).unwrap();
+            drop(journal);
+            // Read twice, as when the undoing is interrupted too.
+            drop(Journal::resume(&operation).unwrap().unwrap());
+            let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
+            let undone = journal.unwrap().undo_left();
+            assert_eq!(undone.problems, Vec::<String>::new());
+            assert_eq!(undone.notes, Vec::<String>::new());
+            assert_eq!(undone.kept, None);
+            assert_eq!(picture(&root), before);
+            fs::remove_dir_all(&operation).unwrap();
+        }
+    }
+
+    /// What someone else put there after the interruption stays, and so does what was
+    /// there first, aside.
+    #[test]
+    fn what_others_put_there_meanwhile_is_not_undone() {
+        for older in [false, true] {
+            let dir = TempDir::new("brew-foreign");
+            let (root, operation) = (dir.path().join("prefix"), dir.path().join("operation"));
+            let at = |name: &str| root.join(name);
+            for name in ["jq/1.0", "jq/1.1", "fd/1.0"] {
+                fs::create_dir_all(at("Cellar").join(name)).unwrap();
+                fs::write(at("Cellar").join(name).join("mine"), "first").unwrap();
+            }
+            fs::create_dir(at("bin")).unwrap();
+            let link = |target: &str, name: &str| {
+                let _ = fs::remove_file(at(name));
+                std::os::unix::fs::symlink(target, at(name)).unwrap();
+            };
+            link("../Cellar/jq/1.0/mine", "bin/jq");
+            link("../Cellar/jq/1.0/mine", "bin/jq-old");
+            let mut journal = Journal::open(&operation, "jq").unwrap();
+            fs::create_dir_all(operation.join("new/jq")).unwrap();
+            fs::create_dir_all(operation.join("new/bat")).unwrap();
+            journal.remove(&at("bin/jq")).unwrap();
+            journal.remove(&at("bin/jq-old")).unwrap();
+            let (new, old) = (operation.join("new/jq"), operation.join("old"));
+            journal.replace(&at("Cellar/jq/1.1"), &new, &old).unwrap();
+            journal
+                .symlink(Path::new("../Cellar/jq/1.1/mine"), &at("bin/jq"))
+                .unwrap();
+            journal.remove(&at("Cellar/fd/1.0")).unwrap();
+            let bat = operation.join("new/bat");
+            journal.rename(&bat, &at("Cellar/bat")).unwrap();
+            let done = std::mem::take(&mut journal.done);
+            drop(journal);
+            if older {
+                let mut bytes = b"jq\0".to_vec();
+                for step in done {
+                    let mut line = step.encode();
+                    let marks = match line[0] {
+                        b'M' | b'T' => 2,
+                        _ => 0,
+                    };
+                    line[0] = line[0].to_ascii_lowercase();
+                    for _ in 0..marks {
+                        line.pop();
+                        line.truncate(line.iter().rposition(|b| *b == 0).unwrap() + 1);
+                    }
+                    if let Undo::Trade { was, .. } = &step {
+                        line.extend_from_slice(was.split('.').next().unwrap().as_bytes());
+                        line.push(0);
+                    }
+                    bytes.extend(line);
+                }
+                fs::write(operation.join(JOURNAL), bytes).unwrap();
+                // Without marks, only the time tells: what comes is later.
+                let before = std::time::SystemTime::now() - AFTER * 2;
+                let file = fs::OpenOptions::new()
+                    .append(true)
+                    .open(operation.join(JOURNAL));
+                file.unwrap().set_modified(before).unwrap();
+            }
+            // Homebrew: the same versions, with its own links to them.
+            for name in ["jq/1.1", "fd/1.0", "bat"] {
+                fs::remove_dir_all(at("Cellar").join(name)).ok();
+                fs::create_dir_all(at("Cellar").join(name)).unwrap();
+                fs::write(at("Cellar").join(name).join("mine"), "Homebrew").unwrap();
+            }
+            link("../Cellar/jq/1.1/mine", "bin/jq");
+            link("../Cellar/jq/1.1/mine", "bin/other");
+            let after = picture(&root);
+            // Read again, as when the undoing is interrupted.
+            drop(Journal::resume(&operation).unwrap().unwrap());
+            let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
+            let undone = journal.unwrap().undo_left();
+            assert_eq!(undone.problems, Vec::<String>::new());
+            assert_eq!(picture(&root), after, "older: {older}");
+            assert_eq!(undone.notes.len(), 3, "{:?}", undone.notes);
+            let kept = picture(&undone.kept.unwrap());
+            let first = kept.iter().filter(|line| line.ends_with("mine first"));
+            assert_eq!(first.count(), 2, "{kept:?}");
+        }
+    }
+
+    /// How long after the journal something may still be of the operation.
+    #[test]
+    fn what_comes_after_the_machine_starts_again_is_of_someone_else() {
+        let (written, at) = (Duration::from_secs(1000), Duration::from_secs(1010));
+        let boot = |at| ferro_platform::Boot {
+            id: "now".to_owned(),
+            at,
+        };
+        let mut journal = Journal::new(PathBuf::new());
+        assert_eq!(journal.latest(written, None), written + AFTER);
+        // Started again ten seconds after; its clock was wrong; much later.
+        assert_eq!(journal.latest(written, Some(&boot(at))), at);
+        for at in [Duration::from_secs(5), Duration::from_secs(5000)] {
+            assert_eq!(journal.latest(written, Some(&boot(at))), written + AFTER);
+        }
+        journal.complete = true;
+        let latest = journal.latest(written, Some(&boot(Duration::ZERO)));
+        assert_eq!(latest, written + AFTER_LAST);
+    }
+
+    /// The line that says a link was made may be lost, not the link: where links were to
+    /// lead is known. One made much later is of someone else, and any if the machine did
+    /// not stop: no line is lost.
+    #[test]
+    fn a_link_whose_line_is_lost_is_undone() {
+        for (stopped, later) in [(true, false), (true, true), (false, false)] {
+            let dir = TempDir::new("brew-lost-line");
+            let (root, operation) = (dir.path().join("prefix"), dir.path().join("operation"));
+            for version in ["1.0", "1.1"] {
+                fs::create_dir_all(root.join("jq").join(version)).unwrap();
+            }
+            let link = root.join("link");
+            std::os::unix::fs::symlink("jq/1.0", &link).unwrap();
+            let mut journal = Journal::open(&operation, "jq").unwrap();
+            journal.linking(&root.join("jq/1.1")).unwrap();
+            journal.remove(&link).unwrap();
+            if stopped {
+                journal.origin.as_mut().unwrap().1 = "another".to_owned();
+                journal.rewrite().unwrap();
+            }
+            if later {
+                let before = std::time::SystemTime::now() - AFTER * 2;
+                journal.file.as_ref().unwrap().set_modified(before).unwrap();
+            }
+            drop(journal);
+            std::os::unix::fs::symlink("jq/1.1", &link).unwrap();
+            for _ in 0..2 {
+                let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
+                assert_eq!(journal.unwrap().undo(), Vec::<String>::new());
+                let leads = fs::read_link(&link).unwrap();
+                let stays = later || !stopped;
+                assert_eq!(leads.ends_with("1.1"), stays, "{}", leads.display());
+            }
+        }
+    }
+
+    /// What could not be undone is still in the journal, and what was replaced aside.
+    #[test]
+    fn what_fails_is_tried_again() {
+        let dir = TempDir::new("brew-again");
+        let (root, operation) = (dir.path().join("prefix"), dir.path().join("operation"));
+        fs::create_dir_all(root.join("tree")).unwrap();
+        fs::write(root.join("tree/inside"), "kept").unwrap();
+        fs::write(root.join("file"), "old").unwrap();
+        let before = picture(&root);
+        let mut journal = Journal::open(&operation, "jq").unwrap();
+        journal.write(&root.join("file"), b"new").unwrap();
+        journal.remove(&root.join("tree/inside")).unwrap();
+        journal.write(&root.join("other"), b"new").unwrap();
+        // A file where its directory was.
+        fs::remove_dir(root.join("tree")).unwrap();
+        fs::write(root.join("tree"), "").unwrap();
+        let problems = journal.undo();
+        assert!(problems[0].contains("tree"), "{problems:?}");
+        assert_eq!(fs::read_to_string(root.join("file")).unwrap(), "old");
+        for repaired in [false, true] {
+            if repaired {
+                fs::remove_file(root.join("tree")).unwrap();
+            }
+            let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
+            let undone = journal.unwrap().undo_left();
+            assert_eq!(undone.problems.is_empty(), repaired);
+            assert_eq!(undone.kept.is_none(), repaired);
+        }
+        assert_eq!(picture(&root), before);
+    }
+
+    /// Finished is the last word, or it is not: a journal that went on was undone.
+    #[test]
+    fn what_was_undone_after_the_last_word_is_not_finished() {
+        let dir = TempDir::new("brew-last-word");
+        let operation = dir.path().join("operation");
+        let file = dir.path().join("file");
+        fs::write(&file, "old").unwrap();
+        let mut journal = Journal::open(&operation, "jq").unwrap();
+        journal.write(&file, b"new").unwrap();
+        journal.create_dir_all(&dir.path().join("made")).unwrap();
+        let steps = journal.done.len();
+        drop(journal);
+        let path = operation.join(JOURNAL);
+        let whole = fs::read(&path).unwrap();
+        fs::write(&path, [&whole[..], b"!"].concat()).unwrap();
+        assert!(Journal::resume(&operation).unwrap().unwrap().1.is_none());
+        // It could not be written to the disk, and the undoing had begun.
+        fs::write(&path, [&whole[..], b"!-"].concat()).unwrap();
+        let journal = Journal::resume(&operation).unwrap().unwrap().1.unwrap();
+        assert_eq!(journal.done.len(), steps - 1);
+        assert_eq!(journal.undo(), Vec::<String>::new());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+        // What cannot be read is not guessed about.
+        fs::write(&path, [&whole[..], b"?"].concat()).unwrap();
+        assert!(Journal::resume(&operation).is_err());
+    }
+
     /// The process killed at any moment, while it works or while it undoes: the file
     /// of the journal cut anywhere, with the changes made up to there.
     #[test]
@@ -748,11 +1988,16 @@ mod tests {
                 Some(())
             };
             let mut journal = Journal::open(&operation, "jq").unwrap();
+            fs::create_dir(operation.join("new")).unwrap();
+            fs::write(operation.join("new/inside"), "newer").unwrap();
             let mut go = |journal: &mut Journal| -> Option<()> {
+                tick()?;
+                let (new, old) = (operation.join("new"), operation.join("old"));
+                journal.replace(&root.join("tree"), &new, &old).unwrap();
                 tick()?;
                 journal.write(&root.join("file"), b"new").unwrap();
                 tick()?;
-                journal.remove(&root.join("link")).unwrap();
+                journal.remove_links(&[root.join("link")]).unwrap();
                 tick()?;
                 journal.symlink(Path::new("x"), &root.join("link")).unwrap();
                 tick()?;
@@ -773,7 +2018,7 @@ mod tests {
         fs::write(root.join("tree/inside"), "kept").unwrap();
         std::os::unix::fs::symlink("file", root.join("link")).unwrap();
         let before = picture(&root);
-        for stop in 0..=7 {
+        for stop in 0..=8 {
             for undone in 0..12 {
                 drop(work(stop));
                 // Undone in part, and interrupted again.
@@ -797,7 +2042,9 @@ mod tests {
             }
         }
         // Finished: nothing to undo.
-        work(7).unwrap().commit();
+        let mut journal = work(8).unwrap();
+        journal.finish().unwrap();
+        journal.commit();
         let after = picture(&root);
         let (_, journal) = Journal::resume(&operation).unwrap().unwrap();
         assert!(journal.is_none());

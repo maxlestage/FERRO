@@ -543,6 +543,122 @@ fn autoremove_takes_the_dependencies_nothing_needs() {
     assert_eq!(left, ["kept"], "a package asked for stays");
 }
 
+/// Only looking changes nothing; the first command that changes something puts back in
+/// order what an interruption left.
+#[test]
+fn the_next_command_puts_back_in_order_what_was_interrupted() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let link = ferro.paths().bin().join("tool");
+    let interrupt = |ferro: &Ferro| {
+        ferro.db.begin("install", "tool", "2.0.0").unwrap();
+        std::fs::remove_file(&link).unwrap();
+    };
+
+    interrupt(&ferro);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    assert_eq!(ferro.cleanup(false, true).unwrap().interrupted, 1);
+    assert!(std::fs::symlink_metadata(&link).is_err());
+    drop(ferro);
+    let mut ferro = world.ferro();
+    assert_eq!(ferro.cleanup(false, false).unwrap().interrupted, 1);
+    assert!(link.exists());
+    assert_eq!(ferro.cleanup(false, false).unwrap().interrupted, 0);
+    let last = ferro.history(1).unwrap().remove(0);
+    assert_eq!(last.status, TransactionStatus::Failed);
+
+    interrupt(&ferro);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    ferro.pin("tool").unwrap();
+    assert!(link.exists());
+}
+
+/// What cannot be put right keeps neither the other packages nor `cleanup` from working,
+/// and nothing of it is removed: it may be the only copy.
+#[test]
+fn what_cannot_be_put_right_yet_is_kept_and_the_rest_goes_on() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let own = ferro.paths().packages().join("tool");
+    let id = ferro.db.begin("install", "tool", "2.0.0").unwrap();
+    let aside = ferro.paths().tmp().join(format!("txn-{id}-previous/0"));
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::rename(own.join("1.0.0"), &aside).unwrap();
+    std::fs::remove_dir(&own).unwrap();
+    std::fs::write(&own, "in the way").unwrap();
+    drop(ferro);
+
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+    let report = ferro.cleanup(true, false).unwrap();
+    // Not said to be closed, which it is not.
+    assert_eq!((report.interrupted, report.waiting), (0, 1));
+    assert!(aside.join("bin/tool").exists());
+    drop(ferro);
+    std::fs::remove_file(&own).unwrap();
+    let mut ferro = world.ferro();
+    let report = ferro.cleanup(true, false).unwrap();
+    assert_eq!((report.interrupted, report.waiting), (1, 0));
+    assert!(own.join("1.0.0/bin/tool").exists() && !aside.exists());
+
+    // What was kept for the user is said until they have looked at it.
+    let warned = |ferro: &Ferro| ferro.doctor().iter().any(|check| check.name == "recovered");
+    assert!(!warned(&ferro));
+    std::fs::create_dir_all(ferro.paths().recovered().join("tool-1")).unwrap();
+    assert!(warned(&ferro));
+}
+
+/// On a full disk, nothing can be written in the database: what was interrupted cannot be
+/// closed in the history, and yet what makes room can be done.
+#[test]
+fn cleanup_makes_room_on_a_full_disk() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    ferro.db.begin("install", "tool", "2.0.0").unwrap();
+    let link = ferro.paths().bin().join("tool");
+    std::fs::remove_file(&link).unwrap();
+    let (paths, full) = (ferro.paths().clone(), "database or disk is full");
+    drop(ferro);
+    let database = rusqlite::Connection::open(paths.db_file()).unwrap();
+    for (name, change) in [("a", "UPDATE"), ("b", "INSERT"), ("c", "DELETE")] {
+        let sql = format!(
+            "CREATE TRIGGER {name} BEFORE {change} ON transactions \
+             BEGIN SELECT RAISE(ABORT, '{full}'); END"
+        );
+        database.execute_batch(&sql).unwrap();
+    }
+    for deep in [false, true] {
+        let leftover = paths.tmp().join("txn-41-replaced/file");
+        std::fs::create_dir_all(leftover.parent().unwrap()).unwrap();
+        std::fs::write(&leftover, "12345").unwrap();
+        std::fs::write(paths.downloads().join("abc.part"), "123").unwrap();
+        let mut ferro = world.ferro();
+        if deep {
+            let plan = ferro.plan_clean(true).unwrap();
+            assert!(ferro.clean(&plan).unwrap() >= 8);
+        } else {
+            let report = ferro.cleanup(true, false).unwrap();
+            assert_eq!((report.interrupted, report.waiting), (0, 1));
+            assert!(report.bytes >= 8);
+        }
+        assert!(!leftover.exists() && link.exists());
+    }
+    database
+        .execute_batch("DROP TRIGGER a; DROP TRIGGER b; DROP TRIGGER c")
+        .unwrap();
+    let report = world.ferro().cleanup(false, false).unwrap();
+    assert_eq!((report.interrupted, report.waiting), (1, 0));
+}
+
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
     let world = World::new();
@@ -3666,4 +3782,34 @@ fn a_portable_bundle_installs_without_a_network() {
     ferro_archive::create_tar_gz(&damaged, &entries).unwrap();
     let error = fresh.bundle_unpack(&damaged).unwrap_err().to_string();
     assert!(error.contains("does not have the SHA-256"), "{error}");
+}
+
+/// An upgrade ends the quarantine, also of a version that stays beside for a project; to
+/// change to another version by hand does not.
+#[test]
+fn an_upgrade_ends_the_quarantine_of_a_version_a_project_holds() {
+    use ferro_project::{PROJECT_FILE, Want};
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let project = world.dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let file = project.join(PROJECT_FILE);
+    ferro_project::set(&file, "tool", &Want::parse("1.0").unwrap()).unwrap();
+    ferro_project::remember(ferro.paths(), &file);
+    let report = ferro.verify(&[], false, &mut Silent).unwrap();
+    ferro.quarantine("tool", "suspicious", &report).unwrap();
+    world.publish("tool", "1.1.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    assert_eq!(ferro.versions("tool").unwrap().1.len(), 1);
+    assert_eq!(ferro.quarantined().unwrap().len(), 0);
+    assert!(ferro_platform::is_executable(
+        &ferro.paths().bin().join("tool")
+    ));
+    let report = ferro.verify(&["tool".to_owned()], false, &mut Silent);
+    assert!(!report.unwrap().packages[0].quarantined);
 }

@@ -264,6 +264,18 @@ impl Ferro {
             ), crate::Fix::Cleanup)
         });
 
+        let recovered = self.paths.recovered();
+        if std::fs::read_dir(&recovered).is_ok_and(|mut entries| entries.next().is_some()) {
+            checks.push(Check::new(
+                "recovered",
+                Status::Warning,
+                format!(
+                    "files an interruption left, or that `--force` took the place of, are kept in {}: take what you need, then remove it",
+                    recovered.display()
+                ),
+            ));
+        }
+
         // The tools packages may be built with.
         let tools: Vec<String> = [
             ("cargo", "--version"),

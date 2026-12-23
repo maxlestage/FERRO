@@ -40,7 +40,8 @@ const LETTERS: [&str; 5] = [
     "M92 0H54v56h38M54 27h28",
     "M108 56V0h22a14 14 0 0 1 0 28h-22M128 28l18 28",
     "M162 56V0h22a14 14 0 0 1 0 28h-22M182 28l18 28",
-    "M236 0a20 28 0 1 0 0 56 20 28 0 1 0 0-56z",
+    // Drawn a little past its start: a dashed stroke is not joined there, a slit would show.
+    "M236 0a20 28 0 1 0 0 56 20 28 0 1 0 0-56h-1",
 ];
 
 /// The wordmark FERRO, each letter a stroke that CSS can draw (`pathLength` is 1).

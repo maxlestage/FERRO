@@ -1,12 +1,23 @@
 //! The commands and their options.
 
+use std::sync::LazyLock;
+
 use clap::{Parser, Subcommand};
+
+/// What `ferro version`, `--version` and `-V` print after the name.
+pub static VERSION: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{} ({})",
+        ferro_core::VERSION,
+        crate::ferro_platform_description()
+    )
+});
 
 #[derive(Debug, Parser)]
 #[command(
     name = "ferro",
     about = "FERRO — the Rust-native package manager. Forge your environment.",
-    disable_version_flag = true,
+    version = VERSION.as_str(),
     arg_required_else_help = true,
     propagate_version = false
 )]

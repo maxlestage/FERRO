@@ -49,6 +49,9 @@ pub struct Cleanup {
     pub cache_files: u64,
     /// Interrupted operations closed in the history.
     pub interrupted: u64,
+    /// Those that could not be put right or closed yet, and that the next command tries
+    /// again.
+    pub waiting: u64,
     /// Space freed, in bytes.
     pub bytes: u64,
 }
@@ -221,7 +224,11 @@ impl Ferro {
     pub fn cleanup(&mut self, all: bool, dry_run: bool) -> Result<Cleanup, Error> {
         // Holding the lock, no other FERRO has an operation running: whatever is in
         // tmp/ belongs to an operation that died.
-        self.lock()?;
+        if dry_run {
+            self.hold()?;
+        } else {
+            self.lock()?;
+        }
         let mut report = Cleanup::default();
         for (dir, counter) in [
             (self.paths.tmp(), &mut report.leftovers),
@@ -229,6 +236,14 @@ impl Ferro {
         ] {
             for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let path = entry.path();
+                // What an operation still to be put right left is not a leftover: it may
+                // be the only copy.
+                let name = entry.file_name();
+                if (self.open.iter()).any(|id| is_of(&name.to_string_lossy(), *id))
+                    || ferro_installer::is_displaced(&path)
+                {
+                    continue;
+                }
                 report.bytes += size_of(&path);
                 *counter += 1;
                 if !dry_run {
@@ -236,11 +251,6 @@ impl Ferro {
                 }
             }
         }
-        report.interrupted = if dry_run {
-            self.db.interrupted()?.len() as u64
-        } else {
-            self.db.close_interrupted()? as u64
-        };
         let cache = ArtifactCache::new(self.paths.cache());
         let kept = self.kept_digests()?;
         for (digest, _, bytes) in cache.entries() {
@@ -252,6 +262,17 @@ impl Ferro {
                 }
             }
         }
+        // Last: on a full disk, there is only room for it once something is removed.
+        if dry_run {
+            report.interrupted = self.db.interrupted()?.len() as u64;
+            return Ok(report);
+        }
+        report.interrupted = std::mem::take(&mut self.recovered);
+        match self.db.close_interrupted(&self.open) {
+            Ok(closed) => report.interrupted += closed as u64,
+            Err(error) => tracing::warn!("the history could not be written: {error}"),
+        }
+        report.waiting = self.db.interrupted()?.len() as u64;
         Ok(report)
     }
 
@@ -378,4 +399,10 @@ pub(crate) fn remove(path: &Path) -> Result<(), Error> {
         path: path.display().to_string(),
         source,
     })
+}
+
+/// Whether something in `tmp/` is of the operation `id`.
+fn is_of(name: &str, id: i64) -> bool {
+    let rest = name.strip_prefix(&format!("txn-{id}"));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
