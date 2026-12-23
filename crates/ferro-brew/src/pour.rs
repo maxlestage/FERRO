@@ -942,6 +942,12 @@ mod tests {
         let [one, other] = ["one", "another"].map(|name| Prefix::new(&dir.path().join(name)));
         let tool = formula("tool", "1.0");
         put_in(dir.path(), &one, "tool", "1.0", false);
+        // Changed since, its size the same.
+        fs::write(
+            one.keg("tool", "1.0").path.join("share/man/man1/tool.1"),
+            "1.9",
+        )
+        .unwrap();
         let picture = |keg: &Path, name: &str| {
             let meta = fs::metadata(keg.join(name)).unwrap();
             let content = fs::read_to_string(keg.join(name)).unwrap();

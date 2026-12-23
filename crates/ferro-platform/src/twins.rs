@@ -395,7 +395,8 @@ mod tests {
     fn a_size_that_was_wrong_changes_nothing() {
         let directory = Directory::new("size");
         directory.old(content());
-        for given in [&content()[..1234], &[content(), content()].concat()] {
+        let other = vec![b'x'; 1234];
+        for given in [&content()[..1234], &[content(), content()].concat(), &other] {
             let mut twins = directory.twins();
             let new = directory.0.join("new");
             let mut draft = twins.create(Path::new("file"), &new, 40_000).unwrap();
@@ -449,6 +450,19 @@ mod tests {
         directory.write(&mut twins, &content());
         directory.write(&mut twins, &content());
         assert_eq!((ASKED.get(), twins.files), (3, 2));
+    }
+
+    #[test]
+    fn small_files_are_written() {
+        let directory = Directory::new("small");
+        let mut twins = directory.twins();
+        twins.least = WORTH_IT;
+        let worth_it = usize::try_from(WORTH_IT).unwrap();
+        for (size, cloned) in [(0, 0), (worth_it - 1, 0), (worth_it, 1)] {
+            directory.old(&content()[..size]);
+            directory.write(&mut twins, &content()[..size]);
+            assert_eq!(twins.files, cloned, "{size}");
+        }
     }
 
     #[test]
@@ -526,10 +540,6 @@ mod tests {
         fs::write(&old, changed).unwrap();
         assert_eq!(fs::read(new).unwrap(), content());
         directory.write(&mut twins, &content());
-        assert_eq!(twins.files, 2);
-        // Small ones are not worth it.
-        directory.old("small");
-        directory.write(&mut twins, b"small");
         assert_eq!(twins.files, 2);
     }
 
