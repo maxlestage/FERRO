@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use ferro_installer::InstallError;
-use ferro_model::TransactionStatus;
+use ferro_model::{Arch, Os, Platform, TransactionStatus};
 use ferro_testkit::{TempDir, TestServer, publish_tool};
 
 use super::*;
@@ -3217,11 +3217,13 @@ fn a_formula_is_brought_to_the_latest_release() {
         ("linux", "x86_64"),
         ("linux", "aarch64"),
     ] {
-        let url = world.server.url(&format!(
-            "/someone/tool/releases/download/v1.0.0/tool-1.0.0-{os}-{arch}.tar.gz"
-        ));
+        let url = format!(
+            "https://github.com/someone/tool/releases/download/v1.0.0/tool-1.0.0-{os}-{arch}.tar.gz"
+        );
         world.server.serve(
-            &format!("/someone/tool/releases/download/v2.0.0/tool-2.0.0-{os}-{arch}.tar.gz"),
+            &format!(
+                "/github.com/someone/tool/releases/download/v2.0.0/tool-2.0.0-{os}-{arch}.tar.gz"
+            ),
             new_archive.clone(),
         );
         formula.push_str(&format!(
@@ -3232,16 +3234,21 @@ fn a_formula_is_brought_to_the_latest_release() {
     formula.push_str("\n[install]\nbin = [\"bin/tool\"]\n");
     let file = world.dir.path().join("tool.toml");
     std::fs::write(&file, &formula).unwrap();
-    let github = world.server.url("");
-    world
-        .server
-        .serve("/someone/tool/releases/tag/v2.0.0", "release page");
+    let mirror = world.server.url("");
+    world.server.serve(
+        "/github.com/someone/tool/releases/tag/v2.0.0",
+        "release page",
+    );
     world.server.redirect(
-        "/someone/tool/releases/latest",
-        &world.server.url("/someone/tool/releases/tag/v2.0.0"),
+        "/github.com/someone/tool/releases/latest",
+        &world
+            .server
+            .url("/github.com/someone/tool/releases/tag/v2.0.0"),
     );
 
-    let check = ferro.formula_bump(&file, None, true, &github).unwrap();
+    let check = ferro
+        .formula_bump(&file, None, true, Some(&mirror))
+        .unwrap();
     assert_eq!(
         (check.status, check.to.as_deref()),
         ("available", Some("2.0.0"))
@@ -3252,7 +3259,9 @@ fn a_formula_is_brought_to_the_latest_release() {
         "--check writes nothing"
     );
 
-    let bump = ferro.formula_bump(&file, None, false, &github).unwrap();
+    let bump = ferro
+        .formula_bump(&file, None, false, Some(&mirror))
+        .unwrap();
     assert_eq!((bump.status, bump.artifacts), ("updated", 4));
     let bumped = ferro_formula::load(&file).unwrap();
     assert_eq!(bumped.package.version, "2.0.0");
@@ -3263,25 +3272,205 @@ fn a_formula_is_brought_to_the_latest_release() {
     }
     assert_eq!(
         ferro
-            .formula_bump(&file, None, false, &github)
+            .formula_bump(&file, None, false, Some(&mirror))
             .unwrap()
             .status,
         "current"
     );
 
     // A release whose artifacts are missing leaves the formula as it was.
-    world
-        .server
-        .serve("/someone/tool/releases/tag/v3.0.0", "release page");
+    world.server.serve(
+        "/github.com/someone/tool/releases/tag/v3.0.0",
+        "release page",
+    );
     world.server.redirect(
-        "/someone/tool/releases/latest",
-        &world.server.url("/someone/tool/releases/tag/v3.0.0"),
+        "/github.com/someone/tool/releases/latest",
+        &world
+            .server
+            .url("/github.com/someone/tool/releases/tag/v3.0.0"),
     );
     let before = std::fs::read_to_string(&file).unwrap();
-    let skipped = ferro.formula_bump(&file, None, false, &github).unwrap();
+    let skipped = ferro
+        .formula_bump(&file, None, false, Some(&mirror))
+        .unwrap();
     assert_eq!(skipped.status, "skipped");
     assert!(skipped.reason.unwrap().contains("404"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+}
+
+/// A formula of one bare binary for each platform, whose addresses are `address` with
+/// `{v}`, `{os}` and `{arch}` replaced.
+fn bare_formula(repository: &str, address: &str) -> String {
+    let mut formula = format!(
+        "schema = 1\n\n[package]\nname = \"tool\"\nversion = \"1.0.0\"\ndescription = \"A tool\"\nhomepage = \"https://example.org\"\nrepository = \"{repository}\"\nlicense = \"MIT\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n",
+    );
+    for platform in Platform::ALL {
+        let (os, arch) = (platform.os.to_string(), platform.arch.to_string());
+        let url = address
+            .replace("{v}", "1.0.0")
+            .replace("{os}", &os)
+            .replace("{arch}", &arch);
+        formula.push_str(&format!(
+            "\n[[binary]]\nos = \"{os}\"\narch = \"{arch}\"\nurl = \"{url}\"\nsha256 = \"{}\"\nformat = \"binary\"\n",
+            "0".repeat(64)
+        ));
+    }
+    formula + "\n[install]\nbin = [\"bin/tool\"]\n"
+}
+
+#[test]
+fn a_formula_follows_the_place_where_its_vendor_publishes() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let mirror = world.server.url("");
+    let file = world.dir.path().join("tool.toml");
+    let node = r#"[{"version":"v3.0.0","lts":false,"files":["osx-arm64-tar","osx-x64-tar","linux-x64","linux-arm64"]},
+        {"version":"v2.0.0","lts":"Name","files":["osx-arm64-tar","osx-x64-tar","linux-x64","linux-arm64"]}]"#;
+    let go = r#"[{"version":"go3rc1","stable":false},{"version":"go2.0.0","stable":true}]"#;
+    let docker = r#"<a href="docker-1.0.0.tgz"></a><a href="docker-2.0.0.tgz"></a>"#;
+    for (address, page, answer) in [
+        (
+            "https://nodejs.org/dist/v{v}/tool-{os}-{arch}",
+            "nodejs.org/dist/index.json",
+            node,
+        ),
+        ("https://go.dev/dl/go{v}.{os}-{arch}", "go.dev/dl/", go),
+        (
+            "https://dl.k8s.io/release/v{v}/bin/{os}/{arch}/tool",
+            "dl.k8s.io/release/stable.txt",
+            "v2.0.0",
+        ),
+        (
+            "https://get.helm.sh/tool-v{v}-{os}-{arch}",
+            "get.helm.sh/helm-latest-version",
+            "v2.0.0\n",
+        ),
+        (
+            "https://download.docker.com/{os}/static/stable/{arch}/docker-{v}",
+            "download.docker.com/linux/static/stable/x86_64/",
+            docker,
+        ),
+    ] {
+        world.server.serve(&format!("/{page}"), answer);
+        for platform in Platform::ALL {
+            let path = address
+                .trim_start_matches("https:/")
+                .replace("{v}", "2.0.0")
+                .replace("{os}", &platform.os.to_string())
+                .replace("{arch}", &platform.arch.to_string());
+            world.server.serve(&path, "#!/bin/sh\n");
+        }
+        // Whatever its repository is.
+        std::fs::write(&file, bare_formula("https://example.org/tool", address)).unwrap();
+        let bump = ferro
+            .formula_bump(&file, None, false, Some(&mirror))
+            .unwrap();
+        assert_eq!(
+            (bump.status, bump.to.as_deref(), bump.artifacts),
+            ("updated", Some("2.0.0"), 4),
+            "{address}: {bump:?}"
+        );
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("1.0.0"));
+    }
+
+    // GitLab: where its permanent address of the latest release leads.
+    let project = "/gitlab.com/someone/tool/-/releases";
+    world
+        .server
+        .serve(&format!("{project}/v2.0.0"), "release page");
+    world.server.redirect(
+        &format!("{project}/permalink/latest"),
+        &world.server.url(&format!("{project}/v2.0.0")),
+    );
+    let address = "https://gitlab.com/someone/tool/-/releases/v{v}/downloads/{os}-{arch}";
+    std::fs::write(
+        &file,
+        bare_formula("https://gitlab.com/someone/tool", address),
+    )
+    .unwrap();
+    let found = ferro
+        .formula_bump(&file, None, true, Some(&mirror))
+        .unwrap();
+    assert_eq!(
+        (found.status, found.to.as_deref()),
+        ("available", Some("2.0.0"))
+    );
+
+    // A page that says no version is said, and nothing changes.
+    world
+        .server
+        .serve("/dl.k8s.io/release/stable.txt", "<html>Sorry</html>");
+    let formula = bare_formula(
+        "https://example.org/tool",
+        "https://dl.k8s.io/release/v{v}/{os}/{arch}",
+    );
+    std::fs::write(&file, &formula).unwrap();
+    let skipped = ferro
+        .formula_bump(&file, None, false, Some(&mirror))
+        .unwrap();
+    assert_eq!(skipped.status, "skipped");
+    assert!(skipped.reason.unwrap().contains("names no version"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), formula);
+}
+
+#[test]
+fn a_file_for_another_processor_is_not_brought_into_a_formula() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let mirror = world.server.url("");
+    let file = world.dir.path().join("tool.toml");
+    let address = "https://github.com/someone/tool/releases/download/v{v}/tool-{os}-{arch}";
+    let formula = bare_formula("https://github.com/someone/tool", address);
+    std::fs::write(&file, &formula).unwrap();
+    // The header of a program: Mach-O of 64 bits, or ELF.
+    let program = |os: Os, arch: Arch| {
+        let mut header = match os {
+            Os::Macos => vec![0xcf, 0xfa, 0xed, 0xfe],
+            _ => b"\x7fELF\x02\x01\x01".to_vec(),
+        };
+        header.resize(64, 0);
+        match (os, arch) {
+            (Os::Macos, Arch::Aarch64) => {
+                header[4..8].copy_from_slice(&0x0100_000c_u32.to_le_bytes())
+            }
+            (Os::Macos, _) => header[4..8].copy_from_slice(&0x0100_0007_u32.to_le_bytes()),
+            (_, Arch::Aarch64) => header[18] = 0xb7,
+            _ => header[18] = 0x3e,
+        }
+        header
+    };
+    let serve = |os: Os, arch: Arch, holds: Vec<u8>| {
+        let path = format!("/github.com/someone/tool/releases/download/v2.0.0/tool-{os}-{arch}");
+        world.server.serve(&path, holds);
+    };
+    for platform in Platform::ALL {
+        serve(
+            platform.os,
+            platform.arch,
+            program(platform.os, platform.arch),
+        );
+    }
+    // Its vendor gave the ARM file under the name of the Intel one.
+    serve(Os::Macos, Arch::X86_64, program(Os::Macos, Arch::Aarch64));
+    let bump = |wanted| {
+        ferro
+            .formula_bump(&file, wanted, false, Some(&mirror))
+            .unwrap()
+    };
+    let refused = bump(Some("2.0.0"));
+    assert_eq!(refused.status, "skipped", "{refused:?}");
+    let reason = refused.reason.unwrap();
+    assert!(
+        reason.contains("macos x86_64") && reason.contains("made for macOS ARM64"),
+        "{reason}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), formula);
+
+    // The right one is taken, and nothing is left of the work.
+    serve(Os::Macos, Arch::X86_64, program(Os::Macos, Arch::X86_64));
+    assert_eq!(bump(Some("2.0.0")).status, "updated");
+    let left = std::fs::read_dir(world.paths().tmp()).unwrap().count();
+    assert_eq!(left, 0);
 }
 
 // ----- ferro watch ----------------------------------------------------------------

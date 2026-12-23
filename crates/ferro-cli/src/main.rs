@@ -1690,8 +1690,7 @@ fn formula(
             }
             let mut bumps = Vec::new();
             for file in files {
-                let bump =
-                    ferro.formula_bump(file, version.as_deref(), *check, "https://github.com")?;
+                let bump = ferro.formula_bump(file, version.as_deref(), *check, None)?;
                 if !out.json {
                     let to = bump.to.as_deref().unwrap_or("?");
                     let text = match bump.status {

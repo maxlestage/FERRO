@@ -1,7 +1,8 @@
 # Keeps the official catalog up to date. Every Monday, each formula is brought to
 # the latest release of its project (`ferro formula bump`: the new version in the
 # addresses of its artifacts, each artifact downloaded and its SHA-256 recomputed;
-# a release whose artifacts are not where they were leaves its formula as it was).
+# a release whose artifacts are not where they were, or are for another processor,
+# leaves its formula as it was).
 # The packages that changed are installed and run on Linux, then the result is
 # committed to dev, whose CI tests every platform before merging into master: the
 # next binaries of FERRO, and `ferro self update`, carry the new catalog.
@@ -39,9 +40,6 @@ jobs:
           cargo build --locked --release --bin ferro
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           ./target/release/ferro formula bump registry/official/formulas/*/*.toml | tee "$RUNNER_TEMP/bump.txt"
-          # Go says its releases on its own site.
-          go=$(curl -fsS --retry 5 'https://go.dev/dl/?mode=json' | jq -r '[.[] | select(.stable)][0].version | ltrimstr("go")')
-          ./target/release/ferro formula bump --version "$go" registry/official/formulas/go/go.toml | tee -a "$RUNNER_TEMP/bump.txt"
       - name: Install and run what changed
         run: |
           changed=$(git diff --name-only -- registry/official/formulas | cut -d / -f 4 | sort -u)
