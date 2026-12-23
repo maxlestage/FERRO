@@ -2443,3 +2443,134 @@ fn no_answer_about_vulnerabilities_is_an_error() {
         assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
     }
 }
+
+/// All the files of a directory, but FERRO's log and lock, and its copy of the catalog of
+/// Homebrew, which a dry run looks at too.
+fn every_file(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut left = vec![root.to_path_buf()];
+    while let Some(directory) = left.pop() {
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            let (path, kind) = (entry.path(), entry.file_type().unwrap());
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let catalog = path.ends_with("ferro/homebrew");
+            if catalog || ["logs", "lock"].contains(&&*name) || name.contains("sqlite-") {
+                continue;
+            }
+            let content = if kind.is_symlink() {
+                let target = std::fs::read_link(&path).unwrap();
+                target.to_string_lossy().into_owned().into_bytes()
+            } else if kind.is_dir() {
+                left.push(path.clone());
+                Vec::new()
+            } else {
+                std::fs::read(&path).unwrap()
+            };
+            found.insert(path, content);
+        }
+    }
+    found
+}
+
+/// What only shows what would be done changes nothing, even what an interruption left: it
+/// is for the next command that does something.
+#[test]
+fn a_dry_run_changes_nothing() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &["library"]);
+    world.publish("library", "1.0.0", &[]);
+    with_homebrew(&world, &[]);
+    let mut config = std::fs::read_to_string(world.home().join("config.toml")).unwrap();
+    config.push_str("api = \"http://127.0.0.1:9\"\n[download]\nretries = 0\n");
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+    let run = |args: &[&str]| with_environment(&world, args).output().unwrap();
+    let ok = |args: &[&str]| {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}{}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        text(&output.stdout)
+    };
+    let project = world.dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("ferro.toml"), "[tools]\napp = \"1\"\n").unwrap();
+    let bundle = world.dir.path().join("bundle.toml").display().to_string();
+    for args in [
+        &["install", "app"][..],
+        &["bundle", "export", &bundle],
+        &["profile", "save", "saved"],
+        &["snapshot", "create"],
+        &["uninstall", "--force", "app"],
+    ] {
+        ok(args);
+    }
+    world.publish("library", "1.1.0", &[]);
+
+    // An installation of FERRO and one of Homebrew, both interrupted.
+    let database = world.home().join("db/ferro.sqlite");
+    let database = rusqlite::Connection::open(database).unwrap();
+    let started = "UPDATE transactions SET status = 'started' \
+                   WHERE id = (SELECT max(id) FROM transactions)";
+    assert_eq!(database.execute(started, []).unwrap(), 1);
+    drop(database);
+    for leftover in ["tmp/txn-900-replaced", "downloads/a.part"] {
+        std::fs::write(world.home().join(leftover), "left").unwrap();
+    }
+    let operation = world.dir.path().join("prefix/Cellar/.ferro/tool-1-0");
+    std::fs::create_dir_all(&operation).unwrap();
+    std::fs::write(operation.join("journal"), "tool\0").unwrap();
+
+    let before = every_file(world.dir.path());
+    let compare = |args: &[&str]| {
+        let after = every_file(world.dir.path());
+        for (path, content) in &before {
+            assert!(after.get(path) == Some(content), "{args:?}: {path:?}");
+        }
+        let new = after.keys().find(|path| !before.contains_key(*path));
+        assert!(new.is_none(), "{args:?}: {new:?}");
+    };
+    for args in [
+        &["install", "app"][..],
+        &["install", "--force", "library"],
+        &["upgrade", "library"],
+        &["autoremove"],
+        &["cleanup"],
+        &["cleanup", "--all"],
+        &["clean"],
+        &["clean", "--deep"],
+        &["bundle", "import", &bundle],
+        &["bundle", "sync", "--prune", &bundle],
+        &["profile", "use", "saved"],
+        &["snapshot", "restore"],
+        &["brew", "autoremove"],
+        &["brew", "cleanup"],
+    ] {
+        ok(&[args, &["--dry-run"]].concat());
+        compare(args);
+    }
+    let args = ["install", "--dry-run"];
+    let output = with_environment(&world, &args)
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    compare(&args);
+    // Nothing to undo, or no catalog: refused, but with nothing changed either.
+    for args in [
+        &["rollback", "--dry-run"][..],
+        &["rollback", "--all", "--dry-run"],
+        &["brew", "install", "--dry-run", "tool"],
+        &["brew", "upgrade", "--dry-run"],
+        &["upgrade", "--dry-run"],
+    ] {
+        run(args);
+        compare(args);
+    }
+    // And the next command that does something puts all in order.
+    ok(&["cleanup", "--all"]);
+    assert!(!operation.exists());
+    assert_ne!(every_file(world.dir.path()), before);
+}

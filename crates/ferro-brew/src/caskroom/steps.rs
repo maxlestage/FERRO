@@ -451,7 +451,7 @@ impl Work<'_> {
                 let real = path.canonicalize().map_err(because("read", path))?;
                 let content = fs::read(&real).map_err(because("read", &real))?;
                 self.journal
-                    .write(&real, &content)
+                    .write_to_change(&real, &content)
                     .map_err(because("write", &real))?;
             }
             _ => {}

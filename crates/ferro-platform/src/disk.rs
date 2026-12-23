@@ -10,11 +10,10 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::sync::{Mutex, mpsc};
-#[cfg(target_os = "linux")]
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Between two flushes of [`flushing`]: measured, shorter ones disturb the work more than
 /// they save.
@@ -193,6 +192,10 @@ pub fn watch<'a>(paths: impl IntoIterator<Item = &'a Path>) {
 /// `directories`. It fails if some of it could not be written, not for what another
 /// program could not write.
 pub fn flush(paths: &[&Path], directories: &[&Path]) -> io::Result<()> {
+    flush_all(paths, directories, None)
+}
+
+fn flush_all(paths: &[&Path], directories: &[&Path], since: Option<SystemTime>) -> io::Result<()> {
     let all = disks(paths.iter().chain(directories).copied());
     #[cfg(target_os = "linux")]
     {
@@ -207,41 +210,22 @@ pub fn flush(paths: &[&Path], directories: &[&Path]) -> io::Result<()> {
         let there = |path: &&&Path| places(path).any(|(_, disk)| silent.contains(&disk));
         let paths: Vec<&Path> = paths.iter().filter(there).copied().collect();
         let directories: Vec<&Path> = directories.iter().filter(there).copied().collect();
-        flush_each(&paths, &directories)
+        flush_each(&paths, &directories, since)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        flush_each(paths, directories)?;
+        flush_each(paths, directories, since)?;
         all.iter().try_for_each(|disk| flush_file(&disk.directory))
     }
 }
 
-/// Writes to the disk everything the disks of `paths` have waiting, for when it is not
-/// known what was changed. What could not be written is not always said.
-pub fn flush_disks<'a>(paths: impl IntoIterator<Item = &'a Path>) -> io::Result<()> {
-    let disks = disks(paths);
-    #[cfg(target_os = "linux")]
-    let whole = disks.iter().all(|disk| whole::can(&disk.directory));
-    #[cfg(not(target_os = "linux"))]
-    let whole = false;
-    if !whole {
-        // Every disk, the one behind a FUSE included. Twice: what the first hands from
-        // one to the other, the second writes.
-        rustix::fs::sync();
-        rustix::fs::sync();
-    }
-    #[cfg(target_os = "linux")]
-    return match whole {
-        true => disks
-            .iter()
-            .try_for_each(|disk| accepted(whole::request(&disk.directory))),
-        false => Ok(()),
-    };
-    // `sync` only hands it all to the disk: this waits until it is written.
-    #[cfg(not(target_os = "linux"))]
-    disks
-        .iter()
-        .try_for_each(|disk| flush_file(&disk.directory))
+/// Writes to the disk what changed under `paths` since then, for when what was changed is
+/// not known: files are looked at, those of before are not asked. Only the disks FERRO
+/// works on, never all those of the machine.
+pub fn flush_since(paths: &[&Path], since: SystemTime) -> io::Result<()> {
+    // The time that files get is a little behind that of the clock.
+    let since = since - Duration::from_secs(1);
+    flush_all(paths, &[], Some(since))
 }
 
 /// Does `work`, which makes a lot of files in `directory`, while those it has made go to
@@ -300,11 +284,36 @@ fn open(path: &Path, meta: &fs::Metadata) -> io::Result<File> {
     }
 }
 
+/// The files and the directories under `paths` that changed since then, all of them
+/// without `since`. Links are in their directory.
+fn under(
+    paths: &[&Path],
+    since: Option<SystemTime>,
+) -> impl Iterator<Item = (PathBuf, fs::Metadata)> {
+    let mut stack: Vec<_> = paths.iter().map(|path| path.to_path_buf()).collect();
+    std::iter::from_fn(move || {
+        while let Some(path) = stack.pop() {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                let entries = fs::read_dir(&path).into_iter().flatten().flatten();
+                stack.extend(entries.map(|entry| entry.path()));
+            }
+            if (meta.is_dir() || meta.is_file())
+                && since.is_none_or(|since| changed(&meta) >= since)
+            {
+                return Some((path, meta));
+            }
+        }
+        None
+    })
+}
+
 /// Hands each file and each directory under `paths` to the disk, one by one, then
 /// `directories` without what is in them. On macOS this is the cheap request: the disk
-/// itself is asked to write only once, after.
-fn flush_each(paths: &[&Path], directories: &[&Path]) -> io::Result<()> {
-    let mut stack: Vec<_> = paths.iter().map(|path| path.to_path_buf()).collect();
+/// itself is asked to write only once, after. With `since`, only what changed from then on.
+fn flush_each(paths: &[&Path], directories: &[&Path], since: Option<SystemTime>) -> io::Result<()> {
     let above = paths.iter().filter_map(|path| path.parent());
     let above: BTreeSet<&Path> = above.chain(directories.iter().copied()).collect();
     let hand = |path: &Path, meta: &fs::Metadata| match open(path, meta) {
@@ -313,25 +322,20 @@ fn flush_each(paths: &[&Path], directories: &[&Path]) -> io::Result<()> {
         // Gone, or closed by another user: nothing more can be done.
         Err(_) => Ok(()),
     };
-    while let Some(path) = stack.pop() {
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.is_dir() {
-            let entries = fs::read_dir(&path).into_iter().flatten().flatten();
-            stack.extend(entries.map(|entry| entry.path()));
-        }
-        // A link is in its directory.
-        if meta.is_dir() || meta.is_file() {
-            hand(&path, &meta)?;
-        }
-    }
+    under(paths, since).try_for_each(|(path, meta)| hand(&path, &meta))?;
     above
         .into_iter()
         .try_for_each(|path| match fs::metadata(path) {
             Ok(meta) => hand(path, &meta),
             Err(_) => Ok(()),
         })
+}
+
+/// When what a file or a directory holds changed last, or its name.
+fn changed(meta: &fs::Metadata) -> SystemTime {
+    let seconds = u64::try_from(meta.ctime()).unwrap_or(0);
+    let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
+    SystemTime::UNIX_EPOCH + Duration::new(seconds, nanos)
 }
 
 /// Writes a file that is on the disk when this returns: for one that is about to take
@@ -403,6 +407,29 @@ mod tests {
     }
 
     /// The disk is really asked, and what is not there or cannot be read is no failure.
+    /// Where the whole disk cannot be asked, only what changed is: not each file of the
+    /// prefix, and nothing outside of it.
+    #[test]
+    fn only_what_changed_since_is_asked() {
+        let dir = directory("since");
+        for name in ["old", "new"] {
+            fs::create_dir(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("file"), "x").unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        let since = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(dir.join("new/file"), "y").unwrap();
+        let found = |since| {
+            under(&[&dir], since)
+                .map(|(path, _)| path)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found(Some(since)), [dir.join("new/file")]);
+        assert!(found(None).len() >= 5);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn everything_can_be_flushed() {
         use std::os::unix::fs::PermissionsExt;
@@ -420,9 +447,9 @@ mod tests {
         flush(&paths, &[&dir]).unwrap();
         let mode = |name: &str| fs::metadata(dir.join(name)).unwrap().permissions().mode();
         assert_eq!(mode("a/closed") & 0o777, 0);
-        flush_disks(paths).unwrap();
+        flush_since(&paths, SystemTime::now()).unwrap();
         flush_alone(paths).unwrap();
-        flush_each(&paths, &[&dir]).unwrap();
+        flush_each(&paths, &[&dir], None).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 

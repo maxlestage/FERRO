@@ -270,7 +270,7 @@ impl Ferro {
                 "recovered",
                 Status::Warning,
                 format!(
-                    "files an interruption left, which could be the only ones of a package, are kept in {}: take what you need, then remove it",
+                    "files an interruption left, or that `--force` took the place of, are kept in {}: take what you need, then remove it",
                     recovered.display()
                 ),
             ));

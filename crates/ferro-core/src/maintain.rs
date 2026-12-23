@@ -49,6 +49,9 @@ pub struct Cleanup {
     pub cache_files: u64,
     /// Interrupted operations closed in the history.
     pub interrupted: u64,
+    /// Those that could not be put right or closed yet, and that the next command tries
+    /// again.
+    pub waiting: u64,
     /// Space freed, in bytes.
     pub bytes: u64,
 }
@@ -238,7 +241,10 @@ impl Ferro {
                 let path = entry.path();
                 // What an operation still to be put right left is not a leftover: it may
                 // be the only copy.
-                if (self.open.iter()).any(|id| is_of(&entry.file_name().to_string_lossy(), *id)) {
+                let name = entry.file_name();
+                if (self.open.iter()).any(|id| is_of(&name.to_string_lossy(), *id))
+                    || ferro_installer::is_displaced(&path)
+                {
                     continue;
                 }
                 report.bytes += size_of(&path);
@@ -248,11 +254,6 @@ impl Ferro {
                 }
             }
         }
-        report.interrupted = if dry_run {
-            self.db.interrupted()?.len() as u64
-        } else {
-            std::mem::take(&mut self.recovered) + self.db.close_interrupted(&self.open)? as u64
-        };
         let cache = ArtifactCache::new(self.paths.cache());
         let kept = self.kept_digests()?;
         for (digest, _, bytes) in cache.entries() {
@@ -264,6 +265,17 @@ impl Ferro {
                 }
             }
         }
+        // Last: on a full disk, there is only room for it once something is removed.
+        if dry_run {
+            report.interrupted = self.db.interrupted()?.len() as u64;
+            return Ok(report);
+        }
+        report.interrupted = std::mem::take(&mut self.recovered);
+        match self.db.close_interrupted(&self.open) {
+            Ok(closed) => report.interrupted += closed as u64,
+            Err(error) => tracing::warn!("the history could not be written: {error}"),
+        }
+        report.waiting = self.db.interrupted()?.len() as u64;
         Ok(report)
     }
 

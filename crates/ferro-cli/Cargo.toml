@@ -31,5 +31,6 @@ tracing.workspace = true
 ferro-platform.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 ferro-testkit.workspace = true
 serde_json.workspace = true

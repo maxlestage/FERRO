@@ -414,6 +414,12 @@ impl Output {
                 if dry_run { "would be closed" } else { "closed" }
             ));
         }
+        if report.waiting > 0 {
+            self.line(&format!(
+                "  {} interrupted operation(s) not put right yet: the next command tries again",
+                report.waiting
+            ));
+        }
         if report == &Cleanup::default() {
             self.note("Nothing to clean up.");
         } else {
