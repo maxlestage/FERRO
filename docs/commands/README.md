@@ -42,6 +42,8 @@ ferro doctor                  # is the installation, and what is around it, heal
 ferro doctor --fix            # … and apply the corrections FERRO proposes
 ferro doctor --report         # … or write what someone who helps needs to know
 ferro why openssl             # why it is installed, what needs it, what its removal breaks
+ferro graph                   # all that is installed, what needs what, what stands out
+ferro graph --upgrade         # what the upgrades change for the packages that use them
 ferro install git --explain   # what would happen, step by step and why; nothing is done
 ferro audit                   # are the installed files those FERRO installed?
 ferro audit --deep            # … and those of the artifact of their registry?
@@ -952,6 +954,76 @@ removal would break, where it comes from (registry, signature, origin, attestati
 and its commands. `--tree` draws what it needs, `--reverse` what needs it; a package
 already drawn is marked instead of repeated. `--json` gives everything.
 
+## `ferro graph [package]... [--reverse] [--tree] [--format dot|mermaid|json]`
+
+All that is installed and what needs what: FERRO's own packages, those of Homebrew
+(`(homebrew)`) and its applications (`(homebrew cask)`). With packages, only these and
+what they need; `--reverse` shows what needs them. It only reads: nothing is changed
+and nothing is asked of the network.
+
+```
+$ ferro graph
+6 packages (2 of FERRO, 3 of Homebrew, 1 application of Homebrew): 5 asked for, 1 link
+
+bat 0.27.0
+ripgrep 16.0.0
+fsw 1.3.9  (homebrew)
+jq 1.8.2  (homebrew)
+└── oniguruma 6.9.10
+font-hack 3.003  (homebrew cask)
+
+On their way out
+  fsw  deprecated since 2026-01-04: it is no longer maintained; it will no longer install from 2027-01-04; fswatch replaces it
+```
+
+A graph of more than 40 lines is not drawn: each package nothing needs has one line,
+with what it needs itself and how many packages that makes in all. `--tree` draws it
+whatever its length. What stands out follows, if there is something:
+
+| Part | What it holds |
+|---|---|
+| Shared | The packages that several others need directly, the most needed first |
+| Nothing needs them any more | What `ferro autoremove` removes, the same list |
+| Not installed | What an installed package needs and that is not there |
+| At a version that is not accepted | A requirement (`library <2`) the installed version does not meet |
+| In a circle | Packages that need each other |
+| On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or from the registry it came from |
+
+A package is on its way out only when that is published: its age says nothing. For
+Homebrew, that is the last catalog downloaded (`ferro update homebrew` downloads it
+again), and a package of another tap is not compared with it.
+
+`--format dot` writes the graph for Graphviz, `--format mermaid` for Mermaid, `--format
+json` (or `--json`) gives the packages, the links and the summary. The order is always
+the same, so two exports can be compared:
+
+```sh
+ferro graph --format dot | dot -Tsvg -o graph.svg
+ferro graph wget --format mermaid > wget.mmd
+```
+
+Mermaid draws no more than 500 links unless its `maxEdges` is raised: FERRO warns when
+there are more. Graphviz has no such limit.
+
+### `ferro graph [package]... --upgrade`
+
+What upgrading these packages (all that is outdated, without any) changes for the
+others: which installed packages use each one, directly or through others, and what
+becomes of them.
+
+| What is said | Where it comes from |
+|---|---|
+| Upgraded with it | They are in the same upgrade |
+| Accept the new version | The requirement in their formula, for FERRO's packages |
+| Go on with it | Homebrew gives the library the same `compatibility_version` as the one they were built with |
+| Stay as they are | They are already what Homebrew publishes beside the new version |
+| To check | Homebrew changed that number, or nothing says it |
+| Needs from now on, no longer needs | The new formula beside the installed one |
+| Left aside | A newer version that a pin, or the requirement of another package, keeps back |
+
+A first number that changes (`1.8 → 2.0`) is pointed out, except for years. `ferro
+upgrade --explain` says the same of each step.
+
 ## `--explain`
 
 `ferro install … --explain`, `ferro upgrade … --explain` and `ferro uninstall …
@@ -962,7 +1034,9 @@ at, the version it replaces), who vouches for its formula (official, signed and 
 which keys, delegated, unsigned, a file), where its files come from and how they are
 checked (the precompiled binary and its SHA-256, or a build from source, why, and how
 it is isolated), where its build attestation is looked for, the commands it links and
-whether it has a service (never started). For a removal: what needs it (refused
+whether it has a service (never started). For an upgrade: what it changes for the
+packages that use what it replaces (see [`ferro graph
+--upgrade`](#ferro-graph-package---upgrade)). For a removal: what needs it (refused
 without `--force`), its service stopped, its files and commands removed, its pin
 released, and the dependencies nothing would need any more. `--json` gives the plan.
 
@@ -1167,5 +1241,5 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 `cleanup`, `autoremove`, `cache`, `pin`, `unpin`, `pins`, `tap`, `formula`, `build`
 (as `install --build-from-source`), `services`, `bundle`, `history`, `rollback`,
 `doctor`, `config`, `ui`, `completions`, `version` and `help` exist, with `audit`,
-`key`, `self update`, `watch`, `env` and `conflict` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
+`key`, `self update`, `watch`, `env`, `conflict` and `graph` besides, and `use`, `unuse`, `current`, `which`, `exec` and `activate` for the
 versions of a directory. The [roadmap](../development/README.md#roadmap) says what comes next.
