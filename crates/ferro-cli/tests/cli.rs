@@ -649,7 +649,7 @@ fn the_official_catalog_is_asked_for_only_as_the_settings_say() {
     update();
     world.ok(&["config", "set", "registry.official", "embedded"]);
     update();
-    assert_eq!(world.server.hits(announced), 0);
+    assert_eq!(world.server.asked(), Vec::<String>::new());
 
     world.ok(&["config", "set", "registry.official", "published"]);
     let none = update();

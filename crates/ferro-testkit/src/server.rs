@@ -143,6 +143,12 @@ impl TestServer {
         state.requests.iter().filter(|r| r.path == path).count()
     }
 
+    /// The path of every request, in order.
+    pub fn asked(&self) -> Vec<String> {
+        let state = self.state.lock().expect("state");
+        state.requests.iter().map(|r| r.path.clone()).collect()
+    }
+
     /// The `Range` headers `path` was asked with.
     pub fn ranges(&self, path: &str) -> Vec<String> {
         self.asked_with(path, "range")

@@ -76,6 +76,8 @@ pub struct Ask<'a> {
     pub gzip: bool,
     /// What else to say (`User-Agent`, `Referer`), by name.
     pub headers: &'a [(&'a str, String)],
+    /// The most bytes the file may have: no more is written, and it is refused.
+    pub limit: Option<usize>,
 }
 
 /// The answer to an [`Ask`].
@@ -397,8 +399,17 @@ impl Downloader {
             _ => return Err(refused(url, status)),
         };
         let total = response.content_length().map(|length| received + length);
+        let within = |bytes: u64| match ask.limit {
+            Some(limit) if bytes > limit as u64 => Err(Failure::Fatal(DownloadError::TooLarge {
+                url: url.to_owned(),
+                limit,
+            })),
+            _ => Ok(()),
+        };
+        within(total.unwrap_or(0))?;
         progress(received, total);
         while let Some(chunk) = response.chunk().await.map_err(network)? {
+            within(received + chunk.len() as u64)?;
             file.write_all(&chunk).map_err(write)?;
             received += chunk.len() as u64;
             progress(received, total);
@@ -617,6 +628,44 @@ mod tests {
         ] {
             assert_eq!(server.asked_with("/files/42", name), [value; 2], "{name}");
         }
+    }
+
+    #[test]
+    fn a_file_larger_than_asked_for_is_refused_and_not_kept() {
+        let (server, dir) = (TestServer::start(), TempDir::new("limit"));
+        let url = server.serve("/a", "content");
+        // A server that does not say how much it sends.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let silent = format!("http://{}/a", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ncontent");
+            }
+        });
+        let destination = dir.path().join("a");
+        for url in [&url, &silent] {
+            let received = std::cell::Cell::new(false);
+            let ask = |limit| {
+                let limit = Some(limit);
+                let ask = Ask {
+                    limit,
+                    ..Ask::default()
+                };
+                downloader(3).ask(url, &ask, &destination, &mut |_, _| received.set(true))
+            };
+            assert!(matches!(
+                ask(6),
+                Err(DownloadError::TooLarge { limit: 6, .. })
+            ));
+            assert!(!destination.exists() && !part_path(&destination).exists());
+            // When the server says how much it sends, nothing is waited for.
+            assert_eq!(received.get(), url == &silent);
+            assert!(ask(7).is_ok());
+            fs::remove_file(&destination).unwrap();
+        }
+        assert_eq!(server.hits("/a"), 2, "not asked again");
     }
 
     #[test]
