@@ -382,6 +382,7 @@ before it is added, before a refresh replaces it, and each time FERRO reads it:
 | A file under `formulas/` changed, added or removed since the signing | The whole registry is left out (`tap info` says why, `doctor` fails) |
 | An older manifest than one already seen (a rollback, a replayed copy) | Refused; the newer copy stays |
 | The signature expired (frozen metadata) | The registry is left out until it is signed again |
+| A formula in the directory of another package (`other` in `formulas/tool/`) | That formula alone is left out, with a warning (also in `tap info`); FERRO 0.40.0 and earlier used it |
 
 `ferro tap verify <name>` checks it now and shows the keys that signed it, the
 version, the date of signing and the expiry. With `ferro config set security.require_signatures true`,
@@ -400,6 +401,17 @@ SHA-256, a version one higher than the previous one, and an expiry date) and
 `ferro-registry.sig` (its Ed25519 signature). Commit both with the formulas, and sign
 again after any change and before the expiry. Keep the key file secret, out of the
 repository: whoever has it can sign in your name.
+
+The formulas are read first, by `tap delegate` and `--add` too. When some would not be
+used, all are listed and nothing is written:
+
+```
+error: cannot sign ./my-registry: 2 formulas are not valid, nothing was written
+  formulas/just/just-1.toml is not a valid formula: line 12: unknown field `sha265`, …
+  formulas/tool/tool-9.9.9.toml is the formula of `other`: it belongs in formulas/other/
+```
+
+Two formulas of a package with the same version are refused too: only one would be used.
 
 ### Several keys
 
@@ -432,7 +444,9 @@ the keys that signed it. See
 ### Delegations
 
 The keys of a registry can hand some of its packages over to another key: that key
-then signs those packages, alone, and nothing else.
+then signs those packages, alone, and nothing else (since FERRO 0.40.1: before, it could
+publish a package of any name, see
+[what a delegated key can do](../security/README.md#what-a-delegated-key-can-do)).
 
 ```sh
 ferro tap delegate ./team-registry team --to ed25519:dddd… --packages 'lib*,tool' \
@@ -790,6 +804,7 @@ version is compared with the formula FERRO kept, and says so.
 | A file changed, missing, or not installed by FERRO | failure (exit code `1`); `ferro install --force <package>` puts the files back |
 | A package installed by FERRO 0.7 or older (no digests recorded) | warning: reinstall it with `--force` to make it auditable |
 | Its registry removed, no longer verifying, or trusted with another key than it was signed with | warning |
+| Its signed registry no longer has this package, has neither this version nor a later one, or gives another artifact for it | warning: withdrawn, or [published by a key that does not sign for it](../security/README.md#what-a-delegated-key-can-do) |
 | Installed from an unsigned registry while `security.require_signatures` is on | warning |
 | Installed from a formula file | warning: nobody vouches for it but you |
 | Built from source | noted |
@@ -1106,7 +1121,8 @@ in; it never overwrites a file. `digest` gives the SHA-256 of an artifact, from 
 file or downloaded over HTTPS (and thrown away). `check` applies every check of the
 [format](../formulas/README.md#checks) and tells, for each platform the formula
 supports, whether it installs a precompiled binary, builds from source, or has
-nothing to install. A formula still holding the placeholders of the template is
+nothing to install. A file in a directory `formulas/<package>/` must be a formula of
+`<package>`. A formula still holding the placeholders of the template is
 refused.
 
 `bump` brings formulas to the latest release of their project, or to `--version` for

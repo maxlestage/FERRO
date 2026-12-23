@@ -78,7 +78,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   manifest of its own (`ferro tap sign --delegation`), with its own version and
   expiry: a delegated key that lists another package, an older delegated manifest
   and an expired one are refused. A delegation can have several keys and a
-  threshold, and delegate part of its packages further (four levels at most).
+  threshold, and delegate part of its packages further (four levels at most). See
+  [what a delegated key can do](#what-a-delegated-key-can-do).
 - **Rotations announced by the registry.** A registry announces new keys in
   `rotations/<n>.toml`, signed by the keys it replaces and by the new ones (`ferro tap
   rotate`); FERRO follows the chain from the keys it trusts and records the new ones,
@@ -99,7 +100,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Provenance and audit.** Every installed package records where it comes from (its
   registry, the key that registry was signed with, its artifact and digest, built or
   not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,
-  removed or added since, and packages whose registry is no longer trusted.
+  removed or added since, packages whose registry is no longer trusted, and those that
+  a signed registry no longer offers.
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
   package registry the project publishes to, or from elsewhere (`formula check`,
@@ -156,6 +158,47 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   come from the signed catalog, and FERRO carries out the ones it knows, without a
   sandbox, with your rights and an environment without your variables. See
   [the packages of Homebrew](../homebrew/README.md#what-is-checked).
+
+## What a delegated key can do
+
+A key delegated `tool` and `lib*` can:
+
+- publish, change and withdraw any version of `tool` and of the packages whose name begins
+  with `lib`, those that do not exist yet included;
+- choose, for these packages, everything a formula says: the artifacts and where they come
+  from (within the [policy](../commands/README.md#trust-policies) of the registry), the
+  build commands, which you accept before they run, the service, the dependencies, among
+  the packages that your registries have, and the names of the commands. A package `tool`
+  can have a command `git`: it does not replace the one of another package of FERRO, but
+  can come before the one of the system on your `PATH`;
+- delegate part of these packages to other keys;
+- make the whole registry unusable, by a delegated manifest that is wrong or has expired:
+  FERRO then keeps the previous copy, or uses none.
+
+It cannot publish a package of another name. The manifests say by directory who signs for
+what, and a formula is used only if its `package.name` is its directory, letter for letter:
+in `formulas/tool/`, a formula named `other` is left out with a warning, and the rest of the
+registry is used. This is checked in one place, for everything that reads the formulas of a
+signed registry: installing, upgrading, dependencies, versions side by side, bundles,
+search.
+
+**FERRO 0.40.0 and earlier did not check this.** With them, a key that has any delegation
+can publish a package of any name, a newer version of one that the registry's keys sign
+included, and `ferro info` and `ferro audit` say that the registry's keys signed it. The
+correction is in FERRO itself: the registry has nothing to sign again, and whoever keeps an
+earlier FERRO stays exposed until `ferro self update`. Registries without a delegation are
+not concerned, nor is the official registry.
+
+If you added a signed registry that delegates packages, update FERRO, then run `ferro
+update` and `ferro audit`. The audit points out a package whose signed registry has nothing
+of that name, neither this version nor a later one, or another artifact for this version. It
+does not tell a package installed this way from one that was withdrawn since, and says
+nothing when the registry has a later version: `ferro upgrade` then replaces it. It looks at
+the version in use, not at those kept beside it. `ferro install --force
+<registry>/<package>` puts back the one that the registry has, `ferro uninstall` removes it.
+
+A registry added without a key has no delegation to get round: a formula out of its place is
+used there, as before.
 
 ## What is not there yet
 
