@@ -12,7 +12,7 @@ use ferro_model::{Dependency, Formula, PackageName, PackageSpec, Platform, parse
 use ferro_registry::RegistryError;
 use ferro_resolver::{Action, Candidate, Failure, Installed, Mode, Provider, Request, resolve};
 
-use crate::{Error, Ferro, Target};
+use crate::{Error, Ferro, Target, WithdrawnPackage};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct InstallOptions {
@@ -54,6 +54,8 @@ pub struct Plan {
     pub held: Vec<(String, String)>,
     /// Upgrades: packages that are already at their newest version.
     pub up_to_date: Vec<String>,
+    /// Installed versions that were withdrawn, and that this leaves in place.
+    pub withdrawn: Vec<WithdrawnPackage>,
 }
 
 impl Plan {
@@ -100,14 +102,15 @@ impl Planner<'_> {
             .filter(|(_, formula)| formula.package.name == name)
             .map(|(registry, formula)| (registry.to_owned(), formula.clone()))
             .collect();
-        // An installed package stays with its registry.
+        // An installed package stays with its registry, even when all of it was withdrawn:
+        // another one that has a package of this name is not what replaces it.
         if let Some(installed) = self.ferro.db.installed(name)? {
             let same: Vec<_> = all
                 .iter()
                 .filter(|(registry, _)| *registry == installed.registry)
                 .cloned()
                 .collect();
-            if !same.is_empty() {
+            if !same.is_empty() || self.ferro.withdrawal_of(&installed).is_some() {
                 return Ok(same);
             }
         }
@@ -152,10 +155,15 @@ impl Provider for Planner<'_> {
                 // Installed from a formula file, or a registry that is gone.
                 return Ok(Vec::new());
             }
+            let found = self.ferro.registries.find(&PackageSpec::parse(name)?);
             if self.requested.contains(name) {
                 // The registry says why, with suggestions.
-                let spec = PackageSpec::parse(name)?;
-                self.ferro.registries.find(&spec)?;
+                found?;
+            } else if let Err(RegistryError::Withdrawn { told, .. }) = found {
+                return Err(Error::Policy {
+                    name: self.needed_by(name),
+                    reason: format!("it needs {name}, and {told}"),
+                });
             }
             return Err(Error::MissingDependency {
                 name: self.needed_by(name),
@@ -239,17 +247,32 @@ impl Provider for Planner<'_> {
     }
 }
 
-fn failure(failure: Failure<Error>) -> Error {
+/// What the resolver could not do. A version that was withdrawn is not among those it
+/// says are available: it is told apart.
+fn failure(ferro: &Ferro, failure: Failure<Error>) -> Error {
     match failure {
         Failure::Provider(error) => error,
         Failure::Cycle(chain) => Error::Cycle { chain },
-        conflict @ Failure::Conflict { .. } => Error::Conflict {
-            message: conflict.to_string(),
-        },
+        Failure::Conflict { ref package, .. } => {
+            let withdrawals = ferro.registries.withdrawals();
+            let withdrawals = withdrawals.filter(|(_, w)| w.name == *package);
+            let told = withdrawals.map(|(registry, w)| format!("\n  {}", w.told(registry)));
+            Error::Conflict {
+                message: format!("{failure}{}", told.collect::<String>()),
+            }
+        }
     }
 }
 
 impl Ferro {
+    /// The installed version of `name`, when it was withdrawn.
+    fn withdrawn_named(&self, name: &str) -> Result<Option<WithdrawnPackage>, Error> {
+        match self.db.installed(name)? {
+            Some(package) => self.withdrawn_package(&package, false),
+            None => Ok(None),
+        }
+    }
+
     fn planner(&self) -> Planner<'_> {
         Planner {
             ferro: self,
@@ -320,6 +343,7 @@ impl Ferro {
         for target in targets {
             let (name, req) = match target {
                 Target::Package(spec) => {
+                    self.refuse_withdrawn(spec, options.force)?;
                     if spec.registry.is_some() {
                         // The registry the user named, and only it.
                         let found = self.registries.find(spec)?;
@@ -353,9 +377,11 @@ impl Ferro {
             planner.requested.insert(name.clone());
             requests.push(Request { name, req, mode });
         }
-        let resolution = resolve(&planner, &requests, !options.no_dependencies).map_err(failure)?;
+        let resolution = resolve(&planner, &requests, !options.no_dependencies)
+            .map_err(|failed| failure(self, failed))?;
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
+                plan.withdrawn.extend(self.withdrawn_named(&decision.name)?);
                 plan.already_installed
                     .push((decision.name.clone(), decision.version.to_string()));
             }
@@ -405,7 +431,8 @@ impl Ferro {
                 mode: Mode::Install,
             });
         }
-        let resolution = resolve(&planner, &requests, true).map_err(failure)?;
+        let resolution =
+            resolve(&planner, &requests, true).map_err(|failed| failure(self, failed))?;
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
                 plan.already_installed
@@ -452,11 +479,16 @@ impl Ferro {
                 }
             })
             .collect();
-        let resolution = resolve(&planner, &requests, true).map_err(failure)?;
+        let resolution =
+            resolve(&planner, &requests, true).map_err(|failed| failure(self, failed))?;
         let outdated: Vec<String> = self.outdated()?.into_iter().map(|o| o.name).collect();
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
+                let withdrawn = self.withdrawn_named(&decision.name)?;
+                let stuck = withdrawn.as_ref().is_some_and(|w| w.newer.is_none());
+                plan.withdrawn.extend(withdrawn);
                 match self.db.pinned(&decision.name)? {
+                    _ if stuck => {}
                     Some(pinned) if outdated.contains(&decision.name) => {
                         plan.held.push((decision.name.clone(), pinned));
                     }

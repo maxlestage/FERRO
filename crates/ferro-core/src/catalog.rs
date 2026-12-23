@@ -290,6 +290,8 @@ impl Ferro {
             error: None,
             created: self.official().created,
             notes,
+            signed_at: None,
+            changes: None,
         }
     }
 
@@ -404,7 +406,7 @@ impl Ferro {
         if catalog.header.expired(ferro_db::now()) {
             return Err(format!("it expired on {}", catalog.header.expires));
         }
-        if catalog.formulas().0.is_empty() {
+        if catalog.contents().0.is_empty() {
             return Err("this ferro can read none of its formulas".to_owned());
         }
         self.place(&digest, &archive, &bundle)?;

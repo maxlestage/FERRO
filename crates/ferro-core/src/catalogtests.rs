@@ -200,6 +200,34 @@ fn a_catalog_published_by_the_ci_is_used_from_then_on() {
     assert!(ferro.update(None).unwrap().is_empty());
 }
 
+/// A version of FERRO's own registry, embedded or not, withdrawn between two versions of
+/// FERRO.
+#[test]
+fn a_catalog_withdraws_a_version() {
+    let site = Site::new();
+    let mut ferro = site.ferro();
+    let version = embedded_jq();
+    let mut withdrawn = catalog(40_101, "0.1.0");
+    withdrawn.files.push((
+        format!("formulas/jq/{version}.withdrawn"),
+        format!(
+            "schema = 1\nname = \"jq\"\nversion = \"{version}\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"it loses data\"\n"
+        ),
+    ));
+    let asked = [crate::Target::parse(&format!("jq@{version}")).unwrap()];
+    let plan = |ferro: &Ferro| ferro.plan_install(&asked, crate::InstallOptions::default());
+    plan(&ferro).unwrap();
+    site.publish("dl", &withdrawn);
+    site.update(&mut ferro);
+    let refused = plan(&ferro).unwrap_err().to_string();
+    let said = format!("registry `official` withdrew {version} on 2026-12-23 as broken");
+    assert!(refused.contains(&said), "{refused}");
+    // Taken back.
+    site.publish("dl", &catalog(40_201, &version));
+    site.update(&mut ferro);
+    plan(&ferro).unwrap();
+}
+
 #[test]
 fn a_catalog_that_cannot_be_trusted_changes_nothing() {
     let site = Site::new();

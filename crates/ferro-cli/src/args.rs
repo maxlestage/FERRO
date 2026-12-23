@@ -574,6 +574,27 @@ pub enum TapCommand {
         #[arg(long, value_name = "NAME")]
         delegation: Option<String>,
     },
+    /// Withdraw a version, or a package, of a registry you publish: it is refused from
+    /// then on, and those who have it are told why (sign the registry afterwards)
+    #[command(arg_required_else_help = true)]
+    Withdraw {
+        /// The registry: a directory with `formulas/`
+        directory: std::path::PathBuf,
+        /// `<package>@<version>`, or `<package>` for all of it
+        package: String,
+        /// Why, for those who have it: one line, without any address
+        #[arg(long, value_name = "TEXT", required_unless_present = "undo")]
+        reason: Option<String>,
+        /// `broken`: it does not work as it should; `dangerous`: it harms who has it
+        #[arg(long, value_name = "broken|dangerous", value_parser = ["broken", "dangerous"], default_value = "broken")]
+        severity: String,
+        /// The version to use in its place: one of this package that the registry offers
+        #[arg(long, value_name = "VERSION")]
+        instead: Option<String>,
+        /// Take the withdrawal back (its formula is to be put back by hand)
+        #[arg(long, conflicts_with_all = ["reason", "severity", "instead"])]
+        undo: bool,
+    },
     /// Delegate packages of a registry you publish to another key (signs the
     /// registry with your key)
     #[command(arg_required_else_help = true)]

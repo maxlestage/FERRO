@@ -242,9 +242,45 @@ update` and `ferro audit`. In such a registry, the audit points out every packag
 kept beside included, whose exact version the registry does not offer today with the same
 artifact, and gives the command that remedies: `ferro upgrade`, `ferro install --force
 <registry>/<package>` or `ferro uninstall`. It cannot tell a package installed this way from
-an old version that was withdrawn since: in both cases nothing shows any more who may sign
-it. The registry is asked before the key recorded at the installation: after a rotation,
+an old version that was deleted since: in both cases nothing shows any more who may sign it.
+One that was [withdrawn](#withdrawn-versions) is told with its reason. The registry is asked before the key recorded at the installation: after a rotation,
 what it still offers is not a warning.
+
+## Withdrawn versions
+
+A registry can [withdraw](../commands/README.md#withdrawn-versions) a version it published:
+FERRO then refuses it whoever insists, and tells those who have it. This is what it does and
+does not:
+
+- **It gives no other right.** A withdrawal is signed as the formulas are, by the keys that
+  sign for its package today: those of the registry or those of the delegation. It says
+  nothing of another package, nor of another registry, FERRO's own included. Whoever holds
+  these keys can withdraw good versions: they could already delete them.
+- **It cannot be used to push a version.** `instead` is only shown if it is a version of the
+  same package that the same registry offers, and FERRO never installs, replaces, goes back
+  or removes anything because of a withdrawal: it gives the command. That command stays
+  within the registry the package came from. A package of the same name of another registry,
+  or of Homebrew, is not put in its place.
+- **Its text is the text of others.** Characters that a terminal obeys, that are not seen or
+  that turn the text around are removed, the reason is cut at 300 characters, shown between
+  quotes, and its addresses are left out (`https://…`, `www.…`, `host.org/path`,
+  `name@host.org`). A bare name such as `example.org` is not told from a file name and stays:
+  do not follow what a reason would have you do beyond the command that FERRO gives.
+- **A mirror can hide it, for a time.** Whoever serves the registry cannot remove the
+  withdrawal alone, which would break the signature, nor give back an older copy to a FERRO
+  that saw a later one. They can keep serving the last copy from before the withdrawal, or
+  fail: nothing shows it but the age of the signature, which `ferro update` says, until it
+  expires and the registry is left out. Sign for a short time (`--days`) if this matters.
+  A registry without a key has none of this protection.
+- **It is known once the registry was refreshed.** Nothing is asked for in the background. A
+  registry that expired is no longer installed from, but what it had withdrawn stays
+  withdrawn. One that was removed (`tap remove`) says nothing any more of what came from it.
+- **It is about registries.** A formula file, a portable bundle opened where the registry is
+  not there, and a copy under another registry name are not concerned.
+
+`ferro update` also warns when a version comes back with other files after it was withdrawn,
+or changes files without a word, when it has a copy of before to compare with. The change of
+keys it tells is not recorded in `ferro history`.
 
 ## What is not there yet
 

@@ -282,7 +282,36 @@ FERRO asks you to choose: `ferro install community/tool`.
 [delegates](#delegations) packages is used without the formulas that are in the directory of
 another package, and `ferro formula check` refuses them; in the other registries they are
 used, and `check` points them out. Files in other places than
-`formulas/<package>/<file>.toml` are not read.
+`formulas/<package>/<file>.toml` and `formulas/<package>/<version>.withdrawn` are not read.
+
+## Withdrawn versions
+
+`ferro tap withdraw` writes `formulas/<package>/<version>.withdrawn` in place of the formula
+([what it does](../commands/README.md#withdrawn-versions)):
+
+```toml
+# formulas/tool/1.1.0.withdrawn
+schema = 1
+name = "tool"
+version = "1.1.0"          # "*", in all.withdrawn: the whole package
+date = "2026-12-23"
+severity = "dangerous"     # or "broken"
+reason = "sends the environment to its author"
+instead = "1.1.1"          # optional: a version of this package that the registry has
+artifacts = ["<SHA-256>"]  # what the formula gave, to know it from something else later
+```
+
+It is signed as formulas are, by whoever signs those of its package, and in a registry that
+[delegates](#delegations) packages it is used only in the directory of its package. When a
+formula of that version is there as well, the withdrawal wins; `tap sign` refuses the two
+together, a reason that is too long, has an address or characters that are not seen, and an
+`instead` that the registry does not have. When it is read, whoever signed it, the reason is
+cleaned the same way and such an `instead` is left out. Fields that are not known are
+ignored, a severity that is not known counts as `dangerous`, and a file that cannot be read
+is pointed out without keeping the registry from being used.
+
+FERRO 0.44 and earlier do not read these files, and say nothing of them: for them the version
+is simply gone.
 
 ## Signed registries
 
@@ -308,8 +337,8 @@ links are refused. Files outside `formulas/` (a README, the CI) are not covered.
 version goes from 1 to 9223372036854775807; another one is refused.
 
 `tap sign` and `tap delegate`, `--add` included, first read the formulas about to be
-signed. They list all that is wrong and write nothing when a formula is not valid, has the
-version of another one of the same package or, in a registry that delegates packages, is
+signed, and the withdrawals. They list all that is wrong and write nothing when a formula is
+not valid, has the version of another one of the same package or, in a registry that delegates packages, is
 not in the directory of its name. Without a delegation, the last case is a warning.
 
 Since each formula carries the SHA-256 of its artifacts, the signature covers the

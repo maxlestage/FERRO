@@ -160,6 +160,19 @@ Write `registry/official/formulas/<name>/<name>.toml` (see
 official package on the four platforms, builds from source included, runs its test
 commands and audits the installation.
 
+### Withdrawing an official version
+
+A version that proves broken or dangerous is withdrawn, so that those who have it are told
+([what it does](../commands/README.md#withdrawn-versions)):
+
+```sh
+ferro tap withdraw registry/official jq@1.8.1 --severity broken --instead 1.8.2 --reason "…"
+```
+
+The file goes with the commit. The next published catalog has it, as the binaries built from
+there. Nothing is signed by hand, and the tests check what `ferro tap sign` would. The
+version is not published again under the same number: `ferro formula bump` leaves it out.
+
 ### Publishing the catalog
 
 On `dev` and `master`, once the four platforms passed, the CI packages the formulas of the

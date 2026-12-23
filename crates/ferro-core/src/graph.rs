@@ -39,6 +39,8 @@ pub enum RetiredState {
     Disabled,
     /// Where it came from does not have it any more.
     Gone,
+    /// Its registry withdrew it, and says why.
+    Withdrawn,
 }
 
 /// Why a package is on its way out, as published: FERRO guesses nothing.
@@ -63,6 +65,7 @@ impl fmt::Display for Retirement {
             RetiredState::Deprecated => "deprecated",
             RetiredState::Disabled => "disabled",
             RetiredState::Gone => "no longer published",
+            RetiredState::Withdrawn => "withdrawn",
         })?;
         if let Some(since) = &self.since {
             write!(f, " since {since}")?;
@@ -571,6 +574,7 @@ impl Graph {
                 RetiredState::Deprecated => "deprecated".to_owned(),
                 RetiredState::Disabled => "disabled".to_owned(),
                 RetiredState::Gone => "no longer published".to_owned(),
+                RetiredState::Withdrawn => "withdrawn".to_owned(),
             });
         }
         lines
@@ -1156,6 +1160,23 @@ impl Ferro {
         // A registry that could not be read says nothing of its packages.
         let known = self.registries.registries();
         for package in &installed {
+            if let Some(withdrawal) = self.withdrawal_of(package) {
+                if let Some(found) = graph.packages.iter_mut().find(|p| p.id == package.name) {
+                    let (severity, reason) = (withdrawal.severity.as_str(), &withdrawal.reason);
+                    let instead = withdrawal.instead.as_ref();
+                    found.retired = Some(Retirement {
+                        state: RetiredState::Withdrawn,
+                        since: Some(withdrawal.date.clone()),
+                        disabled_on: None,
+                        because: format!(
+                            "is {severity} according to the registry `{}`: \"{reason}\"",
+                            package.registry
+                        ),
+                        replacement: instead.map(|version| format!("{}@{version}", package.name)),
+                    });
+                }
+                continue;
+            }
             if known.iter().any(|(name, _)| *name == package.registry)
                 && self.newest(package)?.is_none()
                 && let Some(found) = graph.packages.iter_mut().find(|p| p.id == package.name)

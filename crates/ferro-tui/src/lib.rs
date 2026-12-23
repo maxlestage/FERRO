@@ -123,15 +123,19 @@ impl App {
     /// Reads everything again (after an action), keeping the view and the filter.
     pub fn reload(&mut self, ferro: &Ferro) -> Result<(), ferro_core::Error> {
         let outdated = ferro.outdated().unwrap_or_default();
+        let withdrawn = ferro.withdrawn().unwrap_or_default();
         self.installed = ferro
             .list()?
             .into_iter()
             .map(|package| {
                 let newer = outdated.iter().find(|o| o.name == package.name);
+                let mut withdrawn = withdrawn.iter().filter(|w| !w.kept);
+                let withdrawn = withdrawn.find(|w| w.name == package.name);
                 Item {
-                    detail: match newer {
-                        Some(newer) => format!("{} available", newer.available),
-                        None => package.description.clone(),
+                    detail: match (withdrawn, newer) {
+                        (Some(withdrawn), _) => format!("withdrawn: {}", withdrawn.remedy),
+                        (None, Some(newer)) => format!("{} available", newer.available),
+                        (None, None) => package.description.clone(),
                     },
                     flag: newer.is_some(),
                     name: package.name,

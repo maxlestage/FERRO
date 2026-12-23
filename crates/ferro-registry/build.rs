@@ -1,6 +1,6 @@
 //! Embeds the official registry (`registry/official/formulas/`) in the binary: until
 //! registries are synchronized over the network, a fresh FERRO already knows these
-//! packages. With it, the number of this catalog, when the CI builds FERRO
+//! packages, and those that were withdrawn. With it, the number of this catalog, when the CI builds FERRO
 //! (`FERRO_CATALOG_VERSION`): it tells which one is newer, this one or one downloaded.
 
 use std::fmt::Write;
@@ -12,30 +12,36 @@ fn main() {
     println!("cargo::rerun-if-changed={}", formulas.display());
 
     let mut files = Vec::new();
+    let mut withdrawn = Vec::new();
     if let Ok(packages) = std::fs::read_dir(&formulas) {
         for package in packages.flatten() {
             if let Ok(entries) = std::fs::read_dir(package.path()) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path.extension().is_some_and(|e| e == "toml") {
-                        files.push(path.canonicalize().expect("a formula path"));
-                    }
+                    let list = match path.extension().and_then(|e| e.to_str()) {
+                        Some("toml") => &mut files,
+                        Some("withdrawn") => &mut withdrawn,
+                        _ => continue,
+                    };
+                    list.push(path.canonicalize().expect("a formula path"));
                 }
             }
         }
     }
-    files.sort();
-
-    let mut code = String::from("pub static OFFICIAL: &[(&str, &str)] = &[\n");
-    for file in &files {
-        let name = file.file_name().expect("a file name").to_string_lossy();
-        let _ = writeln!(
-            code,
-            "    ({name:?}, include_str!({:?})),",
-            file.display().to_string()
-        );
+    let mut code = String::new();
+    for (name, mut files) in [("OFFICIAL", files), ("OFFICIAL_WITHDRAWN", withdrawn)] {
+        files.sort();
+        let _ = writeln!(code, "pub static {name}: &[(&str, &str)] = &[");
+        for file in &files {
+            let name = file.file_name().expect("a file name").to_string_lossy();
+            let _ = writeln!(
+                code,
+                "    ({name:?}, include_str!({:?})),",
+                file.display().to_string()
+            );
+        }
+        code.push_str("];\n");
     }
-    code.push_str("];\n");
     println!("cargo::rerun-if-env-changed=FERRO_CATALOG_VERSION");
     let version = std::env::var("FERRO_CATALOG_VERSION").unwrap_or_default();
     let version: u64 = match version.as_str() {

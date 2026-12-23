@@ -4,7 +4,7 @@
 use ferro_cache::ArtifactCache;
 use ferro_model::TransactionStatus;
 
-use crate::{Ferro, is_inside};
+use crate::{Ferro, WithdrawalSeverity, WithdrawnPackage, is_inside};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -160,6 +160,7 @@ impl Ferro {
         });
 
         checks.push(self.check_official());
+        checks.extend(self.check_withdrawn());
 
         // A registry added with `ferro tap add` whose files are gone.
         let broken_taps: Vec<String> = self
@@ -391,6 +392,27 @@ impl Ferro {
             ),
         ));
         checks
+    }
+
+    /// The installed versions their registry withdrew. FERRO takes none of them away: there
+    /// is nothing for `--fix`.
+    fn check_withdrawn(&self) -> Option<Check> {
+        let withdrawn = match self.withdrawn() {
+            Ok(withdrawn) => withdrawn,
+            Err(error) => {
+                return Some(Check::new("withdrawn", Status::Failure, error.to_string()));
+            }
+        };
+        let dangerous =
+            |w: &WithdrawnPackage| w.withdrawal.severity == WithdrawalSeverity::Dangerous;
+        let status = match withdrawn.iter().any(dangerous) {
+            true => Status::Failure,
+            false => Status::Warning,
+        };
+        let told = withdrawn.iter();
+        let told = told.map(|w| format!("{} {}: {}", w.name, w.version, w.told()));
+        let told: Vec<String> = told.collect();
+        (!told.is_empty()).then(|| Check::new("withdrawn", status, told.join("; ")))
     }
 
     /// Every installed package has its files, and every command leads to them.

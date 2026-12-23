@@ -13,6 +13,7 @@ mod reproduce;
 mod sbom;
 mod shell;
 mod vulns;
+mod withdrawn;
 
 use std::process::ExitCode;
 
@@ -125,6 +126,24 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             };
             signed_registry(out, directory, &signed);
             return Ok(ExitCode::SUCCESS);
+        }
+        Command::Tap {
+            command:
+                TapCommand::Withdraw {
+                    directory,
+                    package,
+                    reason,
+                    severity,
+                    instead,
+                    undo,
+                },
+        } => {
+            let severity = match severity.as_str() {
+                "dangerous" => ferro_core::WithdrawalSeverity::Dangerous,
+                _ => ferro_core::WithdrawalSeverity::Broken,
+            };
+            let advice = (reason.as_deref(), severity, instead.as_deref());
+            return withdrawn::withdraw(out, directory, package, advice, *undo);
         }
         Command::Tap {
             command:
@@ -385,10 +404,15 @@ fn own(
             dependencies,
         } => {
             let packages = ferro.list()?;
+            let withdrawn = ferro.withdrawn()?;
             if out.json {
-                out.json(&packages);
+                match withdrawn.is_empty() {
+                    true => out.json(&packages),
+                    false => out.json(&withdrawn::list_json(&packages, &withdrawn)),
+                }
             } else {
                 out.list(&packages, *versions, *dependencies);
+                withdrawn::warn(out, &withdrawn);
             }
         }
         Command::Info { package } => {
@@ -409,10 +433,11 @@ fn own(
         }
         Command::Outdated => {
             let outdated = ferro.outdated()?;
+            let withdrawn = ferro.withdrawn()?;
             if out.json {
-                out.json(&outdated);
+                out.json(&withdrawn::outdated_json(&outdated, &withdrawn));
             } else {
-                out.outdated(&outdated);
+                withdrawn::outdated(out, &outdated, &withdrawn);
             }
         }
         Command::Upgrade {
@@ -987,7 +1012,10 @@ fn own(
                     }
                 }
             }
-            TapCommand::Sign { .. } | TapCommand::Delegate { .. } | TapCommand::Rotate { .. } => {
+            TapCommand::Sign { .. }
+            | TapCommand::Withdraw { .. }
+            | TapCommand::Delegate { .. }
+            | TapCommand::Rotate { .. } => {
                 unreachable!("handled above")
             }
         },
@@ -997,7 +1025,14 @@ fn own(
         Command::Versions { package } => {
             let (active, kept) = ferro.versions(package)?;
             if out.json {
-                out.json(&json!({ "active": active, "kept": kept }));
+                let mut found = json!({ "active": active, "kept": kept });
+                let withdrawn = ferro.withdrawn()?;
+                let withdrawn = withdrawn.iter().filter(|w| w.name == *package);
+                let withdrawn: Vec<_> = withdrawn.collect();
+                if !withdrawn.is_empty() {
+                    found["withdrawn"] = json!(withdrawn);
+                }
+                out.json(&found);
             } else if active.is_none() && kept.is_empty() {
                 out.line(&format!("{package} is not installed"));
             } else {
@@ -1015,6 +1050,9 @@ fn own(
                         version.bins.join(", ")
                     ));
                 }
+                let mut withdrawn = ferro.withdrawn()?;
+                withdrawn.retain(|w| w.name == *package);
+                withdrawn::warn(out, &withdrawn);
             }
         }
         Command::Switch { package, version } => {
@@ -2268,6 +2306,13 @@ fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), 
         if outdated > 0 {
             out.line(&format!(
                 "{outdated} package(s) can be upgraded: run `ferro upgrade`."
+            ));
+        }
+        // Said at each refresh, and not only the day it was withdrawn.
+        let withdrawn = ferro.withdrawn()?.len();
+        if withdrawn > 0 {
+            out.line(&format!(
+                "{withdrawn} installed version(s) were withdrawn: `ferro outdated` says why and what to do."
             ));
         }
     }

@@ -1,0 +1,302 @@
+//! What the registries withdrew, and what refreshing them changed, as they are shown.
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use ferro_core::{
+    Changes, Error, KeyChange, Outdated, Withdrawal, WithdrawalRequest, WithdrawalSeverity,
+    WithdrawnPackage, undo_withdrawal, withdraw_version,
+};
+use ferro_model::InstalledPackage;
+use serde_json::{Value, json};
+
+use crate::output::Output;
+
+/// The most items said of a kind: `--json` has them all.
+const MOST: usize = 10;
+
+/// `ferro tap withdraw`: for those who publish a registry.
+pub fn withdraw(
+    out: &Output,
+    directory: &Path,
+    package: &str,
+    advice: (Option<&str>, WithdrawalSeverity, Option<&str>),
+    take_back: bool,
+) -> Result<ExitCode, Error> {
+    let (reason, severity, instead) = advice;
+    let (name, version) = match package.split_once('@') {
+        Some((name, version)) => (name, Some(version)),
+        None => (package, None),
+    };
+    let done = match take_back {
+        true => undo_withdrawal(directory, name, version)?,
+        false => withdraw_version(
+            directory,
+            &WithdrawalRequest {
+                name,
+                version,
+                severity,
+                reason: reason.unwrap_or_default(),
+                instead,
+            },
+        )?,
+    };
+    if out.json {
+        out.json(&json!({ "undone": take_back, "withdrew": done }));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if take_back {
+        out.done(
+            package,
+            &format!("no longer withdrawn: {} removed", done.file),
+        );
+        out.line("  its formula is not put back: take it from the history of the registry");
+    } else {
+        out.done(package, &format!("withdrawn in {}", done.file));
+        for file in &done.removed {
+            out.line(&format!("  {file} removed"));
+        }
+        if done.removed.is_empty() {
+            out.warning(&format!(
+                "the registry had no formula of {package}: those who installed it are told all the same"
+            ));
+        }
+    }
+    let delegation = done.delegation;
+    let delegation = delegation.map(|name| format!(" --delegation {name}"));
+    out.line(&format!(
+        "It counts once the registry is signed and published: ferro tap sign {}{} --key <file>",
+        directory.display(),
+        delegation.unwrap_or_default()
+    ));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The rows of `ferro outdated --json`: what has a newer version, then what was withdrawn
+/// and has none.
+pub fn outdated_json(outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) -> Value {
+    let remedy = |name: &str| {
+        let mut active = withdrawn.iter().filter(|w| !w.kept);
+        active.find(|w| w.name == name).map(|w| w.remedy.clone())
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    for package in outdated {
+        let mut row = json!(package);
+        if let (Some(row), Some(remedy)) = (row.as_object_mut(), remedy(&package.name)) {
+            row.insert("remedy".to_owned(), json!(remedy));
+        }
+        rows.push(row);
+    }
+    for package in stuck(withdrawn) {
+        rows.push(json!({
+            "name": package.name,
+            "installed": package.version,
+            "available": null,
+            "registry": package.registry,
+            "pinned": package.pinned,
+            "major": false,
+            "kept": package.kept,
+            "withdrawn": package.withdrawal,
+            "remedy": package.remedy,
+        }));
+    }
+    json!(rows)
+}
+
+/// Those that `ferro upgrade` does nothing for.
+fn stuck(withdrawn: &[WithdrawnPackage]) -> impl Iterator<Item = &WithdrawnPackage> {
+    withdrawn.iter().filter(|w| w.kept || w.newer.is_none())
+}
+
+pub fn outdated(out: &Output, outdated: &[Outdated], withdrawn: &[WithdrawnPackage]) {
+    if withdrawn.is_empty() || !outdated.is_empty() {
+        out.outdated(outdated);
+    }
+    for package in stuck(withdrawn) {
+        let kept = if package.kept { "  (kept beside)" } else { "" };
+        out.line(&format!(
+            "{:<14} {} withdrawn{kept}",
+            package.name, package.version
+        ));
+    }
+    warn(out, withdrawn);
+}
+
+/// Each installed version that was withdrawn: why, and what to do.
+pub fn warn(out: &Output, withdrawn: &[WithdrawnPackage]) {
+    for package in withdrawn {
+        out.warning(&format!(
+            "{} {}: {}",
+            package.name,
+            package.version,
+            package.told()
+        ));
+    }
+}
+
+/// The installed packages, for `--json`: those that were withdrawn say so.
+pub fn list_json(packages: &[InstalledPackage], withdrawn: &[WithdrawnPackage]) -> Value {
+    let rows = packages.iter().map(|package| {
+        let mut row = json!(package);
+        let mut active = withdrawn.iter().filter(|w| !w.kept);
+        if let (Some(row), Some(found)) =
+            (row.as_object_mut(), active.find(|w| w.name == package.name))
+        {
+            row.insert("withdrawn".to_owned(), json!(found.withdrawal));
+            row.insert("remedy".to_owned(), json!(found.remedy));
+        }
+        row
+    });
+    Value::Array(rows.collect())
+}
+
+/// `1.1.0, on 2026-12-23 as dangerous: "…"; use 1.1.1 instead`.
+pub fn row(withdrawal: &Withdrawal) -> String {
+    let version = match withdrawal.is_whole() {
+        true => "every version",
+        false => &withdrawal.version,
+    };
+    let instead = withdrawal.instead.as_ref();
+    let instead = instead.map(|version| format!("; use {version} instead"));
+    format!(
+        "{version}, on {} as {}: \"{}\"{}",
+        withdrawal.date,
+        withdrawal.severity.as_str(),
+        withdrawal.reason,
+        instead.unwrap_or_default()
+    )
+}
+
+fn some(items: impl ExactSizeIterator<Item = String>) -> String {
+    let more = items.len().saturating_sub(MOST);
+    let mut text = items.take(MOST).collect::<Vec<_>>().join(", ");
+    if more > 0 {
+        text.push_str(&format!(" and {more} more (`--json` has them all)"));
+    }
+    text
+}
+
+/// What refreshing `registry` changed, briefly. What is installed and withdrawn is never
+/// left out.
+pub fn changes(out: &Output, registry: &str, changes: &Changes) {
+    let named = |v: &ferro_core::NamedVersion| format!("{} {}", v.name, v.version);
+    let list = |label: &str, items: &[ferro_core::NamedVersion]| {
+        if !items.is_empty() {
+            out.note(&format!("  {label} {}", some(items.iter().map(named))));
+        }
+    };
+    list("new:", &changes.added);
+    if !changes.updated.is_empty() {
+        let updated = changes.updated.iter();
+        let updated = updated.map(|u| format!("{} {} → {}", u.name, u.from, u.to));
+        out.note(&format!("  updated: {}", some(updated)));
+    }
+    list("removed:", &changes.removed);
+
+    let named = |name: &str, version: &str| match version {
+        "*" => name.to_owned(),
+        version => format!("{name} {version}"),
+    };
+    let (here, elsewhere): (Vec<_>, Vec<_>) = changes
+        .withdrawn
+        .iter()
+        .partition(|w| !w.installed.is_empty());
+    for withdrawal in here {
+        warn(out, &withdrawal.installed);
+    }
+    for new in elsewhere.iter().take(MOST) {
+        let withdrawal = &new.withdrawal;
+        out.note(&format!(
+            "  withdrawn: {} {}",
+            withdrawal.name,
+            row(withdrawal)
+        ));
+    }
+    if elsewhere.len() > MOST {
+        let more = elsewhere.len() - MOST;
+        out.note(&format!("  withdrawn: {more} more (`--json` has them all)"));
+    }
+    let (other, same): (Vec<_>, Vec<_>) = changes.restored.iter().partition(|r| r.other_content);
+    if !same.is_empty() {
+        let same = same.iter().map(|r| {
+            let gone = if r.offered { "" } else { " (not offered)" };
+            format!("{}{gone}", named(&r.name, &r.version))
+        });
+        out.note(&format!("  no longer withdrawn: {}", some(same)));
+    }
+    if !other.is_empty() {
+        let other = other.iter().map(|r| named(&r.name, &r.version));
+        out.warning(&format!(
+            "registry `{registry}` withdrew these versions, and publishes them again under the same number with other files: {}",
+            some(other)
+        ));
+    }
+    if !changes.altered.is_empty() {
+        let altered = changes.altered.iter().map(|v| named(&v.name, &v.version));
+        out.warning(&format!(
+            "registry `{registry}` gives other files for versions it had already published: {}",
+            some(altered)
+        ));
+    }
+    for change in changes.keys.iter().take(MOST) {
+        out.warning(&key_change(registry, change));
+    }
+    if changes.keys.len() > MOST {
+        let more = changes.keys.len() - MOST;
+        out.warning(&format!(
+            "{more} more changes of keys (`--json` has them all)"
+        ));
+    }
+}
+
+fn key_change(registry: &str, change: &KeyChange) -> String {
+    let Some(delegation) = &change.delegation else {
+        let to = short(change.to.as_deref().unwrap_or_default());
+        return format!("registry `{registry}` changed its keys: {to} now");
+    };
+    let packages = change.packages.join(", ");
+    match (&change.from, &change.to) {
+        (from, Some(to)) => format!(
+            "registry `{registry}`: {} {} `{delegation}` ({})",
+            packages,
+            match from {
+                Some(_) => "still delegated, the keys or the packages changed:",
+                None => "now signed by the delegation",
+            },
+            short(to)
+        ),
+        (_, None) => {
+            format!("registry `{registry}`: the delegation `{delegation}` signs nothing any more")
+        }
+    }
+}
+
+/// Keys by their end, as they are told apart: `2 of …mVq1fA8=, …`.
+fn short(keys: &str) -> String {
+    let words = keys.split(' ').map(|word| {
+        let end = if word.ends_with(',') { "," } else { "" };
+        match word.trim_end_matches(',').strip_prefix("ed25519:") {
+            Some(key) => {
+                let from = key.char_indices().rev().nth(7).map_or(0, |(at, _)| at);
+                format!("…{}{end}", &key[from..])
+            }
+            None => word.to_owned(),
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// `, signed 41 days ago`.
+pub fn signed(date: Option<&str>) -> String {
+    let Some(signed) = date.and_then(ferro_model::parse_date) else {
+        return String::new();
+    };
+    let Some(today) = ferro_model::parse_date(&ferro_core::today()) else {
+        return String::new();
+    };
+    match (today - signed) / 86_400 {
+        ..=0 => ", signed today".to_owned(),
+        1 => ", signed yesterday".to_owned(),
+        days => format!(", signed {days} days ago"),
+    }
+}

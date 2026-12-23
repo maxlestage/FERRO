@@ -271,6 +271,15 @@ impl Ferro {
                     })
                     .map(|(_, formula)| formula.clone())
                     .ok_or_else(|| {
+                        let (name, version) = (&package.name, &package.version);
+                        if let Some(reason) =
+                            self.withdrawal_refusal(&package.registry, name, version)
+                        {
+                            return Error::Policy {
+                                name: name.clone(),
+                                reason,
+                            };
+                        }
                         changed(format!(
                             "registry `{}` has no such version (`ferro update {}`?)",
                             package.registry, package.registry

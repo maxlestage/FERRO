@@ -133,17 +133,19 @@ impl Ferro {
             return Ok(None);
         }
         let ours = ferro_model::PackageSpec::parse(text)
-            .is_ok_and(|spec| self.registries.find(&spec).is_ok());
+            .is_ok_and(|spec| self.registries.find(&spec).is_ok() || self.is_withdrawn(&spec));
         let base = text.split('@').next().unwrap_or(text);
         // FERRO's own `node` is installed: `node@22` is one of its versions if it has
         // it, else the package of Homebrew that has this name.
         if self.db.installed(base)?.is_some() && (ours || base == text) {
             return Ok(None);
         }
-        let found = ferro_model::PackageSpec::parse(text)
-            .ok()
-            .and_then(|spec| self.registries.find(&spec).ok());
-        let ours = found.is_some();
+        let spec = ferro_model::PackageSpec::parse(text).ok();
+        let found = spec
+            .as_ref()
+            .and_then(|spec| self.registries.find(spec).ok());
+        // What FERRO's registries withdrew is refused, not taken from Homebrew instead.
+        let ours = found.is_some() || spec.is_some_and(|spec| self.is_withdrawn(&spec));
         if ours && !self.brew_adopted()? {
             return Ok(None);
         }

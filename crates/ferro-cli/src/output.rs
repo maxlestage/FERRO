@@ -222,6 +222,7 @@ impl Output {
         for (name, version) in &plan.held {
             self.note(&format!("  {name} is pinned at {version}: left alone"));
         }
+        crate::withdrawn::warn(self, &plan.withdrawn);
         for step in &plan.steps {
             let package = &step.formula.package;
             let mut line = format!("  {} {} ({})", package.name, package.version, step.registry);
@@ -320,7 +321,10 @@ impl Output {
             self.done(&package.name, &detail);
         }
         if upgraded.is_empty() {
-            self.note("Everything is up to date.");
+            self.note(match plan.withdrawn.is_empty() {
+                true => "Everything is up to date.",
+                false => "Nothing to upgrade.",
+            });
         } else {
             self.summary(upgraded.len(), "upgraded");
         }
@@ -360,6 +364,9 @@ impl Output {
             }
             if let Some(pinned) = &package.pinned {
                 line.push_str(&format!("  (pinned at {pinned})"));
+            }
+            if package.withdrawn.is_some() {
+                line.push_str(&format!("  {}", self.paint(YELLOW, "(withdrawn)")));
             }
             self.line(&line);
         }
@@ -621,6 +628,12 @@ impl Output {
                 info.installed.join(", ")
             },
         );
+        for withdrawal in &info.withdrawn {
+            row(
+                "Withdrawn:",
+                format!("{} {}", withdrawal.name, crate::withdrawn::row(withdrawal)),
+            );
+        }
         for warning in &info.warnings {
             row("Unusable:", warning.replace('\n', " "));
         }
@@ -818,7 +831,11 @@ impl Output {
                         .as_ref()
                         .map(|day| format!(", published on {day}"));
                     let of = of.unwrap_or_default();
-                    self.done(&tap.name, &format!("{count} formula(s){of}"));
+                    let signed = crate::withdrawn::signed(tap.signed_at.as_deref());
+                    self.done(&tap.name, &format!("{count} formula(s){of}{signed}"));
+                    if let Some(changes) = &tap.changes {
+                        crate::withdrawn::changes(self, &tap.name, changes);
+                    }
                 }
                 (None, Some(error)) => self.line(&format!(
                     "{} {:<12} {error}",
@@ -932,6 +949,18 @@ impl Output {
                 None => "not installed".to_owned(),
             },
         );
+        for withdrawal in &info.withdrawn {
+            let installed = info.installed.as_ref();
+            let here = installed.is_some_and(|package| {
+                package.registry == info.registry
+                    && withdrawal.covers(&package.name, &package.version)
+            });
+            let here = if here { " (installed here)" } else { "" };
+            row(
+                "Withdrawn:",
+                format!("{}{here}", crate::withdrawn::row(withdrawal)),
+            );
+        }
         if let Some(installed) = &info.installed {
             row(
                 "Provenance:",
@@ -971,20 +1000,22 @@ impl Output {
                 self.line(&format!("    {note}"));
             }
         }
-        let failures = audits
-            .iter()
-            .filter(|a| a.status == Status::Failure)
-            .count();
+        let changed = audits.iter().filter(|a| a.is_changed()).count();
+        let dangerous = audits.iter().filter(|a| a.dangerous).count();
         let warnings = audits
             .iter()
             .filter(|a| a.status == Status::Warning)
             .count();
         self.line(&self.paint(
             BOLD,
-            &match (failures, warnings) {
-                (0, 0) => format!("{} package(s) audited: all as installed.", audits.len()),
-                (0, w) => format!("{} package(s) audited, {w} with a warning.", audits.len()),
-                (f, _) => format!("{f} package(s) changed since they were installed."),
+            &match (changed, dangerous, warnings) {
+                (0, 0, 0) => format!("{} package(s) audited: all as installed.", audits.len()),
+                (0, 0, w) => format!("{} package(s) audited, {w} with a warning.", audits.len()),
+                (c, 0, _) => format!("{c} package(s) changed since they were installed."),
+                (0, d, _) => format!("{d} package(s) withdrawn as dangerous."),
+                (c, d, _) => format!(
+                    "{c} package(s) changed since they were installed, {d} withdrawn as dangerous."
+                ),
             },
         ));
     }
@@ -1546,6 +1577,7 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
             "version": version,
         })).collect::<Vec<_>>(),
         "up_to_date": plan.up_to_date,
+        "withdrawn": plan.withdrawn,
         "installed": installed,
     })
 }
@@ -1558,6 +1590,7 @@ pub fn info_json(info: &Info) -> serde_json::Value {
         "platform": info.platform,
         "binary": info.binary,
         "installed": info.installed,
+        "withdrawn": info.withdrawn,
     })
 }
 

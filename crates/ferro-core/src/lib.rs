@@ -11,6 +11,7 @@ mod brewproof;
 mod bump;
 mod bundle;
 mod catalog;
+mod changes;
 mod clean;
 mod conflict;
 mod diagnose;
@@ -42,6 +43,7 @@ mod versions;
 mod vulns;
 mod watch;
 mod why;
+mod withdrawn;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -64,6 +66,9 @@ pub use bundle::{
     formula_digest,
 };
 pub use catalog::Official;
+pub use changes::{
+    Changes, KeyChange, NamedVersion, NewWithdrawal, Restored as TakenBack, Updated,
+};
 pub use clean::{CleanItem, CleanPlan, Cleaned};
 pub use conflict::Conflict;
 pub use diagnose::Fix;
@@ -82,7 +87,10 @@ pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
-pub use ferro_registry::{Verified, manifest::out_of_place};
+pub use ferro_registry::withdrawn::Request as WithdrawalRequest;
+pub use ferro_registry::{
+    Severity as WithdrawalSeverity, Verified, Withdrawal, Withdrew, manifest::out_of_place,
+};
 pub use graph::{
     Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
 };
@@ -113,6 +121,7 @@ pub use vulns::{
 };
 pub use watch::{Watch, WatchEvent};
 pub use why::{Tree, Why};
+pub use withdrawn::{WithdrawnPackage, undo_withdrawal, withdraw_version};
 
 /// The schema of the database this FERRO knows.
 pub use ferro_db::SCHEMA;
@@ -147,6 +156,8 @@ pub struct Info {
     pub binary: Option<Binary>,
     pub platform: Platform,
     pub installed: Option<InstalledPackage>,
+    /// What its registry withdrew of this package.
+    pub withdrawn: Vec<Withdrawal>,
 }
 
 #[derive(Debug)]
@@ -541,7 +552,7 @@ impl Ferro {
         let path = file.canonicalize().ok()?;
         let formulas = path.parent()?.parent()?;
         if formulas.file_name()? != "formulas"
-            || ferro_registry::in_its_place(&path, formula).is_ok()
+            || ferro_registry::in_its_place(&path, &formula.package.name).is_ok()
         {
             return None;
         }
@@ -648,14 +659,41 @@ impl Ferro {
 
     /// What is known about a package: its formula, and whether it is installed.
     pub fn info(&self, target: &Target) -> Result<Info, Error> {
-        let (formula, registry) = self.resolve(target)?;
+        let (formula, registry) = match self.resolve(target) {
+            Ok(found) => found,
+            Err(error) => self.installed_formula(target).ok_or(error)?,
+        };
+        let name = &formula.package.name;
+        let withdrawn = self.registries.withdrawals();
+        let withdrawn = withdrawn.filter(|(of, w)| *of == registry && w.name == *name);
         Ok(Info {
+            withdrawn: withdrawn
+                .map(|(_, withdrawal)| withdrawal.clone())
+                .collect(),
             binary: formula.binary_for(self.platform).cloned(),
             installed: self.db.installed(&formula.package.name)?,
             platform: self.platform,
             formula,
             registry,
         })
+    }
+
+    /// The formula kept with an installed package that was withdrawn, when it is the version
+    /// asked for: there is no other one to say what it is.
+    fn installed_formula(&self, target: &Target) -> Option<(Formula, String)> {
+        let Target::Package(spec) = target else {
+            return None;
+        };
+        let package = self.db.installed(spec.name.as_str()).ok()??;
+        let version = ferro_model::parse_version(&package.version).ok()?;
+        let from = spec.registry.as_ref();
+        let asked = spec.version.is_none_or(|wanted| wanted.matches(&version))
+            && from.is_none_or(|registry| *registry == package.registry);
+        if !asked || self.withdrawal_of(&package).is_none() {
+            return None;
+        }
+        let formula = ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()?;
+        Some((formula, package.registry))
     }
 
     /// The last operations, most recent first.
@@ -698,3 +736,5 @@ mod brewtests;
 mod reproducetests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod withdrawntests;

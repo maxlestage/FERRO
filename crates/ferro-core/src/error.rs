@@ -190,6 +190,17 @@ pub enum Error {
     PolicyFile { origin: String, problem: String },
     #[error("{0}")]
     ServiceRefused(String),
+    #[error("cannot withdraw anything in {directory}: {problem}")]
+    Withdraw {
+        directory: String,
+        problem: ferro_registry::TrustError,
+    },
+    #[error("{name} {version} cannot be the active version: {reason}")]
+    Withdrawn {
+        name: String,
+        version: String,
+        reason: String,
+    },
     #[error("{name} cannot be installed: {reason}")]
     Policy { name: String, reason: String },
     #[error("`{0}` is not a host name (e.g. github.com)")]

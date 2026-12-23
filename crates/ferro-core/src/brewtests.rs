@@ -298,7 +298,7 @@ fn a_name_is_ours_first_then_homebrew_s() {
     world.publish("node@24", "24.1", &[]);
     let registries = Paths::at(world.root()).registries();
     publish_tool(&world.server, &registries, "test", "both", "2.0.0", &[]);
-    let mut ferro = world.ferro();
+    let ferro = world.ferro();
     let takes = |ferro: &Ferro, name: &str| ferro.brew_takes(name).unwrap();
     assert_eq!(takes(&ferro, "both"), None);
     assert_eq!(takes(&ferro, "homebrew/both").as_deref(), Some("both"));
@@ -306,6 +306,23 @@ fn a_name_is_ours_first_then_homebrew_s() {
     assert_eq!(takes(&ferro, "node@24").as_deref(), Some("node@24"));
     assert_eq!(takes(&ferro, "neither"), None);
     assert_eq!(takes(&ferro, "test/both"), None);
+
+    // Withdrawn here: refused, and not taken from Homebrew in its place.
+    let request = WithdrawalRequest {
+        name: "both",
+        version: None,
+        severity: WithdrawalSeverity::Dangerous,
+        reason: "it harms",
+        instead: None,
+    };
+    let test = registries.join("test");
+    withdraw_version(&test, &request).unwrap();
+    let mut ferro = {
+        drop(ferro);
+        world.ferro()
+    };
+    assert_eq!(takes(&ferro, "both"), None);
+    assert_eq!(takes(&ferro, "homebrew/both").as_deref(), Some("both"));
 
     // Once installed from Homebrew, it stays Homebrew's.
     install(&mut ferro, &["both"], Mode::Install).unwrap();

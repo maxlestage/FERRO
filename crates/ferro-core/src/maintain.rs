@@ -10,7 +10,7 @@ use ferro_installer::InstallError;
 use ferro_model::{
     InstalledPackage, PackageName, PackageSpec, TransactionStatus, Version, parse_version,
 };
-use ferro_registry::Found;
+use ferro_registry::{Found, RegistryError, Withdrawal};
 use ferro_security::Sha256Hex;
 use serde::Serialize;
 
@@ -37,6 +37,9 @@ pub struct Outdated {
     pub pinned: Option<String>,
     /// The major version changes: the upgrade may not be compatible.
     pub major: bool,
+    /// Why the installed version must not stay: its registry withdrew it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub withdrawn: Option<Withdrawal>,
 }
 
 /// What `ferro cleanup` removed (or would remove).
@@ -144,12 +147,13 @@ impl Ferro {
                 let version = parse_version(&found.formula.package.version)?;
                 Ok(Some((found, version)))
             }
-            Err(ferro_registry::RegistryError::NotFound { .. }) => Ok(None),
+            Err(RegistryError::NotFound { .. } | RegistryError::Withdrawn { .. }) => Ok(None),
             Err(other) => Err(other.into()),
         }
     }
 
-    /// The installed packages that have a newer version.
+    /// The installed packages that have a newer version. A [withdrawn](Self::withdrawn)
+    /// one that has none is not among them.
     pub fn outdated(&self) -> Result<Vec<Outdated>, Error> {
         let mut outdated = Vec::new();
         for package in self.db.all_installed()? {
@@ -161,6 +165,7 @@ impl Ferro {
             };
             if available > installed {
                 outdated.push(Outdated {
+                    withdrawn: self.withdrawal_of(&package).cloned(),
                     pinned: self.db.pinned(&package.name)?,
                     major: available.major > installed.major,
                     name: package.name,

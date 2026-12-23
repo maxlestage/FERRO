@@ -249,7 +249,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             if outdated.is_empty() && casks.is_empty() {
                 return Ok(None);
             }
-            let own = (!ferro.outdated()?.is_empty()).then_some(&cli.command);
+            let ours = !ferro.outdated()?.is_empty() || !ferro.withdrawn()?.is_empty();
+            let own = ours.then_some(&cli.command);
             both(ferro, cli, own, out, |_, out| {
                 brew::show_outdated(&outdated, &casks, out);
                 Ok(())

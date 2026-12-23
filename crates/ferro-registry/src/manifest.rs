@@ -27,6 +27,8 @@ use ferro_model::{format_date, parse_date, parse_version};
 use ferro_security::{PublicKey, SecretKey, Signature, SignatureError, hash_file};
 use serde::{Deserialize, Serialize};
 
+use crate::Withdrawal;
+
 /// The manifest, at the root of a signed registry.
 pub const MANIFEST: &str = "ferro-registry.toml";
 /// Its signature, next to it.
@@ -67,6 +69,8 @@ pub enum TrustError {
     Link(String),
     #[error("{}, nothing was written\n  {}", not_valid(.0.len()), .0.join("\n  "))]
     Formulas(Vec<String>),
+    #[error("{0}")]
+    Withdrawal(String),
     #[error("cannot {action} {path}: {message}")]
     Io {
         action: &'static str,
@@ -75,10 +79,10 @@ pub enum TrustError {
     },
 }
 
-fn not_valid(formulas: usize) -> String {
-    match formulas {
-        1 => "1 formula is not valid".to_owned(),
-        _ => format!("{formulas} formulas are not valid"),
+fn not_valid(files: usize) -> String {
+    match files {
+        1 => "1 file is not valid".to_owned(),
+        _ => format!("{files} files are not valid"),
     }
 }
 
@@ -592,6 +596,25 @@ fn find_delegation(
     )))
 }
 
+/// The delegation whose keys sign for `package`, as the manifests say (unverified): the
+/// last one that covers it, when delegations have their own.
+pub(crate) fn declared_delegation(directory: &Path, package: &str) -> Option<String> {
+    let mut declared = previous_manifest(directory).ok()??.delegations;
+    let mut last = None;
+    for _ in 0..DELEGATION_DEPTH {
+        let Some(delegation) = declared.into_iter().find(|d| d.covers(package)) else {
+            break;
+        };
+        declared = delegated_manifest(directory, &delegation.name)
+            .ok()
+            .flatten()
+            .map(|manifest| manifest.delegations)
+            .unwrap_or_default();
+        last = Some(delegation.name);
+    }
+    last
+}
+
 /// Adds a signature line to a signature file.
 fn append_signature(file: &Path, signature: &Signature) -> Result<(), TrustError> {
     let mut lines = fs::read_to_string(file).unwrap_or_default();
@@ -796,8 +819,9 @@ pub fn out_of_place(directory: &Path) -> Vec<String> {
     look_at(directory, files.iter().map(|(path, _)| path)).0
 }
 
-/// Checks the formulas among `files`, about to be signed: each can be used, is alone with
-/// its version and, in a registry that `delegates` packages, is in its place.
+/// Checks the formulas and the withdrawals among `files`, about to be signed: each can be
+/// used, is alone with its version and, in a registry that `delegates` packages, is in its
+/// place.
 fn check_formulas<'a>(
     directory: &Path,
     files: impl Iterator<Item = &'a String>,
@@ -816,24 +840,32 @@ fn check_formulas<'a>(
 }
 
 /// Among `files`, the formulas that are not in their place, then the other problems: one
-/// that cannot be read or used, two of the same version. What FERRO does not read as a
-/// formula is not looked at.
-fn look_at<'a>(
+/// that cannot be read or used, two of the same version, one that is withdrawn. What FERRO
+/// reads neither as a formula nor as a withdrawal is not looked at.
+pub(crate) fn look_at<'a>(
     directory: &Path,
     files: impl Iterator<Item = &'a String>,
 ) -> (Vec<String>, Vec<String>) {
     let mut misplaced = Vec::new();
     let mut problems = Vec::new();
     let mut versions = BTreeMap::new();
+    let mut formulas = Vec::new();
+    let mut withdrawals = Vec::new();
     for path in files {
-        let parts: Vec<&str> = path.split('/').collect();
-        let [_, _, _] = parts[..] else {
-            continue;
-        };
-        if Path::new(path).extension().is_none_or(|e| e != "toml") {
+        let file = directory.join(path);
+        if crate::is_withdrawal(path) {
+            match fs::read_to_string(&file)
+                .map_err(|error| error.to_string())
+                .and_then(|text| Withdrawal::check(&text, path))
+            {
+                Ok(withdrawal) => withdrawals.push((path, withdrawal)),
+                Err(problem) => problems.push(format!("{path}: {problem}")),
+            }
             continue;
         }
-        let file = directory.join(path);
+        if !crate::is_formula(path) {
+            continue;
+        }
         let formula = match fs::read_to_string(&file)
             .map_err(|error| format!("{path}: {error}"))
             .and_then(|text| ferro_formula::parse(&text, path).map_err(|e| e.to_string()))
@@ -845,7 +877,7 @@ fn look_at<'a>(
             }
         };
         let name = &formula.package.name;
-        if crate::in_its_place(Path::new(path), &formula).is_err() {
+        if crate::in_its_place(Path::new(path), name).is_err() {
             misplaced.push(format!(
                 "{path} is the formula of `{name}`: it belongs in formulas/{name}/"
             ));
@@ -856,6 +888,32 @@ fn look_at<'a>(
             problems.push(format!(
                 "{path} is {name} {}, as {other} is: only one of them would be used",
                 formula.package.version
+            ));
+        }
+        formulas.push((path, formula));
+    }
+    for (path, withdrawal) in &withdrawals {
+        let name = &withdrawal.name;
+        if crate::in_its_place(Path::new(path), name).is_err() {
+            misplaced.push(format!(
+                "{path} withdraws `{name}`: it belongs in formulas/{name}/"
+            ));
+        }
+        for (formula, _) in formulas
+            .iter()
+            .filter(|(_, f)| withdrawal.covers_formula(f))
+        {
+            problems.push(format!(
+                "{formula} is withdrawn by {path}: it would not be used, and one of them has to go"
+            ));
+        }
+        let offered = |version: &String| {
+            let mut others = formulas.iter().map(|(_, formula)| formula);
+            others.any(|f| f.package.name == *name && f.package.version == *version)
+        };
+        if let Some(instead) = withdrawal.instead.as_ref().filter(|v| !offered(v)) {
+            problems.push(format!(
+                "{path} says to use {instead} instead, and the registry has no such version of {name}"
             ));
         }
     }
@@ -1253,7 +1311,7 @@ fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
 
 /// Every file under `formulas/`, as `formulas/…` paths with `/`, sorted. A link is
 /// refused: it could lead out of the registry.
-fn files_of(directory: &Path) -> Result<Vec<(String, PathBuf)>, TrustError> {
+pub(crate) fn files_of(directory: &Path) -> Result<Vec<(String, PathBuf)>, TrustError> {
     let mut files = Vec::new();
     let mut pending = vec![(String::from("formulas"), directory.join("formulas"))];
     while let Some((prefix, path)) = pending.pop() {
@@ -1290,7 +1348,7 @@ fn write(path: &Path, text: &str) -> Result<(), TrustError> {
     fs::write(path, text).map_err(|e| io("write", path, e))
 }
 
-fn io(action: &'static str, path: &Path, error: impl std::fmt::Display) -> TrustError {
+pub(crate) fn io(action: &'static str, path: &Path, error: impl std::fmt::Display) -> TrustError {
     TrustError::Io {
         action,
         path: path.display().to_string(),
@@ -1706,7 +1764,7 @@ mod tests {
                 );
                 let error = error.to_string();
                 for expected in [
-                    "4 formulas are not valid, nothing was written\n  formulas/".to_owned(),
+                    "4 files are not valid, nothing was written\n  formulas/".to_owned(),
                     format!(
                         "formulas/{package}/a-misplaced.toml is the formula of `other`: it belongs in formulas/other/"
                     ),

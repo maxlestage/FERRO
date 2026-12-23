@@ -257,6 +257,13 @@ impl Ferro {
         if new_parsed <= old_parsed && wanted.is_none() {
             return Ok(done("current", Some(old.clone()), None));
         }
+        // What was withdrawn does not come back under the same number.
+        if let Some(withdrawal) = ferro_registry::withdrawn::beside(file, &name, &new) {
+            return skipped(format!(
+                "{new} was withdrawn on {} (\"{}\")",
+                withdrawal.date, withdrawal.reason
+            ));
+        }
         if check {
             return Ok(done("available", Some(new), None));
         }

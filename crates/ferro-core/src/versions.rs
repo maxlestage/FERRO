@@ -122,6 +122,15 @@ impl Ferro {
                 version: pinned,
             });
         }
+        if let Some(kept) = self.db.kept(name, version)?
+            && let Some(reason) = self.withdrawal_refusal(&kept.registry, name, version)
+        {
+            return Err(Error::Withdrawn {
+                name: name.to_owned(),
+                version: version.to_owned(),
+                reason,
+            });
+        }
         let downloader = ferro_downloader::Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
         let switched = installer.switch(&mut self.db, name, version, false)?;

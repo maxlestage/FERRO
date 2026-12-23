@@ -2433,12 +2433,12 @@ fn an_audit_finds_what_its_signed_registry_does_not_offer() {
     let or = ", or published in the directory of another package, maybe by a key that does not sign for `other` (FERRO 0.40.0 and earlier did not check)";
     let gone = |or: &str| {
         format!(
-            "its registry `mine` no longer has this package: withdrawn{or}: `ferro uninstall other` removes it"
+            "its registry `mine` no longer has this package: removed{or}: `ferro uninstall other` removes it"
         )
     };
     let older = |or: &str| {
         format!(
-            "its registry `mine` no longer has this version, and none after it: withdrawn{or}: `ferro install --force mine/other` puts back the latest it has"
+            "its registry `mine` no longer has this version, and none after it: removed{or}: `ferro install --force mine/other` puts back the latest it has"
         )
     };
     let another = |or: &str| {
