@@ -663,6 +663,7 @@ name = "ferro-archive"
 version = "0.40.0"
 dependencies = [
  "ferro-model",
+ "ferro-platform",
  "ferro-testkit",
  "flate2",
  "liblzma",

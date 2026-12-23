@@ -12,12 +12,13 @@
 //! - the number of entries and the total size are limited (decompression bombs).
 
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferro_model::ArchiveFormat;
+use ferro_platform::Twins;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
@@ -123,8 +124,20 @@ pub fn extract(
     destination: &Path,
     options: &Options,
 ) -> Result<Summary, ArchiveError> {
+    extract_beside(archive, format, destination, options, &mut Twins::none())
+}
+
+/// Like [`extract`], where copies of the same files may already be on the disk: those are
+/// cloned, once compared with what the archive holds.
+pub fn extract_beside(
+    archive: &Path,
+    format: ArchiveFormat,
+    destination: &Path,
+    options: &Options,
+    twins: &mut Twins,
+) -> Result<Summary, ArchiveError> {
     let file = File::open(archive).map_err(|e| io_error("open", archive, e))?;
-    let mut extractor = Extractor::new(destination, options)?;
+    let mut extractor = Extractor::new(destination, options, twins)?;
     match format {
         ArchiveFormat::TarGz => {
             extractor.tar(flate2::read::MultiGzDecoder::new(file), "tar.gz")?;
@@ -143,7 +156,8 @@ pub fn extract_tar(
     destination: &Path,
     options: &Options,
 ) -> Result<Summary, ArchiveError> {
-    let mut extractor = Extractor::new(destination, options)?;
+    let mut twins = Twins::none();
+    let mut extractor = Extractor::new(destination, options, &mut twins)?;
     extractor.tar(archive, "tar")?;
     Ok(extractor.summary)
 }
@@ -260,7 +274,7 @@ const FIRST_DATE: u64 = 315_532_800;
 /// The last second of the year 9999.
 const LAST_DATE: u64 = 253_402_300_799;
 
-struct Extractor {
+struct Extractor<'a> {
     /// The destination, without symbolic links in its own path.
     root: PathBuf,
     options: Options,
@@ -277,10 +291,15 @@ struct Extractor {
     written: HashSet<PathBuf>,
     /// For copying the data of the files.
     buffer: Vec<u8>,
+    twins: &'a mut Twins,
 }
 
-impl Extractor {
-    fn new(destination: &Path, options: &Options) -> Result<Extractor, ArchiveError> {
+impl<'a> Extractor<'a> {
+    fn new(
+        destination: &Path,
+        options: &Options,
+        twins: &'a mut Twins,
+    ) -> Result<Extractor<'a>, ArchiveError> {
         fs::create_dir_all(destination).map_err(|e| io_error("create", destination, e))?;
         let root = destination
             .canonicalize()
@@ -296,6 +315,7 @@ impl Extractor {
             directories: HashSet::new(),
             written: HashSet::new(),
             buffer: vec![0; 64 * 1024],
+            twins,
         })
     }
 
@@ -385,11 +405,11 @@ impl Extractor {
     fn file(
         &mut self,
         relative: &Path,
-        mut data: impl Read,
+        (mut data, size): (impl Read, u64),
         mode: Option<u32>,
         modified: Option<u64>,
     ) -> Result<(), ArchiveError> {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::os::unix::fs::PermissionsExt;
         let path = self.prepare(relative)?;
         let mode = match mode {
             // As Homebrew leaves them: a configuration that holds a password (`redis.conf`)
@@ -399,12 +419,9 @@ impl Extractor {
             Some(mode) if mode & 0o111 != 0 => 0o755,
             _ => 0o644,
         };
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(mode)
-            .open(&path)
+        let mut file = self
+            .twins
+            .create(relative, &path, size)
             .map_err(|e| io_error("write", &path, e))?;
         // One byte more than what is left tells a file that is too large.
         let left = self.options.limits.max_bytes - self.summary.bytes;
@@ -424,6 +441,10 @@ impl Extractor {
             file.write_all(&self.buffer[..read])
                 .map_err(|e| io_error("write", &path, e))?;
         }
+        let file = self
+            .twins
+            .finish(file)
+            .map_err(|e| io_error("write", &path, e))?;
         // On the open file: the umask may have taken bits off the mode it was
         // created with.
         file.set_permissions(fs::Permissions::from_mode(mode))
@@ -543,7 +564,8 @@ impl Extractor {
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
-        self.file(relative, file, Some(meta.permissions().mode()), modified)
+        let data = (file, meta.len());
+        self.file(relative, data, Some(meta.permissions().mode()), modified)
     }
 
     fn tar(&mut self, reader: impl Read, format: &'static str) -> Result<(), ArchiveError> {
@@ -576,7 +598,8 @@ impl Extractor {
                     let mode = entry.header().mode().ok();
                     let modified = entry.header().mtime().ok();
                     self.dated(modified);
-                    self.file(&relative, &mut entry, mode, modified)?;
+                    let size = entry.size();
+                    self.file(&relative, (&mut entry, size), mode, modified)?;
                 }
                 tar::EntryType::Directory => self.directory(&relative)?,
                 tar::EntryType::Symlink => {
@@ -633,7 +656,8 @@ impl Extractor {
                 let mode = entry.unix_mode();
                 let modified = self.options.dates.then(|| zip_date(&entry)).flatten();
                 self.dated(modified);
-                self.file(&relative, &mut entry, mode, modified)?;
+                let size = entry.size();
+                self.file(&relative, (&mut entry, size), mode, modified)?;
             }
         }
         Ok(())
@@ -1280,5 +1304,94 @@ mod tests {
         }
         let (_dir, result) = unpack(b"x", ArchiveFormat::Binary, &Options::default());
         assert!(matches!(result, Err(ArchiveError::NotAnArchive)));
+    }
+
+    /// What a disk that clones would do, on any disk.
+    fn copy(mut twin: &File, path: &Path) -> io::Result<Option<File>> {
+        fs::write(path, "")?;
+        let mut file = File::options().read(true).write(true).open(path)?;
+        io::copy(&mut twin, &mut file)?;
+        io::Seek::rewind(&mut file)?;
+        Ok(Some(file))
+    }
+
+    /// Whatever the other copy holds, what is extracted is what the archive has.
+    #[test]
+    fn files_already_there_are_cloned_and_the_others_written() {
+        let large = "0123456789".repeat(20_000);
+        let entries = [
+            Entry::Dir("tool/".into()),
+            Entry::bin("tool/bin/same", &large),
+            Entry::bin("tool/bin/rights", "#!/bin/sh"),
+            Entry::file("tool/changed", &large),
+            Entry::file("tool/longer", "text"),
+            Entry::file("tool/gone", "text"),
+            Entry::file("tool/empty", ""),
+            Entry::symlink("tool/link", "changed"),
+        ];
+        let options = Options {
+            strip_components: 1,
+            ..Options::default()
+        };
+        for (bytes, format) in [
+            (tar_gz(&entries), ArchiveFormat::TarGz),
+            (tar_xz(&entries), ArchiveFormat::TarXz),
+            (zip(&entries), ArchiveFormat::Zip),
+        ] {
+            let (dir, result) = unpack(&bytes, format, &options);
+            let written = result.unwrap();
+            let (old, new) = (dir.path().join("out"), dir.path().join("new"));
+            // Read-only, and with more rights than an archive gives.
+            let rights = fs::Permissions::from_mode(0o6555);
+            fs::set_permissions(old.join("bin/rights"), rights).unwrap();
+            let mut changed = large.clone().into_bytes();
+            changed[150_000] = b'x';
+            fs::write(old.join("changed"), changed).unwrap();
+            fs::write(old.join("longer"), "longer text").unwrap();
+            fs::remove_file(old.join("gone")).unwrap();
+
+            let mut twins = Twins::new(vec![old.clone()]).cloning(copy);
+            let archive = dir.path().join("archive");
+            let summary = extract_beside(&archive, format, &new, &options, &mut twins).unwrap();
+            assert_eq!(summary, written, "{format:?}");
+            assert_eq!((twins.files, twins.bytes), (2, 200_009), "{format:?}");
+            for (name, content, rights) in [
+                ("bin/same", &*large, 0o755),
+                ("bin/rights", "#!/bin/sh", 0o755),
+                ("changed", &large, 0o644),
+                ("longer", "text", 0o644),
+                ("gone", "text", 0o644),
+                ("empty", "", 0o644),
+            ] {
+                assert_eq!(fs::read_to_string(new.join(name)).unwrap(), content);
+                assert_eq!(mode(&new.join(name)), rights, "{name}");
+            }
+            assert_eq!(
+                fs::read_link(new.join("link")).unwrap(),
+                Path::new("changed")
+            );
+        }
+    }
+
+    /// The limits are those of what the archive holds, cloned or not.
+    #[test]
+    fn a_clone_counts_in_the_limits() {
+        let entries = [Entry::file("a", "0123456789")];
+        let options = Options {
+            limits: Limits {
+                max_entries: 10,
+                max_bytes: 9,
+            },
+            ..Options::default()
+        };
+        let bytes = tar_gz(&entries);
+        let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &Options::default());
+        result.unwrap();
+        let mut twins = Twins::new(vec![dir.path().join("out")]).cloning(copy);
+        let archive = dir.path().join("archive");
+        let new = dir.path().join("new");
+        let format = ArchiveFormat::TarGz;
+        let result = extract_beside(&archive, format, &new, &options, &mut twins);
+        assert!(matches!(result, Err(ArchiveError::TooLarge(9))));
     }
 }
