@@ -53,15 +53,27 @@ pub(crate) fn in_name(c: char) -> bool {
 fn replace_word(text: &str, word: &str, by: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(word) {
+    let word = word.to_ascii_lowercase();
+    // In ASCII, the other case takes the same place.
+    while let Some(at) = rest.to_ascii_lowercase().find(&word) {
         let end = at + word.len();
         let before = rest[..at].chars().next_back().or(out.chars().next_back());
         let alone = !before.is_some_and(in_name) && !rest[end..].starts_with(in_name);
         out.push_str(&rest[..at]);
-        out.push_str(if alone { by } else { word });
+        out.push_str(if alone { by } else { &rest[at..end] });
         rest = &rest[end..];
     }
     out + rest
+}
+
+/// The name of the user, as the system gives it or as their directory has it.
+fn login() -> Option<String> {
+    let said = ["USER", "LOGNAME"].into_iter();
+    let home = ferro_platform::home_dir().ok();
+    said.filter_map(|name| std::env::var(name).ok())
+        .chain(home.and_then(|h| Some(h.file_name()?.to_str()?.to_owned())))
+        .find(|name| !name.is_empty())
+        .filter(|name| name.len() > 1 && name != "root")
 }
 
 /// Addresses reduced to their server when it is a public one, to nothing otherwise.
@@ -177,9 +189,7 @@ impl Ferro {
                 .ok()
                 .map(|h| h.display().to_string())
                 .filter(|h| h.len() > 1),
-            login: std::env::var("USER")
-                .ok()
-                .filter(|u| u.len() > 2 && u != "root"),
+            login: login(),
             ..Discretion::default()
         };
         let ours = self.list()?;
@@ -384,6 +394,7 @@ mod tests {
         let clean = |text: &str| discretion.apply(text);
         assert_eq!(clean("/home/ada/.ferro/bin"), "~/.ferro/bin");
         assert_eq!(clean("/tmp/ada/x of ada"), "/tmp/<user>/x of <user>");
+        assert_eq!(clean("Ada, ADA/tools"), "<user>, <user>/tools");
         // Not inside another word.
         assert_eq!(clean("adapter 1.0, canada"), "adapter 1.0, canada");
         assert_eq!(clean("acme-tool 1 from acme"), "<private> 1 from <private>");
