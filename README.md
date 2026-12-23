@@ -65,7 +65,7 @@ Installing ripgrep...
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them |
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files; a cache bounded in size (`cache.max_size_mb`) that keeps what reinstalling and rolling back need |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
-| **Audits** | `audit` compares every installed file with its recorded SHA-256 and tells where each package comes from |
+| **Audits** | `audit` compares every installed file with its recorded SHA-256 and tells where each package comes from; `audit --vulnerabilities` lists the known vulnerabilities of what is installed, Homebrew's packages included |
 | **Watches** | `watch` reports, as it happens, an installed file changed, gone or added, a command that leads elsewhere (`--quarantine` acts at once); `conflict` finds and explains conflicts between commands, dependencies, pins and registries, before an installation too |
 | **Explains its environment** | `env` shows the variables FERRO gives a shell and why, writes them for sh, fish, a `.env` file or JSON, and compares them with the shell or another directory |
 | **Works offline** | `bundle pack` writes a portable bundle (formulas, artifacts, attestations); `bundle import` installs it without a network |

@@ -61,6 +61,15 @@ pub struct BrewFormula {
     pub description: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub homepage: String,
+    /// Where its sources are, and those of its next version: they say which project it
+    /// is the package of.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub head: String,
+    /// The vulnerabilities (`CVE-2026-1234`) its patches correct in this version.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub corrected: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -217,6 +226,30 @@ fn number(value: Option<&Value>) -> u32 {
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0)
+}
+
+/// The address in the arguments of `url` (the others say how to get it).
+fn address(arguments: Option<&Value>) -> String {
+    let first = list(arguments).into_iter().next().and_then(text);
+    first.unwrap_or_default()
+}
+
+/// The vulnerabilities patches say they correct.
+fn corrected(patches: Option<&Value>) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for resolved in list(patches)
+        .into_iter()
+        .flat_map(|patch| list(patch.get("resolves")))
+    {
+        let kind = resolved.get("type").and_then(text);
+        if let Some(id) = resolved.get("id").and_then(text)
+            && kind.as_deref() == Some("security")
+            && !found.contains(&id)
+        {
+            found.push(id);
+        }
+    }
+    found
 }
 
 /// A licence as people write it: `MIT`, `GPL-2.0-only AND (MIT OR Zlib)`.
@@ -422,6 +455,9 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
         compatibility: number(get("compatibility_version")),
         description: string("desc").unwrap_or_default(),
         homepage: string("homepage").unwrap_or_default(),
+        source: address(get("stable_url_args")),
+        head: address(get("head_url_args")),
+        corrected: corrected(get("stable_patches")),
         license: get("license").and_then(|v| license(v, false)),
         bottle,
         dependencies,
@@ -551,6 +587,33 @@ mod tests {
 
     fn get<'a>(catalog: &'a Catalog, name: &str) -> &'a BrewFormula {
         catalog.formulas.iter().find(|f| f.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_formula_says_where_its_sources_are_and_what_its_patches_correct() {
+        let raw = serde_json::json!({
+            "stable_version": "1.11.1",
+            "stable_url_args": ["https://libssh2.org/download/libssh2-1.11.1.tar.gz"],
+            "head_url_args": ["https://github.com/libssh2/libssh2.git", { ":branch": "master" }],
+            "stable_patches": [
+                { "url": "https://example.com/a.patch", "resolves": [
+                    { "type": "security", "id": "CVE-2025-15661" },
+                    { "type": "defect", "id": "https://example.com/issues/1" },
+                ]},
+                { "data": "…", "resolves": { "type": "security", "id": "CVE-2025-15661" } },
+                { "file": "b.patch" },
+            ],
+        });
+        let read = formula("libssh2", &raw, &tags().0).unwrap();
+        assert_eq!(
+            read.source,
+            "https://libssh2.org/download/libssh2-1.11.1.tar.gz"
+        );
+        assert_eq!(read.head, "https://github.com/libssh2/libssh2.git");
+        assert_eq!(read.corrected, ["CVE-2025-15661"]);
+        let raw = serde_json::json!({ "stable_version": "1" });
+        let read = formula("tool", &raw, &tags().0).unwrap();
+        assert!(read.source.is_empty() && read.corrected.is_empty());
     }
 
     #[test]

@@ -65,7 +65,7 @@ Installing ripgrep...
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza |
 | **Pone orden** | `autoremove` para las dependencias sin usar, `cleanup` y `cache` para los archivos; una caché de tamaño limitado (`cache.max_size_mb`) que guarda lo que reinstalar y deshacer necesitan |
 | **Verifica** | Solo HTTPS, SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché |
-| **Audita** | `audit` compara cada archivo instalado con su SHA-256 registrado e indica de dónde viene cada paquete |
+| **Audita** | `audit` compara cada archivo instalado con su SHA-256 registrado e indica de dónde viene cada paquete; `audit --vulnerabilities` lista las vulnerabilidades conocidas de lo instalado, incluidos los paquetes de Homebrew |
 | **Vigila** | `watch` avisa en el momento de un archivo instalado modificado, desaparecido o añadido, de un comando que lleva a otro sitio (`--quarantine` actúa en el acto); `conflict` encuentra y explica los conflictos entre comandos, dependencias, versiones fijadas y registros, también antes de una instalación |
 | **Explica su entorno** | `env` muestra las variables que FERRO da a una shell y por qué, las escribe para sh, fish, un archivo `.env` o en JSON, y las compara con la shell u otro directorio |
 | **Funciona sin conexión** | `bundle pack` escribe un bundle portable (fórmulas, artefactos, atestaciones); `bundle import` lo instala sin red |

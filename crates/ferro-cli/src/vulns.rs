@@ -1,0 +1,193 @@
+//! `ferro audit --vulnerabilities`: what is known against the installed packages.
+
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+
+use ferro_core::{Checked, Error, Ferro, Finding, NotChecked, Source, VulnerabilityStatus};
+use ferro_model::format_timestamp;
+use serde_json::json;
+
+use crate::output::Output;
+
+/// What scripts see when vulnerabilities are known: neither success nor the 1 of a
+/// command that could not do its work.
+const FOUND: u8 = 3;
+
+pub fn run(ferro: &Ferro, packages: &[String], out: &Output) -> Result<ExitCode, Error> {
+    let report = ferro.vulnerabilities(packages)?;
+    let count = |status| report.with(status).count();
+    let vulnerable = count(VulnerabilityStatus::Vulnerable);
+    let clear = count(VulnerabilityStatus::NothingKnown);
+    let skipped = count(VulnerabilityStatus::NotChecked);
+    if out.json {
+        out.json(&json!({
+            "service": report.service,
+            "asked_at": report.asked_at,
+            "checked": vulnerable + clear,
+            "vulnerable": vulnerable,
+            "not_checked": skipped,
+            "packages": report.packages,
+        }));
+    } else {
+        for package in report.with(VulnerabilityStatus::Vulnerable) {
+            show(package, out);
+        }
+        let doubtful = report.packages.iter().filter(|p| !p.to_confirm.is_empty());
+        for (at, package) in doubtful.enumerate() {
+            if at == 0 {
+                out.line("Reported by robots (OSS-Fuzz) and confirmed by nobody:");
+            }
+            let ids: Vec<&str> = package.to_confirm.iter().map(|f| f.id.as_str()).collect();
+            out.line(&format!("    {}: {}", title(package), ids.join(", ")));
+        }
+        not_checked(report.with(VulnerabilityStatus::NotChecked), out);
+        for line in summary(&report, vulnerable, clear, skipped) {
+            out.line(&line);
+        }
+        advise(&report, out);
+    }
+    Ok(if vulnerable > 0 {
+        ExitCode::from(FOUND)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn title(package: &Checked) -> String {
+    let mut title = format!("{} {}", package.name, package.version);
+    if package.source != Source::Ferro {
+        title.push_str(" (Homebrew)");
+    }
+    title
+}
+
+/// A package and its vulnerabilities.
+fn show(package: &Checked, out: &Output) {
+    let mut line = out.paint_bold(&title(package));
+    if package.beside {
+        line.push_str(", an old version kept beside the one in use");
+    }
+    if package.asked {
+        line.push_str(", asked for");
+    } else if package.because.len() > 1 {
+        line.push_str(&format!(", there because {}", package.because.join(" → ")));
+    } else if package.needed_by.is_empty() {
+        line.push_str(", needed by nothing any more");
+    } else {
+        line.push_str(&format!(", needed by {}", package.needed_by.join(", ")));
+    }
+    out.line(&line);
+    for finding in &package.vulnerabilities {
+        out.line(&format!(
+            "    {:<19} {} {}",
+            finding.id,
+            out.severity(finding.severity),
+            shortened(&finding.summary, 100)
+        ));
+        out.line(&format!("        {}", correction(finding, package)));
+    }
+    if !package.patched.is_empty() {
+        out.line(&format!(
+            "    corrected by a patch of its formula: {}",
+            package.patched.join(", ")
+        ));
+    }
+}
+
+fn shortened(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(limit).collect();
+    // Not in the middle of a word.
+    let end = start.rfind(' ').unwrap_or(start.len());
+    format!("{}…", &start[..end])
+}
+
+/// Which version corrects it, and whether it can be had here.
+fn correction(finding: &Finding, package: &Checked) -> String {
+    let upgrade = match &package.available {
+        Some(version) if finding.corrected_by_upgrade => {
+            format!("the upgrade to {version} does not have it")
+        }
+        Some(version) => format!("the upgrade to {version} still has it"),
+        None => "there is no newer version here".to_owned(),
+    };
+    match (&finding.fixed, &finding.last_affected) {
+        (Some(fixed), _) => format!("corrected in {fixed}; {upgrade}"),
+        (None, Some(last)) => format!("in the versions up to {last} at least; {upgrade}"),
+        (None, None) => format!("the version that corrects it is not given; {upgrade}"),
+    }
+}
+
+fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
+    let mut reasons: BTreeMap<NotChecked, Vec<String>> = BTreeMap::new();
+    for package in packages {
+        if let Some(reason) = package.reason {
+            reasons
+                .entry(reason)
+                .or_default()
+                .push(package.name.clone());
+        }
+    }
+    if reasons.is_empty() {
+        return;
+    }
+    out.line(&out.paint_bold("Not checked: nothing can be said about these"));
+    for (reason, mut names) in reasons {
+        names.dedup();
+        out.line(&format!("    {}: {}", reason.as_str(), names.join(", ")));
+    }
+}
+
+fn summary(
+    report: &ferro_core::Vulnerabilities,
+    vulnerable: usize,
+    clear: usize,
+    skipped: usize,
+) -> Vec<String> {
+    let known: usize = report
+        .packages
+        .iter()
+        .map(|p| p.vulnerabilities.len())
+        .sum();
+    let checked = vulnerable + clear;
+    let mut lines = Vec::new();
+    if report.packages.is_empty() {
+        return vec!["No package is installed.".to_owned()];
+    }
+    lines.push(match (checked, vulnerable) {
+        (0, _) => "No package could be checked.".to_owned(),
+        (_, 0) => format!("{checked} package(s) checked: no vulnerability known."),
+        _ => format!(
+            "{checked} package(s) checked: {known} vulnerabilities known, in {vulnerable} of them."
+        ),
+    });
+    if skipped > 0 && checked > 0 {
+        lines[0].push_str(&format!(" {skipped} not checked."));
+    }
+    if let Some(at) = report.asked_at {
+        lines.push(format!(
+            "From {}, asked on {}.",
+            report.service,
+            format_timestamp(at)
+        ));
+    }
+    lines
+}
+
+/// The command that corrects what can be.
+fn advise(report: &ferro_core::Vulnerabilities, out: &Output) {
+    let mut names: Vec<&str> = report
+        .with(VulnerabilityStatus::Vulnerable)
+        .filter(|p| !p.beside && p.vulnerabilities.iter().any(|f| f.corrected_by_upgrade))
+        .map(|p| p.name.as_str())
+        .collect();
+    names.dedup();
+    if !names.is_empty() {
+        out.hint(&format!(
+            "To correct some: `ferro upgrade {}`",
+            names.join(" ")
+        ));
+    }
+}

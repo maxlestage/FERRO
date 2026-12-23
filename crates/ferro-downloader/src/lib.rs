@@ -13,8 +13,8 @@ use std::time::Duration;
 use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
 use reqwest::StatusCode;
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, ETAG,
-    IF_NONE_MATCH, RANGE,
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_TYPE,
+    ETAG, IF_NONE_MATCH, RANGE,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +33,8 @@ pub enum DownloadError {
         #[source]
         source: std::io::Error,
     },
+    #[error("{url} answered more than {limit} bytes: refused")]
+    TooLarge { url: String, limit: usize },
     #[error("cannot start the downloader: {0}")]
     Setup(String),
 }
@@ -196,6 +198,43 @@ impl Downloader {
         })
     }
 
+    /// Asks a service questions, each a JSON document sent to an address (`POST`), at
+    /// most `parallel` at a time. The answers, each of at most `limit` bytes, are in
+    /// the order of the questions; one that cannot be had is an error for all.
+    pub fn post(
+        &self,
+        questions: Vec<(String, String)>,
+        parallel: usize,
+        limit: usize,
+    ) -> Result<Vec<Vec<u8>>, DownloadError> {
+        for (url, _) in &questions {
+            check_url(url)?;
+        }
+        let mut answers = vec![Vec::new(); questions.len()];
+        let mut waiting = questions.into_iter().enumerate();
+        self.runtime.block_on(async {
+            // What is still running is stopped when this is dropped, at the first error.
+            let mut running = tokio::task::JoinSet::new();
+            loop {
+                while running.len() < parallel.max(1)
+                    && let Some((place, (url, body))) = waiting.next()
+                {
+                    let client = self.client.clone();
+                    let (retries, backoff) = (self.retries, self.backoff);
+                    running.spawn(async move {
+                        let answer = post(&client, &url, &body, limit, retries, backoff).await;
+                        (place, answer)
+                    });
+                }
+                match running.join_next().await {
+                    None => return Ok(answers),
+                    Some(Ok((place, answer))) => answers[place] = answer?,
+                    Some(Err(error)) => return Err(DownloadError::Setup(error.to_string())),
+                }
+            }
+        })
+    }
+
     /// Downloads `url` to `destination`. `progress` is called with the bytes received
     /// so far and the total size when the server tells it.
     pub fn download(
@@ -286,23 +325,7 @@ impl Downloader {
         part: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Option<Said>, Failure> {
-        let network = |e: reqwest::Error| {
-            // The redirect policy's refusal travels inside the error.
-            let mut source: Option<&dyn std::error::Error> = Some(&e);
-            while let Some(error) = source {
-                if let Some(InsecureTarget(target)) = error.downcast_ref::<InsecureTarget>() {
-                    return Failure::Fatal(DownloadError::InsecureRedirect {
-                        url: url.to_owned(),
-                        target: target.clone(),
-                    });
-                }
-                source = error.source();
-            }
-            Failure::Retry(DownloadError::Network {
-                url: url.to_owned(),
-                message: describe(&e),
-            })
-        };
+        let network = |e| failure(url, &e);
         let write = |e| Failure::Fatal(io_error(part, e));
 
         let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
@@ -362,21 +385,7 @@ impl Downloader {
                     status: status.as_u16(),
                 }));
             }
-            _ => {
-                let error = DownloadError::Status {
-                    url: url.to_owned(),
-                    status: status.as_u16(),
-                };
-                // Another try may help when the server is in trouble, not when it
-                // says no.
-                return Err(
-                    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
-                        Failure::Retry(error)
-                    } else {
-                        Failure::Fatal(error)
-                    },
-                );
-            }
+            _ => return Err(refused(url, status)),
         };
         let total = response.content_length().map(|length| received + length);
         progress(received, total);
@@ -393,6 +402,83 @@ impl Downloader {
             }));
         }
         Ok(Some(said))
+    }
+}
+
+/// What a request that did not get an answer comes to.
+fn failure(url: &str, e: &reqwest::Error) -> Failure {
+    // The redirect policy's refusal travels inside the error.
+    let mut source: Option<&dyn std::error::Error> = Some(e);
+    while let Some(error) = source {
+        if let Some(InsecureTarget(target)) = error.downcast_ref::<InsecureTarget>() {
+            return Failure::Fatal(DownloadError::InsecureRedirect {
+                url: url.to_owned(),
+                target: target.clone(),
+            });
+        }
+        source = error.source();
+    }
+    Failure::Retry(DownloadError::Network {
+        url: url.to_owned(),
+        message: describe(e),
+    })
+}
+
+/// Another try may help when the server is in trouble, not when it says no.
+fn refused(url: &str, status: StatusCode) -> Failure {
+    let error = DownloadError::Status {
+        url: url.to_owned(),
+        status: status.as_u16(),
+    };
+    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+        Failure::Retry(error)
+    } else {
+        Failure::Fatal(error)
+    }
+}
+
+/// One question and its answer, asked again when it fails.
+async fn post(
+    client: &reqwest::Client,
+    url: &str,
+    body: &str,
+    limit: usize,
+    retries: u32,
+    backoff: Duration,
+) -> Result<Vec<u8>, DownloadError> {
+    let once = async || {
+        let network = |e| failure(url, &e);
+        let request = client.post(url).header(CONTENT_TYPE, "application/json");
+        let mut response = request
+            .body(body.to_owned())
+            .send()
+            .await
+            .map_err(network)?;
+        if response.status() != StatusCode::OK {
+            return Err(refused(url, response.status()));
+        }
+        let mut answer = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            if answer.len() + chunk.len() > limit {
+                let url = url.to_owned();
+                return Err(Failure::Fatal(DownloadError::TooLarge { url, limit }));
+            }
+            answer.extend_from_slice(&chunk);
+        }
+        Ok(answer)
+    };
+    let mut attempt = 0;
+    loop {
+        match once().await {
+            Ok(answer) => return Ok(answer),
+            Err(Failure::Fatal(error)) => return Err(error),
+            Err(Failure::Retry(error)) if attempt >= retries => return Err(error),
+            Err(Failure::Retry(error)) => {
+                attempt += 1;
+                tracing::warn!(%url, attempt, "no answer, asking again: {error}");
+                tokio::time::sleep(backoff * 2u32.pow(attempt - 1)).await;
+            }
+        }
     }
 }
 
@@ -618,5 +704,60 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(error, DownloadError::Url(_)), "{url}: {error}");
         }
+    }
+
+    #[test]
+    fn questions_get_their_answers_in_order() {
+        let server = TestServer::start();
+        let url = server.serve("/ask", "nobody");
+        for who in ["a", "b", "c"] {
+            server.answer_to("/ask", &format!("\"{who}\""), format!("for {who}"));
+        }
+        server.fail_first("/ask", 2);
+        let questions = |names: &[&str]| -> Vec<(String, String)> {
+            let ask = |name: &&str| (url.clone(), format!("{{\"name\":\"{name}\"}}"));
+            names.iter().map(ask).collect()
+        };
+        let answers = downloader(2)
+            .post(questions(&["c", "x", "a", "b"]), 2, 1000)
+            .unwrap();
+        assert_eq!(answers, [&b"for c"[..], b"nobody", b"for a", b"for b"]);
+        assert_eq!(server.hits("/ask"), 6);
+        let kinds = server.asked_with("/ask", "content-type");
+        assert!(kinds.iter().all(|kind| kind == "application/json"));
+        assert!(downloader(0).post(Vec::new(), 2, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_question_without_a_good_answer_is_an_error() {
+        let server = TestServer::start();
+        let url = server.serve("/ask", vec![b'x'; 100]);
+        let ask = |url: &str, retries| {
+            let question = vec![(url.to_owned(), "{}".to_owned())];
+            downloader(retries).post(question, 4, 99)
+        };
+        assert!(matches!(
+            ask(&url, 3),
+            Err(DownloadError::TooLarge { limit: 99, .. })
+        ));
+        assert_eq!(server.hits("/ask"), 1);
+        assert!(matches!(
+            ask(&server.url("/nothing"), 3),
+            Err(DownloadError::Status { status: 404, .. })
+        ));
+        assert_eq!(server.hits("/nothing"), 1);
+        server.fail_first("/ask", 10);
+        assert!(matches!(
+            ask(&url, 1),
+            Err(DownloadError::Status { status: 500, .. })
+        ));
+        assert!(matches!(
+            ask("http://example.com/ask", 0),
+            Err(DownloadError::Url(_))
+        ));
+        assert!(matches!(
+            ask("http://127.0.0.1:9/ask", 0),
+            Err(DownloadError::Network { .. })
+        ));
     }
 }

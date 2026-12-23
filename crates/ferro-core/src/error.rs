@@ -38,6 +38,17 @@ pub enum Error {
     Install(#[from] ferro_installer::InstallError),
     #[error(transparent)]
     Download(#[from] ferro_downloader::DownloadError),
+    #[error("nothing can be said about vulnerabilities: {service} could not be asked{last}")]
+    NoAdvisories {
+        service: String,
+        last: String,
+        #[source]
+        source: ferro_downloader::DownloadError,
+    },
+    #[error(
+        "nothing can be said about vulnerabilities: the answer of {service} cannot be read: {what}"
+    )]
+    AdvisoriesUnreadable { service: String, what: String },
     #[error(transparent)]
     Cache(#[from] ferro_cache::CacheError),
     #[error(

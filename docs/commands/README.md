@@ -44,6 +44,7 @@ ferro why openssl             # why it is installed, what needs it, what its rem
 ferro install git --explain   # what would happen, step by step and why; nothing is done
 ferro audit                   # are the installed files those FERRO installed?
 ferro audit --deep            # … and those of the artifact of their registry?
+ferro audit --vulnerabilities # the known vulnerabilities of what is installed (asks osv.dev)
 ferro verify                  # the report: what was expected, what was found
 ferro quarantine tool         # keep a package that changed from running
 ferro config list             # the settings
@@ -791,6 +792,67 @@ attestation of its artifact was verified at installation, `attested: built by
 restored by `ferro rollback` is recorded without a signing key: it comes from the
 formula FERRO kept, not from a registry.
 
+## `ferro audit --vulnerabilities [package]...`
+
+The vulnerabilities known of what is installed, by FERRO and by Homebrew, dependencies
+and old versions kept beside included. Packages given by name come with what they need.
+It does not look at the files: that is `ferro audit` without the option, which asks
+nothing of anybody.
+
+```
+less 710 (Homebrew), asked for
+    CVE-2026-145754     medium    less before 713 mishandles escape sequences. less -R is intended to…
+        corrected in 713; there is no newer version here
+sqlite 3.55.0 (Homebrew), there because git → curl → openldap → util-linux → sqlite
+    CVE-2026-154740     high      SQLite through 3.55.0 Heap Buffer Overflow via FTS5 fts5MergePrefixLists()
+        in the versions up to 3.55.0 at least; there is no newer version here
+Not checked: nothing can be said about these
+    no public project is known that has its versions: bzip2, readline
+    the service has no entry about its project, at any version: libxcrypt
+23 package(s) checked: 16 vulnerabilities known, in 7 of them. 9 not checked.
+From https://api.osv.dev, asked on 2026-12-23 14:07:39 UTC.
+```
+
+Each vulnerability has its identifier (the CVE when there is one; the others, GHSA or
+OSV, are in `--json`), its severity, a line of summary, the version that corrects it,
+whether the upgrade available here does, and why the package is there when nobody asked
+for it. The severity is the word the entry gives, or else the one the CVSS specification
+gives to the vector of the entry; without either, it is `not rated`.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Nothing is known against what was checked. Packages may not have been: see `not_checked` in `--json` |
+| `1` | It could not be done (no network, an answer that cannot be read, a package that is not installed): nothing is said |
+| `3` | Vulnerabilities are known |
+
+**What is sent.** [OSV](https://osv.dev), a public service of Google, is asked about the
+projects of the packages (`https://github.com/curl/curl`), only when this command is run.
+It is told their names, and so what is probably installed; not the versions, which are
+compared on your machine. Packages of your own registries, of taps and of formula files
+are named to nobody. `ferro config set security.advisories <address>` asks another
+service that answers as OSV does.
+
+**The answers are kept 24 hours** in the cache, and used again without a network. Later,
+without a network, the command fails and says when the last answers were given.
+
+**A package that is not checked is said not to be**, with the reason (`reason` in
+`--json`): no public project is known that has its versions; the service has no entry
+about its project, at any version, which may mean that nobody follows it; its entries
+name commits only. Of the 200 packages of Homebrew installed the most, 133 can be
+checked, and 41 of the 92 of FERRO's own registry.
+
+What the answer is worth depends on the entries, which are not all precise:
+
+- A vulnerability nobody described yet, or not in OSV, is not found; nor is one of a
+  library copied into a package, or of the packages a language installs (npm, pip).
+- When a project keeps old branches and an entry names only the correction of the newest,
+  the old branch (`python@3.12`) is listed even if it was corrected too.
+- Entries that name commits only are not compared; `not_compared` counts them.
+- What a patch of the Homebrew formula corrects is left out, when the formula says so
+  (`patched` in `--json`).
+- Reports of robots (OSS-Fuzz) that nobody confirmed are listed apart, and do not change
+  the exit code.
+
 ## `ferro verify [package]... [--package <name>] [--deep]`
 
 The proof of what is installed and of its state, for every package or those named:
@@ -999,6 +1061,7 @@ ferro config path
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
 | `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
+| `security.advisories` | `https://api.osv.dev` | The service `ferro audit --vulnerabilities` asks, HTTPS only |
 | `homebrew.enabled` | `true` | Install the packages of [Homebrew](../homebrew/README.md) too |
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |

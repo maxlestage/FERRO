@@ -187,7 +187,7 @@ impl Attestations {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecuritySettings {
     /// Use only signed registries (`ferro tap add --key`); the official one is part
@@ -195,6 +195,19 @@ pub struct SecuritySettings {
     pub require_signatures: bool,
     /// Build attestations of artifacts (GitHub, npm, PyPI; Sigstore).
     pub attestations: Attestations,
+    /// The service that knows the vulnerabilities (`ferro audit --vulnerabilities`):
+    /// OSV, or a mirror of it. Asked by that command alone.
+    pub advisories: String,
+}
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        SecuritySettings {
+            require_signatures: false,
+            attestations: Attestations::default(),
+            advisories: "https://api.osv.dev".to_owned(),
+        }
+    }
 }
 
 /// The packages of Homebrew.
@@ -255,7 +268,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 18] = [
+    pub const KEYS: [(&'static str, &'static str); 19] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -299,6 +312,10 @@ impl Config {
         (
             "security.attestations",
             "build attestations of artifacts: check (where published), required or off",
+        ),
+        (
+            "security.advisories",
+            "the service asked by `ferro audit --vulnerabilities`, and by it alone (an https address)",
         ),
         (
             "services.hardening",
@@ -393,6 +410,7 @@ impl Config {
             "build.readable" => self.build.readable.join(":"),
             "security.require_signatures" => self.security.require_signatures.to_string(),
             "security.attestations" => self.security.attestations.as_str().to_owned(),
+            "security.advisories" => self.security.advisories.clone(),
             "services.hardening" => match self.services.hardening {
                 ServiceHardening::Full => "full",
                 ServiceHardening::Basic => "basic",
@@ -529,7 +547,7 @@ impl Config {
                 }
                 self.homebrew.prefix = path.to_owned();
             }
-            "homebrew.api" | "homebrew.bottles" => {
+            "homebrew.api" | "homebrew.bottles" | "security.advisories" => {
                 let address = value.trim_end_matches('/');
                 // On this machine, a mirror may do without https (the downloader has
                 // the same rule).
@@ -539,11 +557,12 @@ impl Config {
                 if !accepted || address.contains(char::is_whitespace) {
                     return Err(invalid("an https address"));
                 }
-                if key == "homebrew.api" {
-                    self.homebrew.api = address.to_owned();
-                } else {
-                    self.homebrew.bottles = address.to_owned();
-                }
+                let setting = match key {
+                    "homebrew.api" => &mut self.homebrew.api,
+                    "homebrew.bottles" => &mut self.homebrew.bottles,
+                    _ => &mut self.security.advisories,
+                };
+                *setting = address.to_owned();
             }
             "ui.color" => {
                 self.ui.color = match value {
@@ -620,6 +639,7 @@ mod tests {
             ("homebrew.prefix", "/a/../b"),
             ("homebrew.api", "http://example.com"),
             ("homebrew.bottles", ""),
+            ("security.advisories", "http://example.com"),
             ("ui.color", "blue"),
         ] {
             assert!(

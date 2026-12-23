@@ -162,6 +162,6 @@ finished. After an upgrade, the previous version is kept: `ferro switch <package
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **`audit`, `watch`, `quarantine`, `snapshot`, `use`** are about the packages of FERRO's
-  own registries only.
+  own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is
   `ferro switch`.

@@ -1117,6 +1117,18 @@ impl Output {
         self.paint(BOLD, text)
     }
 
+    /// How severe a vulnerability is, in a column.
+    pub fn severity(&self, severity: Option<ferro_core::Severity>) -> String {
+        use ferro_core::Severity;
+        let word = severity.map_or("not rated", Severity::as_str);
+        let style = match severity {
+            Some(Severity::Critical | Severity::High) => RED,
+            Some(Severity::Medium) => YELLOW,
+            _ => DIM,
+        };
+        self.paint(style, &format!("{word:<9}"))
+    }
+
     /// What `ferro clean` would remove.
     pub fn clean_plan(&self, plan: &ferro_core::CleanPlan) {
         if plan.is_empty() {

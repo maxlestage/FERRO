@@ -100,6 +100,13 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   registry, the key that registry was signed with, its artifact and digest, built or
   not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,
   removed or added since, and packages whose registry is no longer trusted.
+- **Known vulnerabilities.** `ferro audit --vulnerabilities` lists those known of the
+  installed packages, FERRO's and Homebrew's, with the version that corrects them. It
+  asks [OSV](https://osv.dev), and only when it is run: the service is told the names of
+  the public projects of the packages, not the versions installed, and nothing of what
+  comes from your own registries, taps or files. What cannot be looked up is said not to
+  be checked, and a failure of the network is an error, never a good answer. See [the
+  command](../commands/README.md#ferro-audit---vulnerabilities-package).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
   package registry the project publishes to, or from elsewhere (`formula check`,
@@ -198,6 +205,12 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
   is compared with the database only: builds are not reproduced bit for bit.
+- **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does, and a third
+  of the most installed packages cannot be checked. It compares versions: it does not
+  know whether you use what is vulnerable, does not see libraries copied into a package,
+  and may list an old branch that was corrected too. The answers are not signed: they are
+  trusted as the HTTPS server they come from, are limited in size, and their control
+  characters are removed before they are shown.
 
 - **The first installation.** `install.sh` checks the SHA-256 of the binary it
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.

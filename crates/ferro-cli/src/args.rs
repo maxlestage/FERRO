@@ -369,6 +369,13 @@ pub enum Command {
         /// the cache, or downloaded): finds a change hidden in FERRO's database too
         #[arg(long)]
         deep: bool,
+        /// Instead, list the known vulnerabilities of what is installed, dependencies
+        /// and packages of Homebrew included. Asks OSV (https://osv.dev) about the public
+        /// projects of the packages: it is told their names, not the versions installed,
+        /// and nothing about packages of your own registries, taps or files. Exits with 3
+        /// when there are some
+        #[arg(long, conflicts_with = "deep")]
+        vulnerabilities: bool,
     },
     /// Watch the installed packages: report, as it happens, a file changed, gone or
     /// added, a command that leads elsewhere, a package installed, upgraded or

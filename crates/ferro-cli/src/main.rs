@@ -9,6 +9,7 @@ mod general;
 mod here;
 mod output;
 mod shell;
+mod vulns;
 
 use std::process::ExitCode;
 
@@ -1096,7 +1097,12 @@ fn own(
                 out.history(&history);
             }
         }
-        Command::Audit { packages, deep } => {
+        Command::Audit {
+            packages,
+            vulnerabilities: true,
+            ..
+        } => return vulns::run(ferro, packages, out),
+        Command::Audit { packages, deep, .. } => {
             let audits = if *deep {
                 ferro.audit_deep(packages, out)?
             } else {
