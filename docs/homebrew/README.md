@@ -29,9 +29,11 @@ both (`"source": "homebrew"` marks Homebrew's), and the other answers have a
 
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
-`deps`, `uses`, `autoremove`, `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`,
-`postinstall`, `services`, `bundle`, `tap`, `shellenv`, `--prefix`, `--cellar`,
-`--repository`, `--version`.
+`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `autoremove`,
+`cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
+`tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
+`--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
+`--json=v2`), for the scripts that read it.
 
 ## Where they go
 
@@ -119,7 +121,8 @@ is shown first and run only if you accept it, or with `--yes`.
   another source.
 - It does not work as root in a prefix that belongs to another user, and never runs
   `sudo` without showing the command.
-- It does not remove a package that others need, unless `--force` is given.
+- It does not remove a package that others need, unless `ferro uninstall --force` or
+  `ferro brew uninstall --ignore-dependencies` is given.
 
 ### If it is interrupted
 

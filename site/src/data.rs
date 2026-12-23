@@ -350,6 +350,7 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
         &[
             "ferro install wget",
             "ferro install homebrew/jq",
+            "ferro brew install --cask zed",
             "ferro brew status",
             "ferro upgrade",
             "ferro brew bundle",

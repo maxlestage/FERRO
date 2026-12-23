@@ -221,7 +221,7 @@ The four ideas the owner of the project kept in reserve, done in 0.38:
 
 | Phase | Content | State |
 |---|---|---|
-| 33. Homebrew | Every package of Homebrew installed with all it needs, and a Homebrew already there taken over without a problem | **Done (0.39)** for the compiled packages: the signed catalog verified, a prefix laid out as Homebrew's, paths rewritten in ELF and Mach-O programs, the steps after an installation carried out without Ruby, services, `Brewfile`, `ferro brew` with the words of `brew`; the general commands about both kinds; `ferro brew retire` and `restore`. 484 packages (the 200 most installed, with all they need) installed on Linux x86_64: no missing library in their 5,768 programs and libraries. In [detail](../homebrew/README.md), with what it does not do |
+| 33. Homebrew | Every package of Homebrew installed with all it needs, and a Homebrew already there taken over without a problem | **Done (0.39)** for the compiled packages, and for the applications and fonts (*casks*): the signed catalog verified, a prefix laid out as Homebrew's, paths rewritten in ELF and Mach-O programs, the steps after an installation carried out without Ruby, services, `Brewfile`, `ferro brew` with the words of `brew`; the general commands about both kinds; `ferro brew retire` and `restore`; casks put in place through the journal, vendors' own installers shown and accepted first; Homebrew's JSON for the scripts that read it. The parts for macOS are checked by tests with stand-ins for its tools, not yet by hand on a Mac. 484 packages (the 200 most installed, with all they need) installed on Linux x86_64: no missing library in their 5,768 programs and libraries. In [detail](../homebrew/README.md), with what it does not do |
 
 ## Measurements
 

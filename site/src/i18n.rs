@@ -526,7 +526,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "The packages of Homebrew",
-                "A name FERRO's registries do not have is looked for in the catalog of Homebrew: ferro install wget installs it with all it needs, without Homebrew or Ruby. The catalog is used only if Homebrew's signature on it is genuine, and each package only if its SHA-256 is the one published. On a machine that has Homebrew, ferro brew status shows its packages and nothing has to be installed again: ferro upgrade upgrades them with the others. ferro brew retire then puts Homebrew aside, and the brew command calls FERRO; ferro brew restore puts it back. ferro brew bundle reads a Brewfile.",
+                "A name FERRO's registries do not have is looked for in the catalog of Homebrew: ferro install wget installs it with all it needs, without Homebrew or Ruby. The catalog is used only if Homebrew's signature on it is genuine, and each package only if its SHA-256 is the one published. On a machine that has Homebrew, ferro brew status shows its packages and nothing has to be installed again: ferro upgrade upgrades them with the others. ferro brew retire then puts Homebrew aside, and the brew command calls FERRO; ferro brew restore puts it back. ferro brew bundle reads a Brewfile. ferro brew install --cask installs applications and fonts, where Homebrew puts them; a vendor's own installer runs only if you accept it.",
             ),
             (
                 "Remove",
@@ -886,7 +886,7 @@ pub const EN: Texts = Texts {
         (
             "33 · Homebrew",
             "Done",
-            "The packages of Homebrew with all they need, and a Homebrew already there taken over, without reinstalling.",
+            "The packages, applications and fonts of Homebrew with all they need, and a Homebrew already there taken over, without reinstalling.",
         ),
     ],
     platforms: Head {
@@ -1050,7 +1050,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Does FERRO replace Homebrew?",
-            "It can. FERRO installs the compiled packages of Homebrew without Homebrew, and takes over those already on your machine where they are. ferro brew retire puts Homebrew aside, ferro brew restore puts it back. The packages of third-party taps, programs in Ruby, stay with Homebrew. FERRO is an independent project, not affiliated with Homebrew.",
+            "It can. FERRO installs the compiled packages of Homebrew, its applications and its fonts without Homebrew, and takes over those already on your machine where they are. ferro brew retire puts Homebrew aside, ferro brew restore puts it back. The packages of third-party taps, programs in Ruby, stay with Homebrew. FERRO is an independent project, not affiliated with Homebrew.",
         ),
         (
             "Which systems does it run on?",
@@ -1700,7 +1700,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Les paquets de Homebrew",
-                "Un nom que les registres de FERRO n'ont pas est cherché dans le catalogue de Homebrew : ferro install wget l'installe avec tout ce qu'il lui faut, sans Homebrew ni Ruby. Le catalogue ne sert que si la signature de Homebrew est authentique, et chaque paquet que si son SHA-256 est celui publié. Sur une machine qui a Homebrew, ferro brew status montre ses paquets et rien n'est à réinstaller : ferro upgrade les met à niveau avec les autres. ferro brew retire met ensuite Homebrew de côté, et la commande brew appelle FERRO ; ferro brew restore le remet. ferro brew bundle lit un Brewfile.",
+                "Un nom que les registres de FERRO n'ont pas est cherché dans le catalogue de Homebrew : ferro install wget l'installe avec tout ce qu'il lui faut, sans Homebrew ni Ruby. Le catalogue ne sert que si la signature de Homebrew est authentique, et chaque paquet que si son SHA-256 est celui publié. Sur une machine qui a Homebrew, ferro brew status montre ses paquets et rien n'est à réinstaller : ferro upgrade les met à niveau avec les autres. ferro brew retire met ensuite Homebrew de côté, et la commande brew appelle FERRO ; ferro brew restore le remet. ferro brew bundle lit un Brewfile. ferro brew install --cask installe les applications et les polices, là où Homebrew les met ; l'installateur d'un éditeur ne se lance que si vous l'acceptez.",
             ),
             (
                 "Supprimer",
@@ -2063,7 +2063,7 @@ pub const FR: Texts = Texts {
         (
             "33 · Homebrew",
             "Fait",
-            "Les paquets de Homebrew avec tout ce qu'il leur faut, et la suite d'un Homebrew déjà là, sans rien réinstaller.",
+            "Les paquets, applications et polices de Homebrew avec tout ce qu'il leur faut, et la suite d'un Homebrew déjà là, sans rien réinstaller.",
         ),
     ],
     platforms: Head {
@@ -2236,7 +2236,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "FERRO remplace-t-il Homebrew ?",
-            "Il le peut. FERRO installe les paquets compilés de Homebrew sans Homebrew, et reprend ceux de votre machine là où ils sont. ferro brew retire met Homebrew de côté, ferro brew restore le remet. Les paquets des dépôts tiers, qui sont des programmes en Ruby, restent à Homebrew. FERRO est un projet indépendant, sans lien avec Homebrew.",
+            "Il le peut. FERRO installe les paquets compilés de Homebrew, ses applications et ses polices sans Homebrew, et reprend ceux de votre machine là où ils sont. ferro brew retire met Homebrew de côté, ferro brew restore le remet. Les paquets des dépôts tiers, qui sont des programmes en Ruby, restent à Homebrew. FERRO est un projet indépendant, sans lien avec Homebrew.",
         ),
         (
             "Sur quels systèmes fonctionne-t-il ?",
@@ -2882,7 +2882,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Los paquetes de Homebrew",
-                "Un nombre que los registros de FERRO no tienen se busca en el catálogo de Homebrew: ferro install wget lo instala con todo lo que necesita, sin Homebrew ni Ruby. El catálogo solo se usa si la firma de Homebrew es auténtica, y cada paquete solo si su SHA-256 es el publicado. En una máquina que tiene Homebrew, ferro brew status muestra sus paquetes y no hay que reinstalar nada: ferro upgrade los actualiza con los demás. ferro brew retire aparta después Homebrew, y el comando brew llama a FERRO; ferro brew restore lo devuelve. ferro brew bundle lee un Brewfile.",
+                "Un nombre que los registros de FERRO no tienen se busca en el catálogo de Homebrew: ferro install wget lo instala con todo lo que necesita, sin Homebrew ni Ruby. El catálogo solo se usa si la firma de Homebrew es auténtica, y cada paquete solo si su SHA-256 es el publicado. En una máquina que tiene Homebrew, ferro brew status muestra sus paquetes y no hay que reinstalar nada: ferro upgrade los actualiza con los demás. ferro brew retire aparta después Homebrew, y el comando brew llama a FERRO; ferro brew restore lo devuelve. ferro brew bundle lee un Brewfile. ferro brew install --cask instala aplicaciones y fuentes, donde Homebrew las pone; el instalador de un fabricante solo se ejecuta si lo aceptas.",
             ),
             (
                 "Eliminar",
@@ -3242,7 +3242,7 @@ pub const ES: Texts = Texts {
         (
             "33 · Homebrew",
             "Hecho",
-            "Los paquetes de Homebrew con todo lo que necesitan, y el relevo de un Homebrew ya presente, sin reinstalar nada.",
+            "Los paquetes, aplicaciones y fuentes de Homebrew con todo lo que necesitan, y el relevo de un Homebrew ya presente, sin reinstalar nada.",
         ),
     ],
     platforms: Head {
@@ -3412,7 +3412,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿FERRO sustituye a Homebrew?",
-            "Puede hacerlo. FERRO instala los paquetes compilados de Homebrew sin Homebrew, y toma los que ya están en tu máquina donde están. ferro brew retire aparta Homebrew, ferro brew restore lo devuelve. Los paquetes de repositorios de terceros, que son programas en Ruby, siguen siendo de Homebrew. FERRO es un proyecto independiente, sin relación con Homebrew.",
+            "Puede hacerlo. FERRO instala los paquetes compilados de Homebrew, sus aplicaciones y sus fuentes sin Homebrew, y toma los que ya están en tu máquina donde están. ferro brew retire aparta Homebrew, ferro brew restore lo devuelve. Los paquetes de repositorios de terceros, que son programas en Ruby, siguen siendo de Homebrew. FERRO es un proyecto independiente, sin relación con Homebrew.",
         ),
         (
             "¿En qué sistemas funciona?",

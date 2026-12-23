@@ -954,7 +954,26 @@ released, and the dependencies nothing would need any more. `--json` gives the p
 
 The packages of Homebrew alone, with the words of its own command, the `Brewfile`, and
 taking over from a Homebrew that is there: see
-[the packages of Homebrew](../homebrew/README.md).
+[the packages of Homebrew](../homebrew/README.md). `--cask` and `--formula` keep to the
+applications and fonts, or to the packages.
+
+```sh
+ferro brew install --cask zed      # an application or a font
+ferro brew deps --tree wget        # what needs what
+ferro brew missing                 # installed packages that lack something (exit code 1)
+ferro brew desc wget jq            # one line each
+ferro brew home wget               # the web page
+ferro brew info --json=v2 wget     # the document Homebrew's command prints
+```
+
+| JSON | What it is |
+|---|---|
+| `--json` | FERRO's own answer, as for every command |
+| `info --json=v1`, `info --json=v2` | The document of `brew info`, for scripts written for it (`--installed` for all) |
+| `outdated --json=v1`, `outdated --json=v2` | The document of `brew outdated` |
+
+Once Homebrew is retired, its `brew` command calls `ferro brew`, and a bare `--json` there
+answers as Homebrew does.
 
 ## `ferro config`
 
