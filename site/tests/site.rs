@@ -431,3 +431,17 @@ async fn the_app_is_installable() {
     let favicon = client.get("/icons/favicon.svg").await;
     assert_eq!(favicon.header("content-type"), Some("image/svg+xml"));
 }
+
+/// Only the legal notice names GitHub, which serves the site and must be named there.
+#[tokio::test]
+async fn no_page_sends_to_github() {
+    let client = client().await;
+    for route in Route::all() {
+        let path = route.path();
+        let page = client.get(&path).header("host", "example.com").await;
+        let html = page.text().replace("maxlestage.github.io", "");
+        assert!(!html.contains("github.com"), "{path}");
+        let named = html.to_lowercase().contains("github");
+        assert_eq!(named, route.page == Page::Legal, "{path}");
+    }
+}

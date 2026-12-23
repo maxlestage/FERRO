@@ -622,41 +622,6 @@ pub const BUNDLE_COMMANDS: [&str; 3] = [
     "ferro bundle sync --prune",
 ];
 
-/// The formula of ripgrep, as in the official registry (one `[[binary]]` shown of
-/// four): `(key, value)` lines, sections with an empty value.
-pub const FORMULA: [(&str, &str); 21] = [
-    ("schema", "1"),
-    ("[package]", ""),
-    ("name", "\"ripgrep\""),
-    ("version", "\"16.0.0\""),
-    (
-        "description",
-        "\"Recursively search directories for a regex pattern\"",
-    ),
-    ("homepage", "\"https://github.com/BurntSushi/ripgrep\""),
-    ("repository", "\"https://github.com/BurntSushi/ripgrep\""),
-    ("license", "\"Unlicense OR MIT\""),
-    ("[platform]", ""),
-    ("os", "[\"macos\", \"linux\"]"),
-    ("arch", "[\"x86_64\", \"aarch64\"]"),
-    ("[[binary]]", ""),
-    ("os", "\"linux\""),
-    ("arch", "\"x86_64\""),
-    (
-        "url",
-        "\"https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz\"",
-    ),
-    (
-        "sha256",
-        "\"54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0\"",
-    ),
-    ("strip_components", "1"),
-    ("[install]", ""),
-    ("bin", "[\"rg\"]"),
-    ("[test]", ""),
-    ("commands", "[\"rg --version\"]"),
-];
-
 /// What this site is built with: the other projects of the author, and egui for the
 /// interactive demo. Without an address, the name alone: its site is not online.
 pub const BUILT_WITH: [(&str, &str); 6] = [

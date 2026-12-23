@@ -570,7 +570,7 @@ fn formula(ctx: &Ctx) -> Element {
                                         .child(i())
                                         .child(i()),
                                 )
-                                .child(span().class("window__title").text("ripgrep.toml")),
+                                .child(span().class("window__title").text("go.toml")),
                         )
                         .child(
                             pre()

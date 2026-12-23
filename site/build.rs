@@ -38,8 +38,36 @@ fn main() {
         out.push_str(&entry);
     }
     out.push_str("];\n");
+    out.push_str(&shown(&formulas.join("go/go.toml")));
     let dest = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("catalog.rs");
     std::fs::write(dest, out).expect("the generated catalog");
+}
+
+/// The formula the home page shows, line by line, with the binary of Linux x86_64 only.
+fn shown(file: &Path) -> String {
+    let text = std::fs::read_to_string(file).expect("the formula the home page shows");
+    let mut sections: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line.starts_with('[') {
+            sections.push(Vec::new());
+        }
+        sections.last_mut().expect("a section").push(line);
+    }
+    sections.retain(|lines| {
+        let has = |line: &str| lines.contains(&line);
+        !has("[[binary]]") || (has("os = \"linux\"") && has("arch = \"x86_64\""))
+    });
+    let mut out = String::from(
+        "/// A formula of the official registry (one `[[binary]]` shown of four): `(key, value)`\n\
+         /// lines, sections with an empty value.\n\
+         pub const FORMULA: &[(&str, &str)] = &[\n",
+    );
+    for line in sections.concat() {
+        let (key, value) = line.split_once(" = ").unwrap_or((line, ""));
+        writeln!(out, "    ({key:?}, {value:?}),").unwrap();
+    }
+    out.push_str("];\n");
+    out
 }
 
 fn string(table: &toml::Table, key: &str) -> String {
