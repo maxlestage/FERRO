@@ -541,4 +541,6 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
 }
 
 #[cfg(test)]
+mod brewtests;
+#[cfg(test)]
 mod tests;
