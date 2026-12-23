@@ -36,7 +36,7 @@ use osv::{Known, Service};
 use project::{Project, modules, projects};
 
 pub use entry::Severity;
-pub use judge::{Because, Unknown};
+pub use judge::{Because, Sides, Unknown};
 
 /// Whose package it is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
@@ -152,6 +152,9 @@ pub struct Notice {
 pub struct Reason {
     pub id: String,
     pub because: Because,
+    /// Who says what, when the sources disagree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sides: Option<Sides>,
 }
 
 /// What was found about one installed package.
@@ -792,6 +795,7 @@ fn check(subject: Subject, known: &BTreeMap<Project, Known>) -> Checked {
         let judged = case.judge(&installed);
         let reason = |because| Reason {
             id: vulnerability.id(),
+            sides: (because == Because::Not(Unknown::Disagreement)).then(|| case.sides(&installed)),
             because,
         };
         match judged.verdict {

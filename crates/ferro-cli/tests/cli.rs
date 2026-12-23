@@ -2401,6 +2401,75 @@ fn what_is_known_of_vulnerabilities_only_in_part_is_said() {
     );
 }
 
+#[test]
+fn the_vulnerabilities_the_sources_disagree_on_are_named_when_they_are_few() {
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2026-1"}]}]}"#;
+    // The NIST gives the correction of the newest branch only, and Bitnami those of all.
+    let entry = |id: String, aliases: &[String], ranges: Value| {
+        serde_json::json!({ "id": id, "aliases": aliases, "affected": [{ "ranges": [{
+            "type": "GIT", "repo": "https://github.com/tukaani-project/xz",
+            "database_specific": { "extracted_events": ranges },
+        }]}] })
+    };
+    let range = |from: &str, to: &str| {
+        serde_json::json!({ "source": "CPE_RANGE",
+            "range": [{ "introduced": from }, { "fixed": to }] })
+    };
+    // With another one that it has, or not.
+    let audit = |count: usize, has_another: bool| {
+        let world = World::new();
+        world.server.serve("/v1/querybatch", batch);
+        let entries = (1..=count).flat_map(|n| {
+            let cve = format!("CVE-2026-{n}");
+            let all = serde_json::json!([range("0", "5.4.7"), range("5.5.0", "5.6.0")]);
+            [
+                entry(format!("BIT-xz-2026-{n}"), std::slice::from_ref(&cve), all),
+                entry(cve, &[], serde_json::json!([range("0", "5.8.1")])),
+            ]
+        });
+        let found = entry(
+            "CVE-2026-9".into(),
+            &[],
+            serde_json::json!([range("5.6.0", "5.6.2")]),
+        );
+        let vulns: Vec<Value> = entries.chain(has_another.then_some(found)).collect();
+        let answer = serde_json::json!({ "vulns": vulns });
+        world.server.serve("/v1/query", answer.to_string());
+        let printed = text(&vulnerabilities(&world, &["library"]).stdout);
+        let output = vulnerabilities(&world, &["library", "--json"]);
+        let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+        (printed, report["packages"][0]["undecided"].clone())
+    };
+    let (printed, undecided) = audit(3, true);
+    let expected =
+        "    not known: 3 of 4; their sources disagree on CVE-2026-1, CVE-2026-2, CVE-2026-3\n";
+    assert!(printed.contains(expected), "{printed}");
+    assert_eq!(
+        undecided[0],
+        serde_json::json!({
+            "id": "CVE-2026-1",
+            "because": { "not": "disagreement" },
+            "sides": {
+                "about": "5.6.0",
+                "affected": [{ "entry": "CVE-2026-1", "by": "nist",
+                    "range": { "from": "beginning", "until": { "fixed": "5.8.1" } } }],
+                "not_affected": [{ "entry": "BIT-xz-2026-1", "by": "bitnami",
+                    "range": { "from": { "at": "5.5.0" }, "until": { "fixed": "5.6.0" } } }],
+            },
+        })
+    );
+    let (printed, undecided) = audit(4, true);
+    let expected = "    not known: 4 of 5; their sources disagree on 4 of them\n";
+    assert!(printed.contains(expected), "{printed}");
+    assert_eq!(undecided.as_array().unwrap().len(), 4);
+    // A package of which nothing else is known is not checked, and it is told all the same.
+    for (count, which) in [(2, "CVE-2026-1, CVE-2026-2"), (4, "4 of the 4 known")] {
+        let (printed, _) = audit(count, false);
+        let start = "    among them, their sources disagree: library 5.6.0 (Homebrew) on";
+        assert!(printed.contains(&format!("{start} {which}\n")), "{printed}");
+    }
+}
+
 /// `ferro audit --vulnerabilities` for a user whose packages are in FERRO's directory,
 /// next to a Homebrew FERRO does not use: what the machine of this test has is another
 /// one, so the packages are named.

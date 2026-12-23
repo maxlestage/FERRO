@@ -5,9 +5,10 @@
 //! read. A version starts **unknown**, and leaves that state by a proof only, which the
 //! [`Judgement`] names:
 //!
-//! - **Affected**: an entry lists that very version, or a statement holds it. When a
-//!   stronger voice proves the contrary, it stays unknown, unless the one that accuses is
-//!   the project's own or an advisory.
+//! - **Affected**: an entry lists that very version, or a statement holds it. When
+//!   another source ends its range on the branch of the version, they disagree, and it
+//!   stays unknown: `--json` has what each says ([`Sides`]). Against the project, only the
+//!   project does that.
 //! - **Clear**, when all of this holds:
 //!   1. the project itself, or the advisory it published, gives a correction on the
 //!      branch of the version ([`Branches`]), and the version is that one or a later one
@@ -17,9 +18,9 @@
 //!      correction that is the proof;
 //!   3. all the entries about the vulnerability were understood.
 //!
-//! The NIST, Bitnami, the other advisories and the robots may accuse. They never clear,
-//! and none makes the wider range of another entry forgotten. "Up to 1.2" does not say
-//! that 1.3 corrects it. That a version is in no list says nothing: no entry says that
+//! The NIST, Bitnami, the other advisories and the robots may accuse. They never clear: at
+//! most, what they say makes the wider range of another one doubtful. "Up to 1.2" does not
+//! say that 1.3 corrects it. That a version is in no list says nothing: no entry says that
 //! its list is whole.
 
 use std::cmp::Ordering;
@@ -146,7 +147,7 @@ pub enum Unknown {
     ListOnly,
     /// Its corrections are commits: which versions have them is not said.
     CommitsOnly,
-    /// A part of it could not be read.
+    /// A part of it could not be read, or a source says both.
     NotRead,
     /// It gives the last version known to have it, not the one that corrects it.
     NoCorrection,
@@ -160,7 +161,7 @@ pub enum Unknown {
     Robots,
     /// The numbers may be those of something else.
     OtherNumbers,
-    /// A source accuses it, a better one does not.
+    /// A source accuses it, another one does not ([`Sides`]).
     Disagreement,
 }
 
@@ -186,6 +187,81 @@ impl Unknown {
 pub struct Judgement {
     pub verdict: Verdict,
     pub because: Because,
+}
+
+/// What the sources that disagree say.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct Sides {
+    /// The version they disagree on: the one installed, or the correction that would have
+    /// been the proof that it does not have the vulnerability.
+    pub about: String,
+    pub affected: Vec<Word>,
+    pub not_affected: Vec<Word>,
+}
+
+/// What a source says of a version.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct Word {
+    pub entry: String,
+    pub by: WhoSays,
+    /// The range it gives. None when its list has that very version.
+    pub range: Option<Range>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct Range {
+    pub from: Start,
+    pub until: End,
+}
+
+/// Who says it, by the name a person knows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhoSays {
+    Project,
+    Advisory,
+    Nist,
+    Bitnami,
+    /// The text of the entry, as the service read it.
+    Text,
+    /// The list of versions of the entry, made by the service or by who wrote it.
+    List,
+}
+
+impl Sides {
+    fn is_of_one_source(&self) -> bool {
+        let mut words = self.affected.iter().chain(&self.not_affected);
+        let source = |word: &Word| (word.entry.clone(), word.by);
+        let first = words.next().map(source);
+        words.all(|word| Some(source(word)) == first)
+    }
+}
+
+impl Word {
+    fn listed(entry: &Entry) -> Word {
+        Word {
+            entry: entry.id.clone(),
+            by: WhoSays::List,
+            range: None,
+        }
+    }
+
+    fn of(entry: &Entry, statement: &Statement) -> Word {
+        Word {
+            entry: entry.id.clone(),
+            by: match statement.voice {
+                Voice::Project => WhoSays::Project,
+                Voice::Advisory => WhoSays::Advisory,
+                Voice::Nvd if entry.id.starts_with("BIT-") => WhoSays::Bitnami,
+                Voice::Nvd => WhoSays::Nist,
+                Voice::Text => WhoSays::Text,
+            },
+            range: Some(Range {
+                from: statement.from.clone(),
+                until: statement.until.clone(),
+            }),
+        }
+    }
 }
 
 fn unknown(why: Unknown) -> Judgement {
@@ -495,6 +571,16 @@ impl<'a> Case<'a> {
     }
 
     pub fn judge(&self, version: &str) -> Judgement {
+        let judged = self.weigh(version);
+        // One alone does not disagree: it says something that is not understood.
+        let is_disagreement = judged.because == Because::Not(Unknown::Disagreement);
+        if is_disagreement && self.sides(version).is_of_one_source() {
+            return unknown(Unknown::NotRead);
+        }
+        judged
+    }
+
+    fn weigh(&self, version: &str) -> Judgement {
         let mut robot = false;
         for entry in &self.entries {
             if entry.lists(version) {
@@ -509,7 +595,8 @@ impl<'a> Case<'a> {
         }
         if let Some(accuser) = self.accuser(version) {
             if self.is_doubted(accuser, version) {
-                return unknown(Unknown::Disagreement);
+                let why = self.against(version, Voice::Text);
+                return unknown(why.unwrap_or(Unknown::Disagreement));
             }
             return Judgement {
                 verdict: Verdict::Affected,
@@ -521,6 +608,10 @@ impl<'a> Case<'a> {
                 verdict: Verdict::Doubtful,
                 because: Because::Listed,
             };
+        }
+        // Held by a range that `accuser` does not believe.
+        if self.against(version, Voice::Text) == Some(Unknown::Disagreement) {
+            return unknown(Unknown::Disagreement);
         }
         match self.clears(version) {
             Ok(because) => Judgement {
@@ -549,11 +640,19 @@ impl<'a> Case<'a> {
         let knows_better = |s: &Statement| match s.place(version) {
             Place::Before => {
                 let is_said = accuser.from != Start::Unsaid;
-                !is_own
-                    && (!is_said || (is_all && s.voice == Voice::Project))
-                    && s.start().is_some_and(is_in_it)
+                // "From 17.0.6 on, and from 29.0.6 on": the first has other numbers.
+                let are_endless = s.until == End::Never && accuser.until == End::Never;
+                (are_endless && s.voice >= accuser.voice)
+                    || !is_own
+                        && (!is_said || (is_all && s.voice == Voice::Project))
+                        && s.start().is_some_and(is_in_it)
             }
-            Place::Corrected | Place::AfterLast => accuser.until == End::Never,
+            // One that ends before it starts is another range: "before 29.0, and from
+            // 29.0.6 on".
+            Place::Corrected | Place::AfterLast => {
+                let starts_before = |end| accuser.start().is_none_or(|start| is_before(start, end));
+                accuser.until == End::Never && s.until.version().is_some_and(starts_before)
+            }
             _ => false,
         };
         let mut others = self.about(version, least).filter(|s| !s.is_one());
@@ -563,7 +662,11 @@ impl<'a> Case<'a> {
             || accuser.voice < Voice::Advisory
                 && [Voice::Nvd, Voice::Advisory, Voice::Project]
                     .into_iter()
-                    .any(|voice| voice > accuser.voice && self.proof(version, voice, voice).is_ok())
+                    .any(|voice| {
+                        voice > accuser.voice
+                            && self.against(version, voice).is_none()
+                            && self.proof(version, voice, voice).is_ok()
+                    })
     }
 
     fn statements(&self, least: Voice) -> impl Iterator<Item = &'a Statement> + Clone {
@@ -588,45 +691,156 @@ impl<'a> Case<'a> {
         })
     }
 
-    /// The statement that holds `version`, of the strongest voice.
-    fn accuser(&self, version: &str) -> Option<&'a Statement> {
-        let same_branch = |other: &str| self.branches.same(version, other);
-        let has_ended = |s: &Statement| {
-            let has_passed = matches!(s.place(version), Place::Corrected | Place::AfterLast);
-            has_passed && !s.is_one() && s.until.version().is_some_and(same_branch)
-        };
-        let by_project = self.about(version, Voice::Project).any(has_ended);
-        // "All before 10.1.6", next to "all before 9.0.72": the first may not be said of
-        // 9.0.125, whose branch has an end of its own. The same entry must say both, or
-        // the project: another one never makes it forgotten. And the range must end in
-        // another branch: of two ends of the same, the last one counts. It does not
-        // accuse then, and `proof` does not forget it: the version stays unknown.
-        let is_wide = |s: &Statement| {
-            s.start().is_none_or(|start| !same_branch(start))
-                && s.until.version().is_some_and(|end| !same_branch(end))
-        };
-        let accusers = self.entries.iter().flat_map(|entry| {
-            let about = entry.statements.iter().filter(|s| s.is_about(version));
-            // The strongest voice of this entry that has an end there.
-            let ended = about.clone().filter(|s| has_ended(s));
-            let ended = ended.map(|s| s.voice).max();
-            about
-                .filter(|s| matches!(s.place(version), Place::Inside))
-                .filter(move |s| {
-                    let is_ended = by_project || ended.is_some_and(|voice| voice >= s.voice);
-                    !(is_ended && is_wide(s))
-                })
-        });
-        accusers.max_by_key(|s| (s.from != Start::Unsaid && s.until != End::Never, s.voice))
+    /// Whether a range has its end on the branch of `version`, and `version` is past it.
+    fn has_ended(&self, statement: &Statement, version: &str) -> bool {
+        let place = statement.place(version);
+        let end = statement.until.version();
+        matches!(place, Place::Corrected | Place::AfterLast)
+            && !statement.is_one()
+            && end.is_some_and(|end| self.branches.same(version, end))
     }
 
-    /// Whether anything in the entries has `version`: a list, whatever it is of, or a
-    /// range, whoever gives it.
-    fn is_accused(&self, version: &str) -> bool {
+    /// Whether a range that holds `version` comes from before its branch, and goes on after
+    /// it: "all before 10.1.6", for 9.0.125.
+    fn is_wide(&self, statement: &Statement, version: &str) -> bool {
+        let is_apart = |bound: &str| !self.branches.same(version, bound);
+        statement.start().is_none_or(is_apart) && statement.until.version().is_some_and(is_apart)
+    }
+
+    /// Whether a range is all that comes before the one of the project: "before 11.6.0",
+    /// where the project says "from 11.6.0 to 11.6.14". The NIST has entries with the
+    /// versions that do not have it in place of those that do.
+    fn is_inverted(&self, statement: &Statement) -> bool {
+        let End::Fixed(fixed) = &statement.until else {
+            return false;
+        };
+        let mut own = self.about(fixed, Voice::Project);
+        statement.voice < Voice::Project
+            && statement.start().is_none()
+            && own.any(|s| s.start().is_some_and(|start| same(start, fixed)) && !s.is_one())
+    }
+
+    /// The statement that accuses `version`, of the strongest voice.
+    fn accuser(&self, version: &str) -> Option<&'a Statement> {
+        let is_ended = |least| {
+            let mut about = self.about(version, least);
+            about.any(|s| self.has_ended(s, version))
+        };
+        let (by_project, by_any) = (is_ended(Voice::Project), is_ended(Voice::Text));
+        // "All before 10.1.6", next to "all before 9.0.72": the first may not be said of
+        // 9.0.125, whose branch has an end of its own. What the project says, only the
+        // project corrects so. And the range must end in another branch: of two ends of
+        // the same, the last one counts. It does not accuse then, and is not forgotten:
+        // see `against`.
+        let accusers = self.about(version, Voice::Text).filter(|s| {
+            let is_ended = by_project || (by_any && s.voice < Voice::Project);
+            matches!(s.place(version), Place::Inside)
+                && !(is_ended && self.is_wide(s, version))
+                && !self.is_inverted(s)
+        });
+        let key = |s: &Statement| (s.from != Start::Unsaid && s.until != End::Never, s.voice);
+        let start = |s: &'a Statement| s.start().unwrap_or_default();
+        // Then the nearest start.
+        accusers.max_by(|a, b| {
+            let nearest = || version::compare(start(a), start(b));
+            key(a).cmp(&key(b)).then_with(nearest)
+        })
+    }
+
+    /// The ranges of an entry that hold `version`, of those at least as strong as `least`,
+    /// with whether the same source also ends one on the branch of `version`: "8.0.35 and
+    /// prior, and 8.2.0 and prior" does not say that 8.0.46 has it, nor disagrees with
+    /// itself; nor does "corrected in 28.5, and never from 17.0 on".
+    fn holding<'e>(
+        &'e self,
+        entry: &'e Entry,
+        version: &'e str,
+        least: Voice,
+    ) -> impl Iterator<Item = (&'e Statement, bool)> {
+        let about = entry.statements.iter();
+        let about = about.filter(move |s| s.voice >= least && s.is_about(version));
+        let ends = about.clone().filter(|s| self.has_ended(s, version));
+        let ended: Vec<Voice> = ends.map(|s| s.voice).collect();
+        about
+            .filter(|s| matches!(s.place(version), Place::Inside))
+            .map(move |s| {
+                let goes_on = s.until == End::Never || self.is_wide(s, version);
+                (s, goes_on && ended.contains(&s.voice))
+            })
+    }
+
+    /// What the ranges that hold `version` are against its being clear: another source
+    /// says it, or the same one says both.
+    fn against(&self, version: &str, least: Voice) -> Option<Unknown> {
+        let entries = self.entries.iter();
+        let mut holding = entries.flat_map(|entry| self.holding(entry, version, least));
+        let (_, is_of_both) = holding.next()?;
+        Some(if is_of_both && holding.all(|(_, both)| both) {
+            Unknown::NotRead
+        } else {
+            Unknown::Disagreement
+        })
+    }
+
+    /// What each source says, when they disagree about `version`.
+    pub fn sides(&self, version: &str) -> Sides {
+        let is_accused = self.against(version, Voice::Text) == Some(Unknown::Disagreement);
+        let about = match self.proof(version, Voice::Project, Voice::Text) {
+            // Nobody accuses the version: it is its correction.
+            Ok(Because::CorrectedIn(fixed)) if !is_accused => fixed,
+            _ => version.to_owned(),
+        };
+        let is_of = |bound: Option<&str>| bound.is_some_and(|b| self.branches.same(&about, b));
+        let mut affected = Vec::new();
+        // With whether it is said of the branch of the version.
+        let mut others: Vec<(bool, Word)> = Vec::new();
+        for entry in &self.entries {
+            if entry.lists(&about) || entry.may_list(&about) {
+                affected.push(Word::listed(entry));
+            }
+            let holding = self.holding(entry, &about, Voice::Text);
+            let holding = holding.filter(|(_, is_of_both)| !is_of_both);
+            affected.extend(holding.map(|(statement, _)| Word::of(entry, statement)));
+            for statement in entry.statements.iter().filter(|s| s.is_about(&about)) {
+                let word = || Word::of(entry, statement);
+                match statement.place(&about) {
+                    Place::Inside | Place::Unsure(_) => {}
+                    _ if statement.is_one() => {}
+                    Place::Before => others.push((is_of(statement.start()), word())),
+                    Place::Corrected | Place::AfterLast => {
+                        others.push((is_of(statement.until.version()), word()));
+                    }
+                }
+            }
+        }
+        // What is said of other branches matters only when nothing is said of this one.
+        if others.iter().any(|(is_own, _)| *is_own) {
+            others.retain(|(is_own, _)| *is_own);
+        }
+        let mut not_affected: Vec<Word> = others.into_iter().map(|(_, word)| word).collect();
+        for words in [&mut affected, &mut not_affected] {
+            let mut seen: Vec<Word> = Vec::new();
+            words.retain(|word| {
+                let is_new = !seen.contains(word);
+                seen.extend(is_new.then(|| word.clone()));
+                is_new
+            });
+        }
+        Sides {
+            about,
+            affected,
+            not_affected,
+        }
+    }
+
+    /// What is against `version`, a correction: a list, whatever it is of, or a range,
+    /// whoever gives it.
+    fn is_accused(&self, version: &str) -> Option<Unknown> {
         let mut lists = self.entries.iter();
-        let mut ranges = self.about(version, Voice::Text);
-        lists.any(|entry| entry.lists(version) || entry.may_list(version))
-            || ranges.any(|s| matches!(s.place(version), Place::Inside))
+        if lists.any(|entry| entry.lists(version) || entry.may_list(version)) {
+            return Some(Unknown::Disagreement);
+        }
+        self.against(version, Voice::Text)
     }
 
     /// The proof that `version` does not have it; or why there is none.
@@ -641,9 +855,14 @@ impl<'a> Case<'a> {
         if gaps.any(|(_, gap)| *gap != Gap::Commit) {
             return Err(Unknown::NotRead);
         }
+        // What holds the version holds its correction too, and is seen below; but no rule is
+        // worth more than this one: nothing is clear that a source accuses.
+        if let Some(why) = self.against(version, Voice::Text) {
+            return Err(why);
+        }
         match &because {
-            Because::CorrectedIn(fixed) if self.is_accused(fixed) => {
-                return Err(Unknown::Disagreement);
+            Because::CorrectedIn(fixed) if let Some(why) = self.is_accused(fixed) => {
+                return Err(why);
             }
             Because::BeforeStart(_) if self.entries.iter().any(|entry| entry.vague) => {
                 return Err(Unknown::StartNotConfirmed);
@@ -666,8 +885,8 @@ impl<'a> Case<'a> {
     }
 
     /// The proof that `version` does not have it that those at least as strong as `by`
-    /// give, when nothing said by those at least as strong as `least` is against it; or
-    /// why there is none.
+    /// give, when nothing said by those at least as strong as `least` is against it, but
+    /// for the ranges that hold it (`against`); or why there is none.
     fn proof(&self, version: &str, by: Voice, least: Voice) -> Result<Because, Unknown> {
         let Some(strongest) = self.about(version, least).map(|s| s.voice).max() else {
             if self.statements(least).any(|s| s.of <= Of::Untied) {
@@ -750,9 +969,8 @@ impl<'a> Case<'a> {
                     }
                 }
                 Place::Corrected if !has_proof => return Err(Unknown::OtherBranches),
-                Place::Corrected => {}
-                // Which `accuser` let through: it is a word against it all the same.
-                Place::Inside => return Err(Unknown::Disagreement),
+                // `against` tells of the second.
+                Place::Corrected | Place::Inside => {}
             }
         }
         let because = correction

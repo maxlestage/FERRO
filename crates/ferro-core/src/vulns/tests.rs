@@ -4,7 +4,7 @@
 use super::bounds::{Nothing, Range, Said, Stop, names, plain};
 use super::entry::{Entry, Raw, Reading, printable};
 use super::judge::{
-    Because, Branches, Case, End, Judgement, Of, Start, Statement, Unknown, Verdict, Voice,
+    Because, Branches, Case, End, Judgement, Of, Start, Statement, Unknown, Verdict, Voice, Word,
 };
 use super::project::{Project, modules, projects};
 use super::*;
@@ -1381,18 +1381,144 @@ fn a_start_inside_a_branch_is_the_word_of_the_project() {
     assert_eq!(verdict(&vague, "2.4.59"), UNKNOWN);
 }
 
+/// What [`JUDGED`] says of the vulnerability with these identifiers.
+fn these(ids: &[&str], name: &str, address: &str) -> Vec<Entry> {
+    let projects = projects(name, &[address]);
+    let all = projects.iter().flat_map(|p| entries(JUDGED, p));
+    let these: Vec<Entry> = all.filter(|e| ids.contains(&e.id.as_str())).collect();
+    assert_eq!(these.len(), ids.len(), "{ids:?}");
+    these
+}
+
+/// What each source says of `version`: `entry by until`.
+fn sides(entries: &[&Entry], version: &str) -> (String, Vec<String>, Vec<String>) {
+    let sides = Case::new(entries.to_vec(), Branches::of(entries)).sides(version);
+    let told = |words: Vec<Word>| {
+        let words = words.into_iter().map(|word| {
+            let until = word.range.map(|range| range.until);
+            let until = until.as_ref().and_then(End::version).unwrap_or("-");
+            format!("{} {:?} {until}", word.entry, word.by)
+        });
+        words.collect()
+    };
+    (sides.about, told(sides.affected), told(sides.not_affected))
+}
+
 #[test]
-fn bitnami_does_not_silence_a_wider_range() {
-    // nginx.org: "Vulnerable: 0.1.17-1.31.0". Bitnami starts at 1.24.0, and ends there.
-    let ids = ["CVE-2026-9256", "BIT-nginx-2026-9256"];
-    let nginx = projects("nginx", &[NGINX]);
-    let all: Vec<Entry> = nginx.iter().flat_map(|p| entries(JUDGED, p)).collect();
-    let these = all.iter().filter(|e| ids.contains(&e.id.as_str()));
-    let these = Vec::from_iter(these);
-    assert_eq!(these.len(), 2);
-    for version in ["1.18.0", "1.24.0", "1.26.3", "1.28.0"] {
-        assert_eq!(judge(&these, version).verdict, IN, "{version}");
+fn a_range_another_source_ends_on_the_branch_is_a_disagreement() {
+    // nginx.org: "Vulnerable: 0.1.17-1.31.0". Bitnami ends at 1.24.0, and the NIST does not.
+    let nginx = these(&["CVE-2026-9256", "BIT-nginx-2026-9256"], "nginx", NGINX);
+    let nginx = Vec::from_iter(&nginx);
+    for version in ["1.18.0", "1.26.3", "1.28.0"] {
+        assert_eq!(judge(&nginx, version).verdict, IN, "{version}");
     }
+    let judged = judge(&nginx, "1.24.0");
+    assert_eq!(judged.because, not(Unknown::Disagreement));
+    let (about, affected, others) = sides(&nginx, "1.24.0");
+    assert_eq!(about, "1.24.0");
+    assert_eq!(affected, ["CVE-2026-9256 Nist 1.30.2"]);
+    assert_eq!(others, ["BIT-nginx-2026-9256 Bitnami 1.24.0"]);
+
+    // The changelog of Python: corrected in 3.12.14. The NIST only has the correction of
+    // 3.13, Bitnami those of all the branches.
+    let cpython = "https://github.com/python/cpython";
+    let ids = ["CVE-2026-7210", "BIT-python-2026-7210"];
+    let python = these(&ids, "python@3.12", cpython);
+    let python = Vec::from_iter(&python);
+    for version in ["3.10.21", "3.12.13", "3.13.13", "3.14.5"] {
+        assert_eq!(judge(&python, version).verdict, IN, "{version}");
+    }
+    for version in ["3.10.22", "3.11.18", "3.12.14", "3.12.16"] {
+        let because = judge(&python, version).because;
+        assert_eq!(because, not(Unknown::Disagreement), "{version}");
+    }
+    // They agree there, and neither is the project.
+    let because = judge(&python, "3.13.18").because;
+    assert_eq!(because, not(Unknown::NotConfirmed));
+    // Here it is Bitnami that has the wider range, and the one that is right.
+    let ids = ["CVE-2025-12781", "BIT-python-2025-12781"];
+    let python = these(&ids, "python@3.13", cpython);
+    let python = Vec::from_iter(&python);
+    let judged = judge(&python, "3.13.18");
+    assert_eq!(judged.because, not(Unknown::Disagreement));
+    let (_, affected, others) = sides(&python, "3.13.18");
+    assert_eq!(affected, ["BIT-python-2025-12781 Bitnami 3.15.0"]);
+    assert_eq!(others, ["CVE-2025-12781 Nist 3.13.10"]);
+}
+
+#[test]
+fn the_word_of_the_project_decides_when_the_others_disagree() {
+    let range = |source: &str, from: &str, to: &str| json!({ "source": source, "range": [{ "introduced": from }, { "fixed": to }] });
+    let wide = |source| ranged(json!([range(source, "0", "3.13.14")]));
+    let ends = |source| {
+        let ranges = [("0", "3.12.14"), ("3.13.0", "3.13.14")];
+        ranged(json!(ranges.map(|(from, to)| range(source, from, to))))
+    };
+    let (project, nist) = ("AFFECTED_FIELD", "CPE_RANGE");
+    // The project has it, whoever says that it was corrected.
+    assert_eq!(judge(&[&wide(project), &ends(nist)], "3.12.16").verdict, IN);
+    // The project corrected it: nobody's range accuses it any more, nor is forgotten.
+    for (project, nist) in [(ends(project), wide(nist)), (ends(project), ends(nist))] {
+        let judged = judge(&[&project, &nist], "3.12.16");
+        let expected = match nist.statements.len() {
+            1 => not(Unknown::Disagreement),
+            _ => corrected("3.12.14"),
+        };
+        assert_eq!(judged.because, expected);
+    }
+    let (about, affected, others) = sides(&[&ends(project), &wide(nist)], "3.12.16");
+    assert_eq!(about, "3.12.16");
+    assert_eq!(affected, ["CVE-2026-1 Nist 3.13.14"]);
+    assert_eq!(others, ["CVE-2026-1 Project 3.12.14"]);
+    // One source that says both does not disagree with itself, and clears nothing.
+    let corrected = || range(project, "0", "3.12.14");
+    for more in [
+        range(project, "0", "3.13.14"),
+        range(project, "3.10.0", "*"),
+    ] {
+        let both = ranged(json!([corrected(), more, range(nist, "3.13.0", "3.13.14")]));
+        assert_eq!(judge(&[&both], "3.12.16").because, not(Unknown::NotRead));
+    }
+    // "From OTP 27.3.4.17 before 28.0, from 28.5.0.6 before 29.0, and from 29.0.6 onward",
+    // with the numbers of a part of OTP next to them ("from 17.0.6 onward").
+    let otp = these(&["CVE-2026-133565"], "erlang", OTP);
+    let otp = Vec::from_iter(&otp);
+    for (version, expected) in [
+        ("26.2.5.15", UNKNOWN),
+        ("27.3.4.20", IN),
+        ("28.0.3", UNKNOWN),
+        ("28.5.0.9", IN),
+        ("29.0.4", UNKNOWN),
+        ("29.0.6", IN),
+        ("29.2.1", IN),
+    ] {
+        let judged = judge(&otp, version);
+        assert_eq!(judged.verdict, expected, "{version}: {judged:?}");
+        assert_ne!(judged.because, not(Unknown::Disagreement), "{version}");
+    }
+    // Grafana: "11.6.0 (inclusive) to 11.6.14 (exclusive). 11.5 and below are not affected".
+    // The NIST has "before 11.6.0", and "from 11.6.14 to 12.0.0".
+    let address = "https://github.com/grafana/grafana";
+    let grafana = these(&["CVE-2026-27876"], "grafana", address);
+    let grafana = Vec::from_iter(&grafana);
+    assert_eq!(judge(&grafana, "11.6.13").verdict, IN);
+    for version in ["10.0.0", "11.6.20"] {
+        let because = judge(&grafana, version).because;
+        assert_eq!(because, not(Unknown::Disagreement), "{version}");
+    }
+    // "From 8.5.0 to 11.6.14", next to "from 11.6.14 to 11.6.14+security-04", is one range.
+    let since = ranged(json!([range(nist, "3.10.0", "3.13.0")]));
+    let build = ranged(json!([range(project, "3.13.0", "3.13.14")]));
+    assert_eq!(judge(&[&since, &build], "3.12.16").verdict, IN);
+    // One that ends in the middle of the range of the project only ends too early.
+    for from in ["0", "3.13.0"] {
+        let further = ranged(json!([range(project, from, "3.15.0")]));
+        assert_eq!(judge(&[&wide(nist), &further], "3.12.16").verdict, IN);
+    }
+    // One that ends in another branch says nothing of this one.
+    let other = ranged(json!([range(nist, "3.14.0", "3.14.6")]));
+    assert_eq!(judge(&[&wide(nist), &other], "3.12.16").verdict, IN);
+    assert_eq!(judge(&[&wide(nist), &ends(nist)], "3.12.13").verdict, IN);
 }
 
 #[test]
@@ -1447,6 +1573,10 @@ fn a_correction_that_is_accused_proves_nothing() {
         judge(&[&own, &list], "1.5.2").because,
         not(Unknown::Disagreement)
     );
+    let (about, affected, others) = sides(&[&own, &list], "1.5.2");
+    assert_eq!((about.as_str(), affected.len()), ("1.5", 1));
+    assert_eq!(affected, ["GHSA-a List -"]);
+    assert_eq!(others, ["CVE-2026-1 Project 1.5"]);
 }
 
 #[test]

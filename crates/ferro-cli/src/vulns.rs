@@ -162,10 +162,15 @@ fn unknown(package: &Checked) -> Option<String> {
     if package.not_compared > 0 {
         let (left, known) = (package.not_compared, package.known);
         parts.push(match main_reason(package) {
+            // Told below, with which ones.
+            Some((Unknown::Disagreement, _)) | None => format!("{left} of {known}"),
             Some((why, count)) if count == left => format!("{left} of {known}, {}", why.as_str()),
             Some((why, _)) => format!("{left} of {known}, mostly {}", why.as_str()),
-            None => format!("{left} of {known}"),
         });
+        parts.extend(disputed(package, "them").map(|which| {
+            let disagree = Unknown::Disagreement.as_str();
+            format!("{disagree} on {which}")
+        }));
     }
     if package.unreadable > 0 {
         let unreadable = package.unreadable;
@@ -185,6 +190,23 @@ fn unknown(package: &Checked) -> Option<String> {
         ));
     }
     (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// How many are named: a person can settle these, by reading a page of the project.
+const MOST_NAMED: usize = 3;
+
+/// Those the sources disagree on, by name when they are few, or else how many of `all`.
+fn disputed(package: &Checked, all: &str) -> Option<String> {
+    let undecided = package.undecided.iter();
+    let ids: Vec<&str> = undecided
+        .filter(|reason| reason.because == Because::Not(Unknown::Disagreement))
+        .map(|reason| reason.id.as_str())
+        .collect();
+    match ids.len() {
+        0 => None,
+        1..=MOST_NAMED => Some(ids.join(", ")),
+        count => Some(format!("{count} of {all}")),
+    }
 }
 
 /// The other packages of which something is not known, one line each: "nothing known"
@@ -237,7 +259,11 @@ fn main_reason(package: &Checked) -> Option<(Unknown, usize)> {
 fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
     let mut reasons: BTreeMap<NotChecked, Vec<String>> = BTreeMap::new();
     let mut not_asked: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut in_dispute = Vec::new();
     for package in packages {
+        let all = format!("the {} known", package.known);
+        let which = disputed(package, &all);
+        in_dispute.extend(which.map(|which| format!("{} on {which}", title(package))));
         for registry in &package.not_asked {
             let names = not_asked.entry(registry.clone()).or_default();
             names.push(package.name.clone());
@@ -256,6 +282,10 @@ fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
     for (reason, mut names) in reasons {
         names.dedup();
         out.line(&format!("    {}: {}", reason.as_str(), names.join(", ")));
+    }
+    for line in in_dispute {
+        let disagree = Unknown::Disagreement.as_str();
+        out.line(&format!("    among them, {disagree}: {line}"));
     }
     for (registry, mut names) in not_asked {
         names.dedup();
