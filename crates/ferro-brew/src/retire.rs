@@ -644,7 +644,7 @@ impl<'a> Journal<'a> {
         // Its name too must be on the disk, and that of its directory. Not every disk
         // can be asked this: then it is as good as it gets.
         for dir in path.ancestors().skip(1).take(2) {
-            let _ = File::open(dir).and_then(|dir| dir.sync_all());
+            let _ = ferro_platform::flush_alone([dir]);
         }
         Ok(Journal {
             path: path.to_path_buf(),
@@ -669,7 +669,7 @@ impl<'a> Journal<'a> {
         // On the disk before the move it announces, even if the machine stops.
         self.file
             .write_all(line.as_bytes())
-            .and_then(|()| self.file.sync_data())
+            .and_then(|()| ferro_platform::flush_file(&self.file))
             .map_err(failed("write", &self.path))
     }
 }

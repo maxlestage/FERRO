@@ -60,6 +60,8 @@ flowchart TD
     REG --> SEC
     FORMULA --> SEC
     CONFIG --> PLATFORM["ferro-platform"]
+    INST --> PLATFORM
+    BREW --> PLATFORM
     FORMULA --> MODEL["ferro-model"]
 ```
 
@@ -74,9 +76,9 @@ flowchart TD
     B --> C["Artifact: from the cache, or downloaded"]
     C --> D["Verify the SHA-256, then the build attestation where published"]
     D --> E["Extract into tmp/txn-N (staging)"]
-    E --> F["Validate: every declared command is there"]
+    E --> F["Validate: every declared command is there; write it all to the disk"]
     F --> G["Commit: move to packages/name/version, link into bin/"]
-    G --> H["Record in the database"]
+    G --> H["Record in the database, in one step"]
     H --> I["History: committed"]
     D -->|mismatch| X["Undo everything; history: failed"]
     E -->|unsafe archive| X
@@ -85,8 +87,33 @@ flowchart TD
 ```
 
 From the commit point on, each change registers how to undo it: the previous version
-moves aside instead of being deleted, links remember their old target. A failure
+stays until the new one is recorded, links remember their old target. A failure
 puts everything back, in reverse order.
+
+A process killed or a power cut runs nothing of that. The history opens its line before
+anything changes, and closes it last: a line still open names what was interrupted. The
+database says which version is installed, and the next command that changes something
+makes the files and the links be what it says, the state of before or the one of after.
+For that to be true after a power cut, the order in which things reach the disk counts,
+because the system writes names before contents: the files of a package are written
+before anything leads to them, and the names before the database changes. On Linux that
+is one request for the whole disk (`syncfs`), where it is known to write and to say what
+went wrong: ext4, XFS, Btrfs, from Linux 5.8 on. Everywhere else (FUSE, network disks,
+older systems), and once a disk said that something was not written, each file is asked:
+the one request does not say which file, nor whether it was one of FERRO. On macOS each
+file is asked, then the disk itself (`F_FULLFSYNC`, which SQLite is told to use for the
+steps that count). A disk that has no such request is taken as it is. An artifact of the
+cache is not written this way: its SHA-256 is checked each time it is
+used, and a damaged one is downloaded again.
+
+Putting things back in order never deletes the last copy of anything. If the files of a
+recorded version are not in their place, they are looked for wherever the operation, or
+an older FERRO, may have put them, and go back even if they changed since they were
+installed (`ferro verify` tells). If they are nowhere to be recognised, all that was
+found goes to `recovered/` and FERRO says so. What FERRO did not make (your links, a
+package Homebrew installed meanwhile, a stray file) stays. An operation that cannot be put
+right waits, whole, for the next command, and keeps none of the other packages from
+being changed.
 
 Every committed operation keeps a snapshot of what it changed. `ferro rollback`
 turns it into the opposite operation, run as an ordinary transaction.
@@ -109,6 +136,8 @@ possible.
 ├── registries/<name>/    formulas/<package>/*.toml (a link for a local registry)
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
+├── recovered/            what an interruption left and could not be put back (made when
+│                         needed; never removed by FERRO)
 ├── state/lock
 ├── state/projects        the ferro.toml files seen in use (an upgrade keeps their versions)
 └── config.toml

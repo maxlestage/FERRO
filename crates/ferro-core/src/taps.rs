@@ -462,6 +462,11 @@ impl Ferro {
             // one goes: there is always a whole registry in place.
             let previous = self.paths.tmp().join(format!("tap-{}-previous", tap.name));
             let _ = fs::remove_dir_all(&previous);
+            if ferro_platform::exchange(&staging, &destination).is_ok() {
+                let _ = fs::remove_dir_all(&staging);
+                self.db.touch_tap(&tap.name)?;
+                return Ok(read_registry(&destination).0.len());
+            }
             if destination.exists() {
                 fs::rename(&destination, &previous).map_err(|e| io("move", &destination, e))?;
             }
@@ -494,6 +499,11 @@ impl Ferro {
             TapKind::Embedded | TapKind::Local => Ok(()),
         }
         .and_then(|()| registry_root(&staging, source));
+        // On the disk before it is put in place: a power cut leaves no half registry.
+        let result = result.and_then(|root| {
+            ferro_platform::flush(&[&root], &[]).map_err(|e| io("write to the disk", &root, e))?;
+            Ok(root)
+        });
         match result {
             Ok(root) if root == staging => Ok(staging),
             // The registry is one level down (a GitHub archive): that level comes up.
