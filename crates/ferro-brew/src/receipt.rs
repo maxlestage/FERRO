@@ -1,6 +1,6 @@
 //! `INSTALL_RECEIPT.json`: what Homebrew writes in each package it installs. FERRO
 //! writes the same, so that either can take over from the other. What is not known
-//! here is kept as it was, in its order.
+//! here is kept as it was.
 
 use std::path::Path;
 
@@ -27,8 +27,20 @@ pub struct Origin<'a> {
     pub time: i64,
     /// `arm64` or `x86_64`.
     pub arch: &'a str,
-    /// What it needs, as installed: name, version with revision, asked for directly.
-    pub dependencies: Vec<(String, String, bool)>,
+    pub dependencies: Vec<Need>,
+}
+
+/// A package another one needs, as the catalog has it when that one is installed.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Need {
+    pub name: String,
+    /// With its revision.
+    pub version: String,
+    pub rebuild: u32,
+    /// See [`BrewFormula::compatibility`].
+    pub compatibility: u32,
+    /// Its formula names it itself.
+    pub direct: bool,
 }
 
 impl Receipt {
@@ -63,7 +75,7 @@ impl Receipt {
         put("built_as_bottle", json!(true));
         put("poured_from_bottle", json!(true));
         put("loaded_from_api", json!(true));
-        put("loaded_from_internal_api", json!(false));
+        put("loaded_from_internal_api", json!(true));
         put("installed_on_request", json!(origin.on_request));
         put("time", json!(origin.time));
         put("aliases", json!(formula.aliases));
@@ -89,15 +101,20 @@ impl Receipt {
         let dependencies: Vec<Value> = origin
             .dependencies
             .iter()
-            .map(|(name, version, direct)| {
-                let (base, revision) = crate::version::split(version);
-                json!({
-                    "full_name": name,
+            .map(|need| {
+                let (base, revision) = crate::version::split(&need.version);
+                let mut item = json!({
+                    "full_name": need.name,
                     "version": base,
                     "revision": revision,
-                    "pkg_version": version,
-                    "declared_directly": direct,
-                })
+                    "bottle_rebuild": need.rebuild,
+                    "pkg_version": need.version,
+                    "declared_directly": need.direct,
+                });
+                if need.compatibility > 0 {
+                    item["compatibility_version"] = json!(need.compatibility);
+                }
+                item
             })
             .collect();
         put("runtime_dependencies", Value::Array(dependencies));
@@ -210,6 +227,18 @@ impl Receipt {
             .unwrap_or(0)
     }
 
+    /// The [`BrewFormula::compatibility`] of the package `name` when this one was
+    /// installed. Homebrew notes it here, and not in the receipt of `name` itself.
+    pub fn compatibility_of(&self, name: &str) -> Option<u32> {
+        let needs = self.0.get("runtime_dependencies")?.as_array()?;
+        let need = needs.iter().find(|need| {
+            need.get("full_name")
+                .and_then(Value::as_str)
+                .is_some_and(|full| full.rsplit('/').next() == Some(name))
+        })?;
+        u32::try_from(need.get("compatibility_version")?.as_u64()?).ok()
+    }
+
     /// When it was installed, in seconds since 1970.
     pub fn time(&self) -> Option<i64> {
         self.0.get("time")?.as_i64()
@@ -291,7 +320,13 @@ mod tests {
                 on_request: true,
                 time: 12,
                 arch: "x86_64",
-                dependencies: vec![("oniguruma".into(), "6.9.10_2".into(), true)],
+                dependencies: vec![Need {
+                    name: "oniguruma".into(),
+                    version: "6.9.10_2".into(),
+                    rebuild: 1,
+                    compatibility: 4,
+                    direct: true,
+                }],
             },
         );
         let dir = TempDir::new("receipt-new");
@@ -303,6 +338,9 @@ mod tests {
         assert_eq!(value["source"]["versions"]["stable"], "1.8.2");
         assert_eq!(value["runtime_dependencies"][0]["revision"], 2);
         assert_eq!(value["runtime_dependencies"][0]["pkg_version"], "6.9.10_2");
+        assert_eq!(value["runtime_dependencies"][0]["bottle_rebuild"], 1);
+        assert_eq!(read.compatibility_of("oniguruma"), Some(4));
+        assert_eq!(read.compatibility_of("other"), None);
         assert_eq!(read.tap().as_deref(), Some("homebrew/core"));
         assert!(read.on_request());
         assert_eq!((read.version_scheme(), read.compatibility()), (1, 3));

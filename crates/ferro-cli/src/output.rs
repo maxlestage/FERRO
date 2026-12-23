@@ -19,6 +19,17 @@ const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
 
+/// Writes on the standard output. Whoever reads it may stop before the end (`| head`,
+/// `| grep -q`): the work goes on, and that is not an error.
+pub fn say(text: &str) {
+    let mut out = std::io::stdout().lock();
+    if let Err(error) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        eprintln!("error: the result cannot be written: {error}");
+    }
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub quiet: bool,
@@ -89,14 +100,14 @@ impl Output {
     /// A line of the result: shown unless JSON was asked for.
     pub fn line(&self, text: &str) {
         if !self.json {
-            println!("{text}");
+            say(&format!("{text}\n"));
         }
     }
 
     /// A line about what is going on: left out with `--quiet` and `--json`.
     pub fn note(&self, text: &str) {
         if !self.quiet && !self.json {
-            println!("{text}");
+            say(&format!("{text}\n"));
         }
     }
 
@@ -120,7 +131,7 @@ impl Output {
             return;
         }
         match serde_json::to_string_pretty(value) {
-            Ok(text) => println!("{text}"),
+            Ok(text) => say(&format!("{text}\n")),
             Err(error) => eprintln!("error: {error}"),
         }
     }
@@ -1294,15 +1305,12 @@ impl Progress for Output {
             return;
         }
         self.downloading = Some((package.to_owned(), tenth));
-        print!(
-            "\r  {:>5.1} / {:.1} MB",
+        say(&format!(
+            "\r  {:>5.1} / {:.1} MB{}",
             received as f64 / 1_048_576.0,
-            total as f64 / 1_048_576.0
-        );
-        if received >= total {
-            println!();
-        }
-        let _ = std::io::stdout().flush();
+            total as f64 / 1_048_576.0,
+            if received >= total { "\n" } else { "" }
+        ));
     }
 }
 

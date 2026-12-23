@@ -34,7 +34,7 @@ pub use cask::{CaskEntry, CaskSystem};
 pub use discover::Homebrew;
 pub use index::{CaskLookup, Hit, Index, Lookup};
 pub use prefix::{Installed, Keg, Prefix, valid_name, valid_version};
-pub use receipt::{Origin, Receipt};
+pub use receipt::{Need, Origin, Receipt};
 pub use survey::{Fate, Survey};
 pub use tag::Tag;
 

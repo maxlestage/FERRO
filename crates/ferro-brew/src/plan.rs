@@ -267,7 +267,9 @@ pub fn plan(
             let unsure: Vec<&str> = changed
                 .iter()
                 .filter(|f| {
-                    let before = installed.get(&f.name).map(|p| p.receipt.compatibility());
+                    let before = package.receipt.compatibility_of(&f.name);
+                    let before = before
+                        .or_else(|| installed.get(&f.name).map(|p| p.receipt.compatibility()));
                     f.compatibility == 0 || before != Some(f.compatibility)
                 })
                 .map(|f| f.name.as_str())
@@ -328,8 +330,12 @@ fn step(
         ));
     }
     let here = installed.get(&formula.name);
-    let named = asked.contains(&formula.name) && mode != Mode::Upgrade;
-    let on_request = named || here.is_some_and(|h| h.receipt.on_request());
+    // Upgraded or installed again, a dependency is still one: as with Homebrew.
+    let on_request = match here {
+        Some(here) if mode != Mode::Install => here.receipt.on_request(),
+        Some(here) if here.receipt.on_request() => true,
+        _ => asked.contains(&formula.name) && mode != Mode::Upgrade,
+    };
     let mut family = Vec::new();
     let mut linking = match here {
         // As it is: someone may have unlinked it.
@@ -402,7 +408,7 @@ mod tests {
     use ferro_testkit::TempDir;
 
     use super::*;
-    use crate::{Bottle, Catalog, Keg, Origin, Receipt, Retired};
+    use crate::{Bottle, Catalog, Keg, Need, Origin, Receipt, Retired};
 
     struct Machine {
         _dir: TempDir,
@@ -452,7 +458,14 @@ mod tests {
             let needs = formula.dependencies.iter();
             let origin = Origin {
                 on_request,
-                dependencies: needs.map(|n| (n.clone(), "1".to_owned(), true)).collect(),
+                dependencies: needs
+                    .map(|name| Need {
+                        name: name.clone(),
+                        version: "1".to_owned(),
+                        direct: true,
+                        ..Need::default()
+                    })
+                    .collect(),
                 ..Origin::default()
             };
             Receipt::poured(formula, &origin).write(&keg.path).unwrap();
@@ -513,6 +526,7 @@ mod tests {
         assert_eq!(plan.to_keep, ["data"]);
         let again = machine.plan(&["data"], Mode::Reinstall).unwrap();
         assert_eq!(steps(&again), ["data"]);
+        assert!(!again.steps[0].on_request);
 
         assert!(matches!(
             machine.plan(&["tool"], Mode::Upgrade),
@@ -566,6 +580,27 @@ mod tests {
         machine.pin(&tool);
         let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
         assert_eq!((steps(&plan).len(), plan.warnings.len()), (1, 0));
+
+        // Homebrew says it only in the receipt of what uses the library.
+        let origin = |compatibility| Origin {
+            on_request: true,
+            dependencies: vec![Need {
+                name: "library".to_owned(),
+                version: "1".to_owned(),
+                compatibility,
+                ..Need::default()
+            }],
+            ..Origin::default()
+        };
+        let old = machine.prefix.keg("library", "1").path;
+        let silent = Receipt::poured(&formula("library", "1", &[]), &Origin::default());
+        silent.write(&old).unwrap();
+        for (built_with, warnings) in [(3, 0), (2, 1)] {
+            let receipt = Receipt::poured(&formula("tool", "1", &["library"]), &origin(built_with));
+            receipt.write(&tool.path).unwrap();
+            let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
+            assert_eq!((steps(&plan).len(), plan.warnings.len()), (1, warnings));
+        }
     }
 
     #[test]

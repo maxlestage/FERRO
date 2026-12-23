@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use ferro_brew::{BrewError, Installed, Keg};
+use ferro_brew::{BrewError, Installed, Keg, Receipt};
 use ferro_installer::{Progress, Step};
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,18 @@ struct Record {
     /// Of its archive.
     sha256: String,
     url: String,
+    /// When it was put in place, as its receipt says.
+    #[serde(default)]
+    time: Option<i64>,
     files: BTreeMap<String, Mark>,
+}
+
+impl Record {
+    /// Whether it is about the package that is there, and not about one Homebrew has
+    /// since replaced by the same version (`brew reinstall`).
+    fn is_about(&self, receipt: &Receipt) -> bool {
+        self.time.is_none() || self.time == receipt.time()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,6 +119,7 @@ impl Ferro {
         let record = Record {
             sha256: sha256.to_owned(),
             url: url.to_owned(),
+            time: Receipt::read(&keg.path).and_then(|receipt| receipt.time()),
             files,
         };
         let directory = self.brew_records(&keg.name);
@@ -165,7 +177,8 @@ impl Ferro {
         let keg = &package.keg;
         let record: Option<Record> = std::fs::read(self.brew_records(&keg.name).join(&keg.version))
             .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok());
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .filter(|record: &Record| record.is_about(&package.receipt));
         let mut issues = Vec::new();
         let mut notes = Vec::new();
         let mut found = digests(&keg.path)?;
@@ -278,6 +291,27 @@ mod tests {
                 ("unexpected", "lib/d")
             ]
         );
+    }
+
+    #[test]
+    fn a_record_is_not_about_what_homebrew_put_there_since() {
+        let receipt = |time| {
+            let origin = ferro_brew::Origin {
+                time,
+                ..ferro_brew::Origin::default()
+            };
+            Receipt::poured(&ferro_brew::BrewFormula::default(), &origin)
+        };
+        let record = |time| Record {
+            sha256: String::new(),
+            url: String::new(),
+            time,
+            files: BTreeMap::new(),
+        };
+        assert!(record(Some(12)).is_about(&receipt(12)));
+        assert!(!record(Some(12)).is_about(&receipt(13)));
+        // Written before the time was.
+        assert!(record(None).is_about(&receipt(13)));
     }
 
     #[test]

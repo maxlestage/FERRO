@@ -77,7 +77,7 @@ pub struct Options {
 /// An archive whose destination is a directory of a prefix: `Cellar` in
 /// `Cellar/<name>/<version>`. Its links may lead to the shared directories of that
 /// prefix (`../../../opt/python/bin/python3`), it may have hard links, and its files
-/// keep their dates (Guile compares them).
+/// keep their dates (Guile compares them) and their permissions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct InPrefix {
     /// How many directories above the destination the prefix is.
@@ -362,11 +362,13 @@ impl Extractor {
     ) -> Result<(), ArchiveError> {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let path = self.prepare(relative)?;
-        // Executable or not: nothing else of the archive's permissions is kept.
-        let mode = if mode.is_some_and(|m| m & 0o111 != 0) {
-            0o755
-        } else {
-            0o644
+        let mode = match mode {
+            // As Homebrew leaves them: a configuration that holds a password (`redis.conf`)
+            // is only for its owner. What others could write, or run as someone else, is not.
+            Some(mode) if self.options.prefix.is_some() => mode & 0o755 | 0o400,
+            // Executable or not: nothing else of the archive's permissions is kept.
+            Some(mode) if mode & 0o111 != 0 => 0o755,
+            _ => 0o644,
         };
         let mut file = OpenOptions::new()
             .write(true)
@@ -975,6 +977,21 @@ mod tests {
         result.unwrap();
         assert_eq!(mode(&dir.path().join("out/setuid")), 0o755);
         assert_eq!(mode(&dir.path().join("out/writable")), 0o644);
+
+        let secret = Entry::File {
+            path: "secret".into(),
+            data: b"x".to_vec(),
+            mode: 0o600,
+        };
+        let options = Options {
+            prefix: Some(InPrefix { levels: 1 }),
+            ..Options::default()
+        };
+        let entries = [&entries[..], &[secret]].concat();
+        let (dir, result) = unpack(&tar_gz(&entries), ArchiveFormat::TarGz, &options);
+        result.unwrap();
+        let modes = ["setuid", "writable", "secret"].map(|f| mode(&dir.path().join("out").join(f)));
+        assert_eq!(modes, [0o755, 0o644, 0o600]);
     }
 
     #[test]

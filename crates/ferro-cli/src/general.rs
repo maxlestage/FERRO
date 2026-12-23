@@ -118,7 +118,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 let command = BrewCommand::Uninstall {
                     packages: theirs,
-                    force: *force,
+                    ignore_dependencies: *force,
+                    force: false,
                     zap: false,
                 };
                 brew::run(ferro, &command, &BrewKind::default(), out).map(drop)

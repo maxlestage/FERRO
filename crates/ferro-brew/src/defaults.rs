@@ -82,12 +82,8 @@ fn file(
     if untouched(prefix, keg, relative, target) {
         // The user may keep the file elsewhere, with a link to it here.
         let real = target.canonicalize().map_err(failed("read", target))?;
-        match replace(source, &real, journal) {
-            // On another disk it cannot be put aside, to be put back if the installation
-            // fails.
-            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
-            result => return result.map(|()| None).map_err(failed("write", target)),
-        }
+        replace(source, &real, journal).map_err(failed("write", target))?;
+        return Ok(None);
     }
     let mut name = target.as_os_str().to_owned();
     name.push(".default");
@@ -95,14 +91,7 @@ fn file(
     if same(&beside, &content) {
         return Ok(None);
     }
-    let written = match replace(source, &beside, journal) {
-        // Only a former default: it can be lost.
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            fs::remove_file(&beside).and_then(|()| copy_file(source, &beside))
-        }
-        result => result,
-    };
-    written.map_err(failed("write", &beside))?;
+    replace(source, &beside, journal).map_err(failed("write", &beside))?;
     Ok(Some(beside))
 }
 
@@ -250,7 +239,7 @@ mod tests {
         );
     }
 
-    /// `etc` may be a volume of its own: nothing there can be put aside.
+    /// `etc` may be a volume of its own: what is replaced there is put back all the same.
     #[test]
     fn a_configuration_on_another_disk_is_kept_too() {
         let dir = TempDir::new("brew-defaults-disk");
@@ -272,14 +261,20 @@ mod tests {
             let mut journal = Journal::new(dir.path().join("backup"));
             found.push(install(&prefix, &keg, &mut journal).map_err(|e| e.to_string()));
             write(etc.join("changed"), "mine");
+            if version == "3" {
+                assert!(journal.undo().is_empty());
+            } else {
+                journal.commit();
+            }
         }
         let read = |name: &str| fs::read_to_string(etc.join(name)).unwrap_or_default();
         let now = ["same", "same.default", "changed", "changed.default"].map(read);
         fs::remove_dir_all(&etc).unwrap();
         let file = |name: &str| prefix.root().join("etc").join(name);
-        let beside = vec![file("changed.default"), file("same.default")];
+        let beside = vec![file("changed.default")];
         assert_eq!(found, [Ok(Vec::new()), Ok(beside.clone()), Ok(beside)]);
-        assert_eq!(now, ["one", "three", "mine", "three"]);
+        // The third installation was undone.
+        assert_eq!(now, ["two", "", "mine", "two"]);
     }
 
     #[test]

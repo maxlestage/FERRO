@@ -46,7 +46,11 @@ impl Ferro {
     /// current directory.
     pub fn brewfile_path(file: Option<&Path>, global: bool) -> PathBuf {
         match file {
-            Some(file) => file.to_path_buf(),
+            // `--file=~/Brewfile`: the shell leaves it as it is.
+            Some(file) => match file.strip_prefix("~") {
+                Ok(rest) => crate::brew::home().join(rest),
+                Err(_) => file.to_path_buf(),
+            },
             None if global => {
                 let named = std::env::var_os("HOMEBREW_BUNDLE_FILE_GLOBAL");
                 named.map_or_else(|| crate::brew::home().join(".Brewfile"), PathBuf::from)

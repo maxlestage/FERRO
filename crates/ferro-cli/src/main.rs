@@ -652,7 +652,7 @@ fn own(
                     ));
                 } else {
                     out.line(&format!("# {}", file.display()));
-                    print!("{}", policy.to_toml());
+                    crate::output::say(&policy.to_toml());
                 }
             }
             PolicyCommand::Test { file } => {
@@ -1312,7 +1312,10 @@ fn watch(
         for event in &events {
             changed |= event.is_tampering();
             if out.json {
-                println!("{}", serde_json::to_string(event).unwrap_or_default());
+                crate::output::say(&format!(
+                    "{}\n",
+                    serde_json::to_string(event).unwrap_or_default()
+                ));
             } else {
                 let mut line = format!(
                     "{}  {:<14} {:<10} {}",
@@ -1440,7 +1443,7 @@ fn environment(
         }
         EnvCommand::Export { dir, format } => {
             let env = ferro.environment_in(&here(dir)?, &shell_path)?;
-            print!("{}", env.export(format));
+            crate::output::say(&env.export(format));
         }
         EnvCommand::Diff { dir, with } => {
             let env = ferro.environment_in(&here(dir)?, &shell_path)?;
@@ -1798,7 +1801,7 @@ fn snapshot(
         }
         SnapshotCommand::Show { name } => {
             let (_, bundle) = ferro.snapshot(name)?;
-            print!("{}", bundle.to_toml());
+            crate::output::say(&bundle.to_toml());
         }
         SnapshotCommand::Export {
             name,
@@ -1819,7 +1822,7 @@ fn snapshot(
                     })?;
                     out.done(name, &format!("written to {}", file.display()));
                 }
-                None => print!("{text}"),
+                None => crate::output::say(&text),
             }
         }
         SnapshotCommand::Remove { name } => {
@@ -2057,7 +2060,7 @@ fn profile(
         }
         ProfileCommand::Show { name } => {
             let bundle = ferro.profile(&profile_ref(name.as_deref())?)?;
-            print!("{}", bundle.to_toml());
+            crate::output::say(&bundle.to_toml());
         }
         ProfileCommand::Remove { name } => {
             let file = ferro.profile_remove(name)?;
@@ -2081,7 +2084,7 @@ fn bundle(
             let bundle = ferro.bundle_export()?;
             let text = bundle.to_toml();
             if file.as_os_str() == "-" {
-                print!("{text}");
+                crate::output::say(&text);
             } else {
                 std::fs::write(file, &text).map_err(|source| ferro_core::Error::Io {
                     action: "write",

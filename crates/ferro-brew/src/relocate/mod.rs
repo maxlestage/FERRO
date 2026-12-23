@@ -281,13 +281,22 @@ fn file(path: &Path, recipe: &Recipe) -> Result<bool, BrewError> {
     };
     replace(path, &new)?;
     if codesign {
-        // An Intel Mac refuses the signatures made here for larger files.
+        // An Intel Mac refuses the signatures made here for larger files. It is signed
+        // in place: most libraries cannot be written, even by their owner.
+        let mode = fs::metadata(path).map_err(failed("inspect", path))?;
+        let mode = mode.permissions().mode();
+        let allow = |mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                .map_err(failed("sign", path))
+        };
+        allow(mode | 0o200)?;
         let output = std::process::Command::new("/usr/bin/codesign")
             .args(["--sign", "-", "--force"])
             .arg("--preserve-metadata=entitlements,requirements,flags,runtime")
             .arg(path)
             .output()
             .map_err(|e| refused(format!("cannot sign it: {e}")))?;
+        allow(mode)?;
         if !output.status.success() {
             let said = String::from_utf8_lossy(&output.stderr);
             return Err(refused(format!("codesign: {}", said.trim())));

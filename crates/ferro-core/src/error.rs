@@ -10,7 +10,7 @@ pub enum Error {
         "the packages of Homebrew are turned off: `ferro config set homebrew.enabled true` turns them on"
     )]
     HomebrewDisabled,
-    #[error("{name} is needed by {}: remove them too, or use `--force`", needed_by.join(", "))]
+    #[error("{name} is needed by {}: remove them too, or use `ferro brew uninstall --ignore-dependencies`", needed_by.join(", "))]
     BrewNeeded {
         name: String,
         needed_by: Vec<String>,

@@ -151,7 +151,7 @@ pub fn hook_env(shell: Shell) {
     for note in &hook.notes {
         eprintln!("ferro: {note}");
     }
-    print!("{}", shell.commands(&hook));
+    crate::output::say(&shell.commands(&hook));
 }
 
 /// The first of `path` that holds the executable `program`; `program` itself when

@@ -1260,7 +1260,10 @@ pub enum BrewCommand {
         #[arg(required = true)]
         packages: Vec<String>,
         /// Remove even when other packages need it
-        #[arg(long, visible_alias = "ignore-dependencies")]
+        #[arg(long)]
+        ignore_dependencies: bool,
+        /// Every version goes, as always here, and one that is not there is no error
+        #[arg(short, long)]
         force: bool,
         /// Also put in the trash what an application wrote for you
         #[arg(long)]
@@ -1287,6 +1290,9 @@ pub enum BrewCommand {
         /// Show the versions
         #[arg(long)]
         versions: bool,
+        /// Only those held at their version
+        #[arg(long, conflicts_with = "packages")]
+        pinned: bool,
     },
     /// The installed packages nothing else needs
     Leaves,
@@ -1295,8 +1301,9 @@ pub enum BrewCommand {
     Info { package: String },
     /// Search the catalog of Homebrew
     Search { query: String },
-    /// List the packages that have a newer version
+    /// List the packages that have a newer version (exit code 1 when one of those named has)
     Outdated {
+        packages: Vec<String>,
         /// Also the applications that update themselves, or have no version
         #[arg(long)]
         greedy: bool,
@@ -1328,7 +1335,8 @@ pub enum BrewCommand {
     Link {
         packages: Vec<String>,
         /// Replace the files in the way (they are kept aside)
-        #[arg(long, visible_alias = "overwrite")]
+        // Scripts give both names at once.
+        #[arg(long, visible_alias = "overwrite", overrides_with = "force")]
         force: bool,
     },
     /// Take the commands and libraries of packages out of the prefix
@@ -1342,10 +1350,10 @@ pub enum BrewCommand {
         #[command(subcommand)]
         command: Option<BrewServicesCommand>,
     },
-    /// Where the packages are, or where one is (also `--prefix`)
-    Prefix { package: Option<String> },
-    /// Where the versions of the packages are, or of one (also `--cellar`)
-    Cellar { package: Option<String> },
+    /// Where the packages are, or where some are (also `--prefix`)
+    Prefix { packages: Vec<String> },
+    /// Where the versions of the packages are, or of some (also `--cellar`)
+    Cellar { packages: Vec<String> },
     /// Where Homebrew's own code is (also `--repository`)
     Repository,
     /// The version of the catalog of Homebrew, and of FERRO (also `--version`)

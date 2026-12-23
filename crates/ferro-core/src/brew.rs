@@ -19,7 +19,7 @@ use ferro_brew::service::{Manager, Service, State};
 use ferro_brew::steps::{self, Context};
 use ferro_brew::store::{Refreshed, Store};
 use ferro_brew::{
-    BrewError, BrewFormula, Fate, Hit, Index, Installed, Lookup, Origin, Prefix, Tag, survey,
+    BrewError, BrewFormula, Fate, Hit, Index, Installed, Lookup, Need, Origin, Prefix, Tag, survey,
 };
 use ferro_cache::ArtifactCache;
 use ferro_downloader::Downloader;
@@ -351,6 +351,14 @@ impl Ferro {
         })
     }
 
+    /// The name of a package given by any of its names, installed or not.
+    pub fn brew_name(&self, name: &str) -> Result<String, Error> {
+        match self.brew_installed(name)? {
+            Some(package) => Ok(package.keg.name),
+            None => Ok(self.brew_info(name)?.formula.name),
+        }
+    }
+
     fn brew_need(&self, name: &str) -> Result<Installed, Error> {
         self.brew_installed(name)?.ok_or_else(|| {
             BrewError::NotInstalled {
@@ -454,9 +462,19 @@ impl Ferro {
         let _alone = pour::lock(prefix)?;
         self.brew_recover(&place)?;
         let mut names: Vec<String> = plan.steps.iter().map(|s| s.formula.name.clone()).collect();
+        // What they need is locked too, as Homebrew does: its cleaning up, at the same
+        // moment, would find that nothing uses it and remove it.
+        let index = self.brew_known()?.ok_or(Error::NoHomebrew)?;
+        let needed = index.closure(&names)?.into_iter().map(|f| f.name);
+        let needed: Vec<String> = needed.filter(|n| !names.contains(n)).collect();
         names.extend(plan.steps.iter().flat_map(|s| s.unlink.iter().cloned()));
         names.extend(plan.to_keep.iter().cloned());
+        names.extend(needed.iter().cloned());
         let locks = survey::locked(prefix, &names)?;
+        if let Some(gone) = needed.iter().find(|n| prefix.installed(n).is_none()) {
+            let what = format!("{gone}, which is needed, has just been removed: try again");
+            return Err(BrewError::Refused(what).into());
+        }
         let staged = self.brew_stage(&place, plan, progress)?;
         let mut done = Vec::new();
         for (step, staged) in plan.steps.iter().zip(staged) {
@@ -535,9 +553,12 @@ impl Ferro {
                     time,
                     arch,
                     dependencies: needs
-                        .map(|d| {
-                            let direct = formula.dependencies.contains(&d.name);
-                            (d.name, d.version, direct)
+                        .map(|d| Need {
+                            direct: formula.dependencies.contains(&d.name),
+                            name: d.name,
+                            version: d.version,
+                            rebuild: d.rebuild,
+                            compatibility: d.compatibility,
                         })
                         .collect(),
                 },
@@ -813,6 +834,8 @@ impl Ferro {
             }
         }
         let going: Vec<String> = packages.iter().map(|p| p.keg.name.clone()).collect();
+        // Before looking at what needs them: Homebrew may be installing such a package.
+        let locks = survey::locked(&place.prefix, &going)?;
         if !force {
             let casks = self.cask_list()?;
             for name in &going {
@@ -828,7 +851,6 @@ impl Ferro {
                 }
             }
         }
-        let locks = survey::locked(&place.prefix, &going)?;
         let home = home();
         let manager = Manager::for_system(&place.prefix, &home);
         let index = self.brew_known()?;
@@ -1075,4 +1097,109 @@ pub(crate) fn today() -> String {
 
 pub(crate) fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_brew::{Bottle, Catalog};
+    use ferro_testkit::{Entry, TempDir, tar_gz};
+
+    use super::*;
+
+    /// A FERRO that knows `library` and `tool`, which needs it; their archives are in
+    /// its cache, as if they had been downloaded.
+    fn world(dir: &Path) -> (Ferro, Vec<BrewFormula>) {
+        let mut ferro = Ferro::open(ferro_config::Paths::at(dir.join("ferro"))).unwrap();
+        let prefix = dir.join("prefix").display().to_string();
+        ferro.set_config("homebrew.prefix", &prefix).unwrap();
+        let cache = ArtifactCache::new(ferro.paths.cache());
+        let formula = |name: &str, needs: &[&str]| {
+            let archive = dir.join("archive");
+            let script = Entry::bin(&format!("{name}/1.0/bin/{name}"), "#!/bin/sh\n");
+            std::fs::write(&archive, tar_gz(&[script])).unwrap();
+            let digest = ferro_security::hash_file(&archive).unwrap();
+            cache.store(&archive, &digest).unwrap();
+            BrewFormula {
+                name: name.to_owned(),
+                version: "1.0".to_owned(),
+                dependencies: needs.iter().map(|n| (*n).to_owned()).collect(),
+                bottle: Some(Bottle {
+                    sha256: digest.as_str().to_owned(),
+                    cellar: ":any".to_owned(),
+                    tag: None,
+                }),
+                ..BrewFormula::default()
+            }
+        };
+        let formulas = vec![formula("library", &[]), formula("tool", &["library"])];
+        let catalog = Catalog {
+            homebrew_version: "7.0.0".to_owned(),
+            formulas: formulas.clone(),
+            ..Catalog::default()
+        };
+        let tag = ferro.brew_tag().unwrap();
+        Index::write(&ferro.brew_store(&tag).index_file(), &catalog, &tag).unwrap();
+        (ferro, formulas)
+    }
+
+    fn plan(formula: &BrewFormula) -> Plan {
+        Plan {
+            steps: vec![plan::Step {
+                formula: formula.clone(),
+                replaces: None,
+                on_request: true,
+                linking: pour::Linking::Full,
+                unlink: Vec::new(),
+            }],
+            ..Plan::default()
+        }
+    }
+
+    #[test]
+    fn what_a_package_needs_cannot_go_while_it_is_installed() {
+        let dir = TempDir::new("core-brew-needs");
+        let (mut ferro, formulas) = world(dir.path());
+        let mut install = |formula| {
+            let done = ferro.brew_install(&plan(formula), false, &mut ferro_installer::Silent);
+            done.map(|done| done.len()).map_err(|e| e.to_string())
+        };
+        // Removed between the plan and now.
+        let error = install(&formulas[1]).unwrap_err();
+        assert!(error.starts_with("library, which is needed"), "{error}");
+        assert_eq!(install(&formulas[0]), Ok(1));
+
+        // Homebrew is removing it.
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        let homebrew = survey::locked(&prefix, &["library".to_owned()]).unwrap();
+        let error = install(&formulas[1]).unwrap_err();
+        assert!(error.contains("working on library"), "{error}");
+        drop(homebrew);
+        assert_eq!(install(&formulas[1]), Ok(1));
+        assert!(prefix.root().join("bin/tool").is_file());
+    }
+
+    #[test]
+    fn what_homebrew_installed_again_is_not_said_to_be_modified() {
+        let dir = TempDir::new("core-brew-again");
+        let (mut ferro, formulas) = world(dir.path());
+        let silent = &mut ferro_installer::Silent;
+        ferro
+            .brew_install(&plan(&formulas[0]), false, silent)
+            .unwrap();
+        let verdict = || {
+            let report = ferro.brew_verify(&[], false, &mut ferro_installer::Silent);
+            report.unwrap().packages[0].verdict
+        };
+        assert_eq!(verdict(), "verified");
+        let keg = Prefix::new(&dir.path().join("prefix")).keg("library", "1.0");
+        std::fs::write(keg.path.join("bin/library"), "#!/bin/dash\n").unwrap();
+        assert_eq!(verdict(), "modified");
+        let origin = Origin {
+            time: 12,
+            ..Origin::default()
+        };
+        let receipt = ferro_brew::Receipt::poured(&formulas[0], &origin);
+        receipt.write(&keg.path).unwrap();
+        assert_eq!(verdict(), "attention");
+    }
 }
