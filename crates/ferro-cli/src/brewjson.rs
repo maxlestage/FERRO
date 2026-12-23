@@ -5,7 +5,7 @@
 use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::version::{compare, split};
-use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Receipt, Retired};
+use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Lookup, Receipt, Retired};
 use ferro_core::{BrewOutdated, CaskOutdated, Error, Ferro, today};
 use serde_json::{Value, json};
 
@@ -19,8 +19,9 @@ pub fn info(
     kind: &BrewKind,
     version: &str,
 ) -> Result<Value, Error> {
+    let all = ferro.brew_list()?;
     let (packages, casks) = if names.is_empty() {
-        let packages = ferro.brew_list()?.into_iter().map(|p| p.keg.name);
+        let packages = all.iter().map(|p| p.keg.name.clone());
         let casks = ferro.cask_list()?.into_iter().map(|c| c.token);
         (
             packages.filter(|_| !kind.cask).collect(),
@@ -29,16 +30,22 @@ pub fn info(
     } else {
         cask::split(ferro, names, kind)?
     };
+    let index = ferro.brew_index()?;
     let outdated = ferro.brew_outdated()?;
     let mut formulae = Vec::new();
     for name in &packages {
-        let (formula, installed) = match ferro.brew_info(name) {
-            Ok(info) => (info.formula, info.installed),
+        let here = |name: &str| all.iter().find(|p| p.keg.name == name);
+        let (formula, installed) = match index.resolve(name)? {
+            Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => {
+                let installed = here(name).or_else(|| here(&formula.name));
+                (*formula, installed)
+            }
             // Of another source, or no longer published: what its receipt says.
-            Err(Error::Homebrew(e)) if matches!(*e, BrewError::Missing { .. }) => {
-                let Some(installed) = ferro.brew_installed(name)? else {
-                    return Err(missing(name));
-                };
+            Lookup::Cask(_) | Lookup::Unknown => {
+                let installed = here(name).ok_or_else(|| BrewError::Missing {
+                    name: name.clone(),
+                    needed_by: None,
+                })?;
                 let formula = BrewFormula {
                     name: installed.keg.name.clone(),
                     version: installed.keg.version.clone(),
@@ -46,10 +53,9 @@ pub fn info(
                 };
                 (formula, Some(installed))
             }
-            Err(error) => return Err(error),
         };
         let old = outdated.iter().any(|o| o.name == formula.name);
-        formulae.push(package(&formula, installed.as_ref(), old));
+        formulae.push(package(&formula, installed, old));
     }
     if version == "v1" {
         return Ok(formulae.into());
@@ -65,14 +71,6 @@ pub fn info(
         entries.push(application(&info.cask, info.installed.as_ref(), old));
     }
     Ok(json!({ "formulae": formulae, "casks": entries }))
-}
-
-fn missing(name: &str) -> Error {
-    let error = BrewError::Missing {
-        name: name.to_owned(),
-        needed_by: None,
-    };
-    error.into()
 }
 
 fn package(formula: &BrewFormula, installed: Option<&Installed>, outdated: bool) -> Value {
@@ -233,4 +231,77 @@ pub fn outdated(
         })
     });
     Ok(json!({ "formulae": formulae, "casks": casks.collect::<Vec<_>>() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use ferro_core::homebrew::{Keg, Origin};
+
+    use super::*;
+
+    #[test]
+    fn a_package_is_said_as_homebrew_does() {
+        let formula = BrewFormula {
+            name: "tool".to_owned(),
+            version: "1.2_3".to_owned(),
+            dependencies: vec!["library".to_owned()],
+            deprecated: Some(Retired {
+                date: "2026-01-01".to_owned(),
+                because: "is not maintained".to_owned(),
+                replacement: Some("other".to_owned()),
+            }),
+            disabled: Some(Retired {
+                date: "9999-01-01".to_owned(),
+                because: "is not maintained".to_owned(),
+                replacement: None,
+            }),
+            ..BrewFormula::default()
+        };
+        let origin = Origin {
+            time: 12,
+            ..Origin::default()
+        };
+        let installed = Installed {
+            keg: Keg {
+                name: "tool".to_owned(),
+                version: "1.2_2".to_owned(),
+                path: PathBuf::from("/nowhere/Cellar/tool/1.2_2"),
+            },
+            receipt: Receipt::poured(&formula, &origin),
+            linked: true,
+            pinned: None,
+            others: vec!["1.2_10".to_owned()],
+        };
+        let said = package(&formula, Some(&installed), true);
+        assert_eq!(said["versions"]["stable"], "1.2");
+        assert_eq!(
+            (&said["revision"], &said["tap"]),
+            (&json!(3), &json!("homebrew/core"))
+        );
+        // Every version there, oldest first.
+        assert_eq!(said["installed"][0]["version"], "1.2_2");
+        assert_eq!(said["installed"][0]["time"], 12);
+        assert_eq!(said["installed"][0]["installed_as_dependency"], true);
+        assert_eq!(said["installed"][1]["version"], "1.2_10");
+        assert_eq!(said["linked_keg"], "1.2_2");
+        assert_eq!(
+            (&said["outdated"], &said["pinned"]),
+            (&json!(true), &json!(false))
+        );
+        // Its last day is still to come.
+        assert_eq!(
+            (&said["deprecated"], &said["disabled"]),
+            (&json!(true), &json!(false))
+        );
+        assert_eq!(said["deprecation_replacement_formula"], "other");
+        assert_eq!(said["disable_date"], "9999-01-01");
+
+        let absent = package(&formula, None, false);
+        assert_eq!(
+            (&absent["installed"], &absent["linked_keg"]),
+            (&json!([]), &Value::Null)
+        );
+    }
 }

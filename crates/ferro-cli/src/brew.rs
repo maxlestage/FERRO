@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use ferro_core::homebrew::index::Hit;
+use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::plan::{Mode, Plan};
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
@@ -298,10 +298,10 @@ pub fn run(
         } => {
             let name = ferro.brew_info(package)?.formula.name;
             if out.json {
-                out.json(&tree_json(ferro, &name)?);
+                out.json(&tree_json(&ferro.brew_index()?, &name)?);
             } else {
                 out.line(&name);
-                show_tree(ferro, &name, "", out)?;
+                show_tree(&ferro.brew_index()?, &name, "", out)?;
             }
         }
         BrewCommand::Deps {
@@ -310,9 +310,10 @@ pub fn run(
         } => names(&ferro.brew_info(package)?.closure, out),
         BrewCommand::Deps { .. } => {
             let mut all = serde_json::Map::new();
+            let index = ferro.brew_index()?;
             for installed in ferro.brew_list()? {
+                let needs = needs(&index, &installed)?;
                 let name = installed.keg.name;
-                let needs = needs(ferro, &name)?;
                 out.line(&format!("{name}: {}", needs.join(" ")));
                 all.insert(name, json!(needs));
             }
@@ -320,13 +321,15 @@ pub fn run(
         }
         BrewCommand::Missing { packages } => {
             let mut found = serde_json::Map::new();
-            for installed in ferro.brew_list()? {
-                let name = installed.keg.name;
+            let index = ferro.brew_index()?;
+            let all = ferro.brew_list()?;
+            for installed in &all {
+                let name = installed.keg.name.clone();
                 if !packages.is_empty() && !packages.contains(&name) {
                     continue;
                 }
-                let mut missing = needs(ferro, &name)?;
-                missing.retain(|need| !matches!(ferro.brew_installed(need), Ok(Some(_))));
+                let mut missing = needs(&index, installed)?;
+                missing.retain(|need| !all.iter().any(|p| p.keg.name == *need));
                 if !missing.is_empty() {
                     out.line(&format!("{name}: {}", missing.join(" ")));
                     found.insert(name, json!(missing));
@@ -872,21 +875,20 @@ fn say_of_each(
 
 /// All that an installed package needs; as its receipt says when Homebrew no longer
 /// publishes it.
-fn needs(ferro: &Ferro, name: &str) -> Result<Vec<String>, Error> {
-    match ferro.brew_info(name) {
-        Ok(info) => Ok(info.closure),
-        Err(Error::Homebrew(e)) if matches!(*e, BrewError::Missing { .. }) => {
-            let installed = ferro.brew_installed(name)?;
-            Ok(installed
-                .map(|i| i.receipt.dependencies())
-                .unwrap_or_default())
+fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
+    let name = &installed.keg.name;
+    match index.closure(std::slice::from_ref(name)) {
+        Ok(all) => {
+            let all = all.into_iter().map(|f| f.name);
+            Ok(all.filter(|n| n != name).collect())
         }
-        Err(error) => Err(error),
+        Err(BrewError::Missing { .. }) => Ok(installed.receipt.dependencies()),
+        Err(error) => Err(error.into()),
     }
 }
 
-fn show_tree(ferro: &Ferro, name: &str, before: &str, out: &Output) -> Result<(), Error> {
-    let needed = ferro.brew_info(name)?.formula.dependencies;
+fn show_tree(index: &Index, name: &str, before: &str, out: &Output) -> Result<(), Error> {
+    let needed = index.get(name)?.map(|f| f.dependencies).unwrap_or_default();
     for (at, name) in needed.iter().enumerate() {
         let last = at + 1 == needed.len();
         out.line(&format!(
@@ -894,14 +896,14 @@ fn show_tree(ferro: &Ferro, name: &str, before: &str, out: &Output) -> Result<()
             if last { "└──" } else { "├──" }
         ));
         let before = format!("{before}{}", if last { "    " } else { "│   " });
-        show_tree(ferro, name, &before, out)?;
+        show_tree(index, name, &before, out)?;
     }
     Ok(())
 }
 
-fn tree_json(ferro: &Ferro, name: &str) -> Result<Value, Error> {
-    let needed = ferro.brew_info(name)?.formula.dependencies;
-    let needed = needed.iter().map(|name| tree_json(ferro, name));
+fn tree_json(index: &Index, name: &str) -> Result<Value, Error> {
+    let needed = index.get(name)?.map(|f| f.dependencies).unwrap_or_default();
+    let needed = needed.iter().map(|name| tree_json(index, name));
     Ok(json!({ "name": name, "dependencies": needed.collect::<Result<Vec<_>, _>>()? }))
 }
 
