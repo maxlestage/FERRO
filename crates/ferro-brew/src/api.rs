@@ -289,9 +289,34 @@ fn retired(value: Option<&Value>) -> Option<Retired> {
     let field = |name: &str| value.get(name).and_then(text);
     Some(Retired {
         date: field(":date").unwrap_or_default(),
-        because: field(":because").unwrap_or_default().replace('_', " "),
+        because: reason(&field(":because").unwrap_or_default()),
         replacement: field(":replacement_formula").or_else(|| field(":replacement_cask")),
     })
+}
+
+/// What follows "it" in a sentence, for the reasons Homebrew has a word for; the others
+/// are already written so.
+fn reason(published: &str) -> String {
+    match published {
+        "" => "is no longer kept there",
+        "checksum_mismatch" => "has a source that changed after its release",
+        "deprecated_upstream" => "is deprecated by its authors",
+        "discontinued" => "is discontinued",
+        "does_not_build" => "does not build",
+        "fails_gatekeeper_check" => "does not pass the Gatekeeper check of macOS",
+        "moved_to_mas" => "is now only on the Mac App Store",
+        "no_license" => "has no license",
+        "no_longer_available" => "is no longer available",
+        "no_longer_meets_criteria" => "no longer meets the criteria of Homebrew",
+        "repo_archived" => "has an archived source repository",
+        "repo_removed" => "has no source repository any more",
+        "unmaintained" => "is no longer maintained",
+        "unreachable" => "can no longer be reached",
+        "unsupported" => "is no longer supported by its authors",
+        "versioned_formula" => "is an old version",
+        other => return other.replace('_', " "),
+    }
+    .to_owned()
 }
 
 /// Why the other versions of a formula (`node@22`) are not linked.
