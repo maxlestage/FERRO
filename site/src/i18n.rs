@@ -1115,11 +1115,11 @@ pub const EN: Texts = Texts {
         },
         Legal {
             title: "Hosting",
-            text: "The site and the binaries of FERRO are served by Heroku (Salesforce, Inc., San Francisco, United States); a copy of the site, as static files, is served by GitHub Pages (GitHub, Inc., San Francisco, United States).",
+            text: "The site and the binaries of FERRO are served, as static files, by GitHub Pages (GitHub, Inc., San Francisco, United States); a copy of the installation script and of the binaries is served by Cloudflare R2 (Cloudflare, Inc., San Francisco, United States).",
         },
         Legal {
             title: "Personal data",
-            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the hosts may process technical data such as IP addresses in their logs to deliver the pages. Each download of FERRO from this site is counted: which archive, whether by the installation script or by ferro self update, and when; no address and no identifier is kept.",
+            text: "This site uses no cookies, no trackers and no audience measurement, and it has no form and no account. It loads nothing from third-party servers. As for any website, the hosts may process technical data such as IP addresses in their logs to deliver the pages. When the site runs on a server of its own rather than as static files, each download of FERRO is counted: which archive, whether by the installation script or by ferro self update, and when; no address and no identifier is kept.",
         },
         Legal {
             title: "Offline storage",
@@ -2306,11 +2306,11 @@ pub const FR: Texts = Texts {
         },
         Legal {
             title: "Hébergement",
-            text: "Le site et les binaires de FERRO sont servis par Heroku (Salesforce, Inc., San Francisco, États-Unis) ; une copie du site, sous forme de fichiers statiques, est servie par GitHub Pages (GitHub, Inc., San Francisco, États-Unis).",
+            text: "Le site et les binaires de FERRO sont servis, sous forme de fichiers statiques, par GitHub Pages (GitHub, Inc., San Francisco, États-Unis) ; une copie du script d'installation et des binaires est servie par Cloudflare R2 (Cloudflare, Inc., San Francisco, États-Unis).",
         },
         Legal {
             title: "Données personnelles",
-            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, les hébergeurs peuvent traiter des données techniques, telles que les adresses IP, dans leurs journaux pour délivrer les pages. Chaque téléchargement de FERRO depuis ce site est compté : quelle archive, par le script d'installation ou par ferro self update, et quand ; aucune adresse ni aucun identifiant n'est gardé.",
+            text: "Ce site n'utilise ni cookie, ni traceur, ni mesure d'audience, et ne comporte ni formulaire ni compte. Il ne charge rien depuis des serveurs tiers. Comme pour tout site web, les hébergeurs peuvent traiter des données techniques, telles que les adresses IP, dans leurs journaux pour délivrer les pages. Quand le site tourne sur son propre serveur et non en fichiers statiques, chaque téléchargement de FERRO est compté : quelle archive, par le script d'installation ou par ferro self update, et quand ; aucune adresse ni aucun identifiant n'est gardé.",
         },
         Legal {
             title: "Stockage hors ligne",
@@ -3482,11 +3482,11 @@ pub const ES: Texts = Texts {
         },
         Legal {
             title: "Alojamiento",
-            text: "El sitio y los binarios de FERRO los sirve Heroku (Salesforce, Inc., San Francisco, Estados Unidos); una copia del sitio, como archivos estáticos, la sirve GitHub Pages (GitHub, Inc., San Francisco, Estados Unidos).",
+            text: "El sitio y los binarios de FERRO los sirve, como archivos estáticos, GitHub Pages (GitHub, Inc., San Francisco, Estados Unidos); una copia del script de instalación y de los binarios la sirve Cloudflare R2 (Cloudflare, Inc., San Francisco, Estados Unidos).",
         },
         Legal {
             title: "Datos personales",
-            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los proveedores de alojamiento pueden tratar datos técnicos, como las direcciones IP, en sus registros de acceso para entregar las páginas. Cada descarga de FERRO desde este sitio se cuenta: qué archivo, si por el script de instalación o por ferro self update, y cuándo; no se guarda ninguna dirección ni ningún identificador.",
+            text: "Este sitio no utiliza cookies, rastreadores ni medición de audiencia, y no tiene formularios ni cuentas. No carga nada desde servidores de terceros. Como en cualquier sitio web, los proveedores de alojamiento pueden tratar datos técnicos, como las direcciones IP, en sus registros de acceso para entregar las páginas. Cuando el sitio funciona en su propio servidor y no como archivos estáticos, cada descarga de FERRO se cuenta: qué archivo, si por el script de instalación o por ferro self update, y cuándo; no se guarda ninguna dirección ni ningún identificador.",
         },
         Legal {
             title: "Almacenamiento sin conexión",

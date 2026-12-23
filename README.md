@@ -8,7 +8,7 @@ Forge your environment. Fast. Reliable. Secure. Native.
 
 **English** · [Français](README.fr.md) · [Español](README.es.md)
 
-[Website](https://ferro-bqd2.onrender.com/) · [Interactive demo](https://ferro-bqd2.onrender.com/en/demo/) · [Mirror](https://maxlestage.github.io/FERRO/) · [Documentation](docs/README.md)
+[Website](https://maxlestage.github.io/FERRO/) · [Interactive demo](https://maxlestage.github.io/FERRO/en/demo/) · [Documentation](docs/README.md)
 
 </div>
 
@@ -88,12 +88,11 @@ Platforms: macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
 
 ## Install FERRO
 
-No Rust, no Cargo, no root (then the [usage guide](https://ferro-bqd2.onrender.com/en/guide/); step by step, with the binaries by hand: the
-[Install page](https://ferro-bqd2.onrender.com/en/install/), also on its
-[mirror](https://maxlestage.github.io/FERRO/en/install/)):
+No Rust, no Cargo, no root (then the [usage guide](https://maxlestage.github.io/FERRO/en/guide/); step by step, with the binaries by hand: the
+[Install page](https://maxlestage.github.io/FERRO/en/install/)):
 
 ```sh
-curl -fsSL https://ferro-bqd2.onrender.com/install.sh | sh
+curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh
 echo 'export PATH="$HOME/.ferro/bin:$PATH"' >> ~/.profile   # ferro, and the commands it installs
 ferro doctor
 ```
@@ -102,8 +101,8 @@ The [script](scripts/install.sh) downloads the binary built for your machine (st
 on Linux: any distribution), checks its SHA-256 and puts it in `~/.ferro/bin`. Then
 `ferro self update` updates FERRO, once it has checked that FERRO's CI signed the new
 binary (Sigstore). The binaries are those the CI built and tested on the four platforms.
-If Heroku does not answer, the script falls back on the GitHub Pages mirror, then on a
-second mirror on Cloudflare R2; the script also is on GitHub Pages: `curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh`.
+If GitHub Pages does not answer, the script falls back on a mirror on Cloudflare R2, which
+has the script too: `curl -fsSL https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/install.sh | sh`.
 From source instead, with Rust:
 `cargo install --git https://github.com/maxlestage/FERRO ferro-cli --locked`.
 
@@ -156,10 +155,9 @@ automatically**, then the website is deployed.
 
 | Where | How | Setup, once |
 |---|---|---|
-| **Heroku** (first) | [`heroku.yml`](.github/workflows/heroku.yml) sends `master` and the binaries to Heroku, which builds the site with the [emk/rust](https://elements.heroku.com/buildpacks/emk/heroku-buildpack-rust) buildpack and serves `/install.sh` and `/dl` | secret `HEROKU_API_KEY` |
-| **GitHub Pages** (mirror) | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them with the same script and binaries | none |
-| **Cloudflare R2** (second mirror) | [`pages.yml`](.github/workflows/pages.yml) copies the installation script and the binaries to an R2 bucket served at `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` with [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
-| **Nuage DB** (downloads) | the site counts each archive of FERRO it serves (archive, installation script or `self update`, time; no address) in the application `ferro` of a Nuage DB server; `/api/downloads` gives the totals | Heroku config vars `NUAGE_URL`, `NUAGE_TOKEN` |
+| **GitHub Pages** (first) | [`pages.yml`](.github/workflows/pages.yml) exports the site to static files and publishes them with the installation script and the binaries (`/install.sh`, `/dl`), after every merge into `master` | none |
+| **Cloudflare R2** (mirror) | [`pages.yml`](.github/workflows/pages.yml) copies the installation script and the binaries to an R2 bucket served at `https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev` with [`scripts/mirror-r2.sh`](scripts/mirror-r2.sh) | secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| **Nuage DB** (downloads) | not on GitHub Pages, whose files are static: run as a server, the site counts each archive of FERRO it serves (archive, installation script or `self update`, time; no address) in the application `ferro` of a Nuage DB server; `/api/downloads` gives the totals | environment variables of the server `NUAGE_URL`, `NUAGE_TOKEN` |
 | **Binaries** | [`ci.yml`](.github/workflows/ci.yml) builds `ferro` on the four platforms (static on Linux), tests it by installing the official packages, and packages it with its SHA-256; the deployments publish those very files. No tag, no numbered release | none |
 
 ## License

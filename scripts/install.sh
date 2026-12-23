@@ -2,19 +2,19 @@
 # Installs FERRO without Cargo: downloads the `ferro` binary built for this machine,
 # checks its SHA-256, and puts it in ~/.ferro/bin (or $FERRO_HOME/bin).
 #
-#   curl -fsSL https://ferro-bqd2.onrender.com/install.sh | sh
+#   curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh
 #
 # Run it again to update. Nothing is installed outside ~/.ferro, and nothing needs
 # root. Settings (environment variables):
 #   FERRO_HOME          where FERRO lives (default: ~/.ferro)
 #   FERRO_DOWNLOAD_URL  where the binaries are (default: the address below, then
-#                       its mirrors)
+#                       its mirror)
 set -eu
 
-base="${FERRO_DOWNLOAD_URL:-https://ferro-bqd2.onrender.com/dl}"
-# The same files, served as static files: used, in this order, when the first address
-# does not answer (GitHub Pages, then Cloudflare R2).
-mirrors="https://maxlestage.github.io/FERRO/dl https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/dl"
+base="${FERRO_DOWNLOAD_URL:-https://maxlestage.github.io/FERRO/dl}"
+# The same files, served as static files: used when the first address (GitHub Pages)
+# does not answer (Cloudflare R2).
+mirrors="https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev/dl"
 home="${FERRO_HOME:-$HOME/.ferro}"
 
 say() { printf '%s\n' "$*"; }
@@ -67,7 +67,7 @@ if ! download "$base"; then
         if download "$mirror"; then found=$mirror; break; fi
         base=$mirror
     done
-    [ -n "$found" ] || fail "cannot download $archive from Heroku or its mirrors"
+    [ -n "$found" ] || fail "cannot download $archive from GitHub Pages or its mirror"
 fi
 
 expected=$(cut -d ' ' -f 1 "$work/$archive.sha256")

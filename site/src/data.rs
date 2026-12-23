@@ -298,17 +298,17 @@ pub const SERVICE_COMMANDS: [&str; 5] = [
     "ferro services info web",
 ];
 
-/// The two addresses of the site, and so of its installation script: Heroku first,
-/// GitHub Pages as its mirror.
-pub const PRIMARY_ORIGIN: &str = "https://ferro-bqd2.onrender.com";
-pub const MIRROR_ORIGIN: &str = "https://maxlestage.github.io/FERRO";
+/// The two addresses of the site, and so of its installation script: GitHub Pages
+/// first, Cloudflare R2 as its mirror (the script and the binaries only).
+pub const PRIMARY_ORIGIN: &str = "https://maxlestage.github.io/FERRO";
+pub const MIRROR_ORIGIN: &str = "https://pub-0c43905aeb2a4cc093abb9c25e9df233.r2.dev";
 
 /// The other address, for a page served from `origin`.
 pub fn other_origin(origin: &str) -> &'static str {
-    if origin.trim_end_matches('/') == MIRROR_ORIGIN {
-        PRIMARY_ORIGIN
-    } else {
+    if origin.trim_end_matches('/') == PRIMARY_ORIGIN {
         MIRROR_ORIGIN
+    } else {
+        PRIMARY_ORIGIN
     }
 }
 
@@ -558,7 +558,7 @@ pub const ASSETS: [&str; 4] = [
 
 /// How to get FERRO: its binary, downloaded and checked by the installation script.
 pub const GET_COMMANDS: [&str; 3] = [
-    "curl -fsSL https://ferro-bqd2.onrender.com/install.sh | sh",
+    "curl -fsSL https://maxlestage.github.io/FERRO/install.sh | sh",
     "echo 'export PATH=\"$HOME/.ferro/bin:$PATH\"' >> ~/.profile",
     "ferro doctor",
 ];
@@ -657,12 +657,12 @@ pub const FORMULA: [(&str, &str); 21] = [
 ];
 
 /// What this site is built with: the other projects of the author, and egui for the
-/// interactive demo.
+/// interactive demo. Without an address, the name alone: its site is not online.
 pub const BUILT_WITH: [(&str, &str); 6] = [
-    ("Paquets", "https://paquets.onrender.com/"),
-    ("Active", "https://active-w461.onrender.com/"),
-    ("Vitesse", "https://vitesse-6iu6.onrender.com/"),
-    ("Securite", "https://securite-kzei.onrender.com/"),
-    ("Memoire", "https://memoire-fxo6.onrender.com/"),
+    ("Paquets", ""),
+    ("Active", ""),
+    ("Vitesse", ""),
+    ("Securite", ""),
+    ("Memoire", ""),
     ("egui", "https://www.egui.rs/"),
 ];

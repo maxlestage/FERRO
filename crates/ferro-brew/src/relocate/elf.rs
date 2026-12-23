@@ -383,9 +383,8 @@ fn directories(before: &[u8], recipe: &Recipe) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::Path;
-    use std::process::Command;
+    #[cfg(target_os = "linux")]
+    use std::{fs, path::Path, process::Command};
 
     use super::*;
     use crate::relocate::tests::recipe;

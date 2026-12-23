@@ -120,7 +120,7 @@ pub async fn totals(req: Request) -> Response {
             "total": total,
             "archives": files,
             "clients": clients,
-            "counted": "archives served by the site itself (Heroku); the mirrors are not counted",
+            "counted": "archives served by the site itself, run as a server; GitHub Pages and its mirror are not counted",
         }))
         .header("cache-control", "no-cache")
 }
