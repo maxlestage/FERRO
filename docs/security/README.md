@@ -43,7 +43,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   program, toolchain or credential provider of its `.cargo/config.toml` or
   `rust-toolchain.toml` runs then ([what is taken from
   them](../formulas/README.md#cargo)). No code of the package has the network, on
-  condition that builds are isolated. FERRO 0.40 and older ran `cargo fetch` in the
+  condition that builds are isolated. FERRO 0.40.1 and older ran `cargo fetch` in the
   source: a package could have a program of its own run at that moment. Where builds cannot be isolated
   (Linux without bubblewrap), nothing is built: `build.sandbox` is `required` unless
   you choose `auto` or `off`.

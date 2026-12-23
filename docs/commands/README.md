@@ -1687,7 +1687,7 @@ rename); the one it replaces is kept next to it as `ferro.previous`. A published
 version older than this one, or the same, is not installed unless `--force`.
 
 It works whatever the state of the installation, which it does not open: a FERRO older
-than the database, which refuses it everywhere else, can always go forward again. (0.40
+than the database, which refuses it everywhere else, can always go forward again. (0.40.1
 and those before cannot: put `ferro.previous`, the newer one, back in its place.) When
 the published FERRO would refuse the database here or of a profile, or changes it so
 that this one would refuse it, it is said before anything is replaced, with `--check`
