@@ -326,6 +326,7 @@ impl Opener<'_> {
             limits: LIMITS,
             // Hard links and absolute ones, which applications have; not one that
             // climbs out.
+            hard_links: true,
             prefix: Some(InPrefix { levels: 0 }),
         };
         match format {
