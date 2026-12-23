@@ -61,6 +61,8 @@ the changes it said it had. All were measured again with the script as it is now
 | Btrfs, files cloned from another profile: install, install again, remove | 567, all | 1,707 | 0 | 0 |
 | XFS, the same | 567, all | 1,707 | 0 | 0 |
 | Btrfs, all that is tried on FERRO's own packages | one in six | 1,774 | 0 | 0 |
+| Btrfs, all that is tried on Homebrew's package | one in eight | 705 | 0 | 0 |
+| XFS, the same | one in eight | 705 | 0 | 0 |
 | A full disk, ten operations | see below | 333 | 0 | 0 |
 
 The eleven operations are install, upgrade, install again, remove, and switch, for
