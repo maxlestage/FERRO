@@ -519,7 +519,7 @@ fn owned_by(paths: &[PathBuf], user: u32) -> Vec<PathBuf> {
         .collect()
 }
 
-fn read_json(path: &Path) -> Map<String, Value> {
+pub(crate) fn read_json(path: &Path) -> Map<String, Value> {
     match fs::read(path)
         .ok()
         .and_then(|t| serde_json::from_slice(&t).ok())

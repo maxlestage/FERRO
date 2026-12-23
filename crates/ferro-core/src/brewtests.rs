@@ -406,6 +406,88 @@ fn an_application_comes_updates_itself_and_goes() {
     assert!(ferro.cask_list().unwrap().is_empty());
 }
 
+/// Signed and checked by macOS itself.
+#[test]
+#[cfg(target_os = "macos")]
+fn what_the_user_allowed_an_application_stays_with_its_author() {
+    let mut world = World::new();
+    let place = world.dir.path().join("Applications");
+    let options = CaskOptions {
+        places: vec![("appdir".to_owned(), place.display().to_string())],
+        ..CaskOptions::default()
+    };
+    let run = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program).args(args).output();
+        let output = output.unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{program} {args:?}: {said}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // The author is the identifier: the tests have no certificate.
+    let publish = |world: &mut World, version: &str, author: &str| {
+        font(world, version, false);
+        let made = world.dir.path().join(format!("made-{version}"));
+        let contents = made.join("Test.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::copy("/usr/bin/true", contents.join("MacOS/test")).unwrap();
+        let info = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+             <key>CFBundleIdentifier</key><string>{author}</string>\
+             <key>CFBundleExecutable</key><string>test</string>\
+             <key>CFBundlePackageType</key><string>APPL</string>\
+             <key>CFBundleShortVersionString</key><string>{version}</string>\
+             </dict></plist>"
+        );
+        std::fs::write(contents.join("Info.plist"), info).unwrap();
+        let application = made.join("Test.app").display().to_string();
+        let requirement = format!("-r=designated => identifier \"{author}\"");
+        let sign = ["--force", "--sign", "-", &requirement, &application];
+        run("/usr/bin/codesign", &sign);
+        let archive = made.join("test.tar.gz").display().to_string();
+        let directory = made.display().to_string();
+        run(
+            "/usr/bin/tar",
+            &["-czf", &archive, "-C", &directory, "Test.app"],
+        );
+        let path = format!("/app/{version}.tar.gz");
+        let url = world.server.serve(&path, std::fs::read(archive).unwrap());
+        let cask = &mut world.catalog.casks[0];
+        cask.urls = vec![url];
+        cask.artifacts = vec![serde_json::json!({ "app": ["Test.app"] })];
+    };
+    let application = place.join("Test.app").display().to_string();
+    let mark = || {
+        let read = ["-p", "com.apple.quarantine", &application];
+        run("/usr/bin/xattr", &read)
+    };
+    publish(&mut world, "1.0", "dev.ferro.one");
+    cask(&mut world.ferro(), Mode::Install, &options).unwrap();
+    assert!(mark().starts_with("0181;"), "{}", mark());
+
+    // Its user agreed to open it.
+    let agreed = mark().trim().replacen("0181;", "01c1;", 1);
+    let write = ["-w", "com.apple.quarantine", &agreed, &application];
+    run("/usr/bin/xattr", &write);
+    // And gave it a colour in the Finder.
+    let colour = format!("{:0<64}", "0000000000000000000C");
+    let write = ["-wx", "com.apple.FinderInfo", &colour, &application];
+    run("/usr/bin/xattr", &write);
+    publish(&mut world, "1.1", "dev.ferro.one");
+    let done = cask(&mut world.ferro(), Mode::Upgrade, &options).unwrap();
+    assert_eq!(done[0].notes, Vec::<String>::new());
+    assert!(mark().starts_with("01c1;"), "{}", mark());
+    run("/usr/bin/codesign", &["--verify", &application]);
+
+    publish(&mut world, "1.2", "dev.ferro.two");
+    let done = cask(&mut world.ferro(), Mode::Upgrade, &options).unwrap();
+    assert!(
+        done[0].notes[0].contains("signature"),
+        "{:?}",
+        done[0].notes
+    );
+    assert!(mark().starts_with("0181;"), "{}", mark());
+}
+
 #[test]
 fn what_a_vendor_sends_is_checked() {
     let mut world = World::new();

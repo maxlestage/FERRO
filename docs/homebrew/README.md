@@ -86,6 +86,10 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 - **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
   vendors publish no fixed file, and the catalog then has no digest: FERRO says so before
   it installs. `security.require_signatures = true` refuses them.
+- **Asked once.** macOS asks before it opens for the first time an application that comes
+  from the Internet. A new version does not ask again when its signature fulfills what the
+  one of the older version requires, which means the same author; else FERRO says that it
+  will.
 - **Nothing half done.** Files are put in place through the journal used for packages: a
   failure puts the previous version back.
 - **Vendors' own installers** (`.pkg`) run programs of the vendor as the administrator.

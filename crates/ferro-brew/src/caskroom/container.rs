@@ -792,7 +792,7 @@ pub(super) fn quarantine(
     context.must(&call).map(drop)
 }
 
-const QUARANTINE: &str = "com.apple.quarantine";
+pub(super) const QUARANTINE: &str = "com.apple.quarantine";
 
 /// The mark of one directory put on another, which stays from a version to the next.
 pub(super) fn copy_quarantine(context: &Context<'_>, from: &Path, to: &Path) {
@@ -807,7 +807,7 @@ pub(super) fn copy_quarantine(context: &Context<'_>, from: &Path, to: &Path) {
 }
 
 /// Everything in a directory but the links, each path ended by a NUL.
-fn gather(path: &Path, out: &mut Vec<u8>) -> io::Result<()> {
+pub(super) fn gather(path: &Path, out: &mut Vec<u8>) -> io::Result<()> {
     for entry in fs::read_dir(path)? {
         let path = entry?.path();
         let meta = path.symlink_metadata()?;
