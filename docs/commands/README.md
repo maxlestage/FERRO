@@ -409,6 +409,10 @@ came from it.
 `ferro tap remove` refuses while packages installed from the registry remain;
 `--force` removes it anyway: they stay installed, but are no longer upgraded.
 
+A package stays with the registry it came from: another registry's package of the same
+name is never taken for a newer version of it, also when its own registry is gone or offers
+it no more. `ferro install --force other/tool` puts that one in its place.
+
 ### Signed registries
 
 A registry added with `--key` must be signed with that key. Its signature is checked

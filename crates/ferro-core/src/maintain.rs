@@ -121,8 +121,8 @@ impl Ferro {
 
     // ----- Upgrades ----------------------------------------------------------------------
 
-    /// The newest formula of an installed package, from the registry it came from
-    /// (any registry, when that one is gone); `None` for a formula file.
+    /// The newest formula of an installed package, from the registry it came from; `None`
+    /// when that one is gone or offers it no more, and for a formula file.
     pub(crate) fn newest(
         &self,
         package: &InstalledPackage,
@@ -132,11 +132,11 @@ impl Ferro {
             .registries()
             .iter()
             .any(|(name, _)| *name == package.registry);
-        if package.registry == "file" {
+        if !known || package.registry == "file" {
             return Ok(None);
         }
         let spec = PackageSpec {
-            registry: known.then(|| package.registry.clone()),
+            registry: Some(package.registry.clone()),
             name: PackageName::new(&package.name)?,
             version: None,
         };

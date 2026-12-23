@@ -6,7 +6,7 @@
 //! with `schema` when it cannot be read as before; a formula that this FERRO cannot read
 //! is left out, that one alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ferro_model::{Formula, format_date, parse_date};
@@ -56,6 +56,9 @@ pub struct Catalog {
     pub header: Header,
     /// The formulas, by the directory they are in: the package they are of.
     packages: BTreeMap<String, Vec<(String, Vec<u8>)>>,
+    /// The packages with a version that was withdrawn (`formulas/<package>/*.withdrawn`,
+    /// which only a later FERRO reads). It can be the one embedded.
+    withdrawn: BTreeSet<String>,
 }
 
 /// A formula of the published catalog that this FERRO cannot read.
@@ -73,6 +76,7 @@ impl Catalog {
         let invalid = |problem: String| CatalogError::NotACatalog(problem);
         let mut header = None;
         let mut packages: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        let mut withdrawn = BTreeSet::new();
         for (name, content) in files {
             let name = name.strip_prefix("./").unwrap_or(&name);
             let parts: Vec<&str> = name.split('/').collect();
@@ -81,6 +85,9 @@ impl Catalog {
                 ["formulas", package, file] if file.ends_with(".toml") => {
                     let formulas = packages.entry((*package).to_owned()).or_default();
                     formulas.push(((*file).to_owned(), content));
+                }
+                ["formulas", package, file] if file.ends_with(".withdrawn") => {
+                    withdrawn.insert((*package).to_owned());
                 }
                 _ => {}
             }
@@ -112,11 +119,16 @@ impl Catalog {
         if packages.is_empty() {
             return Err(invalid("it has no formula".to_owned()));
         }
-        Ok(Catalog { header, packages })
+        Ok(Catalog {
+            header,
+            packages,
+            withdrawn,
+        })
     }
 
     /// Its formulas, and those that this FERRO cannot read. A package none of whose
-    /// formulas can be read has the ones embedded in FERRO.
+    /// formulas can be read has the ones embedded in FERRO, unless a version of it was
+    /// withdrawn.
     pub fn formulas(&self) -> (Vec<Formula>, Vec<Unreadable>) {
         let mut formulas = Vec::new();
         let mut unreadable = Vec::new();
@@ -129,7 +141,7 @@ impl Catalog {
                     Err(problem) => problems.push(problem),
                 }
             }
-            if readable.is_empty() {
+            if readable.is_empty() && !self.withdrawn.contains(package) {
                 readable = embedded(package);
             }
             let version = |formula: &Formula| {
@@ -255,6 +267,27 @@ mod tests {
             ]
         );
         assert!(unreadable[1].problem.contains("shared"), "{unreadable:?}");
+    }
+
+    /// The embedded one may be the one that was withdrawn, as dangerous.
+    #[test]
+    fn a_withdrawn_version_does_not_come_back_from_the_embedded_catalog() {
+        let later = |name: &str| {
+            formula(name, &format!("{name}.toml"), |t| {
+                t.replace("schema = 1", "schema = 2")
+            })
+        };
+        let files = vec![
+            later("jq"),
+            ("formulas/jq/1.8.2.withdrawn".into(), b"?".to_vec()),
+            later("bat"),
+            ("formulas/fd/all.withdrawn".into(), b"?".to_vec()),
+        ];
+        let (formulas, unreadable) = catalog(files).unwrap().formulas();
+        let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
+        assert_eq!(names, ["bat"]);
+        let jq = unreadable.iter().find(|u| u.package == "jq").unwrap();
+        assert_eq!(jq.used, None);
     }
 
     /// Its place says which package a formula is of, as in a registry that delegates.
