@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use ferro_model::{Dependency, Version};
+use ferro_model::{Dependency, parse_version};
 use serde::Serialize;
 
 use crate::{Error, Ferro, InstallOptions, Target};
@@ -166,8 +166,8 @@ impl Ferro {
                         fix: Some(format!("`ferro install {name}`")),
                     }),
                     Some(installed) => {
-                        let accepted = Version::parse(&installed.version)
-                            .is_ok_and(|v| dependency.accepts(&v));
+                        let accepted =
+                            parse_version(&installed.version).is_ok_and(|v| dependency.accepts(&v));
                         if !accepted {
                             let pinned = self.db.pinned(name)?;
                             conflicts.push(Conflict {
