@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "just"
-version = "1.59.0"
+version = "1.60.0"
 description = "A handy way to save and run project-specific commands"
 homepage = "https://github.com/casey/just"
 repository = "https://github.com/casey/just"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-aarch64-apple-darwin.tar.gz"
-sha256 = "6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d"
+url = "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-aarch64-apple-darwin.tar.gz"
+sha256 = "e106705404a9d8a6309378437503bc32d5e81c60afb194996ea8079f0936debd"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-apple-darwin.tar.gz"
-sha256 = "036ead9df9bc31dbae9934ae3b4236ed124d0bafcffd33439460ae084d5c9cb7"
+url = "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-apple-darwin.tar.gz"
+sha256 = "b6eb1eac785f2cde6257b5414848e45402151b491ca1fa18db622c7c8554eb77"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz"
-sha256 = "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e"
+url = "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-aarch64-unknown-linux-musl.tar.gz"
-sha256 = "23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d"
+url = "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-aarch64-unknown-linux-musl.tar.gz"
+sha256 = "0f87f3faa0b6de4316e75e599543d9011476299702015191ad085870466125ca"
 
 [install]
 bin = ["just"]

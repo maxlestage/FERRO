@@ -1118,7 +1118,10 @@ fn own(
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Doctor { fix, yes } => {
+        Command::Doctor {
+            report: Some(file), ..
+        } => write_report(&ferro.report()?, file, out)?,
+        Command::Doctor { fix, yes, .. } => {
             let checks = ferro.doctor();
             if !*fix {
                 let broken = checks.iter().any(|c| c.status == Status::Failure);
@@ -2215,6 +2218,37 @@ fn key_set(keys: &[String], threshold: Option<usize>) -> Option<String> {
             keys.join(", ")
         )),
     }
+}
+
+/// Writes what `ferro doctor --report` found, over a former report only.
+fn write_report(text: &str, file: &std::path::Path, out: &Output) -> Result<(), ferro_core::Error> {
+    if file.as_os_str() == "-" {
+        match out.json {
+            true => out.json(&serde_json::json!({ "report": text })),
+            false => output::say(text.trim_end()),
+        }
+        return Ok(());
+    }
+    let failed = |source| ferro_core::Error::Io {
+        action: "write",
+        path: file.display().to_string(),
+        source,
+    };
+    match std::fs::read(file) {
+        Ok(there) if !there.starts_with(ferro_core::REPORT_TITLE.as_bytes()) => {
+            return Err(failed(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "it is there already, and is no report of FERRO",
+            )));
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
+        _ => {}
+    }
+    std::fs::write(file, text).map_err(failed)?;
+    out.done(&file.display().to_string(), "written");
+    out.line("It was sent to nobody: read it before you give it to someone.");
+    out.json_only(&serde_json::json!({ "file": file }));
+    Ok(())
 }
 
 #[cfg(test)]

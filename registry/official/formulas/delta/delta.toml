@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "delta"
-version = "0.23.0"
+version = "0.25.0"
 description = "A syntax-highlighting pager for git, diff and grep output"
 homepage = "https://github.com/dandavison/delta"
 repository = "https://github.com/dandavison/delta"
@@ -16,8 +16,8 @@ arch = ["x86_64", "aarch64"]
 # No precompiled binary for macos x86_64: built from its crates.io package there.
 [source]
 type = "archive"
-url = "https://static.crates.io/crates/git-delta/git-delta-0.23.0.crate"
-sha256 = "ef5fe286756dc968fc869b2ae41c33cd474b7761015b5733ddbbaf6e2f3764b7"
+url = "https://static.crates.io/crates/git-delta/git-delta-0.25.0.crate"
+sha256 = "061c0d3dc26df60a0b3ec2fb6d785cd7e2bdb3dba53199989cb948789963749e"
 
 [build]
 system = "cargo"
@@ -25,22 +25,22 @@ system = "cargo"
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-apple-darwin.tar.gz"
-sha256 = "59d7c09bf77d0e7c16de6a763401192a0fb21d72f76d037caa75493fbbfa751e"
+url = "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-aarch64-apple-darwin.tar.gz"
+sha256 = "a18a04a2f09b20851e56b51c7ef85aafe47a241fdd223b9e1936f3ba3f17d35d"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-musl.tar.gz"
-sha256 = "1472cad04c27ef25e986a04bdec77f8eb0c2ba3b1a8c9c0a5ac5440e2a10c17a"
+url = "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "40a419159a6edcc8f8e23cdb68c7cbc6bb3648410e3d0261f680894ce57e9960"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-unknown-linux-gnu.tar.gz"
-sha256 = "372f3247b8a53201f254a914afebf168e56428d2bb4a2066c6cdf917c6a2ba21"
+url = "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-aarch64-unknown-linux-gnu.tar.gz"
+sha256 = "116f1fc17f8eb68a41c2fb80222b6a5ff6c864403b224b7da71eb98264df6db8"
 strip_components = 1
 
 [install]

@@ -1,0 +1,37 @@
+name: Restart lost jobs
+
+# GitHub gives up on a job when it finds no machine for it in about 25 minutes, which
+# happens with its Apple silicon Macs. Such a job is started again, and only it: what
+# passed is kept, and what really failed stays failed.
+on:
+  workflow_run:
+    workflows: [CI, macOS validation]
+    types: [completed]
+    branches: [dev]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  restart:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 8
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          set -euo pipefail
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100"
+          failed=$(gh api "$jobs" --jq '[.jobs[] | select(.conclusion == "failure")] | length')
+          if [ "$failed" != 0 ]; then echo "$failed job(s) really failed."; exit 0; fi
+          for job in $(gh api "$jobs" --jq '.jobs[] | select(.conclusion == "cancelled") | .id'); do
+            said=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[].message')
+            if grep -q "not acquired" <<< "$said"; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/rerun-failed-jobs"
+              echo "::notice::No machine for job $job: started again."
+              exit 0
+            fi
+          done
+          echo "Stopped by someone: left as it is."

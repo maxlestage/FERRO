@@ -423,6 +423,35 @@ fn doctor_and_config() {
 
     // A broken installation is a failure, with what to do.
     world.ok(&["install", "tool"]);
+
+    // What to give to someone who helps: a file of FERRO, or nothing is replaced.
+    let file = world.home().join("report.md");
+    let path = file.to_str().unwrap();
+    for _ in 0..2 {
+        assert!(world.ok(&["doctor", "--report", path]).contains("written"));
+    }
+    let report = std::fs::read_to_string(&file).unwrap();
+    assert!(report.starts_with("# FERRO report"), "{report}");
+    assert!(report.contains("## Checks") && report.contains("## Last operations"));
+    // `tool` comes from a registry of the user's: neither is named.
+    assert!(!report.contains("tool 1.0.0"), "{report}");
+    assert!(report.contains("and 1 from other registries, not named"));
+    assert!(
+        report.contains("install <private> 1.0.0: committed"),
+        "{report}"
+    );
+    assert!(
+        world
+            .ok(&["doctor", "--report", "-"])
+            .contains("## Machine")
+    );
+    std::fs::write(&file, "mine").unwrap();
+    assert!(
+        world
+            .fails(&["doctor", "--report", path])
+            .contains("no report of FERRO")
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
     std::fs::remove_file(bin.join("tool")).unwrap();
     let output = world.ferro(&["doctor"]);
     assert_eq!(output.status.code(), Some(1));

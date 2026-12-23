@@ -43,3 +43,6 @@ jobs:
           key: validate-${{ matrix.os }}
       - run: cargo build --locked --release --bin ferro
       - run: scripts/validate-macos.sh ${{ matrix.parts.run }}
+        env:
+          # To read the formulas of the past without the limit of anonymous requests.
+          GH_TOKEN: ${{ github.token }}

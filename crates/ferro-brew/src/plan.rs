@@ -120,7 +120,13 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
         return refused("it is for another system or processor".to_owned());
     }
     if formula.bottle.is_none() {
-        return refused("Homebrew publishes no compiled package of it for this system".to_owned());
+        return refused(match system.tag.is_intel_mac() {
+            // It stopped compiling for them: said, or it would look like one missing package.
+            true => "Homebrew publishes no compiled package of it for Intel Macs, for which \
+                     it no longer compiles new versions"
+                .to_owned(),
+            false => "Homebrew publishes no compiled package of it for this system".to_owned(),
+        });
     }
     match formula.pour_only_if.as_deref() {
         Some("default_prefix") if !system.prefix.is_default(system.tag) => {

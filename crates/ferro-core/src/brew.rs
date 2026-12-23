@@ -389,13 +389,20 @@ impl Ferro {
         })
     }
 
+    /// Those Homebrew disabled apart: they can no longer be upgraded.
     pub fn brew_outdated(&self) -> Result<Vec<BrewOutdated>, Error> {
+        self.brew_behind(false)
+    }
+
+    /// Those that have a newer version, whether it can still be installed or not.
+    fn brew_behind(&self, disabled: bool) -> Result<Vec<BrewOutdated>, Error> {
         let prefix = self.brew_place()?.prefix;
         let installed = prefix.all();
         if installed.is_empty() {
             return Ok(Vec::new());
         }
         let index = self.brew_index()?;
+        let today = today();
         let mut outdated = Vec::new();
         for package in installed {
             let formula = match index.resolve(&package.keg.name)? {
@@ -404,7 +411,7 @@ impl Ferro {
                 Lookup::Renamed { formula, .. } if prefix.kegs(&formula.name).is_empty() => formula,
                 _ => continue,
             };
-            if is_outdated(&package, &formula) {
+            if is_outdated(&package, &formula) && (disabled || !formula.is_disabled(&today)) {
                 outdated.push(BrewOutdated {
                     name: package.keg.name,
                     installed: package.keg.version,
@@ -464,7 +471,7 @@ impl Ferro {
     fn brew_plan_all(&self, index: &Index, system: &System<'_>) -> Result<Plan, Error> {
         let mut names = Vec::new();
         let mut left = Vec::new();
-        for package in self.brew_outdated()? {
+        for package in self.brew_behind(true)? {
             let name = package.name;
             if package.pinned {
                 let version = package.installed;
