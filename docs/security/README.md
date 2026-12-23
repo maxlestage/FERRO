@@ -68,6 +68,26 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   the previous version; an archive goes through the same safe extraction as packages.
   Git never asks for a password (`GIT_TERMINAL_PROMPT=0`). A local registry is linked:
   FERRO never deletes your directory.
+- **The official catalog.** `ferro update` takes a newer catalog than the one embedded in
+  `ferro` only if all of this holds; otherwise the one in use stays:
+  - the archive has the SHA-256 published with it, and a genuine Sigstore attestation that
+    FERRO's CI (`.github/workflows/ci.yml` of its repository, on `dev` or `master`) made
+    this very file under the name `ferro-catalog.tar.gz`: a binary of FERRO, signed by the
+    same CI, is not taken for a catalog, nor a catalog for a binary by `ferro self update`;
+  - it says itself that it is a catalog, with the number it was published under, higher
+    than that of the embedded one and than any already taken; it has not expired;
+  - this FERRO can read formulas in it.
+
+  It is never extracted. Its SHA-256 is compared each time FERRO starts: changed or gone,
+  the embedded one is used, and FERRO says so. Its formulas give their artifacts the same
+  SHA-256 checks as any other.
+
+  To know whether there is one, `ferro update`, and no other command, reads a file of a few
+  lines at the two addresses of `ferro self update` (GitHub Pages and the copy on Cloudflare
+  R2, or `FERRO_DOWNLOAD_URL` alone), then the archive and its signature if it is newer.
+  These are plain downloads of public files, as those of any package: the servers see your
+  address and the version of FERRO (`User-Agent`), and nothing of your packages, your
+  machine or you is sent. `ferro config set registry.official embedded` turns it off.
 - **Signed registries.** A registry added with `ferro tap add --key ed25519:…` is used
   only while its Ed25519 signature holds: its manifest lists every formula with its
   SHA-256, so the signature covers the formulas and, through their digests, the
@@ -181,8 +201,17 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 
 ## What is not there yet
 
+- **The official catalog, held back.** Whoever controls the network or the server can keep
+  a newer catalog from being seen: `ferro update` then says that it could not refresh, or
+  takes one that is already old, for 45 days after it was made at most. A catalog already
+  here never stops being used because of its age (`ferro doctor` says when it expired).
+  What is checked at each start is that the file is the one `state.json` names; the
+  signature is checked when it is downloaded, and by `ferro tap verify official`: a program
+  that runs as you can write both, as it can replace `ferro` itself. The size of what the
+  server sends is not limited before it is checked.
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
-  the `ferro` binary, so they are as trustworthy as the binary. Registries added
+  the `ferro` binary, or in a catalog signed as the binary is, so they are as trustworthy
+  as the binary. Registries added
   without `--key` and formula files are trusted as you trust their author and the
   HTTPS server they come from. If enough keys of a registry are stolen together
   (as many as its threshold), the thief can sign a rotation to keys of their own:
