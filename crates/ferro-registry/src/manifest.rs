@@ -82,6 +82,22 @@ fn not_valid(formulas: usize) -> String {
     }
 }
 
+/// The highest version of a manifest: the versions seen are kept as `i64`.
+const LAST_VERSION: u64 = i64::MAX as u64;
+
+/// The version that follows the one of `previous`.
+fn next_version(previous: Option<&Manifest>) -> Result<u64, TrustError> {
+    let version = previous.map_or(0, |manifest| manifest.version);
+    version
+        .checked_add(1)
+        .filter(|next| *next <= LAST_VERSION)
+        .ok_or_else(|| {
+            TrustError::Invalid(format!(
+                "its version is {version}, and there is none after {LAST_VERSION}"
+            ))
+        })
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -487,7 +503,7 @@ fn write_delegation(
         )));
     }
     let previous = delegated_manifest(directory, name)?;
-    let version = previous.as_ref().map_or(0, |m| m.version);
+    let version = next_version(previous.as_ref())?;
     let delegations =
         delegations.unwrap_or_else(|| previous.map_or_else(Vec::new, |m| m.delegations));
     let files = digests(directory, |package| {
@@ -495,7 +511,7 @@ fn write_delegation(
     })?;
     let manifest = Manifest {
         schema: SCHEMA,
-        version: version + 1,
+        version,
         signed_at: format_date(now),
         expires: format_date(now + i64::from(days.max(1)) * 86_400),
         files,
@@ -815,16 +831,13 @@ fn sign_root(
     if !crate::is_registry(directory) {
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
-    let previous = previous_manifest(directory)
-        .ok()
-        .flatten()
-        .map_or(0, |manifest| manifest.version);
+    let version = next_version(previous_manifest(directory)?.as_ref())?;
     let files = digests(directory, |package| {
         !delegations.iter().any(|d| d.covers(package))
     })?;
     let manifest = Manifest {
         schema: SCHEMA,
-        version: previous + 1,
+        version,
         signed_at: format_date(now),
         expires: format_date(now + i64::from(days.max(1)) * 86_400),
         files,
@@ -1103,6 +1116,12 @@ fn check_header(text: &[u8], seen: u64, now: i64) -> Result<Manifest, TrustError
         .ok_or_else(|| TrustError::Invalid(format!("`{}` is not a date", manifest.expires)))?;
     if now >= expires {
         return Err(TrustError::Expired(manifest.expires));
+    }
+    if !(1..=LAST_VERSION).contains(&manifest.version) {
+        return Err(TrustError::Invalid(format!(
+            "its version is {}, and versions go from 1 to {LAST_VERSION}",
+            manifest.version
+        )));
     }
     if manifest.version < seen {
         return Err(TrustError::Rollback {
@@ -1660,6 +1679,61 @@ mod tests {
             }
         }
         verify(&directory, &KeySet::from(root.public()), 0, NOW).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn versions_that_cannot_be_kept_are_refused() {
+        let (directory, root) = registry();
+        let team = SecretKey::generate().unwrap();
+        let keys = KeySet::from(root.public());
+        let to = KeySet::from(team.public());
+        let tool = vec!["tool".to_owned()];
+        fs::create_dir_all(directory.join("formulas/other")).unwrap();
+        fs::write(
+            directory.join("formulas/other/other.toml"),
+            formula("other", "1.0.0"),
+        )
+        .unwrap();
+        delegate(&directory, &root, "team", &to, tool, None, 30, NOW).unwrap();
+        sign_delegation(&directory, &team, "team", 30, NOW).unwrap();
+        let context = delegation_context("team");
+        let last = i64::MAX as u64;
+        for (file, context, key) in [
+            (MANIFEST, CONTEXT, &root),
+            ("delegations/team.toml", context.as_str(), &team),
+        ] {
+            let manifest = directory.join(file);
+            let text = fs::read_to_string(&manifest).unwrap();
+            let signature = fs::read_to_string(manifest.with_extension("sig")).unwrap();
+            for (version, good) in [
+                (0, false),
+                (1, true),
+                (last, true),
+                (last + 1, false),
+                (u64::MAX, false),
+            ] {
+                forge(&manifest, context, key, |_| {
+                    text.replace("\nversion = 1\n", &format!("\nversion = {version}\n"))
+                });
+                let result = verify(&directory, &keys, 0, NOW);
+                assert_eq!(result.is_ok(), good, "{file} {version}: {result:?}");
+                if version >= last {
+                    // No version follows: nothing is signed, and nothing is lost.
+                    let before = every_file(&directory);
+                    let signed = if file == MANIFEST {
+                        sign(&directory, key, 30, NOW)
+                    } else {
+                        sign_delegation(&directory, key, "team", 30, NOW)
+                    };
+                    assert!(signed.is_err(), "{file} {version}");
+                    assert!(every_file(&directory) == before);
+                }
+            }
+            fs::write(&manifest, text).unwrap();
+            fs::write(manifest.with_extension("sig"), signature).unwrap();
+        }
+        verify(&directory, &keys, 1, NOW).unwrap();
         fs::remove_dir_all(&directory).unwrap();
     }
 
