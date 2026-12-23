@@ -124,8 +124,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   shown by `ferro audit`.
 - **A bill of materials that claims no more than FERRO knows.** `ferro sbom` writes what
   is installed as SPDX or CycloneDX: the SHA-256 are those FERRO checked, or are said to
-  be Homebrew's own word; licences are declared ones, never guessed; what is not known is
-  marked so. It leaves out who and where you are, and addresses that are not public (see
+  be Homebrew's own word; licences are declared ones, never guessed; what is not known, or
+  known not to be complete, is marked so. It does not say who you are, and leaves out the
+  addresses it can recognise as not public, which is not all of them (see
   [`ferro sbom`](../commands/README.md#ferro-sbom-package---format-spdxcyclonedx---output-file)).
 - **Dependencies audited.** The CI checks the Rust dependencies of FERRO and of its
   website with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every

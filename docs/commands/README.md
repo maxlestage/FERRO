@@ -851,18 +851,27 @@ would be of no use here. Some tools choose the format by the name of the file:
 
 | For each package | Where it comes from |
 |---|---|
-| Name, version, asked for or not, dependencies | FERRO's database; the receipts of Homebrew. All the versions that are there |
+| Name, version, asked for or not | FERRO's database; the receipts of Homebrew. All the versions that are there |
+| Dependencies | The links of [`ferro graph`](#ferro-graph-package---reverse---tree---format-dotmermaidjson). Those of a receipt of Homebrew that does not say them come from its catalog, and those of an old one may not all be direct: both files say it, package by package |
 | Address downloaded, SHA-256 | Recorded by FERRO when it installed it, after checking it. For a package `brew` installed, what `brew` noted, if it did. For a package built here, those of its sources |
 | Licence | As its formula declares it, if it is an expression of SPDX; otherwise `NOASSERTION`, with the text as a comment (a name, in CycloneDX). FERRO reads no licence and concludes nothing |
 | Package address (purl) | `pkg:brew/…` for Homebrew; `pkg:cargo/…` or `pkg:npm/…` for a file of these registries; else `pkg:generic/…` with the address and the SHA-256: the specification has no type for FERRO's registries |
-| Supplier | Homebrew, for what it compiled itself. Not known otherwise |
-| Sources | For a package of Homebrew, the bill of materials it carries (`sbom.spdx.json`; the oldest have none): the address and SHA-256 of the sources it was compiled from, and the patches. For one of FERRO, its repository, and the commit its verified attestation names |
+| Supplier | Homebrew, for what it compiled itself; not for a package of another source (`acme/tools`). Not known otherwise |
+| Sources | For a package of Homebrew, the bill of materials it carries (`sbom.spdx.json`; the oldest have none): the address of the sources it was compiled from, with their SHA-256, or the tag and the commit of a repository; and the patches. Homebrew lists only the patches that have an address: the others, in its repository or in the formula, are named from the formula the package carries, with what each corrects (`CVE-…`), and so are the other sources it takes. For one of FERRO, its repository, and the commit its verified attestation names |
 
 Only what FERRO knows is there. What it does not know is said to be unknown in the way of
 each standard: `NOASSERTION` in SPDX, where `NONE` means that there is nothing;
 left out in CycloneDX, or listed in `compositions`. So a package that needs nothing, one
 that needs something that is not installed, and one whose needs are not recorded are told
-apart. An application installed by an older FERRO has no address: it was not recorded.
+apart; and so are a package compiled here, one that was downloaded, and one whose receipt
+is damaged. An application installed by an older FERRO has no address: it was not recorded.
+A repository has the address SPDX gives it, `git+https://…@<commit>#<path>`; the fonts
+taken from a branch have its name, as the commit is not recorded.
+
+A Homebrew of this machine that is not in the file is said to be there, by the file itself,
+on the error output, and in the JSON of `--json --output` with its path and the reason
+(`homebrew_left_out`): FERRO does not take care of it, it belongs to another user, or FERRO
+has packages of its own.
 
 What a package was itself made of (the libraries compiled into a program) is not
 listed, and both files say so. And few databases of vulnerabilities know packages by their
@@ -870,18 +879,24 @@ address at Homebrew or by a file (grype and osv-scanner find nothing in a curl o
 written so): a scanner that finds nothing in this file has not proved that there is
 nothing.
 
-The home directory, the login, the name of the machine and the names you gave to your
-registries are left out, and so are addresses that are not public: this machine, an
-internal server, a mirror of Homebrew, one with a password, and for what does not come
-from the registries of FERRO or Homebrew, one with a query (`?token=…`) or your login.
-FERRO says which packages lost one. The names of all your packages stay, those of a
-private registry too, and the sources of Homebrew they come from (`acme/tools`): read the
-file before you give it.
+FERRO does not write your home directory, your login, the name of the machine, nor the
+names you gave to your registries. Addresses are left out when they are visibly not
+public: this machine, a server without a domain or known by a number, a mirror of
+Homebrew, one with a password. For what does not come from the registries of FERRO or
+Homebrew, also: a server with `internal`, `corp`, `lan`, `local`, `home`, `private` or the
+like in its name, in `home.arpa` or `ts.net`, or with a port; a query (`?token=…`); and an
+address or a text with your login, whatever its case. FERRO says which packages lost
+something. **It cannot recognise an internal server with an ordinary name**
+(`git.acme.com`), nor a private repository on a public one. The names of all your packages
+stay, those of a private registry too, and the sources of Homebrew they come from
+(`acme/tools`): read the file before you give it.
 
 The same state gives the same file, but for the date and the identifier, which is made
 from the content and the date. With `SOURCE_DATE_EPOCH` set (seconds since 1970), the
-file is identical. `--output` replaces a former bill of materials of FERRO in one step,
-and no other file; `-` shows it. Nothing is changed, and nothing asked of the network.
+file is identical. `--output` replaces a former bill of materials of FERRO in one step
+(the one a link leads to, and not the link), and no other file; it writes straight into a
+pipe (`>(gzip > x.gz)`), and `-` or `/dev/stdout` shows it. A file that cannot be written
+whole is an error. Nothing is changed, and nothing asked of the network.
 
 ## `ferro quarantine <package> [--reason …]`, `inspect`, `restore`, `list`
 
@@ -1052,7 +1067,9 @@ again), and what comes from another tap or from a formula file is not compared w
 For Homebrew, a link is what its receipt says of a package or an application, or the
 catalog when the receipt says nothing; an alias or a former name leads to the package
 installed. Homebrew does not write that a formula names a package by an alias: when
-nothing else brings it, the link is drawn from the package itself.
+nothing else brings it, the link is drawn from the package itself. So it is for a receipt
+of before 2022, which has all that a package needs without telling what its formula names:
+what another of these packages already brings is not linked to it.
 
 `--format dot` writes the graph for Graphviz, `--format mermaid` for Mermaid, `--format
 json` (or `--json`) gives the packages, the links and the summary. The order is always
