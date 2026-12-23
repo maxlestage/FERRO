@@ -99,6 +99,9 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
   needs a form to be filled in, keyboard layouts, and what writes outside the places of
   the user.
+- **Refused with what it brings.** When everything is upgraded, an application that is
+  refused does not keep the others back, and the packages and applications that only it
+  needs are not installed.
 
 ## Taking over from Homebrew
 

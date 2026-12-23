@@ -55,6 +55,22 @@ pub struct CaskPlan {
     pub warnings: Vec<String>,
 }
 
+/// Why the cask `of` is refused, when it can be because of something it needs.
+fn because_of(error: Error, of: &str) -> Error {
+    let Error::Homebrew(error) = error else {
+        return error;
+    };
+    match *error {
+        BrewError::Unavailable { name, reason } | BrewError::Dependency { name, reason, .. }
+            if name != of =>
+        {
+            let of = of.to_owned();
+            BrewError::Dependency { name, of, reason }.into()
+        }
+        error => error.into(),
+    }
+}
+
 impl CaskPlan {
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
@@ -503,23 +519,65 @@ impl Ferro {
                 }
             }
         }
+        // Each with what it brings: one that is refused brings nothing.
+        let mut parts = Vec::new();
         for name in &wanted {
-            match self.cask_steps(&place, index, &ground, &languages, name, mode, &mut plan) {
+            match self.cask_steps(&place, index, &ground, &languages, name, mode) {
                 Err(error) if all => plan.warnings.push(error.to_string()),
-                result => result?,
+                part => parts.push((name, part?)),
             }
         }
-        // The packages they need that are not there.
+        plan.packages = match self.cask_packages(index, parts.iter().map(|(_, part)| part)) {
+            Err(_) if all => {
+                // Only those whose packages cannot be there are left.
+                let mut good = Vec::new();
+                for (name, part) in parts {
+                    match self.cask_packages(index, [&part]) {
+                        Ok(_) => good.push((name, part)),
+                        Err(error) => plan.warnings.push(because_of(error, name).to_string()),
+                    }
+                }
+                parts = good;
+                self.cask_packages(index, parts.iter().map(|(_, part)| part))?
+            }
+            packages => packages?,
+        };
+        for (_, part) in parts {
+            plan.already.extend(part.already);
+            for step in part.steps {
+                match plan
+                    .steps
+                    .iter_mut()
+                    .find(|s| s.cask.token == step.cask.token)
+                {
+                    Some(there) => there.on_request |= step.on_request,
+                    None => plan.steps.push(step),
+                }
+            }
+            for warning in part.warnings {
+                if !plan.warnings.contains(&warning) {
+                    plan.warnings.push(warning);
+                }
+            }
+        }
+        Ok(plan)
+    }
+
+    /// The packages these casks need that are not there.
+    fn cask_packages<'a>(
+        &self,
+        index: &Index,
+        parts: impl IntoIterator<Item = &'a CaskPlan>,
+    ) -> Result<Plan, Error> {
         let mut needed: Vec<String> = Vec::new();
-        for step in &plan.steps {
+        for step in parts.into_iter().flat_map(|part| &part.steps) {
             for name in &step.cask.depends_on.formulas {
                 if !needed.contains(name) && self.brew_installed(name)?.is_none() {
                     needed.push(name.clone());
                 }
             }
         }
-        plan.packages = self.brew_plan_needed(index, &needed)?;
-        Ok(plan)
+        self.brew_plan_needed(index, &needed)
     }
 
     /// Packages that something needs: not asked for by name.
@@ -535,7 +593,7 @@ impl Ferro {
         Ok(plan)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// What `name` comes to: itself, after the casks it needs that are not there.
     fn cask_steps(
         &self,
         place: &Place,
@@ -544,8 +602,8 @@ impl Ferro {
         languages: &[String],
         name: &str,
         mode: Mode,
-        plan: &mut CaskPlan,
-    ) -> Result<(), Error> {
+    ) -> Result<CaskPlan, Error> {
+        let mut plan = CaskPlan::default();
         let token = Self::cask_entry(index, name)?.token;
         let present = self.cask_installed(&token)?;
         let upgrade = match (&present, mode) {
@@ -558,20 +616,20 @@ impl Ferro {
                 if !cask::is_outdated(cask, &entry, true) {
                     let version = cask.version.clone().unwrap_or_default();
                     plan.already.push((token, version));
-                    return Ok(());
+                    return Ok(plan);
                 }
                 if entry.auto_updates
                     && let Some(version) = caskroom::ahead(&ground.context(), cask, &entry.version)
                 {
                     plan.already.push((token, version));
-                    return Ok(());
+                    return Ok(plan);
                 }
                 true
             }
             (Some(cask), Mode::Install) => {
                 let version = cask.version.clone().unwrap_or_default();
                 plan.already.push((token, version));
-                return Ok(());
+                return Ok(plan);
             }
             (Some(_), Mode::Reinstall) => true,
             (None, _) => false,
@@ -589,21 +647,17 @@ impl Ferro {
         })?;
         for cask in casks {
             let asked = cask.token == token;
-            if let Some(step) = plan.steps.iter_mut().find(|s| s.cask.token == cask.token) {
-                step.on_request |= asked;
-                continue;
-            }
+            let refused = |error: BrewError| because_of(error.into(), &token);
             if let Some(reason) = self.brew_refusal(&cask.token, &cask.version) {
                 let name = cask.token;
-                return Err(BrewError::Unavailable { name, reason }.into());
+                return Err(refused(BrewError::Unavailable { name, reason }));
             }
             for other in &cask.conflicts {
                 if self.cask_installed(other)?.is_some() {
-                    return Err(BrewError::Unavailable {
+                    return Err(refused(BrewError::Unavailable {
                         name: cask.token,
                         reason: format!("it cannot be there together with {other}"),
-                    }
-                    .into());
+                    }));
                 }
             }
             if cask.is_deprecated(&today()) {
@@ -616,13 +670,12 @@ impl Ferro {
             }
             if !has_digest(&cask) {
                 if self.config.security.require_signatures {
-                    return Err(BrewError::Unavailable {
+                    return Err(refused(BrewError::Unavailable {
                         name: cask.token,
                         reason: "its vendor gives no digest to check it by, and \
                                  security.require_signatures is on"
                             .to_owned(),
-                    }
-                    .into());
+                    }));
                 }
                 plan.warnings.push(format!(
                     "{}: no digest is published for it, so only its address (HTTPS) says that it \
@@ -639,10 +692,10 @@ impl Ferro {
                 cask,
             };
             let order = self.cask_order(&step, ground);
-            caskroom::check(&ground.context(), &order)?;
+            caskroom::check(&ground.context(), &order).map_err(refused)?;
             plan.steps.push(step);
         }
-        Ok(())
+        Ok(plan)
     }
 
     /// The order of a step, but for what is only known once it is downloaded.

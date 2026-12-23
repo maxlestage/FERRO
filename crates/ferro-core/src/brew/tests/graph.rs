@@ -610,3 +610,205 @@ fn a_package_ferro_lacks_does_not_hide_that_of_homebrew() {
     let graph = ferro.graph(&named).unwrap();
     assert_eq!(ferro.graph_id(&graph, "query").unwrap(), "query");
 }
+
+/// What the plans of `ferro upgrade` put in place, and what they say.
+fn upgraded(ferro: &Ferro) -> (BTreeSet<String>, Vec<String>) {
+    let packages = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
+    let casks = ferro.cask_plan(&[], Mode::Upgrade, &CaskOptions::default());
+    let casks = casks.unwrap();
+    let all = packages.steps.iter().chain(&casks.packages.steps);
+    let all = all.map(|s| format!("homebrew/{}", s.formula.name));
+    let tokens = casks.steps.iter();
+    let tokens = tokens.map(|s| format!("homebrew/cask/{}", s.cask.token));
+    let said = [packages.warnings, casks.warnings].concat();
+    (all.chain(tokens).collect(), said)
+}
+
+/// What an upgrade of everything takes and says, which the graph gives the same.
+fn taken(ferro: &Ferro) -> (Vec<String>, String) {
+    let (planned, said) = upgraded(ferro);
+    let impact = impact(ferro, &[]);
+    let changes = impact.changes.iter().map(|c| &c.package);
+    let told = changes.chain(impact.installs.iter().map(|new| &new.package));
+    assert_eq!(told.cloned().collect::<BTreeSet<_>>(), planned);
+    let [told, planned_notes] = [&impact.notes, &said].map(|n| n.iter().collect::<BTreeSet<_>>());
+    assert_eq!(told, planned_notes);
+    let short = |id: &String| id.trim_start_matches("homebrew/").to_owned();
+    (planned.iter().map(short).collect(), said.join("\n"))
+}
+
+#[test]
+fn an_application_refused_brings_nothing() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let publish_with = |ferro: &Ferro, change: &dyn Fn(&mut CaskEntry)| {
+        let mut refused = font(
+            "font-refused",
+            "2",
+            &["only", "both"],
+            &["font-only", "font-both"],
+        );
+        change(&mut refused);
+        publish_all(
+            ferro,
+            Catalog {
+                formulas: vec![
+                    world.formula("only", "1", &["under"]),
+                    world.formula("under", "1", &[]),
+                    world.formula("both", "1", &[]),
+                ],
+                casks: vec![
+                    refused,
+                    font("font-taken", "2", &["both"], &["font-both"]),
+                    font("font-only", "1", &[], &[]),
+                    font("font-both", "1", &[], &[]),
+                ],
+                ..Catalog::default()
+            },
+        );
+    };
+    world.room("font-refused", "1", needing(&[], &[], true));
+    world.room("font-taken", "1", needing(&[], &[], true));
+    world.room("font-there", "1", needing(&[], &[], true));
+    publish_with(&ferro, &|_| {});
+    assert_eq!(taken(&ferro).0.len(), 7);
+
+    let kept = ["both", "cask/font-both", "cask/font-taken"];
+    let check = |ferro: &Ferro, why: &str| {
+        let (all, said) = taken(ferro);
+        assert_eq!(all, kept, "{why}");
+        assert!(said.contains(why), "{said}");
+        // What stays has its own reason, and what is refused is not one.
+        let impact = impact(ferro, &[]);
+        for new in &impact.installs {
+            assert_eq!(new.needed_by, ["homebrew/cask/font-taken"]);
+        }
+        // Named, it is refused as before.
+        let named = owned(&["font-refused"]);
+        let options = CaskOptions::default();
+        let refused = ferro.cask_plan(&named, Mode::Upgrade, &options);
+        assert!(refused.unwrap_err().to_string().contains(why));
+        let told = ferro.upgrade_impact(&named, &options);
+        assert!(told.unwrap_err().to_string().contains(why));
+    };
+    publish_with(&ferro, &|cask| cask.conflicts = owned(&["font-there"]));
+    check(&ferro, "it cannot be there together with font-there");
+    publish_with(&ferro, &|cask| cask.incompatible = true);
+    check(&ferro, "font-refused cannot be installed");
+    publish_with(&ferro, &|cask| cask.sha256 = None);
+    ferro.config.security.require_signatures = true;
+    check(&ferro, "its vendor gives no digest");
+    ferro.config.security.require_signatures = false;
+    publish_with(&ferro, &|_| {});
+    ferro.policy.packages.deny = vec!["font-refused".into()];
+    check(&ferro, "denied by the policy");
+}
+
+#[test]
+fn a_chain_of_applications_is_refused_as_a_whole() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish_all(
+        &ferro,
+        Catalog {
+            formulas: vec![
+                world.formula("low", "1", &[]),
+                world.formula("mid", "1", &["low"]),
+            ],
+            casks: vec![
+                font("font-a", "2", &[], &["font-b"]),
+                font("font-b", "2", &["mid"], &["font-c"]),
+                font("font-c", "2", &[], &[]),
+                font("font-d", "2", &[], &["font-c"]),
+            ],
+            ..Catalog::default()
+        },
+    );
+    world.room("font-a", "1", needing(&[], &[], true));
+    let all = ["cask/font-a", "cask/font-b", "cask/font-c", "low", "mid"];
+    assert_eq!(taken(&ferro).0, all);
+
+    // The one in the middle is refused: neither end is left, and it is said of the first.
+    ferro.policy.packages.deny = vec!["font-b".into()];
+    let (none, said) = taken(&ferro);
+    assert!(none.is_empty(), "{none:?}");
+    let because = "font-a cannot be installed, because of font-b, which it needs: ";
+    assert!(said.starts_with(because), "{said}");
+
+    // Another one needs the last.
+    world.room("font-d", "1", needing(&[], &[], true));
+    assert_eq!(taken(&ferro).0, ["cask/font-c", "cask/font-d"]);
+    let brought = impact(&ferro, &[]).installs;
+    assert_eq!(brought[0].needed_by, ["homebrew/cask/font-d"]);
+
+    // It is there, and outdated: it is upgraded for itself.
+    world.room("font-c", "1", needing(&[], &[], true));
+    assert_eq!(taken(&ferro).0, ["cask/font-c", "cask/font-d"]);
+    let all = impact(&ferro, &[]);
+    assert!(all.installs.is_empty() && change(&all, "homebrew/cask/font-c").asked);
+
+    // The one in the middle is there: only what it brings goes with it.
+    world.room("font-b", "1", needing(&[], &[], true));
+    let expected = ["cask/font-a", "cask/font-c", "cask/font-d"];
+    assert_eq!(taken(&ferro).0, expected);
+}
+
+#[test]
+fn an_application_whose_packages_are_refused_does_not_stop_the_others() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish_all(
+        &ferro,
+        Catalog {
+            formulas: vec![
+                world.formula("fine", "1", &[]),
+                world.formula("denied", "1", &["fine"]),
+                world.formula("program", "1", &["denied"]),
+            ],
+            casks: vec![
+                font("font-a", "2", &["program"], &["font-more"]),
+                font("font-b", "2", &["fine"], &[]),
+                font("font-more", "1", &[], &[]),
+            ],
+            ..Catalog::default()
+        },
+    );
+    world.room("font-a", "1", needing(&[], &[], true));
+    world.room("font-b", "1", needing(&[], &[], true));
+    ferro.policy.packages.deny = vec!["denied".into()];
+    let (all, said) = taken(&ferro);
+    assert_eq!(all, ["cask/font-b", "fine"]);
+    let because = "font-a cannot be installed, because of denied, which it needs: ";
+    assert!(said.starts_with(because), "{said}");
+}
+
+#[test]
+fn a_package_refused_leaves_nothing_of_what_it_needs() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish(
+        &ferro,
+        vec![
+            world.formula("low", "1", &[]),
+            world.formula("mid", "1", &["low"]),
+            world.formula("shared", "1", &[]),
+            world.formula("top", "2", &["mid", "shared"]),
+            world.formula("other", "2", &["shared"]),
+        ],
+        &[],
+    );
+    world.keg("top", "1", &[], json!({}));
+    world.keg("other", "1", &[], json!({}));
+    assert_eq!(taken(&ferro).0, ["low", "mid", "other", "shared", "top"]);
+    // Itself, or in the middle of a chain.
+    for denied in ["top", "mid"] {
+        ferro.policy.packages.deny = vec![denied.into()];
+        let (all, said) = taken(&ferro);
+        assert_eq!(all, ["other", "shared"], "{denied}");
+        assert!(said.starts_with("top stays as it is: "), "{said}");
+        assert_eq!(
+            impact(&ferro, &[]).installs[0].needed_by,
+            ["homebrew/other"]
+        );
+    }
+}
