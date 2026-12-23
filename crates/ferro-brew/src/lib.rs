@@ -8,6 +8,7 @@ pub mod index;
 pub mod jws;
 pub mod prefix;
 pub mod receipt;
+pub mod relocate;
 pub mod tag;
 pub mod version;
 
@@ -38,5 +39,16 @@ pub enum BrewError {
         path: String,
         #[source]
         source: std::io::Error,
+    },
+    #[error("{name}: {problem}")]
+    Relocation { name: String, problem: String },
+    #[error(
+        "{name} works only where it was built for ({built}), or in a path of at most {limit} characters: {prefix} is longer"
+    )]
+    PrefixTooLong {
+        name: String,
+        prefix: String,
+        built: String,
+        limit: usize,
     },
 }

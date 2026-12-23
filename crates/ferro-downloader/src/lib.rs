@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
 use reqwest::StatusCode;
-use reqwest::header::RANGE;
+use reqwest::header::{
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, ETAG, IF_NONE_MATCH, RANGE,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
@@ -57,6 +59,37 @@ pub struct Downloaded {
     pub path: PathBuf,
     pub bytes: u64,
     pub sha256: Sha256Hex,
+}
+
+/// What to ask for, and how, when an address alone is not enough.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Ask<'a> {
+    /// The kind of document wanted (`Accept`).
+    pub accept: Option<&'a str>,
+    /// The `ETag` of the copy there is already: nothing is downloaded if it is still
+    /// the current one.
+    pub etag: Option<&'a str>,
+    /// Accept a file compressed for the way: `compressed` says if it was.
+    pub gzip: bool,
+}
+
+/// The answer to an [`Ask`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Answer {
+    /// The copy there is already is the current one.
+    Unchanged,
+    File {
+        file: Downloaded,
+        etag: Option<String>,
+        compressed: bool,
+    },
+}
+
+/// Homebrew's packages are public, but their server wants a token; this is the one it
+/// gives to everybody. Sent to that server alone: not to where it redirects.
+fn public_token(url: &str) -> Option<&'static str> {
+    url.starts_with("https://ghcr.io/v2/homebrew/")
+        .then_some("Bearer QQ==")
 }
 
 /// Why an attempt failed, and whether another one may succeed.
@@ -152,15 +185,41 @@ impl Downloader {
         destination: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Downloaded, DownloadError> {
+        match self.ask(url, &Ask::default(), destination, progress)? {
+            Answer::File { file, .. } => Ok(file),
+            Answer::Unchanged => Err(DownloadError::Status {
+                url: url.to_owned(),
+                status: StatusCode::NOT_MODIFIED.as_u16(),
+            }),
+        }
+    }
+
+    /// Like [`download`](Self::download), with the conditions of `ask`.
+    pub fn ask(
+        &self,
+        url: &str,
+        ask: &Ask<'_>,
+        destination: &Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Answer, DownloadError> {
         check_url(url)?;
         let part = part_path(destination);
+        if *ask != Ask::default() {
+            // What was received of another document, or of another form of this one,
+            // cannot be continued.
+            let _ = fs::remove_file(&part);
+        }
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
         }
         let mut attempt = 0;
-        loop {
-            match self.runtime.block_on(self.attempt(url, &part, progress)) {
-                Ok(()) => break,
+        let (etag, compressed) = loop {
+            match self
+                .runtime
+                .block_on(self.attempt(url, ask, &part, progress))
+            {
+                Ok(Some(received)) => break received,
+                Ok(None) => return Ok(Answer::Unchanged),
                 Err(Failure::Fatal(error)) => {
                     let _ = fs::remove_file(&part);
                     return Err(error);
@@ -176,7 +235,7 @@ impl Downloader {
                     std::thread::sleep(self.backoff * 2u32.pow(attempt - 1));
                 }
             }
-        }
+        };
         fs::rename(&part, destination).map_err(|e| io_error(destination, e))?;
         let sha256 = hash_file(destination).map_err(|e| DownloadError::Io {
             path: destination.display().to_string(),
@@ -186,20 +245,26 @@ impl Downloader {
             .map_err(|e| io_error(destination, e))?
             .len();
         tracing::debug!(%url, bytes, %sha256, "downloaded");
-        Ok(Downloaded {
-            path: destination.to_path_buf(),
-            bytes,
-            sha256,
+        Ok(Answer::File {
+            file: Downloaded {
+                path: destination.to_path_buf(),
+                bytes,
+                sha256,
+            },
+            etag,
+            compressed,
         })
     }
 
-    /// One request: continues the `.part` file when there is one.
+    /// One request: continues the `.part` file when there is one. Returns the `ETag`
+    /// of the file and whether it is compressed; `None` when it did not change.
     async fn attempt(
         &self,
         url: &str,
+        ask: &Ask<'_>,
         part: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<(), Failure> {
+    ) -> Result<Option<(Option<String>, bool)>, Failure> {
         let network = |e: reqwest::Error| {
             // The redirect policy's refusal travels inside the error.
             let mut source: Option<&dyn std::error::Error> = Some(&e);
@@ -224,9 +289,28 @@ impl Downloader {
         if have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
         }
+        if let Some(token) = public_token(url) {
+            request = request.header(AUTHORIZATION, token);
+        }
+        if let Some(accept) = ask.accept {
+            request = request.header(ACCEPT, accept);
+        }
+        if let Some(etag) = ask.etag {
+            request = request.header(IF_NONE_MATCH, etag);
+        }
+        if ask.gzip {
+            request = request.header(ACCEPT_ENCODING, "gzip");
+        }
         let mut response = request.send().await.map_err(network)?;
         let status = response.status();
+        let header = |name| {
+            let value = response.headers().get(name)?;
+            value.to_str().ok().map(str::to_owned)
+        };
+        let etag = header(ETAG);
+        let compressed = header(CONTENT_ENCODING).is_some_and(|e| e.eq_ignore_ascii_case("gzip"));
         let (mut received, mut file) = match status {
+            StatusCode::NOT_MODIFIED if ask.etag.is_some() => return Ok(None),
             // The server continues where the file stops.
             StatusCode::PARTIAL_CONTENT if have > 0 => (
                 have,
@@ -280,7 +364,7 @@ impl Downloader {
                 message: "the connection closed before the end of the file".to_owned(),
             }));
         }
-        Ok(())
+        Ok(Some((etag, compressed)))
     }
 }
 
