@@ -370,7 +370,8 @@ impl Config {
             message: e.to_string(),
         })?;
         let temporary = path.with_extension("toml.tmp");
-        std::fs::write(&temporary, text).map_err(write)?;
+        // On the disk before it takes the place of the other.
+        ferro_platform::write_flushed(&temporary, text).map_err(write)?;
         std::fs::rename(&temporary, path).map_err(write)
     }
 

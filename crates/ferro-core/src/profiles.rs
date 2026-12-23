@@ -181,6 +181,7 @@ fn write_atomically(path: &Path, text: &str) -> Result<(), Error> {
         source,
     };
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, text).map_err(io)?;
+    // On the disk before it takes the place of the other.
+    ferro_platform::write_flushed(&temporary, text).map_err(io)?;
     fs::rename(&temporary, path).map_err(io)
 }

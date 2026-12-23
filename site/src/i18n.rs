@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 39],
+    pub history_list: [(&'static str, &'static str); 40],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -239,28 +239,40 @@ pub struct Texts {
 
     // ----- Footer -----
     pub footer_about: &'static str,
-    /// Product, Engine, Project, Commands, Built with, Legal, App.
-    pub footer_cols: [&'static str; 7],
+    /// Product, Engine, Resources, Commands, Built with, Legal, App, Same author.
+    pub footer_cols: [&'static str; 8],
     pub footer_project: [&'static str; 4],
+    /// The installation script, among the resources.
+    pub footer_script: &'static str,
     pub footer_built: &'static str,
     pub footer_legal: &'static str,
     pub footer_sitemap: &'static str,
     pub footer_privacy: &'static str,
-    pub footer_app: [&'static str; 3],
+    pub footer_app: [&'static str; 2],
+    /// Installing the site as an app: the title, then each device and what to do.
+    pub footer_install: &'static str,
+    pub footer_install_how: [(&'static str, &'static str); 3],
     pub footer_languages: &'static str,
     pub footer_rights: &'static str,
     pub footer_disclaimer: &'static str,
     pub footer_made: &'static str,
+    /// Followed by the name of the author.
+    pub footer_signature: &'static str,
 
     // ----- Legal page -----
     pub legal_title: &'static str,
     pub legal_lead: &'static str,
-    pub legal: [Legal; 6],
+    pub legal: [Legal; 7],
     pub back_home: &'static str,
 
     // ----- Not found -----
     pub nf_title: &'static str,
     pub nf_text: &'static str,
+
+    // ----- Offline -----
+    pub offline_title: &'static str,
+    pub offline_text: &'static str,
+    pub offline_retry: &'static str,
     pub pick_language: &'static str,
 }
 
@@ -281,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.39 · ",
+        "Version 0.40 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -783,7 +795,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "Thirty-three phases done: FERRO takes over from Homebrew, explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.39: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.40: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1064,11 +1076,15 @@ pub const EN: Texts = Texts {
             "0.39",
             "The packages of Homebrew: installed without Homebrew or Ruby, from its signed catalog; ferro brew takes over from a Homebrew already there, and can put it back.",
         ),
+        (
+            "0.40",
+            "Tried on real Macs, Intel and Apple silicon, beside a real Homebrew that checked the result; after a power cut (tried on Linux), the old state or the new, whole; 123 packages, Node.js, CMake and kubectl among them, taken from their vendors.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.39.",
+        lead: "Short answers, true to FERRO 0.40.",
     },
     faq_list: [
         (
@@ -1112,26 +1128,40 @@ pub const EN: Texts = Texts {
     footer_cols: [
         "Product",
         "Engine",
-        "Get started",
+        "Resources",
         "Commands",
         "Built with",
         "Legal",
         "App",
+        "By the same author",
     ],
     footer_project: ["Install FERRO", "Usage guide", "Interactive demo", "Status"],
+    footer_script: "Installation script",
     footer_built: "This site is written in Rust only, with the Paquets framework and its family of crates. Its interactive demo is drawn with egui.",
     footer_legal: "Legal notice and privacy",
     footer_sitemap: "Sitemap",
     footer_privacy: "No cookies, no tracking",
     footer_app: [
-        "Installable: add FERRO to your home screen from your browser menu.",
+        "Add this site to your home screen: it opens in its own window, like an app.",
         "Works offline once visited.",
-        "Three languages: English, French, Spanish.",
+    ],
+    footer_install: "Install the app",
+    footer_install_how: [
+        (
+            "iPhone and iPad",
+            "In Safari, tap Share, then “Add to Home Screen”.",
+        ),
+        ("Android", "In Chrome, open the ⋮ menu, then “Install app”."),
+        (
+            "Computer",
+            "In Chrome or Edge, click the install icon in the address bar.",
+        ),
     ],
     footer_languages: "Languages",
     footer_rights: "All rights reserved.",
-    footer_disclaimer: "FERRO is an independent project, not affiliated with Homebrew. The names and trademarks mentioned belong to their owners.",
+    footer_disclaimer: "FERRO is an independent project, not affiliated with Homebrew. The names and trademarks quoted belong to their owners.",
     footer_made: "Forged in Rust",
+    footer_signature: "Designed and developed by",
 
     legal_title: "Legal notice and privacy",
     legal_lead: "Who publishes this site, where it is hosted and what happens to your data: nothing is collected.",
@@ -1142,7 +1172,7 @@ pub const EN: Texts = Texts {
         },
         Legal {
             title: "Hosting",
-            text: "The site and the binaries of FERRO are served, as static files, by GitHub Pages (GitHub, Inc., San Francisco, United States); a copy of the installation script and of the binaries is served by Cloudflare R2 (Cloudflare, Inc., San Francisco, United States).",
+            text: "The site and the binaries of FERRO are served, as static files, by GitHub Pages (GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States); a copy of the installation script and of the binaries is served by Cloudflare R2 (Cloudflare, Inc., San Francisco, United States).",
         },
         Legal {
             title: "Personal data",
@@ -1150,11 +1180,15 @@ pub const EN: Texts = Texts {
         },
         Legal {
             title: "Offline storage",
-            text: "To work offline and be installable, the site keeps a copy of its pages on your device (a service worker and its cache). Nothing leaves your device. You can remove that copy at any time by clearing the site data in your browser.",
+            text: "To work offline and be installable, the site keeps a copy of its pages on your device (a service worker and its cache). It also remembers, until you close the tab, that the opening animation has played. Nothing leaves your device. You can remove that copy at any time by clearing the site data in your browser.",
         },
         Legal {
             title: "Intellectual property",
             text: "The texts, the visual identity and the code of this site belong to their author. FERRO is an independent project, not affiliated with Homebrew; the names and trademarks mentioned belong to their owners.",
+        },
+        Legal {
+            title: "Licence",
+            text: "All rights reserved. The code of FERRO and of this site may not be copied, modified or reused without the written permission of its author. The third-party components keep their own licences.",
         },
         Legal {
             title: "State of the project",
@@ -1165,6 +1199,9 @@ pub const EN: Texts = Texts {
 
     nf_title: "This page has not been forged yet.",
     nf_text: "The address you followed does not exist, or no longer exists.",
+    offline_title: "You are offline.",
+    offline_text: "This page is not saved on your device yet. Check your connection, then try again. The pages you have already opened can still be read.",
+    offline_retry: "Try again",
     pick_language: "Choose your language",
 };
 
@@ -1185,7 +1222,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.39 · ",
+        "Version 0.40 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2089,7 +2126,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "Trente-trois phases réalisées : FERRO prend la suite de Homebrew, explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.39 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.40 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2379,11 +2416,15 @@ pub const FR: Texts = Texts {
             "0.39",
             "Les paquets de Homebrew : installés sans Homebrew ni Ruby, depuis son catalogue signé ; ferro brew prend la suite d'un Homebrew déjà là, et sait le remettre.",
         ),
+        (
+            "0.40",
+            "Essayé sur de vrais Mac, Intel et Apple silicon, à côté d'un vrai Homebrew qui a contrôlé le résultat ; après une coupure de courant (essayée sous Linux), l'ancien état ou le nouveau, entier ; 123 paquets, dont Node.js, CMake et kubectl, pris chez leurs éditeurs.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.39.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.40.",
     },
     faq_list: [
         (
@@ -2421,17 +2462,18 @@ pub const FR: Texts = Texts {
     ],
     cta_title: "Forgez votre environnement.",
     cta_text: "Un gestionnaire de paquets moderne, entièrement en Rust, avec une philosophie axée sur la performance, la sécurité, la simplicité et la reproductibilité.",
-    top: "Retour en haut",
+    top: "Retour en haut de la page",
 
     footer_about: "FERRO est un gestionnaire de paquets pour macOS et Linux, entièrement écrit en Rust. Rapide, fiable, sécurisé, natif.",
     footer_cols: [
         "Produit",
         "Moteur",
-        "Commencer",
+        "Ressources",
         "Commandes",
         "Construit avec",
         "Légal",
         "Application",
+        "Du même auteur",
     ],
     footer_project: [
         "Installer FERRO",
@@ -2439,19 +2481,35 @@ pub const FR: Texts = Texts {
         "Démo interactive",
         "Où en est FERRO",
     ],
+    footer_script: "Script d'installation",
     footer_built: "Ce site est écrit uniquement en Rust, avec le framework Paquets et sa famille de crates. Sa démo interactive est dessinée avec egui.",
     footer_legal: "Mentions légales et confidentialité",
     footer_sitemap: "Plan du site",
     footer_privacy: "Aucun cookie, aucun traceur",
     footer_app: [
-        "Installable : ajoutez FERRO à votre écran d'accueil depuis le menu de votre navigateur.",
+        "Ajoutez ce site à votre écran d'accueil : il s'ouvre dans sa propre fenêtre, comme une application.",
         "Fonctionne hors ligne après une première visite.",
-        "Trois langues : anglais, français, espagnol.",
+    ],
+    footer_install: "Installer l'application",
+    footer_install_how: [
+        (
+            "iPhone et iPad",
+            "Dans Safari, touchez Partager, puis « Sur l'écran d'accueil ».",
+        ),
+        (
+            "Android",
+            "Dans Chrome, ouvrez le menu ⋮, puis « Installer l'application ».",
+        ),
+        (
+            "Ordinateur",
+            "Dans Chrome ou Edge, cliquez sur l'icône d'installation dans la barre d'adresse.",
+        ),
     ],
     footer_languages: "Langues",
     footer_rights: "Tous droits réservés.",
     footer_disclaimer: "FERRO est un projet indépendant, sans lien avec Homebrew. Les noms et marques cités appartiennent à leurs propriétaires.",
     footer_made: "Forgé en Rust",
+    footer_signature: "Conçu et développé par",
 
     legal_title: "Mentions légales et confidentialité",
     legal_lead: "Qui publie ce site, où il est hébergé et ce que deviennent vos données : rien n'est collecté.",
@@ -2462,7 +2520,7 @@ pub const FR: Texts = Texts {
         },
         Legal {
             title: "Hébergement",
-            text: "Le site et les binaires de FERRO sont servis, sous forme de fichiers statiques, par GitHub Pages (GitHub, Inc., San Francisco, États-Unis) ; une copie du script d'installation et des binaires est servie par Cloudflare R2 (Cloudflare, Inc., San Francisco, États-Unis).",
+            text: "Le site et les binaires de FERRO sont servis, sous forme de fichiers statiques, par GitHub Pages (GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis) ; une copie du script d'installation et des binaires est servie par Cloudflare R2 (Cloudflare, Inc., San Francisco, États-Unis).",
         },
         Legal {
             title: "Données personnelles",
@@ -2470,21 +2528,28 @@ pub const FR: Texts = Texts {
         },
         Legal {
             title: "Stockage hors ligne",
-            text: "Pour fonctionner hors ligne et être installable, le site garde une copie de ses pages sur votre appareil (un service worker et son cache). Rien ne quitte votre appareil. Vous pouvez supprimer cette copie à tout moment en effaçant les données du site dans votre navigateur.",
+            text: "Pour fonctionner hors ligne et être installable, le site garde une copie de ses pages sur votre appareil (un service worker et son cache). Il retient aussi, jusqu'à la fermeture de l'onglet, que l'animation d'ouverture a été jouée. Rien ne quitte votre appareil. Vous pouvez supprimer cette copie à tout moment en effaçant les données du site dans votre navigateur.",
         },
         Legal {
             title: "Propriété intellectuelle",
             text: "Les textes, l'identité visuelle et le code de ce site appartiennent à leur auteur. FERRO est un projet indépendant, sans lien avec Homebrew ; les noms et marques cités appartiennent à leurs propriétaires.",
         },
         Legal {
+            title: "Licence",
+            text: "Tous droits réservés. Le code de FERRO et de ce site ne peut être ni copié, ni modifié, ni réutilisé sans l'autorisation écrite de son auteur. Les composants tiers gardent leur propre licence.",
+        },
+        Legal {
             title: "État du projet",
-            text: "FERRO est en cours de développement. Ce site présente la vision et les fonctionnalités prévues du projet ; elles peuvent évoluer avant leur publication.",
+            text: "FERRO est en cours de développement. Ce site décrit FERRO tel qu'il est aujourd'hui ; ses fonctionnalités peuvent changer dans les prochaines versions.",
         },
     ],
     back_home: "Retour à l'accueil",
 
     nf_title: "Cette page n'a pas encore été forgée.",
     nf_text: "L'adresse que vous avez suivie n'existe pas, ou n'existe plus.",
+    offline_title: "Vous êtes hors ligne.",
+    offline_text: "Cette page n'est pas encore gardée sur votre appareil. Vérifiez votre connexion, puis réessayez. Les pages que vous avez déjà ouvertes restent lisibles.",
+    offline_retry: "Réessayer",
     pick_language: "Choisissez votre langue",
 };
 
@@ -2505,7 +2570,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.39 · ",
+        "Versión 0.40 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3394,7 +3459,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "Treinta y tres fases hechas: FERRO toma el relevo de Homebrew, explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.39: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.40: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -3681,11 +3746,15 @@ pub const ES: Texts = Texts {
             "0.39",
             "Los paquetes de Homebrew: instalados sin Homebrew ni Ruby, desde su catálogo firmado; ferro brew toma el relevo de un Homebrew ya presente, y sabe devolverlo.",
         ),
+        (
+            "0.40",
+            "Probado en Macs reales, Intel y Apple silicon, junto a un Homebrew real que comprobó el resultado; tras un corte de corriente (probado en Linux), el estado anterior o el nuevo, entero; 123 paquetes, entre ellos Node.js, CMake y kubectl, tomados de sus editores.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.39.",
+        lead: "Respuestas breves, fieles a FERRO 0.40.",
     },
     faq_list: [
         (
@@ -3729,11 +3798,12 @@ pub const ES: Texts = Texts {
     footer_cols: [
         "Producto",
         "Motor",
-        "Empezar",
+        "Recursos",
         "Comandos",
         "Construido con",
         "Legal",
         "Aplicación",
+        "Del mismo autor",
     ],
     footer_project: [
         "Instalar FERRO",
@@ -3741,19 +3811,35 @@ pub const ES: Texts = Texts {
         "Demo interactiva",
         "Estado",
     ],
+    footer_script: "Script de instalación",
     footer_built: "Este sitio está escrito solo en Rust, con el framework Paquets y su familia de crates. Su demo interactiva está dibujada con egui.",
     footer_legal: "Aviso legal y privacidad",
     footer_sitemap: "Mapa del sitio",
     footer_privacy: "Sin cookies, sin rastreadores",
     footer_app: [
-        "Instalable: añade FERRO a tu pantalla de inicio desde el menú de tu navegador.",
+        "Añade este sitio a tu pantalla de inicio: se abre en su propia ventana, como una aplicación.",
         "Funciona sin conexión tras la primera visita.",
-        "Tres idiomas: inglés, francés, español.",
+    ],
+    footer_install: "Instalar la aplicación",
+    footer_install_how: [
+        (
+            "iPhone y iPad",
+            "En Safari, toca Compartir y luego «Añadir a pantalla de inicio».",
+        ),
+        (
+            "Android",
+            "En Chrome, abre el menú ⋮ y luego «Instalar aplicación».",
+        ),
+        (
+            "Ordenador",
+            "En Chrome o Edge, haz clic en el icono de instalación de la barra de direcciones.",
+        ),
     ],
     footer_languages: "Idiomas",
     footer_rights: "Todos los derechos reservados.",
     footer_disclaimer: "FERRO es un proyecto independiente, sin relación con Homebrew. Los nombres y marcas citados pertenecen a sus propietarios.",
     footer_made: "Forjado en Rust",
+    footer_signature: "Diseñado y desarrollado por",
 
     legal_title: "Aviso legal y privacidad",
     legal_lead: "Quién publica este sitio, dónde se aloja y qué ocurre con tus datos: no se recoge nada.",
@@ -3764,7 +3850,7 @@ pub const ES: Texts = Texts {
         },
         Legal {
             title: "Alojamiento",
-            text: "El sitio y los binarios de FERRO los sirve, como archivos estáticos, GitHub Pages (GitHub, Inc., San Francisco, Estados Unidos); una copia del script de instalación y de los binarios la sirve Cloudflare R2 (Cloudflare, Inc., San Francisco, Estados Unidos).",
+            text: "El sitio y los binarios de FERRO los sirve, como archivos estáticos, GitHub Pages (GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, Estados Unidos); una copia del script de instalación y de los binarios la sirve Cloudflare R2 (Cloudflare, Inc., San Francisco, Estados Unidos).",
         },
         Legal {
             title: "Datos personales",
@@ -3772,21 +3858,28 @@ pub const ES: Texts = Texts {
         },
         Legal {
             title: "Almacenamiento sin conexión",
-            text: "Para funcionar sin conexión y ser instalable, el sitio guarda una copia de sus páginas en tu dispositivo (un service worker y su caché). Nada sale de tu dispositivo. Puedes eliminar esa copia en cualquier momento borrando los datos del sitio en tu navegador.",
+            text: "Para funcionar sin conexión y ser instalable, el sitio guarda una copia de sus páginas en tu dispositivo (un service worker y su caché). También recuerda, hasta que cierres la pestaña, que la animación de apertura ya se ha mostrado. Nada sale de tu dispositivo. Puedes eliminar esa copia en cualquier momento borrando los datos del sitio en tu navegador.",
         },
         Legal {
             title: "Propiedad intelectual",
             text: "Los textos, la identidad visual y el código de este sitio pertenecen a su autor. FERRO es un proyecto independiente, sin relación con Homebrew; los nombres y marcas citados pertenecen a sus propietarios.",
         },
         Legal {
+            title: "Licencia",
+            text: "Todos los derechos reservados. El código de FERRO y de este sitio no puede copiarse, modificarse ni reutilizarse sin la autorización escrita de su autor. Los componentes de terceros conservan su propia licencia.",
+        },
+        Legal {
             title: "Estado del proyecto",
-            text: "FERRO está en desarrollo. Este sitio presenta la visión y las funciones previstas del proyecto; pueden cambiar antes de su publicación.",
+            text: "FERRO está en desarrollo. Este sitio describe FERRO tal como es hoy; sus funciones pueden cambiar en próximas versiones.",
         },
     ],
     back_home: "Volver al inicio",
 
     nf_title: "Esta página aún no se ha forjado.",
     nf_text: "La dirección que has seguido no existe, o ya no existe.",
+    offline_title: "Estás sin conexión.",
+    offline_text: "Esta página aún no está guardada en tu dispositivo. Comprueba tu conexión y vuelve a intentarlo. Las páginas que ya has abierto se pueden seguir leyendo.",
+    offline_retry: "Reintentar",
     pick_language: "Elige tu idioma",
 };
 

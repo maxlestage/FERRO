@@ -17,6 +17,7 @@ base64.workspace = true
 ferro-archive.workspace = true
 ferro-downloader.workspace = true
 ferro-model.workspace = true
+ferro-platform.workspace = true
 flate2.workspace = true
 regex.workspace = true
 ring.workspace = true

@@ -120,15 +120,15 @@ fn replace(source: &Path, target: &Path, journal: &mut Journal) -> io::Result<()
         Ok(meta) if meta.is_file() => Some(meta),
         _ => None,
     };
-    journal.remove(target)?;
-    journal.created(target);
-    copy_file(source, target)?;
-    let Some(meta) = former else {
-        return Ok(());
-    };
-    // It may be the user a server runs as; only root can say so.
-    let _ = chown(target, Some(meta.uid()), Some(meta.gid()));
-    fs::set_permissions(target, fs::Permissions::from_mode(meta.mode() & 0o7777))
+    journal.make(target, |new| {
+        copy_file(source, new)?;
+        let Some(meta) = former else {
+            return Ok(());
+        };
+        // It may be the user a server runs as; only root can say so.
+        let _ = chown(new, Some(meta.uid()), Some(meta.gid()));
+        fs::set_permissions(new, fs::Permissions::from_mode(meta.mode() & 0o7777))
+    })
 }
 
 #[cfg(test)]

@@ -225,6 +225,9 @@ impl Database {
 
     fn prepare(mut connection: Connection) -> Result<Self, DbError> {
         connection.pragma_update(None, "foreign_keys", true)?;
+        // Its journal emptied and not removed: a removal that a power cut takes back
+        // would undo what was just recorded.
+        connection.pragma_update_and_check(None, "journal_mode", "TRUNCATE", |_| Ok(()))?;
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         let known = MIGRATIONS.len() as u32;
         if version > known {
@@ -259,11 +262,44 @@ impl Database {
         Ok(if report == "ok" { Ok(()) } else { Err(report) })
     }
 
+    /// Makes several changes in one step: all are recorded, or none, whatever happens to
+    /// the machine, and they are on the disk when this returns.
+    pub fn together<T, E: From<DbError>>(
+        &mut self,
+        work: impl FnOnce(&mut Database) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
+        // macOS: the disk itself is asked, not only the system. Here only, it is slow: the
+        // rest is history and settings.
+        run(self, "PRAGMA fullfsync = 1; SAVEPOINT together")?;
+        let result = self.within(work);
+        run(self, "PRAGMA fullfsync = 0")?;
+        result
+    }
+
+    fn within<T, E: From<DbError>>(
+        &mut self,
+        work: impl FnOnce(&mut Database) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
+        let result = work(self);
+        let end = match &result {
+            Ok(_) => "RELEASE together",
+            Err(_) => "ROLLBACK TO together; RELEASE together",
+        };
+        if let Err(error) = run(self, end) {
+            let _ = run(self, "ROLLBACK");
+            result?;
+            return Err(error.into());
+        }
+        result
+    }
+
     // ----- Installed packages ----------------------------------------------------------
 
     /// Records a package, replacing what was recorded under the same name.
     pub fn record_installed(&mut self, package: &InstalledPackage) -> Result<(), DbError> {
-        let transaction = self.connection.transaction()?;
+        let transaction = self.connection.savepoint()?;
         transaction.execute("DELETE FROM installed WHERE name = ?1", [&package.name])?;
         transaction.execute(
             "INSERT INTO installed (name, version, description, license, homepage, registry,
@@ -730,18 +766,17 @@ impl Database {
     }
 
     /// Closes the operations that never finished (FERRO was interrupted) as failed;
-    /// returns how many there were.
-    pub fn close_interrupted(&self) -> Result<usize, DbError> {
-        Ok(self.connection.execute(
-            "UPDATE transactions SET status = ?1, finished_at = ?2,
-                    detail = 'interrupted: FERRO stopped before the end'
-             WHERE status = ?3",
-            params![
-                TransactionStatus::Failed.as_str(),
-                now(),
-                TransactionStatus::Started.as_str()
-            ],
-        )?)
+    /// returns how many there were. Not those in `open`, which are still to be put right.
+    pub fn close_interrupted(&self, open: &[i64]) -> Result<usize, DbError> {
+        let mut closed = 0;
+        for record in self.interrupted()? {
+            if !open.contains(&record.id) {
+                let detail = "interrupted: FERRO stopped before the end";
+                self.finish(record.id, TransactionStatus::Failed, Some(detail))?;
+                closed += 1;
+            }
+        }
+        Ok(closed)
     }
 
     /// The operations that never finished.
@@ -817,6 +852,23 @@ impl Database {
         self.connection.execute(
             "UPDATE transactions SET reverts = ?1 WHERE id = ?2",
             params![id, by],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets the snapshot of an operation that changed nothing in the end, and that it
+    /// undid another.
+    pub fn clear_snapshot(&self, id: i64) -> Result<(), DbError> {
+        self.connection.execute(
+            "UPDATE transactions SET reverted_by = NULL WHERE reverted_by = ?1",
+            [id],
+        )?;
+        self.connection.execute(
+            "UPDATE transactions SET registry = NULL, explicit = NULL, formula = NULL,
+                    previous_version = NULL, previous_registry = NULL,
+                    previous_explicit = NULL, previous_formula = NULL, reverts = NULL
+             WHERE id = ?1",
+            [id],
         )?;
         Ok(())
     }
@@ -1234,12 +1286,13 @@ mod tests {
         db.finish(done, TransactionStatus::Committed, None).unwrap();
         db.begin("install", "b", "1.0.0").unwrap();
         assert_eq!(db.interrupted().unwrap().len(), 1);
-        assert_eq!(db.close_interrupted().unwrap(), 1);
+        assert_eq!(db.close_interrupted(&[1, 2, 3, 4]).unwrap(), 0);
+        assert_eq!(db.close_interrupted(&[]).unwrap(), 1);
         assert!(db.interrupted().unwrap().is_empty());
         let record = db.history(1).unwrap().remove(0);
         assert_eq!(record.status, TransactionStatus::Failed);
         assert!(record.detail.unwrap().contains("interrupted"));
-        assert_eq!(db.close_interrupted().unwrap(), 0);
+        assert_eq!(db.close_interrupted(&[]).unwrap(), 0);
     }
 
     /// A database of an older schema is brought up to date, its data kept.
@@ -1289,5 +1342,35 @@ mod tests {
             Database::open(Path::new("/nonexistent/dir/ferro.sqlite")),
             Err(DbError::Open { .. })
         ));
+    }
+
+    #[test]
+    fn several_changes_are_recorded_together_or_not_at_all() {
+        let mut db = Database::in_memory().unwrap();
+        let asked = |db: &Database| -> bool {
+            let ask = |row: &rusqlite::Row<'_>| row.get(0);
+            db.connection
+                .pragma_query_value(None, "fullfsync", ask)
+                .unwrap()
+        };
+        let work = |db: &mut Database, good: bool| {
+            db.together(|db| {
+                // What macOS needs for the disk itself to be asked.
+                assert!(asked(db));
+                db.pin("tool", "1.0.0")?;
+                db.begin("install", "tool", "1.0.0")?;
+                match good {
+                    true => Ok(()),
+                    false => Err(DbError::Corrupt("no".into())),
+                }
+            })
+        };
+        assert!(work(&mut db, false).is_err());
+        assert!(!asked(&db));
+        assert_eq!(db.pinned("tool").unwrap(), None);
+        assert!(db.interrupted().unwrap().is_empty());
+        work(&mut db, true).unwrap();
+        assert_eq!(db.pinned("tool").unwrap().as_deref(), Some("1.0.0"));
+        assert_eq!(db.interrupted().unwrap().len(), 1);
     }
 }

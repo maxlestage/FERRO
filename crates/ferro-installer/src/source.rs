@@ -9,6 +9,7 @@ use ferro_formula::command_name;
 use ferro_model::{ArchiveFormat, Formula};
 use ferro_security::Sha256Hex;
 
+use crate::recover::Room;
 use crate::{InstallError, Installer, Progress, Step, io_error};
 
 /// Where a build takes place, and what is particular to it.
@@ -66,21 +67,17 @@ impl Installer<'_> {
     pub(crate) fn build(
         &self,
         formula: &Formula,
-        transaction: i64,
-        staging: &Path,
+        room: &Room,
         progress: &mut dyn Progress,
     ) -> Result<Compiled, InstallError> {
         let workshop = Workshop {
-            sources: self.sources(transaction),
-            temp: self
-                .paths
-                .tmp()
-                .join(format!("txn-{transaction}-build-tmp")),
+            sources: room.sources.clone(),
+            temp: room.build.clone(),
             log: self.build_log("build", formula),
             jobs: self.jobs,
             reordered: false,
         };
-        let compiled = self.compile(formula, &workshop, staging, progress)?;
+        let compiled = self.compile(formula, &workshop, &room.staging, progress)?;
         let _ = fs::remove_dir_all(&workshop.sources);
         Ok(compiled)
     }

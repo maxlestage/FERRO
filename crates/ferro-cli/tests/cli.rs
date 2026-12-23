@@ -128,6 +128,9 @@ fn version_and_help() {
         world.json(&["version"])["version"],
         env!("CARGO_PKG_VERSION")
     );
+    // As every other program is asked for it.
+    assert_eq!(world.ok(&["--version"]), version);
+    assert_eq!(world.ok(&["-V"]), version);
     // `version` does not need an installation.
     assert!(!world.home().exists());
 
