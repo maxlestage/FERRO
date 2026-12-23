@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use ferro_cache::{ArtifactCache, Usage};
+use ferro_db::Cloned;
 use ferro_installer::InstallError;
 use ferro_model::{
     InstalledPackage, PackageName, PackageSpec, TransactionStatus, Version, parse_version,
@@ -368,6 +369,13 @@ impl Ferro {
 
     pub fn cache_usage(&self) -> Usage {
         ArtifactCache::new(self.paths.cache()).usage()
+    }
+
+    /// What was cloned from files already on the disk, instead of written, when the
+    /// packages of FERRO installed here were. Whether the disk still has it only once is
+    /// not known: the other copy may be gone, or changed since.
+    pub fn cloned(&self) -> Result<Cloned, Error> {
+        Ok(self.db.cloned()?)
     }
 
     /// Empties the cache; returns what was freed.
