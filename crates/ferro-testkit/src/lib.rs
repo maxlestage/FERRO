@@ -138,3 +138,30 @@ pub fn publish_source_tool(
     std::fs::write(&file, text).expect("a formula file");
     file
 }
+
+/// Adds `files` (`formulas/…`) to the manifest of the delegation `name` of the registry
+/// in `directory`, and signs it with the key saved in `key`: as someone who has that key
+/// can, without the checks of `ferro tap sign`.
+pub fn sign_by_hand(
+    directory: &std::path::Path,
+    name: &str,
+    key: &std::path::Path,
+    files: &[&str],
+) {
+    let manifest = directory.join(format!("delegations/{name}.toml"));
+    let mut text = std::fs::read_to_string(&manifest).expect("a delegated manifest");
+    for file in files {
+        let content = std::fs::read(directory.join(file)).expect("a formula");
+        text.push_str(&format!(
+            "\n[[file]]\npath = \"{file}\"\nsha256 = \"{}\"\n",
+            sha256(&content)
+        ));
+    }
+    std::fs::write(&manifest, &text).expect("the manifest is written");
+    let key = std::fs::read_to_string(key).expect("a key file");
+    let key = ferro_security::SecretKey::parse(&key).expect("a key");
+    let context = format!("ferro registry delegation v1: {name}");
+    let signature = key.sign(&context, text.as_bytes());
+    std::fs::write(manifest.with_extension("sig"), format!("{signature}\n"))
+        .expect("the signature is written");
+}

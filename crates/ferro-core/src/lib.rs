@@ -452,6 +452,22 @@ impl Ferro {
         Ok((downloaded.sha256.to_string(), downloaded.bytes))
     }
 
+    /// What is wrong with the place of a formula file, when it is that of a registry
+    /// (`formulas/<package>/<file>.toml`).
+    pub fn formula_place(file: &Path, formula: &Formula) -> Option<String> {
+        // As it is on the disk, from whatever directory it is named.
+        let path = file.canonicalize().ok()?;
+        let formulas = path.parent()?.parent()?.file_name()?;
+        if formulas != "formulas" || ferro_registry::in_its_place(&path, formula).is_ok() {
+            return None;
+        }
+        let name = &formula.package.name;
+        Some(format!(
+            "{} is the formula of `{name}`: it belongs in formulas/{name}/",
+            file.display()
+        ))
+    }
+
     /// What a formula file gives on each platform: `(platform, how)`, where `how` is
     /// `binary`, `build` or `none`.
     pub fn formula_platforms(formula: &Formula) -> Vec<(String, &'static str)> {

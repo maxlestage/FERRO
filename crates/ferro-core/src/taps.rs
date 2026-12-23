@@ -102,7 +102,7 @@ impl Ferro {
     }
 
     fn describe(&self, tap: Tap) -> Result<TapInfo, Error> {
-        let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name));
+        let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name), tap.key.is_some());
         let signature = tap.key.as_ref().map(|key| match self.check(&tap) {
             Ok(verified) => SignatureStatus::Valid(verified),
             Err(error) => SignatureStatus::Invalid {
@@ -465,7 +465,7 @@ impl Ferro {
             if ferro_platform::exchange(&staging, &destination).is_ok() {
                 let _ = fs::remove_dir_all(&staging);
                 self.db.touch_tap(&tap.name)?;
-                return Ok(read_registry(&destination).0.len());
+                return Ok(read_registry(&destination, key.is_some()).0.len());
             }
             if destination.exists() {
                 fs::rename(&destination, &previous).map_err(|e| io("move", &destination, e))?;
@@ -485,7 +485,7 @@ impl Ferro {
             self.saw(&tap.name, &verified)?;
         }
         self.db.touch_tap(&tap.name)?;
-        Ok(read_registry(&destination).0.len())
+        Ok(read_registry(&destination, key.is_some()).0.len())
     }
 
     /// Fetches a Git or archive registry into a staging directory, and checks it.

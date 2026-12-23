@@ -1567,7 +1567,13 @@ fn formula(
             let mut reports = Vec::new();
             for file in files {
                 let shown = file.display().to_string();
-                match ferro_formula::load(file) {
+                let checked = ferro_formula::load(file)
+                    .map_err(|error| error.to_string())
+                    .and_then(|formula| match Ferro::formula_place(file, &formula) {
+                        Some(problem) => Err(problem),
+                        None => Ok(formula),
+                    });
+                match checked {
                     Ok(formula) => {
                         let platforms = Ferro::formula_platforms(&formula);
                         // Where each artifact comes from, compared with its repository.
@@ -1623,9 +1629,9 @@ fn formula(
                     Err(error) => {
                         failed += 1;
                         if out.json {
-                            reports.push(json!({ "file": shown, "valid": false, "error": error.to_string() }));
+                            reports.push(json!({ "file": shown, "valid": false, "error": error }));
                         } else {
-                            out.failed(&error.to_string());
+                            out.failed(&error);
                         }
                     }
                 }

@@ -154,7 +154,7 @@ impl RegistrySet {
                 }
                 None => {}
             }
-            let (formulas, warnings) = read_registry(&path);
+            let (formulas, warnings) = read_registry(&path, trust.keys.contains_key(&name));
             set.warnings.extend(warnings);
             // A local registry named like the official one adds to it.
             match set.registries.iter_mut().find(|r| r.name == name) {
@@ -325,8 +325,23 @@ pub fn is_registry(directory: &Path) -> bool {
     directory.join("formulas").is_dir()
 }
 
-/// The formulas of the registry in `directory`, and why the others cannot be used.
-pub fn read_registry(directory: &Path) -> (Vec<Formula>, Vec<String>) {
+/// Whether the formula read in `file` is in its place: `formulas/<package>/<file>.toml`
+/// holds a formula of `<package>`, letter for letter. The manifests of a signed registry
+/// say by directory who signs for what, and a package is installed under the name written
+/// in its formula: a key would otherwise sign for any package. `Err` has the directory.
+pub fn in_its_place(file: &Path, formula: &Formula) -> Result<(), String> {
+    let directory = file.parent().and_then(Path::file_name).unwrap_or_default();
+    if directory == formula.package.name.as_str() {
+        Ok(())
+    } else {
+        Err(directory.to_string_lossy().into_owned())
+    }
+}
+
+/// The formulas of the registry in `directory`, and why the others cannot be used. The
+/// formulas of a registry come from here only. When it is `signed`, one that is not
+/// [in its place](in_its_place) is left out; there is nothing to get round in another one.
+pub fn read_registry(directory: &Path, signed: bool) -> (Vec<Formula>, Vec<String>) {
     let mut files = Vec::new();
     for package in read_sorted(&directory.join("formulas")) {
         files.extend(
@@ -339,7 +354,14 @@ pub fn read_registry(directory: &Path) -> (Vec<Formula>, Vec<String>) {
     let mut warnings = Vec::new();
     for file in files {
         match ferro_formula::load(&file) {
-            Ok(formula) => formulas.push(formula),
+            Ok(formula) => match in_its_place(&file, &formula) {
+                Err(place) if signed => warnings.push(format!(
+                    "{} is the formula of `{}`: not used, the keys of `{place}` do not sign for it",
+                    file.display(),
+                    formula.package.name
+                )),
+                _ => formulas.push(formula),
+            },
             Err(error) => warnings.push(error.to_string()),
         }
     }
@@ -493,6 +515,69 @@ bin = ["{name}"]
         let found = set.find(&spec("ripgrep")).unwrap();
         assert_eq!(found.registry, OFFICIAL_REGISTRY);
         assert_eq!(found.formula.install.bin, ["rg"]);
+    }
+
+    /// The official registry follows the rule of the signed ones.
+    #[test]
+    fn official_formulas_are_in_their_place() {
+        let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/official");
+        let (formulas, warnings) = read_registry(&official, true);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(formulas.len(), OFFICIAL.len());
+    }
+
+    /// Places that are not that of a package named `tool`, as close as they may look.
+    #[test]
+    fn a_formula_out_of_its_place_is_not_used_when_the_registry_is_signed() {
+        let text = |dir: &TempDir| {
+            write_formula(dir.path(), "model", "tool", "1.0.0");
+            std::fs::read_to_string(dir.path().join("model/formulas/tool/tool-1.0.0.toml")).unwrap()
+        };
+        // `Some`: read, then left out; `None`: never read, signed or not.
+        for (place, left_out) in [
+            ("other/tool-1.0.0.toml", Some("other")),
+            // A name that begins the same: `tool*` may be delegated.
+            ("tools/tool.toml", Some("tools")),
+            ("too/tool.toml", Some("too")),
+            ("Tool/tool.toml", Some("Tool")),
+            ("TOOL/tool.toml", Some("TOOL")),
+            ("tool./tool.toml", Some("tool.")),
+            ("tool /tool.toml", Some("tool ")),
+            // A Cyrillic letter, a full-width one, a combining accent.
+            ("t\u{43e}ol/tool.toml", Some("t\u{43e}ol")),
+            ("\u{ff54}ool/tool.toml", Some("\u{ff54}ool")),
+            ("tool\u{301}/tool.toml", Some("tool\u{301}")),
+            ("tool.toml", None),
+            ("tool/deeper/tool.toml", None),
+            ("other/tool/tool.toml", None),
+            ("tool/tool.toml.old", None),
+        ] {
+            let dir = TempDir::new("places");
+            let text = text(&dir);
+            let file = dir.path().join("registry/formulas").join(place);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, text).unwrap();
+            let registry = dir.path().join("registry");
+            let (formulas, warnings) = read_registry(&registry, true);
+            assert!(formulas.is_empty(), "{place}");
+            assert_eq!(warnings.len(), usize::from(left_out.is_some()), "{place}");
+            if let Some(directory) = left_out {
+                // A disk may write an accent another way (macOS).
+                assert!(warnings[0].contains("the formula of `tool`: not used"));
+                assert!(!directory.is_ascii() || warnings[0].contains(&format!("`{directory}`")));
+            }
+            // Not signed: used as it always was.
+            let (formulas, warnings) = read_registry(&registry, false);
+            assert_eq!(formulas.len(), usize::from(left_out.is_some()), "{place}");
+            assert!(warnings.is_empty(), "{place}: {warnings:?}");
+        }
+        // In its place, whatever the file is called.
+        let dir = TempDir::new("places");
+        text(&dir);
+        let formulas = dir.path().join("model/formulas/tool");
+        std::fs::rename(formulas.join("tool-1.0.0.toml"), formulas.join("x.toml")).unwrap();
+        let (formulas, warnings) = read_registry(&dir.path().join("model"), true);
+        assert_eq!((formulas.len(), warnings.len()), (1, 0));
     }
 
     /// Reading `2026.07.04` and `3.8a` changed nothing for the versions read before:
