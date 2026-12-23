@@ -53,6 +53,14 @@ async fn the_site_exports_to_static_files_behind_a_base_path() {
             "{manifest}"
         );
         assert!(manifest.contains(r#""/FERRO/icons/icon-192.png""#));
+        assert!(manifest.contains(r#""id":"/FERRO/""#), "{manifest}");
+        assert!(manifest.contains(r#""scope":"/FERRO/""#), "{manifest}");
+        assert!(read(&format!("{code}/offline/index.html")).contains(r#"data-base="/FERRO""#));
+        assert!(out.join(format!("screens/{code}-wide.webp")).is_file());
+        // One viewport, that of the page.
+        assert_eq!(home.matches(r#"name="viewport""#).count(), 1, "{code}");
+        assert!(home.contains("viewport-fit=cover"), "{code}");
+        assert!(home.contains(r#"serviceWorker.register("/FERRO/sw.js")"#));
     }
     // The root and the unknown addresses pick the language in the browser.
     for (file, target) in [("index.html", ""), ("404.html", "404/")] {
@@ -63,7 +71,11 @@ async fn the_site_exports_to_static_files_behind_a_base_path() {
         );
         assert!(html.contains(r#"href="/FERRO/fr/"#), "{file}");
     }
-    assert!(read("sw.js").contains(r#""/FERRO/icons/icon-192.png""#));
+    let worker = read("sw.js");
+    for url in ["", "fr/", "fr/offline/", "icons/icon-192.png"] {
+        assert!(worker.contains(&format!(r#""/FERRO/{url}""#)), "{url}");
+    }
+    assert!(!worker.contains("__"), "every value is filled in");
     assert!(read("sitemap.xml").contains("https://maxlestage.github.io/FERRO/es/legal/"));
     assert!(read("robots.txt").contains("https://maxlestage.github.io/FERRO/sitemap.xml"));
     assert!(out.join("icons/social.png").is_file());

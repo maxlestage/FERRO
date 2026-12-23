@@ -5,7 +5,8 @@ use paquets::prelude::*;
 
 use super::layout::{layout, layout_app};
 use super::{Ctx, copy_command, get_commands, reveal};
-use crate::brand::icon;
+use crate::brand::{icon, mark};
+use crate::data::LEGAL_IDS;
 use crate::i18n::Lang;
 use crate::routes::{Page as PageKind, Route, link};
 
@@ -36,17 +37,24 @@ pub fn legal(ctx: &Ctx) -> Page {
                         160,
                     )),
             )
-            .children(t.legal.iter().enumerate().map(|(n, part)| {
-                reveal(
-                    article()
-                        .class("card doc__part")
-                        .child(span().class("doc__num").text(format!("{:02}", n + 1)))
-                        .child(h2().text(part.title))
-                        .child(p().text(part.text)),
-                    "up",
-                    n * 60,
-                )
-            }))
+            .children(
+                t.legal
+                    .iter()
+                    .zip(LEGAL_IDS)
+                    .enumerate()
+                    .map(|(n, (part, id))| {
+                        reveal(
+                            article()
+                                .class("card doc__part")
+                                .id(id)
+                                .child(span().class("doc__num").text(format!("{:02}", n + 1)))
+                                .child(h2().text(part.title))
+                                .child(p().text(part.text)),
+                            "up",
+                            n * 60,
+                        )
+                    }),
+            )
             .child(
                 a().class("btn btn--ghost")
                     .href(ctx.home(""))
@@ -320,6 +328,36 @@ pub fn not_found(ctx: &Ctx) -> Page {
             .child(icon("arrow")),
     );
     layout(ctx, t.nf_title, t.nf_text, lost(ctx, actions)).status(404)
+}
+
+/// What the service worker shows without network, for a page that is not on the device.
+pub fn offline(ctx: &Ctx) -> Page {
+    let t = ctx.t();
+    let content = main().class("lost").child(
+        div()
+            .class("wrap")
+            .child(div().class("lost__mark").child(mark("mark-offline")))
+            .child(h1().class("lost__title").text(t.offline_title))
+            .child(p().class("lost__text").text(t.offline_text))
+            .child(
+                div()
+                    .class("lost__actions")
+                    // An empty address is the page asked for: the same one, again.
+                    .child(
+                        a().class("btn btn--fire")
+                            .href("")
+                            .child(icon("refresh"))
+                            .child(span().text(t.offline_retry)),
+                    )
+                    .child(
+                        a().class("btn btn--ghost")
+                            .href(ctx.home(""))
+                            .child(span().text(t.back_home))
+                            .child(icon("arrow")),
+                    ),
+            ),
+    );
+    layout(ctx, t.offline_title, t.offline_text, content)
 }
 
 /// The page a static host serves at the root (`target` empty) and for an unknown

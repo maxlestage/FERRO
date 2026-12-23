@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ferro_site::data::{COMMANDS, FORMULA};
+use ferro_site::data::{COMMANDS, FORMULA, SAME_AUTHOR};
 use ferro_site::routes::{Lang, Page, Route};
 use ferro_site::server::{Site, app};
 use paquets::securite::headers::ContentSecurityPolicy;
@@ -75,6 +75,7 @@ async fn every_page_renders_in_every_language() {
         } else {
             assert!(html.contains("class=\"footer\""), "{path}");
             assert!(html.contains(&escaped(t.footer_disclaimer)), "{path}");
+            the_footer_is_complete(&html, route.lang, &path);
         }
         assert!(
             html.contains(&format!(r#"href="/{code}/manifest.webmanifest""#)),
@@ -107,6 +108,84 @@ async fn every_page_renders_in_every_language() {
         {
             assert!(csp.contains(&hash), "{path}: {hash} missing from {csp}");
         }
+    }
+}
+
+/// What the footer says and links, on every page that has one.
+fn the_footer_is_complete(html: &str, lang: Lang, path: &str) {
+    let (rights, signature, top) = match lang {
+        Lang::En => (
+            "All rights reserved.",
+            "Designed and developed by",
+            "Back to top",
+        ),
+        Lang::Fr => (
+            "Tous droits réservés.",
+            "Conçu et développé par",
+            "Retour en haut de la page",
+        ),
+        Lang::Es => (
+            "Todos los derechos reservados.",
+            "Diseñado y desarrollado por",
+            "Volver arriba",
+        ),
+    };
+    let footer = html.split_once(r#"<footer class="footer""#).expect(path).1;
+    let t = lang.texts();
+    for text in [
+        format!("© 2026 Maxime Nathan Lestage. {rights}"),
+        format!("{signature} Maxime Nathan Lestage"),
+        format!(r##"href="#top" aria-label="{top}""##),
+        format!("<span>{}</span>", escaped(t.footer_install)),
+    ] {
+        assert_eq!(footer.matches(&text).count(), 1, "{path}: {text}");
+    }
+    for (device, how) in t.footer_install_how {
+        assert!(footer.contains(device), "{path}: {device}");
+        assert!(footer.contains(&escaped(how)), "{path}: {how}");
+    }
+    for (name, href) in SAME_AUTHOR {
+        assert!(
+            footer.contains(&format!(r#"href="{href}""#)),
+            "{path}: {name}"
+        );
+    }
+    let code = lang.code();
+    for link in ["legal/", "legal/#licence", "legal/#privacy"] {
+        let href = format!(r#"href="/{code}/{link}""#);
+        assert!(footer.contains(&href), "{path}: {href}");
+    }
+    // The same page in each language.
+    for l in Lang::ALL {
+        let page = path.replacen(code, l.code(), 1);
+        assert!(
+            footer.contains(&format!(r#"href="{page}""#)),
+            "{path}: {page}"
+        );
+    }
+}
+
+/// Every link of the footer to a paragraph leads to one that exists.
+#[tokio::test]
+async fn the_anchors_of_the_footer_exist() {
+    let client = client().await;
+    for lang in Lang::ALL {
+        let code = lang.code();
+        let home = client.get(&format!("/{code}/")).await.text();
+        let legal = client.get(&format!("/{code}/legal/")).await.text();
+        let footer = legal.split_once(r#"<footer class="footer""#).unwrap().1;
+        let mut anchors = 0;
+        for (prefix, page) in [
+            (format!("href=\"/{code}/#"), &home),
+            (format!("href=\"/{code}/legal/#"), &legal),
+        ] {
+            for rest in footer.split(&prefix).skip(1) {
+                let id = rest.split('"').next().unwrap();
+                assert!(page.contains(&format!(r#"id="{id}""#)), "{code}: #{id}");
+                anchors += 1;
+            }
+        }
+        assert!(anchors > 20, "{code}: {anchors}");
     }
 }
 
@@ -412,10 +491,45 @@ async fn the_app_is_installable() {
             "{json}"
         );
         assert!(json.contains("/icons/icon-maskable-512.png"), "{json}");
+        // One app for the three languages, in the folder of the site.
+        assert!(json.contains(r#""id":"/""#), "{json}");
+        assert!(json.contains(r#""scope":"/""#), "{json}");
+        assert!(json.contains(&format!(r#""lang":"{code}""#)), "{json}");
+        for page in ["install", "guide", "demo"] {
+            assert!(
+                json.contains(&format!(r#""url":"/{code}/{page}/""#)),
+                "{json}"
+            );
+        }
+        for form in ["narrow", "wide"] {
+            let picture = format!("/screens/{code}-{form}.webp");
+            assert!(json.contains(&picture), "{json}");
+            let res = client.get(&picture).await;
+            assert_eq!(res.header("content-type"), Some("image/webp"));
+            assert!(res.bytes().len() < 300_000, "{picture}");
+        }
+        // The offline page, in its language, out of search engines and of the sitemap.
+        let res = client.get(&format!("/{code}/offline/")).await;
+        assert_eq!(res.status(), 200);
+        let html = res.text();
+        let t = lang.texts();
+        for text in [t.offline_title, t.offline_text, t.offline_retry] {
+            assert!(html.contains(&escaped(text)), "{code}: {text}");
+        }
+        assert!(html.contains(r#"content="noindex"#), "{code}");
+        the_footer_is_complete(&html, lang, &format!("/{code}/offline/"));
     }
+    assert_eq!(client.get("/de/manifest.webmanifest").await.status(), 404);
     let worker = client.get("/sw.js").await;
     assert_eq!(worker.status(), 200);
-    assert!(worker.text().contains("/icons/icon-192.png"));
+    let script = worker.text();
+    assert!(script.contains("/icons/icon-192.png"));
+    // The caches of the other sites of the same origin are left alone.
+    assert!(script.contains(r#"const PREFIX = "ferro-";"#), "{script}");
+    assert!(script.contains("name.startsWith(PREFIX) && name !== CACHE"));
+    for lang in Lang::ALL {
+        assert!(script.contains(&format!(r#""/{}/offline/""#, lang.code())));
+    }
     for image in [
         "/icons/icon-192.png",
         "/icons/icon-512.png",
