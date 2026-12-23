@@ -1926,9 +1926,9 @@ fn what_is_known_of_vulnerabilities_only_in_part_is_said() {
     let printed = text(&output.stdout);
     assert!(output.status.success(), "{}", text(&output.stderr));
     for expected in [
-        "library 5.6.0 (Homebrew): 2 of 3 (",
-        "the last version known to have them is given, not one that corrects them",
-        "1 entries that could not be read",
+        "library 5.6.0 (Homebrew): 2 of 3 (for 1 of them, only the commits that correct them are given); \
+         1 entries that could not be read\n",
+        "The most frequent reason is given; `--json` has the one of each.",
         "1 package(s) checked: none found in what could be compared. 1 checked in part: 3 \
          vulnerabilities they may have or not. 2 not checked.",
     ] {

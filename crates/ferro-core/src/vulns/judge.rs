@@ -163,9 +163,7 @@ impl Unknown {
             Unknown::ListOnly => "the versions they list may not be all",
             Unknown::CommitsOnly => "only the commits that correct them are given",
             Unknown::NotRead => "a part of them could not be read",
-            Unknown::NoCorrection => {
-                "the last version known to have them is given, not one that corrects them"
-            }
+            Unknown::NoCorrection => "the version that corrects them is not given",
             Unknown::OtherBranches => "they are corrected in other branches",
             Unknown::StartNotConfirmed => "the project does not confirm since when",
             Unknown::Robots => "robots report them, for the versions they tried",

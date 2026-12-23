@@ -813,8 +813,9 @@ sqlite 3.55.0 (Homebrew), there because git → curl → openldap → util-linux
     CVE-2026-154740     high      SQLite through 3.55.0 Heap Buffer Overflow via FTS5 fts5MergePrefixLists()
         in the versions up to 3.55.0 at least; there is no newer version here
 Checked in part: of the vulnerabilities known of their projects, at any version, those it cannot be told whether this version has
-    less 710 (Homebrew): 1 of 5 (the last version known to have them is given, not one that corrects them)
-    xz 5.8.5 (Homebrew): 3 of 6 (2: the last version known to have them is given, not one that corrects them; 1: a part of them could not be read)
+    less 710 (Homebrew): 1 of 5 (the version that corrects them is not given)
+    xz 5.8.5 (Homebrew): 3 of 6 (for 2 of them, the version that corrects them is not given)
+    The most frequent reason is given; `--json` has the one of each.
 Not checked: nothing can be said about these
     no public project is known that has its versions: bzip2, readline
     the service has no entry about its project, at any version: libxcrypt

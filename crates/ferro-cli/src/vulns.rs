@@ -145,6 +145,7 @@ fn is_partial(package: &Checked) -> bool {
 /// true of them.
 fn in_part(report: &ferro_core::Vulnerabilities, out: &Output) {
     let mut first = true;
+    let mut shortened = false;
     for package in report.packages.iter().filter(|p| is_partial(p)) {
         if first {
             out.line(&out.paint_bold(
@@ -156,7 +157,18 @@ fn in_part(report: &ferro_core::Vulnerabilities, out: &Output) {
         let mut parts = Vec::new();
         if package.not_compared > 0 {
             let (left, known) = (package.not_compared, package.known);
-            parts.push(format!("{left} of {known} ({})", reasons(package)));
+            let mut part = format!("{left} of {known}");
+            match main_reason(package) {
+                Some((why, count)) if count == left => {
+                    part.push_str(&format!(" ({})", why.as_str()));
+                }
+                Some((why, count)) => {
+                    shortened = true;
+                    part.push_str(&format!(" (for {count} of them, {})", why.as_str()));
+                }
+                None => {}
+            }
+            parts.push(part);
         }
         if package.unreadable > 0 {
             let unreadable = package.unreadable;
@@ -170,23 +182,22 @@ fn in_part(report: &ferro_core::Vulnerabilities, out: &Output) {
         }
         out.line(&format!("    {}: {}", title(package), parts.join("; ")));
     }
+    if shortened {
+        out.line("    The most frequent reason is given; `--json` has the one of each.");
+    }
 }
 
-/// Why nothing is said of some vulnerabilities, from the most frequent.
-fn reasons(package: &Checked) -> String {
+/// Why nothing is said of some vulnerabilities: the most frequent reason. The one of each
+/// is in `--json`.
+fn main_reason(package: &Checked) -> Option<(Unknown, usize)> {
     let mut counts: BTreeMap<Unknown, usize> = BTreeMap::new();
     for reason in &package.undecided {
         if let Because::Not(why) = reason.because {
             *counts.entry(why).or_default() += 1;
         }
     }
-    let mut counts: Vec<(Unknown, usize)> = counts.into_iter().collect();
-    counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    let said = counts.iter().map(|(why, count)| match counts.len() {
-        1 => why.as_str().to_owned(),
-        _ => format!("{count}: {}", why.as_str()),
-    });
-    said.collect::<Vec<_>>().join("; ")
+    let first = |(why, count): &(Unknown, usize)| (*count, std::cmp::Reverse(*why));
+    counts.into_iter().max_by_key(first)
 }
 
 fn not_checked<'a>(packages: impl Iterator<Item = &'a Checked>, out: &Output) {
