@@ -40,6 +40,7 @@ ferro snapshot create         # the whole environment, written down; `snapshot r
 ferro clean --dry-run         # what can go, and the space it holds
 ferro doctor                  # is the installation, and what is around it, healthy?
 ferro doctor --fix            # … and apply the corrections FERRO proposes
+ferro doctor --report         # … or write what someone who helps needs to know
 ferro why openssl             # why it is installed, what needs it, what its removal breaks
 ferro install git --explain   # what would happen, step by step and why; nothing is done
 ferro audit                   # are the installed files those FERRO installed?
@@ -902,7 +903,7 @@ Without packages, the installed ones are checked; with packages, also what
 installing them would meet, before anything is downloaded. Exit code 1 when there
 is a conflict.
 
-## `ferro doctor [--fix [--yes]]`
+## `ferro doctor [--fix [--yes] | --report [<file>]]`
 
 Checks FERRO and its environment, and says what to do about each problem. Exits with
 `1` when something is broken; warnings do not fail it.
@@ -927,6 +928,16 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 applies them and checks again. It never removes a file FERRO did not install, and
 packages that would be built from source are not built without `--yes`. `--json`
 gives the checks (with `fix`), and with `--fix` what was applied before and after.
+
+`--report` writes a text for someone who helps you (`ferro-report.md`, or the file you
+name; `-` shows it): the version of FERRO and of the system, the settings you changed,
+the checks, the packages of FERRO and of Homebrew with why some stay as they are, the
+last 20 operations and the last 40 warnings and errors of the log. FERRO sends it to
+nobody. Left out: your home directory, your login, the addresses (only the name of
+well-known public servers is kept), your own registries and sources, and the names of
+what comes from them. What is left can still say something of you, such as the name of
+a file FERRO does not know: read it before you give it. A file that is no report of
+FERRO is never replaced.
 
 ## `ferro why <package> [--tree | --reverse]`
 

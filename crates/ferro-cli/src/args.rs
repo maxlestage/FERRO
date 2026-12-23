@@ -348,6 +348,16 @@ pub enum Command {
         /// Apply them without asking
         #[arg(short, long, requires = "fix")]
         yes: bool,
+        /// Write what someone who helps needs to know, without what is your own (login,
+        /// addresses, private registries), to read and give yourself; `-`: show it
+        #[arg(
+            long,
+            value_name = "FILE",
+            num_args = 0..=1,
+            default_missing_value = "ferro-report.md",
+            conflicts_with = "fix"
+        )]
+        report: Option<std::path::PathBuf>,
     },
     /// Why a package is installed: what needs it, where it comes from, what its
     /// removal would touch
