@@ -569,6 +569,53 @@ fn shared_caches_are_made_by_the_package_that_has_the_tool() {
 }
 
 #[test]
+fn caches_are_made_once_for_several_packages() {
+    let place = Place::new("app", "1");
+    let log = place.at("log").display().to_string();
+    let tool = |path: &str, then: &str| {
+        place.script(path, &format!("echo $(basename \"$0\") >> '{log}'; {then}"));
+    };
+    let steps = |value: Value| -> Vec<Value> { value.as_array().unwrap().clone() };
+    let schemas = json!({"type": "compile_gsettings_schemas",
+        "path": {"base": "homebrew_prefix", "path": "share/s"}});
+    let icons = json!({"type": "gtk_update_icon_cache",
+        "path": {"base": "homebrew_prefix", "path": "share/icons"}});
+    let loaders = json!({"type": "gdk_pixbuf_query_loaders"});
+    let program = json!({"type": "run", "command": {"base": "bin", "path": "app"}});
+    // Not one of the prefix: it is the package's own business.
+    let own = json!({"type": "compile_gsettings_schemas", "path": {"base": "share", "path": "s"}});
+    tool("opt/glib/bin/glib-compile-schemas", "");
+    tool("opt/gtk+3/bin/gtk3-update-icon-cache", "exit 1");
+    tool("opt/gdk-pixbuf/bin/gdk-pixbuf-query-loaders", "");
+    tool("Cellar/app/1/bin/app", "");
+
+    let context = |keg| Context::new(&place.prefix, keg, true);
+    let (app, other) = (place.keg.clone(), place.prefix.keg("other", "1"));
+    let mut caches = Caches::default();
+    let list = steps(
+        json!([icons, schemas, own, {"type": "mkdir_p", "path": {"base": "var", "path": "a"}}]),
+    );
+    run_sharing(&context(&app), &list, &mut caches).unwrap();
+    assert!(place.at("var/a").is_dir());
+    let list = steps(json!([schemas, loaders, icons]));
+    run_sharing(&context(&other), &list, &mut caches).unwrap();
+    assert_eq!(place.read("log"), "glib-compile-schemas\n");
+    // A program finds them made, in the order they need each other.
+    run_sharing(&context(&app), &steps(json!([program, icons])), &mut caches).unwrap();
+    let made = "gdk-pixbuf-query-loaders\nglib-compile-schemas\ngtk3-update-icon-cache\n";
+    assert_eq!(
+        place.read("log"),
+        format!("glib-compile-schemas\n{made}app\n")
+    );
+
+    let unmade = caches.finish(&context(&app));
+    assert_eq!(unmade.len(), 1);
+    assert_eq!(unmade[0].packages, ["app", "other"]);
+    assert!(unmade[0].problem.contains("gtk3-update-icon-cache"));
+    assert!(place.read("log").ends_with("app\ngtk3-update-icon-cache\n"));
+}
+
+#[test]
 fn a_database_is_never_touched() {
     let place = Place::new("postgresql@18", "18.1");
     place.script(

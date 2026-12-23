@@ -8,9 +8,20 @@ use ferro_brew::plan::Mode;
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
 use ferro_brew::{BrewError, Installed, Lookup, Prefix, Survey, shellenv, survey};
+use ferro_registry::OFFICIAL_REGISTRY;
 
 use crate::brew::{home, today};
 use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
+
+/// The packages of FERRO's own registry that Homebrew has under another name: FERRO's,
+/// then Homebrew's. All the others that both have are called the same. A name in common
+/// proves nothing: `task` is a program for lists of things to do at Homebrew.
+pub(crate) const SAME: [(&str, &str); 4] = [
+    ("delta", "git-delta"),
+    ("protoc", "protobuf"),
+    ("task", "go-task"),
+    ("typos", "typos-cli"),
+];
 
 /// What FERRO finds of Homebrew on this machine.
 #[derive(Debug)]
@@ -100,8 +111,8 @@ impl Ferro {
     }
 
     /// The name of `text` in Homebrew's catalog, when that is where to install it
-    /// from: it says so (`homebrew/jq`), Homebrew's is installed already, or FERRO's
-    /// registries do not have it.
+    /// from: it says so (`homebrew/jq`), Homebrew's is installed already (it may be under
+    /// another name there), or FERRO's registries do not have it.
     pub fn brew_takes(&self, text: &str) -> Result<Option<String>, Error> {
         if text.starts_with("homebrew/cask/") {
             return Ok(Some(text.to_owned()));
@@ -119,6 +130,15 @@ impl Ferro {
         // it, else the package of Homebrew that has this name.
         if self.db.installed(base)?.is_some() && (ours || base == text) {
             return Ok(None);
+        }
+        let found = ferro_model::PackageSpec::parse(text)
+            .ok()
+            .and_then(|spec| self.registries.find(&spec).ok());
+        let ours = found.is_some();
+        if found.is_some_and(|found| found.registry == OFFICIAL_REGISTRY)
+            && let Some((_, theirs)) = SAME.iter().find(|(ours, _)| *ours == text)
+        {
+            return Ok(self.brew_installed(theirs)?.map(|p| p.keg.name));
         }
         if self.brew_owns(text)?.is_some() {
             return Ok(Some(text.to_owned()));
@@ -146,6 +166,24 @@ impl Ferro {
             return Ok(None);
         }
         Ok(self.brew_installed(name)?.map(|p| p.keg.name))
+    }
+
+    /// What to say when `name`, of Homebrew, is about to be installed beside the same
+    /// program of FERRO's registry.
+    pub(crate) fn brew_twin(&self, name: &str) -> Result<Option<String>, Error> {
+        let Some((ours, _)) = SAME.iter().find(|(_, theirs)| *theirs == name) else {
+            return Ok(None);
+        };
+        let installed = self.db.installed(ours)?;
+        Ok(installed
+            .filter(|package| package.registry == OFFICIAL_REGISTRY)
+            .map(|package| {
+                format!(
+                    "{name} is the same program as {ours} {}, which FERRO already installed from \
+                     its own registry: there will be two",
+                    package.version
+                )
+            }))
     }
 
     // ----- Services ----------------------------------------------------------------------

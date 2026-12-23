@@ -5,6 +5,7 @@
 //! A step that is not understood is an error, never something skipped in silence: the
 //! package would seem to work.
 
+mod caches;
 mod command;
 mod dylib;
 mod recipes;
@@ -24,6 +25,7 @@ use crate::fs::{
     write_atomically,
 };
 use crate::{Keg, Prefix, api, glob, version};
+pub use caches::{Caches, Unmade};
 use command::Call;
 
 /// The package the steps are for, and who installs it.
@@ -49,9 +51,8 @@ impl<'a> Context<'a> {
             .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
             // Neither is set in a small container.
             .or_else(|| {
-                let output = std::process::Command::new("id").arg("-un").output().ok()?;
-                let name = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-                (output.status.success() && !name.is_empty()).then_some(name)
+                static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+                NAME.get_or_init(asked_name).clone()
             });
         Context {
             prefix,
@@ -62,6 +63,13 @@ impl<'a> Context<'a> {
             path: std::env::var_os("PATH"),
         }
     }
+}
+
+/// The name of the user, as the system says it.
+fn asked_name() -> Option<String> {
+    let output = std::process::Command::new("id").arg("-un").output().ok()?;
+    let name = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !name.is_empty()).then_some(name)
 }
 
 /// The step that failed; those after it were not done.
@@ -379,13 +387,53 @@ pub fn check(steps: &[Value], linux: bool) -> Result<(), StepError> {
 ///
 /// They can be done again: it is what a new version does.
 pub fn run(context: &Context<'_>, steps: &[Value]) -> Result<Vec<String>, StepError> {
+    perform(context, steps, None)
+}
+
+/// [`run`] for one package among others: the caches they share are left in `caches`, to
+/// be made once, when the files of all are there.
+pub fn run_sharing(
+    context: &Context<'_>,
+    steps: &[Value],
+    caches: &mut Caches,
+) -> Result<Vec<String>, StepError> {
+    perform(context, steps, Some(caches))
+}
+
+fn perform(
+    context: &Context<'_>,
+    steps: &[Value],
+    mut caches: Option<&mut Caches>,
+) -> Result<Vec<String>, StepError> {
     let mut runner = Runner::new(context);
     for (index, step) in steps.iter().enumerate() {
-        if let Err(error) = runner.step(index, step) {
+        let (kind, guards, step) = split(step);
+        // A step is read after its conditions: one for another system may be unknown.
+        let mut perform = || -> Attempt {
+            if !runner.allowed(&guards)? {
+                return Ok(());
+            }
+            let action = action(&step)?;
+            if let Some(caches) = &mut caches {
+                if caches::is_shared(&action) {
+                    caches.want(action, &context.keg.name);
+                    return Ok(());
+                }
+                if caches::may_read(&action) {
+                    caches.make(context);
+                }
+            }
+            runner.perform(action)
+        };
+        if let Err(problem) = perform() {
             for message in &runner.messages {
                 tracing::warn!("{message}");
             }
-            return Err(error);
+            return Err(StepError {
+                step: index,
+                kind,
+                problem,
+            });
         }
     }
     Ok(runner.messages)

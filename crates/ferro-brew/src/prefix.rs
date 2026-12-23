@@ -161,6 +161,13 @@ impl Prefix {
 
     /// The names of the packages installed, sorted.
     pub fn names(&self) -> Vec<String> {
+        let mut names = self.racks();
+        names.retain(|name| !self.kegs(name).is_empty());
+        names
+    }
+
+    /// Those of the directories of packages, sorted; there may be nothing in one.
+    fn racks(&self) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(&self.cellar)
             .into_iter()
             .flatten()
@@ -168,7 +175,7 @@ impl Prefix {
             // A link is the former name of a package.
             .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| valid_name(name) && !self.kegs(name).is_empty())
+            .filter(|name| valid_name(name))
             .collect();
         names.sort();
         names
@@ -180,7 +187,7 @@ impl Prefix {
         if !valid_name(name) || !is_real_dir(&self.rack(name)) {
             return Vec::new();
         }
-        let mut found: Vec<(u32, Keg)> = fs::read_dir(self.rack(name))
+        let mut kegs: Vec<Keg> = fs::read_dir(self.rack(name))
             .into_iter()
             .flatten()
             .flatten()
@@ -189,9 +196,15 @@ impl Prefix {
             .filter(|version| valid_version(version))
             .map(|version| self.keg(name, &version))
             .filter(|keg| keg.path.join(crate::receipt::FILE).is_file())
-            .map(|keg| (keg.receipt().map_or(0, |r| r.version_scheme()), keg))
             .collect();
-        found.sort_by(|(_, a), (_, b)| a.version.cmp(&b.version));
+        // Most have one version: its receipt says nothing about an order.
+        if kegs.len() < 2 {
+            return kegs;
+        }
+        kegs.sort_by(|a, b| a.version.cmp(&b.version));
+        let found = kegs
+            .into_iter()
+            .map(|keg| (keg.receipt().map_or(0, |r| r.version_scheme()), keg));
         // One by one: for some versions the order of Homebrew goes round in a circle,
         // which a sort does not accept.
         let mut kegs: Vec<(u32, Keg)> = Vec::new();
@@ -244,7 +257,10 @@ impl Prefix {
 
     /// The version in use: the one linked, else the one of `opt`, else the newest.
     pub fn active(&self, name: &str) -> Option<Keg> {
-        let kegs = self.kegs(name);
+        self.active_of(name, &self.kegs(name))
+    }
+
+    fn active_of(&self, name: &str, kegs: &[Keg]) -> Option<Keg> {
         let find = |version: String| kegs.iter().find(|k| k.version == version).cloned();
         self.linked(name)
             .and_then(find)
@@ -254,13 +270,13 @@ impl Prefix {
 
     /// An installed package.
     pub fn installed(&self, name: &str) -> Option<Installed> {
-        let keg = self.active(name)?;
+        let kegs = self.kegs(name);
+        let keg = self.active_of(name, &kegs)?;
         let receipt = keg.receipt().unwrap_or_default();
         Some(Installed {
             linked: self.linked(name).as_deref() == Some(&keg.version),
             pinned: self.pinned(name),
-            others: self
-                .kegs(name)
+            others: kegs
                 .into_iter()
                 .map(|k| k.version)
                 .filter(|v| *v != keg.version)
@@ -272,7 +288,7 @@ impl Prefix {
 
     /// Every installed package, by name.
     pub fn all(&self) -> Vec<Installed> {
-        self.names()
+        self.racks()
             .iter()
             .filter_map(|name| self.installed(name))
             .collect()

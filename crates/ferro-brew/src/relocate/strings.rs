@@ -1,6 +1,6 @@
 //! The paths compiled in programs, overwritten without changing the size of anything.
 
-use regex::bytes::Regex;
+use regex::bytes::{Captures, Regex};
 
 /// Homebrew's limit: beyond, it is not a path but data that happens to hold one.
 const LONGEST: usize = 16 * 1024;
@@ -98,7 +98,9 @@ pub fn overwrite_program(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<
 }
 
 /// Compilers copy a short constant eight bytes at a time, in instructions
-/// (`movabs $imm64, %reg`): the path is there in slices.
+/// (`movabs $imm64, %reg`): the path is there in slices. Other instructions may come
+/// between two of them, but not another of the same kind: its constant would be a part
+/// of something else.
 fn in_instructions(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<u8>> {
     use super::bytes::{at, u16, u32, u64};
     let old = format!("{built}/");
@@ -112,7 +114,8 @@ fn in_instructions(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<u8>> {
         for byte in slice {
             expression.push_str(&format!(r"\x{byte:02x}"));
         }
-        expression.push(')');
+        // The last constant has more than the path in it, but it is whole.
+        expression.push_str(&format!(").{{{}}}", 8 - slice.len()));
     }
     let expression = Regex::new(&expression).ok()?;
     let sections = || -> Result<Vec<(usize, usize)>, String> {
@@ -134,7 +137,15 @@ fn in_instructions(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<u8>> {
         let Some(code) = bytes.get(start..end) else {
             continue;
         };
-        for found in expression.captures_iter(code) {
+        let mut from = 0;
+        while let Some(found) = expression.captures_at(code, from) {
+            let whole = found.get_match();
+            if !are_neighbours(code, &found) {
+                // The path may start in what was skipped.
+                from = whole.start() + 1;
+                continue;
+            }
+            from = whole.end();
             for (i, slice) in padded.as_bytes().chunks(8).enumerate() {
                 let Some(group) = found.get(i + 1) else {
                     continue;
@@ -146,6 +157,19 @@ fn in_instructions(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<u8>> {
         }
     }
     new
+}
+
+/// Whether nothing between the slices of a path loads another constant.
+fn are_neighbours(code: &[u8], slices: &Captures<'_>) -> bool {
+    let slices: Vec<_> = slices.iter().skip(1).flatten().collect();
+    slices.windows(2).all(|pair| {
+        // The next slice comes after the two bytes of its own instruction.
+        let between = pair[0].end()..pair[1].start().saturating_sub(2);
+        code.get(between).is_none_or(|gap| {
+            !gap.windows(2)
+                .any(|two| matches!(two, [0x48 | 0x49, 0xb8..=0xbf]))
+        })
+    })
 }
 
 /// The path `built` in a plain text, replaced by `prefix` whatever its length. Only
@@ -231,6 +255,60 @@ mod tests {
         assert_eq!(replace(b"/usr/local/bin", "/usr/local", "/p"), None);
     }
 
+    /// An ELF header, one executable section, the code.
+    fn program(code: &[u8]) -> Vec<u8> {
+        let mut file = vec![0u8; 128];
+        file[40..48].copy_from_slice(&64u64.to_le_bytes());
+        file[60..62].copy_from_slice(&1u16.to_le_bytes());
+        file[18] = 62;
+        file[68..72].copy_from_slice(&1u32.to_le_bytes());
+        file[72..80].copy_from_slice(&4u64.to_le_bytes());
+        file[88..96].copy_from_slice(&128u64.to_le_bytes());
+        file[96..104].copy_from_slice(&(code.len() as u64).to_le_bytes());
+        file.extend_from_slice(code);
+        file
+    }
+
+    #[test]
+    fn a_path_with_another_constant_in_it_is_not_one() {
+        let built = "/home/linuxbrew/.linuxbrew";
+        let text = format!("{built}/");
+        let slices: Vec<&[u8]> = text.as_bytes().chunks(8).collect();
+        let load = |code: &mut Vec<u8>, register: u8, slice: &[u8]| {
+            code.extend_from_slice(&[0x48, register]);
+            code.extend_from_slice(slice);
+            code.resize(code.len() + 8 - slice.len(), b'e');
+        };
+        // Another constant between the first two slices, whatever its register.
+        for register in [0xb8, 0xbf] {
+            let mut code = Vec::new();
+            load(&mut code, 0xb8, slices[0]);
+            load(&mut code, register, b"12345678");
+            for slice in &slices[1..] {
+                load(&mut code, 0xb8, slice);
+            }
+            assert_eq!(overwrite_program(&program(&code), built, "/p"), None);
+            // The whole path follows the first slice of another one.
+            let mut code = Vec::new();
+            load(&mut code, 0xb8, slices[0]);
+            let start = 128 + code.len();
+            for slice in &slices {
+                load(&mut code, 0xb8, slice);
+            }
+            let file = program(&code);
+            let done = overwrite_program(&file, built, "/p").unwrap();
+            assert_eq!(done[..start], file[..start]);
+            assert_eq!(&done[start + 2..start + 10], b"/p//////");
+        }
+        // Cut short: the end of the section is not an instruction.
+        let mut code = Vec::new();
+        for slice in &slices {
+            load(&mut code, 0xb8, slice);
+        }
+        code.pop();
+        assert_eq!(overwrite_program(&program(&code), built, "/p"), None);
+    }
+
     #[test]
     fn a_path_in_the_instructions_is_found() {
         let built = "/home/linuxbrew/.linuxbrew";
@@ -242,16 +320,7 @@ mod tests {
             code.resize(code.len() + 8 - slice.len(), b'e');
             code.extend_from_slice(&[0x48, 0x89, 0x07]);
         }
-        // An ELF header, one executable section, the code.
-        let mut file = vec![0u8; 128];
-        file[40..48].copy_from_slice(&64u64.to_le_bytes());
-        file[60..62].copy_from_slice(&1u16.to_le_bytes());
-        file[18] = 62;
-        file[68..72].copy_from_slice(&1u32.to_le_bytes());
-        file[72..80].copy_from_slice(&4u64.to_le_bytes());
-        file[88..96].copy_from_slice(&128u64.to_le_bytes());
-        file[96..104].copy_from_slice(&(code.len() as u64).to_le_bytes());
-        file.extend_from_slice(&code);
+        let file = program(&code);
         let done = overwrite_program(&file, built, "/root/.ferro").unwrap();
         assert_eq!(done.len(), file.len());
         let mut found = Vec::new();

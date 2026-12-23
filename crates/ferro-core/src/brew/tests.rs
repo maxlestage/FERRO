@@ -10,6 +10,7 @@ use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
 use super::*;
 use crate::ServiceAction;
 
+mod finishing;
 mod locks;
 
 struct World {

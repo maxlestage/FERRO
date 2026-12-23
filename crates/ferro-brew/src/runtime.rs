@@ -310,6 +310,55 @@ pub fn implicit(
     Ok(result)
 }
 
+/// The weight of what [`implicit`] may add, in millions of bytes: to download, and on the
+/// disk. The catalog has no size: these are those of the manifests of the packages for
+/// x86_64 in December 2026, without those under a million.
+const WEIGHTS: [(&str, u32, u32); 9] = [
+    ("gcc", 171, 462),
+    ("binutils", 17, 135),
+    ("glibc", 15, 47),
+    ("isl", 2, 10),
+    ("linux-headers@6.8", 2, 6),
+    ("gmp", 1, 4),
+    ("mpfr", 1, 4),
+    ("zstd", 1, 3),
+    ("xz", 1, 2),
+];
+
+/// What to say before packages that nobody asked for are installed only because the
+/// libraries of this system are old; `added`: those of them that are not there yet.
+pub fn announcement(needs: &Needs, added: &[&str]) -> Option<String> {
+    let heavy: Vec<&str> = ["glibc", "gcc"]
+        .into_iter()
+        .filter(|name| added.contains(name))
+        .collect();
+    if heavy.is_empty() {
+        return None;
+    }
+    let (mut download, mut disk) = (0, 0);
+    for (name, compressed, installed) in WEIGHTS {
+        if added.contains(&name) {
+            download += compressed;
+            disk += installed;
+        }
+    }
+    let why = if needs.glibc {
+        format!("the C library of this system is older than {GLIBC}")
+    } else {
+        format!("the C++ library of this system is missing or older than {LIBSTDCXX}")
+    };
+    let others = match added.len() - heavy.len() {
+        0 => String::new(),
+        1 => ", with one other package".to_owned(),
+        n => format!(", with {n} other packages"),
+    };
+    Some(format!(
+        "{why}, which the packages of Homebrew are made for: {} will be installed too{others} \
+         (about {download} MB to download, {disk} MB on the disk)",
+        heavy.join(" and ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
@@ -324,6 +373,31 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn what_an_old_system_costs_is_said() {
+        let old = Needs {
+            glibc: true,
+            gcc: true,
+        };
+        let added = ["linux-headers@6.8", "glibc", "xz", "gcc"];
+        let said = announcement(&old, &added).unwrap();
+        assert!(said.contains("C library of this system is older than 2.39"));
+        assert!(said.contains("glibc and gcc will be installed too, with 2 other packages"));
+        assert!(
+            said.contains("about 189 MB to download, 517 MB on the disk"),
+            "{said}"
+        );
+        // All there already, or too little to be a surprise.
+        assert_eq!(announcement(&old, &[]), None);
+        assert_eq!(announcement(&old, &["xz"]), None);
+        let cxx = Needs {
+            glibc: false,
+            gcc: true,
+        };
+        let said = announcement(&cxx, &["gcc"]).unwrap();
+        assert!(said.contains("C++ library") && said.contains("gcc will be installed too ("));
     }
 
     #[test]

@@ -292,7 +292,9 @@ impl<'a> Planner<'a> {
         // need: those are brought up to date with it.
         let mut wanted = asked.clone();
         loop {
-            let order = runtime::implicit(index, &system.needs, index.closure(&wanted)?)?;
+            let order = index.closure(&wanted)?;
+            let own: HashSet<String> = order.iter().map(|f| f.name.clone()).collect();
+            let order = runtime::implicit(index, &system.needs, order)?;
             let mut chosen = Vec::new();
             for formula in order {
                 let here = installed.get(&formula.name);
@@ -395,6 +397,10 @@ impl<'a> Planner<'a> {
             if more.is_empty() {
                 left.sort();
                 plan.warnings.extend(left);
+                let implicit = chosen.iter().map(|f| f.name.as_str());
+                let implicit: Vec<&str> = implicit.filter(|name| !own.contains(*name)).collect();
+                plan.warnings
+                    .extend(runtime::announcement(&system.needs, &implicit));
                 for formula in chosen {
                     let step = self.step(&asked, mode, formula, &mut plan)?;
                     plan.steps.push(step);
@@ -622,6 +628,40 @@ mod tests {
             let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
             plan(&self.index, &system, &names, mode)
         }
+    }
+
+    #[test]
+    fn what_an_old_system_adds_is_announced() {
+        let machine = Machine::new(vec![
+            formula("tool", "1", &["library"]),
+            formula("library", "1", &[]),
+            formula("gcc", "16", &["gmp"]),
+            formula("gmp", "6", &[]),
+            formula("glibc", "2.39", &[]),
+        ]);
+        let plan = |name: &str| {
+            let system = System {
+                prefix: &machine.prefix,
+                tag: &machine.tag,
+                needs: Needs {
+                    glibc: false,
+                    gcc: true,
+                },
+                today: "2026-12-23",
+                command_line_tools: true,
+                held: HashMap::new(),
+            };
+            plan(&machine.index, &system, &[name.to_owned()], Mode::Install).unwrap()
+        };
+        let tool = plan("tool");
+        assert_eq!(steps(&tool), ["gmp", "gcc", "library", "tool"]);
+        assert_eq!(tool.warnings.len(), 1);
+        assert!(tool.warnings[0].contains("gcc will be installed too, with one other package"));
+        // Asked for, or there already: nothing to announce.
+        assert_eq!(plan("gcc").warnings, [""; 0]);
+        machine.has(&formula("gmp", "6", &[]), false);
+        machine.has(&formula("gcc", "16", &["gmp"]), false);
+        assert_eq!(plan("tool").warnings, [""; 0]);
     }
 
     use std::path::Path;

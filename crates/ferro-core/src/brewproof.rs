@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
+use ferro_brew::unfinished::Task;
 use ferro_brew::{BrewError, Installed, Keg, Prefix, Receipt};
 use ferro_installer::{Progress, Step};
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,47 @@ fn digests(directory: &Path) -> Result<BTreeMap<String, String>, Error> {
         .collect())
 }
 
+/// Where the records of a package are.
+fn records(root: &Path, name: &str) -> PathBuf {
+    root.join("homebrew/files").join(name)
+}
+
+impl Record {
+    fn write(root: &Path, keg: &Keg, task: &Task, since: SystemTime) -> Result<(), Error> {
+        let files = digests(&keg.path)?
+            .into_iter()
+            .map(|(path, digest)| {
+                let changed = std::fs::symlink_metadata(keg.path.join(&path))
+                    .and_then(|meta| meta.modified());
+                let here = changed.is_ok_and(|changed| changed >= since);
+                (path, Mark { digest, here })
+            })
+            .collect();
+        let record = Record {
+            sha256: task.sha256.clone(),
+            url: task.url.clone(),
+            time: Receipt::read(&keg.path).and_then(|receipt| receipt.time()),
+            files,
+        };
+        let directory = records(root, &keg.name);
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(&directory)?;
+            // Those of the versions that are gone.
+            for old in std::fs::read_dir(&directory)?.flatten() {
+                if !keg.path.with_file_name(old.file_name()).is_dir() {
+                    std::fs::remove_file(old.path())?;
+                }
+            }
+            std::fs::write(directory.join(&keg.version), serde_json::to_vec(&record)?)
+        };
+        write().map_err(|source| Error::Io {
+            action: "write",
+            path: directory.display().to_string(),
+            source,
+        })
+    }
+}
+
 /// What makes `found` differ from `expected`.
 fn differences(
     expected: &BTreeMap<String, String>,
@@ -94,54 +137,38 @@ fn differences(
 }
 
 impl Ferro {
-    fn brew_records(&self, name: &str) -> PathBuf {
-        self.paths.root.join("homebrew/files").join(name)
-    }
-
-    /// Remembers the files of a package just put in place; `since`: when what is done
-    /// on this machine began.
+    /// Remembers the files of the packages just put in place, several at a time: they
+    /// are all read again. `since`: when what is done on this machine began. Returns
+    /// those it could not be done for.
     pub(crate) fn brew_record(
         &self,
-        keg: &Keg,
-        url: &str,
-        sha256: &str,
+        packages: &[(&Keg, &Task)],
         since: SystemTime,
-    ) -> Result<(), Error> {
-        let files = digests(&keg.path)?
-            .into_iter()
-            .map(|(path, digest)| {
-                let changed = std::fs::symlink_metadata(keg.path.join(&path))
-                    .and_then(|meta| meta.modified());
-                let here = changed.is_ok_and(|changed| changed >= since);
-                (path, Mark { digest, here })
-            })
-            .collect();
-        let record = Record {
-            sha256: sha256.to_owned(),
-            url: url.to_owned(),
-            time: Receipt::read(&keg.path).and_then(|receipt| receipt.time()),
-            files,
-        };
-        let directory = self.brew_records(&keg.name);
-        let write = || -> std::io::Result<()> {
-            std::fs::create_dir_all(&directory)?;
-            // Those of the versions that are gone.
-            for old in std::fs::read_dir(&directory)?.flatten() {
-                if !keg.path.with_file_name(old.file_name()).is_dir() {
-                    std::fs::remove_file(old.path())?;
+    ) -> Vec<(String, Error)> {
+        let (root, next) = (&self.paths.root, AtomicUsize::new(0));
+        let threads = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(packages.len());
+        let work = || {
+            let mut failed = Vec::new();
+            while let Some((keg, task)) = packages.get(next.fetch_add(1, Ordering::Relaxed)) {
+                if let Err(error) = Record::write(root, keg, task, since) {
+                    failed.push((keg.name.clone(), error));
                 }
             }
-            std::fs::write(directory.join(&keg.version), serde_json::to_vec(&record)?)
+            failed
         };
-        write().map_err(|source| Error::Io {
-            action: "write",
-            path: directory.display().to_string(),
-            source,
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap_or_default())
+                .collect()
         })
     }
 
     pub(crate) fn brew_forget(&self, name: &str) {
-        let _ = std::fs::remove_dir_all(self.brew_records(name));
+        let _ = std::fs::remove_dir_all(records(&self.paths.root, name));
     }
 
     /// Compares the packages of Homebrew named, or all of them, with what was put in
@@ -183,10 +210,11 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<PackageCheck, Error> {
         let keg = &package.keg;
-        let record: Option<Record> = std::fs::read(self.brew_records(&keg.name).join(&keg.version))
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .filter(|record: &Record| record.is_about(&package.receipt));
+        let record: Option<Record> =
+            std::fs::read(records(&self.paths.root, &keg.name).join(&keg.version))
+                .ok()
+                .and_then(|text| serde_json::from_slice(&text).ok())
+                .filter(|record: &Record| record.is_about(&package.receipt));
         let mut issues = Vec::new();
         let mut notes = Vec::new();
         let mut found = digests(&keg.path)?;

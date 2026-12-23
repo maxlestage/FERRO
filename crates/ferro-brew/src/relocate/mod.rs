@@ -252,6 +252,11 @@ fn file(path: &Path, recipe: &Recipe) -> Result<bool, BrewError> {
             path.file_name().unwrap_or_default().to_string_lossy()
         ),
     };
+    if is_padded(&old) {
+        return Err(refused(
+            "it was built in a way this version of FERRO does not know: update FERRO".to_owned(),
+        ));
+    }
     let mut codesign = false;
     let new = if old.starts_with(b"\x7fELF") {
         let linked = if is_glibc(&recipe.name) {
@@ -303,6 +308,16 @@ fn file(path: &Path, recipe: &Recipe) -> Result<bool, BrewError> {
         }
     }
     Ok(true)
+}
+
+/// Whether a file has the path of a prefix Homebrew made longer than the usual one, to
+/// leave room for others. No bottle has any yet. Such a path would have to be replaced as
+/// a whole: with the usual one, half of it would stay, and nothing would say so.
+fn is_padded(bytes: &[u8]) -> bool {
+    static PADDED: OnceLock<Regex> = OnceLock::new();
+    PADDED
+        .get_or_init(|| Regex::new(r"(?-u)/\.brew-padded-").expect("a valid expression"))
+        .is_match(bytes)
 }
 
 /// Another file with the same mode and date: macOS remembers the signature of the
@@ -429,6 +444,21 @@ pub(crate) mod tests {
             b"#!/p/bin/sh\n/p/Cellar/x \xff\0 /p/opt/perl/bin/perl /p/Homebrew/Library @@HOMEBREW_JAVA@@ /opt/homebrew/etc"
         );
         assert_eq!(recipe.text(b"nothing of the sort"), None);
+    }
+
+    #[test]
+    fn a_bottle_of_a_longer_prefix_is_refused() {
+        let dir = ferro_testkit::TempDir::new("relocate-padded");
+        let keg = dir.path().join("tool/1.0");
+        fs::create_dir_all(&keg).unwrap();
+        let recipe = recipe("/p", "/opt/homebrew", false);
+        fs::write(keg.join("tool"), b"\x01\0/opt/homebrew/.brew/lib\0").unwrap();
+        assert!(relocate(&keg, &recipe).is_ok());
+        let padded = b"\x01\0/opt/homebrew/.brew-padded-arm64_______/lib\0";
+        fs::write(keg.join("tool"), padded).unwrap();
+        let error = relocate(&keg, &recipe).unwrap_err().to_string();
+        assert!(error.contains("update FERRO"), "{error}");
+        assert_eq!(fs::read(keg.join("tool")).unwrap(), padded);
     }
 
     #[test]

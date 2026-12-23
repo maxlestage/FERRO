@@ -1718,7 +1718,7 @@ mod tests {
         assert_eq!(order, ["firefox", "needs"]);
         let said = |token: &str| installable(&index, token, &mac).unwrap_err().to_string();
         assert!(said("beid-viewer").contains("because of beid-token"));
-        assert!(said("alone").contains("alone needs `nobody`"));
+        assert!(said("alone").contains("`nobody`, which alone needs"));
     }
 
     #[test]

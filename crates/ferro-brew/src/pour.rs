@@ -252,7 +252,6 @@ fn put(
         Linking::Full => {
             let options = link::Options {
                 overwrite: placement.overwrite,
-                linux: placement.linux,
             };
             match link::link(
                 prefix,
@@ -288,7 +287,7 @@ fn put(
 }
 
 /// Makes `version`, which is still in the `Cellar`, the one in use.
-pub fn switch(prefix: &Prefix, name: &str, version: &str, linux: bool) -> Result<Keg, BrewError> {
+pub fn switch(prefix: &Prefix, name: &str, version: &str) -> Result<Keg, BrewError> {
     let kegs = prefix.kegs(name);
     let keg = kegs
         .iter()
@@ -305,7 +304,7 @@ pub fn switch(prefix: &Prefix, name: &str, version: &str, linux: bool) -> Result
         if !linked {
             return link::optlink(prefix, &keg, journal);
         }
-        link_or_fail(prefix, &keg, false, linux, journal)
+        link_or_fail(prefix, &keg, false, journal)
     })?;
     Ok(keg)
 }
@@ -348,7 +347,7 @@ fn links_to(directory: &Path, target: &Path) -> Vec<PathBuf> {
 /// Gives a package the name Homebrew has for it now, as `brew migrate`: its versions
 /// move to the `Cellar` of this name, linked and pinned as they were. The former name
 /// leads to it, for the packages made with it.
-pub fn rename(prefix: &Prefix, former: &str, name: &str, linux: bool) -> Result<Keg, BrewError> {
+pub fn rename(prefix: &Prefix, former: &str, name: &str) -> Result<Keg, BrewError> {
     let active = prefix
         .active(former)
         .ok_or_else(|| BrewError::NotInstalled {
@@ -381,7 +380,7 @@ pub fn rename(prefix: &Prefix, former: &str, name: &str, linux: bool) -> Result<
         }
         let keg = prefix.keg(name, &active.version);
         if linked {
-            link_or_fail(prefix, &keg, false, linux, journal)?;
+            link_or_fail(prefix, &keg, false, journal)?;
         } else {
             link::optlink(prefix, &keg, journal)?;
         }
@@ -542,17 +541,11 @@ pub fn recover(prefix: &Prefix) -> Result<Vec<Recovered>, BrewError> {
 }
 
 /// Links a package in the prefix, or leaves only `opt/<name>`.
-pub fn relink(
-    prefix: &Prefix,
-    keg: &Keg,
-    linked: bool,
-    overwrite: bool,
-    linux: bool,
-) -> Result<(), BrewError> {
+pub fn relink(prefix: &Prefix, keg: &Keg, linked: bool, overwrite: bool) -> Result<(), BrewError> {
     in_a_journal(prefix, &keg.name, |journal| {
         link::unlink(prefix, keg, journal)?;
         if linked {
-            link_or_fail(prefix, keg, overwrite, linux, journal)
+            link_or_fail(prefix, keg, overwrite, journal)
         } else {
             link::optlink(prefix, keg, journal)
         }
@@ -581,10 +574,9 @@ fn link_or_fail(
     prefix: &Prefix,
     keg: &Keg,
     overwrite: bool,
-    linux: bool,
     journal: &mut Journal,
 ) -> Result<(), BrewError> {
-    let options = link::Options { overwrite, linux };
+    let options = link::Options { overwrite };
     match link::link(prefix, keg, None, &options, &replaced(prefix), journal)? {
         Ok(_) => Ok(()),
         Err(conflict) => Err(BrewError::Occupied {
@@ -697,7 +689,7 @@ mod tests {
         assert_eq!(run(&prefix).as_deref(), Some("1.1_1"));
         assert_eq!(prefix.kegs("tool").len(), 2);
 
-        let old = switch(&prefix, "tool", "1.0", false).unwrap();
+        let old = switch(&prefix, "tool", "1.0").unwrap();
         assert_eq!(run(&prefix).as_deref(), Some("1.0"));
         assert!(matches!(
             remove_version(&prefix, &old),
@@ -708,9 +700,9 @@ mod tests {
 
         pin(&prefix, &old, true).unwrap();
         assert_eq!(prefix.pinned("tool").as_deref(), Some("1.0"));
-        relink(&prefix, &old, false, false, false).unwrap();
+        relink(&prefix, &old, false, false).unwrap();
         assert!(run(&prefix).is_none() && prefix.opt("tool").exists());
-        relink(&prefix, &old, true, false, false).unwrap();
+        relink(&prefix, &old, true, false).unwrap();
 
         // A link its installation made goes with it; the configuration does not.
         std::os::unix::fs::symlink("../opt/tool/bin/tool", prefix.root().join("bin/tool-1"))
@@ -739,7 +731,7 @@ mod tests {
         // One more former name.
         std::os::unix::fs::symlink("tool", prefix.cellar().join("first")).unwrap();
 
-        rename(&prefix, "tool", "utensil", false).unwrap();
+        rename(&prefix, "tool", "utensil").unwrap();
         assert_eq!(prefix.names(), ["utensil"]);
         let now = prefix.installed("utensil").unwrap();
         assert_eq!((now.keg.version.as_str(), now.linked), ("1.1", true));
@@ -754,7 +746,7 @@ mod tests {
         }
 
         put_in(dir.path(), &prefix, "other", "1", true);
-        assert!(rename(&prefix, "other", "utensil", false).is_err());
+        assert!(rename(&prefix, "other", "utensil").is_err());
         assert_eq!(prefix.names(), ["other", "utensil"]);
 
         // Its former names go with it, and can be used again.
@@ -834,7 +826,7 @@ mod tests {
         match what.as_str() {
             "upgrade" => drop(put_in(&dir, &prefix, "tool", "2.0", true)),
             "again" => drop(put_in(&dir, &prefix, "tool", "1.0", true)),
-            "rename" => drop(rename(&prefix, "tool", "utensil", false).unwrap()),
+            "rename" => drop(rename(&prefix, "tool", "utensil").unwrap()),
             _ => drop(remove(&prefix, "tool").unwrap()),
         }
     }

@@ -16,8 +16,9 @@ use ferro_brew::plan::{self, Mode, Plan, Planner, System, is_outdated};
 use ferro_brew::pour::{self, Alone, Placement, Staged};
 use ferro_brew::runtime::{Needs, missing_runtime};
 use ferro_brew::service::{Manager, Service, State};
-use ferro_brew::steps::{self, Context};
+use ferro_brew::steps::{self, Caches, Context, StepError, Unmade};
 use ferro_brew::store::{Refreshed, Store};
+use ferro_brew::unfinished::{self, Task, Unfinished};
 use ferro_brew::{
     BrewError, BrewFormula, Fate, Hit, Index, Installed, Keg, Lookup, Need, Origin, Prefix, Tag,
     survey,
@@ -427,7 +428,15 @@ impl Ferro {
         if names.is_empty() && mode == Mode::Upgrade {
             return self.brew_plan_all(&index, &system);
         }
-        self.brew_allowed(Planner::new(&index, &system)?.plan(names, mode)?)
+        let mut plan = self.brew_allowed(Planner::new(&index, &system)?.plan(names, mode)?)?;
+        if mode == Mode::Install {
+            let new = |step: &&plan::Step| step.on_request && step.replaces.is_none();
+            let new: Vec<_> = plan.steps.iter().filter(new).collect();
+            let twins = new.iter().map(|step| self.brew_twin(&step.formula.name));
+            let twins = twins.collect::<Result<Vec<_>, _>>()?;
+            plan.warnings.extend(twins.into_iter().flatten());
+        }
+        Ok(plan)
     }
 
     /// A plan, unless the policy refuses a package of it.
@@ -572,7 +581,8 @@ impl Ferro {
         }
     }
 
-    /// Puts the packages of a plan in place, one after the other, until one cannot be.
+    /// Puts the packages of a plan in place one after the other. One that cannot be
+    /// stops there, and those before it, in `done`, are finished all the same.
     fn brew_put_all(
         &mut self,
         place: &Place,
@@ -582,7 +592,29 @@ impl Ferro {
         done: &mut Vec<BrewDone>,
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
-        for (step, staged) in plan.steps.iter().zip(staged) {
+        let task = |step: &plan::Step| Task {
+            name: step.formula.name.clone(),
+            version: step.formula.version.clone(),
+            steps: step.formula.steps.clone(),
+            url: step
+                .formula
+                .bottle_url(&self.config.homebrew.bottles)
+                .unwrap_or_default(),
+            sha256: step
+                .formula
+                .bottle
+                .as_ref()
+                .map_or_else(String::new, |b| b.sha256.clone()),
+        };
+        let tasks: Vec<Task> = plan.steps.iter().map(task).collect();
+        let mut after = After {
+            unfinished: Unfinished::begin(&place.prefix, tasks.clone())?,
+            caches: Caches::default(),
+        };
+        let certificates = certificates(&plan.steps, place.tag.is_linux());
+        let mut placed: Vec<Placed> = Vec::new();
+        let mut failure = None;
+        for (i, (step, staged)) in plan.steps.iter().zip(staged).enumerate() {
             let formula = &step.formula;
             progress.step(&formula.name, Step::Install);
             let action = if step.replaces.is_some() {
@@ -596,17 +628,80 @@ impl Ferro {
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
                     let detail = detail.as_deref();
                     self.db.finish(id, TransactionStatus::Committed, detail)?;
-                    done.push(package);
+                    placed.push(package);
                 }
                 Err(error) => {
                     let detail = error.to_string();
                     let failed = TransactionStatus::Failed;
                     self.db.finish(id, failed, Some(&detail))?;
-                    return Err(error);
+                    failure = Some(error);
+                    break;
                 }
             }
+            if certificates.is_none_or(|(waiting, _)| waiting != i) {
+                self.brew_finish(place, step, &mut placed[i], &mut after);
+            }
+            if let Some((waiting, openssl)) = certificates
+                && openssl == i
+            {
+                self.brew_finish(
+                    place,
+                    &plan.steps[waiting],
+                    &mut placed[waiting],
+                    &mut after,
+                );
+            }
         }
-        Ok(())
+        // `openssl` did not come: they are those of the system, or Homebrew's alone.
+        if let Some((waiting, openssl)) = certificates
+            && placed.len() > waiting
+            && placed.len() <= openssl
+        {
+            self.brew_finish(
+                place,
+                &plan.steps[waiting],
+                &mut placed[waiting],
+                &mut after,
+            );
+        }
+        self.brew_share(place, &mut placed, &tasks, after);
+        done.extend(placed.into_iter().map(|p| p.package));
+        let Some(error) = failure else {
+            return Ok(());
+        };
+        // Only the names of those that are in place are said with the error.
+        for package in done {
+            for note in &package.notes {
+                tracing::warn!("{}: {note}", package.name);
+            }
+        }
+        Err(error)
+    }
+
+    /// Makes the caches that the packages of a plan share, and remembers the files of
+    /// all of them as they are then: a cache may be in the directory of any.
+    fn brew_share(&self, place: &Place, placed: &mut [Placed], tasks: &[Task], after: After) {
+        let Some(last) = placed.last() else {
+            after.unfinished.end();
+            return;
+        };
+        let context = Context::new(&place.prefix, &last.keg, place.tag.is_linux());
+        let unmade = after.caches.finish(&context);
+        for failed in unmade {
+            let note = unmade_note(&failed);
+            let wants = |p: &&mut Placed| failed.packages.contains(&p.package.name);
+            if let Some(package) = placed.iter_mut().rev().find(wants) {
+                package.package.notes.push(note);
+            }
+        }
+        let packages: Vec<_> = placed.iter().map(|p| &p.keg).zip(tasks).collect();
+        for (name, error) in self.brew_record(&packages, after.unfinished.since()) {
+            if let Some(package) = placed.iter_mut().find(|p| p.keg.name == name) {
+                let note = format!("`ferro verify` will not know its files: {error}");
+                package.package.notes.push(note);
+            }
+        }
+        after.unfinished.end();
     }
 
     /// Gives a package its new name in Homebrew's catalog.
@@ -621,7 +716,7 @@ impl Ferro {
         let id = self
             .db
             .begin("brew-rename", now, &version.unwrap_or_default())?;
-        let renamed = pour::rename(&place.prefix, former, now, place.tag.is_linux());
+        let renamed = pour::rename(&place.prefix, former, now);
         let (status, detail) = match &renamed {
             Ok(_) => (TransactionStatus::Committed, format!("from {former}")),
             Err(error) => (TransactionStatus::Failed, error.to_string()),
@@ -662,7 +757,36 @@ impl Ferro {
                 }
             );
         }
-        Ok(())
+        let (prefix, linux) = (&place.prefix, place.tag.is_linux());
+        let Some((since, tasks)) = unfinished::left(prefix) else {
+            return Ok(unfinished::forget(prefix)?);
+        };
+        let mut caches = Caches::default();
+        for task in &tasks {
+            if !task.steps.is_empty() {
+                tracing::warn!("the installation of {} is being finished", task.name);
+            }
+            let keg = prefix.keg(&task.name, &task.version);
+            let context = Context::new(prefix, &keg, linux);
+            if let Err(error) = steps::run_sharing(&context, &task.steps, &mut caches) {
+                tracing::warn!("{}", step_note(&task.name, &error));
+            }
+        }
+        if let Some(task) = tasks.last() {
+            let keg = prefix.keg(&task.name, &task.version);
+            for failed in caches.finish(&Context::new(prefix, &keg, linux)) {
+                tracing::warn!("{}", unmade_note(&failed));
+            }
+        }
+        let kegs: Vec<Keg> = tasks
+            .iter()
+            .map(|task| prefix.keg(&task.name, &task.version))
+            .collect();
+        let packages: Vec<_> = kegs.iter().zip(&tasks).collect();
+        for (name, error) in self.brew_record(&packages, since) {
+            tracing::warn!("`ferro verify` will not know the files of {name}: {error}");
+        }
+        Ok(unfinished::forget(prefix)?)
     }
 
     /// What each package of a plan is prepared with.
@@ -810,7 +934,7 @@ impl Ferro {
         step: &plan::Step,
         staged: Staged,
         overwrite: bool,
-    ) -> Result<BrewDone, Error> {
+    ) -> Result<Placed, Error> {
         let formula = &step.formula;
         let (prefix, linux) = (&place.prefix, place.tag.is_linux());
         let home = home();
@@ -857,23 +981,49 @@ impl Ferro {
                 file.display()
             ));
         }
-        // What has to be done in place. If it fails the package stays: it can be done
-        // again, and often only an accessory is missing.
-        let since = std::time::SystemTime::now();
-        let context = Context::new(prefix, &poured.keg, linux);
-        match steps::run(&context, &formula.steps) {
+        let linked = poured.links.is_some();
+        let commands = if linked {
+            commands(&poured.keg.path)
+        } else {
+            Vec::new()
+        };
+        let package = BrewDone {
+            name: formula.name.clone(),
+            version: formula.version.clone(),
+            replaces: step.replaces.clone(),
+            on_request: step.on_request,
+            linked,
+            commands,
+            notes,
+            caveats: formula
+                .caveats
+                .as_ref()
+                .map(|text| text.replace("$HOMEBREW_PREFIX", &prefix.root().to_string_lossy())),
+        };
+        Ok(Placed {
+            keg: poured.keg,
+            previous: poured.previous,
+            package,
+        })
+    }
+
+    /// What has to be done once a package is in place. If it fails the package stays:
+    /// it can be done again, and often only an accessory is missing.
+    fn brew_finish(
+        &self,
+        place: &Place,
+        step: &plan::Step,
+        placed: &mut Placed,
+        after: &mut After,
+    ) {
+        let formula = &step.formula;
+        let (prefix, linux) = (&place.prefix, place.tag.is_linux());
+        let home = home();
+        let notes = &mut placed.package.notes;
+        let context = Context::new(prefix, &placed.keg, linux);
+        match steps::run_sharing(&context, &formula.steps, &mut after.caches) {
             Ok(messages) => notes.extend(messages),
-            Err(error) => notes.push(format!(
-                "{error}. `ferro brew postinstall {}` does it again",
-                formula.name
-            )),
-        }
-        let url = formula.bottle_url(&self.config.homebrew.bottles);
-        let digest = formula.bottle.as_ref().map(|b| b.sha256.as_str());
-        if let (Some(url), Some(digest)) = (url, digest)
-            && let Err(error) = self.brew_record(&poured.keg, &url, digest, since)
-        {
-            notes.push(format!("`ferro verify` will not know its files: {error}"));
+            Err(error) => notes.push(step_note(&formula.name, &error)),
         }
         // A service goes on with the new version.
         if step.replaces.is_some()
@@ -881,7 +1031,8 @@ impl Ferro {
         {
             let manager = Manager::for_system(prefix, &home);
             if matches!(manager.state(&formula.name), State::Running { .. }) {
-                match manager.restart(&service, &poured.keg) {
+                after.caches.make(&context);
+                match manager.restart(&service, &placed.keg) {
                     Ok(messages) => {
                         notes.push("its service was restarted".to_owned());
                         notes.extend(messages);
@@ -891,9 +1042,9 @@ impl Ferro {
             }
         }
         // One version back is kept; those before it go.
-        let previous = poured.previous.as_deref();
+        let previous = placed.previous.as_deref();
         for keg in prefix.kegs(&formula.name) {
-            if keg.version != poured.keg.version
+            if keg.version != placed.keg.version
                 && Some(keg.version.as_str()) != previous
                 && previous.is_some()
                 && let Err(error) = pour::remove_version(prefix, &keg)
@@ -901,24 +1052,9 @@ impl Ferro {
                 notes.push(format!("{} {} stays: {error}", keg.name, keg.version));
             }
         }
-        let linked = poured.links.is_some();
-        Ok(BrewDone {
-            name: formula.name.clone(),
-            version: formula.version.clone(),
-            replaces: step.replaces.clone(),
-            on_request: step.on_request,
-            linked,
-            commands: if linked {
-                commands(&poured.keg.path)
-            } else {
-                Vec::new()
-            },
-            notes,
-            caveats: formula
-                .caveats
-                .as_ref()
-                .map(|text| text.replace("$HOMEBREW_PREFIX", &prefix.root().to_string_lossy())),
-        })
+        if !after.caches.wants(&formula.name) {
+            after.unfinished.done(&formula.name);
+        }
     }
 
     /// Does again what has to be done once a package is in place.
@@ -1156,7 +1292,7 @@ impl Ferro {
         let _alone = self.brew_alone(&place)?;
         let _locks = survey::locked(&place.prefix, std::slice::from_ref(&name))?;
         let id = self.db.begin("brew-switch", &name, version)?;
-        let switched = pour::switch(&place.prefix, &name, version, place.tag.is_linux());
+        let switched = pour::switch(&place.prefix, &name, version);
         let (status, detail) = match &switched {
             Ok(_) => (
                 TransactionStatus::Committed,
@@ -1190,13 +1326,7 @@ impl Ferro {
         let names = std::slice::from_ref(&installed.keg.name);
         let _alone = self.brew_alone(&place)?;
         let _locks = survey::locked(&place.prefix, names)?;
-        pour::relink(
-            &place.prefix,
-            &installed.keg,
-            link,
-            force,
-            place.tag.is_linux(),
-        )?;
+        pour::relink(&place.prefix, &installed.keg, link, force)?;
         self.brew_need(&installed.keg.name)
     }
 }
@@ -1231,6 +1361,46 @@ fn partly(done: Vec<String>, what: &'static str, error: Error) -> Error {
         what,
         source: Box::new(error),
     }
+}
+
+/// A package put in place, and what is known of it to finish its installation.
+struct Placed {
+    keg: Keg,
+    /// The version it took over from.
+    previous: Option<String>,
+    package: BrewDone,
+}
+
+/// What comes after the packages of a plan.
+struct After {
+    unfinished: Unfinished,
+    caches: Caches,
+}
+
+/// Where `ca-certificates` is in a plan, and the `openssl` after which its step is to
+/// be done, if it comes with it: without one, that step leaves out the certificates
+/// this system trusts, such as those of a company. `openssl` itself only makes a link to
+/// them. Nothing of the sort on macOS, which has all the step uses.
+fn certificates(steps: &[plan::Step], linux: bool) -> Option<(usize, usize)> {
+    let place = |wanted: &dyn Fn(&plan::Step) -> bool| steps.iter().position(wanted);
+    let certificates = place(&|s| s.formula.name == "ca-certificates")?;
+    // Linked: the step looks for its command.
+    let openssl =
+        place(&|s| s.formula.name.starts_with("openssl@") && s.linking == pour::Linking::Full)?;
+    (linux && openssl > certificates).then_some((certificates, openssl))
+}
+
+fn step_note(name: &str, error: &StepError) -> String {
+    format!("{error}. `ferro brew postinstall {name}` does it again")
+}
+
+fn unmade_note(failed: &Unmade) -> String {
+    let again = failed.packages.last().map_or("", String::as_str);
+    format!(
+        "a cache shared by {} could not be made: {}. `ferro brew postinstall {again}` does it again",
+        failed.packages.join(", "),
+        failed.problem
+    )
 }
 
 /// What the threads that prepare packages share.

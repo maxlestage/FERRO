@@ -24,9 +24,6 @@ pub struct Options {
     /// What is in the way is removed, whoever it belongs to. A directory that is not
     /// empty stays, and is a conflict.
     pub overwrite: bool,
-    /// The system is Linux. Homebrew links the same way everywhere, `Frameworks`
-    /// included: nothing depends on it so far.
-    pub linux: bool,
 }
 
 /// What linking a package did.
@@ -396,6 +393,9 @@ struct Linker<'a> {
     backups: &'a Path,
     journal: &'a mut Journal,
     links: Links,
+    /// The directory of the last link made, and whether `..` leads from it where it
+    /// should: the next one is most often there too, of the thousands a package has.
+    last: Option<(PathBuf, bool)>,
 }
 
 impl Linker<'_> {
@@ -505,10 +505,22 @@ impl Target for Linker<'_> {
             self.free(place)?;
         }
         let parent = place.parent().unwrap_or(self.prefix.root());
-        self.directory(parent)?;
         let mut target = relative(parent, file);
-        // From a directory that the user put elsewhere, `..` leads elsewhere too.
-        if !parent.join(&target).exists() && file.exists() {
+        let known = self.last.as_ref().filter(|(last, _)| last == parent);
+        let direct = match known {
+            Some((_, direct)) => *direct,
+            None => {
+                self.directory(parent)?;
+                // From a directory that the user put elsewhere, `..` leads elsewhere too.
+                let direct = parent.join(&target).exists();
+                // A link of the package that leads nowhere says nothing of the others.
+                if direct || file.exists() {
+                    self.last = Some((parent.to_path_buf(), direct));
+                }
+                direct
+            }
+        };
+        if !direct && file.exists() {
             target = file.to_path_buf();
         }
         self.journal
@@ -658,6 +670,7 @@ pub fn link(
         backups,
         journal,
         links: Links::default(),
+        last: None,
     };
     let result = link_all(&mut linker, keg);
     let links = linker.links;
@@ -1116,10 +1129,7 @@ mod tests {
         formula: Option<&BrewFormula>,
         overwrite: bool,
     ) -> Result<Links, Conflict> {
-        let options = Options {
-            overwrite,
-            linux: true,
-        };
+        let options = Options { overwrite };
         let mut journal = journal(prefix);
         let backups = prefix.root().join("Backup");
         let result = link(prefix, keg, formula, &options, &backups, &mut journal).unwrap();
