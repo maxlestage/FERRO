@@ -143,13 +143,14 @@ Build from source? [y/N]
 
 Builds are isolated: with [bubblewrap](https://github.com/containers/bubblewrap) on
 Linux (install the `bubblewrap` package), with `sandbox-exec` on macOS. An isolated
-build has no network and writes only in its build directory, its temporary directory
-and FERRO's Cargo cache; Cargo dependencies are fetched first (`cargo fetch`, the
+build has no network and writes only in directories of its own, thrown away with it
+(sources, temporary files, Cargo cache, home); Cargo dependencies are fetched first (`cargo fetch`, the
 only step with network, still unable to write elsewhere), then the build runs
 offline. It reads only the programs and libraries of the system, its toolchains
 (`~/.cargo`, `~/.rustup`, the directories of your `PATH`, certificate files) and
 FERRO's packages: nothing else of your home directory or of the machine, Cargo
-credentials hidden even there (see [Security](../security/README.md)); the build log
+credentials hidden even there, your settings of Cargo given as
+[a copy without them](../formulas/README.md#cargo) (see [Security](../security/README.md)); the build log
 lists what it could read. A build that needs something else, an SDK in an unusual
 place, gets it with `ferro config set build.readable /path/one:/path/two`.
 `build.sandbox` chooses:
@@ -242,7 +243,7 @@ does not ask; `--dry-run` only counts):
 | Cached artifacts | those nothing needs (neither an installed package nor a recent rollback) | all of them (downloaded again when needed) |
 | Dependencies nothing needs any more (`autoremove`) | ✓ | ✓ |
 | Snapshots beyond the `snapshots.keep` most recent | ✓ | ✓ |
-| FERRO's Cargo cache for builds, build logs | | ✓ |
+| Crates kept for the next builds, build logs | | ✓ |
 
 Packages you asked for, versions kept side by side and files FERRO did not create are
 never touched. `--json` gives the plan and the space freed.
@@ -866,41 +867,54 @@ directory on the disk, the time (by seconds, not by days), the number of paralle
 files of the sources where the file system lets it (not ext4, which sorts them its own
 way: the report names the order only when it did change). What FERRO makes the same for
 every build is in [builds from source](../formulas/README.md#the-same-conditions-for-every-build).
+Neither build finds what the other one wrote: only downloaded crates, checked against
+their SHA-256, are common to them. That is less sure on macOS (both can write in the
+private directories of the user under `/var/folders`) and without isolation (anywhere):
+the report says so.
 
 A difference is explained when that can be shown: what a cause accounts for is put aside
-in both files, and it is given as the only one if nothing else is left.
+in both files, and it is given as the only one if nothing else is left. When it is not
+certain, no cause is given.
 
 | Cause | Shown when |
 |---|---|
-| The path of its build directory | each file holds the path of its own build |
-| The time of its build | each file holds a moment of its own build: a date, a time of the day, seconds since 1970, as text or as a number |
-| A temporary file of the compiler | `cc7Qx2Lp.o`, `rustc4dF9kQ/`: names taken at random |
+| The path of its build directory | each file holds the path of its own build, the same directory at the same place |
+| The time of its build | each file holds a moment of its own build: a date, a time of the day, seconds since 1970, as text (written the same way in both) or as a number |
+| A temporary file of the compiler | `cc7Qx2Lp.o`, `rustc4dF9kQ/`: names taken at random, right after the temporary directory of the build, or the name of a file among the symbols of a Linux program |
 | The build identifier | the build ID of a Linux program, the UUID and the signature of a macOS one, which the linker makes from the rest |
-| An order | the same lines, in another order |
+| An order | a text with the same lines, in another order; never for a program |
 
 Otherwise FERRO says it cannot tell, and shows where the first difference left is (the
 line, or the byte and the section of the program) with what each file has there.
 
 What the build was made with is shown when something differs (always with `--json`): the
 system, the compiler, the linker, the build tools and their versions, the variables that
-count. It is written down with every package built from source, so an installed package
-that is not what its source gives now says which tools changed since:
+count, the FERRO packages its formula depends on (with a digest of their files), the
+names of your settings of Cargo. It is written down with every package built from
+source, so an installed package that is not what its source gives now says what changed
+since. Another tool the build may use (Python, Perl, `pkg-config`…) is not written down:
+FERRO says what it compared, and no more.
 
 | The installed package is | Meaning |
 |---|---|
 | what this source gives | the same files, to the byte |
-| changed since it was installed | some of its files are no longer those FERRO installed (`ferro verify`) |
-| not built with the same tools | the tools that changed are named; whether they are the reason is not proved |
-| not proved | it differs only where two new builds differ too |
-| not what this source gives | same tools, two new builds that agree, and other files |
+| changed since it was installed, or in quarantine | some of its files, or their permissions, are no longer those FERRO installed (`ferro verify`); said before anything else |
+| not proved: only what two new builds differ by | the same causes, or bytes that are not the same for the new builds either |
+| not what this source gives here now: what FERRO wrote down is not the same | what changed is named; whether it is the reason is not proved |
+| not proved: and not only by that | it differs in files that the new builds do not agree on either, and elsewhere in them |
+| not what this source gives here now | what FERRO wrote down is the same, two new builds agree, and its files are others |
 
-A package built by FERRO 0.39 or older has no such record, and was built in other
+The installed package is compared only with builds of the formula it came from: not when
+you give a formula file or a formula of another registry, nor when its commands, files or
+dependencies changed since. The report says why.
+
+A package built by FERRO 0.40 or older has no such record, and was built in other
 conditions: it may well differ, and FERRO says so. Building it again once
 (`ferro install --force --build-from-source <package>`) settles it.
 
-Two notes tell what the comparison cannot see: a file that holds the path of its build
-(the same for every build isolated by bubblewrap, another one elsewhere), and one that
-holds the date of the day. The logs of the builds are kept in
+Notes tell what the comparison cannot see: a file that holds the path of its build (the
+same for every build isolated by bubblewrap, another one elsewhere), the date of the day
+or the hour and minute of its build, or a directory of your home (that of a toolchain). The logs of the builds are kept in
 `~/.ferro/logs/reproduce-1-<name>-<version>.log` and `reproduce-2-…`. Exit code `1` when
 the two builds, or the installed package, are not the same.
 

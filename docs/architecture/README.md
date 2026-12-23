@@ -166,7 +166,7 @@ SQLite, schema version in `PRAGMA user_version`, upgraded step by step.
 
 | Table | Content |
 |---|---|
-| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency, the formula it came from (schema 4), built from source or not and the key of its signed registry (schema 6), its build attestation (schema 11), what it was built with (schema 14) |
+| `installed` | One row per installed package: version, registry, artifact, digest, date, asked for or dependency, the formula it came from (schema 4), built from source or not and the key of its signed registry (schema 6), its build attestation (schema 11), what it was built with (schema 14: system, tools, packages, names of settings) |
 | `commands` | Which package owns each command of `bin/` |
 | `dependencies` | What each installed package needs |
 | `transactions` | The history: action, package, version, status, dates, reason of a failure; since schema 4, a snapshot (the formula installed or removed, and the version replaced) and the links between an operation and its rollback |
