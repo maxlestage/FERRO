@@ -140,6 +140,7 @@ fn prepare(
             hard_links: true,
             // `<name>/<version>`, as in the `Cellar`: the prefix is one level up.
             prefix: Some(InPrefix { levels: 1 }),
+            dates: true,
         },
     )
     .map_err(|e| refused(e.to_string()))?;

@@ -75,6 +75,9 @@ pub struct Options {
     pub hard_links: bool,
     /// For the packages of Homebrew, made to live in a prefix.
     pub prefix: Option<InPrefix>,
+    /// Files keep the dates the archive gives them. For sources: `make` compares them,
+    /// and generates again a file that looks older than what it is made from.
+    pub dates: bool,
 }
 
 /// An archive whose destination is a directory of a prefix: `Cellar` in
@@ -106,6 +109,9 @@ const SHARED: [&str; 10] = [
 pub struct Summary {
     pub files: u64,
     pub bytes: u64,
+    /// The date of its newest file, in seconds since the Unix epoch, when the archive
+    /// gives dates.
+    pub newest: Option<u64>,
 }
 
 /// Extracts `archive` into the directory `destination`, created if needed.
@@ -410,10 +416,11 @@ impl Extractor {
         // created with.
         file.set_permissions(fs::Permissions::from_mode(mode))
             .map_err(|e| io_error("write", &path, e))?;
-        if self.options.prefix.is_some()
-            && let Some(seconds) = modified
+        if (self.options.prefix.is_some() || self.options.dates)
+            && let Some(date) =
+                modified.and_then(|s| UNIX_EPOCH.checked_add(Duration::from_secs(s)))
         {
-            let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds));
+            let _ = file.set_modified(date);
         }
         if self.options.hard_links {
             self.written.insert(relative.to_path_buf());
@@ -538,6 +545,7 @@ impl Extractor {
                 tar::EntryType::Regular | tar::EntryType::Continuous => {
                     let mode = entry.header().mode().ok();
                     let modified = entry.header().mtime().ok();
+                    self.summary.newest = self.summary.newest.max(modified);
                     self.file(&relative, &mut entry, mode, modified)?;
                 }
                 tar::EntryType::Directory => self.directory(&relative)?,
@@ -593,11 +601,23 @@ impl Extractor {
                 self.symlink(&relative, Path::new(&target))?;
             } else {
                 let mode = entry.unix_mode();
-                self.file(&relative, &mut entry, mode, None)?;
+                let modified = self.options.dates.then(|| zip_date(&entry)).flatten();
+                self.summary.newest = self.summary.newest.max(modified);
+                self.file(&relative, &mut entry, mode, modified)?;
             }
         }
         Ok(())
     }
+}
+
+/// The date of a file of a `.zip`, which has no time zone: read as UTC, so that it is
+/// the same on every machine.
+fn zip_date<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Option<u64> {
+    let date = entry.last_modified()?;
+    let day = format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day());
+    let time =
+        u64::from(date.hour()) * 3_600 + u64::from(date.minute()) * 60 + u64::from(date.second());
+    Some(u64::try_from(ferro_model::parse_date(&day)?).ok()? + time)
 }
 
 #[cfg(test)]
@@ -976,6 +996,39 @@ mod tests {
     }
 
     #[test]
+    fn the_files_of_a_source_keep_their_dates_and_those_of_a_package_do_not() {
+        let entries = [
+            (Entry::file("tool/configure", "made"), 1_600_000_000),
+            (Entry::file("tool/configure.ac", "source"), 1_500_000_000),
+            // No clock goes that far: the file is there, with another date.
+            (Entry::file("tool/odd", ""), 0o77_777_777_777),
+        ];
+        let bytes = ferro_testkit::tar_gz_dated(&entries);
+        let date = |dir: &TempDir, name: &str| {
+            let meta = fs::metadata(dir.path().join("out").join(name)).unwrap();
+            let since = meta.modified().unwrap().duration_since(UNIX_EPOCH);
+            since.unwrap().as_secs()
+        };
+        let sources = Options {
+            dates: true,
+            ..Options::default()
+        };
+        let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &sources);
+        assert_eq!(result.unwrap().newest, Some(0o77_777_777_777));
+        assert_eq!(date(&dir, "tool/configure"), 1_600_000_000);
+        assert_eq!(date(&dir, "tool/configure.ac"), 1_500_000_000);
+        let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &Options::default());
+        result.unwrap();
+        assert!(date(&dir, "tool/configure") > 1_700_000_000);
+
+        // The dates of a `.zip`: 1 January 1980 when its maker gives none.
+        let bytes = zip(&[Entry::file("tool/a", "a")]);
+        let (dir, result) = unpack(&bytes, ArchiveFormat::Zip, &sources);
+        assert_eq!(result.unwrap().newest, Some(315_532_800));
+        assert_eq!(date(&dir, "tool/a"), 315_532_800);
+    }
+
+    #[test]
     fn a_hard_link_inside_the_archive_becomes_a_copy() {
         use tar::EntryType::{Link, Regular, Symlink};
         let options = Options {
@@ -990,7 +1043,14 @@ mod tests {
             (Link, "tool-1/LICENSE", "./tool-1/doc/LICENSE"),
         ]);
         let (dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &options);
-        assert_eq!(result.unwrap(), Summary { files: 3, bytes: 9 });
+        assert_eq!(
+            result.unwrap(),
+            Summary {
+                files: 3,
+                bytes: 9,
+                newest: Some(1_000_000)
+            }
+        );
         let root = dir.path().join("out");
         for name in ["doc/LICENSE", "LICENSE"] {
             let path = root.join(name);
