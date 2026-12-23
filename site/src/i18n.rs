@@ -280,7 +280,11 @@ pub const EN: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Demo",
-    status: "Version 0.39 · 92 packages, and Homebrew's",
+    status: concat!(
+        "Version 0.39 · ",
+        env!("CATALOG_COUNT"),
+        " packages, and Homebrew's"
+    ),
     loader: "Heating the forge",
 
     hero_eyebrow: "The Rust-native package manager",
@@ -407,11 +411,24 @@ pub const EN: Texts = Texts {
     commands_aria: "FERRO commands",
     catalog: Head {
         label: "Catalog",
-        title: "92 packages, verified on four platforms.",
+        title: concat!(
+            env!("CATALOG_COUNT"),
+            " packages, verified on four platforms."
+        ),
         lead: "The official catalog, built into ferro: every artifact checked against its SHA-256, every package installed and run by the CI on macOS and Linux, Intel and ARM.",
     },
     catalog_search: "Search packages…",
-    catalog_descriptions: &[],
+    // Those whose own description names a site this one does not.
+    catalog_descriptions: &[
+        (
+            "actionlint",
+            "A static checker for the workflow files of Actions",
+        ),
+        (
+            "gh",
+            "The site of code repositories on the command line: pull requests, issues, releases and workflows",
+        ),
+    ],
     catalog_packages: "packages",
     catalog_empty: "No package matches: try another word.",
     catalog_commands: "Commands:",
@@ -765,11 +782,18 @@ pub const EN: Texts = Texts {
     ecosystem: Head {
         label: "Status",
         title: "Thirty-three phases done: FERRO takes over from Homebrew, explains, recovers, proves, isolates, governs, watches, works offline and updates itself, signed.",
-        lead: "Version 0.39: the whole specification is implemented, from the installer to the interface in the terminal, with 92 official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below.",
+        lead: concat!(
+            "Version 0.39: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            env!("CATALOG_COUNT"),
+            " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
+        ),
     },
     product_roles: [
         "47 commands, text or JSON output, completions for five shells",
-        "92 official packages, community registries, signed or not",
+        concat!(
+            env!("CATALOG_COUNT"),
+            " official packages, community registries, signed or not"
+        ),
         "FFM formulas, written and checked with ferro formula",
         "Cargo, Make, CMake, Meson, isolated",
         "SHA-256, Ed25519, audit, trust policies",
@@ -781,7 +805,10 @@ pub const EN: Texts = Texts {
         (
             "11 · Catalog",
             "Done",
-            "92 official packages, each verified and installed by the CI on four platforms, brought to their latest release every week.",
+            concat!(
+                env!("CATALOG_COUNT"),
+                " official packages, each verified and installed by the CI on four platforms, brought to their latest release every week."
+            ),
         ),
         (
             "12 · Site v2",
@@ -1157,7 +1184,11 @@ pub const FR: Texts = Texts {
         "Architecture",
     ],
     nav_demo: "Démo",
-    status: "Version 0.39 · 92 paquets, et ceux de Homebrew",
+    status: concat!(
+        "Version 0.39 · ",
+        env!("CATALOG_COUNT"),
+        " paquets, et ceux de Homebrew"
+    ),
     loader: "La forge chauffe",
 
     hero_eyebrow: "Le gestionnaire de paquets natif en Rust",
@@ -1284,19 +1315,35 @@ pub const FR: Texts = Texts {
     commands_aria: "Commandes de FERRO",
     catalog: Head {
         label: "Catalogue",
-        title: "92 paquets, vérifiés sur quatre plateformes.",
+        title: concat!(
+            env!("CATALOG_COUNT"),
+            " paquets, vérifiés sur quatre plateformes."
+        ),
         lead: "Le catalogue officiel, intégré à ferro : chaque artefact vérifié par son SHA-256, chaque paquet installé et exécuté par la CI sur macOS et Linux, Intel et ARM.",
     },
     catalog_search: "Chercher un paquet…",
     catalog_descriptions: &[
         (
+            "actionlint",
+            "Un vérificateur statique des fichiers de workflows (Actions)",
+        ),
+        (
             "age",
             "Un outil de chiffrement de fichiers simple, moderne et sûr",
+        ),
+        (
+            "asdf",
+            "Gérer les versions de nombreux outils et langages avec des extensions",
+        ),
+        (
+            "ast-grep",
+            "Chercher, vérifier et réécrire du code selon sa structure",
         ),
         (
             "atuin",
             "Un historique du shell magique, synchronisé et consultable",
         ),
+        ("azcopy", "Copier des données vers et depuis Azure Storage"),
         (
             "bat",
             "Un clone de cat avec coloration syntaxique et intégration Git",
@@ -1319,10 +1366,22 @@ pub const FR: Texts = Texts {
         ),
         ("caddy", "Un serveur web rapide avec HTTPS automatique"),
         (
+            "ccache",
+            "Un cache de compilation, pour recompiler plus vite le C et le C++",
+        ),
+        (
             "chezmoi",
             "Gère vos fichiers de configuration (dotfiles) sur plusieurs machines, en toute sécurité",
         ),
         ("cloudflared", "Le client de Cloudflare Tunnel"),
+        (
+            "cmake",
+            "Un générateur de systèmes de compilation multiplateforme, avec CTest et CPack",
+        ),
+        (
+            "colima",
+            "Des moteurs de conteneurs sur macOS et Linux, presque sans réglage",
+        ),
         (
             "cosign",
             "Signe et vérifie des conteneurs et d'autres artefacts",
@@ -1349,6 +1408,19 @@ pub const FR: Texts = Texts {
         ),
         ("dive", "Explore les couches d'une image Docker"),
         (
+            "docker",
+            "Le client Docker : construire et lancer des conteneurs avec un moteur Docker",
+        ),
+        (
+            "docker-buildx",
+            "Construire des images de conteneurs avec BuildKit, pour plusieurs plateformes",
+        ),
+        (
+            "docker-compose",
+            "Définir et lancer des applications faites de plusieurs conteneurs",
+        ),
+        ("doctl", "L'outil en ligne de commande de DigitalOcean"),
+        (
             "dprint",
             "Une plateforme de formatage de code configurable et extensible par greffons",
         ),
@@ -1366,6 +1438,7 @@ pub const FR: Texts = Texts {
         ),
         ("eza", "Un remplaçant moderne de ls"),
         ("fd", "Une alternative simple, rapide et agréable à find"),
+        ("flyctl", "L'outil en ligne de commande de Fly.io"),
         (
             "fnm",
             "Un gestionnaire de versions de Node.js, simple et rapide",
@@ -1375,8 +1448,16 @@ pub const FR: Texts = Texts {
             "Un sélecteur à recherche approximative en ligne de commande",
         ),
         (
+            "gh",
+            "Le site des dépôts de code depuis la ligne de commande : demandes de fusion, tickets, versions publiées",
+        ),
+        (
             "git-cliff",
             "Un générateur de journal des modifications pour Git, très personnalisable",
+        ),
+        (
+            "git-lfs",
+            "Une extension de Git pour versionner les gros fichiers",
         ),
         (
             "gitleaks",
@@ -1385,6 +1466,10 @@ pub const FR: Texts = Texts {
         (
             "gitui",
             "Une interface ultrarapide pour Git, dans le terminal",
+        ),
+        (
+            "glab",
+            "GitLab en ligne de commande : demandes de fusion, tickets et pipelines",
         ),
         (
             "glow",
@@ -1404,6 +1489,11 @@ pub const FR: Texts = Texts {
             "Un détecteur de vulnérabilités pour les images de conteneurs et les systèmes de fichiers",
         ),
         ("gum", "Un outil pour des scripts shell élégants"),
+        ("helm", "Le gestionnaire de paquets de Kubernetes"),
+        (
+            "herdr",
+            "Un multiplexeur de terminal pour les agents de code",
+        ),
         ("hexyl", "Un visualiseur hexadécimal en ligne de commande"),
         (
             "hyperfine",
@@ -1431,11 +1521,27 @@ pub const FR: Texts = Texts {
             "Une interface en terminal pour gérer des clusters Kubernetes",
         ),
         (
+            "kubeconform",
+            "Un validateur rapide de manifestes Kubernetes",
+        ),
+        (
+            "kubectl",
+            "L'outil en ligne de commande de Kubernetes, pour parler à n'importe quel cluster",
+        ),
+        (
+            "kustomize",
+            "Adapter des manifestes Kubernetes sans modèles de texte",
+        ),
+        (
             "lazydocker",
             "Une interface simple pour Docker et Docker Compose, dans le terminal",
         ),
         ("lazygit", "Une interface simple pour git, dans le terminal"),
         ("lf", "Un gestionnaire de fichiers dans le terminal"),
+        (
+            "lima",
+            "Des machines virtuelles Linux, avec partage de fichiers et redirection de ports automatiques",
+        ),
         (
             "lsd",
             "La commande ls nouvelle génération, avec couleurs et icônes",
@@ -1454,12 +1560,24 @@ pub const FR: Texts = Texts {
             "Outils de développement, variables d'environnement et tâches, en un seul outil",
         ),
         (
+            "mkcert",
+            "Créer des certificats de développement reconnus par la machine, sans configuration",
+        ),
+        (
             "moor",
             "Un afficheur agréable à utiliser, pensé pour les humains",
         ),
         (
             "neovim",
             "Un éditeur de texte dérivé de Vim, axé sur l'extensibilité et la facilité d'utilisation",
+        ),
+        (
+            "ninja",
+            "Un petit système de compilation pensé pour la vitesse",
+        ),
+        (
+            "node",
+            "L'environnement d'exécution JavaScript Node.js, avec npm et npx",
         ),
         (
             "nushell",
@@ -1474,6 +1592,10 @@ pub const FR: Texts = Texts {
             "Décrit et provisionne une infrastructure cloud sous forme de code",
         ),
         (
+            "oras",
+            "Déposer et récupérer tout type d'artefact dans les registres de conteneurs",
+        ),
+        (
             "ouch",
             "Compression et décompression sans douleur, dans le terminal",
         ),
@@ -1486,6 +1608,14 @@ pub const FR: Texts = Texts {
             "pastel",
             "Génère, analyse, convertit et manipule des couleurs",
         ),
+        (
+            "pnpm",
+            "Un gestionnaire de paquets JavaScript rapide et économe en espace disque",
+        ),
+        (
+            "powershell",
+            "Un shell et un langage de script bâtis sur .NET",
+        ),
         ("procs", "Un remplaçant moderne de ps"),
         ("protoc", "Le compilateur de Protocol Buffers"),
         (
@@ -1495,6 +1625,10 @@ pub const FR: Texts = Texts {
         (
             "ripgrep",
             "Cherche récursivement un motif (regex) dans des dossiers",
+        ),
+        (
+            "rtk",
+            "Raccourcir la sortie des commandes avant qu'un agent de code ne la lise",
         ),
         (
             "ruff",
@@ -1537,8 +1671,16 @@ pub const FR: Texts = Texts {
             "television",
             "Un sélecteur à recherche approximative rapide et personnalisable, pour le terminal",
         ),
+        (
+            "tmux",
+            "Un multiplexeur de terminal : plusieurs terminaux en un, qui restent ouverts",
+        ),
         ("tokei", "Compte les lignes de code d'un projet, rapidement"),
         ("tree", "Affiche le contenu des dossiers sous forme d'arbre"),
+        (
+            "tree-sitter",
+            "Générer et tester des analyseurs syntaxiques pour les langages de programmation",
+        ),
         (
             "trivy",
             "Trouve les vulnérabilités, erreurs de configuration et secrets dans les conteneurs et le code",
@@ -1575,6 +1717,10 @@ pub const FR: Texts = Texts {
         (
             "yq",
             "Un outil portable de traitement YAML, JSON et XML en ligne de commande",
+        ),
+        (
+            "yt-dlp",
+            "Télécharger le son et la vidéo de milliers de sites",
         ),
         (
             "zellij",
@@ -1942,11 +2088,18 @@ pub const FR: Texts = Texts {
     ecosystem: Head {
         label: "Où en est FERRO",
         title: "Trente-trois phases réalisées : FERRO prend la suite de Homebrew, explique, se rétablit, prouve, isole, encadre, surveille, marche hors ligne et se met à jour, signé.",
-        lead: "Version 0.39 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec 92 paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas.",
+        lead: concat!(
+            "Version 0.39 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            env!("CATALOG_COUNT"),
+            " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
+        ),
     },
     product_roles: [
         "47 commandes, sortie texte ou JSON, complétion pour cinq shells",
-        "92 paquets officiels, registres communautaires, signés ou non",
+        concat!(
+            env!("CATALOG_COUNT"),
+            " paquets officiels, registres communautaires, signés ou non"
+        ),
         "Formules FFM, écrites et vérifiées avec ferro formula",
         "Cargo, Make, CMake, Meson, isolés",
         "SHA-256, Ed25519, audit, politiques de confiance",
@@ -1958,7 +2111,10 @@ pub const FR: Texts = Texts {
         (
             "11 · Catalogue",
             "Fait",
-            "92 paquets officiels, chacun vérifié et installé par la CI sur quatre plateformes, amené chaque semaine à sa dernière version.",
+            concat!(
+                env!("CATALOG_COUNT"),
+                " paquets officiels, chacun vérifié et installé par la CI sur quatre plateformes, amené chaque semaine à sa dernière version."
+            ),
         ),
         (
             "12 · Site v2",
@@ -2348,7 +2504,11 @@ pub const ES: Texts = Texts {
         "Arquitectura",
     ],
     nav_demo: "Demo",
-    status: "Versión 0.39 · 92 paquetes, y los de Homebrew",
+    status: concat!(
+        "Versión 0.39 · ",
+        env!("CATALOG_COUNT"),
+        " paquetes, y los de Homebrew"
+    ),
     loader: "Calentando la forja",
 
     hero_eyebrow: "El gestor de paquetes nativo de Rust",
@@ -2475,19 +2635,35 @@ pub const ES: Texts = Texts {
     commands_aria: "Comandos de FERRO",
     catalog: Head {
         label: "Catálogo",
-        title: "92 paquetes, verificados en cuatro plataformas.",
+        title: concat!(
+            env!("CATALOG_COUNT"),
+            " paquetes, verificados en cuatro plataformas."
+        ),
         lead: "El catálogo oficial, integrado en ferro: cada artefacto comprobado con su SHA-256, cada paquete instalado y ejecutado por la CI en macOS y Linux, Intel y ARM.",
     },
     catalog_search: "Buscar un paquete…",
     catalog_descriptions: &[
         (
+            "actionlint",
+            "Un verificador estático de los archivos de workflows (Actions)",
+        ),
+        (
             "age",
             "Una herramienta de cifrado de archivos sencilla, moderna y segura",
+        ),
+        (
+            "asdf",
+            "Gestionar las versiones de muchas herramientas y lenguajes con extensiones",
+        ),
+        (
+            "ast-grep",
+            "Buscar, revisar y reescribir código según su estructura",
         ),
         (
             "atuin",
             "Un historial de la shell mágico, sincronizado y con búsqueda",
         ),
+        ("azcopy", "Copiar datos hacia y desde Azure Storage"),
         (
             "bat",
             "Un clon de cat con resaltado de sintaxis e integración con Git",
@@ -2510,10 +2686,22 @@ pub const ES: Texts = Texts {
         ),
         ("caddy", "Un servidor web rápido con HTTPS automático"),
         (
+            "ccache",
+            "Una caché de compilación, para recompilar más rápido el C y el C++",
+        ),
+        (
             "chezmoi",
             "Gestiona tus archivos de configuración (dotfiles) en varias máquinas, de forma segura",
         ),
         ("cloudflared", "El cliente de Cloudflare Tunnel"),
+        (
+            "cmake",
+            "Un generador de sistemas de compilación multiplataforma, con CTest y CPack",
+        ),
+        (
+            "colima",
+            "Motores de contenedores en macOS y Linux, casi sin configuración",
+        ),
         ("cosign", "Firma y verifica contenedores y otros artefactos"),
         (
             "croc",
@@ -2537,6 +2725,22 @@ pub const ES: Texts = Texts {
         ),
         ("dive", "Explora las capas de una imagen de Docker"),
         (
+            "docker",
+            "El cliente de Docker: construir y ejecutar contenedores con un motor Docker",
+        ),
+        (
+            "docker-buildx",
+            "Construir imágenes de contenedores con BuildKit, para varias plataformas",
+        ),
+        (
+            "docker-compose",
+            "Definir y ejecutar aplicaciones hechas de varios contenedores",
+        ),
+        (
+            "doctl",
+            "La herramienta de línea de comandos de DigitalOcean",
+        ),
+        (
             "dprint",
             "Una plataforma de formateo de código configurable y ampliable con plugins",
         ),
@@ -2554,20 +2758,33 @@ pub const ES: Texts = Texts {
         ),
         ("eza", "Un sustituto moderno de ls"),
         ("fd", "Una alternativa sencilla, rápida y cómoda a find"),
+        ("flyctl", "La herramienta de línea de comandos de Fly.io"),
         (
             "fnm",
             "Un gestor de versiones de Node.js, sencillo y rápido",
         ),
         ("fzf", "Un buscador difuso para la línea de comandos"),
         (
+            "gh",
+            "El sitio de los repositorios de código desde la línea de comandos: solicitudes de fusión, incidencias, versiones publicadas",
+        ),
+        (
             "git-cliff",
             "Un generador de registros de cambios para Git, muy personalizable",
+        ),
+        (
+            "git-lfs",
+            "Una extensión de Git para versionar los archivos grandes",
         ),
         (
             "gitleaks",
             "Encuentra secretos en repositorios Git y archivos",
         ),
         ("gitui", "Una interfaz rapidísima para Git, en la terminal"),
+        (
+            "glab",
+            "GitLab en la línea de comandos: solicitudes de fusión, incidencias y pipelines",
+        ),
         (
             "glow",
             "Muestra Markdown en la línea de comandos, con estilo",
@@ -2586,6 +2803,8 @@ pub const ES: Texts = Texts {
             "Un escáner de vulnerabilidades para imágenes de contenedores y sistemas de archivos",
         ),
         ("gum", "Una herramienta para scripts de shell vistosos"),
+        ("helm", "El gestor de paquetes de Kubernetes"),
+        ("herdr", "Un multiplexor de terminal para agentes de código"),
         ("hexyl", "Un visor hexadecimal para la línea de comandos"),
         (
             "hyperfine",
@@ -2613,11 +2832,27 @@ pub const ES: Texts = Texts {
             "Una interfaz de terminal para gestionar clústeres de Kubernetes",
         ),
         (
+            "kubeconform",
+            "Un validador rápido de manifiestos de Kubernetes",
+        ),
+        (
+            "kubectl",
+            "La herramienta de línea de comandos de Kubernetes, para hablar con cualquier clúster",
+        ),
+        (
+            "kustomize",
+            "Adaptar manifiestos de Kubernetes sin plantillas",
+        ),
+        (
             "lazydocker",
             "Una interfaz sencilla para Docker y Docker Compose, en la terminal",
         ),
         ("lazygit", "Una interfaz sencilla para git, en la terminal"),
         ("lf", "Un gestor de archivos en la terminal"),
+        (
+            "lima",
+            "Máquinas virtuales Linux, con archivos compartidos y redirección de puertos automáticos",
+        ),
         (
             "lsd",
             "El comando ls de nueva generación, con colores e iconos",
@@ -2635,10 +2870,22 @@ pub const ES: Texts = Texts {
             "mise",
             "Herramientas de desarrollo, variables de entorno y tareas, en una sola herramienta",
         ),
+        (
+            "mkcert",
+            "Crear certificados de desarrollo en los que confía la máquina, sin configuración",
+        ),
         ("moor", "Un paginador cómodo de usar, pensado para personas"),
         (
             "neovim",
             "Un editor de texto basado en Vim, centrado en la extensibilidad y la facilidad de uso",
+        ),
+        (
+            "ninja",
+            "Un pequeño sistema de compilación pensado para la velocidad",
+        ),
+        (
+            "node",
+            "El entorno de ejecución de JavaScript Node.js, con npm y npx",
         ),
         (
             "nushell",
@@ -2653,12 +2900,24 @@ pub const ES: Texts = Texts {
             "Declara y aprovisiona infraestructura en la nube como código",
         ),
         (
+            "oras",
+            "Guardar y obtener cualquier artefacto en los registros de contenedores",
+        ),
+        (
             "ouch",
             "Compresión y descompresión sin complicaciones, en la terminal",
         ),
         ("ov", "Un paginador para la terminal, con muchas funciones"),
         ("pandoc", "Un conversor universal de documentos"),
         ("pastel", "Genera, analiza, convierte y manipula colores"),
+        (
+            "pnpm",
+            "Un gestor de paquetes de JavaScript rápido y que ahorra espacio en disco",
+        ),
+        (
+            "powershell",
+            "Una shell y un lenguaje de scripts construidos sobre .NET",
+        ),
         ("procs", "Un sustituto moderno de ps"),
         ("protoc", "El compilador de Protocol Buffers"),
         (
@@ -2668,6 +2927,10 @@ pub const ES: Texts = Texts {
         (
             "ripgrep",
             "Busca recursivamente un patrón (regex) en carpetas",
+        ),
+        (
+            "rtk",
+            "Acortar la salida de los comandos antes de que la lea un agente de código",
         ),
         (
             "ruff",
@@ -2717,12 +2980,20 @@ pub const ES: Texts = Texts {
             "Un buscador difuso rápido y personalizable, para la terminal",
         ),
         (
+            "tmux",
+            "Un multiplexor de terminal: varias terminales en una, que siguen abiertas",
+        ),
+        (
             "tokei",
             "Cuenta las líneas de código de un proyecto, rápidamente",
         ),
         (
             "tree",
             "Muestra el contenido de las carpetas en forma de árbol",
+        ),
+        (
+            "tree-sitter",
+            "Generar y probar analizadores sintácticos para lenguajes de programación",
         ),
         (
             "trivy",
@@ -2755,6 +3026,7 @@ pub const ES: Texts = Texts {
             "yq",
             "Un procesador portátil de YAML, JSON y XML en la línea de comandos",
         ),
+        ("yt-dlp", "Descargar el audio y el vídeo de miles de sitios"),
         (
             "zellij",
             "Un espacio de trabajo y multiplexor para la terminal",
@@ -3121,11 +3393,18 @@ pub const ES: Texts = Texts {
     ecosystem: Head {
         label: "Estado",
         title: "Treinta y tres fases hechas: FERRO toma el relevo de Homebrew, explica, se recupera, demuestra, aísla, gobierna, vigila, funciona sin conexión y se actualiza, firmado.",
-        lead: "Versión 0.39: toda la especificación está realizada, del instalador a la interfaz en la terminal, con 92 paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo.",
+        lead: concat!(
+            "Versión 0.39: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            env!("CATALOG_COUNT"),
+            " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
+        ),
     },
     product_roles: [
         "47 comandos, salida en texto o JSON, autocompletado para cinco shells",
-        "92 paquetes oficiales, registros comunitarios, firmados o no",
+        concat!(
+            env!("CATALOG_COUNT"),
+            " paquetes oficiales, registros comunitarios, firmados o no"
+        ),
         "Fórmulas FFM, escritas y comprobadas con ferro formula",
         "Cargo, Make, CMake, Meson, aislados",
         "SHA-256, Ed25519, auditoría, políticas de confianza",
@@ -3137,7 +3416,10 @@ pub const ES: Texts = Texts {
         (
             "11 · Catálogo",
             "Hecho",
-            "92 paquetes oficiales, cada uno verificado e instalado por la CI en cuatro plataformas, llevado cada semana a su última versión.",
+            concat!(
+                env!("CATALOG_COUNT"),
+                " paquetes oficiales, cada uno verificado e instalado por la CI en cuatro plataformas, llevado cada semana a su última versión."
+            ),
         ),
         (
             "12 · Sitio v2",

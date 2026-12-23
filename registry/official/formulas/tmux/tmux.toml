@@ -1,0 +1,46 @@
+schema = 1
+
+[package]
+name = "tmux"
+version = "3.8a"
+description = "A terminal multiplexer: several terminals in one, which stay open"
+homepage = "https://tmux.github.io"
+repository = "https://github.com/tmux/tmux-builds"
+license = "ISC"
+categories = ["terminal", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# Built by the tmux project itself, in its repository tmux/tmux-builds: static on Linux,
+# with libevent, ncurses and utf8proc inside.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/tmux/tmux-builds/releases/download/v3.8a/tmux-3.8a-macos-arm64.tar.gz"
+sha256 = "548ea629c0439c44d8fdae413af509aa26e1ede9fc579fd9bdd731ef7d918aa9"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/tmux/tmux-builds/releases/download/v3.8a/tmux-3.8a-macos-x86_64.tar.gz"
+sha256 = "d672f75b75151c27554ba0bd2ed18077db3d4117546381ec38ae5e669b2a2aba"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/tmux/tmux-builds/releases/download/v3.8a/tmux-3.8a-linux-x86_64.tar.gz"
+sha256 = "246a351ab97115f5ed73b76e34cf483e7fdfbee36ba0b1d2ccac6b3210b59c20"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/tmux/tmux-builds/releases/download/v3.8a/tmux-3.8a-linux-arm64.tar.gz"
+sha256 = "8ded7724c932105d36caa6a3ba841f9dd4f31ae825c4c5e1edce8fd9a30ecca2"
+
+[install]
+bin = ["tmux"]
+
+[test]
+commands = ["tmux -V"]

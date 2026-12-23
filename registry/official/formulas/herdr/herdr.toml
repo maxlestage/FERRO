@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "herdr"
+version = "0.9.5"
+description = "A terminal multiplexer for AI coding agents"
+homepage = "https://herdr.dev"
+repository = "https://github.com/herdrdev/herdr"
+license = "Apache-2.0"
+categories = ["terminal", "tui"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64"
+sha256 = "fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64"
+sha256 = "5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64"
+sha256 = "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64"
+sha256 = "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"
+format = "binary"
+
+[install]
+bin = ["herdr"]
+
+[test]
+commands = ["herdr --version"]

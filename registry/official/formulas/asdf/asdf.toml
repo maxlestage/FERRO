@@ -1,0 +1,45 @@
+schema = 1
+
+[package]
+name = "asdf"
+version = "0.20.2"
+description = "Manage the versions of many tools and languages with plugins"
+homepage = "https://asdf-vm.com"
+repository = "https://github.com/asdf-vm/asdf"
+license = "MIT"
+categories = ["version-manager", "dev"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# The project publishes the MD5 of its files, which were compared, and no SHA-256.
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-darwin-arm64.tar.gz"
+sha256 = "81638f812ec0e6bf8fe6f446f92a270f5682d001d1b15aa93e87fe6805e4ab3c"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-darwin-amd64.tar.gz"
+sha256 = "fc5574d5dba4a324337952e0f023fe91a2fefa8a7c86af012eb7cb62094e9900"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-linux-amd64.tar.gz"
+sha256 = "6d45e6fab12f50a259b5643adf06a2e77af30a87300b4402440eda09af467a6d"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-linux-arm64.tar.gz"
+sha256 = "356e135a608bdfba34038c1f18c4b82434d7b6d546e30dbf372c61baaa2f442c"
+
+[install]
+bin = ["asdf"]
+
+[test]
+commands = ["asdf version"]

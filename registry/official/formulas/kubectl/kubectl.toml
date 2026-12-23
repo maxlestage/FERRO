@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "kubectl"
+version = "1.38.0"
+description = "The Kubernetes command-line tool, to talk to any cluster"
+homepage = "https://kubernetes.io/docs/reference/kubectl/"
+repository = "https://github.com/kubernetes/kubernetes"
+license = "Apache-2.0"
+categories = ["kubernetes", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://dl.k8s.io/release/v1.38.0/bin/darwin/arm64/kubectl"
+sha256 = "6a684d35df8804a63611144380b918cbcc0874a316f0c41917fbb1c167b2b978"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://dl.k8s.io/release/v1.38.0/bin/darwin/amd64/kubectl"
+sha256 = "6794699814a5bb1f461b8ce06b6c4edde128273810d683032be8a2a752496f68"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubectl"
+sha256 = "1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://dl.k8s.io/release/v1.38.0/bin/linux/arm64/kubectl"
+sha256 = "221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0"
+format = "binary"
+
+[install]
+bin = ["kubectl"]
+
+[test]
+commands = ["kubectl version --client"]

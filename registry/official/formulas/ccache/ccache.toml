@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "ccache"
+version = "4.14.4"
+description = "A compiler cache, to recompile C and C++ code faster"
+homepage = "https://ccache.dev"
+repository = "https://github.com/ccache/ccache"
+license = "GPL-3.0-or-later"
+categories = ["build", "cache"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz"
+sha256 = "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz"
+sha256 = "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-x86_64-musl-static.tar.gz"
+sha256 = "0bc8e7d2f7f23a9c31d824955d51e6b61eb4ffbe32ae2615696769d87c3a07a2"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-aarch64-musl-static.tar.gz"
+sha256 = "9d0232495e07dc10ba498b33a3650db339b8970ed022f254af6d8270250be490"
+strip_components = 1
+
+[install]
+bin = ["ccache"]
+
+[test]
+commands = ["ccache --version"]

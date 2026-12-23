@@ -390,6 +390,7 @@ fn search_finds_packages_and_tells_which_are_installed() {
         found,
         [
             ("grepper", Some("1.0.0")),
+            ("ast-grep", None),
             ("ripgrep", None),
             ("delta", None)
         ]
