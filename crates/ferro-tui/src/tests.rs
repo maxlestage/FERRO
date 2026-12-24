@@ -500,7 +500,7 @@ fn the_lists_are_those_of_now_whatever_is_not_known() {
         .iter_mut()
         .for_each(|row| (row.newer, row.notes) = (None, Vec::new()));
     app.hear(Tell::Lists(less));
-    let unknown = "The newer versions of Homebrew's are not known: r tries again.";
+    let unknown = "The newer versions of Homebrew's are not known: r tries again";
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Char('u'));
     shows(&app, wide, &[">  node", unknown]);
@@ -511,7 +511,7 @@ fn the_lists_are_those_of_now_whatever_is_not_known() {
     app.message = None;
     let screen = screen(&app, 80, 24);
     assert!(
-        screen.contains("[Updates]") && screen.contains(&format!("! {unknown} no network")),
+        screen.contains("[Updates]") && screen.contains(&format!("! {unknown} (no network)")),
         "{screen}"
     );
     assert!(!screen.contains("up to date"), "{screen}");

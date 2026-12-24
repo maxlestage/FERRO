@@ -30,7 +30,7 @@ fn plain(text: impl Into<String>) -> Said {
 }
 
 /// Its catalog could not be had.
-pub const UNKNOWN: &str = "The newer versions of Homebrew's are not known: r tries again.";
+pub const UNKNOWN: &str = "The newer versions of Homebrew's are not known: r tries again";
 
 /// `1 package`, `3 packages`.
 pub fn count(number: usize, what: &str) -> String {

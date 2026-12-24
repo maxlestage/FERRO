@@ -287,7 +287,7 @@ fn notes(app: &App) -> Vec<String> {
         View::Find => app.found.notes.iter().map(|n| format!("! {n}")).collect(),
         View::Updates => {
             let unknown = app.lists.as_ref().and_then(|lists| lists.unknown.as_ref());
-            let note = unknown.map(|why| format!("! {} {why}", texts::UNKNOWN));
+            let note = unknown.map(|why| format!("! {} ({why})", texts::UNKNOWN));
             note.into_iter().collect()
         }
         _ => Vec::new(),

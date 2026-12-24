@@ -806,7 +806,9 @@ impl App {
                     Some(lists) if theirs && !lists.complete => {
                         "Newer versions are being looked for…".to_owned()
                     }
-                    Some(lists) if theirs && lists.unknown.is_some() => texts::UNKNOWN.to_owned(),
+                    Some(lists) if theirs && lists.unknown.is_some() => {
+                        format!("{}.", texts::UNKNOWN)
+                    }
                     _ => format!("{} is up to date.", id.name),
                 });
             }
