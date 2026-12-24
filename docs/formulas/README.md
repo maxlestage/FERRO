@@ -287,6 +287,7 @@ A formula is refused, with every problem listed, when:
 
 ```sh
 ferro formula new tool --version 1.4.0      # tool.toml, every section to fill in
+ferro formula new tool --output my-registry/formulas/tool/tool.toml   # in a registry, made if needed
 ferro formula digest https://example.org/tool-1.4.0-x86_64-linux.tar.gz
 ferro formula check tool.toml                # problems, and what each platform gets
 ferro formula check tool.toml --run          # also downloaded, installed aside and tried
@@ -329,6 +330,24 @@ Before you publish it, one command says whether it can be:
 ```sh
 ferro formula check ~/my-formulas --run
 ```
+
+From nothing to a published registry, and what comes after:
+
+```sh
+ferro formula new tool --output my-registry/formulas/tool/tool.toml   # then fill it in
+ferro formula check my-registry --run            # can it be published?
+ferro tap sign my-registry --key signing.key     # once `ferro key generate signing.key` made the key
+ferro formula bump my-registry --run             # new releases: then check, and sign again
+ferro tap withdraw my-registry tool@1.1.0 --severity dangerous --instead 1.1.1 --reason "…"   # then sign again
+```
+
+`bump` needs `package.repository`. In a file named after its version (`tool-1.1.0.toml`), the
+new release is written beside, and the older one can still be installed; `tool.toml` is written
+again, and has only the latest.
+
+Its packages may need others of the same registry, or official ones. Needing those of a third
+registry works only for people who added it too
+([how to check it](../commands/README.md#is-a-registry-ready-to-be-published)).
 
 ### Rules of a registry
 

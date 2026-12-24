@@ -1794,7 +1794,8 @@ ferro formula bump <file or directory>...              # the latest release of e
 ```
 
 `new` writes a formula with every section, marked `REPLACE` where it must be filled
-in; it never overwrites a file. `digest` gives the SHA-256 of an artifact, from a
+in; it never overwrites a file, and makes the directories of `--output`
+(`my-registry/formulas/tool/tool.toml`) when they are not there. `digest` gives the SHA-256 of an artifact, from a
 file or downloaded over HTTPS (and thrown away). `check` applies every check of the
 [format](../formulas/README.md#checks) and tells, for each platform the formula
 supports, whether it installs a precompiled binary, builds from source, or has

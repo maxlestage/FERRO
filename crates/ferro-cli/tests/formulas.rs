@@ -300,3 +300,130 @@ fn verify_run_does_not_say_all_is_well_of_what_it_did_not_run() {
     let last = said.trim_end().lines().last().unwrap();
     assert!(last.ends_with("1 package to look at."), "{last}");
 }
+
+/// The commands of the guide, one after the other, with a package that is really installed
+/// and run; then those who add the registry.
+#[test]
+fn a_new_maintainer_publishes_a_registry_from_nothing() {
+    let world = World::new();
+    let work = world.dir.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let ferro = |args: &[&str]| {
+        let output = world.command(args).current_dir(&work).output().unwrap();
+        let all = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        (output.status.code().unwrap(), all)
+    };
+    let ok = |args: &[&str]| {
+        let (code, said) = ferro(args);
+        assert_eq!(code, 0, "{args:?}: {said}");
+        said
+    };
+    let isolated: &[&str] = match Isolation::detect() {
+        Ok(_) => &[],
+        Err(_) => &["--allow-no-isolation"],
+    };
+    let serve = |version: &str| {
+        let archive = ferro_testkit::tool_archive("tool", version);
+        let at = format!("/tool-{version}.tar.gz");
+        (
+            world.server.serve(&at, archive.clone()),
+            ferro_testkit::sha256(&archive),
+        )
+    };
+
+    // Its directories are made; nothing is written over what is there.
+    let formula = "my-registry/formulas/tool/tool.toml";
+    let new = [
+        "formula",
+        "new",
+        "tool",
+        "--version",
+        "1.1.0",
+        "--output",
+        formula,
+    ];
+    ok(&new);
+    assert_eq!(ferro(&new).0, 1);
+    let check = [&["formula", "check", "my-registry", "--run"], isolated].concat();
+    let (code, said) = ferro(&check);
+    assert!(code == 1 && said.contains("tool.toml"), "{said}");
+
+    // Filled in: the same address for every platform here, as its program is a script.
+    let (url, sha256) = serve("1.1.0");
+    let file = work.join(formula);
+    let template = std::fs::read_to_string(&file).unwrap();
+    let filled: Vec<String> = template
+        .lines()
+        .map(|line| match line.split(" = ").next().unwrap() {
+            "url" => format!("url = \"{url}\""),
+            "sha256" => format!("sha256 = \"{sha256}\""),
+            "description" => "description = \"A tool\"".to_owned(),
+            "bin" => "bin = [\"bin/tool\"]".to_owned(),
+            _ => line.to_owned(),
+        })
+        .collect();
+    std::fs::write(&file, filled.join("\n")).unwrap();
+    let said = ok(&check);
+    assert!(said.contains("`tool --version`: tool 1.1.0"), "{said}");
+    assert!(said.contains("1 formula: this can be published."), "{said}");
+
+    // Without a repository, no one says what the latest release is: it is asked by its number.
+    let bump = [&["formula", "bump", "my-registry", "--run"], isolated].concat();
+    let said = ok(&bump);
+    assert!(said.contains("1.1.0 left as it is"), "{said}");
+    serve("1.1.1");
+    let bump = ["formula", "bump", formula, "--version", "1.1.1", "--run"];
+    let said = ok(&[&bump, isolated].concat());
+    assert!(said.contains("1.1.0 → 1.1.1"), "{said}");
+
+    let said = ok(&["key", "generate", "signing.key"]);
+    let key = said
+        .split_whitespace()
+        .find(|word| word.starts_with("ed25519:"))
+        .unwrap();
+    let key = key.trim_end_matches(['.', ',', ')']);
+    let sign = ["tap", "sign", "my-registry", "--key", "signing.key"];
+    ok(&sign);
+    let said = ok(&check);
+    assert!(said.contains("this can be published."), "{said}");
+    ok(&["tap", "add", "mine", "my-registry", "--key", key]);
+    ok(&["install", "--yes", "tool"]);
+    let installed = world.home().join("bin/tool");
+    let output = Command::new(installed).output().unwrap();
+    assert_eq!(text(&output.stdout).trim(), "tool 1.1.1");
+
+    // Withdrawn after it was signed: to sign again, which the check says too.
+    ok(&[
+        "tap",
+        "withdraw",
+        "my-registry",
+        "tool@1.1.0",
+        "--severity",
+        "dangerous",
+        "--instead",
+        "1.1.1",
+        "--reason",
+        "it sends the environment to its author",
+    ]);
+    let said = ok(&check);
+    assert!(
+        said.contains("1 formula and 1 withdrawal: this can be published once it is signed again."),
+        "{said}"
+    );
+    assert!(
+        said.contains("1.1.0.withdrawn was added since the registry was signed"),
+        "{said}"
+    );
+    ok(&sign);
+    let said = ok(&check);
+    assert!(
+        said.contains("1 withdrawal: this can be published."),
+        "{said}"
+    );
+    ok(&["update"]);
+    let (code, said) = ferro(&["install", "--yes", "tool@1.1.0"]);
+    assert!(
+        code == 1 && said.contains("it sends the environment"),
+        "{said}"
+    );
+}

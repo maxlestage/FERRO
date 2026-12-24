@@ -1723,6 +1723,14 @@ fn formula(
                 path: path.display().to_string(),
                 source,
             };
+            // `my-registry/formulas/tool/tool.toml`, of a registry that is not there yet.
+            if let Some(directory) = path.parent() {
+                std::fs::create_dir_all(directory).map_err(|source| ferro_core::Error::Io {
+                    action: "create",
+                    path: directory.display().to_string(),
+                    source,
+                })?;
+            }
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
