@@ -913,7 +913,8 @@ formula_sha256 = "…"
 ```
 
 `import` adds the registries that are missing (one of the same name must have the
-same source and key), then installs every package at its exact version, from its
+same source and key; [some rules](#where-a-formula-of-a-bundle-comes-from) leave that to
+you), then installs every package at its exact version, from its
 registry, dependencies keeping their role, pins applied. The formula found must be
 the one exported: another SHA-256 (the registry changed that version), or a version
 the registry no longer has, refuses the import before anything is installed, so a
@@ -940,6 +941,12 @@ a registry that is signed, with its keys. Otherwise:
    registries without `file`, refuses it, and so does `security.require_signatures`;
 3. if neither refuses, it is installed, recorded as `file`, and FERRO says why (`notes` with
    `--json`).
+
+A bundle does not bring its own registry past such a rule either. With a policy that has
+`require_signed_registry` or a list of allowed registries, or with
+`security.require_signatures`, a registry the bundle needs and that is not here is refused
+instead of added, in a dry run too: the file would choose its name and its key. Add it
+yourself, with the key its owner gave you: `ferro tap add <name> <source> --key <key>`.
 
 The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.49.0 and earlier
 believed what the bundle said. A package that is there already stays as it is.

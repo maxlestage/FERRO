@@ -527,7 +527,7 @@ fn unknown(present: &BTreeMap<String, String>, known: &[InstalledFile]) -> Vec<S
 /// Whether the keys a package was signed with (`ed25519:…, ed25519:…`, or
 /// `ed25519:… (delegation `name` of ed25519:…)`) are among the keys its registry
 /// is trusted with now (`key`, as recorded).
-fn signed_with_trusted_keys(signed: &str, key: Option<&str>) -> bool {
+pub(crate) fn signed_with_trusted_keys(signed: &str, key: Option<&str>) -> bool {
     let Some(trusted) = key.and_then(|key| crate::taps::key_set(key).ok()) else {
         return false;
     };

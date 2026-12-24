@@ -18,6 +18,7 @@ use ferro_registry::OFFICIAL_REGISTRY;
 use ferro_security::hash_reader;
 use serde::{Deserialize, Serialize};
 
+use crate::audit::signed_with_trusted_keys;
 use crate::{Error, Ferro, Plan, Progress};
 
 /// The version of the bundle format.
@@ -299,10 +300,16 @@ impl Ferro {
         // What came from a registry that is signed was recorded with its keys. FERRO 0.49 and
         // before believed the bundles, but credited no key.
         let signed = self.verified(registry).is_some();
+        // Another registry may have had this name before.
+        let key = self.db.tap(registry)?.and_then(|tap| tap.key);
+        let credited = |by: Option<&str>| match &key {
+            Some(_) => by.is_some_and(|by| signed_with_trusted_keys(by, key.as_deref())),
+            None => by.is_some() || !signed,
+        };
         let mut here = self.db.states_of(name)?.into_iter().chain(kept);
         Ok(here.any(|state| {
             (state.registry == registry && state.version == *version)
-                && (state.signed_by.is_some() || !signed)
+                && credited(state.signed_by.as_deref())
                 && state
                     .formula
                     .and_then(|text| ferro_formula::parse(&text, name).ok())
@@ -429,13 +436,42 @@ impl Ferro {
     }
 
     fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
-        for wanted in &bundle.taps {
-            if self.lacks_tap(wanted)? {
-                self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
-                synced.taps_added.push(wanted.name.clone());
-            }
+        for wanted in self.taps_to_add(bundle)? {
+            self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
+            synced.taps_added.push(wanted.name.clone());
         }
         Ok(())
+    }
+
+    /// The registries of `bundle` that are not here. Where rules say which registries are
+    /// trusted, a file does not add one: it would choose its name and its key.
+    fn taps_to_add<'a>(&self, bundle: &'a Bundle) -> Result<Vec<&'a BundleTap>, Error> {
+        let mut missing = Vec::new();
+        for wanted in &bundle.taps {
+            if self.lacks_tap(wanted)? {
+                missing.push(wanted);
+            }
+        }
+        let rule = if self.policy.security.require_signed_registry {
+            "the policy asks for signed registries"
+        } else if !self.policy.registries.allow.is_empty() {
+            "the policy says which registries are allowed"
+        } else if self.config.security.require_signatures {
+            "`security.require_signatures` is on"
+        } else {
+            return Ok(missing);
+        };
+        if let Some(BundleTap { name, source, .. }) = missing.first() {
+            return Err(Error::Bundle {
+                origin: "registries".to_owned(),
+                problem: format!(
+                    "{name:?} is not here, and {rule}: a file cannot add one. If you trust it, \
+                     add it first with `ferro tap add`, from {source:?}, with the key its owner \
+                     gave you"
+                ),
+            });
+        }
+        Ok(missing)
     }
 
     /// Whether the registry `wanted` is to be added; an error when another has its name.
@@ -460,13 +496,8 @@ impl Ferro {
 
     /// The registries of `bundle` that are not here, and would be added.
     pub fn bundle_taps_missing(&self, bundle: &Bundle) -> Result<Vec<String>, Error> {
-        let mut missing = Vec::new();
-        for wanted in &bundle.taps {
-            if self.lacks_tap(wanted)? {
-                missing.push(wanted.name.clone());
-            }
-        }
-        Ok(missing)
+        let missing = self.taps_to_add(bundle)?.into_iter();
+        Ok(missing.map(|wanted| wanted.name.clone()).collect())
     }
 
     /// What importing `bundle` installs: its packages at their exact versions. The
