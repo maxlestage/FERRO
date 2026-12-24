@@ -1,7 +1,9 @@
 //! Embeds the official registry (`registry/official/formulas/`) in the binary: until
 //! registries are synchronized over the network, a fresh FERRO already knows these
-//! packages, and those that were withdrawn. With it, the number of this catalog, when the CI builds FERRO
-//! (`FERRO_CATALOG_VERSION`): it tells which one is newer, this one or one downloaded.
+//! packages, those that were withdrawn, and what their projects say
+//! (`formulas/projects.health`, once it is there). With it, the number of this catalog,
+//! when the CI builds FERRO (`FERRO_CATALOG_VERSION`): it tells which one is newer, this one
+//! or one downloaded.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -42,6 +44,19 @@ fn main() {
         }
         code.push_str("];\n");
     }
+    let projects = formulas.join("projects.health");
+    let projects = match projects.is_file() {
+        true => {
+            let path = projects.canonicalize().expect("its path");
+            format!("include_str!({:?})", path.display().to_string())
+        }
+        false => "\"\"".to_owned(),
+    };
+    let _ = writeln!(
+        code,
+        "/// What the official registry says of the projects of its packages; empty: nothing.\n\
+         pub static OFFICIAL_PROJECTS: &str = {projects};"
+    );
     println!("cargo::rerun-if-env-changed=FERRO_CATALOG_VERSION");
     let version = std::env::var("FERRO_CATALOG_VERSION").unwrap_or_default();
     let version: u64 = match version.as_str() {
