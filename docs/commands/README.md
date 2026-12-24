@@ -388,18 +388,20 @@ the packages of Homebrew too, whose registry is `homebrew`:
 [security]
 require_signed_registry = true   # nothing from an unsigned registry or a formula file
 require_attestation = false      # true: a verified build attestation for every artifact
-require_checksum = true          # FERRO always checks the SHA-256: false is refused
+require_checksum = true          # FERRO's own artifacts, always checked: false is refused
+require_vendor_checksum = false  # true: no application of Homebrew without a digest
 
 [registries]
 allow = ["official", "company"]  # empty: any; deny = […] works too
 
 [packages]
-allow = ["git", "ripgrep", "lib*"]   # `*` at the end: names that start so
+allow = ["git", "ripgrep", "lib*", "homebrew/ffmpeg", "company/*"]
+allow_needed = true              # what these need comes with them
 deny = ["example-malicious-package"]
 
 [versions]
 allow_prerelease = false
-deny = ["openssl <3", "node@21"]
+deny = ["openssl <3", "node@21"] # what each means: see below
 
 [platforms]
 arch = ["aarch64"]               # this machine must be one of them
@@ -413,12 +415,71 @@ allow = true
 hardening = "full"               # services cannot start with less
 ```
 
-`test` checks a policy (this one, or `--file`) and lists the installed packages that
-break it (exit code `1`). `apply` checks the file and refuses it while installed
-packages break it, unless `--force` (they stay, and `ferro audit` reports them).
+`test` checks a policy (this one, or `--file`) and lists all that is here and breaks it (exit
+code `1`): the packages of FERRO's registries, even those that FERRO 0.3 or older installed;
+the packages of Homebrew, whoever installed them, and its applications; the versions kept
+beside the one in use; and the services that were started. What nobody can judge, such as an
+application whose version is no longer in the catalog of Homebrew when
+`require_vendor_checksum` is asked, is listed apart, with the reason, and does not change the
+exit code. `test --json` is the report to keep: `violations`, `not_judged`, the `policies` in
+force (the file each comes `from`; none without a policy) and the version of `ferro`. `apply`
+checks the file in the same way and refuses it while something breaks it, unless `--force`
+(what is there stays, and is reported). `ferro doctor` says it too; `ferro audit` is about
+FERRO's packages, and its text ends with the packages of Homebrew that break the policy (its
+`--json` does not have them: `policy test --json` does).
 `clear` goes back to the default rules. A refusal always says which rule refused, and the
 file it is in. The file is kept as it was written, comments included: they are the place for
 the reason of a rule. Both commands leave a line in `ferro history`.
+
+**How a package is named**: by its name, or by its registry and its name (`homebrew/ffmpeg`,
+`company/tool`). A `*` at the end is for all that starts so: `lib*`, `company/*`. Denied, a
+name is also that of its versions in Homebrew: `node` denies `node@22`, but not `node-build`.
+Allowed, it is only itself. `deny` wins over `allow`, and an empty `allow` allows any package.
+
+**What an allowed package needs** must be in `allow` too, unless `allow_needed = true`: the
+list is then asked only of the packages that somebody asks for, and what these need comes with
+them. It is still refused by itself (`ferro install`, `ferro use --global`), so that nobody
+gets round the list, and `deny` and all the other rules still hold for it. A refusal names the
+package that needs it: *app cannot be installed: it needs lib9, and lib9 is not in
+`packages.allow` of the policy …*.
+
+**What a rule on versions means** is the same for FERRO's packages and for Homebrew's:
+
+| Rule | Covers |
+| --- | --- |
+| `node`, `node *` | every version |
+| `node@21`, `node =21` | 21 and all of 21.x, as in `ferro install node@21` |
+| `tool@1.0.0` | 1.0.0 and its revisions in Homebrew (`1.0.0_1`), not 1.0.1 |
+| `openssl <3` | all that comes before 3, 3.0.0-rc.1 included |
+| `openssl <=3.4` | all that comes before 3.4, and all of 3.4.x |
+| `openssl >3.4`, `openssl >=3.5` | what comes after 3.4.x; 3.5 and what follows |
+| `xz >=5.6.0, <5.6.2` | both at once |
+| `tool ^1.2`, `tool ~1.2`, `tool 1.2` | from 1.2 on, before 2; before 1.3; as `^1.2` |
+| `openssl@3 <3.5` | the package `openssl@3` of Homebrew alone, before 3.5 |
+
+Versions are compared in their order, pre-releases and the revisions of Homebrew included, and
+those that are not made of three numbers (`2026-12-03`, `10.6p1`) in the order of Homebrew. A
+package whose version tells nothing (`latest`) is refused when a rule names it with a version:
+nobody can tell. A pre-release is a version that says so (`alpha`, `beta`, `rc`, `pre`, `dev`,
+`nightly`, `canary`, `snapshot`); a `-` alone does not make one.
+
+**The digests**: `require_checksum` is about FERRO's own artifacts, which are always checked,
+and changes nothing. Some vendors give no digest for the application that Homebrew describes;
+FERRO says so, and installs it. `require_vendor_checksum = true` refuses them.
+
+**Policies written before these rules** need no change, and become stricter by themselves:
+
+- `versions.deny` now covers the versions of Homebrew that are not made of three numbers,
+  pre-releases, and `node@22` where the rule says `node`; `packages.deny` covers `node@22` too;
+- `allow_prerelease = false` now refuses the packages of Homebrew that say they are
+  pre-releases without a `-` (`1.4rc5`), and no longer those with a mere `-` (`2026-12-03`);
+- `test`, `apply` and `doctor` now report what they did not see: run `ferro policy test`
+  before an automatic job depends on its exit code;
+- one rule covers less: `tool@1.0.0` was read as "1.0.0 and all that follows, before 2", and is
+  now 1.0.0; in the same way, `tool@1.2` is now 1.2.x. Write `tool ^1.0.0` for what it did.
+
+`allow_needed` and `require_vendor_checksum` are off until they are written. An older FERRO
+refuses a file that has them.
 
 **What a policy leaves alone** is what is there. A package installed before the rule keeps
 working: `ferro exec` runs it, and the shell hook gives its commands, without asking the

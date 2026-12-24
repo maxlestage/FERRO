@@ -179,7 +179,10 @@ back to it, `ferro brew cleanup` removes it.
   such record: FERRO says so.
   Applications are not covered: some change themselves.
 - **`policy.toml`** applies, to installing, upgrading and going back to a version with
-  `ferro switch`: `homebrew` is the name of the registry. A policy without services, or that
+  `ferro switch`: `homebrew` is the name of the registry (`homebrew/ffmpeg` names one of its
+  packages), and `ferro policy test` judges all that Homebrew has here, whoever installed it.
+  What comes from another tap is also judged by the name of that tap, and by what the policy
+  asks of a registry that is not signed. A policy without services, or that
   requires a hardening, [refuses to start](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)
   those of Homebrew, which run as Homebrew describes them.
 

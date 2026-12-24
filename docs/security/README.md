@@ -148,9 +148,14 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   build attestations required, processors and systems, builds from source, services
   and their hardening. Every installation, upgrade, restoration, rollback and change of
   the active version is checked against it first, and so is adding a registry or starting
-  a service; `ferro audit` and `ferro doctor` report what installed packages break it.
+  a service; `ferro policy test` and `ferro doctor` report all that is installed and breaks it,
+  the packages and the applications of Homebrew and the versions kept beside included, and say
+  what they could not judge. A rule on versions [means the same](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)
+  for every package, whatever its version looks like.
   What is installed already keeps working, and a service that runs already goes on: it is
-  reported after an upgrade. A policy cannot weaken FERRO: the SHA-256 is always checked.
+  reported after an upgrade. A policy cannot weaken FERRO: the SHA-256 of its own artifacts is always
+  checked. An application of Homebrew whose vendor gives no digest is refused under
+  `require_vendor_checksum`.
   One that cannot be read allows nothing: what installs or starts something is refused, and
   the rest works. It is written in one go, so that a power cut leaves the one before.
 - **Isolated profiles.** `ferro profile create` gives an environment its own
