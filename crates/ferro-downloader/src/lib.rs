@@ -19,6 +19,10 @@ use reqwest::header::{
     ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE,
 };
 
+mod small;
+
+pub use small::Small;
+
 /// The target of what is logged when a download failed and is tried again: true for now only.
 pub const AGAIN: &str = "ferro_downloader::again";
 
