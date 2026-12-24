@@ -1879,7 +1879,9 @@ ferro formula bump tool.toml --version 1.4.0   # one formula, one version
 
 - Of the versions of a package, only the newest is brought forward. In a file named after its
   version (`tool-1.4.0.toml`) the new one is written beside, and the older ones stay; a file
-  with another name (`tool.toml`) is written again.
+  with another name (`tool.toml`) is written again. A formula named alone is left as it is when a
+  newer version of its package is beside it, or already the one asked for. A link is never
+  written through.
 - A version that a formula has already is never written again, even if its artifact is no longer
   the same: that is what the SHA-256 is there to see, and `formula check --deep` says it.
 - With `--run` (and `--build`), the new formula is installed and tried as `formula check --run`

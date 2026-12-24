@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ferro_cache::ArtifactCache;
-use ferro_model::{Formula, parse_version};
+use ferro_model::{Formula, Version, parse_version};
 use ferro_security::Sha256Hex;
 use serde::Serialize;
 
@@ -265,6 +265,47 @@ fn written_in(file: &Path, name: &str, old: &str, new: &str) -> PathBuf {
     }
 }
 
+/// The other formulas of `name` in the directory of `file`, with their versions.
+fn beside(file: &Path, name: &str) -> Vec<(String, Version)> {
+    let directory = match file.parent() {
+        Some(parent) if parent != Path::new("") => parent,
+        _ => Path::new("."),
+    };
+    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+    let others = entries.filter(|entry| {
+        let path = entry.path();
+        entry.file_type().is_ok_and(|kind| kind.is_file())
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "toml")
+            && path.file_name() != file.file_name()
+    });
+    let mut found: Vec<(String, Version)> = others
+        .filter_map(|entry| {
+            let formula = ferro_formula::load(&entry.path()).ok()?;
+            let version = parse_version(&formula.package.version).ok()?;
+            let file = entry.file_name().to_string_lossy().into_owned();
+            (formula.package.name == name).then_some((file, version))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Writes `text` in `to`, whole or not at all, with the permissions of `like`: a full disk
+/// or a computer turned off loses nothing of what was there.
+fn put(to: &Path, text: &str, like: &Path) -> std::io::Result<()> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let new = to.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let done = ferro_platform::write_flushed(&new, text)
+        .and_then(|()| std::fs::set_permissions(&new, like.metadata()?.permissions()))
+        .and_then(|()| std::fs::rename(&new, to));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    done
+}
+
 impl Ferro {
     /// Brings the formulas `paths` name (files or directories) to the latest release of
     /// their projects. Of a package, only the newest version is looked at. One that cannot
@@ -440,6 +481,14 @@ impl Ferro {
         );
         std::fs::create_dir_all(&work.0).map_err(io("create", &work.0))?;
 
+        // The other versions of the package, in files of their own.
+        let beside = beside(file, &name);
+        if wanted.is_none()
+            && let Ok(old) = parse_version(&old)
+            && let Some((other, version)) = beside.iter().find(|(_, version)| *version > old)
+        {
+            return skipped(format!("{version} is there, in {other}, and is newer"));
+        }
         let new = match wanted {
             Some(version) => version.to_owned(),
             None => match self.latest_version(&formula, &work.0, mirror)? {
@@ -454,6 +503,9 @@ impl Ferro {
         // is what a SHA-256 is there to see.
         if new_parsed == old_parsed || (new_parsed < old_parsed && wanted.is_none()) {
             return Ok(done("current", Some(old.clone()), None));
+        }
+        if let Some((other, _)) = beside.iter().find(|(_, version)| *version == new_parsed) {
+            return skipped(format!("{new} is there already, in {other}"));
         }
         // What was withdrawn does not come back under the same number.
         if let Some(withdrawal) = ferro_registry::withdrawn::beside(file, &name, &new) {
@@ -622,7 +674,7 @@ impl Rewritten {
     fn write(&self, file: &Path) -> Result<Bump, Error> {
         let package = &self.formula.package;
         let to = written_in(file, &package.name, &self.from, &package.version);
-        std::fs::write(&to, &self.text).map_err(|source| Error::Io {
+        put(&to, &self.text, file).map_err(|source| Error::Io {
             action: "write",
             path: to.display().to_string(),
             source,

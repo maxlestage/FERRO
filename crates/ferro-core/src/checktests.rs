@@ -886,6 +886,105 @@ fn a_new_version_that_fails_its_test_is_not_written() {
     world.is_as_it_was();
 }
 
+/// A formula whose latest release is beside it, or a newer version: neither lost nor written
+/// twice.
+#[test]
+fn a_formula_named_alone_is_bumped_with_the_others_of_its_package_in_view() {
+    let world = World::new();
+    release(&world, "tool", "echo tool 1.6.0");
+    release(&world, "other", "echo other 1.6.0");
+    // The latest is there under another name; what is newer is not the latest.
+    older(&world, "tool", "1.6.0", "latest-one.toml");
+    let first = older(&world, "tool", "1.4.0", "tool.toml");
+    older(&world, "other", "1.5.0", "other-1.5.0.toml");
+    let second = older(&world, "other", "1.4.0", "other.toml");
+    let before = [&first, &second].map(|file| std::fs::read(file).unwrap());
+    for (wanted, first_says) in [(None, "is newer"), (Some("1.6.0"), "is there already")] {
+        let options = BumpOptions {
+            version: wanted.map(str::to_owned),
+            ..BumpOptions::default()
+        };
+        let bumps = bump(&world, std::slice::from_ref(&first), &options);
+        let reason = bumps[0].reason.as_deref().unwrap();
+        assert!(
+            bumps[0].status == "skipped"
+                && reason.contains(first_says)
+                && reason.contains("latest-one.toml"),
+            "{bumps:?}"
+        );
+    }
+    let bumps = bump(
+        &world,
+        std::slice::from_ref(&second),
+        &BumpOptions::default(),
+    );
+    let reason = bumps[0].reason.as_deref().unwrap();
+    assert!(reason.contains("1.5.0 is there"), "{reason}");
+    assert_eq!(
+        [&first, &second].map(|file| std::fs::read(file).unwrap()),
+        before
+    );
+}
+
+#[test]
+fn a_link_never_stands_for_the_formula_it_leads_to() {
+    let world = World::new();
+    release(&world, "tool", "echo tool 1.6.0");
+    let file = older(&world, "tool", "1.4.0", "tool-1.4.0.toml");
+    let link = file.with_file_name("latest.toml");
+    std::os::unix::fs::symlink("tool-1.4.0.toml", &link).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let written = file.with_file_name("tool-1.6.0.toml");
+    for given in [world.registry(), link.clone()] {
+        let bumps = bump(&world, &[given], &BumpOptions::default());
+        assert_eq!(statuses(&bumps), [("tool", "updated")]);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        std::fs::remove_file(&written).unwrap();
+    }
+    // One of a directory is not followed: what it leads to may be anywhere.
+    let elsewhere = world.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::rename(&file, elsewhere.join("tool-1.4.0.toml")).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("tool-1.4.0.toml"), &link).unwrap();
+    bump(&world, &[world.registry()], &BumpOptions::default());
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 1);
+    std::fs::rename(elsewhere.join("tool-1.4.0.toml"), &file).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("tool-1.4.0.toml", &link).unwrap();
+    // Nor does it hide what is wrong with the file.
+    std::fs::write(&file, "schema = 1\n[package\n").unwrap();
+    let checks = world.check(&CheckOptions::default());
+    let problems: Vec<&String> = checks.iter().flat_map(|check| &check.problems).collect();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems[0].contains("is a link") && problems[1].contains("tool-1.4.0.toml"));
+}
+
+/// Its new text takes the place of the old one at once: a full disk, or a computer turned
+/// off, leaves one of them, whole.
+#[test]
+fn a_formula_is_replaced_and_never_written_over() {
+    let world = World::new();
+    release(&world, "tool", "echo tool 1.6.0");
+    let file = older(&world, "tool", "1.4.0", "tool.toml");
+    let before = std::fs::read(&file).unwrap();
+    let same_file = world.dir.path().join("kept");
+    std::fs::hard_link(&file, &same_file).unwrap();
+    assert_eq!(
+        statuses(&bump(
+            &world,
+            std::slice::from_ref(&file),
+            &BumpOptions::default()
+        )),
+        [("tool", "updated")]
+    );
+    assert_eq!(std::fs::read(&same_file).unwrap(), before);
+    assert_eq!(
+        std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+        1
+    );
+}
+
 /// The same registry is as good on a machine that its formulas are not for.
 #[test]
 fn what_has_nothing_for_this_machine_is_not_run_and_not_refused() {

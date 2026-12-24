@@ -185,16 +185,27 @@ fn is_link(file: &Path) -> bool {
     file.symlink_metadata().is_ok_and(|kind| kind.is_symlink())
 }
 
-/// The formulas `paths` name, and whether each was named itself.
+/// The formulas `paths` name, to be written, and whether each was named itself. A link in a
+/// directory is left out, and one that is named is the file it leads to.
 pub(crate) fn collect(paths: &[PathBuf]) -> Vec<(PathBuf, bool)> {
-    let formulas = items_of(paths).into_iter();
-    let formulas = formulas.filter(|item| !item.check.withdrawal);
+    let mut formulas = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items_of(paths) {
+        let named = paths.contains(&item.file);
+        let formula = item.check.registry || item.file.extension().is_some_and(|e| e == "toml");
+        let link = is_link(&item.file);
+        if !named && (link || !formula) || item.check.withdrawal {
+            continue;
+        }
+        let file = match link {
+            true => item.file.canonicalize().unwrap_or(item.file),
+            false => item.file,
+        };
+        if seen.insert(file.canonicalize().unwrap_or_else(|_| file.clone())) {
+            formulas.push((file, named));
+        }
+    }
     formulas
-        .map(|item| {
-            let named = paths.contains(&item.file);
-            (item.file, named)
-        })
-        .collect()
 }
 
 /// The registry that `directory` is, or is a part of: `formulas`, `formulas/<package>`.
