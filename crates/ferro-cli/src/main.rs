@@ -1817,7 +1817,16 @@ fn sync_bundle(
             out.bundle_diff(&diff);
             out.line("Dry run: nothing was changed.");
         }
-        return Ok(());
+        let missing = ferro.bundle_taps_missing(bundle)?;
+        if !missing.is_empty() {
+            out.warning(&format!(
+                "whether its packages can be had is not known yet: {} would be added first",
+                missing.join(", ")
+            ));
+            return Ok(());
+        }
+        // What the command itself would refuse, a withdrawn version for one.
+        return ferro.plan_bundle(bundle).map(drop);
     }
     let added = ferro.bundle_add_taps(bundle)?;
     for tap in &added {

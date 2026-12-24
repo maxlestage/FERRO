@@ -357,6 +357,17 @@ impl Ferro {
         Ok(())
     }
 
+    /// The registries of `bundle` that are not here, for the most part to be added.
+    pub fn bundle_taps_missing(&self, bundle: &Bundle) -> Result<Vec<String>, Error> {
+        let mut missing = Vec::new();
+        for wanted in &bundle.taps {
+            if wanted.name != OFFICIAL_REGISTRY && self.db.tap(&wanted.name)?.is_none() {
+                missing.push(wanted.name.clone());
+            }
+        }
+        Ok(missing)
+    }
+
     /// What importing `bundle` installs: its packages at their exact versions. The
     /// registries it needs must be there (`bundle_import` adds them).
     pub fn plan_bundle(&self, bundle: &Bundle) -> Result<Plan, Error> {

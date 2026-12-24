@@ -105,21 +105,6 @@ jobs:
           packages=$(printf '%s\n' registry/official/formulas/*/*.toml | cut -d / -f 4 | sort -u)
           # On failure: the end of the build logs.
           FERRO_HOMEBREW=0 $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
-      # Whether the official registry can be published; then the test commands of each
-      # formula, with the installed commands: FERRO's own packages alone, isolated, and
-      # only the directories of the system beside them. Homebrew, which the runners have,
-      # cannot answer in their place. Every program is for the processor of this machine.
-      - name: The test commands
-        env:
-          FERRO_HOMEBREW: "0"
-        run: |
-          export FERRO_HOME="$RUNNER_TEMP/ferro"
-          ferro="./target/$TARGET/release/ferro"
-          $ferro formula check registry/official
-          # On failure: the same, as a person reads it.
-          $ferro verify --run --json > "$RUNNER_TEMP/verify.json" || { $ferro verify --run; exit 1; }
-          jq -r '.tests[].tests[] | "$ \(.command)\n\(.said)"' "$RUNNER_TEMP/verify.json"
-          jq -e '[.tests[].programs] | add | . > 100' "$RUNNER_TEMP/verify.json"
       # The loop that `ferro verify --run` replaces, kept until both have agreed once on the
       # four platforms: to remove then.
       - name: Without Homebrew
@@ -154,6 +139,21 @@ jobs:
             done
             echo "$seen programs for $(uname -m)" && test "$seen" -gt 100
           fi
+      # Whether the official registry can be published; then the test commands of each
+      # formula, with the installed commands: FERRO's own packages alone, isolated, and
+      # only the directories of the system beside them. Homebrew, which the runners have,
+      # cannot answer in their place. Every program is for the processor of this machine.
+      - name: The test commands
+        env:
+          FERRO_HOMEBREW: "0"
+        run: |
+          export FERRO_HOME="$RUNNER_TEMP/ferro"
+          ferro="./target/$TARGET/release/ferro"
+          $ferro formula check registry/official
+          # On failure: the same, as a person reads it.
+          $ferro verify --run --json > "$RUNNER_TEMP/verify.json" || { $ferro verify --run; exit 1; }
+          jq -r '.tests[].tests[] | "$ \(.command)\n\(.said)"' "$RUNNER_TEMP/verify.json"
+          jq -e '[.tests[].programs] | add | . > 100' "$RUNNER_TEMP/verify.json"
           jq -r '.tests[].tests[].command' "$RUNNER_TEMP/verify.json" | sort > "$RUNNER_TEMP/by-ferro.txt"
           sort "$RUNNER_TEMP/commands.txt" | diff - "$RUNNER_TEMP/by-ferro.txt"
       - name: The other operations
@@ -257,13 +257,19 @@ jobs:
           path: dl/
           if-no-files-found: error
       # After a failure on macOS: what the sandbox of builds refused to the programs
-      # of a build (shells, compilers, linkers, build tools), most frequent first.
+      # of a build (shells, compilers, linkers, build tools) and to those of the packages,
+      # most frequent first.
       - name: What the sandbox refused (macOS)
         if: failure() && runner.os == 'macOS'
         run: |
-          log show --last 30m --style compact --predicate 'eventMessage CONTAINS "deny(1) file-"' |
+          programs="sh bash zsh dash make gmake cc c++ gcc g++ clang clang++ ld ar as ranlib strip libtool lipo nm otool dsymutil codesign xcrun xcode-select xcodebuild cargo rustc rustdoc build_script_build build-script-build git cmake ninja meson python python3 python3.12 python3.13 python3.14 perl ruby pkg-config install cp mv rm ln mkdir sed awk grep cat tar env uname sw_vers hello maker tree tokei eza delta sandbox-exec"
+          # Those of the packages too, which `ferro verify --run` isolates.
+          for program in "$RUNNER_TEMP"/ferro/bin/*; do
+            programs="$programs $(basename "$program") $(basename "$(realpath "$program")")"
+          done
+          log show --last 30m --style compact --predicate 'eventMessage CONTAINS "deny(1) file-" OR eventMessage CONTAINS "deny(1) network"' |
             sed -n -E 's/.*Sandbox: ([^(]+)\([0-9]+\) deny\(1\) (.*)/\1 \2/p' |
-            grep -E '^(sh|bash|zsh|dash|make|gmake|cc|c\+\+|gcc|g\+\+|clang|clang\+\+|ld|ar|as|ranlib|strip|libtool|lipo|nm|otool|dsymutil|codesign|xcrun|xcode-select|xcodebuild|cargo|rustc|rustdoc|build_script_build|build-script-build|git|cmake|ninja|meson|python[0-9.]*|perl|ruby|pkg-config|install|cp|mv|rm|ln|mkdir|sed|awk|grep|cat|tar|env|uname|sw_vers|hello|maker|tree|tokei|eza|delta|sandbox-exec) ' |
+            awk -v programs="$programs" 'BEGIN { split(programs, all); for (i in all) known[all[i]] = 1 } $1 in known' |
             sort | uniq -c | sort -rn | head -n 150 || true
 
   catalog:

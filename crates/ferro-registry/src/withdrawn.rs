@@ -12,7 +12,7 @@ use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
-use ferro_model::{Formula, PackageName, Version, parse_date, parse_version};
+use ferro_model::{Dependency, Formula, PackageName, Version, parse_date, parse_version};
 use ferro_security::printable;
 use serde::{Deserialize, Serialize};
 
@@ -413,6 +413,9 @@ pub struct Withdrew {
     /// The withdrawals of the package whose advice was a version that has gone: it is the
     /// one given now, or none.
     pub adjusted: Vec<String>,
+    /// The packages of the registry that needed what has gone, and that no version left of
+    /// it answers.
+    pub needed_by: Vec<String>,
     /// Taken back: the file that still withdraws it, with the rest of the package.
     pub still: Option<String>,
     /// The delegation whose keys sign for this package.
@@ -543,6 +546,10 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
     fs::create_dir_all(&folder).map_err(|e| io("create", &folder, e))?;
     fs::write(&path, format!("{WRITTEN_BY}{}", text(&written)?))
         .map_err(|e| io("write", &path, e))?;
+    let went: Vec<String> = gone
+        .iter()
+        .map(|(_, f)| f.package.version.clone())
+        .collect();
     let mut removed = Vec::new();
     let same_thing = before.into_iter().map(|(file, _, _)| file);
     for old in gone
@@ -556,14 +563,33 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
     }
     // The withdrawals of before that advised what has just gone: `ferro tap sign` would
     // refuse them.
+    let mut gone_from = others;
+    gone_from.retain(|(_, _, other)| !other.instead.as_deref().is_none_or(is_offered));
+    let adjusted = advise(gone_from, what.instead)?;
+    let needed_by = needed_by(directory, name, &went, &offered)?;
+    Ok(Withdrew {
+        withdrawal,
+        file,
+        removed,
+        adjusted,
+        needed_by,
+        still: None,
+        delegation: declared_delegation(directory, name),
+    })
+}
+
+/// Writes `instead` in these withdrawals, in place of the version they advise, or takes it
+/// away.
+fn advise(
+    withdrawals: Vec<(String, PathBuf, Withdrawal)>,
+    instead: Option<&str>,
+) -> Result<Vec<String>, TrustError> {
+    let refused = |problem: String| TrustError::Withdrawal(problem);
     let mut adjusted = Vec::new();
-    for (file, path, other) in others {
-        if other.instead.as_deref().is_none_or(is_offered) {
-            continue;
-        }
+    for (file, path, _) in withdrawals {
         let text = crate::read_text(&path).map_err(|e| io("read", &path, e))?;
         let mut table: toml::Table = text.parse().map_err(|e| refused(format!("{file}: {e}")))?;
-        match what.instead {
+        match instead {
             Some(instead) => table.insert("instead".to_owned(), instead.into()),
             None => table.remove("instead"),
         };
@@ -571,14 +597,57 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
         fs::write(&path, format!("{WRITTEN_BY}{text}")).map_err(|e| io("write", &path, e))?;
         adjusted.push(file);
     }
-    Ok(Withdrew {
-        withdrawal,
-        file,
-        removed,
-        adjusted,
-        still: None,
-        delegation: declared_delegation(directory, name),
-    })
+    Ok(adjusted)
+}
+
+/// The formula of `name` went from version `from` to `to`, in the same file: the withdrawals
+/// of the registry in `directory` that advised `from` advise `to`. Returns their files.
+pub fn follow(
+    directory: &Path,
+    name: &str,
+    from: &str,
+    to: &str,
+) -> Result<Vec<String>, TrustError> {
+    let same = |a: &str, b: &str| parse_version(a).is_ok_and(|a| Ok(a) == parse_version(b));
+    let mut theirs = withdrawals_of(directory, name)?;
+    theirs.retain(|(_, _, w)| w.instead.as_deref().is_some_and(|i| same(i, from)));
+    let offered = formulas_of(directory, name)?;
+    if theirs.is_empty() || offered.iter().any(|(_, f)| same(&f.package.version, from)) {
+        return Ok(Vec::new());
+    }
+    advise(theirs, Some(to))
+}
+
+/// The packages of the registry in `directory` that accepted one of the versions of `name`
+/// that `went`, and none of those still `offered`.
+fn needed_by(
+    directory: &Path,
+    name: &str,
+    went: &[String],
+    offered: &[&str],
+) -> Result<Vec<String>, TrustError> {
+    let answers = |needs: &Dependency, version: &str| {
+        parse_version(version).is_ok_and(|version| needs.accepts(&version))
+    };
+    let stranded = |formula: &Formula| {
+        let needs = formula.dependencies.packages.iter();
+        let mut needs = needs.filter_map(|text| Dependency::parse(text).ok());
+        needs.any(|needs| {
+            needs.name.as_str() == name
+                && went.iter().any(|version| answers(&needs, version))
+                && !offered.iter().any(|version| answers(&needs, version))
+        })
+    };
+    let files = files_of(directory)?.into_iter();
+    let mut packages: Vec<String> = files
+        .filter(|(path, _)| crate::is_formula(path))
+        .filter_map(|(_, file)| ferro_formula::load(&file).ok())
+        .filter(stranded)
+        .map(|formula| format!("{} {}", formula.package.name, formula.package.version))
+        .collect();
+    packages.sort();
+    packages.dedup();
+    Ok(packages)
 }
 
 /// Whether `version` of `name` is withdrawn in the directory of the formula `file`.
@@ -635,6 +704,7 @@ pub fn undo(directory: &Path, name: &str, version: Option<&str>) -> Result<Withd
         file,
         removed,
         adjusted: Vec::new(),
+        needed_by: Vec::new(),
         still,
         delegation: declared_delegation(directory, name),
     })

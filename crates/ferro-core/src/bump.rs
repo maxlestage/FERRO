@@ -423,9 +423,11 @@ impl Ferro {
                 });
             }
         }
+        let written = new.write(file)?;
+        let said: Vec<String> = note.into_iter().chain(written.note.clone()).collect();
         Ok(Bump {
-            note,
-            ..new.write(file)?
+            note: Some(said.join("; ")).filter(|note| !note.is_empty()),
+            ..written
         })
     }
 
@@ -681,7 +683,25 @@ impl Rewritten {
             path: to.display().to_string(),
             source,
         })?;
+        // The registry has the old version no longer: what advised it in place of a
+        // withdrawn one could not be signed.
+        let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        let registry = real.parent().and_then(crate::check::registry_above);
+        let mut note = None;
+        if let Some(registry) = registry.filter(|_| to == file) {
+            let (name, new) = (&package.name, &package.version);
+            let advised = ferro_registry::withdrawn::follow(&registry, name, &self.from, new)
+                .map_err(|problem| crate::withdrawn::failed(&registry, problem))?;
+            if !advised.is_empty() {
+                note = Some(format!(
+                    "{} advised {}: {new} now",
+                    advised.join(", "),
+                    self.from
+                ));
+            }
+        }
         Ok(Bump {
+            note,
             written: (to != file).then(|| to.display().to_string()),
             ..self.bump(file)
         })

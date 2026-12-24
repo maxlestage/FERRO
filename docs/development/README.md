@@ -196,7 +196,9 @@ there. Nothing is signed by hand, and the tests check what `ferro tap sign` woul
 version is not published again under the same number: `ferro formula bump` leaves it out.
 
 A package can be withdrawn whole, or in its only version: nothing else has to change for the
-CI to pass and publish it. The number of packages in the three `README` files, the table
+CI to pass and publish it, unless another official package needs it. `ferro tap withdraw` then
+says which one: it is withdrawn too, or changed, in the same commit, since the CI installs
+every package (today: `colima`, which needs `lima`). The number of packages in the three `README` files, the table
 below and the translated descriptions of the site can be put right later: until then the
 tests count the packages that were withdrawn with the others. They name no official package
 as if it was always there, nor does the CI ([`scripts/one-package.sh`](../../scripts/one-package.sh)

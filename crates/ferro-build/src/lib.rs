@@ -728,6 +728,18 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
             }
         }
     }
+    // Nothing is mounted here under another name, as bubblewrap does: the links that lead
+    // to what is shown are followed, each of them, and nothing beside them is.
+    for place in &view.fixed {
+        for link in links_on_the_way(&place.seen) {
+            for above in link.ancestors().skip(1) {
+                let above = quote(above);
+                profile.push_str(&format!("(allow file-read-metadata (literal {above}))\n"));
+            }
+            let link = quote(&link);
+            profile.push_str(&format!("(allow file-read* (literal {link}))\n"));
+        }
+    }
     for file in &view.masked {
         profile.push_str(&format!("(deny file-read* (literal {}))\n", quote(file)));
     }
@@ -743,6 +755,41 @@ fn seatbelt_profile(writable: &[PathBuf], view: &View, network: bool) -> String 
         profile.push_str(&rule);
     }
     profile
+}
+
+/// The symbolic links that opening `path` goes through, where each really is.
+fn links_on_the_way(path: &Path) -> Vec<PathBuf> {
+    // As many as the system follows, at most.
+    const MOST: usize = 40;
+    let mut links = Vec::new();
+    let mut here = PathBuf::new();
+    let mut left: Vec<PathBuf> = path
+        .components()
+        .rev()
+        .map(|c| c.as_os_str().into())
+        .collect();
+    while let Some(part) = left.pop() {
+        if part == Path::new("..") {
+            here.pop();
+            continue;
+        }
+        let next = here.join(&part);
+        let Ok(target) = std::fs::read_link(&next) else {
+            here = next;
+            continue;
+        };
+        if links.len() == MOST {
+            break;
+        }
+        left.extend(
+            target
+                .components()
+                .rev()
+                .map(|c| PathBuf::from(c.as_os_str())),
+        );
+        links.push(next);
+    }
+    links
 }
 
 /// The number of jobs when none is configured: the processors of the machine.
@@ -1681,6 +1728,43 @@ mod tests {
             "{profile}"
         );
         assert!(!seatbelt_profile(&[], &view, true).contains("network"));
+    }
+
+    /// macOS shows nothing under another name: a link that leads to what is shown is
+    /// followed, whatever number of them, and nothing else beside it is.
+    #[test]
+    fn the_links_that_lead_to_what_is_shown_are_followed() {
+        let dir = TempDir::new("build-links");
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("disk/real/ferro/bin")).unwrap();
+        fs::write(root.join("disk/secret"), "").unwrap();
+        let link = |to: &str, name: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+        link("disk/../second", "first");
+        link(&root.join("disk/real").display().to_string(), "second");
+        link("first", "first-of-all");
+        let seen = root.join("first-of-all/ferro/bin");
+        assert_eq!(
+            links_on_the_way(&seen),
+            ["first-of-all", "first", "second"].map(|name| root.join(name))
+        );
+        assert!(links_on_the_way(&root.join("disk/real")).is_empty());
+        link("round", "round");
+        assert_eq!(links_on_the_way(&root.join("round/x")).len(), 40);
+
+        let view = isolated::view(std::slice::from_ref(&seen));
+        let profile = seatbelt_profile(&[], &view, false);
+        for name in ["first-of-all", "first", "second"] {
+            let link = root.join(name);
+            let rule = format!("(allow file-read* (literal \"{}\"))", link.display());
+            assert!(profile.contains(&rule), "{profile}");
+        }
+        assert!(!profile.contains("secret"), "{profile}");
+        for path in ["disk", "disk/real", "disk/real/ferro"].map(|name| root.join(name)) {
+            for rule in ["literal", "subpath"] {
+                let all = format!("(allow file-read* ({rule} \"{}\"))", path.display());
+                assert!(!profile.contains(&all), "{profile}");
+            }
+        }
     }
 
     /// Where the system offers it, an isolated build cannot write outside its

@@ -115,7 +115,7 @@ pub fn run_isolated(isolation: Option<&Isolation>, what: &Contained<'_>) -> io::
 }
 
 /// The system, and `readable`: no toolchain nor setting of the user, as a build has.
-fn view(readable: &[PathBuf]) -> View {
+pub(crate) fn view(readable: &[PathBuf]) -> View {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let system: Vec<PathBuf> = crate::SYSTEM.iter().map(PathBuf::from).collect();
     let mut view = View::new(home.as_deref(), &system, readable);

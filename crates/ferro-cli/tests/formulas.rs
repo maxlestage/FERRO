@@ -477,3 +477,43 @@ fn a_withdrawn_version_is_never_tried_without_a_word() {
         assert_eq!(told, !with.is_empty(), "{said}{beside}");
     }
 }
+
+/// A preview says what the command would refuse, and that a registry is to be added first.
+#[test]
+fn a_dry_run_of_a_bundle_refuses_what_the_command_would() {
+    let world = World::new();
+    world.publish("tool", &["tool"]);
+    let bundle = world.dir.path().join("Ferrofile.toml");
+    let bundle = bundle.to_str().unwrap();
+    for step in [
+        &["install", "tool"][..],
+        &["bundle", "export", bundle],
+        &["uninstall", "tool"],
+    ] {
+        let (code, _, said) = world.ferro(step);
+        assert_eq!(code, 0, "{step:?}: {said}");
+    }
+    let preview = ["bundle", "sync", bundle, "--dry-run"];
+    let (code, printed, said) = world.ferro(&preview);
+    assert!(code == 0 && printed.contains("tool"), "{printed}{said}");
+
+    let registry = world.registry();
+    let withdraw = [
+        "tap",
+        "withdraw",
+        registry.to_str().unwrap(),
+        "tool@1.0.0",
+        "--severity",
+        "dangerous",
+        "--reason",
+        "it sends the environment away",
+    ];
+    assert_eq!(world.ferro(&withdraw).0, 0);
+    for args in [&preview[..], &preview[..3]] {
+        let (code, printed, said) = world.ferro(args);
+        assert!(
+            code == 1 && said.contains("registry `test` withdrew"),
+            "{args:?}: {printed}{said}"
+        );
+    }
+}

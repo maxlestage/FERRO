@@ -73,6 +73,12 @@ pub fn withdraw(
                 }
             ));
         }
+        if !done.needed_by.is_empty() {
+            out.warning(&format!(
+                "{} needed it, and the registry has nothing left that answers: withdraw or change what cannot be installed any more",
+                done.needed_by.join(", ")
+            ));
+        }
         if !done.removed.iter().any(|file| file.ends_with(".toml")) {
             out.warning(&format!(
                 "the registry had no formula of {package}: those who installed it are told all the same"

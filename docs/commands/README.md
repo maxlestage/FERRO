@@ -531,7 +531,8 @@ text, 300 characters at most, without any address, double quote or backquote. `-
 package that the registry still has. When the package is
 [delegated](#delegations), its delegate signs: the command says so. A version already deleted
 can still be withdrawn. If an earlier withdrawal of the package advised the version that goes
-now, its advice becomes the new one, or goes, and the command says it.
+now, its advice becomes the new one, or goes, and the command says it. It also names the
+packages of the registry that needed the version, when no version left answers them.
 
 For those who use the registry, once `ferro update` has refreshed it:
 
@@ -1926,6 +1927,8 @@ ferro formula bump tool.toml --version 1.4.0   # one formula, one version
   written through.
 - A version that a formula has already is never written again, even if its artifact is no longer
   the same: that is what the SHA-256 is there to see, and `formula check --deep` says it.
+- When a file written again was the only one with its version, the withdrawals of the package
+  that [advised it](#withdrawn-versions) advise the new one, which is said.
 - With `--run` (and `--build`), the new formula is installed and tried as `formula check --run`
   does, before it is written, `--with` included. One that fails leaves its file as it was.
 - A file that cannot be read is said, and does not stop the others; the exit code is then `1`.

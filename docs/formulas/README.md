@@ -63,7 +63,8 @@ A formula needs at least one `[[binary]]` or a `[source]` with a `[build]`. FERR
 installs the binary of your platform when there is one, and builds from source
 otherwise (or with `ferro install --build-from-source`), after showing you the
 commands and asking you to accept them: see [Builds from source](#builds-from-source).
-`test.commands` is read, not run.
+Installing runs none of `test.commands`: only `ferro verify --run`, `ferro formula check --run`
+and `ferro formula bump --run` do, isolated.
 
 ### Versions
 

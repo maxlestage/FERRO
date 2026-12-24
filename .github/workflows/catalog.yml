@@ -66,6 +66,8 @@ jobs:
           if [ -z "$changed" ]; then echo "Every formula is up to date."; exit 0; fi
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           for formula in $changed; do
+            # A withdrawal may change with them: it advises the new version.
+            case "$formula" in *.toml) ;; *) continue ;; esac
             ./target/release/ferro install --yes "./$formula"
             sed -n 's/^commands = \[\(.*\)\]$/\1/p' "$formula" |
               tr ',' '\n' | sed 's/^ *"//; s/" *$//' |

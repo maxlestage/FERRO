@@ -17,7 +17,9 @@ use ferro_model::{
     TransactionStatus,
 };
 use rusqlite::backup::Backup;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -955,7 +957,10 @@ impl Database {
         if withdrawals.is_empty() && !self.has_table("seen_withdrawals")? {
             return Ok(());
         }
-        let transaction = self.connection.unchecked_transaction()?;
+        // Another ferro may be writing the same: one that reads first and writes next would
+        // be refused at once, instead of waiting.
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
         transaction.execute(SEEN_WITHDRAWALS, [])?;
         transaction.execute(
             "DELETE FROM seen_withdrawals WHERE registry = ?1",
@@ -1683,6 +1688,30 @@ mod tests {
         db.saw_withdrawals("acme", &of(&[])).unwrap();
         assert_eq!(db.seen_withdrawals().unwrap().len(), 1);
         assert_eq!(db.schema_version().unwrap(), 13);
+    }
+
+    /// Several ferro started together note the same: each waits for the others.
+    #[test]
+    fn those_who_note_withdrawals_at_once_wait_for_each_other() {
+        let path =
+            std::env::temp_dir().join(format!("ferro-db-once-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Database::open(&path).unwrap();
+        std::thread::scope(|scope| {
+            for one in 0..6 {
+                let path = &path;
+                scope.spawn(move || {
+                    let db = Database::open(path).unwrap();
+                    for round in 0..40 {
+                        let what = BTreeSet::from([format!("{one} {round}")]);
+                        db.saw_withdrawals("acme", &what).unwrap();
+                    }
+                });
+            }
+        });
+        let seen = Database::open(&path).unwrap().seen_withdrawals().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(seen["acme"].len(), 1);
     }
 
     #[test]

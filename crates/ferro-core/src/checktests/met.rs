@@ -2,6 +2,8 @@
 
 use std::os::unix::fs::symlink;
 
+use ferro_testkit::publish_tool;
+
 use super::*;
 use crate::{WithdrawalRequest, WithdrawalSeverity};
 
@@ -285,4 +287,114 @@ fn a_dangerous_version_is_not_run_nor_what_needs_it() {
     // Named alone, it is told of what it needs all the same.
     let tests = verify(&mut ferro, &["needs"]);
     assert!(tests.len() == 1 && tests[0].withdrawn, "{tests:?}");
+}
+
+/// The formula written again was the only one with its version: a withdrawal that advised it
+/// would keep the registry from being signed.
+#[test]
+fn a_withdrawal_advises_the_version_that_a_bump_wrote_in_place() {
+    let world = World::new();
+    release(&world, "tool", "echo tool 1.6.0");
+    release(&world, "beside", "echo beside 1.6.0");
+    let mut files = Vec::new();
+    for (name, file) in [("tool", "tool.toml"), ("beside", "beside-1.5.0.toml")] {
+        older(&world, name, "1.4.0", "old.toml");
+        files.push(older(&world, name, "1.5.0", file));
+        let request = WithdrawalRequest {
+            name,
+            version: Some("1.4.0"),
+            severity: WithdrawalSeverity::Broken,
+            reason: "it does not start",
+            instead: Some("1.5"),
+        };
+        crate::withdraw_version(&world.registry(), &request).unwrap();
+    }
+    let bumps = bump(&world, &[world.registry()], &BumpOptions::default());
+    assert_eq!(
+        statuses(&bumps),
+        [("beside", "updated"), ("tool", "updated")]
+    );
+    let note = |name: &str| bumps.iter().find(|b| b.name == name).unwrap().note.clone();
+    assert_eq!(
+        note("tool").as_deref(),
+        Some("formulas/tool/1.4.0.withdrawn advised 1.5.0: 1.6.0 now")
+    );
+    // The version advised is still there, in its own file.
+    assert_eq!(note("beside"), None);
+    assert_eq!(
+        problems(&check(&world, &world.registry())),
+        Vec::<String>::new()
+    );
+    let advised = |name: &str| {
+        let withdrawn = world
+            .registry()
+            .join(format!("formulas/{name}/1.4.0.withdrawn"));
+        let text = std::fs::read_to_string(withdrawn).unwrap();
+        crate::Withdrawal::read(&text).unwrap().instead.unwrap()
+    };
+    assert_eq!([advised("tool"), advised("beside")], ["1.6.0", "1.5"]);
+}
+
+/// Who needed what goes is told to the one who withdraws it, only when nothing is left.
+#[test]
+fn a_withdrawal_names_the_packages_that_nothing_answers_any_more() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    let publish = |name: &str, version: &str, needs: &[&str]| {
+        publish_tool(&world.server, &registries, "test", name, version, needs);
+    };
+    publish("base", "1.0.0", &[]);
+    publish("base", "2.0.0", &[]);
+    publish("any", "1.0.0", &["base"]);
+    publish("first", "1.0.0", &["base <2"]);
+    publish("alone", "1.0.0", &[]);
+    let withdraw = |version: Option<&str>| {
+        let request = WithdrawalRequest {
+            name: "base",
+            version,
+            severity: WithdrawalSeverity::Broken,
+            reason: "it does not start",
+            instead: None,
+        };
+        let done = crate::withdraw_version(&registries.join("test"), &request);
+        done.unwrap().needed_by
+    };
+    assert_eq!(withdraw(Some("1.0.0")), ["first 1.0.0"]);
+    assert_eq!(withdraw(None), ["any 1.0.0"]);
+}
+
+/// A registry that has the package, but no version that fits, is not one to add.
+#[test]
+fn only_a_registry_that_has_the_version_needed_is_advised() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    for (registry, version) in [("test", "1.0.0"), ("newer", "3.0.0")] {
+        publish_tool(&world.server, &registries, registry, "base", version, &[]);
+    }
+    std::fs::remove_dir_all(world.registry()).ok();
+    let said = |needs: &str| {
+        let file = world.write("needs", "base", &[needs], &["needs"]);
+        let check = world.check(&run()).remove(0);
+        std::fs::remove_file(file).unwrap();
+        let why = check.tests.and_then(|tests| tests.not_run);
+        (
+            check.valid,
+            why.unwrap_or_else(|| check.problems.join("; ")),
+        )
+    };
+    let (valid, why) = said("base >=3");
+    assert!(
+        valid && why.contains("`newer` has it here (--with newer uses it)"),
+        "{why}"
+    );
+    let (valid, why) = said("base");
+    assert!(
+        valid && why.contains("`newer`, `test` have it here: name one"),
+        "{why}"
+    );
+    let (valid, why) = said("base >=4");
+    assert!(
+        !valid && why.contains("no version that fits") && !why.contains("--with"),
+        "{why}"
+    );
 }

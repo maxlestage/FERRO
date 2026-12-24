@@ -665,7 +665,7 @@ pub fn undo_withdrawal(
     undo(directory, name, version).map_err(|problem| failed(directory, problem))
 }
 
-fn failed(directory: &Path, problem: ferro_registry::TrustError) -> Error {
+pub(crate) fn failed(directory: &Path, problem: ferro_registry::TrustError) -> Error {
     Error::Withdraw {
         directory: directory.display().to_string(),
         problem,
