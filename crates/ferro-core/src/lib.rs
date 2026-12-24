@@ -55,7 +55,7 @@ use ferro_db::Database;
 use ferro_downloader::{Downloader, Options as DownloadOptions};
 use ferro_installer::{Installer, Request};
 use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, TransactionRecord};
-use ferro_registry::{RegistrySet, Trust};
+use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
 pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
@@ -187,7 +187,13 @@ pub struct Ferro {
 /// and notes the manifest versions seen (an older one is refused later: a rollback).
 fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<RegistrySet, Error> {
     let (catalog, problem) = catalog::load(paths, config);
+    let seen = db.seen_withdrawals()?;
+    let mut remembered = withdrawn::remembered(&seen);
+    if problem.is_none() {
+        remembered.remove(OFFICIAL_REGISTRY);
+    }
     let mut trust = Trust {
+        remembered,
         catalog,
         require_signatures: config.security.require_signatures,
         now: ferro_db::now(),
@@ -231,6 +237,9 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
         if let Err(error) = noted() {
             tracing::warn!("{name}: the version seen could not be recorded: {error}");
         }
+    }
+    if let Err(error) = withdrawn::remember(db, &registries, &seen) {
+        tracing::warn!("what the registries withdrew could not be recorded: {error}");
     }
     withdrawn::note_here(paths, db, &registries);
     Ok(registries)
@@ -672,7 +681,7 @@ impl Ferro {
             Err(error) => self.installed_formula(target).ok_or(error)?,
         };
         let name = &formula.package.name;
-        let withdrawn = self.registries.withdrawals();
+        let withdrawn = self.registries.all_withdrawals();
         let withdrawn = withdrawn.filter(|(of, w)| *of == registry && w.name == *name);
         let installed = self.db.installed(name)?;
         let own = installed.as_ref().filter(|p| p.registry == registry);

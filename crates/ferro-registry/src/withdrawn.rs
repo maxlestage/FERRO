@@ -237,6 +237,23 @@ impl Withdrawal {
         })
     }
 
+    /// The text of a file that says the same, for [`read`](Self::read).
+    pub fn to_text(&self) -> Result<String, String> {
+        let mut versions = self.published.clone();
+        let written = Written {
+            schema: SCHEMA,
+            name: self.name.clone(),
+            version: self.version.clone(),
+            date: self.date.clone(),
+            severity: self.severity.as_str().to_owned(),
+            reason: self.reason.clone(),
+            instead: self.instead.clone(),
+            artifacts: versions.remove(&self.version).unwrap_or_default(),
+            versions,
+        };
+        toml::to_string(&written).map_err(|e| e.to_string())
+    }
+
     /// The same, for whoever is about to sign it as `path`: nothing is made good.
     pub(crate) fn check(text: &str, path: &str) -> Result<Withdrawal, String> {
         let written = Withdrawal::parse(text)?;

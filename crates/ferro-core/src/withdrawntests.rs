@@ -906,6 +906,11 @@ impl Published {
         published
     }
 
+    /// Where FERRO has it.
+    fn there(&self) -> PathBuf {
+        self.world.paths().registries().join("acme")
+    }
+
     fn serve(&self, key: Option<&str>) -> String {
         if let Some(key) = key {
             sign_registry(&self.source, &self.world.dir.path().join(key), 30).unwrap();

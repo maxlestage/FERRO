@@ -4,7 +4,7 @@
 //! When several registries have a package of the same name, FERRO does not choose
 //! silently: the user names the registry (`community/git`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::io::Read as _;
 use std::path::Path;
@@ -124,13 +124,17 @@ pub struct Trust {
     /// The keys of each signed registry, and the highest manifest version seen.
     pub keys: HashMap<String, (KeySet, u64)>,
     /// The highest version seen of each delegated manifest, by registry.
-    pub delegations: HashMap<String, std::collections::BTreeMap<String, u64>>,
+    pub delegations: HashMap<String, BTreeMap<String, u64>>,
     /// The official catalog downloaded, once verified, in place of the one embedded.
     pub catalog: Option<Catalog>,
     /// Leave out the registries that are not signed.
     pub require_signatures: bool,
     /// Now, in seconds since the Unix epoch: for expiry dates.
     pub now: i64,
+    /// What signed registries were last seen to have withdrawn: it stays so while one does
+    /// not verify, and for what came from it once it is removed. Of the official one, when
+    /// the catalog downloaded cannot be used.
+    pub remembered: BTreeMap<String, Vec<Withdrawal>>,
 }
 
 /// Every registry FERRO knows.
@@ -144,6 +148,9 @@ pub struct RegistrySet {
     unreadable: Vec<Unreadable>,
     /// What each registry withdrew: none of it is among its formulas.
     withdrawn: Vec<(String, Withdrawal)>,
+    /// What registries that are not there any more had withdrawn: it is about what came
+    /// from them, and has nothing to do with the others.
+    removed: Vec<(String, Withdrawal)>,
 }
 
 impl RegistrySet {
@@ -207,6 +214,14 @@ impl RegistrySet {
             Some(catalog) => RegistrySet::published(catalog),
             None => RegistrySet::official(),
         };
+        if let Some(remembered) = trust.remembered.get(OFFICIAL_REGISTRY) {
+            let mut remembered = remembered.clone();
+            for registry in &mut set.registries {
+                withdrawn::apply(&mut registry.formulas, &mut remembered);
+            }
+            set.withdrawn
+                .extend(of_registry(OFFICIAL_REGISTRY, remembered));
+        }
         let mut names: Vec<_> = std::fs::read_dir(directory)
             .into_iter()
             .flatten()
@@ -215,6 +230,20 @@ impl RegistrySet {
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect();
         names.sort();
+        for (name, withdrawals) in &trust.remembered {
+            if name == OFFICIAL_REGISTRY || names.contains(name) {
+                continue;
+            }
+            let withdrawals = of_registry(name, withdrawals.clone());
+            match trust.keys.contains_key(name) {
+                // Its files are missing.
+                true => set.withdrawn.extend(withdrawals),
+                false => set.removed.extend(withdrawals.into_iter().map(|(name, w)| {
+                    let instead = None;
+                    (name, Withdrawal { instead, ..w })
+                })),
+            }
+        }
         for name in names {
             let path = directory.join(&name);
             let mut delegates = false;
@@ -236,6 +265,9 @@ impl RegistrySet {
                             if let Ok(verified) = verify(i64::MIN) {
                                 let old = read_registry(&path, verified.delegates());
                                 set.withdrawn.extend(of_registry(&name, old.withdrawals));
+                            } else if let Some(remembered) = trust.remembered.get(&name) {
+                                // Changed, or put back as it was before.
+                                set.withdrawn.extend(of_registry(&name, remembered.clone()));
                             }
                             continue;
                         }
@@ -291,10 +323,16 @@ impl RegistrySet {
         self.withdrawn.iter().map(|(r, w)| (r.as_str(), w))
     }
 
+    /// The same, with what those that were removed had withdrawn: for what came from them.
+    pub fn all_withdrawals(&self) -> impl Iterator<Item = (&str, &Withdrawal)> {
+        let removed = self.removed.iter().map(|(r, w)| (r.as_str(), w));
+        self.withdrawals().chain(removed)
+    }
+
     /// Whether `registry` withdrew this version of `name`, and why: the worst that it says
     /// of it, then what is about this very version.
     pub fn withdrawn(&self, registry: &str, name: &str, version: &str) -> Option<&Withdrawal> {
-        self.withdrawals()
+        self.all_withdrawals()
             .filter(|(of, withdrawal)| *of == registry && withdrawal.covers(name, version))
             .map(|(_, withdrawal)| withdrawal)
             .max_by_key(|withdrawal| (withdrawal.severity, !withdrawal.is_whole()))
@@ -307,7 +345,10 @@ impl RegistrySet {
         let name = spec.name.as_str();
         let version = |withdrawal: &Withdrawal| parse_version(&withdrawal.version).ok();
         let mut found: Vec<(&str, &Withdrawal)> = Vec::new();
-        for (registry, withdrawal) in self.withdrawals() {
+        let named = spec.registry.is_some();
+        let removed = self.all_withdrawals().skip(self.withdrawn.len());
+        let removed = removed.filter(|_| named);
+        for (registry, withdrawal) in self.withdrawals().chain(removed) {
             let wanted = |v| spec.version.is_none_or(|wanted| wanted.matches(&v));
             if spec.registry.as_deref().is_some_and(|r| r != registry)
                 || withdrawal.name != name

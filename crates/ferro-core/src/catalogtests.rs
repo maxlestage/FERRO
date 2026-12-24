@@ -228,6 +228,15 @@ fn a_catalog_withdraws_a_version() {
     let refused = plan(&ferro).unwrap_err().to_string();
     let said = format!("registry `official` withdrew {version} on 2026-12-23 as broken");
     assert!(refused.contains(&said), "{refused}");
+    // Known also while the catalog that says so is damaged, and the one embedded is used.
+    let state = read_state(&ferro.paths).unwrap().unwrap();
+    let [archive, _] = files(&ferro.paths, &state.sha256);
+    std::fs::write(&archive, "damaged").unwrap();
+    let refused = plan(&Ferro::open(ferro.paths.clone()).unwrap()).unwrap_err();
+    assert!(refused.to_string().contains(&said), "{refused}");
+    ferro.set_config("registry.official", "embedded").unwrap();
+    plan(&Ferro::open(ferro.paths.clone()).unwrap()).unwrap();
+    ferro.set_config("registry.official", "published").unwrap();
     // Taken back.
     site.publish("dl", &catalog(40_201, &version));
     site.update(&mut ferro);

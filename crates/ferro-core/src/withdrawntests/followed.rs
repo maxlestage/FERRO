@@ -86,6 +86,7 @@ fn the_formula_kept_of_a_withdrawn_version_is_not_used() {
 fn a_withdrawal_is_known_while_its_registry_is_not_used() {
     let mut acme = Published::new(Some("key"));
     install(&mut acme.ferro, "tool@1.1.0", InstallOptions::default()).unwrap();
+    beside(&mut acme.ferro, "tool@1.0.0").unwrap();
     acme.withdraw("1.1.0");
     acme.update(Some("key"));
     acme.world.publish("other", "tool", "9.0.0", &[]);
@@ -100,12 +101,22 @@ fn a_withdrawal_is_known_while_its_registry_is_not_used() {
     let ferro = acme.world.ferro();
     assert_eq!(ferro.withdrawn().unwrap().len(), 1);
     assert_eq!(ferro.unfollowed().unwrap(), []);
+    // A good version is there already: it needs no registry, and comes first.
+    let told = commands(&ferro.withdrawn().unwrap()[0].remedy);
+    let removal = "ferro uninstall tool@1.0.0 tool";
+    let first = ["ferro tap verify acme", "ferro switch tool 1.0.0"];
+    assert_eq!(told, [&first[..], &["ferro update acme", removal]].concat());
     // What else it has is not known: that of another is not proposed.
     let told = refusal(force(&ferro, "tool"));
     assert!(told.contains("`acme` withdrew 1.1.0"), "{told}");
     assert!(!told.contains("other"), "{told}");
     let told = refusal(ferro.plan_side_by_side("tool@9.0.0"));
     assert!(told.contains("is not used") && !told.contains("other"));
+    drop((ferro, acme.ferro));
+    let mut ferro = acme.world.ferro();
+    run(&mut ferro, first[1]).unwrap();
+    run(&mut ferro, "ferro uninstall tool@1.1.0").unwrap();
+    assert!(ferro.withdrawn().unwrap().is_empty());
 }
 
 /// Withdrawn, or no longer offered: the same one everywhere, and never both.
@@ -464,16 +475,154 @@ fn a_kept_version_without_its_files_is_not_proposed() {
     assert_eq!(ran[0], "ferro install --force acme/tool@1.0.0");
 }
 
-/// The registry of an installed package was removed, with what it withdrew.
+/// `tool` 1.0.0 is active, 1.1.1 was removed and 1.1.0 is kept beside, in the signed registry
+/// `acme` that then withdrew it; and what this one was before.
+fn remembered() -> (Published, PathBuf) {
+    let mut acme = Published::new(Some("key"));
+    let ferro = &mut acme.ferro;
+    install(ferro, "tool@1.1.0", InstallOptions::default()).unwrap();
+    ferro.uninstall("tool", false).unwrap();
+    install(ferro, "tool@1.0.0", InstallOptions::default()).unwrap();
+    beside(ferro, "tool@1.1.0").unwrap();
+    let (there, before) = (acme.there(), acme.world.dir.path().join("before"));
+    copy(&there, &before);
+    acme.withdraw("1.1.0");
+    acme.update(Some("key"));
+    (acme, before)
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        match entry.path().is_dir() {
+            true => copy(&entry.path(), &to.join(entry.file_name())),
+            false => drop(std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap()),
+        }
+    }
+}
+
+/// Whoever can change the files of a signed registry does not make FERRO forget what it saw
+/// withdrawn, nor does removing the registry.
 #[test]
-fn what_a_registry_that_was_removed_withdrew_is_not_known() {
+fn what_was_withdrawn_is_remembered_without_its_registry() {
+    for how in ["changed", "older", "gone", "removed"] {
+        let (acme, before) = remembered();
+        acme.world.publish("other", "tool", "9.0.0", &[]);
+        let there = acme.there();
+        match how {
+            "changed" => {
+                std::fs::remove_file(there.join("formulas/tool/1.1.0.withdrawn")).unwrap();
+            }
+            "older" => {
+                std::fs::remove_dir_all(&there).unwrap();
+                copy(&before, &there);
+            }
+            "gone" => std::fs::remove_dir_all(&there).unwrap(),
+            _ => {}
+        }
+        let Published {
+            world, mut ferro, ..
+        } = acme;
+        if how == "removed" {
+            ferro.tap_remove("acme", true).unwrap();
+        }
+        drop(ferro);
+        let mut ferro = world.ferro();
+        let kept = ferro.withdrawn().unwrap();
+        assert_eq!(kept.len(), 1, "{how}");
+        assert_eq!((&*kept[0].version, kept[0].kept), ("1.1.0", true), "{how}");
+        let told = refusal(ferro.switch("tool", "1.1.0"));
+        assert!(told.contains("`acme` withdrew 1.1.0"), "{how}: {told}");
+        let notes = ferro.audit(&[]).unwrap().remove(0).notes;
+        assert!(notes.iter().any(|n| n.contains("withdrew")), "{notes:?}");
+        // The first installation, removed since.
+        ferro.remove_kept("tool", "1.1.0").unwrap();
+        ferro.uninstall("tool", false).unwrap();
+        let removal = ferro.history(10).unwrap();
+        let removal = removal.iter().rfind(|r| r.action == "uninstall").unwrap();
+        let told = refusal(ferro.plan_rollback(Some(removal.id)));
+        assert!(told.contains("`acme` withdrew 1.1.0"), "{how}: {told}");
+        // It has nothing to do with the package of another registry, once it is removed.
+        if how == "removed" {
+            install(&mut ferro, "tool", InstallOptions::default()).unwrap();
+            assert!(ferro.plan_upgrade(&[]).unwrap().notes.is_empty());
+            assert!(ferro.withdrawn().unwrap().is_empty());
+        }
+    }
+}
+
+/// `ferro tap remove --force` leaves the formula of what is installed: a withdrawn version is
+/// not installed again from it, and what can be done is said.
+#[test]
+fn a_removed_registry_does_not_give_back_what_it_withdrew() {
+    let prepare = |other: bool| {
+        move || {
+            let mut acme = Published::new(Some("key"));
+            install(&mut acme.ferro, "tool@1.1.0", InstallOptions::default()).unwrap();
+            acme.withdraw("1.1.0");
+            acme.update(Some("key"));
+            acme.ferro.tap_remove("acme", true).unwrap();
+            if other {
+                acme.world.publish("other", "tool", "9.0.0", &[]);
+            }
+            let Published { world, ferro, .. } = acme;
+            drop(ferro);
+            world
+        }
+    };
+    let world = prepare(false)();
+    let ferro = world.ferro();
+    let told = refusal(force(&ferro, "tool"));
+    assert!(told.contains("`acme` withdrew 1.1.0"), "{told}");
+    let said = "Its registry was removed: `ferro uninstall tool` removes it";
+    assert_eq!(world.told().remedy, said);
+    assert_eq!(ferro.unfollowed().unwrap(), []);
+    assert_eq!(world.told().withdrawal.instead, None);
+    drop(ferro);
+    let ran = every_command_works(prepare(true));
+    let another = "ferro install --force other/tool";
+    assert_eq!(ran, ["ferro uninstall tool", another]);
+    let ran = every_command_works(|| {
+        let world = prepare(true)();
+        world.publish("test", "tool", "1.2.0", &[]);
+        beside(&mut world.ferro(), "test/tool@1.2.0").unwrap();
+        world
+    });
+    assert_eq!(ran[0], "ferro switch tool 1.2.0");
+}
+
+/// What is remembered is what the registry says now, and only of one that is signed.
+#[test]
+fn only_what_a_signature_covers_is_remembered() {
+    let count = |ferro: &Ferro| ferro.withdrawn().unwrap().len();
+    // Taken back, as the registry is signed again.
+    let (mut acme, _) = remembered();
+    assert_eq!(count(&acme.ferro), 1);
+    let file = acme.source.join("formulas/tool/1.1.0.withdrawn");
+    std::fs::remove_file(file).unwrap();
+    acme.update(Some("key"));
+    acme.ferro.tap_remove("acme", true).unwrap();
+    assert_eq!(count(&acme.world.ferro()), 0);
+
+    // Without a signature, it is known while the registry is there and says so.
     let mut acme = Published::new(None);
     install(&mut acme.ferro, "tool@1.1.0", InstallOptions::default()).unwrap();
     acme.withdraw("1.1.0");
     acme.update(None);
-    assert_eq!(acme.ferro.withdrawn().unwrap().len(), 1);
+    assert_eq!(count(&acme.ferro), 1);
+    assert!(acme.ferro.db.seen_withdrawals().unwrap().is_empty());
     acme.ferro.tap_remove("acme", true).unwrap();
     let ferro = &acme.ferro;
-    assert!(ferro.withdrawn().unwrap().is_empty());
+    assert_eq!(count(ferro), 0);
     assert_eq!(ferro.unfollowed().unwrap()[0].lost, Lost::Removed);
+
+    // Nor does another one, under the same name, have what the signed one withdrew.
+    let (mut acme, before) = remembered();
+    acme.ferro.tap_remove("acme", true).unwrap();
+    let before = before.to_str().unwrap();
+    acme.ferro.tap_add("acme", before, None).unwrap();
+    assert_eq!(count(&acme.ferro), 0);
+    acme.ferro.tap_remove("acme", true).unwrap();
+    assert_eq!(count(&acme.world.ferro()), 0);
 }

@@ -2,12 +2,12 @@
 //! installed no more, whoever insists; one that is installed keeps working: FERRO says so
 //! where it is looked at, with the command that remedies, and never runs it by itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ferro_brew::index::Lookup;
 use ferro_config::Paths;
-use ferro_db::Database;
+use ferro_db::{Database, DbError};
 use ferro_model::{InstalledPackage, PackageName, PackageSpec, Version, parse_version};
 use ferro_project::{Want, WithdrawnVersion, note_withdrawn};
 use ferro_registry::withdrawn::{Request, undo, withdraw};
@@ -52,11 +52,51 @@ impl WithdrawnPackage {
     }
 }
 
+/// What signed registries were seen to have withdrawn, as it was recorded.
+type Seen = BTreeMap<String, BTreeSet<String>>;
+
+pub(crate) fn remembered(seen: &Seen) -> BTreeMap<String, Vec<Withdrawal>> {
+    let read = |texts: &BTreeSet<String>| {
+        let texts = texts.iter();
+        texts
+            .filter_map(|text| Withdrawal::read(text).ok())
+            .collect()
+    };
+    let all = seen.iter();
+    all.map(|(name, texts)| (name.clone(), read(texts)))
+        .collect()
+}
+
+/// Records what the registries that verify now withdrew, when it is not what was `seen`.
+/// One that is used without a signature has nothing remembered: whoever serves it could
+/// make it say anything, and it is not the one there was before it under the same name.
+pub(crate) fn remember(
+    db: &Database,
+    registries: &RegistrySet,
+    seen: &Seen,
+) -> Result<(), DbError> {
+    let verified = |name: &str| registries.verified().iter().any(|(of, _)| of == name);
+    for (name, _) in registries.registries() {
+        let is_signed = match name == OFFICIAL_REGISTRY {
+            true if registries.official_catalog().is_none() => continue,
+            true => true,
+            false => verified(name),
+        };
+        let withdrawals = registries.withdrawals();
+        let own = withdrawals.filter(|(of, _)| is_signed && *of == name);
+        let now: BTreeSet<String> = own.filter_map(|(_, w)| w.to_text().ok()).collect();
+        if seen.get(name).unwrap_or(&BTreeSet::new()) != &now {
+            db.saw_withdrawals(name, &now)?;
+        }
+    }
+    Ok(())
+}
+
 /// Notes the installed versions that were withdrawn, for what opens neither the database nor
 /// the registries (`ferro which`, the shell hook). Nothing depends on it: a place where
 /// nothing can be written keeps what was noted before.
 pub(crate) fn note_here(paths: &Paths, db: &Database, registries: &RegistrySet) {
-    let here = match registries.withdrawals().next() {
+    let here = match registries.all_withdrawals().next() {
         Some(_) => db.versions_here(),
         None => Ok(Vec::new()),
     };
@@ -130,7 +170,7 @@ impl Ferro {
     /// The installed versions that were withdrawn, those kept beside another included.
     pub fn withdrawn(&self) -> Result<Vec<WithdrawnPackage>, Error> {
         let mut found = Vec::new();
-        if self.registries.withdrawals().next().is_none() {
+        if self.registries.all_withdrawals().next().is_none() {
             return Ok(found);
         }
         for package in self.db.all_installed()? {
@@ -184,17 +224,6 @@ impl Ferro {
         pinned: bool,
     ) -> Result<(Option<String>, String), Error> {
         let (name, registry) = (&package.name, &package.registry);
-        let known = self.registries.registries();
-        if !known.iter().any(|(known, _)| known == registry) {
-            // Its signature expired: what it withdrew is known, and not what it offers.
-            return Ok((
-                None,
-                format!(
-                    "What else its registry has is not known, as it is not used at the moment (`ferro tap verify {registry}` says why): `ferro update {registry}` once this is put right, or {}",
-                    self.removal(name)?
-                ),
-            ));
-        }
         let asking = Asking {
             told: false,
             unpinned: pinned.then_some(name.as_str()),
@@ -203,6 +232,57 @@ impl Ferro {
             true => format!("`ferro unpin {name}` then "),
             false => String::new(),
         };
+
+        // Who does not accept a version of it.
+        let mut needs = Vec::new();
+        for other in self.db.all_installed()? {
+            for (_, wanted) in crate::graph::requirements(&other) {
+                if wanted.name.as_str() == name && other.name != *name {
+                    needs.push((format!("{} {}", other.name, other.version), wanted));
+                }
+            }
+        }
+        let refusing = |version: &Version| {
+            let mut needs = needs.iter();
+            needs.find(|(_, wanted)| !wanted.accepts(version))
+        };
+        let kept = self.db.kept_versions(name)?.into_iter();
+        let kept = kept
+            .filter(|kept| self.withdrawal_of(kept).is_none() && self.has_its_files(kept))
+            .filter_map(|kept| Some((parse_version(&kept.version).ok()?, kept.version)))
+            .filter(|(version, _)| refusing(version).is_none());
+        let kept = kept.max().map(|(_, version)| {
+            format!(
+                "{unpin}`ferro switch {name} {version}` puts {version} in its place, which is kept beside it"
+            )
+        });
+        let from_other = |others: Vec<String>| {
+            let command = |other: &String| format!("{other}/{name}");
+            let mut others = others.into_iter();
+            let other = others.find(|o| self.would_install(&command(o), true, asking))?;
+            let instead = from_another("--force ", &[command(&other)], &format!("`{other}`"));
+            Some(format!("{unpin}{instead}"))
+        };
+
+        let known = self.registries.registries();
+        if !known.iter().any(|(known, _)| known == registry) {
+            // What it withdrew is remembered, and not what it offers.
+            let mut ways = Vec::from_iter(kept);
+            let why = if self.lost(package)? == Lost::Removed {
+                ways.push(self.removal(name)?);
+                ways.extend(from_other(self.others(package)?));
+                "Its registry was removed".to_owned()
+            } else {
+                ways.push(format!(
+                    "`ferro update {registry}` once this is put right, or {}",
+                    self.removal(name)?
+                ));
+                format!(
+                    "What else its registry has is not known, as it is not used at the moment (`ferro tap verify {registry}` says why)"
+                )
+            };
+            return Ok((None, format!("{why}: {}", ways.join(", "))));
+        }
         for (names, command) in [
             (vec![name.clone()], format!("ferro upgrade {name}")),
             (Vec::new(), "ferro upgrade".to_owned()),
@@ -241,34 +321,9 @@ impl Ferro {
         let advice = advice.and_then(|v| parse_version(v).ok());
         older.sort_by_key(|(version, _)| Some(version) != advice.as_ref());
 
-        // Who does not accept a version of it.
-        let mut needs = Vec::new();
-        for other in self.db.all_installed()? {
-            for (_, wanted) in crate::graph::requirements(&other) {
-                if wanted.name.as_str() == name && other.name != *name {
-                    needs.push((format!("{} {}", other.name, other.version), wanted));
-                }
-            }
-        }
-        let refusing = |version: &Version| {
-            let mut needs = needs.iter();
-            needs.find(|(_, wanted)| !wanted.accepts(version))
-        };
-
         let mut ways = Vec::new();
-        let mut kept: Vec<_> = self
-            .db
-            .kept_versions(name)?
-            .into_iter()
-            .filter(|kept| self.withdrawal_of(kept).is_none() && self.has_its_files(kept))
-            .filter_map(|kept| Some((parse_version(&kept.version).ok()?, kept.version)))
-            .filter(|(version, _)| refusing(version).is_none())
-            .collect();
-        kept.sort();
-        if let Some((_, version)) = kept.pop() {
-            ways.push(format!(
-                "{unpin}`ferro switch {name} {version}` puts {version} in its place, which is kept beside it"
-            ));
+        if let Some(kept) = kept {
+            ways.push(kept);
         } else if let Some(version) = older.iter().take(5).map(|(_, v)| v).find(|version| {
             let command = format!("{registry}/{name}@{version}");
             self.would_install(&command, true, asking)
@@ -279,12 +334,7 @@ impl Ferro {
         }
         ways.push(self.removal(name)?);
         if newer.is_empty() && older.is_empty() {
-            let mut others = self.others(package)?.into_iter();
-            let command = |other: &String| format!("{other}/{name}");
-            if let Some(other) = others.find(|o| self.would_install(&command(o), true, asking)) {
-                let instead = from_another("--force ", &[command(&other)], &format!("`{other}`"));
-                ways.push(format!("{unpin}{instead}"));
-            }
+            ways.extend(from_other(self.others(package)?));
         }
         let ways = ways.join(", ");
         let why = match newer.first() {

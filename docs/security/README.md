@@ -289,9 +289,15 @@ does not:
   fail: nothing shows it but the age of the signature, which `ferro update` says, until it
   expires and the registry is left out. Sign for a short time (`--days`) if this matters.
   A registry without a key has none of this protection.
-- **It is known once the registry was refreshed.** Nothing is asked for in the background. A
-  registry that expired is no longer installed from, but what it had withdrawn stays
-  withdrawn. One that was removed (`tap remove`) says nothing any more of what came from it.
+- **It is known once the registry was refreshed.** Nothing is asked for in the background.
+- **It is not forgotten with its registry.** FERRO records what a signed registry withdrew
+  each time its signature is checked. When its files no longer verify (changed, expired, put
+  back as they were before), are missing, or once it is removed (`tap remove`), the versions
+  that came from it stay withdrawn, for `switch`, `rollback` and the formulas FERRO kept too,
+  until the registry says something else under a valid signature. A registry that was removed
+  has no effect on the packages of the others. The withdrawals of a registry without a
+  signature are not recorded: they count while it is there and has them. If you add a
+  registry without a key under the name of a signed one, what that one withdrew is forgotten.
 - **It is about registries.** A formula file, a portable bundle opened where the registry is
   not there, and a copy under another registry name are not concerned.
 
