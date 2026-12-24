@@ -172,12 +172,33 @@ enum Failure {
     Stopped,
 }
 
+/// Runs the requests. A name that is looked up is awaited by a thread of the system, which
+/// nothing interrupts: it is left there, instead of being waited for at the end.
+#[derive(Debug)]
+struct Runtime(Option<tokio::runtime::Runtime>);
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+impl std::ops::Deref for Runtime {
+    type Target = tokio::runtime::Runtime;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("it goes when this is dropped")
+    }
+}
+
 #[derive(Debug)]
 pub struct Downloader {
     client: reqwest::Client,
     /// Follows no redirection: for what is sent, not only asked for.
     direct: reqwest::Client,
-    runtime: tokio::runtime::Runtime,
+    runtime: Runtime,
     retries: u32,
     /// The pause before the second attempt; doubled before each of the next ones.
     backoff: Duration,
@@ -216,7 +237,7 @@ impl Downloader {
         Ok(Downloader {
             client: client(redirects)?,
             direct: client(reqwest::redirect::Policy::none())?,
-            runtime,
+            runtime: Runtime(Some(runtime)),
             retries: options.retries,
             backoff: Duration::from_millis(500),
             stop: Stop::default(),
@@ -882,6 +903,21 @@ mod tests {
         let again = again.download(&url, &destination, &mut |_, _| {});
         assert!(matches!(again, Err(DownloadError::Stopped)));
         assert_eq!(server.hits("/tool.tar.gz"), 2);
+    }
+
+    #[test]
+    fn its_end_does_not_wait_for_a_name_that_is_looked_up() {
+        let downloader = downloader(0);
+        let (begun, answered) = std::sync::mpsc::channel();
+        // As the system does, when the server of names does not answer.
+        downloader.runtime.spawn_blocking(move || {
+            begun.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(20));
+        });
+        answered.recv().unwrap();
+        let start = std::time::Instant::now();
+        drop(downloader);
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
