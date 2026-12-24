@@ -222,12 +222,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 29],
+    pub roadmap: [(&'static str, &'static str, &'static str); 30],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 43],
+    pub history_list: [(&'static str, &'static str); 44],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -563,7 +563,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Stay up to date",
-                "ferro update refreshes the official catalog, signed by FERRO's CI, and the registries you added; it says what changed: new versions, withdrawn ones, new keys. ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro pin holds a package at its version, ferro unpin releases it.",
+                "ferro update refreshes the official catalog, signed by FERRO's CI, and the registries you added; it says what changed: new versions, withdrawn ones, new keys. ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro outdated also names what is on its way out, why and until when; FERRO removes nothing by itself. ferro pin holds a package at its version, ferro unpin releases it.",
             ),
             (
                 "Build from source",
@@ -972,6 +972,11 @@ pub const EN: Texts = Texts {
             "Done",
             "A registry is checked by one command before it is published, and can withdraw a version that proves dangerous. Several maintainers who must agree will come with the second one.",
         ),
+        (
+            "41 · Package health",
+            "First part done",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. The projects of the official packages come next.",
+        ),
     ],
     platforms: Head {
         label: "Platforms",
@@ -1136,6 +1141,10 @@ pub const EN: Texts = Texts {
         (
             "0.45",
             "Registries: ferro formula check says whether one can be published, and tries its packages isolated; a dangerous version can be withdrawn, and those who have it are told what to run; ferro formula bump brings a whole directory up to date.",
+        ),
+        (
+            "0.46",
+            "Packages on their way out: what Homebrew deprecates, disables or no longer publishes is told by info, search, install, outdated, upgrade, update and doctor.",
         ),
     ],
     faq: Head {
@@ -1948,7 +1957,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Rester à jour",
-                "ferro update rafraîchit le catalogue officiel, signé par la CI de FERRO, et les registres que vous avez ajoutés ; il dit ce qui a changé : nouvelles versions, versions retirées, nouvelles clés. ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
+                "ferro update rafraîchit le catalogue officiel, signé par la CI de FERRO, et les registres que vous avez ajoutés ; il dit ce qui a changé : nouvelles versions, versions retirées, nouvelles clés. ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro outdated nomme aussi ce qui est sur le départ, pourquoi et jusqu'à quand ; FERRO ne supprime rien de lui-même. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
             ),
             (
                 "Compiler depuis les sources",
@@ -2360,6 +2369,11 @@ pub const FR: Texts = Texts {
             "Fait",
             "Un registre se vérifie en une commande avant d'être publié, et peut retirer une version qui se révèle dangereuse. Plusieurs responsables qui doivent être d'accord viendront avec le deuxième.",
         ),
+        (
+            "41 · Santé des paquets",
+            "Première partie faite",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. Les projets des paquets officiels viendront ensuite.",
+        ),
     ],
     platforms: Head {
         label: "Plateformes",
@@ -2533,6 +2547,10 @@ pub const FR: Texts = Texts {
         (
             "0.45",
             "Registres : ferro formula check dit si l'un d'eux peut être publié, et essaie ses paquets isolés ; une version dangereuse peut être retirée, et ceux qui l'ont apprennent quelle commande lancer ; ferro formula bump met à jour tout un dossier.",
+        ),
+        (
+            "0.46",
+            "Les paquets sur le départ : ce que Homebrew déprécie, désactive ou ne publie plus est dit par info, search, install, outdated, upgrade, update et doctor.",
         ),
     ],
     faq: Head {
@@ -3341,7 +3359,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Mantenerse al día",
-                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste; dice qué ha cambiado: versiones nuevas, versiones retiradas, claves nuevas. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
+                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste; dice qué ha cambiado: versiones nuevas, versiones retiradas, claves nuevas. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro outdated nombra también lo que está de salida, por qué y hasta cuándo; FERRO no quita nada por sí mismo. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
             ),
             (
                 "Compilar desde el código fuente",
@@ -3750,6 +3768,11 @@ pub const ES: Texts = Texts {
             "Hecho",
             "Un registro se comprueba con un comando antes de publicarlo, y puede retirar una versión que resulta peligrosa. Varios responsables que deban estar de acuerdo llegarán con el segundo.",
         ),
+        (
+            "41 · Salud de los paquetes",
+            "Primera parte hecha",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. Los proyectos de los paquetes oficiales vendrán después.",
+        ),
     ],
     platforms: Head {
         label: "Plataformas",
@@ -3920,6 +3943,10 @@ pub const ES: Texts = Texts {
         (
             "0.45",
             "Registros: ferro formula check dice si uno se puede publicar, y prueba sus paquetes aislados; una versión peligrosa se puede retirar, y quienes la tienen saben qué comando ejecutar; ferro formula bump actualiza una carpeta entera.",
+        ),
+        (
+            "0.46",
+            "Los paquetes de salida: lo que Homebrew declara obsoleto, desactiva o deja de publicar lo dicen info, search, install, outdated, upgrade, update y doctor.",
         ),
     ],
     faq: Head {
