@@ -429,7 +429,8 @@ FERRO's packages, and its text ends with the packages of Homebrew that break the
 `--json` does not have them: `policy test --json` does).
 `clear` goes back to the default rules. A refusal always says which rule refused, and the
 file it is in. The file is kept as it was written, comments included: they are the place for
-the reason of a rule. Both commands leave a line in `ferro history`.
+the reason of a rule. When `policy.toml` is a link, `apply` writes the file it leads to, and
+`clear` removes the link alone. Both commands leave a line in `ferro history`.
 
 **How a package is named**: by its name, or by its registry and its name (`homebrew/ffmpeg`,
 `company/tool`). A `*` at the end is for all that starts so: `lib*`, `company/*`. Denied, a

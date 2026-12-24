@@ -690,7 +690,9 @@ impl Ferro {
         let file = self.policy_file();
         // What is in force is what is written.
         let written = Policy::parse(&policy.text, &file.display().to_string())?;
-        write_atomically(&file, &policy.text)?;
+        // A link to a file that several homes share, or that is kept elsewhere, stays one.
+        let real = std::fs::canonicalize(&file);
+        write_atomically(real.as_deref().unwrap_or(&file), &policy.text)?;
         self.policy = written;
         self.policy_problem = None;
         self.policy_changed("policy-apply", Some(&format!("from {}", policy.origin)));

@@ -189,6 +189,28 @@ fn a_policy_that_cannot_be_read_stops_only_what_installs() {
     world.ok(&["install", "other"]);
 }
 
+/// Several homes can share one file, kept with the settings of their owner.
+#[test]
+fn a_policy_that_is_a_link_stays_one() {
+    let world = World::new();
+    let settings = world.dir.path().join("settings");
+    std::fs::create_dir(&settings).unwrap();
+    let shared = settings.join("team.toml");
+    std::fs::write(&shared, "# old\n").unwrap();
+    std::fs::write(settings.join("team.tmp"), "mine").unwrap();
+    std::os::unix::fs::symlink("../settings/team.toml", world.policy()).unwrap();
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+    let link = std::fs::read_link(world.policy()).unwrap();
+    assert_eq!(link, Path::new("../settings/team.toml"));
+    let read = |file: &Path| std::fs::read_to_string(file).unwrap();
+    assert_eq!(read(&shared), read(&rules));
+    // Nothing of its owner's beside it is touched, nor anything left there.
+    assert_eq!(read(&settings.join("team.tmp")), "mine");
+    assert_eq!(std::fs::read_dir(&settings).unwrap().count(), 2);
+}
+
 #[test]
 fn a_file_to_check_must_be_a_policy() {
     let world = World::new();
@@ -228,7 +250,7 @@ fn a_policy_is_kept_as_it_was_written() {
     // What cannot be written whole leaves the one that is there.
     let other = world.dir.path().join("other.toml");
     std::fs::write(&other, "# None.\n").unwrap();
-    let aside = world.policy().with_extension("tmp");
+    let aside = world.policy().with_file_name(".policy.toml.ferro.tmp");
     std::fs::create_dir(&aside).unwrap();
     world.fails(&["policy", "apply", other.to_str().unwrap()]);
     assert_eq!(std::fs::read_to_string(world.policy()).unwrap(), rules);
