@@ -401,8 +401,22 @@ fn own(
             }
         }
         Command::List {
+            released: true,
+            dependencies,
+            ..
+        } => {
+            let list = ferro.released(*dependencies)?;
+            if out.json {
+                out.json(&list.packages);
+            } else {
+                out.released(&list);
+                withdrawn::warn(out, &ferro.withdrawn()?);
+            }
+        }
+        Command::List {
             versions,
             dependencies,
+            released: false,
         } => {
             let packages = ferro.list()?;
             let withdrawn = ferro.withdrawn()?;

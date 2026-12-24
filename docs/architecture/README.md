@@ -8,7 +8,7 @@ understood, tested and replaced on its own.
 | Crate | Responsibility |
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
-| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock; which installed packages are on their way out (`health`); what the projects of a registry say of themselves (`bumphealth`) |
+| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock; which installed packages are on their way out (`health`); what the projects of a registry say of themselves (`bumphealth`), and the day of what is installed (`released`) |
 | `ferro-brew` | The packages of Homebrew: its signed catalog, its prefix (receipts, links, versions kept), paths rewritten in programs (ELF, Mach-O), the steps after an installation, services, Brewfiles, a Homebrew found, put aside and put back; what its catalog deprecates or disables, and the state of what replaces it (`leaving`) |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records, why a package is on its way out (`retired`) |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |

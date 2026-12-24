@@ -10,6 +10,7 @@ ferro uninstall fd            # remove one
 ferro install wget            # one of Homebrew, with all it needs (see Homebrew)
 ferro brew status             # the Homebrew of this machine, and how to take over from it
 ferro list                    # what is installed
+ferro list --released         # the same by day of release, the oldest first
 ferro info jq                 # what is known about a package
 ferro search grep             # find packages
 ferro outdated                # what has a newer version
@@ -192,6 +193,32 @@ administrator if it needs to, without asking.
 One name per line. `--versions` adds the versions, `--dependencies` what each package
 needs and which ones were installed as dependencies. What was
 [withdrawn](#withdrawn-versions) is told on standard error.
+
+`--released` gives the day each installed version was published, of the packages you asked for by
+name, the oldest first; `--dependencies` adds the others.
+
+```
+2022-04-26    mkcert 1.4.4
+2026-12-08    go 1.27.5 (the day of its file)
+not known     jq 1.8.2  (homebrew)
+not known     tool 1.8.1
+```
+
+The day is the one that the registry of the package knows of [its
+project](#what-the-projects-say-of-themselves), as in the row `Last release` of `info`; nobody is
+asked. It is `not known`:
+
+- for another version than the latest of the project, or one that the registry no longer has;
+- when the registry does not say what the projects of its packages answered;
+- for the packages of Homebrew, which publishes no day of release.
+
+Applications are left out, and counted: no day is published for them. A day says when, not whether
+a project is looked after: a finished tool has no reason to change. FERRO calls nothing old, and no
+other command uses that day.
+
+With `--json`, each package has `name`, `version`, `source` (its registry, or `homebrew`),
+`released` and `by` (`release`, or `file` when the day is that of its file); both are `null` when the
+day is not known.
 
 ## `ferro info <package>`
 
@@ -1752,8 +1779,9 @@ another program, which is for you to choose.
 
 What is not said, and why:
 
-- the age of a package, or that a project is abandoned: a finished tool has no reason to
-  change, and only what is published counts;
+- that a package is old, or its project abandoned: a finished tool has no reason to change, and
+  only what is published counts. [`ferro list --released`](#ferro-list) gives days, without
+  judging them;
 - that the project of a package of FERRO's registries is archived or gone: only those who look
   after the registry are [told](#what-the-projects-say-of-themselves), for now. `ferro info` gives
   its latest release. A version that a registry takes back is [withdrawn](#withdrawn-versions);
@@ -2040,8 +2068,8 @@ ferro formula bump --health my-registry
 No formula changes. The project of each package of the registry is asked when its latest release
 was published, whether it is archived, whether it answers under another name, and whether it is
 still there. The answers are written in `my-registry/formulas/PROJECTS.health`
-([what it holds](../formulas/README.md#what-the-projects-say)), for `ferro info`; it is signed with
-the registry.
+([what it holds](../formulas/README.md#what-the-projects-say)), for `ferro info` and `ferro list
+--released`; it is signed with the registry.
 
 ```
 ✓ go           1.27.5 on 2026-12-08 (the day of its file)

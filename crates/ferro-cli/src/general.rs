@@ -174,9 +174,12 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             })
         }
+        // One list of all of them, by day.
+        Command::List { released: true, .. } => Ok(None),
         Command::List {
             versions,
             dependencies,
+            released: false,
         } => {
             let packages = adopted(ferro)?;
             let casks = match ferro.brew_adopted()? {

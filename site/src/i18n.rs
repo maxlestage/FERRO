@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 45],
+    pub history_list: [(&'static str, &'static str); 46],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -563,7 +563,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Stay up to date",
-                "ferro update refreshes the official catalog, signed by FERRO's CI, and the registries you added; it says what changed: new versions, withdrawn ones, new keys. ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro outdated also names what is on its way out, why and until when; FERRO removes nothing by itself. ferro pin holds a package at its version, ferro unpin releases it.",
+                "ferro update refreshes the official catalog, signed by FERRO's CI, and the registries you added; it says what changed: new versions, withdrawn ones, new keys. ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro outdated also names what is on its way out, why and until when; FERRO removes nothing by itself. ferro list --released gives the day the installed versions were published, when it is known. ferro pin holds a package at its version, ferro unpin releases it.",
             ),
             (
                 "Build from source",
@@ -975,7 +975,7 @@ pub const EN: Texts = Texts {
         (
             "41 · Package health",
             "First part done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day. Projects that are archived or gone come next.",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Projects that are archived or gone come next.",
         ),
     ],
     platforms: Head {
@@ -1149,6 +1149,10 @@ pub const EN: Texts = Texts {
         (
             "0.47",
             "The latest release of each project: ferro info gives it with its day, for the packages of a registry that has asked their projects. ferro formula bump --health asks them, and tells whoever looks after the registry which ones are archived, moved or gone.",
+        ),
+        (
+            "0.48",
+            "The day of what is installed: ferro list --released puts the packages in the order of the day their version was published, the oldest first. It says when, not whether a project is looked after: a finished tool has no reason to change. What is not known is said.",
         ),
     ],
     faq: Head {
@@ -1961,7 +1965,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Rester à jour",
-                "ferro update rafraîchit le catalogue officiel, signé par la CI de FERRO, et les registres que vous avez ajoutés ; il dit ce qui a changé : nouvelles versions, versions retirées, nouvelles clés. ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro outdated nomme aussi ce qui est sur le départ, pourquoi et jusqu'à quand ; FERRO ne supprime rien de lui-même. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
+                "ferro update rafraîchit le catalogue officiel, signé par la CI de FERRO, et les registres que vous avez ajoutés ; il dit ce qui a changé : nouvelles versions, versions retirées, nouvelles clés. ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro outdated nomme aussi ce qui est sur le départ, pourquoi et jusqu'à quand ; FERRO ne supprime rien de lui-même. ferro list --released donne le jour où les versions installées ont été publiées, quand il est connu. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
             ),
             (
                 "Compiler depuis les sources",
@@ -2376,7 +2380,7 @@ pub const FR: Texts = Texts {
         (
             "41 · Santé des paquets",
             "Première partie faite",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour. Les projets archivés ou disparus viendront ensuite.",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Les projets archivés ou disparus viendront ensuite.",
         ),
     ],
     platforms: Head {
@@ -2559,6 +2563,10 @@ pub const FR: Texts = Texts {
         (
             "0.47",
             "La dernière version de chaque projet : ferro info la donne avec son jour, pour les paquets d'un registre qui a interrogé leurs projets. ferro formula bump --health les interroge, et dit à qui s'occupe du registre lesquels sont archivés, déplacés ou introuvables.",
+        ),
+        (
+            "0.48",
+            "Le jour de ce qui est installé : ferro list --released range les paquets selon le jour où leur version a été publiée, du plus ancien au plus récent. Il dit quand, pas si un projet est suivi : un outil terminé n'a aucune raison de changer. Ce qui n'est pas connu est dit.",
         ),
     ],
     faq: Head {
@@ -3367,7 +3375,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Mantenerse al día",
-                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste; dice qué ha cambiado: versiones nuevas, versiones retiradas, claves nuevas. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro outdated nombra también lo que va a desaparecer, por qué y hasta cuándo; FERRO no quita nada por sí mismo. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
+                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste; dice qué ha cambiado: versiones nuevas, versiones retiradas, claves nuevas. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro outdated nombra también lo que va a desaparecer, por qué y hasta cuándo; FERRO no quita nada por sí mismo. ferro list --released da el día en que se publicaron las versiones instaladas, cuando se conoce. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
             ),
             (
                 "Compilar desde el código fuente",
@@ -3779,7 +3787,7 @@ pub const ES: Texts = Texts {
         (
             "41 · Salud de los paquetes",
             "Primera parte hecha",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día. Los proyectos archivados o desaparecidos vendrán después.",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Los proyectos archivados o desaparecidos vendrán después.",
         ),
     ],
     platforms: Head {
@@ -3959,6 +3967,10 @@ pub const ES: Texts = Texts {
         (
             "0.47",
             "La última versión de cada proyecto: ferro info la da con su día, para los paquetes de un registro que ha preguntado a sus proyectos. ferro formula bump --health les pregunta, y dice a quien cuida del registro cuáles están archivados, se han movido o ya no se encuentran.",
+        ),
+        (
+            "0.48",
+            "El día de lo que está instalado: ferro list --released ordena los paquetes por el día en que se publicó su versión, del más antiguo al más reciente. Dice cuándo, no si un proyecto está atendido: una herramienta terminada no tiene por qué cambiar. Lo que no se sabe se dice.",
         ),
     ],
     faq: Head {

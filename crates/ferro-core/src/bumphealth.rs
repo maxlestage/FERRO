@@ -393,6 +393,14 @@ impl ProjectLook {
     }
 }
 
+/// Whether a registry and a project speak of one version, each in its own way.
+pub(crate) fn same_version(ours: &str, theirs: &str) -> bool {
+    match (parse_version(ours), parse_version(theirs)) {
+        (Ok(ours), Ok(theirs)) => ours == theirs,
+        _ => ours == theirs,
+    }
+}
+
 impl Ferro {
     /// What `registry` knows of the latest release of the project of `formula`. Nothing is
     /// asked.
@@ -413,10 +421,6 @@ impl Ferro {
         let own = all.filter(|(of, f)| *of == registry && f.package.name == formula.package.name);
         let versions = own.map(|(_, formula)| formula.package.version.as_str());
         let has = versions.max_by_key(|version| parse_version(version).ok());
-        let same = |has: &&str| match (parse_version(has), parse_version(&release.version)) {
-            (Ok(has), Ok(latest)) => has == latest,
-            _ => *has == release.version,
-        };
         Some(LastRelease {
             version: release.version.clone(),
             on: release.on.clone(),
@@ -424,7 +428,9 @@ impl Ferro {
             from: from.to_owned(),
             which: vendor.and_then(|vendor| vendor.which),
             checked: projects.checked(project).to_owned(),
-            registry_has: has.filter(|has| !same(has)).map(str::to_owned),
+            registry_has: has
+                .filter(|has| !same_version(has, &release.version))
+                .map(str::to_owned),
         })
     }
 

@@ -6,8 +6,9 @@ use std::io::{IsTerminal, Write};
 use ferro_config::{Color, Config};
 use ferro_core::{
     Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, LastRelease, Left, Official,
-    Outdated, Plan, Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status,
-    Step, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified, WithdrawnPackage,
+    Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
+    SignatureStatus, Status, Step, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
+    WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -936,7 +937,38 @@ impl Output {
             self.line(line.trim_end());
         }
         if packages.is_empty() {
-            self.hint("No package is installed yet: try `ferro install ripgrep`.");
+            self.hint(NONE_YET);
+        }
+    }
+
+    /// The day of each package: a line for each, then what a day says and does not say.
+    pub fn released(&self, list: &ReleasedList) {
+        for package in &list.packages {
+            let day = package.released.as_deref().unwrap_or("not known");
+            let mut line = format!("{day:<10}    {} {}", package.name, package.version);
+            if package.by == Some("file") {
+                line.push_str(FILE_DAY);
+            }
+            if package.source == "homebrew" {
+                line.push_str("  (homebrew)");
+            }
+            self.line(&line);
+        }
+        if list.packages.is_empty() && list.dependencies > 0 {
+            self.hint("No package was asked for by name: `--dependencies` shows the others.");
+        } else if list.packages.is_empty() && list.applications == 0 {
+            self.hint(NONE_YET);
+        }
+        if list.packages.iter().any(|p| p.released.is_some()) {
+            self.hint(
+                "A day says when, not whether a project is looked after: a finished tool has no reason to change.",
+            );
+        }
+        if list.applications > 0 {
+            self.hint(&format!(
+                "{} application(s) left out: no day is published for them.",
+                list.applications
+            ));
         }
     }
 
@@ -1673,7 +1705,7 @@ pub fn info_json(info: &Info) -> serde_json::Value {
 fn last_release(release: &LastRelease) -> String {
     let mut text = format!("{} on {}", release.version, release.on);
     if release.by == "file" {
-        text.push_str(" (the day of its file)");
+        text.push_str(FILE_DAY);
     }
     let which = release.which.map(|which| format!("{which} "));
     let which = which.unwrap_or_default();
@@ -1686,6 +1718,11 @@ fn last_release(release: &LastRelease) -> String {
     }
     text
 }
+
+/// After a day that is not that of a release.
+const FILE_DAY: &str = " (the day of its file)";
+
+const NONE_YET: &str = "No package is installed yet: try `ferro install ripgrep`.";
 
 /// When there is no newer version, and there will be none for some.
 pub const NOTHING_NEWER: &str = "Nothing to upgrade.";

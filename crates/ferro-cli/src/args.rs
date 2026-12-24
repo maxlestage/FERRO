@@ -166,6 +166,10 @@ pub enum Command {
         /// Show what each package needs, and which were installed as dependencies
         #[arg(long)]
         dependencies: bool,
+        /// Show the day each version was published, the oldest first, of the packages asked
+        /// for by name (with --dependencies: of all)
+        #[arg(long)]
+        released: bool,
     },
     /// Show what is known about a package
     Info {
