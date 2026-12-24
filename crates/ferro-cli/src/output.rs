@@ -324,7 +324,8 @@ impl Output {
         )
     }
 
-    pub fn upgraded(&self, upgraded: &[InstalledPackage], plan: &Plan) {
+    /// `over`: some of Homebrew's get nothing newer any more, which is told after.
+    pub fn upgraded(&self, upgraded: &[InstalledPackage], plan: &Plan, over: bool) {
         for package in upgraded {
             let step = plan
                 .steps
@@ -338,7 +339,7 @@ impl Output {
         }
         if upgraded.is_empty() {
             // What is left out was told just before.
-            self.note(match plan.notes.is_empty() {
+            self.note(match plan.notes.is_empty() && !over {
                 true => up_to_date(&plan.withdrawn, &plan.unfollowed),
                 false => NOTHING_NEWER,
             });

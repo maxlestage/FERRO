@@ -465,7 +465,9 @@ fn own(
             if out.json {
                 out.json(&output::plan_json(&plan, &upgraded));
             } else {
-                out.upgraded(&upgraded, &plan);
+                let over =
+                    upgraded.is_empty() && packages.is_empty() && brew::gets_nothing_newer(ferro);
+                out.upgraded(&upgraded, &plan, over);
             }
         }
         Command::Brew { kind, command } => return brew::run(ferro, command, kind, out),

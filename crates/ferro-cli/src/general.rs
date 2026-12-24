@@ -136,7 +136,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                     }
                 }
                 if theirs.is_empty() {
-                    brew::say_over(ferro, out)?;
+                    brew::say_over(ferro, out);
                     brew::say_not_followed(ferro, out)?;
                 }
                 Ok(())
@@ -261,7 +261,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             }
             let outdated = ferro.brew_outdated()?;
             let casks = ferro.cask_outdated(false)?;
-            let leaving = ferro.on_their_way_out()?;
+            // Only told: without it, the rest is answered all the same.
+            let leaving = ferro.on_their_way_out().unwrap_or_default();
             brew::say_not_followed(ferro, out)?;
             let none = outdated.is_empty() && casks.is_empty();
             if none && leaving.is_empty() {
@@ -367,7 +368,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 brew::run(ferro, &BrewCommand::Update, &BrewKind::default(), out).map(drop)?;
                 // Said at each refresh, as what was withdrawn.
                 if !out.json {
-                    let leaving = ferro.on_their_way_out()?.len();
+                    let leaving = ferro.on_their_way_out().unwrap_or_default().len();
                     if leaving > 0 {
                         out.line(&format!(
                             "{leaving} installed package(s) are on their way out: `ferro outdated` says why and until when."

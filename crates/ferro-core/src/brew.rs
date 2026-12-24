@@ -30,7 +30,8 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
-use crate::graph::Names;
+use crate::graph::{Kind, Names};
+use crate::health;
 use crate::maintain::Left;
 use crate::{Error, Ferro};
 
@@ -104,6 +105,9 @@ pub struct BrewInfo {
     pub closure: Vec<String>,
     /// Why it is on its way out, if it is, and the day of the catalog that says it.
     pub retired: Option<(Retirement, String)>,
+    /// The one of this name that is installed comes from another source: it is another
+    /// package, of which the catalog says nothing.
+    pub elsewhere: bool,
 }
 
 /// What a thread that prepares packages says.
@@ -389,9 +393,13 @@ impl Ferro {
         let refusal = plan::refusal(&formula, &Self::brew_system(&place, &index, &today)?);
         let closure = index.closure(std::slice::from_ref(&formula.name))?;
         let retired = leaving::formula(&index, &formula, &today);
+        let installed = place.prefix.installed(&formula.name);
         Ok(BrewInfo {
             retired: retired.map(|retired| (retired, made_on(&index))),
-            installed: place.prefix.installed(&formula.name),
+            elsewhere: installed.as_ref().is_some_and(|here| {
+                !health::is_homebrews(health::source(here).as_deref(), Kind::Package)
+            }),
+            installed,
             refusal: refusal.map(|r| r.to_string()),
             closure: closure
                 .into_iter()
@@ -503,7 +511,8 @@ impl Ferro {
         let index = self.brew_index()?;
         let mut plan = self.brew_plan_with(&index, names, mode)?;
         if mode == Mode::Upgrade {
-            self.brew_over(&index, &mut plan)?;
+            // Only told: a plan is made without it.
+            let _ = self.brew_over(&index, &mut plan);
         }
         Ok(plan)
     }
@@ -523,14 +532,15 @@ impl Ferro {
             return Ok(());
         }
         let place = self.brew_place()?;
-        // What comes from another source, or a file, is another package.
-        over.retain(|name| {
-            let here = place.prefix.installed(name);
-            here.is_some_and(|here| plan::is_published(&here))
-        });
         let held = Self::brew_system(&place, index, &today)?.held;
         for name in over {
-            if let Some(why) = held.get(&name) {
+            // The name it has here can still be a former one.
+            let former = plan.renames.iter().find(|(_, now)| *now == name);
+            let here = former.map_or(&name, |(former, _)| former);
+            // What comes from another source, or a file, is another package.
+            let installed = place.prefix.installed(here);
+            let ours = installed.is_some_and(|here| plan::is_published(&here));
+            if let Some(why) = held.get(here).filter(|_| ours) {
                 plan.warnings.push(format!("{name} stays as it is: {why}"));
                 plan.over.push(name);
             }

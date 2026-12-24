@@ -9,15 +9,15 @@ use ferro_core::homebrew::plan::{Mode, Plan};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
-    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOptions,
-    CaskOutdated, Error, Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
+    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOutdated, Error,
+    Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
 };
 use serde_json::{Value, json};
 
 use crate::args::{BrewBundleCommand, BrewCommand, BrewKind, BrewServicesCommand, CaskArgs};
 use crate::brewjson;
 use crate::cask;
-use crate::output::Output;
+use crate::output::{NOTHING_NEWER, Output};
 
 /// The options of `brew` that are commands (`brew --prefix jq`), as commands of ours.
 pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
@@ -549,7 +549,8 @@ pub fn install(
         _ => cask::split(ferro, names, kind)?,
     };
     let mut said = json!({});
-    if !packages.is_empty() || (all && !kind.cask) {
+    let any = !packages.is_empty() || (all && !kind.cask);
+    if any {
         let plan = ferro.brew_plan(&packages, mode)?;
         show_plan(ferro, &plan, asked.dry_run, out)?;
         let done = if asked.dry_run {
@@ -558,23 +559,20 @@ pub fn install(
             ferro.brew_install(&plan, asked.force, out)?
         };
         if !asked.dry_run && !out.json {
-            show_done(&done, mode, out);
+            // The same words as `ferro outdated`.
+            let over = done.is_empty()
+                && mode == Mode::Upgrade
+                && match all {
+                    true => gets_nothing_newer(ferro),
+                    false => !plan.over.is_empty(),
+                };
+            show_done(&done, mode, over, out);
             show_path(ferro, &done, out)?;
         }
         said = plan_json(&plan, &done);
     }
     if !casks.is_empty() || (all && !kind.formula && !ferro.cask_list()?.is_empty()) {
-        let options = CaskOptions {
-            adopt: asked.adopt,
-            greedy: asked.greedy,
-            places: asked
-                .appdir
-                .iter()
-                .map(|path| ("appdir".to_owned(), path.clone()))
-                .collect(),
-            ..CaskOptions::default()
-        };
-        said["casks"] = cask::install(ferro, &casks, mode, asked.dry_run, asked.yes, options, out)?;
+        said["casks"] = cask::install(ferro, &casks, mode, asked, !any, out)?;
     }
     if out.json {
         out.json(&said);
@@ -700,7 +698,8 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Res
     Ok(())
 }
 
-fn show_done(done: &[BrewDone], mode: Mode, out: &Output) {
+/// `over`: some get nothing newer any more.
+fn show_done(done: &[BrewDone], mode: Mode, over: bool, out: &Output) {
     for package in done {
         let mut detail = match &package.replaces {
             Some(old) => format!("{old} → {}", package.version),
@@ -723,6 +722,7 @@ fn show_done(done: &[BrewDone], mode: Mode, out: &Output) {
         }
     }
     match (done.len(), mode) {
+        (0, Mode::Upgrade) if over => out.note(NOTHING_NEWER),
         (0, Mode::Upgrade) => out.note("Everything is up to date."),
         (0, _) => {}
         (n, Mode::Upgrade) => out.summary(n, "upgraded or installed"),
@@ -1097,9 +1097,16 @@ pub fn outdated_json(
     rows.chain(casks_rows).chain(over).collect()
 }
 
-/// `ferro upgrade`: those that get nothing newer any more, unless the plan named them.
-pub fn say_over(ferro: &Ferro, out: &Output) -> Result<(), Error> {
-    let over = ferro.over()?;
+/// Whether something installed gets nothing newer from Homebrew any more.
+pub fn gets_nothing_newer(ferro: &Ferro) -> bool {
+    let leaving = ferro.on_their_way_out().unwrap_or_default();
+    leaving.iter().any(|package| package.retired.is_over())
+}
+
+/// `ferro upgrade`: those that get nothing newer any more, unless the plan named them. The
+/// upgrade is done: that this cannot be known is not a failure.
+pub fn say_over(ferro: &Ferro, out: &Output) {
+    let over = ferro.over().unwrap_or_default();
     if !over.is_empty() {
         let get = match over.len() {
             1 => "1 package gets".to_owned(),
@@ -1110,7 +1117,6 @@ pub fn say_over(ferro: &Ferro, out: &Output) -> Result<(), Error> {
             over.join(", ")
         ));
     }
-    Ok(())
 }
 
 pub fn info_json(info: &BrewInfo) -> Value {
@@ -1135,14 +1141,23 @@ pub fn with_retired(mut said: Value, retired: Option<&(Retirement, String)>) -> 
 }
 
 /// The row `State` of `ferro info`: empty when there is nothing to say, or when the refusal
-/// to install it says it already.
-pub fn state_row(retired: Option<&(Retirement, String)>, refusal: Option<&str>) -> String {
+/// to install it says it already. `elsewhere`: what is installed under this `name` is
+/// another package, and the row must not be read as if it were about that one.
+pub fn state_row(
+    name: &str,
+    retired: Option<&(Retirement, String)>,
+    refusal: Option<&str>,
+    elsewhere: bool,
+) -> String {
     match retired {
         Some((retired, _))
             if retired.state == RetiredState::Deprecated
                 || refusal.is_none_or(|refusal| !refusal.contains(&retired.because)) =>
         {
-            retired.to_string()
+            match elsewhere {
+                true => format!("Homebrew's own {name}: {retired}"),
+                false => retired.to_string(),
+            }
         }
         _ => String::new(),
     }
@@ -1183,7 +1198,13 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
         None => row("Installed", "no"),
     }
     let refusal = info.refusal.as_deref();
-    row("State", &state_row(info.retired.as_ref(), refusal));
+    let state = state_row(
+        &formula.name,
+        info.retired.as_ref(),
+        refusal,
+        info.elsewhere,
+    );
+    row("State", &state);
     if let Some(refusal) = refusal {
         out.warning(refusal);
     }
@@ -1370,7 +1391,7 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
         out.json(&json!({ "prefix": setup.prefix, "changed": true, "installed": done }));
         return Ok(ExitCode::SUCCESS);
     }
-    show_done(&done, Mode::Install, out);
+    show_done(&done, Mode::Install, false, out);
     out.done(
         "homebrew",
         &format!("the packages go to {}", setup.prefix.display()),
@@ -1499,7 +1520,7 @@ fn bundle(
     show_plan(ferro, &plan, false, out)?;
     let done = ferro.brew_install(&plan, false, out)?;
     if !out.json {
-        show_done(&done, Mode::Install, out);
+        show_done(&done, Mode::Install, false, out);
     }
     let casks = cask::bundle(ferro, &needs, options.yes, out)?;
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();

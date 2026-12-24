@@ -399,3 +399,64 @@ fn a_damaged_catalog_costs_only_what_cannot_be_read() {
         .unwrap();
     assert_eq!(told(&ferro), [expected("homebrew/over", Vec::new())]);
 }
+
+#[test]
+fn a_disabled_package_stays_under_its_former_name_too() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let over = BrewFormula {
+        disabled: since("2026-01-05", None),
+        ..world.formula("now", "1", &[])
+    };
+    publish(&ferro, vec![over], &[("before", "now")]);
+    world.keg("before", "1", &[], json!({}));
+    let plan = ferro.brew_plan(&owned(&["before"]), Mode::Upgrade).unwrap();
+    assert_eq!(plan.over, ["now"]);
+    let expected = "now stays as it is: disabled by Homebrew: is no longer maintained";
+    assert!(plan.warnings.contains(&expected.to_owned()), "{plan:?}");
+}
+
+#[test]
+fn a_disabled_application_that_is_named_stays_as_it_is() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let over = |token: &str| CaskEntry {
+        disabled: since("2026-01-05", Some("font-good")),
+        ..font(token, "1", &[], &[])
+    };
+    let catalog = Catalog {
+        casks: vec![
+            over("font-over"),
+            over("font-private"),
+            font("font-good", "1", &[], &[]),
+        ],
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog);
+    let elsewhere = json!({ "source": { "tap": "someone/tap" }, "time": 1_000 });
+    world.room("font-over", "1", old_receipt());
+    world.room("font-good", "1", old_receipt());
+    world.room("font-private", "1", Some(elsewhere));
+    let plan = |mode: Mode| {
+        let names = owned(&["font-over", "font-good", "font-private"]);
+        ferro
+            .cask_plan(&names, mode, &CaskOptions::default())
+            .unwrap()
+    };
+    let upgrade = plan(Mode::Upgrade);
+    assert!(upgrade.steps.is_empty());
+    assert_eq!(
+        (upgrade.already.len(), upgrade.over.as_slice()),
+        (3, &["font-over".to_owned()][..])
+    );
+    assert_eq!(
+        upgrade.warnings,
+        [
+            "font-over stays as it is: disabled by Homebrew: is no longer maintained; replaced by \
+          `font-good`"
+        ]
+    );
+    // To have it is no question of upgrading it.
+    let install = plan(Mode::Install);
+    assert!(install.over.is_empty() && install.warnings.is_empty());
+}

@@ -77,7 +77,7 @@ fn former(prefix: &Prefix, kind: Kind) -> Vec<(String, String)> {
 /// Whether Homebrew's catalog can say something of what comes from `source`. What comes
 /// from another source, or a file, is another package. When nothing says where it comes
 /// from, it is taken for Homebrew's, as for an upgrade.
-fn is_homebrews(source: Option<&str>, kind: Kind) -> bool {
+pub(crate) fn is_homebrews(source: Option<&str>, kind: Kind) -> bool {
     let ours = match kind {
         Kind::Package => "homebrew/core",
         Kind::Cask => "homebrew/cask",

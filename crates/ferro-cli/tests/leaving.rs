@@ -373,6 +373,10 @@ fn an_upgrade_says_once_what_gets_nothing_newer() {
         ),
         "{told:?}"
     );
+    // In the words of `ferro outdated`, applications included.
+    let words = format!("{}{}", told.out, told.err);
+    assert_eq!(words.matches("Nothing to upgrade.").count(), 1, "{words}");
+    assert!(!words.contains("up to date"), "{words}");
     // What has a newer version keeps its own line, and no package is told twice.
     let all = format!("{}{}", told.out, told.err);
     for name in ["behind", "font-over", " over,", "vanished"] {
@@ -394,10 +398,17 @@ fn an_upgrade_says_once_what_gets_nothing_newer() {
     let expected = "over stays as it is: disabled by Homebrew: is no longer maintained; \
                     replaced by `healthy`";
     assert!(named.err.contains(expected), "{named:?}");
-    assert!(
-        !format!("{named:?}").contains("already installed"),
-        "{named:?}"
-    );
+    for word in ["already installed", "up to date"] {
+        assert!(!format!("{named:?}").contains(word), "{named:?}");
+    }
+    assert!(named.out.contains("Nothing to upgrade."), "{named:?}");
+    // The same for an application.
+    let named = world.ferro("upgrade homebrew/cask/font-over");
+    let expected = "font-over stays as it is: disabled by Homebrew: is discontinued; replaced \
+                    by `font-good`";
+    assert_eq!(named.code, Some(0), "{named:?}");
+    assert!(named.err.contains(expected), "{named:?}");
+    assert!(!named.out.contains("already installed"), "{named:?}");
     assert!(
         world
             .ferro("upgrade homebrew/healthy")
@@ -407,6 +418,121 @@ fn an_upgrade_says_once_what_gets_nothing_newer() {
 
     // Nothing was removed, replaced nor pinned.
     assert_eq!(world.files(), before);
+}
+
+#[test]
+fn an_upgrade_has_the_words_of_outdated() {
+    let world = World::new();
+    world.publish(&catalog());
+    world.keg("healthy", "1", &[], json!({}));
+    world.keg("aging", "1", &[], json!({}));
+    world.cask("font-aging", "1");
+    // What is only deprecated goes on being upgraded.
+    let told = world.ferro("upgrade");
+    let expected = "Everything is up to date.\nThe applications are up to date.\n";
+    assert_eq!((told.out.as_str(), told.err.as_str()), (expected, ""));
+    // Only an application gets nothing newer.
+    world.cask("font-over", "1");
+    let told = world.ferro("upgrade");
+    assert_eq!(told.out, "Nothing to upgrade.\n");
+    assert!(
+        told.err
+            .contains("nothing newer from Homebrew any more: font-over.")
+    );
+    assert_eq!(
+        world.ferro("brew upgrade --cask").out,
+        "Nothing to upgrade.\n"
+    );
+    // Only a package.
+    std::fs::remove_dir_all(world.prefix().join("Caskroom/font-over")).unwrap();
+    world.keg("over", "1", &[], json!({}));
+    let told = world.ferro("upgrade");
+    let expected = "Nothing to upgrade.\nThe applications are up to date.\n";
+    assert_eq!(told.out, expected);
+}
+
+#[test]
+fn a_damaged_catalog_does_not_stop_what_is_only_told() {
+    let world = World::new();
+    world.publish(&catalog());
+    world.keg("over", "1", &[], json!({}));
+    world.keg("last", "1", &[], json!({}));
+    world.cask("font-over", "1");
+    let db = rusqlite::Connection::open(world.index()).unwrap();
+    // What replaces them cannot be read.
+    db.execute_batch(
+        "UPDATE formula SET data = '{' WHERE name IN ('healthy', 'aging');
+         UPDATE cask SET data = '{' WHERE token = 'font-good';",
+    )
+    .unwrap();
+    for args in [
+        "outdated",
+        "outdated --json",
+        "info homebrew/last",
+        "info homebrew/cask/font-over",
+        "upgrade --dry-run",
+        "upgrade",
+        "search last",
+    ] {
+        let told = world.ferro(args);
+        assert_eq!(told.code, Some(0), "{args}: {told:?}");
+    }
+    let told = world.ferro("outdated");
+    assert!(told.out.contains("aging replaces it\n"), "{told:?}");
+
+    // Nor the list of all the names, which only tells who needs them.
+    db.execute_batch("INSERT INTO formula VALUES (x'ff', '1', '', 0, NULL, '{}')")
+        .unwrap();
+    assert_eq!(world.ferro("outdated").code, Some(0));
+    let index = world.index();
+    let tag = index.file_stem().unwrap().to_str().unwrap();
+    let path = format!("/internal/packages.{tag}.jws.json");
+    world.server.serve(&path, "not signed");
+    world.server.answer_with(&path, "etag", "\"one\"");
+    let told = world.ferro("update homebrew");
+    assert_eq!(told.code, Some(0), "{told:?}");
+    assert!(
+        told.out
+            .contains("3 installed package(s) are on their way out"),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn info_tells_the_package_of_homebrew_from_the_one_that_is_installed() {
+    let world = World::new();
+    world.publish(&catalog());
+    let state = |args: &str| {
+        let told = world.ferro(args).out;
+        let mut rows = told.lines().filter_map(|l| l.strip_prefix("  State  "));
+        rows.next().map(|row| row.trim().to_owned())
+    };
+    let aging = "deprecated since 2026-01-05: it is no longer maintained";
+    let sold = "deprecated since 2026-01-05: it is discontinued; font-good replaces it";
+    assert_eq!(state("info homebrew/aging").as_deref(), Some(aging));
+    assert_eq!(
+        state("info homebrew/cask/font-aging").as_deref(),
+        Some(sold)
+    );
+    let before = world.ferro("info homebrew/aging --json").json()["retired"].clone();
+
+    let elsewhere = json!({ "source": { "tap": "someone/tap", "spec": "stable" } });
+    world.keg("aging", "1", &[], elsewhere);
+    world.cask("font-aging", "1");
+    let receipt = world
+        .prefix()
+        .join("Caskroom/font-aging/.metadata/INSTALL_RECEIPT.json");
+    let text = std::fs::read_to_string(&receipt).unwrap();
+    std::fs::write(&receipt, text.replace("homebrew/cask", "someone/tap")).unwrap();
+    let own = |name: &str, said: &str| Some(format!("Homebrew's own {name}: {said}"));
+    assert_eq!(state("info homebrew/aging"), own("aging", aging));
+    assert_eq!(
+        state("info homebrew/cask/font-aging"),
+        own("font-aging", sold)
+    );
+    // The JSON says apart what is installed and what Homebrew has.
+    let json = world.ferro("info homebrew/aging --json").json();
+    assert_eq!(json["retired"], before);
 }
 
 #[test]
@@ -760,4 +886,11 @@ fn the_packages_of_ferro_and_those_of_homebrew_together() {
         .collect();
     assert_eq!(names, ["own", "over"]);
     assert!(rows[0].get("retired").is_none(), "{rows}");
+
+    // Neither part says that everything is up to date.
+    assert_eq!(world.ferro("pin own").code, Some(0));
+    let told = world.ferro("upgrade");
+    let words = format!("{}{}", told.out, told.err);
+    assert!(words.contains("Nothing to upgrade.\n"), "{words}");
+    assert!(!words.contains("Everything is up to date"), "{words}");
 }
