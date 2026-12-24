@@ -29,12 +29,14 @@ ferro-downloader = { path = "crates/ferro-downloader" }
 ferro-formula = { path = "crates/ferro-formula" }
 ferro-installer = { path = "crates/ferro-installer" }
 ferro-logging = { path = "crates/ferro-logging" }
+ferro-messages = { path = "crates/ferro-messages" }
 ferro-model = { path = "crates/ferro-model" }
 ferro-platform = { path = "crates/ferro-platform" }
 ferro-project = { path = "crates/ferro-project" }
 ferro-registry = { path = "crates/ferro-registry" }
 ferro-resolver = { path = "crates/ferro-resolver" }
 ferro-security = { path = "crates/ferro-security" }
+ferro-session = { path = "crates/ferro-session" }
 ferro-testkit = { path = "crates/ferro-testkit" }
 
 # Every dependency has a reason, written next to it.

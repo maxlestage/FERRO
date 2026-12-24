@@ -1,0 +1,24 @@
+[package]
+name = "ferro-session"
+description = "FERRO: reads the installation and changes it, for an interface that stays there."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferro-config.workspace = true
+ferro-core.workspace = true
+ferro-logging.workspace = true
+ferro-messages.workspace = true
+ferro-registry.workspace = true
+
+[dev-dependencies]
+ferro-testkit.workspace = true
+serde_json.workspace = true
