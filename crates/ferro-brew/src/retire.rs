@@ -154,16 +154,6 @@ pub fn check(brew: &Homebrew) -> Result<Vec<Finding>, BrewError> {
             .map(|f| f.name.clone())
             .collect()
     };
-    let compiled = held(|r| !matches!(r, Reason::Root { .. }));
-    if !compiled.is_empty() {
-        findings.push(warning(
-            format!(
-                "only Homebrew can upgrade these, FERRO keeps them as they are: {}",
-                compiled.join(", ")
-            ),
-            Vec::new(),
-        ));
-    }
     let root = held(|r| matches!(r, Reason::Root { .. }));
     if !root.is_empty() {
         findings.push(warning(
@@ -1234,10 +1224,11 @@ mod tests {
             blocking[0].paths,
             [foo.join("libexec/foo"), pc, root.join("etc/tool.conf")]
         );
+        let left = crate::left::left(&brew, None, "").unwrap();
+        let left: Vec<String> = left.iter().map(ToString::to_string).collect();
         assert!(
-            findings
-                .iter()
-                .any(|f| f.message.ends_with("as they are: foo"))
+            left.contains(&"foo 1.0: from acme/tools, whose formulas are in Ruby".to_owned()),
+            "{left:?}"
         );
 
         // Homebrew at work: refused, whatever is said.

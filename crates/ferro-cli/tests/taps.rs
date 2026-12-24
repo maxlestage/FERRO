@@ -503,3 +503,31 @@ fn what_is_not_compared_is_told() {
     let said = world.ferro("brew outdated --json=v2 small").json();
     assert_eq!(said, json!({ "formulae": [], "casks": [] }));
 }
+
+#[test]
+fn what_nobody_updates_once_homebrew_is_aside_is_told() {
+    let world = World::new();
+    let code = world.prefix().join("Library/Homebrew");
+    std::fs::create_dir_all(&code).unwrap();
+    std::fs::create_dir_all(world.prefix().join("bin")).unwrap();
+    std::fs::write(world.prefix().join("bin/brew"), "#!/bin/sh\n").unwrap();
+    // Before it is asked for.
+    let said = world.ferro("brew retire");
+    assert!(said.out.contains("Nothing was changed"), "{said:?}");
+    let expected = "nobody updates these any more, unless they do it themselves:\n\
+        \x20   app 1: from acme/tools, whose formulas are in Ruby\n\
+        \x20   made 1: compiled from its development version\n\
+        \x20   only 1: from acme/tools, whose formulas are in Ruby\n\
+        \x20   viewer 1: from acme/tools, whose casks are in Ruby\n";
+    assert!(said.err.contains(expected), "{said:?}");
+    let said = world.ferro("brew retire --json --yes").json();
+    let left = &said["not_updated"];
+    assert_eq!(left.as_array().map(Vec::len), Some(4));
+    assert_eq!(
+        left[3],
+        json!({
+            "name": "viewer", "version": "1", "kind": "cask",
+            "because": "from acme/tools, whose casks are in Ruby",
+        })
+    );
+}

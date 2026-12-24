@@ -116,7 +116,10 @@ list` and `ferro upgrade` include them.
 
 `ferro brew retire` puts Homebrew's own code aside, in one directory of the prefix. The
 packages do not move. The `brew` command stays and calls FERRO, so that scripts go on.
-Before that, FERRO says what it knows would stop working. `ferro brew restore` puts
+Before that, FERRO says what it knows would stop working, and names each package and each
+application that nobody will update any more, with its version and the reason: what comes
+from another source than Homebrew's own, what was compiled here or installed from a file,
+what Homebrew no longer publishes (`not_updated` in the JSON). `ferro brew restore` puts
 everything back.
 
 `ferro brew bundle` reads a `Brewfile`: `install` (the default), `check` (exit code 1

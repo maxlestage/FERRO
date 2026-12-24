@@ -1516,6 +1516,7 @@ fn shell(line: &str, out: &Output) -> bool {
 
 fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error> {
     let findings = ferro.brew_check_retire()?;
+    let left = ferro.brew_left_behind()?;
     for finding in &findings {
         let mut text = finding.message.clone();
         for path in finding.paths.iter().take(10) {
@@ -1523,6 +1524,15 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
         }
         if finding.paths.len() > 10 {
             text.push_str(&format!("\n    and {} more", finding.paths.len() - 10));
+        }
+        out.warning(&text);
+    }
+    if !left.is_empty() {
+        let mut text = "once Homebrew is aside, nobody updates these any more, unless they do it \
+                        themselves:"
+            .to_owned();
+        for one in &left {
+            text.push_str(&format!("\n    {one}"));
         }
         out.warning(&text);
     }
@@ -1544,7 +1554,11 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
     }
     let retired = ferro.brew_retire()?;
     if out.json {
-        out.json(&json!({ "directory": retired.directory, "shim": retired.shim }));
+        let mut said = json!({ "directory": retired.directory, "shim": retired.shim });
+        if !left.is_empty() {
+            said["not_updated"] = json!(left);
+        }
+        out.json(&said);
     } else {
         out.done(
             "homebrew",

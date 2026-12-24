@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use ferro_brew::left::{self, Left};
 use ferro_brew::plan::{self, Mode};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
@@ -428,6 +429,14 @@ impl Ferro {
     /// What is worth knowing before [`Ferro::brew_retire`].
     pub fn brew_check_retire(&self) -> Result<Vec<Finding>, Error> {
         Ok(retire::check(&self.brew_place()?.as_homebrew())?)
+    }
+
+    /// What nobody updates once Homebrew is aside.
+    pub fn brew_left_behind(&self) -> Result<Vec<Left>, Error> {
+        let brew = self.brew_place()?.as_homebrew();
+        // Without the catalog, what the receipts say is still told.
+        let index = self.brew_known().ok().flatten();
+        Ok(left::left(&brew, index.as_ref(), &today())?)
     }
 
     /// Puts Homebrew's own code aside; its command then calls FERRO. The packages stay
