@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 46],
+    pub history_list: [(&'static str, &'static str); 47],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -1153,6 +1153,10 @@ pub const EN: Texts = Texts {
         (
             "0.48",
             "The day of what is installed: ferro list --released puts the packages in the order of the day their version was published, the oldest first. It says when, not whether a project is looked after: a finished tool has no reason to change. Homebrew publishes no such day: its packages are only counted.",
+        ),
+        (
+            "0.49",
+            "Ctrl+C stops an installation cleanly: the package being put in place is finished, the others are not begun, what was downloaded serves again, and FERRO says what is done and what is not. Downloads that run together each say where they are. ferro ui no longer keeps other commands from installing. For the applications of Homebrew, every command run as the administrator is shown first.",
         ),
     ],
     faq: Head {
@@ -2568,6 +2572,10 @@ pub const FR: Texts = Texts {
             "0.48",
             "Le jour de ce qui est installé : ferro list --released range les paquets selon le jour où leur version a été publiée, du plus ancien au plus récent. Il dit quand, pas si un projet est suivi : un outil terminé n'a aucune raison de changer. Homebrew ne publie pas ce jour : ses paquets sont seulement comptés.",
         ),
+        (
+            "0.49",
+            "Ctrl+C arrête proprement une installation : le paquet en cours de mise en place est terminé, les autres ne sont pas commencés, ce qui est téléchargé sert encore, et FERRO dit ce qui est fait et ce qui ne l'est pas. Les téléchargements menés ensemble disent chacun où ils en sont. ferro ui n'empêche plus les autres commandes d'installer. Pour les applications de Homebrew, chaque commande lancée en administrateur est d'abord montrée.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
@@ -3971,6 +3979,10 @@ pub const ES: Texts = Texts {
         (
             "0.48",
             "El día de lo que está instalado: ferro list --released ordena los paquetes por el día en que se publicó su versión, del más antiguo al más reciente. Dice cuándo, no si un proyecto está atendido: una herramienta terminada no tiene por qué cambiar. Homebrew no publica ese día: sus paquetes solo se cuentan.",
+        ),
+        (
+            "0.49",
+            "Ctrl+C detiene una instalación con limpieza: el paquete que se está colocando se termina, los demás no se empiezan, lo descargado vuelve a servir, y FERRO dice qué está hecho y qué no. Las descargas simultáneas dicen cada una por dónde van. ferro ui ya no impide que otras órdenes instalen. Para las aplicaciones de Homebrew, cada orden ejecutada como administrador se muestra antes.",
         ),
     ],
     faq: Head {
