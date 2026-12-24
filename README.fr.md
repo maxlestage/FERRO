@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.45.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.46.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
@@ -62,7 +62,7 @@ Installing ripgrep...
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
 | **Suit le dossier** | `ferro use go@1.26` choisit la version d'un paquet pour un dossier (écrite dans son `ferro.toml`) et l'installe au besoin ; avec le hook du shell (`ferro activate`, une ligne), les commandes suivent quand on change de dossier, sans rien entre le shell et la commande ; `ferro exec` lance une commande avec ces versions, partout |
 | **Bascule** | `profile save` et `profile use` : des environnements enregistrés sous un nom, ou le `Ferrofile.toml` d'un projet, rendus courants en une commande ; plusieurs versions d'un paquet côte à côte (`install --side-by-side`, `switch`) |
-| **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version |
+| **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version ; `outdated` nomme aussi ce qui est sur le départ dans Homebrew (déprécié, désactivé ou plus publié), pourquoi, jusqu'à quand et ce qui le remplace, et `search`, `info` et `install` le disent avant de l'installer ([en détail](docs/commands/README.md#when-a-package-is-on-its-way-out)) |
 | **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise, et le catalogue officiel aussi, signé par la CI |
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers ; un cache de taille bornée (`cache.max_size_mb`) qui garde ce que réinstaller et annuler demandent |
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |

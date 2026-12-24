@@ -10,15 +10,16 @@ use ferro_brew::cask::{self, CaskEntry, CaskSystem};
 use ferro_brew::caskroom::{self, Context, Done, Order, Places, System as Machine};
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
-use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, pour};
+use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, leaving, pour};
 use ferro_cache::ArtifactCache;
 use ferro_downloader::{Answer, Ask};
 use ferro_installer::{Progress, Step};
-use ferro_model::{Arch, Os, TransactionStatus};
+use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_security::Sha256Hex;
 
-use crate::brew::{Place, home, today};
-use crate::{Error, Ferro};
+use crate::brew::{Place, home, made_on, today};
+use crate::graph::Kind;
+use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
 #[derive(Clone, Debug, Default)]
@@ -52,6 +53,8 @@ pub struct CaskPlan {
     pub steps: Vec<CaskStep>,
     /// Asked for, and there already.
     pub already: Vec<(String, String)>,
+    /// Those of them that will get nothing newer: a warning says why.
+    pub over: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -105,6 +108,11 @@ pub struct CaskInfo {
     pub installed: Option<Cask>,
     /// Why it cannot be installed here.
     pub refusal: Option<String>,
+    /// Why it is on its way out, if it is, and the day of the catalog that says it.
+    pub retired: Option<(Retirement, String)>,
+    /// The one of this name that is installed comes from another source: it is another
+    /// application, of which the catalog says nothing.
+    pub elsewhere: bool,
 }
 
 /// Where casks are installed, and for whom.
@@ -411,7 +419,7 @@ impl Ferro {
     }
 
     pub fn cask_search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, Error> {
-        Ok(self.brew_index()?.search_casks(query, limit)?)
+        Ok(self.brew_index()?.search_casks(query, &today(), limit)?)
     }
 
     fn cask_entry(index: &Index, name: &str) -> Result<CaskEntry, Error> {
@@ -436,8 +444,14 @@ impl Ferro {
         let cask = Self::cask_entry(&index, name)?;
         let cask = cask.localised(&languages(place.tag.is_linux()))?;
         let refusal = self.cask_system(&place, true, |system| Ok(cask::refusal(&cask, system)))?;
+        let retired = leaving::cask(&index, &cask, &today());
+        let installed = self.cask_installed(&cask.token)?;
         Ok(CaskInfo {
-            installed: self.cask_installed(&cask.token)?,
+            retired: retired.map(|retired| (retired, made_on(&index))),
+            elsewhere: installed.as_ref().is_some_and(|here| {
+                !health::is_homebrews(health::cask_source(here).as_deref(), Kind::Cask)
+            }),
+            installed,
             refusal: refusal.map(|error| error.to_string()),
             cask,
         })
@@ -494,7 +508,38 @@ impl Ferro {
         mode: Mode,
         options: &CaskOptions,
     ) -> Result<CaskPlan, Error> {
-        self.cask_plan_with(&self.brew_index()?, names, mode, options)
+        let index = self.brew_index()?;
+        let mut plan = self.cask_plan_with(&index, names, mode, options)?;
+        if mode == Mode::Upgrade {
+            // Only told: a plan is made without it.
+            let _ = self.cask_over(&index, &mut plan);
+        }
+        Ok(plan)
+    }
+
+    /// Says of those Homebrew disabled at the version they have that they stay there, and
+    /// why, as for the packages.
+    fn cask_over(&self, index: &Index, plan: &mut CaskPlan) -> Result<(), Error> {
+        let today = today();
+        for (token, _) in &plan.already {
+            let entry = index.cask(token)?.filter(|c| c.is_disabled(&today));
+            let Some(disabled) = entry.and_then(|c| c.disabled) else {
+                continue;
+            };
+            // What comes from another source is another application.
+            if self
+                .cask_installed(token)?
+                .is_some_and(|c| c.is_published())
+            {
+                let why = survey::Reason::Disabled {
+                    because: disabled.because,
+                    replacement: disabled.replacement,
+                };
+                plan.warnings.push(format!("{token} stays as it is: {why}"));
+                plan.over.push(token.clone());
+            }
+        }
+        Ok(())
     }
 
     /// The same with this catalog, without any network.
@@ -663,12 +708,11 @@ impl Ferro {
                     }));
                 }
             }
-            if cask.is_deprecated(&today()) {
-                let why = cask.deprecated.as_ref().or(cask.disabled.as_ref());
-                let because = why.map(|w| w.because.as_str()).unwrap_or_default();
+            if let Some(retired) = leaving::cask(index, &cask, &today()) {
                 plan.warnings.push(format!(
-                    "{} is on its way out of Homebrew: it {because}",
-                    cask.token
+                    "{} is on its way out of Homebrew: {}",
+                    cask.token,
+                    retired.tail()
                 ));
             }
             if !has_digest(&cask) {

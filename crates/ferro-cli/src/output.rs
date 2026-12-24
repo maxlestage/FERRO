@@ -324,7 +324,8 @@ impl Output {
         )
     }
 
-    pub fn upgraded(&self, upgraded: &[InstalledPackage], plan: &Plan) {
+    /// `over`: some of Homebrew's get nothing newer any more, which is told after.
+    pub fn upgraded(&self, upgraded: &[InstalledPackage], plan: &Plan, over: bool) {
         for package in upgraded {
             let step = plan
                 .steps
@@ -338,9 +339,9 @@ impl Output {
         }
         if upgraded.is_empty() {
             // What is left out was told just before.
-            self.note(match plan.notes.is_empty() {
+            self.note(match plan.notes.is_empty() && !over {
                 true => up_to_date(&plan.withdrawn, &plan.unfollowed),
-                false => "Nothing to upgrade.",
+                false => NOTHING_NEWER,
             });
         } else {
             self.summary(upgraded.len(), "upgraded");
@@ -1638,11 +1639,14 @@ pub fn info_json(info: &Info) -> serde_json::Value {
     })
 }
 
+/// When there is no newer version, and there will be none for some.
+pub const NOTHING_NEWER: &str = "Nothing to upgrade.";
+
 /// When there is no newer version.
 pub fn up_to_date(withdrawn: &[WithdrawnPackage], unfollowed: &[Unfollowed]) -> &'static str {
     match withdrawn.is_empty() && unfollowed.is_empty() {
         true => "Everything is up to date.",
-        false => "Nothing to upgrade.",
+        false => NOTHING_NEWER,
     }
 }
 

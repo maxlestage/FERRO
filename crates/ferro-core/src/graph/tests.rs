@@ -1,5 +1,7 @@
 use std::fs;
 
+use ferro_brew::api::Retired;
+use ferro_brew::leaving::leaving;
 use ferro_testkit::TempDir;
 
 use super::*;

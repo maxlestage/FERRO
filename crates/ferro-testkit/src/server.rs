@@ -131,7 +131,8 @@ impl TestServer {
         self.url(path)
     }
 
-    /// Every answer for `path` also has the header `name`.
+    /// Every answer for `path` also has the header `name`. With an `etag`, a request that
+    /// has it already is answered `304`.
     pub fn answer_with(&self, path: &str, name: &str, value: &str) {
         let header = (name.to_owned(), value.to_owned());
         self.route(path, |route| route.headers.push(header));
@@ -200,10 +201,12 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
     if reader.by_ref().take(length).read_to_end(&mut sent).is_err() {
         return;
     }
-    let range = headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("range"))
-        .map(|(_, value)| value.clone());
+    let header = |wanted: &str| {
+        let found = headers.iter();
+        let mut found = found.filter(|(name, _)| name.eq_ignore_ascii_case(wanted));
+        found.next().map(|(_, value)| value.clone())
+    };
+    let (range, known) = (header("range"), header("if-none-match"));
 
     // Decide the answer while holding the state, send it afterwards.
     let (route, fail, cut) = {
@@ -241,6 +244,12 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
             format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .as_bytes(),
         );
+        return;
+    }
+    let etag = route.headers.iter();
+    let mut etag = etag.filter(|(name, _)| name.eq_ignore_ascii_case("etag"));
+    if known.is_some() && etag.next().map(|(_, value)| value) == known.as_ref() {
+        let _ = stream.write_all(b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n");
         return;
     }
     let sent = String::from_utf8_lossy(&sent);

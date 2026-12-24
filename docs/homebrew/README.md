@@ -28,6 +28,10 @@ The general commands are about both kinds: `install`, `uninstall`, `list`, `info
 both (`"source": "homebrew"` marks Homebrew's), and the other answers have a
 `homebrew` key.
 
+What Homebrew deprecates, disables or no longer publishes is told before an installation and
+after it: see [when a package is on its way
+out](../commands/README.md#when-a-package-is-on-its-way-out).
+
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
 `desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `autoremove`,

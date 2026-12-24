@@ -140,7 +140,7 @@ fn without_a_catalog_nothing_is_said_of_what_is_newer() {
 
 impl World {
     /// A package as Homebrew writes it: `needs` as `(name, declared directly)`.
-    fn keg(&self, name: &str, version: &str, needs: &[(&str, bool)], more: Value) {
+    pub(super) fn keg(&self, name: &str, version: &str, needs: &[(&str, bool)], more: Value) {
         let needs = needs.iter().map(|(name, direct)| {
             json!({ "full_name": name, "version": "1", "declared_directly": direct })
         });
@@ -159,7 +159,7 @@ impl World {
     }
 
     /// A cask as Homebrew writes it; no receipt without `receipt`.
-    fn room(&self, token: &str, version: &str, receipt: Option<Value>) {
+    pub(super) fn room(&self, token: &str, version: &str, receipt: Option<Value>) {
         let metadata = self.prefix().join("Caskroom").join(token).join(".metadata");
         let saved = metadata.join(version).join("20260101000000.000/Casks");
         fs::create_dir_all(&saved).unwrap();
@@ -185,7 +185,7 @@ fn needing(packages: &[&str], casks: &[&str], direct: bool) -> Option<Value> {
 }
 
 /// A font, which every system can have.
-fn font(token: &str, version: &str, packages: &[&str], casks: &[&str]) -> CaskEntry {
+pub(super) fn font(token: &str, version: &str, packages: &[&str], casks: &[&str]) -> CaskEntry {
     CaskEntry {
         token: token.into(),
         version: version.into(),
@@ -201,7 +201,7 @@ fn font(token: &str, version: &str, packages: &[&str], casks: &[&str]) -> CaskEn
     }
 }
 
-fn publish_all(ferro: &Ferro, catalog: Catalog) {
+pub(super) fn publish_all(ferro: &Ferro, catalog: Catalog) {
     let tag = ferro.brew_tag().unwrap();
     let file = ferro.brew_store(&tag).index_file();
     Index::write(&file, &catalog, &tag).unwrap();

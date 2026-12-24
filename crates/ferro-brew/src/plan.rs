@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 use crate::pour::Linking;
 use crate::relocate::Recipe;
 use crate::runtime::{self, Needs};
-use crate::{BrewError, BrewFormula, Index, Installed, Lookup, Prefix, Tag, link, version};
+use crate::{
+    BrewError, BrewFormula, Index, Installed, Lookup, Prefix, Tag, leaving, link, version,
+};
 
 /// Where packages are to be installed.
 #[derive(Clone, Debug)]
@@ -55,6 +57,8 @@ pub struct Plan {
     pub steps: Vec<Step>,
     /// Asked for, and there already: name and version.
     pub already: Vec<(String, String)>,
+    /// Those of them that will get nothing newer: a warning says why.
+    pub over: Vec<String>,
     /// Already there as dependencies, now asked for by the user.
     pub to_keep: Vec<String>,
     /// Installed packages that Homebrew calls otherwise now: the name they have here,
@@ -146,14 +150,7 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
     if formula.is_disabled(system.today)
         && let Some(disabled) = &formula.disabled
     {
-        let instead = disabled.replacement.as_ref();
-        let instead = instead.map(|r| format!("; use {r} instead"));
-        return refused(format!(
-            "Homebrew disabled it on {} because it {}{}",
-            disabled.date,
-            disabled.because,
-            instead.unwrap_or_default()
-        ));
+        return refused(leaving::refused(disabled));
     }
     if formula.incompatible {
         return refused("it is for another system or processor".to_owned());
@@ -523,15 +520,11 @@ impl<'a> Planner<'a> {
                 }
             });
         }
-        if formula.is_deprecated(system.today) {
-            let why = formula.deprecated.as_ref().or(formula.disabled.as_ref());
+        if let Some(retired) = leaving::formula(index, &formula, system.today) {
             plan.warnings.push(format!(
-                "{} is on its way out of Homebrew: it {}{}",
+                "{} is on its way out of Homebrew: {}",
                 formula.name,
-                why.map(|w| w.because.as_str()).unwrap_or_default(),
-                why.and_then(|w| w.replacement.as_ref())
-                    .map(|r| format!("; {r} replaces it"))
-                    .unwrap_or_default()
+                retired.tail()
             ));
         }
         let here = installed.get(&formula.name);
@@ -942,9 +935,14 @@ mod tests {
                 ..formula("old", "1", &[])
             },
             BrewFormula {
-                deprecated: Some(gone),
+                deprecated: Some(gone.clone()),
+                disabled: Some(Retired {
+                    date: "2999-01-01".into(),
+                    ..gone
+                }),
                 ..formula("aging", "1", &[])
             },
+            formula("other", "1", &[]),
             BrewFormula {
                 bottle: None,
                 ..formula("source", "1", &[])
@@ -968,7 +966,13 @@ mod tests {
             "{error}"
         );
         let plan = machine.plan(&["aging"], Mode::Install).unwrap();
-        assert!(plan.warnings[0].contains("other replaces it"));
+        assert_eq!(
+            plan.warnings,
+            [
+                "aging is on its way out of Homebrew: it is not maintained; it will no longer \
+              install from 2999-01-01; other replaces it"
+            ]
+        );
     }
 
     #[test]

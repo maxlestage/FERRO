@@ -6,6 +6,7 @@ mod formula;
 mod name;
 mod platform;
 mod record;
+mod retired;
 
 pub use formula::{
     ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, Origin,
@@ -17,4 +18,5 @@ pub use record::{
     InstalledFile, InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord,
     TransactionStatus, format_date, format_timestamp, host_allowed, parse_date,
 };
+pub use retired::{ReplacementState, RetiredState, Retirement};
 pub use semver::{Version, VersionReq};

@@ -12,7 +12,9 @@ use serde_json::{Map, Value};
 
 use crate::api::{self, Retired, decode, text, texts};
 use crate::steps::decoded;
-use crate::{BrewError, CaskLookup, Index, Prefix, survey, tag, valid_name, valid_version};
+use crate::{
+    BrewError, CaskLookup, Index, Prefix, leaving, survey, tag, valid_name, valid_version,
+};
 
 /// How a cask is downloaded, beyond its address.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -726,14 +728,7 @@ fn supported(cask: &CaskEntry, system: &CaskSystem<'_>) -> Result<(), String> {
     if let Some(disabled) = &cask.disabled
         && cask.is_disabled(system.today)
     {
-        let instead = disabled.replacement.as_ref();
-        let instead = instead.map(|r| format!("; use {r} instead"));
-        return Err(format!(
-            "Homebrew disabled it on {} because it {}{}",
-            disabled.date,
-            disabled.because,
-            instead.unwrap_or_default()
-        ));
+        return Err(leaving::refused(disabled));
     }
     Ok(())
 }
@@ -1431,7 +1426,8 @@ mod tests {
             raw
         };
         let payload = json!({
-            "metadata": {"bottle_tag": "x86_64_linux"}, "formulae": {},
+            "metadata": {"bottle_tag": "x86_64_linux"},
+            "formulae": {"good": {"stable_version": "1"}, "slash": {"stable_version": "1/2"}},
             "casks": {
                 "new": cask(json!({"colour": "blue"})),
                 "other": cask(json!({"colour": "red"})),
@@ -1445,8 +1441,13 @@ mod tests {
         let tokens: Vec<&str> = catalog.casks.iter().map(|c| c.token.as_str()).collect();
         assert_eq!(tokens, ["new", "nothing", "other"]);
         assert!(get(&catalog, "nothing").incompatible && !get(&catalog, "new").incompatible);
-        assert_eq!(catalog.problems.len(), 4, "{:?}", catalog.problems);
-        assert!(catalog.problems[3].contains("`colour`"));
+        assert_eq!(catalog.problems.len(), 5, "{:?}", catalog.problems);
+        assert!(catalog.problems[4].contains("`colour`"));
+        // Homebrew publishes them all the same: their names are kept.
+        assert_eq!(catalog.formulas.len(), 1);
+        assert_eq!(catalog.unread, ["slash".to_owned()].into());
+        let unread = ["../bad", "sum", "version"].map(str::to_owned);
+        assert_eq!(catalog.unread_casks, unread.into());
     }
 
     #[test]

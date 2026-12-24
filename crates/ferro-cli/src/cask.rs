@@ -5,13 +5,13 @@ use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::{BrewError, Lookup, valid_name};
 use ferro_core::{
-    BundleNeeds, CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, Error, Ferro,
+    BundleNeeds, CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, Error, Ferro, Kind,
 };
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
-use crate::brew;
-use crate::output::Output;
+use crate::brew::{self, Asked};
+use crate::output::{NOTHING_NEWER, Output};
 
 /// The names of packages, and those of casks. A name both have is the package, as for
 /// Homebrew, unless `--cask` says otherwise.
@@ -134,19 +134,29 @@ pub fn bundle(
     Ok(done)
 }
 
-/// Installs or upgrades casks. Returns what is said with `--json`.
+/// Installs or upgrades casks. Returns what is said with `--json`. `alone`: without any
+/// package, of which something was said before.
 pub fn install(
     ferro: &mut Ferro,
     names: &[String],
     mode: Mode,
-    dry_run: bool,
-    yes: bool,
-    mut options: CaskOptions,
+    asked: &Asked,
+    alone: bool,
     out: &mut Output,
 ) -> Result<Value, Error> {
+    let (dry_run, yes) = (asked.dry_run, asked.yes);
     let consent = yes || out.can_ask();
-    options.administrator = consent;
-    options.vendor_programs = consent;
+    let options = CaskOptions {
+        adopt: asked.adopt,
+        greedy: asked.greedy,
+        places: asked
+            .appdir
+            .iter()
+            .map(|path| ("appdir".to_owned(), path.clone()))
+            .collect(),
+        administrator: consent,
+        vendor_programs: consent,
+    };
     let plan = ferro.cask_plan(names, mode, &options)?;
     show_plan(ferro, &plan, dry_run, out)?;
     let mut done = Vec::new();
@@ -160,7 +170,14 @@ pub fn install(
             .map_err(|error| how(error, consent))?;
         show_done(&done, "installed", out);
         if done.is_empty() && mode == Mode::Upgrade && plan.already.is_empty() {
-            out.note("The applications are up to date.");
+            // What is over is told once, with the packages when they are upgraded too.
+            let over = ferro.on_their_way_out().unwrap_or_default();
+            let mut over = over.iter().filter(|p| p.kind == Kind::Cask);
+            match (over.any(|p| p.retired.is_over()), alone) {
+                (false, _) => out.note("The applications are up to date."),
+                (true, true) => out.note(NOTHING_NEWER),
+                (true, false) => {}
+            }
         }
     }
     Ok(json!({
@@ -188,7 +205,9 @@ fn steps_json(plan: &CaskPlan) -> Vec<Value> {
 
 fn show_plan(ferro: &Ferro, plan: &CaskPlan, dry_run: bool, out: &Output) -> Result<(), Error> {
     for (name, version) in &plan.already {
-        out.note(&format!("  {name} {version} is already installed"));
+        if !plan.over.contains(name) {
+            out.note(&format!("  {name} {version} is already installed"));
+        }
     }
     if !plan.packages.steps.is_empty() {
         brew::show_plan(ferro, &plan.packages, false, out)?;
@@ -297,13 +316,14 @@ pub fn outdated_line(cask: &CaskOutdated) -> String {
 }
 
 pub fn info_json(info: &CaskInfo) -> Value {
-    json!({
+    let said = json!({
         "source": "homebrew",
         "kind": "cask",
         "cask": info.cask,
         "installed": info.installed.as_ref().map(json),
         "refusal": info.refusal,
-    })
+    });
+    brew::with_retired(said, info.retired.as_ref())
 }
 
 pub fn show_info(info: &CaskInfo, out: &Output) {
@@ -365,7 +385,10 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
         .as_ref()
         .map(|i| i.version.as_deref().unwrap_or("?"));
     row("Installed", version.unwrap_or("no"));
-    if let Some(refusal) = &info.refusal {
+    let refusal = info.refusal.as_deref();
+    let state = brew::state_row(&cask.token, info.retired.as_ref(), refusal, info.elsewhere);
+    row("State", &state);
+    if let Some(refusal) = refusal {
         out.warning(refusal);
     }
     if let Some(caveats) = &cask.caveats {
