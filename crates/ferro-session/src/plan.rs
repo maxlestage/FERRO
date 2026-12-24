@@ -1,6 +1,7 @@
 //! What a change would do, before anything is done.
 
 use ferro_core::homebrew::plan::{Mode, Plan as BrewPlan};
+use ferro_core::homebrew::service::State;
 use ferro_core::{CaskOptions, CaskPlan, Error, Ferro, InstallOptions, Plan, Target, Unfollowed};
 use ferro_messages::{Card, Change, How, Id, Kind, Reason, Source, Trouble, Want};
 
@@ -88,12 +89,12 @@ impl Planned {
 
     pub(crate) fn card(&self, changed: bool) -> Card {
         let mut warnings: Vec<String> = Vec::new();
-        for warning in self.parts.iter().flat_map(|part| &part.warnings) {
+        let of_parts = self.parts.iter().flat_map(|part| &part.warnings);
+        for warning in of_parts.chain(&self.warnings) {
             if !warnings.contains(warning) {
                 warnings.push(warning.clone());
             }
         }
-        warnings.extend(self.warnings.iter().cloned());
         Card {
             want: self.want.clone(),
             changes: self.changes().cloned().collect(),
@@ -127,6 +128,17 @@ pub(crate) fn unfollowed(ferro: &Ferro) -> Result<Option<String>, Error> {
     Ok(theirs.then(|| place.prefix.root().display().to_string()))
 }
 
+/// Refuses what would make FERRO follow a Homebrew without anyone having agreed to it.
+fn followed(ferro: &Ferro) -> Result<(), Refusal> {
+    if !ferro.brew_enabled() {
+        return Err(Error::HomebrewDisabled.into());
+    }
+    match unfollowed(ferro)? {
+        Some(prefix) => Err(Refusal::Homebrew(prefix)),
+        None => Ok(()),
+    }
+}
+
 /// What `want` comes to.
 pub(crate) fn plan(ferro: &Ferro, want: &Want) -> Result<Planned, Refusal> {
     let mut planned = Planned {
@@ -147,12 +159,7 @@ pub(crate) fn plan(ferro: &Ferro, want: &Want) -> Result<Planned, Refusal> {
                     own(ferro, plan, &id.name, &planned.command)?
                 }
                 (Source::Homebrew, kind) => {
-                    if !ferro.brew_enabled() {
-                        return Err(Error::HomebrewDisabled.into());
-                    }
-                    if let Some(prefix) = unfollowed(ferro)? {
-                        return Err(Refusal::Homebrew(prefix));
-                    }
+                    followed(ferro)?;
                     for (path, why) in ferro.brew_place()?.passed_over {
                         let path = path.display();
                         let text = format!("the Homebrew of {path} is not used: {why}");
@@ -173,7 +180,11 @@ pub(crate) fn plan(ferro: &Ferro, want: &Want) -> Result<Planned, Refusal> {
                     let plan = ferro.plan_upgrade(std::slice::from_ref(&id.name))?;
                     own(ferro, plan, &id.name, &planned.command)?
                 }
-                (_, kind) => theirs(ferro, &id.name, kind, Mode::Upgrade, &planned.command)?,
+                (_, kind) => {
+                    // It was when it was shown, and may have been put aside since.
+                    followed(ferro)?;
+                    theirs(ferro, &id.name, kind, Mode::Upgrade, &planned.command)?
+                }
             };
             planned.parts.push(part);
         }
@@ -264,6 +275,20 @@ fn left_alone(name: &str, version: &str) -> String {
     format!("{name} is pinned at {version}: left alone")
 }
 
+/// What a plan says besides what it does.
+fn said(plan: &Plan) -> Vec<String> {
+    let mut said: Vec<String> = plan.withdrawn.iter().map(|w| w.line()).collect();
+    said.extend(Unfollowed::lines(&plan.unfollowed));
+    said.extend(plan.notes.iter().cloned());
+    for (name, version) in &plan.already_installed {
+        if !plan.now_asked.contains(name) {
+            said.push(already(name, version));
+        }
+    }
+    said.extend(plan.held.iter().map(|(name, at)| left_alone(name, at)));
+    said
+}
+
 /// The packages of FERRO's registries. A build is not agreed to here: what it runs is to be
 /// read first.
 fn own(ferro: &Ferro, plan: Plan, name: &str, command: &str) -> Result<Part, Refusal> {
@@ -282,15 +307,7 @@ fn own(ferro: &Ferro, plan: Plan, name: &str, command: &str) -> Result<Part, Ref
         .into());
     }
     let mut changes = Vec::new();
-    let mut warnings: Vec<String> = plan.withdrawn.iter().map(|w| w.line()).collect();
-    warnings.extend(Unfollowed::lines(&plan.unfollowed));
-    warnings.extend(plan.notes.iter().cloned());
-    for (name, version) in &plan.already_installed {
-        if !plan.now_asked.contains(name) {
-            warnings.push(already(name, version));
-        }
-    }
-    warnings.extend(plan.held.iter().map(|(name, at)| left_alone(name, at)));
+    let mut warnings = said(&plan);
     for step in &plan.steps {
         let package = &step.formula.package;
         let (name, version) = (package.name.as_str(), package.version.as_str());
@@ -383,17 +400,17 @@ fn theirs(
 /// Homebrew's, then the applications; and why the rest cannot.
 fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
     let command = |name: &str| format!("ferro upgrade {name}");
-    match own(ferro, ferro.plan_upgrade(&[])?, "", "") {
+    let plan = ferro.plan_upgrade(&[])?;
+    let all = said(&plan);
+    match own(ferro, plan, "", "") {
         Ok(part) => planned.parts.push(part),
         Err(Refusal::Trouble(_)) => {
-            // Some are built from source: the others do not wait for them.
-            let mut names = Vec::new();
-            for package in ferro.outdated()? {
-                match package.pinned {
-                    Some(at) => planned.warnings.push(left_alone(&package.name, &at)),
-                    None => names.push(package.name),
-                }
-            }
+            // Some are built from source: the others do not wait for them. What is said of
+            // those that do not change (withdrawn, pinned) is not lost with this plan.
+            planned.warnings.extend(all);
+            let outdated = ferro.outdated()?.into_iter();
+            let names = outdated.filter(|package| package.pinned.is_none());
+            let names = names.map(|package| package.name).collect();
             let plan = |names: &[String]| {
                 let named = names.join(" ");
                 own(ferro, ferro.plan_upgrade(names)?, &named, &command(&named))
@@ -506,6 +523,7 @@ fn sift(
 fn removal(ferro: &Ferro, id: &Id) -> Result<Part, Refusal> {
     let name = &id.name;
     let mut warnings = Vec::new();
+    let stopped = || "its service is stopped".to_owned();
     let missing = || trouble::failed(Some(name), format!("{name} is not installed"));
     let needed = |by: &[String]| {
         let by = by.join(", ");
@@ -540,13 +558,18 @@ fn removal(ferro: &Ferro, id: &Id) -> Result<Part, Refusal> {
                 .iter()
                 .any(|s| s.package == *name && s.state != "stopped")
             {
-                warnings.push("its service is stopped".to_owned());
+                warnings.push(stopped());
             }
             package.version
         }
         (_, Kind::Package) => match ferro.brew_removal(std::slice::from_ref(name), false) {
             Ok(packages) => {
                 let package = packages.into_iter().next().ok_or_else(missing)?;
+                let services = ferro.brew_services()?;
+                let mut services = services.iter().filter(|s| s.name == package.keg.name);
+                if services.any(|s| s.state != State::NotRegistered) {
+                    warnings.push(stopped());
+                }
                 if !package.others.is_empty() {
                     let others = package.others.join(", ");
                     warnings.push(format!("its older versions go too: {others}"));

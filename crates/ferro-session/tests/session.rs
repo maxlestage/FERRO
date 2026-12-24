@@ -13,7 +13,9 @@ use ferro_core::homebrew::api::{Catalog, Retired, catalog_url};
 use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::store::Store;
 use ferro_core::homebrew::{Bottle, BrewFormula, Index, Tag, runtime::missing_runtime};
-use ferro_core::{Ferro, InstallOptions, Silent, Target};
+use ferro_core::{
+    Ferro, InstallOptions, Silent, Target, WithdrawalRequest, WithdrawalSeverity, withdraw_version,
+};
 use ferro_session::Session;
 use ferro_session::messages::{
     Ask, Card, Change, End, Found, Homebrew, How, Id, Kind, Lists, Reason, Row, Source, Step, Tell,
@@ -368,7 +370,7 @@ fn a_plan_is_shown_then_done() {
 #[test]
 fn everything_is_brought_up_to_date_but_what_is_pinned_or_built() {
     let world = World::new();
-    let all = ["one", "two", "held", "made"];
+    let all = ["one", "two", "held", "made", "bad"];
     for name in all {
         world.publish(name, "1.0.0", &[]);
     }
@@ -395,6 +397,28 @@ fn everything_is_brought_up_to_date_but_what_is_pinned_or_built() {
     assert_eq!(card.warnings, ["held is pinned at 1.0.0: left alone"]);
     assert_eq!(card.command, "ferro upgrade");
 
+    // Withdrawn, and nothing else to have: it is said whatever becomes of the others.
+    let withdrawal = WithdrawalRequest {
+        name: "bad",
+        version: Some("1.0.0"),
+        severity: WithdrawalSeverity::Dangerous,
+        reason: "it sends your files away",
+        instead: None,
+    };
+    withdraw_version(&world.paths.registries().join("test"), &withdrawal).unwrap();
+    let warned = |card: &Card| {
+        let [held, bad] = &card.warnings[..] else {
+            panic!("{card:?}")
+        };
+        let both = [held, bad];
+        assert!(
+            both.contains(&&"held is pinned at 1.0.0: left alone".to_owned())
+                && both.iter().any(|w| w.contains("sends your files away")),
+            "{both:?}"
+        );
+    };
+    warned(&talk.plan(Want::UpgradeAll).1);
+
     // One that is built is left out, and does not keep the others away.
     publish_source_tool(
         &world.server,
@@ -408,7 +432,7 @@ fn everything_is_brought_up_to_date_but_what_is_pinned_or_built() {
         told(&card.changes),
         ["one 1.0.0 → 1.1.0", "two 1.0.0 → 1.1.0"]
     );
-    assert_eq!(card.warnings, ["held is pinned at 1.0.0: left alone"]);
+    warned(&card);
     assert_eq!(card.command, "ferro upgrade one two");
     let [left] = &card.elsewhere[..] else {
         panic!("{card:?}")
@@ -557,6 +581,29 @@ fn it_stops_between_two_packages_and_says_which_are_there() {
     talk.session.ask(Ask::Stop);
     let end = talk.end();
     assert!(end.stopped && end.done.is_empty(), "{end:?}");
+}
+
+#[test]
+fn what_is_done_stops_whatever_was_asked_after_it() {
+    // Otherwise it fails, once the server said nothing for that long.
+    let world =
+        World::with("[homebrew]\nenabled = false\n[download]\ntimeout_secs = 5\nretries = 0\n");
+    world.publish("one", "1.0.0", &[]);
+    world.publish("two", "1.0.0", &[]);
+    let path = "/one-1.0.0.tar.gz";
+    world.server.hold(path);
+    let mut talk = world.talk();
+    let (plan, _) = talk.plan(Want::Install(own("one")));
+    talk.session.ask(Ask::Go { plan });
+    talk.session.ask(Ask::Plan(Want::Install(own("two"))));
+    talk.session.ask(Ask::Stop);
+    let end = talk.end();
+    assert!(end.stopped && end.done.is_empty(), "{end:?}");
+    assert_eq!(told(&end.left), ["one 1.0.0"]);
+    // The plan as well.
+    let end = talk.end();
+    assert!(end.stopped && end.left.is_empty(), "{end:?}");
+    world.server.release(path);
 }
 
 #[test]
@@ -917,6 +964,15 @@ fn homebrew_is_there() {
         _ => None,
     });
     assert!(!prefix.join("Cellar/other").exists());
+    // Nor does an update of one that is still on the screen make FERRO follow them all.
+    world.bottle("jq", "1.9", &[]);
+    talk.session.ask(Ask::Plan(Want::Upgrade(theirs("jq"))));
+    talk.until(|told| match told {
+        Tell::Homebrew { .. } => Some(()),
+        Tell::Plan { .. } => panic!("{told:?}"),
+        _ => None,
+    });
+    assert!(!world.ferro().brew_adopted().unwrap());
 }
 
 #[test]
@@ -984,14 +1040,41 @@ fn a_service_is_started_then_stopped() {
     let (on, system) = (dir.path().join("on"), bin.join("systemctl"));
     let on = on.display();
     let script = format!(
-        "#!/bin/sh\ncase \"$2\" in\n  is-system-running) echo running ;;\n  restart) : > {on} \
-         ;;\n  disable) /bin/rm -f {on} ;;\n  is-active) if [ -e {on} ]; then echo active; \
-         else echo inactive; exit 3; fi ;;\nesac\n"
+        "#!/bin/sh\ncase \"$2\" in\n  is-system-running) echo running ;;\n  restart | start) : \
+         > {on} ;;\n  disable) /bin/rm -f {on} ;;\n  is-active) if [ -e {on} ]; then echo \
+         active; else echo inactive; exit 3; fi ;;\n  show) if [ -e {on} ]; then echo \
+         ActiveState=active; echo MainPID=42; else echo ActiveState=inactive; fi ;;\nesac\n"
     );
     std::fs::write(&system, script).unwrap();
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
     std::fs::set_permissions(&system, mode).unwrap();
     elsewhere("services", &[("HOME", dir.path()), ("PATH", &bin)]);
+    elsewhere(
+        "a_service_of_homebrew",
+        &[("HOME", dir.path()), ("PATH", &bin)],
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run by a_service_is_started_then_stopped"]
+fn a_service_of_homebrew() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("redis", "8.0", &[]);
+    let run = json!({ "service_run_args": ["$HOMEBREW_PREFIX/opt/redis/bin/redis"] });
+    world.catalog.formulas[0].service = Some(run);
+    world.write();
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("redis")));
+    let (_, card) = talk.plan(Want::Remove(theirs("redis")));
+    assert_eq!(card.warnings, [""; 0]);
+    let end = talk.done(Want::Start(theirs("redis")));
+    assert!(end.troubles.is_empty() && end.done.len() == 1, "{end:?}");
+    assert!(talk.lists().services[0].running);
+    let (_, card) = talk.plan(Want::Remove(theirs("redis")));
+    assert_eq!(card.warnings, ["its service is stopped"]);
 }
 
 #[cfg(target_os = "linux")]

@@ -75,8 +75,8 @@ pub enum Want {
 pub enum Tell {
     Lists(Lists),
     Found(Found),
-    /// Homebrew is there and FERRO does not follow it: installing one of its packages would
-    /// make it follow them all. Nothing is planned before [`Ask::Follow`].
+    /// Homebrew is there and FERRO does not follow it: installing or updating one of its
+    /// packages would make it follow them all. Nothing is planned before [`Ask::Follow`].
     Homebrew {
         prefix: String,
     },

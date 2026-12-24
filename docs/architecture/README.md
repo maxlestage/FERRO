@@ -125,6 +125,7 @@ asked (`Ask`) and tells (`Tell`), over a channel. It holds to a few rules:
   before anything is downloaded, and the command to type is told;
 - a Homebrew that FERRO does not follow is not followed because one of its packages was
   asked for: the session says so, and waits to be told to;
+- asked to stop, it stops all that was asked for, what is going on and what waits;
 - dropped, it stops at the next moment where nothing is left half done.
 
 The command line asks at the first Ctrl+C, and gives the signal back what the system does

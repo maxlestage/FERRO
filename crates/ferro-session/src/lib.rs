@@ -57,8 +57,9 @@ enum Change {
 pub struct Session {
     read: Option<Sender<Read>>,
     change: Option<Sender<(Change, Stop)>>,
-    /// Of the last change asked for.
-    stop: Mutex<Stop>,
+    /// Of the changes asked for since the last time they were stopped: one may be going on
+    /// while others wait.
+    stops: Mutex<Vec<Stop>>,
     /// Of the reading: a catalog may be coming.
     reading: Stop,
     access: BrewAccess,
@@ -96,7 +97,7 @@ impl Session {
         Session {
             read: Some(read),
             change: Some(change),
-            stop: Mutex::default(),
+            stops: Mutex::default(),
             reading,
             access,
             threads: vec![
@@ -116,7 +117,7 @@ impl Session {
             Ask::Plan(want) => self.change(Change::Plan(want)),
             Ask::Go { plan } => self.change(Change::Go(plan)),
             Ask::Follow => self.change(Change::Follow),
-            Ask::Stop => self.stop().ask(),
+            Ask::Stop => self.stop(),
         }
     }
 
@@ -128,12 +129,17 @@ impl Session {
     /// Each has its own stop, made here: one asked for before the change begins is heard.
     fn change(&self, change: Change) {
         let stop = Stop::default();
-        *self.stop() = stop.clone();
+        self.stops().push(stop.clone());
         let _ = self.change.as_ref().map(|to| to.send((change, stop)));
     }
 
-    fn stop(&self) -> MutexGuard<'_, Stop> {
-        self.stop.lock().unwrap_or_else(PoisonError::into_inner)
+    fn stops(&self) -> MutexGuard<'_, Vec<Stop>> {
+        self.stops.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Nothing comes of it for those that ended.
+    fn stop(&self) {
+        self.stops().drain(..).for_each(|stop| stop.ask());
     }
 
     /// Panics if the session did: it would never answer again.
@@ -148,7 +154,7 @@ impl Session {
 
     fn close(&mut self) {
         self.reading.ask();
-        self.stop().ask();
+        self.stop();
         self.read(Read::End);
         (self.read, self.change) = (None, None);
     }
