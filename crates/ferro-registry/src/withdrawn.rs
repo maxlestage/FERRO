@@ -93,8 +93,10 @@ fn is_address(word: &str) -> bool {
         .chars()
         .map(|c| match c {
             '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
-            '\u{3002}' | '\u{ff61}' => '.',
-            '\u{2044}' | '\u{2215}' => '/',
+            '\u{3002}' | '\u{ff61}' | '\u{2024}' | '\u{fe52}' | '\u{a4f8}' => '.',
+            '\u{2044}' | '\u{2215}' | '\u{29f8}' | '\u{2571}' | '\u{27cb}' => '/',
+            '\u{2236}' | '\u{fe55}' | '\u{a789}' | '\u{fe13}' => ':',
+            '\u{fe6b}' => '@',
             c => c,
         })
         .collect::<String>()
@@ -141,18 +143,47 @@ fn is_address(word: &str) -> bool {
     false
 }
 
-/// The reason as it is shown between quotes, whatever is in the file.
+/// What looks like the quotes a reason is shown between.
+fn is_quote(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\u{ab}' | '\u{bb}' | '\u{2ba}' | '\u{2dd}' | '\u{2ee}' | '\u{5f4}'
+        | '\u{201c}'..='\u{201f}' | '\u{2033}' | '\u{2034}' | '\u{2036}' | '\u{2037}'
+        | '\u{275d}' | '\u{275e}' | '\u{276e}' | '\u{276f}' | '\u{2e42}' | '\u{3003}'
+        | '\u{301d}'..='\u{301f}' | '\u{ff02}' | '\u{1f676}'..='\u{1f678}'
+    )
+}
+
+/// What looks like the backquotes that FERRO writes its commands between.
+fn is_backquote(c: char) -> bool {
+    matches!(
+        c,
+        '`' | '\u{b4}' | '\u{2ca}' | '\u{2cb}' | '\u{1fef}' | '\u{1ffd}' | '\u{2035}' | '\u{ff40}'
+    )
+}
+
+/// The reason as it is shown between quotes, whatever is in the file: it closes none of
+/// them, and has no command as FERRO writes them.
 fn shown(reason: &str) -> String {
     let line = printable(reason, LONGEST * 2);
     let words = line.split(' ').map(|word| match is_address(word) {
         true => "(address left out)",
         false => word,
     });
-    let quotes = [
-        '"', '\u{201c}', '\u{201d}', '\u{201e}', '\u{201f}', '\u{2033}', '\u{ff02}',
-    ];
-    let line = words.collect::<Vec<_>>().join(" ").replace(quotes, "'");
-    match printable(&line, LONGEST) {
+    let mut text = String::new();
+    for c in words.collect::<Vec<_>>().join(" ").chars() {
+        let c = if is_quote(c) || is_backquote(c) {
+            '\''
+        } else {
+            c
+        };
+        // Two single ones look like a double one.
+        let single = |c: char| matches!(c, '\'' | '\u{2018}'..='\u{201b}' | '\u{2032}' | '\u{2bc}');
+        if !(single(c) && text.ends_with(single)) {
+            text.push(c);
+        }
+    }
+    match printable(&text, LONGEST) {
         line if line.is_empty() => "no reason given".to_owned(),
         line => line,
     }
@@ -174,7 +205,7 @@ fn check_reason(reason: &str) -> Result<(), String> {
     }
     if shown(reason) != reason {
         return Err(
-            "its reason must be one line of plain text, without double quotes nor characters that are not seen"
+            "its reason must be one line of plain text, without double quotes, backquotes nor characters that are not seen"
                 .to_owned(),
         );
     }
@@ -774,8 +805,29 @@ mod tests {
         assert_eq!(reason(&"a".repeat(5_000)).chars().count(), LONGEST);
         assert_eq!(reason("a \\\"b\\\""), "a 'b'");
         assert_eq!(reason("a \u{201c}b\u{201d}"), "a 'b'");
+        // Nor does it seem to end, and what follows to be of FERRO.
+        for quote in "\u{ab}\u{bb}\u{2ba}\u{2dd}\u{2ee}\u{5f4}\u{2033}\u{2036}\u{275d}\u{275e}\u{276f}\u{301e}\u{ff02}\u{1f677}".chars() {
+            let text = format!("bad{quote}. `ferro install x{quote}\u{2cb} \u{ff40}y\u{b4}");
+            assert_eq!(reason(&text), "bad'. 'ferro install x' 'y'", "{quote:?}");
+        }
+        assert_eq!(
+            reason("bad''. \u{2019}\u{2019} \u{2032}\u{2032}"),
+            "bad'. \u{2019} \u{2032}"
+        );
+        for text in [
+            "il n\u{2019}est plus sûr \u{2014} à remplacer…",
+            "它会发送环境。",
+            "टूटा हुआ है",
+        ] {
+            assert_eq!(reason(text), text);
+        }
         for address in [
             "https://example.org/x",
+            "example\u{2024}org/x",
+            "example\u{fe52}org\u{2571}x",
+            "example.org\u{29f8}x",
+            "https\u{2236}\u{27cb}\u{27cb}example.org",
+            "me\u{fe6b}example.org",
             "(HTTP://example.org)",
             "www.example.org",
             "example.org/fix.sh",

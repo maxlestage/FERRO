@@ -280,7 +280,8 @@ does not:
   by publishing a package of that name, and `ferro install other/tool` always answers.
 - **Its text is the text of others.** Characters that a terminal obeys, that are not seen or
   that turn the text around are removed, the reason is cut at 300 characters, shown between
-  quotes, and its addresses are left out (`https://…`, `www.…`, `host.org/path`,
+  quotes that nothing in it seems to close, without the backquotes that FERRO writes its
+  commands between (nor what looks like either), and its addresses are left out (`https://…`, `www.…`, `host.org/path`,
   `host.org:8080/…`, `192.0.2.7/…`, `name@host.org`, in letters of full width too). A bare name such as `example.org` is not told from a file name and stays:
   do not follow what a reason would have you do beyond the command that FERRO gives.
 - **A mirror can hide it, for a time.** Whoever serves the registry cannot remove the

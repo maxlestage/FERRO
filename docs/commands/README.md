@@ -515,7 +515,7 @@ The first command puts `formulas/tool/1.1.0.withdrawn` in place of the formula (
 [the file](../formulas/README.md#withdrawn-versions)), the second one makes it count. Without
 a version, the whole package is withdrawn. `--severity` is `broken` (by default: it does not
 work as it should) or `dangerous` (it harms who has it). The reason is one line of plain
-text, 300 characters at most, without any address. `--instead` names a version of the same
+text, 300 characters at most, without any address, double quote or backquote. `--instead` names a version of the same
 package that the registry still has. When the package is
 [delegated](#delegations), its delegate signs: the command says so. A version already deleted
 can still be withdrawn. If an earlier withdrawal of the package advised the version that goes
@@ -566,8 +566,8 @@ They are then installed, and a warning says that another registry withdrew its o
 exception is what only the packages of the registry that withdrew it need: it was its own.
 
 A package installed from a formula file has no registry of its own, and follows the only one
-that has its name. It does not go to one that is the only one because another withdrew its
-own: it stays as it is, and the command that names the one that is left is given.
+that has its name. When that one is alone because another withdrew its own, the package stays
+as it is, and the command that names the one that is left is given.
 
 `ferro tap withdraw <directory> tool@1.1.0 --undo` takes a withdrawal back. The formula is to
 be put back from the history of the registry, then the registry signed. When the whole package

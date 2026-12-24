@@ -352,7 +352,7 @@ becomes the new one, or goes.
 It is signed as formulas are, by whoever signs those of its package, and in a registry that
 [delegates](#delegations) packages it is used only in the directory of its package. When a
 formula of that version is there as well, the withdrawal wins; `tap sign` refuses the two
-together, a reason that is too long, has an address or characters that are not seen, and an
+together, a reason that is too long, has an address, quotes or characters that are not seen, and an
 `instead` that the registry does not have. When it is read, whoever signed it, the reason is
 cleaned the same way and such an `instead` is left out. Fields that are not known are
 ignored, a severity that is not known counts as `dangerous`, and a file that cannot be read
