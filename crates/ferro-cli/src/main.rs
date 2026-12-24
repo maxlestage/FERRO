@@ -256,6 +256,17 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     {
         return here::exec_with(ferro, packages, command, *yes, out);
     }
+    if matches!(cli.command, Command::Ui) {
+        use std::io::IsTerminal;
+        if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+            return Err(ferro_core::Error::NoTerminal);
+        }
+        // The interface opens the installation each time it needs it.
+        let paths = ferro.paths().clone();
+        drop(ferro);
+        ferro_tui::run(&paths)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(code) = general::run(&mut ferro, cli, out)? {
         return Ok(code);
     }
@@ -277,6 +288,7 @@ fn own(
         | Command::Current
         | Command::Which { .. }
         | Command::Exec { .. }
+        | Command::Ui
         | Command::Unuse { .. } => unreachable!("handled above"),
         Command::Install {
             packages,
@@ -1170,13 +1182,6 @@ fn own(
             } else {
                 ExitCode::FAILURE
             });
-        }
-        Command::Ui => {
-            use std::io::IsTerminal;
-            if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
-                return Err(ferro_core::Error::NoTerminal);
-            }
-            ferro_tui::run(ferro)?;
         }
         Command::Services { command } => match command {
             ServicesCommand::List => {

@@ -13,9 +13,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ferro-config.workspace = true
 ferro-core.workspace = true
 ratatui.workspace = true
 
 [dev-dependencies]
-ferro-config.workspace = true
 ferro-testkit.workspace = true
