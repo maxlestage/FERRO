@@ -14,6 +14,7 @@ use ferro_core::{
 };
 use serde_json::{Value, json};
 
+use crate::administrator;
 use crate::args::{BrewBundleCommand, BrewCommand, BrewKind, BrewServicesCommand, CaskArgs};
 use crate::brewjson;
 use crate::cask;
@@ -1411,7 +1412,8 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
             out.line("Nothing was changed. Run it yourself, then `ferro brew setup` again.");
             return Ok(ExitCode::FAILURE);
         }
-        if !shell(&line, out) {
+        let run = || shell(&line, out);
+        if !shown(&line, out.json, administrator::on_standard_error, run)? {
             return Err(BrewError::Refused(format!("this command failed: {line}")).into());
         }
     }
@@ -1433,6 +1435,21 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
     );
     out.hint("`eval \"$(ferro brew shellenv)\"` in the file of your shell puts them on the PATH.");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Runs what needs the administrator once it is shown; what cannot be shown is not run.
+fn shown(
+    line: &str,
+    json: bool,
+    to: impl Fn(&str) -> std::io::Result<()>,
+    run: impl FnOnce() -> bool,
+) -> Result<bool, Error> {
+    to(&administrator::line(line, json)).map_err(|source| Error::Io {
+        action: "show",
+        path: "the command of the administrator".to_owned(),
+        source,
+    })?;
+    Ok(run())
 }
 
 /// Runs a command the user accepted; whether it succeeded. With `--json`, standard
@@ -1582,7 +1599,12 @@ fn bundle(
             });
             continue;
         }
-        if !shell(command, out) {
+        let run = || shell(command, out);
+        let went_well = match administrator::is_for(command) {
+            true => shown(command, out.json, administrator::on_standard_error, run)?,
+            false => run(),
+        };
+        if !went_well {
             left.push(BundleGap {
                 line: *line,
                 what: format!("{package}: this command failed: {command}"),
@@ -1616,10 +1638,38 @@ fn show_gaps(gaps: &[BundleGap], out: &Output) {
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
+
     use ferro_core::{BrewOutdated, CaskOutdated, Kind, Leaving, RetiredState, Retirement};
     use serde_json::json;
 
-    use super::{as_ferro, outdated_json};
+    use super::{as_ferro, outdated_json, shown};
+
+    #[test]
+    fn what_needs_the_administrator_is_shown_before_it_runs_or_does_not_run() {
+        let done = std::cell::RefCell::new(Vec::new());
+        let note = |line: &str| {
+            done.borrow_mut().push(line.to_owned());
+            Ok(())
+        };
+        let run = || {
+            done.borrow_mut().push("runs".to_owned());
+            true
+        };
+        let command = "sudo install -d /opt/homebrew";
+        assert!(shown(command, true, note, run).unwrap());
+        assert!(shown(command, false, note, run).unwrap());
+        shown(command, true, |_| Err(ErrorKind::BrokenPipe.into()), run).unwrap_err();
+        assert_eq!(
+            done.take(),
+            [
+                r#"{"administrator":"sudo install -d /opt/homebrew"}"#,
+                "runs",
+                "Running as the administrator: sudo install -d /opt/homebrew",
+                "runs"
+            ]
+        );
+    }
 
     #[test]
     fn a_package_has_one_row_of_outdated() {

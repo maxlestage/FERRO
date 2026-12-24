@@ -1,5 +1,5 @@
-//! What applications of Homebrew need the administrator for: every command is shown, then
-//! run with `sudo`, which may ask for the password.
+//! What the packages and the applications of Homebrew need the administrator for: every
+//! command is shown, then run with `sudo`, which may ask for the password.
 
 use std::io::{self, Write};
 use std::time::Duration;
@@ -21,13 +21,18 @@ pub fn on_standard_error(line: &str) -> io::Result<()> {
     writeln!(io::stderr(), "{line}")
 }
 
-impl<R> Shown<R> {
-    fn line(&self, call: &Call) -> String {
-        let command = plain(&call.typed());
-        match self.json {
-            true => json!({ "administrator": command }).to_string(),
-            false => format!("Running as the administrator: {command}"),
-        }
+/// Whether a command for a shell asks for the administrator somewhere.
+pub fn is_for(command: &str) -> bool {
+    let in_a_word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    command.split(|c| !in_a_word(c)).any(|word| word == "sudo")
+}
+
+/// How a command is shown just before it runs.
+pub fn line(command: &str, json: bool) -> String {
+    let command = plain(command);
+    match json {
+        true => json!({ "administrator": command }).to_string(),
+        false => format!("Running as the administrator: {command}"),
     }
 }
 
@@ -35,7 +40,7 @@ impl<R: Runner> Runner for Shown<R> {
     fn run(&self, call: &Call) -> io::Result<Answer> {
         if call.root {
             // What cannot be shown is not run.
-            (self.to)(&self.line(call))?;
+            (self.to)(&line(&call.typed(), self.json))?;
         }
         self.through.run(call)
     }
@@ -68,26 +73,31 @@ mod tests {
 
     #[test]
     fn a_command_is_shown_whole_and_without_what_a_terminal_obeys() {
-        let shown = |json| Shown {
-            through: (),
-            json,
-            to: on_standard_error,
-        };
         let call = Call::new("/bin/rm").args(["-f", "--", "/Library/An app"]);
         let call = call.root(true);
         assert_eq!(
-            shown(false).line(&call),
+            line(&call.typed(), false),
             "Running as the administrator: sudo /bin/rm -f -- /Library/An\\ app"
         );
         assert_eq!(
-            shown(true).line(&call),
+            line(&call.typed(), true),
             r#"{"administrator":"sudo /bin/rm -f -- /Library/An\\ app"}"#
         );
         let sly = Call::new("/bin/rm").args(["/a\u{1b}[2K\u{202e}b"]);
         assert_eq!(
-            shown(false).line(&sly.root(true)),
+            line(&sly.root(true).typed(), false),
             "Running as the administrator: sudo /bin/rm /a\\\\u{1b}\\[2K\\u{202e}b"
         );
+    }
+
+    #[test]
+    fn a_command_of_a_brewfile_that_asks_for_it_is_known() {
+        for command in ["sudo a", "a && /usr/bin/sudo -n b", "(sudo a)"] {
+            assert!(is_for(command), "{command}");
+        }
+        for command in ["a", "a pseudo", "visudo -c", "rm sudo.log", "./no-sudo"] {
+            assert!(!is_for(command), "{command}");
+        }
     }
 
     thread_local! {
