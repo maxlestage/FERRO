@@ -113,7 +113,11 @@ impl Worker {
     fn follow(&self, stop: &Stop) -> Result<(), Error> {
         let mut waiting = Waiting::default();
         loop {
-            match self.open(stop)?.brew_adopt() {
+            let mut ferro = self.open(stop)?;
+            if stop.asked() {
+                return Err(Error::Stopped { done: 0, of: 0 });
+            }
+            match ferro.brew_adopt() {
                 Err(error) if trouble::is_busy(&error) && waiting.go_on(self, stop) => {}
                 followed => return followed.map(drop),
             }
@@ -181,9 +185,13 @@ impl Worker {
                 Ok(ferro) => ferro,
                 Err(error) => return Went::Wrong(error),
             };
-            let now = match plan::plan(&ferro, &planned.want) {
+            let now = plan::plan(&ferro, &planned.want);
+            // Whatever there is to do now, it is not done.
+            if stop.asked() {
+                return Went::Stopped;
+            }
+            let now = match now {
                 Ok(now) => now,
-                Err(_) if stop.asked() => return Went::Stopped,
                 Err(refusal) => return Went::Refused(refusal),
             };
             let part = if telling.began {
@@ -201,9 +209,6 @@ impl Worker {
             } else {
                 return Went::Changed(Box::new(now));
             };
-            if stop.asked() {
-                return Went::Stopped;
-            }
             // `ferro rollback --all` undoes one agreement at once.
             ferro.start_batch();
             match act(&mut ferro, &part.act, telling) {
