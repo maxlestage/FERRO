@@ -296,7 +296,7 @@ impl Ferro {
             explicit: kept.explicit,
             signed_by: kept.signed_by,
         });
-        // What came from a registry that is signed was recorded with its keys. FERRO 0.50 and
+        // What came from a registry that is signed was recorded with its keys. FERRO 0.49 and
         // before believed the bundles, but credited no key.
         let signed = self.verified(registry).is_some();
         let mut here = self.db.states_of(name)?.into_iter().chain(kept);

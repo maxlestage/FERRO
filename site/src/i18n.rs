@@ -1160,7 +1160,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.50",
-            "ferro ui starts with what can be updated, and has the packages and applications of Homebrew beside those of FERRO. Before any change it shows the plan: what is installed, replaced or removed, every warning, and the same command for the terminal; what was shown is what is done. Downloads are followed as they come, Esc stops between two packages, and the end says what was done and what was not. What needs the administrator is not done there: the command to type is given.",
+            "ferro ui starts with what can be updated, and has the packages and applications of Homebrew beside those of FERRO. Before any change it shows the plan: what is installed, replaced or removed, every warning, and the same command for the terminal; what was shown is what is done. Downloads are followed as they come, Esc stops between two packages, and the end says what was done and what was not. What needs the administrator is not done there: the command to type is given. A shared bundle no longer decides which registry its packages come from: FERRO checks it. ferro uninstall homebrew/cask/docker removes the application, not the package of the same name.",
         ),
     ],
     faq: Head {
@@ -2582,7 +2582,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.50",
-            "ferro ui commence par ce qui peut être mis à jour, et montre les paquets et les applications de Homebrew à côté de ceux de FERRO. Avant tout changement, il montre ce qui va être installé, remplacé ou enlevé, chaque avertissement et la même commande pour le terminal ; ce qui a été montré est ce qui est fait. Les téléchargements se suivent pendant qu'ils arrivent, Échap arrête entre deux paquets, et la fin dit ce qui est fait et ce qui ne l'est pas. Ce qui demande l'administrateur n'y est pas fait : la commande à taper est donnée.",
+            "ferro ui commence par ce qui peut être mis à jour, et montre les paquets et les applications de Homebrew à côté de ceux de FERRO. Avant tout changement, il montre ce qui va être installé, remplacé ou enlevé, chaque avertissement et la même commande pour le terminal ; ce qui a été montré est ce qui est fait. Les téléchargements se suivent pendant qu'ils arrivent, Échap arrête entre deux paquets, et la fin dit ce qui est fait et ce qui ne l'est pas. Ce qui demande l'administrateur n'y est pas fait : la commande à taper est donnée. Un bundle partagé ne décide plus de quel registre viennent ses paquets : FERRO le vérifie. ferro uninstall homebrew/cask/docker retire l'application, et non le paquet du même nom.",
         ),
     ],
     faq: Head {
@@ -3994,7 +3994,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.50",
-            "ferro ui empieza por lo que se puede actualizar, y muestra los paquetes y las aplicaciones de Homebrew junto a los de FERRO. Antes de cualquier cambio muestra qué se instala, se sustituye o se quita, cada advertencia y la misma orden para la terminal; lo que se mostró es lo que se hace. Las descargas se siguen mientras llegan, Esc detiene entre dos paquetes, y el final dice qué se hizo y qué no. Lo que necesita al administrador no se hace ahí: se da la orden que hay que escribir.",
+            "ferro ui empieza por lo que se puede actualizar, y muestra los paquetes y las aplicaciones de Homebrew junto a los de FERRO. Antes de cualquier cambio muestra qué se instala, se sustituye o se quita, cada advertencia y la misma orden para la terminal; lo que se mostró es lo que se hace. Las descargas se siguen mientras llegan, Esc detiene entre dos paquetes, y el final dice qué se hizo y qué no. Lo que necesita al administrador no se hace ahí: se da la orden que hay que escribir. Un bundle compartido ya no decide de qué registro vienen sus paquetes: FERRO lo comprueba. ferro uninstall homebrew/cask/docker quita la aplicación, no el paquete del mismo nombre.",
         ),
     ],
     faq: Head {

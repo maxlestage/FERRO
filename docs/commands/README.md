@@ -941,7 +941,7 @@ a registry that is signed, with its keys. Otherwise:
 3. if neither refuses, it is installed, recorded as `file`, and FERRO says why (`notes` with
    `--json`).
 
-The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.50.0 and earlier
+The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.49.0 and earlier
 believed what the bundle said. A package that is there already stays as it is.
 
 ### Portable bundles, without a network
