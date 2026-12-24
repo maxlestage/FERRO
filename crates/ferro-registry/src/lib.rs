@@ -232,11 +232,6 @@ impl RegistrySet {
                 .chain(of_registry(name, read.withdrawals))
                 .collect(),
             warnings: clean(read.warnings),
-            // What this FERRO cannot read of the official catalog is not missing there.
-            unreadable: match official(OFFICIAL_REGISTRY) {
-                true => self.unreadable.clone(),
-                false => Vec::new(),
-            },
             ..RegistrySet::default()
         }
     }

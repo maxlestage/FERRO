@@ -493,6 +493,32 @@ fn formulas_for_a_later_ferro_are_told_where_the_catalog_is_looked_at() {
         .unwrap();
     assert_eq!(check.status, Status::Warning);
     assert!(check.detail.contains(&known), "{check:?}");
+
+    // A formula that needs one is not at fault: this FERRO cannot try it.
+    let archive = tar_gz(&[Entry::bin("tool-1.0.0/bin/tool", "#!/bin/sh\n")]);
+    let url = site.server.serve("/tool.tar.gz", archive.clone());
+    let digest = ferro_testkit::sha256(&archive);
+    let text = ferro_testkit::tool_formula("tool", "1.0.0", &url, &digest, &["unheard-of"]);
+    let file = site.dir.path().join("tool.toml");
+    std::fs::write(&file, text).unwrap();
+    drop((ferro, again));
+    let options = crate::CheckOptions {
+        run: true,
+        trying: crate::Trying {
+            without_isolation: true,
+            ..crate::Trying::default()
+        },
+        ..crate::CheckOptions::default()
+    };
+    let checks = (site.ferro())
+        .check_formulas(&[file], &options, &mut crate::Silent)
+        .unwrap();
+    let why = checks[0].tests.as_ref().unwrap().not_run.as_deref();
+    let why = why.unwrap_or_default();
+    assert!(
+        checks[0].valid && why.contains("`unheard-of` needs a newer ferro"),
+        "{checks:?}"
+    );
 }
 
 #[test]

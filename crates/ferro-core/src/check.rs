@@ -15,7 +15,7 @@ use ferro_db::Database;
 use ferro_downloader::Downloader;
 use ferro_installer::{InstallError, Progress};
 use ferro_model::{Binary, Formula, PackageName, Platform};
-use ferro_registry::{RegistrySet, Withdrawal, manifest, rules};
+use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Withdrawal, manifest, rules};
 use ferro_security::printable;
 use serde::Serialize;
 
@@ -698,6 +698,12 @@ impl Ferro {
                 name: of, platform, ..
             } => Some(Ok(nothing(of, format!("nothing for {platform}")))),
             Error::MissingDependency { dependency, .. } => {
+                // The official registry may have it, for another FERRO.
+                if trial.registry != OFFICIAL_REGISTRY
+                    && let Some(why) = self.official_aside(dependency)
+                {
+                    return Some(Ok(format!("it needs {dependency}, and {why}")));
+                }
                 let mut others = self.registries.formulas();
                 let there = others.find(|(registry, formula)| {
                     *registry != trial.registry && formula.package.name == *dependency
