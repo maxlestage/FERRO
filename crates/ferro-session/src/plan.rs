@@ -4,6 +4,7 @@ use ferro_core::homebrew::plan::{Mode, Plan as BrewPlan};
 use ferro_core::homebrew::service::State;
 use ferro_core::{
     CaskOptions, CaskPlan, Error, Ferro, InstallOptions, NotCompared, Plan, Target, Unfollowed,
+    look_at_all,
 };
 use ferro_messages::{Card, Change, How, Id, Kind, Reason, Source, Trouble, Want};
 
@@ -440,19 +441,16 @@ fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
         if !ferro.cask_list()?.is_empty() {
             applications_outdated(ferro, planned)?;
         }
-        let others = ferro.brew_not_compared()?;
-        let (taps, others): (Vec<_>, Vec<_>) = others.iter().partition(|o| o.tap.is_some());
-        if !taps.is_empty() {
-            let names: Vec<String> = taps.into_iter().map(NotCompared::full_name).collect();
-            planned.warnings.push(format!(
-                "not compared: {}, from other sources than Homebrew's own",
-                names.join(", ")
-            ));
-        }
-        for other in others {
-            let text = format!("not compared: {} ({})", other.name, other.why);
-            planned.warnings.push(text);
-        }
+        let elsewhere = ferro.brew_elsewhere(&look_at_all(true))?;
+        let newer = elsewhere.newer.iter();
+        let newer = newer.map(|one| format!("{}: {}", one.name, one.told()));
+        planned.warnings.extend(newer);
+        planned.warnings.extend(elsewhere.notes);
+        let (theirs, others) = NotCompared::told(&elsewhere.rest);
+        let theirs = theirs.map(|names| format!("{names}, from other sources than Homebrew's own"));
+        let rest = theirs.into_iter().chain(others);
+        let rest = rest.map(|names| format!("not compared: {names}"));
+        planned.warnings.extend(rest);
     }
     planned
         .parts

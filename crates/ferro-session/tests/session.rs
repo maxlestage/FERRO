@@ -76,9 +76,10 @@ impl World {
 
     fn settings(&self, more: &str) {
         let config = format!(
-            "[homebrew]\nbottles = \"{}\"\napi = \"{}\"\n{more}[download]\nretries = 0\n",
+            "[homebrew]\nbottles = \"{}\"\napi = \"{}\"\ntaps = \"{}\"\n{more}[download]\nretries = 0\n",
             self.server.url("/bottles"),
             self.server.url("/api"),
+            self.server.url("/taps"),
         );
         std::fs::write(self.paths.config_file(), config).unwrap();
     }
@@ -803,11 +804,16 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
     let receipt = json!({ "source": source("acme/tools", "stable") });
     std::fs::write(room.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
 
+    let file = "/taps/acme/homebrew-tools/HEAD/Formula/app.rb";
+    let text = "class App < Formula\n  version \"2.2.2\"\nend\n";
+    world.server.serve(file, text);
+
     let mut talk = world.talk();
     let lists = talk.lists();
-    let why = "not compared with a newer version: it comes from acme/tools, which only Homebrew \
-               follows";
-    for name in ["app", "viewer"] {
+    let newer = "2.2.2 is there in acme/tools: only Homebrew can install it for now";
+    let why = "not compared with a newer version: acme/tools has no public file for it: it is \
+               private, or no longer has it";
+    for (name, why) in [("app", newer), ("viewer", why)] {
         let row = row(&lists.installed, name);
         assert_eq!((row.about.as_str(), &row.newer), ("", &None));
         let notes: Vec<_> = row
@@ -839,8 +845,14 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
     let (_, card) = talk.plan(Want::UpgradeAll);
     assert!(card.changes.is_empty(), "{card:?}");
     let said = card.warnings.join("\n");
-    assert!(said.contains("acme/tools/app, acme/tools/viewer"), "{said}");
+    assert!(said.contains(&format!("app: {newer}")), "{said}");
     assert!(said.contains("not compared: built"), "{said}");
+    assert!(
+        said.contains("acme/tools/viewer (acme/tools has no"),
+        "{said}"
+    );
+    // The lists had asked for it, once.
+    assert_eq!(world.server.hits(file), 1);
     let (_, card) = talk.plan(Want::Install(theirs("app")));
     assert!(card.changes.is_empty(), "{card:?}");
 }
