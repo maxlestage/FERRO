@@ -86,6 +86,8 @@ name = "{name}"
 version = "{version}"
 description = "REPLACE: one line saying what {name} does"
 homepage = "https://example.org/{name}"
+# Where its releases are: `ferro formula bump` follows them.
+# repository = "https://github.com/someone/{name}"
 license = "MIT"
 categories = ["cli"]
 

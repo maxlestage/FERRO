@@ -58,6 +58,20 @@ impl Ferro {
         build: bool,
         downloader: &Downloader,
     ) -> Result<Option<String>, Error> {
+        match artifact_of(self, formula, build) {
+            Some(artifact) => self.attest_artifact(formula, &artifact, downloader),
+            None => Ok(None),
+        }
+    }
+
+    /// The same, for one of the artifacts of `formula`: its address, its digest, and where
+    /// the formula says its attestation is.
+    pub(crate) fn attest_artifact(
+        &self,
+        formula: &Formula,
+        (url, sha256, declared): &(String, String, Option<String>),
+        downloader: &Downloader,
+    ) -> Result<Option<String>, Error> {
         let mode = if self.policy().security.require_attestation {
             Attestations::Required
         } else {
@@ -78,10 +92,8 @@ impl Ferro {
                 Ok(None)
             }
         };
-        let Some((url, sha256, declared)) = artifact_of(self, formula, build) else {
-            return Ok(None);
-        };
-        let Some(place) = declared.or_else(|| ferro_attest::published_at(&url, &sha256)) else {
+        let declared = declared.clone();
+        let Some(place) = declared.or_else(|| ferro_attest::published_at(url, sha256)) else {
             return missing(
                 "its project publishes none where FERRO looks (GitHub, npm, PyPI) and its formula names none".to_owned(),
             );
@@ -90,7 +102,7 @@ impl Ferro {
         // The attestations, downloaded and read.
         // Kept once fetched (and brought by portable bundles): verified again, offline,
         // each time it is used.
-        let kept = self.attestation_file(&sha256);
+        let kept = self.attestation_file(sha256);
         let file = self.paths.tmp().join(format!("attestation-{sha256}.json"));
         let fetched = match std::fs::read_to_string(&kept) {
             Ok(text) => Ok(text),
@@ -127,7 +139,7 @@ impl Ferro {
             name: name.to_owned(),
             problem: problem.to_string(),
         };
-        let digests = Digests::sha256_hex(&sha256).ok_or_else(|| Error::Attestation {
+        let digests = Digests::sha256_hex(sha256).ok_or_else(|| Error::Attestation {
             name: name.to_owned(),
             problem: "its formula has no valid SHA-256".to_owned(),
         })?;
@@ -140,7 +152,7 @@ impl Ferro {
             && problems
                 .iter()
                 .any(|p| matches!(p, AttestError::OtherArtifact))
-            && let Some(bytes) = self.artifact_bytes(&url, &sha256, downloader)?
+            && let Some(bytes) = self.artifact_bytes(url, sha256, downloader)?
         {
             (verified, problems) =
                 ferro_attest::verify_all(&text, &Digests::of(&bytes), &trust).unwrap_or_default();

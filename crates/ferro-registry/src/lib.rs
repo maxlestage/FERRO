@@ -14,6 +14,7 @@ use ferro_security::printable;
 
 pub mod catalog;
 pub mod manifest;
+pub mod rules;
 pub mod withdrawn;
 
 pub use catalog::{Catalog, CatalogError, Unreadable};
@@ -205,6 +206,34 @@ impl RegistrySet {
     /// that cannot be used is left out and reported in [`warnings`](Self::warnings).
     pub fn load(directory: &Path) -> Self {
         RegistrySet::load_trusted(directory, &Trust::default())
+    }
+
+    /// The official registry of this set and those `with` names, and beside them the one in
+    /// `directory`, as those who would add it under `name` would have them. It takes the place
+    /// of the one of its name.
+    pub fn beside_official(&self, name: &str, directory: Option<&Path>, with: &[String]) -> Self {
+        let official = |registry: &str| {
+            name != registry
+                && (registry == OFFICIAL_REGISTRY || with.iter().any(|with| with == registry))
+        };
+        let read = directory.map(|directory| (directory, manifest::delegates(directory)));
+        let read = read.map_or_else(Contents::default, |(directory, delegates)| {
+            read_registry(directory, delegates)
+        });
+        let registries = self.registries.iter().filter(|r| official(&r.name));
+        let withdrawn = self.withdrawn.iter().filter(|(of, _)| official(of));
+        let own = Registry {
+            name: name.to_owned(),
+            formulas: read.formulas,
+        };
+        RegistrySet {
+            registries: registries.cloned().chain([own]).collect(),
+            withdrawn: (withdrawn.cloned())
+                .chain(of_registry(name, read.withdrawals))
+                .collect(),
+            warnings: clean(read.warnings),
+            ..RegistrySet::default()
+        }
     }
 
     /// Like [`load`](Self::load), checking the signed registries: one that does not
@@ -615,12 +644,12 @@ pub fn is_registry(directory: &Path) -> bool {
 }
 
 /// Whether `path`, from the root of a registry, is that of a formula.
-pub(crate) fn is_formula(path: &str) -> bool {
+pub fn is_formula(path: &str) -> bool {
     in_a_package(path, "toml")
 }
 
 /// Whether `path`, from the root of a registry, is that of a withdrawal.
-pub(crate) fn is_withdrawal(path: &str) -> bool {
+pub fn is_withdrawal(path: &str) -> bool {
     in_a_package(path, withdrawn::EXTENSION)
 }
 
@@ -796,7 +825,6 @@ fn distance(a: &str, b: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use ferro_model::Platform;
     use ferro_testkit::TempDir;
 
     use super::*;
@@ -828,15 +856,6 @@ bin = ["{name}"]
         );
         std::fs::write(dir.join(format!("{name}-{version}.toml")), text).unwrap();
     }
-
-    /// The packages whose vendor publishes on a host of its own, and that host.
-    const OWN_HOSTS: [(&str, &str); 5] = [
-        ("docker", "download.docker.com"),
-        ("go", "go.dev"),
-        ("helm", "get.helm.sh"),
-        ("kubectl", "dl.k8s.io"),
-        ("node", "nodejs.org"),
-    ];
 
     fn root() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -1059,7 +1078,7 @@ bin = ["{name}"]
         // withdrawn versions included.
         let files = manifest::files_of(directory).unwrap();
         let found = manifest::look_at(directory, files.iter().map(|(path, _)| path));
-        assert_eq!(found, (Vec::new(), Vec::new()));
+        assert_eq!(found, manifest::Found::default());
         // It follows the rule of those that delegate packages.
         let read = read_registry(directory, true);
         assert!(read.warnings.is_empty(), "{:?}", read.warnings);
@@ -1087,45 +1106,12 @@ bin = ["{name}"]
                 "{file} does not say `{count} {words}`"
             );
         }
+        // The rules it says it follows, with the hosts of the vendors.
+        let settings = rules::Settings::read(&official()).unwrap();
+        assert!(settings.strict());
         for formula in &read.formulas {
-            let name = &formula.package.name;
-            let buildable = formula.build.is_some() && formula.source.is_some();
-            for platform in Platform::ALL {
-                match formula.binary_for(platform) {
-                    Some(binary) => assert!(binary.url.starts_with("https://"), "{name}"),
-                    None => assert!(buildable, "{name}: no binary for {platform}, and no build"),
-                }
-            }
-            assert!(
-                formula
-                    .test
-                    .as_ref()
-                    .is_some_and(|t| !t.commands.is_empty()),
-                "{name}: the CI runs its test commands"
-            );
-            assert!(formula.package.license.is_some(), "{name}");
-            assert!(formula.package.homepage.is_some(), "{name}");
-            // Provenance: every artifact comes from the repository of the project or
-            // from the package registry it publishes its sources to. The exceptions
-            // are the vendors that publish on a host of their own.
-            let repository = formula.package.repository.as_deref();
-            assert!(repository.is_some(), "{name}: package.repository");
-            let artifacts = formula
-                .binaries
-                .iter()
-                .map(|b| b.url.clone())
-                .chain(formula.source.as_ref().and_then(|s| s.url.clone()));
-            for url in artifacts {
-                let origin = ferro_model::origin(&url, repository);
-                match OWN_HOSTS.iter().find(|(package, _)| name == *package) {
-                    Some((_, host)) => assert_eq!(
-                        origin,
-                        ferro_model::Origin::Elsewhere((*host).to_owned()),
-                        "{name}: {url}"
-                    ),
-                    None => assert!(origin.is_declared(), "{name}: {url} comes from {origin}"),
-                }
-            }
+            let problems = rules::problems(formula, &settings.hosts);
+            assert_eq!(problems, [""; 0], "{}", formula.package.name);
         }
         offered.len()
     }

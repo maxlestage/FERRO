@@ -1,4 +1,18 @@
 # The official registry of FERRO. Formulas live in formulas/<package>/<package>.toml.
+# Read by those who maintain it (`ferro formula check registry/official`), and by no one
+# who installs from it: nothing here is signed or published.
 schema = 1
 name = "official"
 description = "Packages maintained with FERRO."
+
+# Every formula has something for the four platforms, a licence, a homepage, a repository
+# its artifacts come from, and a command that shows it works.
+rules = "strict"
+
+# The packages whose vendor publishes on a host of its own, and that host.
+[hosts]
+docker = "download.docker.com"
+go = "go.dev"
+helm = "get.helm.sh"
+kubectl = "dl.k8s.io"
+node = "nodejs.org"

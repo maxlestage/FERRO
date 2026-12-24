@@ -12,6 +12,7 @@ mod bump;
 mod bundle;
 mod catalog;
 mod changes;
+mod check;
 mod clean;
 mod conflict;
 mod diagnose;
@@ -38,6 +39,7 @@ mod services;
 mod snapshot;
 mod takeover;
 mod taps;
+mod tested;
 mod tools;
 mod verify;
 mod versions;
@@ -61,7 +63,7 @@ pub use audit::{Audit, Provenance};
 pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
 pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
-pub use bump::{Bump, tag_version};
+pub use bump::{Bump, BumpOptions, tag_version};
 pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
@@ -70,6 +72,7 @@ pub use catalog::Official;
 pub use changes::{
     Changes, KeyChange, NamedVersion, NewWithdrawal, Restored as TakenBack, Updated,
 };
+pub use check::{ArtifactCheck, ArtifactOrigin, CheckOptions, FormulaCheck, Given};
 pub use clean::{CleanItem, CleanPlan, Cleaned};
 pub use conflict::Conflict;
 pub use diagnose::Fix;
@@ -115,6 +118,7 @@ pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
 };
+pub use tested::{PackageTests, Tested, Trying};
 pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};
 pub use vulns::{
@@ -762,6 +766,8 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
 
 #[cfg(test)]
 mod brewtests;
+#[cfg(test)]
+mod checktests;
 #[cfg(test)]
 mod reproducetests;
 #[cfg(test)]

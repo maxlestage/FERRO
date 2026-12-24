@@ -125,6 +125,10 @@ pub enum Error {
     )]
     NoIsolation { reason: String },
     #[error(
+        "nothing was run: test commands are programs of others, run without network and without anything of yours, and FERRO cannot isolate them here: {reason}. To run them with your rights all the same: --allow-no-isolation"
+    )]
+    TestsNotIsolated { reason: String },
+    #[error(
         "{name} has no build attestation FERRO can verify ({reason}), and security.attestations is `required`"
     )]
     NotAttested { name: String, reason: String },

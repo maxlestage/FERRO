@@ -826,7 +826,8 @@ pub fn out_of_place(directory: &Path) -> Vec<String> {
         return Vec::new();
     }
     let files = files_of(directory).unwrap_or_default();
-    look_at(directory, files.iter().map(|(path, _)| path)).0
+    let found = look_at(directory, files.iter().map(|(path, _)| path));
+    found.misplaced.into_iter().map(|(_, said)| said).collect()
 }
 
 /// Checks the formulas and the withdrawals among `files`, about to be signed: each can be
@@ -837,11 +838,11 @@ fn check_formulas<'a>(
     files: impl Iterator<Item = &'a String>,
     delegates: bool,
 ) -> Result<(), TrustError> {
-    let (mut problems, others) = look_at(directory, files);
-    if !delegates {
-        problems.clear();
-    }
-    problems.extend(others);
+    let found = look_at(directory, files);
+    let misplaced = found.misplaced.into_iter().filter(|_| delegates);
+    let problems: Vec<String> = (misplaced.chain(found.others))
+        .map(|(_, problem)| problem)
+        .collect();
     if problems.is_empty() {
         Ok(())
     } else {
@@ -853,19 +854,34 @@ fn same_version(a: &str, b: &str) -> bool {
     a == b || matches!((parse_version(a), parse_version(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Among `files`, the formulas that are not in their place, then the other problems: one
-/// that cannot be read or used, two of the same version, one that is withdrawn. What FERRO
-/// reads neither as a formula nor as a withdrawal is not looked at.
-pub(crate) fn look_at<'a>(
-    directory: &Path,
-    files: impl Iterator<Item = &'a String>,
-) -> (Vec<String>, Vec<String>) {
+/// What is wrong with the files of a registry: the file, and what is said of it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Found {
+    /// Not in its place, which matters once the registry delegates packages.
+    pub misplaced: Vec<(String, String)>,
+    pub others: Vec<(String, String)>,
+    /// What `others` says of the second of two files that do not go together, as said of the
+    /// first: it, the second, and the problem.
+    pub pairs: Vec<(String, String, String)>,
+}
+
+/// Among `files`, named from the root of the registry in `directory`, the formulas that are
+/// not in their place, then the other problems: one that cannot be read or used, two of the
+/// same version, one that is withdrawn, a name that no manifest can have. What FERRO reads
+/// neither as a formula nor as a withdrawal is not looked at further.
+pub fn look_at<'a>(directory: &Path, files: impl Iterator<Item = &'a String>) -> Found {
     let mut misplaced = Vec::new();
     let mut problems = Vec::new();
+    let mut pairs = Vec::new();
     let mut versions = BTreeMap::new();
     let mut formulas = Vec::new();
     let mut withdrawals = Vec::new();
     for path in files {
+        if !safe_path(path) {
+            let said = format!("{path}: a signed registry cannot have a name with a `\\`");
+            problems.push((path.clone(), said));
+            continue;
+        }
         let file = directory.join(path);
         if crate::is_withdrawal(path) {
             match fs::read_to_string(&file)
@@ -873,7 +889,7 @@ pub(crate) fn look_at<'a>(
                 .and_then(|text| Withdrawal::check(&text, path))
             {
                 Ok(withdrawal) => withdrawals.push((path, withdrawal)),
-                Err(problem) => problems.push(format!("{path}: {problem}")),
+                Err(problem) => problems.push((path.clone(), format!("{path}: {problem}"))),
             }
             continue;
         }
@@ -886,52 +902,115 @@ pub(crate) fn look_at<'a>(
         {
             Ok(formula) => formula,
             Err(problem) => {
-                problems.push(problem);
+                problems.push((path.clone(), problem));
                 continue;
             }
         };
         let name = &formula.package.name;
         if crate::in_its_place(Path::new(path), name).is_err() {
-            misplaced.push(format!(
-                "{path} is the formula of `{name}`: it belongs in formulas/{name}/"
-            ));
+            let said = format!("{path} is the formula of `{name}`: it belongs in formulas/{name}/");
+            misplaced.push((path.clone(), said));
         }
         if let Ok(version) = parse_version(&formula.package.version)
             && let Some(other) = versions.insert((name.clone(), version), path)
         {
-            problems.push(format!(
-                "{path} is {name} {}, as {other} is: only one of them would be used",
-                formula.package.version
-            ));
+            let version = &formula.package.version;
+            let said = |of: &String, as_: &String| {
+                format!("{of} is {name} {version}, as {as_} is: only one of them would be used")
+            };
+            problems.push((path.clone(), said(path, other)));
+            pairs.push((other.clone(), path.clone(), said(other, path)));
         }
         formulas.push((path, formula));
     }
     for (path, withdrawal) in &withdrawals {
         let name = &withdrawal.name;
         if crate::in_its_place(Path::new(path), name).is_err() {
-            misplaced.push(format!(
-                "{path} withdraws `{name}`: it belongs in formulas/{name}/"
-            ));
+            let said = format!("{path} withdraws `{name}`: it belongs in formulas/{name}/");
+            misplaced.push(((*path).clone(), said));
         }
         for (formula, _) in formulas
             .iter()
             .filter(|(_, f)| withdrawal.covers_formula(f))
         {
-            problems.push(format!(
+            let said = format!(
                 "{formula} is withdrawn by {path}: it would not be used, and one of them has to go"
-            ));
+            );
+            pairs.push(((*path).clone(), (*formula).clone(), said.clone()));
+            problems.push(((*formula).clone(), said));
         }
         let offered = |version: &String| {
             let mut others = formulas.iter().map(|(_, formula)| formula);
             others.any(|f| f.package.name == *name && same_version(&f.package.version, version))
         };
         if let Some(instead) = withdrawal.instead.as_ref().filter(|v| !offered(v)) {
-            problems.push(format!(
+            let said = format!(
                 "{path} says to use {instead} instead, and the registry has no such version of {name}"
-            ));
+            );
+            problems.push(((*path).clone(), said));
         }
     }
-    (misplaced, problems)
+    Found {
+        misplaced,
+        others: problems,
+        pairs,
+    }
+}
+
+/// [`look_at`] every file of the registry in `directory`, but the links and what cannot be
+/// opened.
+pub fn look_around(directory: &Path) -> Found {
+    let there = walk(directory).unwrap_or_default();
+    look_at(directory, there.files.iter().map(|(path, _)| path))
+}
+
+/// What the manifests of the registry in `directory` say that signing it again would not
+/// correct: one that does not read, or that delegates to keys or packages that are none.
+pub fn check_manifests(directory: &Path) -> Result<(), TrustError> {
+    let Some(root) = previous_manifest(directory)? else {
+        return Ok(());
+    };
+    next_version(Some(&root))?;
+    let mut pending: Vec<(Delegation, usize)> =
+        root.delegations.into_iter().map(|d| (d, 1)).collect();
+    while let Some((delegation, depth)) = pending.pop() {
+        delegation.check()?;
+        let Some(manifest) = delegated_manifest(directory, &delegation.name)? else {
+            continue;
+        };
+        next_version(Some(&manifest)).map_err(|e| in_delegation(&delegation.name, e))?;
+        if depth < DELEGATION_DEPTH {
+            pending.extend(manifest.delegations.into_iter().map(|d| (d, depth + 1)));
+        }
+    }
+    Ok(())
+}
+
+/// Why those who trust the signed registry in `directory` would refuse it as it is, and the
+/// delegation to sign again when it is not the registry itself. `None`: they would not, or
+/// it is not signed. Whose keys signed it is not looked at: nothing here says which it is
+/// trusted with.
+pub fn out_of_date(directory: &Path, now: i64) -> Option<(TrustError, Option<String>)> {
+    if !directory.join(MANIFEST).exists() && !directory.join(SIGNATURE).exists() {
+        return None;
+    }
+    let look = || {
+        let (text, _) = read_signed(directory, MANIFEST, SIGNATURE)?;
+        verify_files(
+            directory,
+            &check_header(&text, 0, now)?,
+            &BTreeMap::new(),
+            now,
+        )
+    };
+    let error = look().err()?;
+    let of = match &error {
+        TrustError::Changed(path) | TrustError::Unlisted(path) | TrustError::Missing(path) => {
+            declared_delegation(directory, package_of(path))
+        }
+        _ => None,
+    };
+    Some((error, of))
 }
 
 fn sign_root(
@@ -1072,7 +1151,23 @@ pub fn verify_with(
         });
     }
     let manifest = check_header(&text, seen, now)?;
-    let mut listed = listing(&manifest)?;
+    let (files, delegations) = verify_files(directory, &manifest, seen_delegations, now)?;
+    let mut verified = verified(&signers, &manifest);
+    verified.files = files;
+    verified.delegations = delegations;
+    verified.trusted = keys.to_string();
+    Ok(verified)
+}
+
+/// Checks the files of a registry against its `manifest` and those of its delegations: how
+/// many they list, and the delegations.
+fn verify_files(
+    directory: &Path,
+    manifest: &Manifest,
+    seen_delegations: &BTreeMap<String, u64>,
+    now: i64,
+) -> Result<(usize, Vec<VerifiedDelegation>), TrustError> {
+    let mut listed = listing(manifest)?;
     let mut delegations = Vec::new();
     verify_delegations(
         directory,
@@ -1086,11 +1181,7 @@ pub fn verify_with(
     )?;
     let files = listed.len();
     compare(directory, &mut listed, &|_| false)?;
-    let mut verified = verified(&signers, &manifest);
-    verified.files = files;
-    verified.delegations = delegations;
-    verified.trusted = keys.to_string();
-    Ok(verified)
+    Ok((files, delegations))
 }
 
 /// Checks the `declared` delegations of a manifest (of the registry's keys, or of
@@ -1330,7 +1421,27 @@ fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
 /// Every file under `formulas/`, as `formulas/…` paths with `/`, sorted. A link is
 /// refused: it could lead out of the registry.
 pub(crate) fn files_of(directory: &Path) -> Result<Vec<(String, PathBuf)>, TrustError> {
-    let mut files = Vec::new();
+    let there = walk(directory)?;
+    if let Some(link) = there.links.into_iter().next() {
+        return Err(TrustError::Link(link));
+    }
+    if let Some(other) = there.others.first() {
+        return Err(io("read", &directory.join(other), "it is not a plain file"));
+    }
+    Ok(there.files)
+}
+
+/// What is under `formulas/`, sorted.
+#[derive(Default)]
+struct There {
+    files: Vec<(String, PathBuf)>,
+    links: Vec<String>,
+    /// Neither: a pipe, which may keep whoever reads it waiting for ever.
+    others: Vec<String>,
+}
+
+fn walk(directory: &Path) -> Result<There, TrustError> {
+    let mut there = There::default();
     let mut pending = vec![(String::from("formulas"), directory.join("formulas"))];
     while let Some((prefix, path)) = pending.pop() {
         let entries = fs::read_dir(&path).map_err(|e| io("read", &path, e))?;
@@ -1342,19 +1453,23 @@ pub(crate) fn files_of(directory: &Path) -> Result<Vec<(String, PathBuf)>, Trust
                 .file_type()
                 .map_err(|e| io("read", &entry.path(), e))?;
             if kind.is_symlink() {
-                return Err(TrustError::Link(relative));
+                there.links.push(relative);
             } else if kind.is_dir() {
                 pending.push((relative, entry.path()));
+            } else if kind.is_file() {
+                there.files.push((relative, entry.path()));
             } else {
-                files.push((relative, entry.path()));
+                there.others.push(relative);
             }
         }
     }
-    files.sort();
-    Ok(files)
+    there.files.sort();
+    there.links.sort();
+    there.others.sort();
+    Ok(there)
 }
 
-fn safe_path(path: &str) -> bool {
+pub fn safe_path(path: &str) -> bool {
     path.starts_with("formulas/")
         && !path.contains('\\')
         && path

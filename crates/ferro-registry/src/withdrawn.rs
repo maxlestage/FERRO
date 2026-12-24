@@ -22,7 +22,7 @@ use crate::manifest::{declared_delegation, files_of, io};
 const SCHEMA: u32 = 1;
 /// The version of a file that withdraws the whole package.
 const ALL: &str = "*";
-pub(crate) const EXTENSION: &str = "withdrawn";
+pub const EXTENSION: &str = "withdrawn";
 const WRITTEN_BY: &str =
     "# Written by `ferro tap withdraw`: `ferro tap withdraw --undo` takes it back.\n";
 /// The most characters of a reason.
@@ -286,7 +286,7 @@ impl Withdrawal {
     }
 
     /// The same, for whoever is about to sign it as `path`: nothing is made good.
-    pub(crate) fn check(text: &str, path: &str) -> Result<Withdrawal, String> {
+    pub fn check(text: &str, path: &str) -> Result<Withdrawal, String> {
         let written = Withdrawal::parse(text)?;
         let version = Some(written.version.as_str()).filter(|version| *version != ALL);
         let file = file_of(&written.name, version);

@@ -109,7 +109,9 @@ impl Ferro {
                 .into_iter()
                 .map(|f| (f.path, f.digest))
                 .collect();
-            let present: BTreeMap<String, String> = if directory.is_dir() {
+            // The audit just read every file: only to say what became of some.
+            let some = !audit.changed.is_empty() || !audit.added.is_empty();
+            let present: BTreeMap<String, String> = if some && directory.is_dir() {
                 ferro_security::digest_tree(&directory)
                     .map_err(ferro_installer::InstallError::from)?
                     .into_iter()
