@@ -1214,3 +1214,5 @@ fn what_another_added_registry_has_is_said_and_can_be_used() {
         assert_eq!(bumps[0].note.is_some(), note, "{bumps:?}");
     }
 }
+
+mod met;

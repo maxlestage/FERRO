@@ -26,12 +26,8 @@ pub struct Settings {
 impl Settings {
     /// Those of the registry in `directory`; the default ones when it has none.
     pub fn read(directory: &Path) -> Result<Settings, String> {
-        let text = match std::fs::read_to_string(directory.join(SETTINGS)) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Settings::default());
-            }
-            Err(error) => return Err(error.to_string()),
+        let Some(text) = crate::read_if_there(&directory.join(SETTINGS), crate::LARGEST)? else {
+            return Ok(Settings::default());
         };
         let settings: Settings = toml::from_str(&text).map_err(|e| {
             let said = printable(e.message(), 200);

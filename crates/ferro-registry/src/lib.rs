@@ -232,6 +232,11 @@ impl RegistrySet {
                 .chain(of_registry(name, read.withdrawals))
                 .collect(),
             warnings: clean(read.warnings),
+            // What this FERRO cannot read of the official catalog is not missing there.
+            unreadable: match official(OFFICIAL_REGISTRY) {
+                true => self.unreadable.clone(),
+                false => Vec::new(),
+            },
             ..RegistrySet::default()
         }
     }
@@ -718,8 +723,21 @@ pub(crate) fn read_file(file: &Path, limit: u64) -> Result<Vec<u8>, String> {
     }
 }
 
-fn read_text(file: &Path) -> Result<String, String> {
+/// The text of a formula, of a withdrawal or of the settings of a registry, read as it is
+/// where it is used: neither through a link nor beyond a megabyte. Whoever checks or signs
+/// one is told what those who would install it are.
+pub fn read_text(file: &Path) -> Result<String, String> {
     String::from_utf8(read_file(file, LARGEST)?).map_err(|e| e.to_string())
+}
+
+/// The same, of a file that may not be there.
+pub(crate) fn read_if_there(file: &Path, limit: u64) -> Result<Option<String>, String> {
+    match std::fs::symlink_metadata(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => String::from_utf8(read_file(file, limit)?)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+    }
 }
 
 /// The formulas of the registry in `directory`, what it withdrew, and why the others cannot

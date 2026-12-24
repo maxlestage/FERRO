@@ -569,12 +569,12 @@ fn delegation_files(name: &str) -> (String, String) {
 
 /// The manifest of a delegation as it is, unverified (to sign the next one).
 fn delegated_manifest(directory: &Path, name: &str) -> Result<Option<Manifest>, TrustError> {
-    match fs::read_to_string(directory.join(delegation_files(name).0)) {
-        Ok(text) => toml::from_str(&text)
-            .map(Some)
-            .map_err(|e| TrustError::Invalid(format!("delegation `{name}`: {}", e.message()))),
-        Err(_) => Ok(None),
-    }
+    let read = there(directory, &delegation_files(name).0);
+    let read = read.and_then(|text| {
+        text.map(|text| toml::from_str(&text).map_err(|e| e.message().to_owned()))
+            .transpose()
+    });
+    read.map_err(|e| TrustError::Invalid(format!("delegation `{name}`: {e}")))
 }
 
 /// The delegation named `name`, wherever it is declared (unverified), and the
@@ -786,12 +786,18 @@ fn follow_rotations(directory: &Path, trusted: &KeySet) -> Result<KeySet, TrustE
 
 /// The root manifest as it is, unverified (to sign the next one).
 fn previous_manifest(directory: &Path) -> Result<Option<Manifest>, TrustError> {
-    match fs::read_to_string(directory.join(MANIFEST)) {
-        Ok(text) => toml::from_str(&text)
-            .map(Some)
-            .map_err(|e| TrustError::Invalid(e.message().to_owned())),
-        Err(_) => Ok(None),
-    }
+    let Some(text) = there(directory, MANIFEST).map_err(TrustError::Invalid)? else {
+        return Ok(None);
+    };
+    toml::from_str(&text)
+        .map(Some)
+        .map_err(|e| TrustError::Invalid(e.message().to_owned()))
+}
+
+/// The text of a manifest, if there is one. One that is a link or has no end is refused: it
+/// would not be read where the registry is used.
+fn there(directory: &Path, file: &str) -> Result<Option<String>, String> {
+    crate::read_if_there(&directory.join(file), crate::LARGEST_MANIFEST)
 }
 
 /// The digests of the files under `formulas/` of the packages `wanted` keeps.
@@ -884,10 +890,7 @@ pub fn look_at<'a>(directory: &Path, files: impl Iterator<Item = &'a String>) ->
         }
         let file = directory.join(path);
         if crate::is_withdrawal(path) {
-            match fs::read_to_string(&file)
-                .map_err(|error| error.to_string())
-                .and_then(|text| Withdrawal::check(&text, path))
-            {
+            match crate::read_text(&file).and_then(|text| Withdrawal::check(&text, path)) {
                 Ok(withdrawal) => withdrawals.push((path, withdrawal)),
                 Err(problem) => problems.push((path.clone(), format!("{path}: {problem}"))),
             }
@@ -896,7 +899,7 @@ pub fn look_at<'a>(directory: &Path, files: impl Iterator<Item = &'a String>) ->
         if !crate::is_formula(path) {
             continue;
         }
-        let formula = match fs::read_to_string(&file)
+        let formula = match crate::read_text(&file)
             .map_err(|error| format!("{path}: {error}"))
             .and_then(|text| ferro_formula::parse(&text, path).map_err(|e| e.to_string()))
         {
@@ -1477,7 +1480,11 @@ pub fn safe_path(path: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
+/// A manifest or its signature. Never where a link leads: nobody would read it there.
 fn write(path: &Path, text: &str) -> Result<(), TrustError> {
+    if path.is_symlink() {
+        return Err(TrustError::Link(path.display().to_string()));
+    }
     fs::write(path, text).map_err(|e| io("write", path, e))
 }
 

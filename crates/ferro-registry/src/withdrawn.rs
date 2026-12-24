@@ -451,7 +451,7 @@ fn withdrawals_of(
     Ok(files
         .filter(|(file, _)| crate::is_withdrawal(file))
         .filter_map(|(file, path)| {
-            let withdrawal = Withdrawal::read(&fs::read_to_string(&path).ok()?).ok()?;
+            let withdrawal = Withdrawal::read(&crate::read_text(&path).ok()?).ok()?;
             Some((file, path, withdrawal))
         })
         .filter(|(_, _, withdrawal)| withdrawal.name == name)
@@ -561,7 +561,7 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
         if other.instead.as_deref().is_none_or(is_offered) {
             continue;
         }
-        let text = fs::read_to_string(&path).map_err(|e| io("read", &path, e))?;
+        let text = crate::read_text(&path).map_err(|e| io("read", &path, e))?;
         let mut table: toml::Table = text.parse().map_err(|e| refused(format!("{file}: {e}")))?;
         match what.instead {
             Some(instead) => table.insert("instead".to_owned(), instead.into()),
@@ -587,7 +587,7 @@ pub fn beside(file: &Path, name: &str, version: &str) -> Option<Withdrawal> {
     files
         .iter()
         .filter(|file| file.extension().is_some_and(|e| e == EXTENSION))
-        .filter_map(|file| Withdrawal::read(&fs::read_to_string(file).ok()?).ok())
+        .filter_map(|file| Withdrawal::read(&crate::read_text(file).ok()?).ok())
         .find(|withdrawal| withdrawal.covers(name, version))
 }
 

@@ -137,6 +137,14 @@ impl Item {
         item
     }
 
+    /// A registry with a link cannot be signed, and nothing is read through it.
+    fn linked(shown: String, file: PathBuf, place: (PathBuf, String)) -> Item {
+        let problem = manifest::TrustError::Link(place.1.clone()).to_string();
+        let mut item = Item::new(shown, file, Some(place));
+        item.refuse(problem);
+        item
+    }
+
     fn refuse(&mut self, problem: impl Into<String>) {
         self.blocked = true;
         // Names of files, words of a formula: nothing a terminal obeys.
@@ -155,18 +163,14 @@ fn items_of(paths: &[PathBuf]) -> Vec<Item> {
         if path.is_dir() {
             collect_in(path, &mut items);
         } else {
-            let registry = path.canonicalize().ok().and_then(|real| {
-                let root = registry_above(real.parent()?)?;
-                let relative = real.strip_prefix(&root).ok()?.display().to_string();
-                let read = ferro_registry::is_formula(&relative)
-                    || ferro_registry::is_withdrawal(&relative);
-                read.then_some((root, relative))
-            });
-            items.push(Item::new(
-                path.display().to_string(),
-                path.clone(),
-                registry,
-            ));
+            let shown = path.display().to_string();
+            // A link of a registry, named itself, is no more a file of it.
+            if let Some(place) = place_of(path).filter(|_| is_link(path)) {
+                items.push(Item::linked(shown, path.clone(), place));
+                continue;
+            }
+            let registry = path.canonicalize().ok().and_then(|real| place_of(&real));
+            items.push(Item::new(shown, path.clone(), registry));
         }
     }
     // A link does not stand for the file it leads to.
@@ -179,6 +183,38 @@ fn items_of(paths: &[PathBuf]) -> Vec<Item> {
         seen.insert(whole.unwrap_or_else(|| item.file.clone()))
     });
     items
+}
+
+/// The registry `file` is in, and its path from there, when FERRO reads it there.
+fn place_of(file: &Path) -> Option<(PathBuf, String)> {
+    let directory = match file.parent()? {
+        here if here == Path::new("") => Path::new("."),
+        directory => directory,
+    };
+    let file = directory.canonicalize().ok()?.join(file.file_name()?);
+    let root = registry_above(file.parent()?)?;
+    let relative = file.strip_prefix(&root).ok()?.display().to_string();
+    let read = ferro_registry::is_formula(&relative) || ferro_registry::is_withdrawal(&relative);
+    read.then_some((root, relative))
+}
+
+/// The text of a formula or of a withdrawal, as it is read in a registry: of a reasonable
+/// size, and in a plain file. A link that the user names, and that no registry has, stands for
+/// what it leads to.
+pub(crate) fn text_of(file: &Path) -> Result<String, String> {
+    let real = file.canonicalize().map_err(|error| error.to_string())?;
+    ferro_registry::read_text(&real)
+}
+
+pub(crate) fn formula_of(file: &Path) -> Result<(String, Formula), Error> {
+    let shown = file.display().to_string();
+    let text = text_of(file).map_err(|problem| Error::Io {
+        action: "read",
+        path: shown.clone(),
+        source: std::io::Error::other(problem),
+    })?;
+    let formula = ferro_formula::parse(&text, &shown)?;
+    Ok((text, formula))
 }
 
 fn is_link(file: &Path) -> bool {
@@ -259,12 +295,8 @@ fn collect_in(named: &Path, items: &mut Vec<Item>) {
             };
             let place = root.as_ref().map(relative);
             if kind.is_symlink() {
-                // A registry with a link cannot be signed.
-                if let Some((_, relative)) = &place {
-                    let problem = manifest::TrustError::Link(relative.clone()).to_string();
-                    let mut item = Item::new(shown, file, place);
-                    item.refuse(problem);
-                    items.push(item);
+                if let Some(place) = place {
+                    items.push(Item::linked(shown, file, place));
                 }
                 continue;
             }
@@ -392,8 +424,11 @@ impl Ferro {
         if !ferro_registry::is_registry(directory) {
             return Err(Error::NotARegistry { origin: source });
         }
-        let items = items_of(&[directory.to_path_buf()]);
-        let texts = items.iter().map(|item| std::fs::read_to_string(&item.file));
+        let mut items = items_of(&[directory.to_path_buf()]);
+        items.retain(|item| !item.blocked);
+        let texts = items
+            .iter()
+            .map(|item| ferro_registry::read_text(&item.file));
         Ok(texts.filter_map(Result::ok).collect())
     }
 
@@ -789,7 +824,7 @@ fn read(item: &mut Item, known: Option<&Known>, strict: bool) {
         }
         return;
     }
-    match std::fs::read_to_string(&item.file) {
+    match text_of(&item.file) {
         Ok(text) => item.text = text,
         Err(error) => {
             item.refuse(format!("cannot read {}: {error}", item.check.file));

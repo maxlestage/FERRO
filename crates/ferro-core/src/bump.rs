@@ -19,7 +19,7 @@ use ferro_model::{Formula, Version, parse_version};
 use ferro_security::Sha256Hex;
 use serde::Serialize;
 
-use crate::check::{Trial, collect, problems_of};
+use crate::check::{Trial, collect, formula_of, problems_of};
 use crate::diagnose::binary_platform;
 use crate::tested::{Trying, Work};
 use crate::{Error, Ferro};
@@ -282,7 +282,7 @@ fn beside(file: &Path, name: &str) -> Vec<(String, Version)> {
     });
     let mut found: Vec<(String, Version)> = others
         .filter_map(|entry| {
-            let formula = ferro_formula::load(&entry.path()).ok()?;
+            let (_, formula) = formula_of(&entry.path()).ok()?;
             let version = parse_version(&formula.package.version).ok()?;
             let file = entry.file_name().to_string_lossy().into_owned();
             (formula.package.name == name).then_some((file, version))
@@ -335,10 +335,10 @@ impl Ferro {
         // The newest file of each package of each directory.
         let mut newest: Vec<(PathBuf, Formula)> = Vec::new();
         for (file, named) in collect(paths) {
-            let formula = match ferro_formula::load(&file) {
-                Ok(formula) => formula,
+            let formula = match formula_of(&file) {
+                Ok((_, formula)) => formula,
                 Err(error) => {
-                    tell(Bump::error(&file, None, &error.into()));
+                    tell(Bump::error(&file, None, &error));
                     continue;
                 }
             };
@@ -460,8 +460,7 @@ impl Ferro {
                 source,
             }
         };
-        let text = std::fs::read_to_string(file).map_err(io("read", file))?;
-        let formula = ferro_formula::parse(&text, &file.display().to_string())?;
+        let (text, formula) = formula_of(file)?;
         let name = formula.package.name.as_str().to_owned();
         let old = formula.package.version.clone();
         let left = Bump::left(file, &formula, String::new());

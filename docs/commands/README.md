@@ -1870,6 +1870,11 @@ check then says that it can be published "once it is signed again", what changed
 delegation it is to sign, when there is one. A `ferro-registry.toml` that cannot be read, or a
 file that no signed registry can have (a link, a name with a `\`), is a problem.
 
+**What nobody would read** is a problem too. Those who use the registry read no link in it, and
+no formula, withdrawal or `registry.toml` beyond a megabyte: neither do the check, `ferro formula
+bump` and `ferro tap sign`, which say so. A link outside any registry, that you name yourself,
+stands for the file it leads to.
+
 **A package that needs another registry.** `--run` has what everyone who adds your registry has:
 it and the official one. A package that needs one of another registry is "not run", and the
 check says which registry added here has it. `--with` tries it with that one. Those who install
