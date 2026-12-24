@@ -1036,10 +1036,11 @@ a registry that is signed, with its keys. Otherwise:
    `--json`).
 
 A bundle does not bring its own registry past such a rule either. With a policy that has
-`require_signed_registry` or a list of allowed registries, or with
-`security.require_signatures`, a registry the bundle needs and that is not here is refused
-instead of added, in a dry run too: the file would choose its name and its key. Add it
-yourself, with the key its owner gave you: `ferro tap add <name> <source> --key <key>`.
+`require_signed_registry`, a list of allowed registries or packages allowed by the name of
+theirs (`company/*`), or with `security.require_signatures`, a registry the bundle needs and
+that is not here is refused instead of added, in a dry run too: the file would choose its name
+and its key. Add it yourself, with the key its owner gave you:
+`ferro tap add <name> <source> --key <key>`.
 
 The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.49.0 and earlier
 believed what the bundle said. A package that is there already stays as it is.

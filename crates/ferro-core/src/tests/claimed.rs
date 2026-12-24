@@ -381,6 +381,10 @@ fn a_file_adds_no_registry_where_rules_say_which_are_trusted() {
             "[security]\nrequire_signed_registry = true\n",
             "the policy asks for signed registries",
         ),
+        (
+            "[packages]\nallow = [\"company/*\"]\n",
+            "the policy allows packages by the name of their registry",
+        ),
     ] {
         rule(&mut ferro, policy);
         refused(&mut ferro, why);
@@ -399,6 +403,11 @@ fn a_file_adds_no_registry_where_rules_say_which_are_trusted() {
 
     // Without rules, a bundle brings its registries.
     let mut other = elsewhere(&world);
+    // But for the names that are not theirs to take, which a dry run says too.
+    let mut named = bundle.clone();
+    named.taps[0].name = "homebrew".to_owned();
+    let error = other.bundle_taps_missing(&named).unwrap_err();
+    assert!(matches!(error, Error::TapReserved(_)), "{error}");
     let synced = other.bundle_sync(&bundle, false, &mut Silent).unwrap();
     assert_eq!(synced.taps_added, ["company"]);
 }

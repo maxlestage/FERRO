@@ -1200,6 +1200,11 @@ fn wrong_registries_are_refused() {
         ferro.tap_add("file", empty, None),
         Err(Error::TapReserved(_))
     ));
+    // A policy calls Homebrew's packages so.
+    assert!(matches!(
+        ferro.tap_add("homebrew", empty, None),
+        Err(Error::TapReserved(_))
+    ));
     assert!(matches!(
         ferro.tap_add("Bad Name", empty, None),
         Err(Error::Name(_))

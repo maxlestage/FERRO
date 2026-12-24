@@ -194,6 +194,12 @@ pub struct PackageRules {
 }
 
 impl PackageRules {
+    /// Whether packages are allowed because they are of `registry`.
+    pub(crate) fn trusts(&self, registry: &str) -> bool {
+        let mut registries = self.allow.iter().filter_map(|p| p.split_once('/'));
+        registries.any(|(from, _)| matches(from, registry))
+    }
+
     /// Whether a pattern is about a package of `registry`, with the name it is given.
     fn about(pattern: &str, registry: &str, named: impl Fn(&str) -> bool) -> bool {
         match pattern.split_once('/') {

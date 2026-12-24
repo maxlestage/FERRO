@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audit::signed_with_trusted_keys;
 use crate::policy::Asked;
+use crate::taps::RESERVED;
 use crate::{Error, Ferro, Plan, Progress, plan};
 
 /// The version of the bundle format.
@@ -477,6 +478,9 @@ impl Ferro {
             if !self.lacks_tap(wanted)? {
                 continue;
             }
+            if RESERVED.contains(&wanted.name.as_str()) {
+                return Err(Error::TapReserved(wanted.name.clone()));
+            }
             if let Some(reason) = self.registry_refusal(&wanted.name, wanted.key.is_some()) {
                 let name = wanted.name.clone();
                 return Err(Error::TapRefused { name, reason });
@@ -486,16 +490,22 @@ impl Ferro {
         if missing.is_empty() {
             return Ok(missing);
         }
-        let rule = if self.policy.security.require_signed_registry {
-            Some("the policy asks for signed registries")
+        let trusted = |tap: &&&BundleTap| self.policy.packages.trusts(&tap.name);
+        let (first, trusted) = (missing.first(), missing.iter().find(trusted));
+        let refused = if self.policy.security.require_signed_registry {
+            first.zip(Some("the policy asks for signed registries"))
         } else if !self.policy.registries.allow.is_empty() {
-            Some("the policy says which registries are allowed")
+            first.zip(Some("the policy says which registries are allowed"))
+        } else if trusted.is_some() {
+            trusted.zip(Some(
+                "the policy allows packages by the name of their registry",
+            ))
         } else if self.config.security.require_signatures {
-            Some("`security.require_signatures` is on")
+            first.zip(Some("`security.require_signatures` is on"))
         } else {
             None
         };
-        if let Some((BundleTap { name, source, .. }, rule)) = missing.first().zip(rule) {
+        if let Some((BundleTap { name, source, .. }, rule)) = refused {
             return Err(Error::Bundle {
                 origin: "registries".to_owned(),
                 problem: format!(
