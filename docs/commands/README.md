@@ -416,6 +416,9 @@ break it (exit code `1`). `apply` checks the file and refuses it while installed
 packages break it, unless `--force` (they stay, and `ferro audit` reports them).
 `clear` goes back to the default rules. A refusal always says which rule refused.
 
+A bundle, a snapshot file or a profile does not decide which registry a package comes from:
+see [where a formula of a bundle comes from](#where-a-formula-of-a-bundle-comes-from).
+
 ## `ferro snapshot`
 
 ```sh
@@ -923,6 +926,24 @@ be accepted (`--yes`), and the policies of the registries apply.
 of the bundle (a newer installed version goes back to the exported one) and, with
 `--prune`, removes the packages the bundle does not have.
 
+### Where a formula of a bundle comes from
+
+A bundle is a file that anyone can write. When it holds a formula and says it is one of a
+registry, as portable bundles do, FERRO believes it only if this very formula (the same
+SHA-256) is in that registry here, or was installed here from it, as the history shows; for
+a registry that is signed, with its keys. Otherwise:
+
+1. the registry named is asked first: a version it [withdrew](#withdrawn-versions), or a
+   registry the [policy](#ferro-policy-show--test---file-f--apply-file---force--clear)
+   refuses, is refused;
+2. then it counts as a formula file. A policy that has `require_signed_registry`, or a list of
+   registries without `file`, refuses it;
+3. if neither refuses, it is installed, recorded as `file`, and FERRO says why (`notes` with
+   `--json`).
+
+The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.50.0 and earlier
+believed what the bundle said. A package that is there already stays as it is.
+
 ### Portable bundles, without a network
 
 ```sh
@@ -939,6 +960,14 @@ everything before anything is installed), attestations are verified again offlin
 and the installation downloads nothing. Its registries are not added: the formulas
 travel with it. Builds from source, policies and checks apply as to any
 installation; a package built from source needs its build tools on the machine.
+
+A machine that has the same catalog knows the packages for those of their registries. With
+another one, which is common as the official catalog keeps one version of each package, or
+without the registry, they are [recorded as `file`](#where-a-formula-of-a-bundle-comes-from):
+`ferro upgrade` still brings them the versions of the only registry that has a package of
+their name, but `ferro outdated` does not compare them. Under a policy that asks for signed
+registries, such a bundle is refused: run `ferro update` or `ferro tap add` first, or pack it
+on a machine that has the same catalog.
 
 The packages and applications of Homebrew are not in it: `pack` names those it leaves
 out (`left_out` with `--json`), and says so when nothing is left to install.

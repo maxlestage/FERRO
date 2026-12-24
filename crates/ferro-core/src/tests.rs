@@ -4410,7 +4410,13 @@ fn a_portable_bundle_installs_without_a_network() {
     let bundle = fresh.bundle_unpack(&file).unwrap();
     assert!(bundle.taps.is_empty());
     let plan = fresh.plan_bundle(&bundle).unwrap();
+    assert!(
+        plan.notes[0].starts_with("nothing here shows that lib, app come from registry `test`"),
+        "{:?}",
+        plan.notes
+    );
     fresh.install(&plan, &mut Silent).unwrap();
+    assert!(fresh.list().unwrap().iter().all(|p| p.registry == "file"));
     let names: Vec<String> = fresh.list().unwrap().into_iter().map(|p| p.name).collect();
     assert_eq!(names, ["app", "lib"]);
     assert!(fresh.verify(&[], false, &mut Silent).unwrap().intact());
@@ -4479,6 +4485,7 @@ fn an_upgrade_ends_the_quarantine_of_a_version_a_project_holds() {
 }
 
 mod cache;
+mod claimed;
 mod followed;
 mod kept;
 pub(crate) mod stopping;

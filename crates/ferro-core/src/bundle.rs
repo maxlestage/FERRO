@@ -5,11 +5,15 @@
 //! their keys) and, for each package, the SHA-256 of its formula: a bundle installs
 //! exactly what was exported, or refuses. Formula files are embedded, since they
 //! belong to no registry.
+//!
+//! A bundle is a file anyone can write: the registry it names for a formula it holds is
+//! only a claim. Without anything here that shows it, the formula is one of a file, and the
+//! registry it was said to come from can still refuse it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use ferro_model::{Formula, format_date};
+use ferro_model::{Formula, PackageName, PackageState, format_date};
 use ferro_registry::OFFICIAL_REGISTRY;
 use ferro_security::hash_reader;
 use serde::{Deserialize, Serialize};
@@ -101,6 +105,14 @@ impl BundleDiff {
     }
 }
 
+/// The formulas a bundle names, by package, each with where it comes from.
+#[derive(Default)]
+struct BundleFormulas {
+    fixed: HashMap<String, Vec<(String, Formula)>>,
+    /// The registries that nothing here shows some of them to come from.
+    claimed: HashMap<String, String>,
+}
+
 /// What a sync did.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
 pub struct Synced {
@@ -109,6 +121,9 @@ pub struct Synced {
     pub removed: Vec<String>,
     pub pinned: Vec<String>,
     pub unpinned: Vec<String>,
+    /// What there is to know of what was installed: what is not from where it is said to be.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// The SHA-256 of a formula as FERRO writes it.
@@ -247,28 +262,96 @@ impl Ferro {
         Ok(diff)
     }
 
-    /// The formula kept with an installed package, when it is what `wanted` asks for.
-    fn as_in_the_bundle(&self, wanted: &BundlePackage) -> Result<Option<Formula>, Error> {
-        let installed = self.db.installed(&wanted.name)?;
-        let same =
-            installed.filter(|p| (&p.registry, &p.version) == (&wanted.registry, &wanted.version));
-        let formula = same
-            .and_then(|package| package.formula)
-            .and_then(|text| ferro_formula::parse(&text, &wanted.name).ok());
-        Ok(formula.filter(|formula| formula_digest(formula) == wanted.formula_sha256))
+    /// The formula kept with an installed package and its registry, when it is what `wanted`
+    /// asks for. One recorded as a formula file is, wherever the bundle says it is from.
+    fn as_in_the_bundle(&self, wanted: &BundlePackage) -> Result<Option<(String, Formula)>, Error> {
+        let Some(package) = self.db.installed(&wanted.name)? else {
+            return Ok(None);
+        };
+        let from = package.registry == wanted.registry || package.registry == "file";
+        let text = package
+            .formula
+            .filter(|_| from && package.version == wanted.version);
+        let formula = text.and_then(|text| ferro_formula::parse(&text, &wanted.name).ok());
+        let same = formula.filter(|formula| formula_digest(formula) == wanted.formula_sha256);
+        Ok(same.map(|formula| (package.registry, formula)))
+    }
+
+    /// Whether this very formula is one of `registry`: it has it here, or it was installed
+    /// here from it.
+    fn comes_from(&self, registry: &str, formula: &Formula) -> Result<bool, Error> {
+        let (name, version) = (&formula.package.name, &formula.package.version);
+        let digest = formula_digest(formula);
+        let offered = self.registries.formulas().any(|(from, known)| {
+            let known_as = (&known.package.name, &known.package.version);
+            from == registry && known_as == (name, version) && formula_digest(known) == digest
+        });
+        if offered {
+            return Ok(true);
+        }
+        let kept = self.db.kept(name, version)?.map(|kept| PackageState {
+            version: kept.version,
+            formula: kept.formula,
+            registry: kept.registry,
+            explicit: kept.explicit,
+            signed_by: kept.signed_by,
+        });
+        // What came from a registry that is signed was recorded with its keys. FERRO 0.50 and
+        // before believed the bundles, but credited no key.
+        let signed = self.verified(registry).is_some();
+        let mut here = self.db.states_of(name)?.into_iter().chain(kept);
+        Ok(here.any(|state| {
+            (state.registry == registry && state.version == *version)
+                && (state.signed_by.is_some() || !signed)
+                && state
+                    .formula
+                    .and_then(|text| ferro_formula::parse(&text, name).ok())
+                    .is_some_and(|known| formula_digest(&known) == digest)
+        }))
+    }
+
+    /// Why a formula said to come from `claimed`, which nothing here shows, is not to be
+    /// installed. That registry is asked first: it may have withdrawn this version. Then it
+    /// is a formula file, whatever it was said to be.
+    pub(crate) fn unproved_refusal(
+        &self,
+        claimed: &str,
+        formula: &Formula,
+        build: bool,
+    ) -> Result<Option<String>, Error> {
+        if let Some(reason) = self.policy_refusal(claimed, formula, build)? {
+            return Ok(Some(reason));
+        }
+        let Some(reason) = self.policy_refusal("file", formula, build)? else {
+            return Ok(None);
+        };
+        if claimed == "file" {
+            return Ok(Some(reason));
+        }
+        Ok(Some(format!(
+            "it is said to come from registry `{claimed}`, and nothing here shows it ({}). It counts as a formula file: {reason}",
+            self.to_show(claimed)?
+        )))
+    }
+
+    /// What can show here that a formula comes from `registry`.
+    fn to_show(&self, registry: &str) -> Result<String, Error> {
+        let here = registry == OFFICIAL_REGISTRY || self.db.tap(registry)?.is_some();
+        Ok(match here {
+            true => {
+                format!("the one here does not have it, `ferro update {registry}` may bring it")
+            }
+            false => "it is not here, `ferro tap add` adds it".to_owned(),
+        })
     }
 
     /// The formulas a bundle names, each checked against its digest.
-    fn bundle_formulas(
-        &self,
-        bundle: &Bundle,
-    ) -> Result<HashMap<String, Vec<(String, Formula)>>, Error> {
-        let mut fixed = HashMap::new();
+    fn bundle_formulas(&self, bundle: &Bundle) -> Result<BundleFormulas, Error> {
+        let mut formulas = BundleFormulas::default();
         for package in &bundle.packages {
             // What is there already is not looked for: withdrawn since or not, it stays.
-            if let Some(formula) = self.as_in_the_bundle(package)? {
-                let formula = vec![(package.registry.clone(), formula)];
-                fixed.insert(package.name.clone(), formula);
+            if let Some(there) = self.as_in_the_bundle(package)? {
+                formulas.fixed.insert(package.name.clone(), vec![there]);
                 continue;
             }
             let changed = |problem: String| Error::BundleChanged {
@@ -276,6 +359,11 @@ impl Ferro {
                 version: package.version.clone(),
                 problem,
             };
+            // It is told, and must be nothing else than a name.
+            if PackageName::new(&package.registry).is_err() {
+                let named = ferro_security::printable(&package.registry, 64);
+                return Err(changed(format!("`{named}` is not the name of a registry")));
+            }
             let formula = match &package.formula {
                 Some(text) => ferro_formula::parse(text, &package.name)?,
                 None => self
@@ -316,12 +404,16 @@ impl Ferro {
                     package.registry
                 )));
             }
-            fixed.insert(
-                package.name.clone(),
-                vec![(package.registry.clone(), formula)],
-            );
+            let mut registry = package.registry.clone();
+            if package.formula.is_some() && !self.comes_from(&registry, &formula)? {
+                formulas.claimed.insert(package.name.clone(), registry);
+                registry = "file".to_owned();
+            }
+            formulas
+                .fixed
+                .insert(package.name.clone(), vec![(registry, formula)]);
         }
-        Ok(fixed)
+        Ok(formulas)
     }
 
     /// Adds the registries of a bundle that are missing (one of the same name must be
@@ -376,11 +468,11 @@ impl Ferro {
     /// What importing `bundle` installs: its packages at their exact versions. The
     /// registries it needs must be there (`bundle_import` adds them).
     pub fn plan_bundle(&self, bundle: &Bundle) -> Result<Plan, Error> {
-        let fixed = self.bundle_formulas(bundle)?;
+        let BundleFormulas { fixed, claimed } = self.bundle_formulas(bundle)?;
         // Every package is asked for, dependencies included (one nothing needs any
         // more is part of the environment too); each keeps its role below.
         let requested: Vec<String> = bundle.packages.iter().map(|p| p.name.clone()).collect();
-        let mut plan = self.plan_fixed(fixed, &requested)?;
+        let mut plan = self.plan_fixed(fixed, claimed.clone(), &requested)?;
         // Dependencies of the bundle are dependencies here too.
         for step in &mut plan.steps {
             if let Some(package) = bundle
@@ -390,6 +482,24 @@ impl Ferro {
             {
                 step.explicit = package.explicit;
             }
+        }
+        // Those that are not from where they are said to be, together.
+        let mut unproved: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for step in &plan.steps {
+            let name = &step.formula.package.name;
+            if let Some(claimed) = claimed.get(name).filter(|claimed| *claimed != "file") {
+                unproved.entry(claimed).or_default().push(name);
+            }
+        }
+        for (registry, names) in unproved {
+            plan.notes.push(format!(
+                "nothing here shows that {} from registry `{registry}`, as the bundle says ({}): installed as from a formula file",
+                match &names[..] {
+                    [name] => format!("{name} comes"),
+                    names => format!("{} come", names.join(", ")),
+                },
+                self.to_show(registry)?
+            ));
         }
         Ok(plan)
     }
@@ -418,6 +528,7 @@ impl Ferro {
         }
         let plan = self.plan_bundle(bundle)?;
         let installed = self.install(&plan, progress)?;
+        synced.notes = plan.notes;
         synced.installed = installed
             .iter()
             .map(|p| format!("{} {}", p.name, p.version))

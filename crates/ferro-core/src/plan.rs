@@ -123,6 +123,9 @@ struct Planner<'a> {
     ferro: &'a Ferro,
     /// Names whose formulas are fixed: a formula file, or a registry the user named.
     fixed: HashMap<String, Vec<(String, Formula)>>,
+    /// The registries that fixed formulas are said to come from, when nothing here shows it:
+    /// they are planned as formula files (see [`Ferro::unproved_refusal`]).
+    claimed: HashMap<String, String>,
     requested: HashSet<String>,
     /// The version asked for, when there is one.
     wanted: HashMap<String, VersionReq>,
@@ -423,6 +426,7 @@ impl Ferro {
             asking,
             ferro: self,
             fixed: HashMap::new(),
+            claimed: HashMap::new(),
             requested: HashSet::new(),
             wanted: HashMap::new(),
             handed: RefCell::new(Vec::new()),
@@ -452,7 +456,11 @@ impl Ferro {
                     name: decision.name.clone(),
                 });
             }
-            if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
+            let refusal = match planner.claimed.get(&decision.name) {
+                Some(claimed) => self.unproved_refusal(claimed, &formula, build)?,
+                None => self.policy_refusal(&registry, &formula, build)?,
+            };
+            if let Some(reason) = refusal {
                 return Err(Error::Policy {
                     name: decision.name.clone(),
                     reason,
@@ -835,15 +843,18 @@ impl Ferro {
     }
 
     /// A plan where each package of `fixed` can only be the formula given (a bundle:
-    /// exact versions, from exact registries), for the packages `requested`.
+    /// exact versions, from exact registries), for the packages `requested`. `claimed`: the
+    /// registries some are said to come from, without anything here that shows it.
     pub(crate) fn plan_fixed(
         &self,
         fixed: HashMap<String, Vec<(String, Formula)>>,
+        claimed: HashMap<String, String>,
         requested: &[String],
     ) -> Result<Plan, Error> {
         let mut plan = Plan::default();
         let mut planner = self.planner(Asking::REALLY);
         planner.fixed = fixed;
+        planner.claimed = claimed;
         let mut requests = Vec::new();
         for name in requested {
             let req = planner.fixed.get(name).and_then(|formulas| {
