@@ -33,7 +33,16 @@ impl Settings {
             }
             Err(error) => return Err(error.to_string()),
         };
-        let settings: Settings = toml::from_str(&text).map_err(|e| printable(e.message(), 200))?;
+        let settings: Settings = toml::from_str(&text).map_err(|e| {
+            let said = printable(e.message(), 200);
+            match e.span() {
+                Some(span) => {
+                    let line = text[..span.start.min(text.len())].matches('\n').count() + 1;
+                    format!("line {line}: {said}")
+                }
+                None => said,
+            }
+        })?;
         match settings.rules.as_deref() {
             None | Some("strict") => Ok(settings),
             Some(other) => Err(format!(

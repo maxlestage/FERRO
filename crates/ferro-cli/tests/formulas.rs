@@ -238,6 +238,51 @@ fn bump_goes_on_after_a_file_it_cannot_read() {
     assert!(code == 0 && said.contains("1.0.0 already"), "{said}");
 }
 
+/// What is said of a file that is not a formula names it, and it is not counted as one.
+#[test]
+fn problems_say_which_file_or_directory_they_are_about() {
+    let world = World::new();
+    world.publish("good", &["good"]);
+    let registry = world.registry();
+    let settings = registry.join("registry.toml");
+    let empty = world.dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    std::fs::write(&settings, "name = \"mine\"\nrules = 3\n").unwrap();
+    let (code, said, _) = world.ferro(&["formula", "check", path(&registry), path(&empty)]);
+    assert_eq!(code, 1, "{said}");
+    for expected in [
+        format!("{}: line 2: ", settings.display()),
+        format!("{}: there is no formula in it", empty.display()),
+        "1 formula: 2 problems in 2 files".to_owned(),
+    ] {
+        assert!(said.contains(&expected), "{expected}\n{said}");
+    }
+}
+
+/// What is not a problem yet: for a person and for a script, whatever else is wrong.
+#[test]
+fn a_formula_out_of_its_place_is_told_in_every_answer() {
+    let world = World::new();
+    let file = world.publish("good", &["good"]);
+    let elsewhere = world.registry().join("formulas/other");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(&file, elsewhere.join("good.toml")).unwrap();
+    let registry = world.registry();
+    let place = "it belongs in formulas/good/";
+    for strict in [&[][..], &["--strict"]] {
+        let args = [&["formula", "check", path(&registry)], strict].concat();
+        let (code, _, beside) = world.ferro(&args);
+        assert_eq!(code, i32::from(!strict.is_empty()));
+        assert!(beside.contains(place), "{beside}");
+        let (_, said, _) = world.ferro(&[&args[..], &["--json"]].concat());
+        let json: Value = serde_json::from_str(&said).unwrap();
+        assert!(
+            json[0]["notes"][0].as_str().unwrap().contains(place),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn verify_run_does_not_say_all_is_well_of_what_it_did_not_run() {
     let world = World::new();

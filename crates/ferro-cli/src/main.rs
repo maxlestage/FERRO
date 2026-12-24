@@ -1694,6 +1694,7 @@ fn formula(
             build,
             strict,
             against,
+            with,
             allow_no_isolation,
         } => {
             let options = ferro_core::CheckOptions {
@@ -1702,6 +1703,7 @@ fn formula(
                 build: *build,
                 strict: *strict,
                 against: against.clone(),
+                with: with.clone(),
                 trying: formula::trying(*allow_no_isolation),
             };
             return formula::check(ferro, files, &options, out);
@@ -1754,6 +1756,7 @@ fn formula(
             check,
             run,
             build,
+            with,
             allow_no_isolation,
         } => {
             let options = ferro_core::BumpOptions {
@@ -1761,6 +1764,7 @@ fn formula(
                 check: *check,
                 run: *run,
                 build: *build,
+                with: with.clone(),
                 trying: formula::trying(*allow_no_isolation),
             };
             return formula::bump(ferro, files, &options, out);

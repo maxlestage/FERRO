@@ -60,6 +60,8 @@ pub struct BumpOptions {
     pub run: bool,
     /// With `run`: build from source what has no binary here.
     pub build: bool,
+    /// With `run`: added registries that the packages may need.
+    pub with: Vec<String>,
     pub trying: Trying,
 }
 
@@ -275,6 +277,7 @@ impl Ferro {
         progress: &mut dyn ferro_installer::Progress,
         mut told: impl FnMut(&Bump),
     ) -> Result<Vec<Bump>, Error> {
+        self.known_registries(&options.with)?;
         let isolation = match options.run {
             true => {
                 let isolation = self.trying(options.trying)?;
@@ -349,7 +352,7 @@ impl Ferro {
         if options.run {
             let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
             let root = real.parent().and_then(crate::check::registry_above);
-            let (registry, registries) = self.registries_beside(root.as_deref());
+            let (registry, registries) = self.registries_beside(root.as_deref(), &options.with);
             let trial = Trial {
                 registry: &registry,
                 registries: &registries,

@@ -1826,13 +1826,27 @@ is one. Each level does what the one before does:
 |---|---|
 | `ferro formula check <directory>` | The text: every formula and every [withdrawal](#withdrawn-versions), its place, two files for one version, what `ferro tap sign` would refuse. Nothing is downloaded |
 | `--deep` | What the formulas give, for the four platforms, whatever yours is: each artifact downloaded, its SHA-256, the commands it must hold and the processor they are made for, the build attestation |
-| `--run` | Each formula installed for your platform in a home of its own, thrown away at the end, then its `[test]` commands. What has no binary for your platform is "not run", unless `--build` builds it from source |
+| `--run` | Each formula installed for your platform in a home of its own, thrown away at the end, then its `[test]` commands. What has no binary for your platform is "not run", unless `--build` builds it from source; that is no problem, and the reason is given |
 
 | Option | |
 |---|---|
 | `--strict` | Also what the official registry asks: the four platforms, a licence, a homepage, a repository that the artifacts come from, a test command. A registry that has `rules = "strict"` in [`registry.toml`](../formulas/README.md#rules-of-a-registry) is always checked so |
 | `--against <directory or address>` | `--deep` and `--run` only for the formulas that are not the same in this registry: the one already published, for a quick check of what changed. Every text is still checked |
-| `--json` | Everything, for a script |
+| `--with <name>` | With `--run`: a registry added here that its packages need (see below); as many times as needed |
+| `--json` | Everything, for a script: the problems of each file, and in `notes` what keeps nobody from using it yet |
+
+A file checked alone is checked as a part of its registry: a withdrawal may name a version that
+is beside it, and two files of the same version are both told of the other.
+
+**A signed registry that changed since** its signature is refused by those who trust it. The
+check then says that it can be published "once it is signed again", what changed, and whose
+delegation it is to sign, when there is one. A `ferro-registry.toml` that cannot be read, or a
+file that no signed registry can have (a link, a name with a `\`), is a problem.
+
+**A package that needs another registry.** `--run` has what everyone who adds your registry has:
+it and the official one. A package that needs one of another registry is "not run", and the
+check says which registry added here has it. `--with` tries it with that one. Those who install
+it need to have added both: say it where you publish.
 
 **The test commands are programs of others.** They run without network, see nothing of your
 files nor of your environment, write only in the temporary home, and are ended after 60
@@ -1869,7 +1883,7 @@ ferro formula bump tool.toml --version 1.4.0   # one formula, one version
 - A version that a formula has already is never written again, even if its artifact is no longer
   the same: that is what the SHA-256 is there to see, and `formula check --deep` says it.
 - With `--run` (and `--build`), the new formula is installed and tried as `formula check --run`
-  does, before it is written. One that fails leaves its file as it was.
+  does, before it is written, `--with` included. One that fails leaves its file as it was.
 - A file that cannot be read is said, and does not stop the others; the exit code is then `1`.
 
 The CI runs it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):

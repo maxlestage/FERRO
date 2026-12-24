@@ -13,7 +13,7 @@ use ferro_cache::ArtifactCache;
 use ferro_config::{Attestations, Paths, Sandbox};
 use ferro_db::Database;
 use ferro_downloader::Downloader;
-use ferro_installer::Progress;
+use ferro_installer::{InstallError, Progress};
 use ferro_model::{Binary, Formula, PackageName, Platform};
 use ferro_registry::{RegistrySet, Withdrawal, manifest, rules};
 use ferro_security::printable;
@@ -37,6 +37,8 @@ pub struct CheckOptions {
     /// A registry, by its directory or its address: a formula it has, letter for letter, is
     /// neither downloaded nor run.
     pub against: Option<String>,
+    /// Added registries that its packages may need, beside itself and the official one.
+    pub with: Vec<String>,
     pub trying: Trying,
 }
 
@@ -73,6 +75,8 @@ pub struct FormulaCheck {
     /// Nothing is wrong with it.
     pub valid: bool,
     pub withdrawal: bool,
+    /// What is said is not of one of its files, but of the registry or the directory itself.
+    pub registry: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +85,7 @@ pub struct FormulaCheck {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub problems: Vec<String>,
+    /// What keeps nobody from using it for now.
     pub notes: Vec<String>,
     pub platforms: Vec<Given>,
     pub repository: Option<String>,
@@ -91,9 +96,6 @@ pub struct FormulaCheck {
     pub artifacts: Vec<ArtifactCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tests: Option<PackageTests>,
-    /// It is not in its place, which its registry accepts for now.
-    #[serde(skip)]
-    pub misplaced: Option<String>,
 }
 
 /// A file to check.
@@ -125,6 +127,14 @@ impl Item {
             formula: None,
             blocked: false,
         }
+    }
+
+    /// The registry itself, or a directory: `file` is what there is something to say of.
+    fn about(file: PathBuf, registry: Option<(PathBuf, String)>) -> Item {
+        let shown = printable(&file.display().to_string(), 1_000);
+        let mut item = Item::new(shown, file, registry);
+        (item.check.registry, item.check.withdrawal) = (true, false);
+        item
     }
 
     fn refuse(&mut self, problem: impl Into<String>) {
@@ -159,9 +169,20 @@ fn items_of(paths: &[PathBuf]) -> Vec<Item> {
             ));
         }
     }
+    // A link does not stand for the file it leads to.
     let mut seen = HashSet::new();
-    items.retain(|item| seen.insert(item.file.canonicalize().unwrap_or(item.file.clone())));
+    items.retain(|item| {
+        let whole = match is_link(&item.file) {
+            true => None,
+            false => item.file.canonicalize().ok(),
+        };
+        seen.insert(whole.unwrap_or_else(|| item.file.clone()))
+    });
     items
+}
+
+fn is_link(file: &Path) -> bool {
+    file.symlink_metadata().is_ok_and(|kind| kind.is_symlink())
 }
 
 /// The formulas `paths` name, and whether each was named itself.
@@ -236,17 +257,26 @@ fn collect_in(named: &Path, items: &mut Vec<Item>) {
                 }
                 continue;
             }
+            if !kind.is_file() {
+                // Read, a pipe could keep everyone waiting.
+                let mut item = Item::new(shown.clone(), file, place);
+                item.refuse(format!("{shown}: it is not a plain file"));
+                items.push(item);
+                continue;
+            }
             // What a later FERRO writes there is not a formula put in the wrong place.
             let known = |(_, relative): &(PathBuf, String)| relative == "formulas/REGISTRY.toml";
-            if ours && !place.as_ref().is_some_and(known) {
+            let named = |(_, relative): &(PathBuf, String)| manifest::safe_path(relative);
+            let ours = ours && !place.as_ref().is_some_and(known);
+            if ours || !place.as_ref().is_none_or(named) {
                 items.push(Item::new(shown, file, place));
             }
         }
     }
     items[before..].sort_by(|a, b| a.file.cmp(&b.file));
     if items.len() == before {
-        let mut item = Item::new(shown, directory, root.map(|root| (root, String::new())));
-        item.refuse("there is no formula in it");
+        let mut item = Item::about(named.to_path_buf(), root.map(|root| (root, String::new())));
+        item.refuse(format!("{shown}: there is no formula in it"));
         items.push(item);
     }
 }
@@ -254,8 +284,10 @@ fn collect_in(named: &Path, items: &mut Vec<Item>) {
 /// What is known of a registry while its files are checked.
 struct Known {
     settings: rules::Settings,
-    /// What is wrong with each file, as whoever signs the registry is told.
+    /// What is wrong with each of its files, as whoever signs it is told.
     found: manifest::Found,
+    /// Those that are checked.
+    asked: Vec<String>,
     delegates: bool,
 }
 
@@ -269,12 +301,14 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Vec<FormulaCheck>, Error> {
         // Said before anything is downloaded.
+        self.known_registries(&options.with)?;
         let isolation = match options.run {
             true => self.trying(options.trying)?,
             false => None,
         };
         let mut items = items_of(paths);
-        let registries = registries_of(&mut items);
+        let whole = paths.iter().any(|path| path.is_dir());
+        let registries = registries_of(&mut items, whole);
         for item in &mut items {
             let known = item.registry.as_ref();
             let known = known.and_then(|(root, _)| registries.get(root));
@@ -302,9 +336,9 @@ impl Ferro {
                     continue;
                 }
                 let root = item.registry.as_ref().map(|(root, _)| root.clone());
-                let (name, set) = sets
-                    .entry(root)
-                    .or_insert_with_key(|root| self.registries_beside(root.as_deref()));
+                let (name, set) = sets.entry(root).or_insert_with_key(|root| {
+                    self.registries_beside(root.as_deref(), &options.with)
+                });
                 let trial = Trial {
                     registry: name,
                     registries: set,
@@ -469,19 +503,33 @@ impl Ferro {
         }
     }
 
+    /// Whether registries of these names were added here.
+    pub(crate) fn known_registries(&self, names: &[String]) -> Result<(), Error> {
+        let known = |name: &String| {
+            let mut there = self.registries.registries().into_iter();
+            there.any(|(other, _)| other == name)
+        };
+        match names.iter().find(|name| !known(name)) {
+            Some(unknown) => Err(Error::UnknownTap(unknown.clone())),
+            None => Ok(()),
+        }
+    }
+
     /// What someone who adds the registry in `root` has: its name, and it beside the
-    /// official one. `None`: a formula alone.
-    pub(crate) fn registries_beside(&self, root: Option<&Path>) -> (String, RegistrySet) {
+    /// official one and those `with` names. `root` is `None` for a formula alone.
+    pub(crate) fn registries_beside(
+        &self,
+        root: Option<&Path>,
+        with: &[String],
+    ) -> (String, RegistrySet) {
         let Some(root) = root else {
-            return (
-                "file".to_owned(),
-                self.registries.beside_official("file", None),
-            );
+            let set = self.registries.beside_official("file", None, with);
+            return ("file".to_owned(), set);
         };
         let settings = rules::Settings::read(root).unwrap_or_default();
         let name = settings.name.filter(|name| PackageName::new(name).is_ok());
         let name = name.unwrap_or_else(|| "checked".to_owned());
-        let set = self.registries.beside_official(&name, Some(root));
+        let set = self.registries.beside_official(&name, Some(root), with);
         (name, set)
     }
 
@@ -529,9 +577,15 @@ impl Ferro {
         let fixed = (trial.registry.to_owned(), formula.clone());
         let fixed = HashMap::from([(package.name.clone(), vec![fixed])]);
         let cannot = |error: Error| format!("it cannot be installed: {error}");
-        let plan = home
-            .plan_fixed(fixed, std::slice::from_ref(&package.name))
-            .map_err(cannot)?;
+        let plan = match home.plan_fixed(fixed, std::slice::from_ref(&package.name)) {
+            Ok(plan) => plan,
+            Err(error) => {
+                return match self.not_here(package.name.as_str(), &error, trial) {
+                    Some(why) => why.map(|why| not_run(formula, why)),
+                    None => Err(cannot(error)),
+                };
+            }
+        };
         if !trial.build
             && let Some(step) = plan.builds().next()
         {
@@ -557,6 +611,45 @@ impl Ferro {
             tests,
             ..not_run(formula, String::new())
         })
+    }
+
+    /// Why the package `name` cannot be installed when that is not a fault of its formula:
+    /// nothing in it is for this machine, or it needs another registry. `Err`: what it needs
+    /// is nowhere.
+    fn not_here(
+        &self,
+        name: &str,
+        error: &Error,
+        trial: &Trial<'_>,
+    ) -> Option<Result<String, String>> {
+        let nothing = |of: &str, what: String| match of == name {
+            true => format!("it has {what}"),
+            false => format!("it needs {of}, which has {what}"),
+        };
+        match error {
+            Error::Install(InstallError::NoBinary { name: of, platform }) => {
+                let what = format!("neither a binary nor a build for {platform}");
+                Some(Ok(nothing(of, what)))
+            }
+            Error::Unsupported {
+                name: of, platform, ..
+            } => Some(Ok(nothing(of, format!("nothing for {platform}")))),
+            Error::MissingDependency { dependency, .. } => {
+                let mut others = self.registries.formulas();
+                let there = others.find(|(registry, formula)| {
+                    *registry != trial.registry && formula.package.name == *dependency
+                });
+                Some(match there {
+                    Some((tap, _)) => Ok(format!(
+                        "it needs {dependency}, which neither this registry nor the official one has; `{tap}` has it here (--with {tap} uses it)"
+                    )),
+                    None => Err(format!(
+                        "it cannot be installed: it needs {dependency}, which neither this registry nor the official one has"
+                    )),
+                })
+            }
+            _ => None,
+        }
     }
 
     /// The logs of the builds of a home about to go, kept with those of this one; `said`,
@@ -610,8 +703,9 @@ fn not_run(formula: &Formula, why: String) -> PackageTests {
     }
 }
 
-/// The registries `items` are in. One whose settings do not read gets a line of its own.
-fn registries_of(items: &mut Vec<Item>) -> HashMap<PathBuf, Known> {
+/// The registries `items` are in. What is to be said of one itself, its settings or its
+/// manifests, gets a line of its own; its signature when it is checked as a `whole`.
+fn registries_of(items: &mut Vec<Item>, whole: bool) -> HashMap<PathBuf, Known> {
     let mut paths: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     for (root, relative) in items.iter().filter_map(|item| item.registry.as_ref()) {
         paths
@@ -621,16 +715,36 @@ fn registries_of(items: &mut Vec<Item>) -> HashMap<PathBuf, Known> {
     }
     let mut known = HashMap::new();
     for (root, files) in paths {
-        let settings = rules::Settings::read(&root).unwrap_or_else(|problem| {
-            let file = root.join(rules::SETTINGS);
-            let mut item = Item::new(file.display().to_string(), file, None);
-            item.refuse(problem);
+        let mut about = |file: &str, said: &dyn Fn(&mut Item)| {
+            let mut item = Item::about(root.join(file), None);
+            said(&mut item);
             items.insert(0, item);
+        };
+        let settings = rules::Settings::read(&root).unwrap_or_else(|problem| {
+            about(rules::SETTINGS, &|item| {
+                item.refuse(format!("{}: {problem}", item.check.file));
+            });
             rules::Settings::default()
         });
+        if let Err(error) = manifest::check_manifests(&root) {
+            about(manifest::MANIFEST, &|item| {
+                item.refuse(format!("{}: {error}", item.check.file));
+            });
+        } else if whole
+            && let Some((why, delegation)) = manifest::out_of_date(&root, ferro_db::now())
+        {
+            let how = delegation.map_or_else(String::new, |name| {
+                format!(" (`ferro tap sign --delegation {name}`)")
+            });
+            let note = format!("to sign again before it is published{how}: {why}");
+            about(manifest::MANIFEST, &|item| {
+                item.check.notes.push(note.clone())
+            });
+        }
         let entry = Known {
             settings,
-            found: manifest::look_at(&root, files.iter()),
+            found: manifest::look_around(&root),
+            asked: files,
             delegates: manifest::delegates(&root),
         };
         known.insert(root, entry);
@@ -640,7 +754,28 @@ fn registries_of(items: &mut Vec<Item>) -> HashMap<PathBuf, Known> {
 
 /// What the file says, without the network.
 fn read(item: &mut Item, known: Option<&Known>, strict: bool) {
-    if item.blocked {
+    if item.blocked || item.check.registry {
+        return;
+    }
+    let relative = item.registry.as_ref().map(|(_, relative)| relative.clone());
+    // What whoever signs the registry is told of a file.
+    let told = |path: &String| -> Vec<String> {
+        let found = known.map(|known| (&known.found, &known.asked));
+        let of = found.into_iter().flat_map(|(found, asked)| {
+            let others = found.others.iter().filter(|(file, _)| file == path);
+            // The other file of the two is not checked, or has it.
+            let pairs = found.pairs.iter();
+            let pairs = pairs.filter(|(file, other, _)| file == path && !asked.contains(other));
+            others
+                .map(|(_, said)| said)
+                .chain(pairs.map(|(_, _, said)| said))
+        });
+        of.cloned().collect()
+    };
+    if let Some(path) = relative.as_ref().filter(|path| !manifest::safe_path(path)) {
+        for problem in told(path) {
+            item.refuse(problem);
+        }
         return;
     }
     match std::fs::read_to_string(&item.file) {
@@ -650,7 +785,6 @@ fn read(item: &mut Item, known: Option<&Known>, strict: bool) {
             return;
         }
     }
-    let relative = item.registry.as_ref().map(|(_, relative)| relative.clone());
     if let Some(path) = relative.as_deref()
         && !ferro_registry::is_formula(path)
         && !ferro_registry::is_withdrawal(path)
@@ -678,13 +812,16 @@ fn read(item: &mut Item, known: Option<&Known>, strict: bool) {
         return;
     }
     if let (Some(path), Some(known)) = (&relative, known) {
-        let of = |(file, problem): &(String, String)| (file == path).then(|| problem.clone());
-        let misplaced = known.found.misplaced.iter().find_map(of);
-        match misplaced {
-            Some(problem) if known.delegates => item.refuse(problem),
-            misplaced => item.check.misplaced = misplaced,
+        let mut misplaced = known.found.misplaced.iter();
+        if let Some((_, problem)) = misplaced.find(|(file, _)| file == path) {
+            match known.delegates {
+                true => item.refuse(problem),
+                false => item.check.notes.push(format!(
+                    "{problem}. It is used as long as the registry delegates no package"
+                )),
+            }
         }
-        for problem in known.found.others.iter().filter_map(of) {
+        for problem in told(path) {
             item.refuse(problem);
         }
     }

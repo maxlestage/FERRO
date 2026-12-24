@@ -1,7 +1,7 @@
 //! `ferro formula check` and `verify --run`, with programs that behave and others that do
 //! not.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferro_build::Isolation;
@@ -176,7 +176,7 @@ fn a_whole_registry_is_checked_and_every_problem_said() {
     assert!(said("formulas/good.toml").contains("is not read there"));
     // Used for now, and said.
     let other = of(&checks, "other");
-    let misplaced = other.misplaced.as_deref().unwrap();
+    let misplaced = &other.notes[0];
     assert!(other.valid && misplaced.contains("belongs in formulas/moved/"));
     // The same for the directory of formulas, or that of a package.
     let mut ferro = world.ferro();
@@ -884,4 +884,234 @@ fn a_new_version_that_fails_its_test_is_not_written() {
     assert_eq!(std::fs::read_dir(bad.parent().unwrap()).unwrap().count(), 2);
     assert_eq!(ferro_formula::load(&good).unwrap().package.version, "1.6.0");
     world.is_as_it_was();
+}
+
+/// The same registry is as good on a machine that its formulas are not for.
+#[test]
+fn what_has_nothing_for_this_machine_is_not_run_and_not_refused() {
+    let world = World::new();
+    let here = ferro_platform::current_platform().unwrap();
+    let file = world.write("tool", "echo tool", &[], &["tool"]);
+    world.write("needs", "echo needs", &["tool"], &["needs"]);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mine = format!("os = \"{}\"\narch = \"{}\"\n", here.os, here.arch);
+    let (before, after) = text.split_once(&format!("[[binary]]\n{mine}")).unwrap();
+    let after = &after[after.find("\n[").unwrap()..];
+    std::fs::write(&file, format!("{before}{after}")).unwrap();
+    for build in [false, true] {
+        let checks = world.check(&CheckOptions { build, ..run() });
+        for (name, why) in [
+            (
+                "tool",
+                format!("it has neither a binary nor a build for {here}"),
+            ),
+            (
+                "needs",
+                format!("it needs tool, which has neither a binary nor a build for {here}"),
+            ),
+        ] {
+            let check = of(&checks, name);
+            assert!(check.valid, "{check:?}");
+            let said = check.tests.as_ref().unwrap().not_run.clone();
+            assert_eq!(said, Some(why));
+        }
+    }
+    world.is_as_it_was();
+}
+
+/// By its file, one of a registry is what it is with the others.
+#[test]
+fn a_file_checked_alone_is_looked_at_in_its_registry() {
+    let world = World::new();
+    let good = world.write("tool", "", &[], &[]);
+    let formulas = world.registry().join("formulas/tool");
+    let write = |version: &str, instead: &str| {
+        let withdrawal = formulas.join(format!("{version}.withdrawn"));
+        let text = format!(
+            "schema = 1\nname = \"tool\"\nversion = \"{version}\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"it crashes\"\n{instead}"
+        );
+        std::fs::write(&withdrawal, text).unwrap();
+        withdrawal
+    };
+    let check = |file: &Path| {
+        let mut ferro = world.ferro();
+        let options = CheckOptions::default();
+        let checks = ferro.check_formulas(&[file.to_path_buf()], &options, &mut Silent);
+        checks.unwrap().remove(0).problems
+    };
+    let withdrawal = write("0.9.0", "instead = \"1.0.0\"\n");
+    assert_eq!(check(&withdrawal), [""; 0]);
+    write("0.9.0", "instead = \"3.0.0\"\n");
+    assert!(check(&withdrawal)[0].contains("no such version of tool"));
+    // Two that do not go together: said of the one that is asked about, whichever it is.
+    std::fs::remove_file(&withdrawal).unwrap();
+    let withdrawal = write("1.0.0", "");
+    for file in [&withdrawal, &good] {
+        let said = check(file);
+        assert!(
+            said.len() == 1 && said[0].contains("is withdrawn by"),
+            "{said:?}"
+        );
+    }
+    std::fs::remove_file(&withdrawal).unwrap();
+    let twin = formulas.join("twin.toml");
+    std::fs::copy(&good, &twin).unwrap();
+    for (file, start) in [
+        (&good, "formulas/tool/tool.toml is"),
+        (&twin, "formulas/tool/twin.toml is"),
+    ] {
+        let said = check(file);
+        assert!(said.len() == 1 && said[0].starts_with(start), "{said:?}");
+    }
+    // Once when both are.
+    let checks = world.check(&CheckOptions::default());
+    assert_eq!(
+        checks
+            .iter()
+            .map(|check| check.problems.len())
+            .sum::<usize>(),
+        1
+    );
+}
+
+/// What `ferro tap sign` refuses, or what those who trust the registry would.
+#[test]
+fn a_registry_that_cannot_be_signed_or_is_to_sign_again_says_so() {
+    let world = World::new();
+    let file = world.write("tool", "", &[], &[]);
+    let registry = world.registry();
+    let key = world.dir.path().join("key");
+    crate::generate_key(&key).unwrap();
+    let whole = || world.check(&CheckOptions::default());
+    let sign = || crate::sign_registry(&registry, &key, 30);
+    assert_eq!(whole().len(), 1);
+    sign().unwrap();
+    assert_eq!(whole().len(), 1);
+    // A formula changed since: nothing is wrong with it.
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("# changed\n{text}")).unwrap();
+    let checks = whole();
+    let about = &checks[0];
+    assert!(
+        checks.len() == 2 && about.registry && about.valid,
+        "{checks:?}"
+    );
+    assert!(about.file.ends_with("ferro-registry.toml"));
+    assert!(
+        about.notes[0].contains("formulas/tool/tool.toml was changed since"),
+        "{about:?}"
+    );
+    // Nothing of that for a formula alone.
+    let alone = (world.ferro())
+        .check_formulas(&[file], &CheckOptions::default(), &mut Silent)
+        .unwrap();
+    assert_eq!(alone.len(), 1);
+    // Delegated, and not signed there yet: with whose command.
+    sign().unwrap();
+    let team = ferro_security::SecretKey::generate()
+        .unwrap()
+        .public()
+        .to_string();
+    let packages = ["tool".to_owned()];
+    crate::delegate_registry(&registry, &key, "team", Some(&team), &packages, None, 30).unwrap();
+    let said = whole()[0].notes[0].clone();
+    assert!(
+        said.contains("`ferro tap sign --delegation team`"),
+        "{said}"
+    );
+
+    // A manifest that does not read keeps it from being signed.
+    std::fs::write(registry.join("ferro-registry.toml"), "schema = \n").unwrap();
+    assert!(sign().is_err());
+    let checks = whole();
+    assert!(!checks[0].valid && checks[0].registry, "{checks:?}");
+    assert!(checks[0].problems[0].contains("ferro-registry.toml is not valid"));
+    std::fs::remove_file(registry.join("ferro-registry.toml")).unwrap();
+    std::fs::remove_file(registry.join("ferro-registry.sig")).unwrap();
+
+    // Names that no manifest can have: whoever adds the registry would refuse all of it.
+    for name in ["a\\b.toml", "a\\b.md"] {
+        let bad = registry.join("formulas/tool").join(name);
+        std::fs::write(&bad, "read me").unwrap();
+        let error = sign().unwrap_err().to_string();
+        assert!(error.contains("cannot have a name with a `\\`"), "{error}");
+        let checks = whole();
+        let said: Vec<&String> = checks.iter().flat_map(|check| &check.problems).collect();
+        assert!(
+            said.len() == 1 && said[0].contains("with a `\\`"),
+            "{said:?}"
+        );
+        std::fs::remove_file(bad).unwrap();
+    }
+    // And a pipe would keep everyone waiting.
+    let pipe = registry.join("formulas/tool/pipe.toml");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    if made.is_ok_and(|status| status.success()) {
+        assert!(sign().unwrap_err().to_string().contains("not a plain file"));
+        let checks = whole();
+        let said: Vec<&String> = checks.iter().flat_map(|check| &check.problems).collect();
+        assert!(said.len() == 1 && said[0].contains("pipe.toml: it is not a plain file"));
+    }
+}
+
+/// A registry may be made to be added beside another: nothing is wrong with it, and it is
+/// tried with that one when it is named.
+#[test]
+fn what_another_added_registry_has_is_said_and_can_be_used() {
+    let world = World::new();
+    publish(&world, "base", "echo base", &["base"]);
+    std::fs::remove_dir_all(world.registry()).unwrap();
+    let file = world.write("needs", "base", &["base"], &["needs"]);
+    let checks = world.check(&run());
+    let why = checks[0].tests.as_ref().unwrap().not_run.clone().unwrap();
+    assert!(
+        checks[0].valid && why.contains("`test` has it here (--with test uses it)"),
+        "{why}"
+    );
+    assert!(
+        why.contains("neither this registry nor the official one"),
+        "{why}"
+    );
+    let with = vec!["test".to_owned()];
+    let checks = world.check(&CheckOptions {
+        with: with.clone(),
+        ..run()
+    });
+    assert_eq!(
+        checks[0].tests.as_ref().unwrap().tests[0].said,
+        "base",
+        "{checks:?}"
+    );
+    // One that is not there, before anything is downloaded.
+    let unknown = CheckOptions {
+        with: vec!["nowhere".to_owned()],
+        ..run()
+    };
+    let mut ferro = world.ferro();
+    let refused = ferro.check_formulas(&[world.registry()], &unknown, &mut Silent);
+    assert!(matches!(refused, Err(Error::UnknownTap(name)) if name == "nowhere"));
+
+    // The same when it is brought to its latest release.
+    std::fs::remove_file(file).unwrap();
+    release(&world, "needs", "base");
+    let file = older(&world, "needs", "1.5.0", "needs.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("packages = []", "packages = [\"base\"]"),
+    )
+    .unwrap();
+    let before = std::fs::read(&file).unwrap();
+    for (with, note) in [(Vec::new(), true), (with, false)] {
+        std::fs::write(&file, &before).unwrap();
+        let options = BumpOptions {
+            run: true,
+            with,
+            trying: run().trying,
+            ..BumpOptions::default()
+        };
+        let bumps = bump(&world, std::slice::from_ref(&file), &options);
+        assert_eq!(statuses(&bumps), [("needs", "updated")], "{bumps:?}");
+        assert_eq!(bumps[0].note.is_some(), note, "{bumps:?}");
+    }
 }

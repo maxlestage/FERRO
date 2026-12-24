@@ -1826,10 +1826,14 @@ fn formulas_are_written_checked_and_digested() {
         std::fs::create_dir_all(formulas.join(name)).unwrap();
         std::fs::copy(&file, formulas.join(name).join("tool.toml")).unwrap();
     }
+    // Another version: two files of the same are a problem of their own.
+    let other = std::fs::read_to_string(&file).unwrap();
+    let other = other.replace("version = \"1.2.0\"", "version = \"1.1.0\"");
+    std::fs::write(formulas.join("other/tool.toml"), other).unwrap();
     // It has to be once the registry delegates packages, and is said before.
     let output = world.ferro_in(&formulas, &["formula", "check", "other/tool.toml"]);
     assert!(output.status.success());
-    assert!(text(&output.stdout).contains("tool 1.2.0 is valid"));
+    assert!(text(&output.stdout).contains("tool 1.1.0 is valid"));
     let said = text(&output.stderr);
     assert!(
         said.contains(
@@ -1837,11 +1841,14 @@ fn formulas_are_written_checked_and_digested() {
         ),
         "{said}"
     );
-    std::fs::write(
-        world.dir.path().join("ferro-registry.toml"),
-        "schema = 1\nversion = 1\nsigned_at = \"\"\nexpires = \"\"\n[[delegation]]\nname = \"team\"\nkey = \"\"\npackages = [\"lib*\"]\n",
-    )
-    .unwrap();
+    let key = world.dir.path().join("team.key");
+    let key = world.ok(&["key", "generate", key.to_str().unwrap()]);
+    let key = key.lines().find(|line| line.starts_with("ed25519:"));
+    let delegating = format!(
+        "schema = 1\nversion = 1\nsigned_at = \"\"\nexpires = \"\"\n[[delegation]]\nname = \"team\"\nkey = \"{}\"\npackages = [\"lib*\"]\n",
+        key.unwrap()
+    );
+    std::fs::write(world.dir.path().join("ferro-registry.toml"), delegating).unwrap();
     world.ok_in(&formulas, &["formula", "check", "tool/tool.toml"]);
     world.ok_in(&formulas.join("tool"), &["formula", "check", "tool.toml"]);
     for (directory, named) in [

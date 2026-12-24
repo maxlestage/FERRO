@@ -67,8 +67,11 @@ fn title(check: &FormulaCheck) -> String {
 }
 
 fn passed(check: &FormulaCheck, brief: bool, options: &CheckOptions, out: &Output) {
-    if let Some(problem) = &check.misplaced {
-        crate::misplaced(out, problem);
+    for note in &check.notes {
+        out.warning(note);
+    }
+    if check.registry {
+        return;
     }
     if !brief {
         let what = match check.withdrawal {
@@ -121,6 +124,9 @@ fn passed(check: &FormulaCheck, brief: bool, options: &CheckOptions, out: &Outpu
 }
 
 fn refused(check: &FormulaCheck, out: &Output) {
+    for note in &check.notes {
+        out.warning(note);
+    }
     if check.name.is_none() {
         // What cannot be read says which file it is.
         for problem in &check.problems {
@@ -163,8 +169,9 @@ fn plural(count: usize, what: &str) -> String {
 
 /// The last lines: whether what was checked can be published.
 fn summary(checks: &[FormulaCheck], options: &CheckOptions, out: &Output) {
-    let withdrawals = checks.iter().filter(|check| check.withdrawal).count();
-    let formulas = checks.iter().filter(|check| !check.withdrawal).count();
+    let files = checks.iter().filter(|check| !check.registry);
+    let (withdrawals, formulas): (Vec<_>, Vec<_>) = files.partition(|check| check.withdrawal);
+    let (withdrawals, formulas) = (withdrawals.len(), formulas.len());
     let mut what = plural(formulas, "formula");
     if withdrawals > 0 {
         what.push_str(&format!(" and {}", plural(withdrawals, "withdrawal")));
@@ -190,7 +197,15 @@ fn summary(checks: &[FormulaCheck], options: &CheckOptions, out: &Output) {
         )));
         return;
     }
-    out.passed(&out.paint_bold(&format!("{what}: this can be published.")));
+    // Good in itself, and refused by those who trust its signature.
+    let sign = checks
+        .iter()
+        .any(|check| check.registry && !check.notes.is_empty());
+    let when = match sign {
+        true => " once it is signed again",
+        false => "",
+    };
+    out.passed(&out.paint_bold(&format!("{what}: this can be published{when}.")));
     if !options.deep {
         out.hint("Only the text was read: --deep downloads what the formulas give, --run installs it aside and runs the test commands too.");
     } else if !options.run {

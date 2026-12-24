@@ -200,10 +200,14 @@ impl RegistrySet {
         RegistrySet::load_trusted(directory, &Trust::default())
     }
 
-    /// The official registry of this set, and beside it the one in `directory`, as those who
-    /// would add it under `name` would have them. Named like the official one, it is alone.
-    pub fn beside_official(&self, name: &str, directory: Option<&Path>) -> Self {
-        let official = |registry: &str| registry == OFFICIAL_REGISTRY && name != registry;
+    /// The official registry of this set and those `with` names, and beside them the one in
+    /// `directory`, as those who would add it under `name` would have them. It takes the place
+    /// of the one of its name.
+    pub fn beside_official(&self, name: &str, directory: Option<&Path>, with: &[String]) -> Self {
+        let official = |registry: &str| {
+            name != registry
+                && (registry == OFFICIAL_REGISTRY || with.iter().any(|with| with == registry))
+        };
         let read = directory.map(|directory| (directory, manifest::delegates(directory)));
         let read = read.map_or_else(Contents::default, |(directory, delegates)| {
             read_registry(directory, delegates)

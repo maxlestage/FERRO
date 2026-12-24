@@ -939,6 +939,9 @@ pub enum FormulaCommand {
         /// Only download and run what is not the same in this registry
         #[arg(long, value_name = "DIRECTORY OR ADDRESS", requires = "further")]
         against: Option<String>,
+        /// With --run, an added registry that its packages need, beside the official one
+        #[arg(long, value_name = "NAME", requires = "run")]
+        with: Vec<String>,
         /// Accept that these programs run with your rights where FERRO cannot isolate them
         #[arg(long, requires = "run")]
         allow_no_isolation: bool,
@@ -977,6 +980,9 @@ pub enum FormulaCommand {
         /// With --run, build from source what has no binary for this machine
         #[arg(long, requires = "run")]
         build: bool,
+        /// With --run, an added registry that its packages need, beside the official one
+        #[arg(long, value_name = "NAME", requires = "run")]
+        with: Vec<String>,
         /// Accept that these programs run with your rights where FERRO cannot isolate them
         #[arg(long, requires = "run")]
         allow_no_isolation: bool,
