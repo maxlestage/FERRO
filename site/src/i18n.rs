@@ -3359,7 +3359,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Mantenerse al día",
-                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste; dice qué ha cambiado: versiones nuevas, versiones retiradas, claves nuevas. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro outdated nombra también lo que está de salida, por qué y hasta cuándo; FERRO no quita nada por sí mismo. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
+                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste; dice qué ha cambiado: versiones nuevas, versiones retiradas, claves nuevas. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro outdated nombra también lo que va a desaparecer, por qué y hasta cuándo; FERRO no quita nada por sí mismo. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
             ),
             (
                 "Compilar desde el código fuente",
@@ -3746,7 +3746,7 @@ pub const ES: Texts = Texts {
         (
             "36 · Grafo",
             "Hecho",
-            "ferro graph muestra qué necesita qué, lo que está de salida y lo que una actualización cambia para los demás.",
+            "ferro graph muestra qué necesita qué, lo que va a desaparecer y lo que una actualización cambia para los demás.",
         ),
         (
             "37 · Archivos compartidos",
@@ -3946,7 +3946,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.46",
-            "Los paquetes de salida: lo que Homebrew declara obsoleto, desactiva o deja de publicar lo dicen info, search, install, outdated, upgrade, update y doctor.",
+            "Los paquetes que van a desaparecer: lo que Homebrew declara obsoleto, desactiva o deja de publicar lo dicen info, search, install, outdated, upgrade, update y doctor.",
         ),
     ],
     faq: Head {
