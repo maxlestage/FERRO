@@ -14,6 +14,8 @@ struct Route {
     /// Cut the connection after that many bytes of the body, once.
     cut_after: Option<usize>,
     redirect: Option<String>,
+    /// Answer this status, and nothing else.
+    status: Option<u16>,
     /// More headers to answer with, by name.
     headers: Vec<(String, String)>,
     /// What to answer to the requests whose body contains a text, instead of `body`.
@@ -131,6 +133,14 @@ impl TestServer {
         self.url(path)
     }
 
+    /// `path` answers `status` and nothing else; `200`: what it serves again.
+    pub fn refuse(&self, path: &str, status: u16) -> String {
+        self.route(path, |route| {
+            route.status = Some(status).filter(|s| *s != 200);
+        });
+        self.url(path)
+    }
+
     /// Every answer for `path` also has the header `name`. With an `etag`, a request that
     /// has it already is answered `304`.
     pub fn answer_with(&self, path: &str, name: &str, value: &str) {
@@ -236,6 +246,13 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
     if fail {
         let _ = stream.write_all(
             b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
+    if let Some(status) = route.status {
+        let _ = stream.write_all(
+            format!("HTTP/1.1 {status} Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
         );
         return;
     }
