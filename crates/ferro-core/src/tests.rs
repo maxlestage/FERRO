@@ -3076,6 +3076,67 @@ fn required_attestations_refuse_artifacts_without_one() {
 }
 
 #[test]
+fn a_required_attestation_is_verified_before_a_rollback_changes_anything() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    world.publish("tool", "2.0.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    // One command: the upgrade, then another package.
+    ferro.start_batch();
+    let plan = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+    ferro.end_batch();
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+
+    let versions = |ferro: &Ferro| {
+        let version = |name: &str| ferro.db.installed(name).unwrap().map(|p| p.version);
+        (version("tool"), version("other"))
+    };
+    let both = (Some("2.0.0".to_owned()), Some("1.0.0".to_owned()));
+    // The package that would go first is still there: all is verified before.
+    let error = ferro.rollback_batch(false, &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+    assert_eq!(versions(&ferro), both);
+    let upgraded = ferro.plan_rollback_batch().unwrap();
+    let upgraded = upgraded.iter().find(|r| r.target.package == "tool");
+    let error = ferro.rollback(upgraded.unwrap(), &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+    assert_eq!(versions(&ferro), both);
+}
+
+#[test]
+fn a_rollback_records_the_attestation_it_verified() {
+    let world = World::new();
+    publish_attested(
+        &world,
+        "https://github.com/sigstore/sigstore-js",
+        NPM_ATTESTATIONS,
+    );
+    let mut ferro = world.ferro();
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+    install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap();
+    ferro.uninstall("sigstore", false).unwrap();
+    let removal = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&removal, &mut Silent).unwrap();
+    assert!(
+        ferro
+            .db
+            .installed("sigstore")
+            .unwrap()
+            .unwrap()
+            .attestation
+            .is_some()
+    );
+}
+
+#[test]
 fn a_deep_audit_finds_a_change_hidden_in_the_database_too() {
     let world = World::new();
     world.publish("tool", "1.0.0", &[]);

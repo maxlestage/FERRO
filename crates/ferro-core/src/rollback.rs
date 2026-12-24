@@ -229,20 +229,31 @@ impl Ferro {
         accept_builds: bool,
         progress: &mut dyn Progress,
     ) -> Result<Vec<Option<InstalledPackage>>, Error> {
-        let ids: Vec<i64> = self
-            .plan_rollback_batch()?
-            .into_iter()
-            .map(|r| r.target.id)
-            .collect();
+        let plans = self.plan_rollback_batch()?;
+        // All of them before anything changes, as for an installation.
+        for rollback in &plans {
+            self.attest_again(rollback)?;
+        }
         let mut done = Vec::new();
-        for id in ids {
-            let rollback = self.plan_rollback(Some(id))?;
+        for planned in &plans {
+            let rollback = self.plan_rollback(Some(planned.target.id))?;
             if rollback.build && !accept_builds {
                 return Err(Error::BuildNotAccepted);
             }
             done.push(self.rollback(&rollback, progress)?);
         }
         Ok(done)
+    }
+
+    /// The verified build attestation of what a rollback installs, if it installs something:
+    /// refused without one when they are required.
+    fn attest_again(&self, rollback: &Rollback) -> Result<Option<String>, Error> {
+        match &rollback.action {
+            RollbackAction::Restore { formula, .. } => {
+                self.attest(formula, rollback.build, &self.downloader()?)
+            }
+            RollbackAction::Remove { .. } => Ok(None),
+        }
     }
 
     /// Undoes an operation as [`plan_rollback`](Self::plan_rollback) decided.
@@ -253,6 +264,7 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Option<InstalledPackage>, Error> {
         self.lock()?;
+        let attestation = self.attest_again(rollback)?;
         let id = rollback.target.id;
         match &rollback.action {
             RollbackAction::Remove { name, .. } => {
@@ -305,7 +317,7 @@ impl Ferro {
                     reverts: Some(id),
                     build: rollback.build,
                     signed_by: signed_by.as_deref(),
-                    attestation: None,
+                    attestation: attestation.as_deref(),
                 };
                 let package = installer.install(&mut self.db, request, progress)?;
                 crate::withdrawn::note_here(&self.paths, &self.db, &self.registries);
