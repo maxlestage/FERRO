@@ -256,6 +256,13 @@ fn failure(ferro: &Ferro, failure: Failure<Error>) -> Error {
             ..
         } => {
             let message = failure.to_string();
+            if let (Ok(Some(_)), Some((said, "  available: none"))) =
+                (ferro.db.pinned(package), message.rsplit_once('\n'))
+            {
+                return Error::Conflict {
+                    message: format!("{said}\n  `ferro unpin {package}` lets it change"),
+                };
+            }
             let installed = ferro.db.installed(package).ok().flatten();
             let unfollowed = installed.filter(|_| available.is_empty());
             let unfollowed = unfollowed.and_then(|p| ferro.unfollowed_one(&p).ok()?);
@@ -359,7 +366,7 @@ impl Ferro {
                             .insert(spec.name.as_str().to_owned(), formulas);
                     } else if options.force
                         && let Some(kept) =
-                            self.kept_formula(spec, &planner.pool(spec.name.as_str())?)?
+                            self.kept_formula(spec, || planner.pool(spec.name.as_str()))?
                     {
                         let name = spec.name.as_str().to_owned();
                         planner.fixed.insert(name, vec![kept]);

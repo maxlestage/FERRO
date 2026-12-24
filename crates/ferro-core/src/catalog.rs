@@ -230,7 +230,9 @@ impl Ferro {
         if self.registries.official_catalog().is_some() {
             let mut unreadable = self.registries.unreadable().iter();
             return (unreadable.any(|left| left.package == name))
-                .then(|| "its formula there needs a newer ferro (`ferro self update`)".to_owned());
+                .then(|| {
+                    format!("the formula of `{name}` in `official` needs a newer ferro (`ferro self update`)")
+                });
         }
         match read_state(&self.paths) {
             Ok(None) => None,

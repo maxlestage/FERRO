@@ -732,6 +732,136 @@ fn what_a_version_beside_misses_is_said_without_failing() {
     assert!(used.contains("old 1.0.0 (test), dependency"), "{used}");
 }
 
+/// A `ferro.toml` cannot name a registry: the version another one has is pointed at.
+#[test]
+fn a_version_only_another_registry_has_is_pointed_at() {
+    let world = World::new();
+    let root = world.dir.path();
+    let project = root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    world.publish("lib", "1.0.0", &[]);
+    world.ok(&["install", "lib"]);
+    publish_tool(&world.server, root, "oth", "lib", "2.0.0", &[]);
+    let oth = root.join("oth");
+    world.ok(&["tap", "add", "oth", oth.to_str().unwrap()]);
+    world.ok_in(&project, &["use", "oth/lib@2"]);
+    for (asked, command) in [
+        (&["install"][..], "use oth/lib@2"),
+        (&["exec", "--", "lib"], "use oth/lib@2"),
+        (&["use", "lib@2"], "use oth/lib@2"),
+        (&["use", "--global", "lib@2"], "use --global oth/lib@2"),
+        (
+            &["install", "lib@2", "--side-by-side"],
+            "install --side-by-side oth/lib@2",
+        ),
+    ] {
+        world.ferro(&["switch", "lib", "1.0.0"]);
+        world.ok(&["uninstall", "lib@2.0.0"]);
+        let output = world.ferro_in(&project, asked);
+        let error = text(&output.stderr);
+        assert!(!output.status.success(), "{asked:?}");
+        assert!(
+            error.contains("which has no version `2`; `oth` has one"),
+            "{error}"
+        );
+        assert_eq!(proposed(&error).concat().join(" "), command);
+        world.ok_in(&project, &proposed(&error)[0]);
+        if !asked.contains(&"--side-by-side") {
+            world.ok_in(&project, &["install"]);
+            assert_eq!(world.ok_in(&project, &["exec", "--", "lib"]), "lib 2.0.0\n");
+        }
+    }
+}
+
+/// Each command that is proposed does what is said of it.
+#[test]
+fn what_is_proposed_works_as_it_is_written() {
+    // A pinned package whose registry is gone.
+    let world = World::new();
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "mine", "lib", "1.0.0", &[]);
+    world.ok(&["tap", "add", "mine", root.join("mine").to_str().unwrap()]);
+    world.ok(&["install", "lib"]);
+    world.ok(&["pin", "lib"]);
+    world.ok(&["tap", "remove", "mine", "--force"]);
+    world.publish("lib", "2.0.0", &[]);
+    let refused = world.fails(&["install", "--force", "test/lib"]);
+    assert_eq!(proposed(&refused), [["unpin", "lib"]], "{refused}");
+    let warned = text(&world.ferro(&["outdated"]).stderr);
+    let commands = proposed(&warned);
+    assert_eq!(commands.len(), 2, "{warned}");
+    for command in commands {
+        world.ok(&command);
+    }
+    assert!(world.ok(&["list", "--versions"]).contains("2.0.0"));
+
+    // The version installed, when the newest cannot be.
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    let app = world.publish("app", "1.0.0", &["lib"]);
+    world.ok(&["install", "app"]);
+    world.ok(&["pin", "lib"]);
+    std::fs::remove_file(app).unwrap();
+    world.publish("app", "2.0.0", &["lib >=2"]);
+    let files = world.home().join("packages/app/1.0.0");
+    for command in ["doctor", "audit"] {
+        std::fs::remove_dir_all(&files).unwrap();
+        let output = world.ferro(&[command]);
+        let said = text(&output.stdout);
+        let force = vec!["install", "--force", "app@1.0.0"];
+        assert!(proposed(&said).contains(&force), "{said}");
+        world.ok(&force);
+        assert!(files.is_dir());
+    }
+    // An older FERRO did not keep its formula: only another version is left.
+    world.ok(&["unpin", "lib"]);
+    world.publish("lib", "2.0.0", &[]);
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    let forget = "UPDATE installed SET formula = NULL WHERE name = 'app'";
+    assert_eq!(database.execute(forget, []).unwrap(), 1);
+    drop(database);
+    std::fs::remove_dir_all(&files).unwrap();
+    let said = text(&world.ferro(&["audit"]).stdout);
+    assert!(said.contains("nothing has 1.0.0 any more"), "{said}");
+    let force = vec!["install", "--force", "app"];
+    assert!(proposed(&said).contains(&force), "{said}");
+    world.ok(&force);
+    assert!(world.home().join("packages/app/2.0.0").is_dir());
+
+    // A formula that cannot be used, then a name that several registries have.
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "mine", "odd", "1.0.0", &[]);
+    world.ok(&["tap", "add", "mine", root.join("mine").to_str().unwrap()]);
+    world.ok(&["install", "odd"]);
+    let odd = root.join("mine/formulas/odd/odd-1.0.0.toml");
+    let text_of_odd = std::fs::read_to_string(&odd).unwrap();
+    std::fs::write(&odd, "nonsense").unwrap();
+    let warned = text(&world.ferro(&["outdated"]).stderr);
+    let info = vec!["tap", "info", "mine"];
+    assert!(proposed(&warned).contains(&info), "{warned}");
+    assert!(world.ok(&info).contains("odd-1.0.0.toml"));
+    std::fs::write(&odd, text_of_odd).unwrap();
+    world.publish("odd", "3.0.0", &[]);
+    let conflict = text(&world.ferro(&["conflict", "odd"]).stdout);
+    let force = vec!["install", "--force", "test/odd"];
+    assert!(proposed(&conflict).contains(&force), "{conflict}");
+    world.ok(&force);
+    assert!(world.ok(&["list", "--versions"]).contains("3.0.0"));
+
+    // A version beside whose files are gone.
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    world.ok(&["install", "tool@1.0.0", "--side-by-side"]);
+    std::fs::remove_dir_all(world.home().join("packages/tool/1.0.0")).unwrap();
+    let refused = world.fails(&["switch", "tool", "1.0.0"]);
+    assert_eq!(proposed(&refused).len(), 2, "{refused}");
+    for command in proposed(&refused) {
+        world.ok(&command);
+    }
+    world.ok(&["switch", "tool", "1.0.0"]);
+}
+
 /// The official registry is not always the one built into ferro.
 #[test]
 fn where_an_official_formula_comes_from_is_not_made_up() {

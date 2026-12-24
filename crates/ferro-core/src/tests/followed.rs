@@ -98,7 +98,7 @@ fn a_registry_set_aside_is_told_from_one_removed_and_no_other_is_suggested() {
     std::fs::write(&formula, "nonsense").unwrap();
     let mut ferro = world.ferro();
     ferro.db.set_tap_key("mine", None).unwrap();
-    refused("its formula of `tool` cannot be used");
+    refused("the formula of `tool` in `mine` cannot be used");
     ferro
         .set_config("security.require_signatures", "true")
         .unwrap();
@@ -139,7 +139,7 @@ fn a_version_beside_comes_from_the_registry_of_the_package() {
     };
     for plan in asked(&ferro, None) {
         let error = plan.unwrap_err().to_string();
-        assert!(error.contains("2.0.0"), "{error}");
+        assert!(error.contains("no version `3`; `other` has one"), "{error}");
     }
     for plan in asked(&ferro, Some("other")) {
         assert_eq!(plan.unwrap().steps[0].registry, "other");
@@ -355,7 +355,10 @@ fn what_is_put_back_is_allowed_as_any_other() {
         .set_config("security.require_signatures", "true")
         .unwrap();
     let error = ferro.plan_install(&targets(&["tool"]), FORCE).unwrap_err();
-    assert!(error.to_string().contains("was not signed"), "{error}");
+    assert!(
+        error.to_string().contains("no signature is recorded"),
+        "{error}"
+    );
 }
 
 /// The keys that signed what is put back are not forgotten.
@@ -408,4 +411,205 @@ fn an_upgrade_asks_for_nothing_new() {
     assert_eq!(explicit, [true, false, false]);
     ferro.uninstall("app", false).unwrap();
     assert_eq!(ferro.autoremove().unwrap().removed.len(), 2);
+}
+
+/// The version of `tool` with the registry it came from.
+fn tool_of(ferro: &Ferro) -> (String, String) {
+    let tool = ferro.installed("tool").unwrap().unwrap();
+    (tool.registry, tool.version)
+}
+
+#[test]
+fn a_rollback_keeps_the_keys_and_a_policy_asks_for_them() {
+    let world = World::new();
+    publish(&world, "mine", "tool", "1.0.0", &[]);
+    publish(&world, "mine", "rest", "1.0.0", &[]);
+    let key = world.dir.path().join("signing.key");
+    let public = generate_key(&key).unwrap().to_string();
+    let mine = world.dir.path().join("mine");
+    sign_registry(&mine, &key, 30).unwrap();
+    let mut ferro = world.ferro();
+    add(&world, &mut ferro, "mine", Some(&public));
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    publish(&world, "mine", "tool", "2.0.0", &[]);
+    std::fs::remove_file(mine.join("formulas/tool/tool-1.0.0.toml")).unwrap();
+    sign_registry(&mine, &key, 30).unwrap();
+    ferro.update(None).unwrap();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    let rollback = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&rollback, &mut Silent).unwrap();
+    let tool = ferro.installed("tool").unwrap().unwrap();
+    assert_eq!(tool.version, "1.0.0");
+    assert_eq!(tool.signed_by.as_deref(), Some(&*public));
+    drop(ferro);
+
+    // One that nobody signed is not put back, whichever of the two rules asks for it.
+    let policy = world.paths().root.join("policy.toml");
+    std::fs::write(&policy, "[security]\nrequire_signed_registry = true\n").unwrap();
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool@1.0.0"], FORCE).unwrap();
+    let mut unsigned = ferro.installed("tool").unwrap().unwrap();
+    unsigned.signed_by = None;
+    ferro.db.record_installed(&unsigned).unwrap();
+    let error = ferro.plan_install(&targets(&["tool@1.0.0"]), FORCE);
+    let error = error.unwrap_err().to_string();
+    assert!(
+        error.contains("no signature is recorded") && error.contains("the policy requires"),
+        "{error}"
+    );
+}
+
+/// A formula that cannot be read beside others that can: the registry is in use.
+#[test]
+fn one_unreadable_formula_does_not_keep_from_repairing() {
+    let world = World::new();
+    publish(&world, "mine", "tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    add(&world, &mut ferro, "mine", None);
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    publish(&world, "mine", "tool", "1.5.0", &[]);
+    let formulas = world.dir.path().join("mine/formulas/tool");
+    std::fs::remove_file(formulas.join("tool-1.0.0.toml")).unwrap();
+    std::fs::write(formulas.join("tool-2.0.0.toml"), "schema = 99").unwrap();
+    ferro.update(None).unwrap();
+    damage(&ferro, "tool");
+    let fix = check(&ferro, "packages").unwrap().action.unwrap();
+    ferro.apply_fix(&fix, false, &mut Silent).unwrap();
+    assert_eq!(tool_of(&ferro), ("mine".into(), "1.0.0".into()));
+}
+
+#[test]
+fn only_what_is_not_used_is_said_not_to_be() {
+    let world = World::new();
+    for name in ["a", "b", "tool"] {
+        publish(&world, "mine", name, "1.0.0", &[]);
+    }
+    let mut ferro = world.ferro();
+    add(&world, &mut ferro, "mine", None);
+    install(&mut ferro, &["a", "b", "tool"], InstallOptions::default()).unwrap();
+    for name in ["a", "b"] {
+        let formula = format!("mine/formulas/{name}/{name}-1.0.0.toml");
+        std::fs::write(world.dir.path().join(formula), "nonsense").unwrap();
+    }
+    ferro.update(None).unwrap();
+    let why = |name| {
+        format!(
+            "{name}: not upgraded, the formula of `{name}` in `mine` cannot be used (`ferro tap info mine`)"
+        )
+    };
+    assert_eq!(lines(&ferro), [why("a"), why("b")]);
+    let error = ferro.plan_install(&targets(&["a"]), FORCE).unwrap_err();
+    assert!(!error.to_string().contains("not used"), "{error}");
+}
+
+/// What a formula file installed is put back from it, not from a registry.
+#[test]
+fn a_package_from_a_file_is_put_back_as_it_was() {
+    let world = World::new();
+    publish(&world, "place", "tool", "1.0.0", &[]);
+    let file = world.dir.path().join("place/formulas/tool/tool-1.0.0.toml");
+    let mut ferro = world.ferro();
+    let file = file.to_str().unwrap().to_owned();
+    install(&mut ferro, &[file.as_str()], InstallOptions::default()).unwrap();
+    for (registry, version) in [("one", "1.0.0"), ("two", "3.0.0")] {
+        publish(&world, registry, "tool", version, &[]);
+        add(&world, &mut ferro, registry, None);
+        let fix = {
+            damage(&ferro, "tool");
+            let notes = ferro.audit(&[]).unwrap().remove(0).notes.join("; ");
+            let advice = "`ferro install --force tool` puts them back";
+            assert!(notes.contains(advice), "{notes}");
+            check(&ferro, "packages").unwrap().action.unwrap()
+        };
+        ferro.apply_fix(&fix, false, &mut Silent).unwrap();
+        assert_eq!(tool_of(&ferro), ("file".into(), "1.0.0".into()));
+        damage(&ferro, "tool");
+        install(&mut ferro, &["tool"], FORCE).unwrap();
+        assert_eq!(tool_of(&ferro), ("file".into(), "1.0.0".into()));
+    }
+    let conflicts = ferro.conflicts(&[], &[]).unwrap();
+    let conflict = conflicts.iter().find(|c| c.kind == "registry").unwrap();
+    let choice = "choose one: `ferro install --force one/tool` or `ferro install --force two/tool`";
+    assert_eq!(conflict.fix.as_deref(), Some(choice));
+    install(&mut ferro, &["two/tool"], FORCE).unwrap();
+    assert_eq!(tool_of(&ferro), ("two".into(), "3.0.0".into()));
+}
+
+/// Its reason is not worked out again for each package.
+#[test]
+fn a_registry_set_aside_is_verified_once() {
+    let world = World::new();
+    let names: Vec<String> = (0..12).map(|i| format!("tool{i}")).collect();
+    for name in &names {
+        publish(&world, "mine", name, "1.0.0", &[]);
+    }
+    let key = world.dir.path().join("signing.key");
+    let public = generate_key(&key).unwrap().to_string();
+    let mine = world.dir.path().join("mine");
+    sign_registry(&mine, &key, 30).unwrap();
+    let mut ferro = world.ferro();
+    add(&world, &mut ferro, "mine", Some(&public));
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    install(&mut ferro, &all, InstallOptions::default()).unwrap();
+    drop(ferro);
+    let formula = mine.join("formulas/tool0/tool0-1.0.0.toml");
+    let text = std::fs::read_to_string(&formula).unwrap();
+    std::fs::write(&formula, format!("{text}\n# altered")).unwrap();
+    let ferro = world.ferro();
+    // Found when the registries were read: what changes on the disk since is not looked at.
+    std::fs::write(&formula, text).unwrap();
+    let all = ferro.unfollowed().unwrap();
+    assert_eq!(all.len(), names.len());
+    for one in &all {
+        let Lost::Aside(why) = &one.lost else {
+            panic!("{one:?}");
+        };
+        assert!(why.contains("was changed since the registry was signed"));
+    }
+}
+
+/// Files that are lost leave an empty directory: it is not a leftover to remove afterwards.
+#[test]
+fn the_doctor_does_not_remove_what_it_has_just_installed() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["lib"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    let files = damage(&ferro, "lib");
+    assert!(check(&ferro, "leftovers").unwrap().action.is_none());
+    // Nor is what was one when it was found.
+    ferro.uninstall("lib", true).unwrap();
+    std::fs::create_dir_all(&files).unwrap();
+    let fixes: Vec<Fix> = ferro
+        .doctor()
+        .into_iter()
+        .filter_map(|c| c.action)
+        .collect();
+    assert_eq!(fixes.len(), 2, "{fixes:?}");
+    for fix in fixes {
+        ferro.apply_fix(&fix, false, &mut Silent).unwrap();
+    }
+    assert!(files.join("bin/lib").exists());
+}
+
+/// An operation undone before the user asked for the package does not undo that.
+#[test]
+fn a_rollback_does_not_forget_what_was_asked_since() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["lib"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    drop(ferro);
+    world.publish("lib", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    install(&mut ferro, &["lib"], InstallOptions::default()).unwrap();
+    let rollback = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&rollback, &mut Silent).unwrap();
+    let lib = ferro.installed("lib").unwrap().unwrap();
+    assert_eq!((lib.version.as_str(), lib.explicit), ("1.0.0", true));
 }

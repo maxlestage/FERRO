@@ -423,23 +423,28 @@ came from it.
 ### A package stays with its registry
 
 Another registry's package of the same name is never taken for a newer version of an
-installed one: not by `upgrade`, nor by `ferro use`, `--side-by-side` or the `ferro.toml` of
-a project, unless it is named (`other/tool@2`). When nothing comes any more from the
+installed one: not by `upgrade`, nor by `ferro use` or `--side-by-side`, unless it is named
+(`other/tool@2`). A `ferro.toml` cannot name a registry: when only another one has the
+version it asks for, `ferro install` and `ferro exec` say which, and `ferro use other/tool@2`
+installs it. When nothing comes any more from the
 registry of a package, FERRO says which of these it is:
 
 | Its registry | What FERRO says |
 |---|---|
 | was removed, or no longer offers the package | that it is no longer upgraded, and which other registry has a package of this name |
 | is there but is not used: changed since it was signed, expired, not signed when it must be, files missing | why. No other registry is suggested: put that right first |
+| is used, but its formula of the package, or the catalog that has it, cannot be | why, and no other registry either |
 
 `ferro install --force other/tool` puts the package of another registry in its place. What
 it needs stays with its registry as well: name those that must move with it (`ferro
-install --force team/app team/lib`).
+install --force team/app team/lib`). A pinned package is unpinned first (`ferro unpin tool`).
 
-When no registry offers the package any more, `ferro install --force tool` (and `ferro
-doctor --fix`) installs the same version again from the formula FERRO kept, as `ferro
+When no registry offers the installed version any more, `ferro install --force tool@1.0.0`
+(and `ferro doctor --fix`) installs it again from the formula FERRO kept, as `ferro
 rollback` does: the artifact is verified and the policies apply as for any installation.
-This is refused while its registry is one that is not used.
+This is refused while its registry is one that is not used, and when signatures are required
+and none was recorded for it. A package installed from a formula file is always put back
+from the formula kept.
 
 ### Signed registries
 

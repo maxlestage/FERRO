@@ -1131,6 +1131,16 @@ fn a_git_registry_is_cloned_and_refreshed() {
     world.server.serve_tree("/registry.git", &bare);
     assert_eq!(ferro.update(None).unwrap()[0].formulas, Some(2));
 
+    // Its files are lost: what is proposed brings them back.
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    std::fs::remove_dir_all(ferro.paths().registries().join("community")).unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let lost = ferro.unfollowed().unwrap().remove(0).to_string();
+    assert!(lost.contains("(`ferro update community`)"), "{lost}");
+    ferro.update(Some("community")).unwrap();
+    assert!(ferro.unfollowed().unwrap().is_empty());
+
     let error = ferro
         .tap_add("missing", &world.server.url("/nowhere.git"), None)
         .unwrap_err();

@@ -217,7 +217,19 @@ pub enum Error {
     )]
     TapInUse { name: String, packages: Vec<String> },
     #[error("{0}")]
-    NoLongerOffered(crate::Unfollowed),
+    NoLongerOffered(Box<crate::Unfollowed>),
+    /// A `ferro.toml`, `ferro use`, `--side-by-side`: the version is in another registry.
+    #[error(
+        "`{name}` was installed from the registry `{registry}`, which has no version `{version}`; `{other}` has one: `{command} {other}/{name}@{version}`"
+    )]
+    Elsewhere {
+        name: String,
+        registry: String,
+        version: String,
+        other: String,
+        /// The one that takes it from there.
+        command: &'static str,
+    },
     /// `ferro doctor --fix`: each package is put back on its own.
     #[error("{}not put back: {}", match done.as_slice() {
         [] => String::new(),

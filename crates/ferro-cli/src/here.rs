@@ -231,7 +231,23 @@ pub fn use_versions(
         let spec = PackageSpec::parse(text)?;
         let want = spec.version.map_or(Want::Latest, Want::Version);
         let name = spec.name.as_str();
-        let provided = provide(ferro, spec.registry.as_deref(), name, &want, yes, out)?;
+        let provided = provide(ferro, spec.registry.as_deref(), name, &want, yes, out);
+        let provided = provided.map_err(|error| match error {
+            Error::Elsewhere {
+                name,
+                registry,
+                version,
+                other,
+                ..
+            } if global => Error::Elsewhere {
+                name,
+                registry,
+                version,
+                other,
+                command: "ferro use --global",
+            },
+            error => error,
+        })?;
         let version = &provided.package.version;
         if global {
             if !provided.active {

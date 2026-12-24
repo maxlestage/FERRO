@@ -211,10 +211,21 @@ impl Ferro {
                         package.registry,
                         registries.join(", ")
                     ),
-                    fix: Some(format!(
-                        "it is upgraded from `{}` only; `ferro install --force <registry>/{}` takes another one",
-                        package.registry, package.name
-                    )),
+                    fix: Some({
+                        let others = registries.iter().filter(|r| **r != package.registry);
+                        let commands: Vec<String> = others
+                            .map(|other| {
+                                format!("`ferro install --force {other}/{}`", package.name)
+                            })
+                            .collect();
+                        let commands = commands.join(" or ");
+                        match package.registry.as_str() {
+                            "file" => format!("choose one: {commands}"),
+                            its => format!(
+                                "it is upgraded from `{its}` only; {commands} takes the other one"
+                            ),
+                        }
+                    }),
                 });
             }
         }

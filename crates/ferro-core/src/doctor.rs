@@ -464,15 +464,22 @@ impl Ferro {
             )
         } else {
             let mut detail = problems.join("; ");
-            let (mut again, mut stuck) = (Vec::new(), String::new());
+            let (mut again, mut commands) = (Vec::new(), Vec::new());
+            let mut stuck = String::new();
             for package in broken {
                 match self.put_back(package) {
-                    Ok(_) => again.push(package.name.clone()),
+                    Ok(what) => {
+                        again.push(package.name.clone());
+                        commands.push(what);
+                    }
                     Err(why) => stuck.push_str(&format!("; {}: {why}", package.name)),
                 }
             }
             if !again.is_empty() {
-                detail.push_str(" (reinstall with `ferro install --force <package>`)");
+                detail.push_str(&format!(
+                    " (reinstall with `ferro install --force {}`)",
+                    commands.join(" ")
+                ));
             }
             detail.push_str(&stuck);
             let check = Check::new("packages", Status::Failure, detail);

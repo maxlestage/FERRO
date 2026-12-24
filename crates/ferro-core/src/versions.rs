@@ -19,7 +19,7 @@ impl Ferro {
         if parsed.version.is_none() {
             return Err(Error::NoVersion(spec.to_owned()));
         }
-        let found = self.find_its(&parsed)?;
+        let found = self.find_its(&parsed, "ferro install --side-by-side")?;
         let formula = found.formula.clone();
         let registry = found.registry.to_owned();
         let name = formula.package.name.clone();
