@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use ferro_downloader::{Answer, Ask, Downloader};
 
 use crate::api::catalog_url;
-use crate::fs::{failed, write_atomically};
+use crate::fs::{alone, failed, write_atomically};
 use crate::{BrewError, Catalog, Index, Tag, jws};
 
 /// Far more than the catalog, which is 4 MB compressed and 40 MB read.
@@ -72,7 +72,7 @@ impl Store {
             .flatten()
             .filter(|etag| !etag.is_empty());
         let url = catalog_url(api, &self.tag);
-        let received = self.file(&format!("{}.download", std::process::id()));
+        let received = self.file(&format!("{}.download", alone()));
         let ask = Ask {
             etag: known.as_deref(),
             gzip: true,
@@ -80,7 +80,11 @@ impl Store {
         };
         let answer = downloader
             .ask(&url, &ask, &received, &mut |_, _| {})
-            .map_err(|e| BrewError::Catalog(e.to_string()))?;
+            .map_err(|e| {
+                // Nobody continues it: the next one has another name.
+                let _ = fs::remove_file(received.with_added_extension("part"));
+                BrewError::Catalog(e.to_string())
+            })?;
         let (etag, compressed) = match answer {
             Answer::Unchanged => {
                 self.checked(known.as_deref())?;
@@ -172,6 +176,50 @@ mod tests {
         }
         // Nothing left behind.
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Two threads of an interface: one lists what is installed, the other plans.
+    #[test]
+    fn two_at_once_do_not_take_the_file_of_the_other() {
+        let dir = TempDir::new("brew-together");
+        let server = TestServer::start();
+        let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+        let path = "/internal/packages.x86_64_linux.jws.json";
+        // Homebrew signed it, and it is not a catalog: that is all there is to say of it.
+        let signed = include_bytes!("../tests/fixtures/formula_tap_migrations.jws.json");
+        server.serve(path, &signed[..]);
+        let refresh = || {
+            let options = Options {
+                retries: 0,
+                ..Options::default()
+            };
+            let downloader = Downloader::new(options).unwrap();
+            let refreshed = Store::new(dir.path(), &tag).refresh(&downloader, &server.url(""));
+            refreshed.unwrap_err().to_string()
+        };
+        let alone = refresh();
+        assert!(
+            !alone.contains("write") && !alone.contains("read "),
+            "{alone}"
+        );
+        server.hold_after(path, 100);
+        std::thread::scope(|scope| {
+            let both = [scope.spawn(refresh), scope.spawn(refresh)];
+            while server.hits(path) < 3 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            server.release(path);
+            for one in both {
+                assert_eq!(one.join().unwrap(), alone);
+            }
+        });
+        // Nor is anything left of one that did not come.
+        server.refuse(path, 404);
+        refresh();
+        server.cut_once_after(path, 100);
+        server.refuse(path, 200);
+        refresh();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
