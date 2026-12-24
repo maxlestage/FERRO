@@ -483,6 +483,12 @@ impl Database {
         )?)
     }
 
+    /// Records that the user asked for an installed package. Returns whether that is new.
+    pub fn ask_for(&self, name: &str) -> Result<bool, DbError> {
+        let sql = "UPDATE installed SET explicit = 1 WHERE name = ?1 AND explicit = 0";
+        Ok(self.connection.execute(sql, [name])? > 0)
+    }
+
     /// Records a package, replacing what was recorded under the same name.
     pub fn record_installed(&mut self, package: &InstalledPackage) -> Result<(), DbError> {
         let transaction = self.connection.savepoint()?;

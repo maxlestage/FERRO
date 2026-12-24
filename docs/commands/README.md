@@ -100,6 +100,11 @@ and those of the packages already installed. It keeps an installed version that 
 good enough, replaces one that is too old, and takes older versions when the newest
 do not fit. Dependencies are installed first, each once.
 
+A package that is there as a dependency counts as asked for once you name it (`ferro
+install lib`, `ferro use --global lib@2`), also when it is already installed: FERRO says so
+(`now_asked` in the JSON), and `ferro autoremove` leaves it from then on. An upgrade, `ferro
+doctor --fix` and the `ferro.toml` of a project do not change that.
+
 An unknown package, a platform without a binary, a circle of dependencies, or
 requirements that cannot all hold stop the command before any change. A conflict
 says who needs what:

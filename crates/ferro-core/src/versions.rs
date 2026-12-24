@@ -142,6 +142,13 @@ impl Ferro {
         Ok(switched)
     }
 
+    /// Records that the user asked for an installed package. Returns whether it was there as
+    /// a dependency until then.
+    pub fn ask_for(&mut self, name: &str) -> Result<bool, Error> {
+        self.lock()?;
+        Ok(self.db.ask_for(name)?)
+    }
+
     /// An older FERRO could leave a version both in use and kept beside: it is only in use.
     pub(crate) fn once_only(&mut self, name: &str) -> Result<(), Error> {
         if let Some(active) = self.db.installed(name)?

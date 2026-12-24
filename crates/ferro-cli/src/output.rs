@@ -214,10 +214,22 @@ impl Output {
         self.note(&self.paint(BOLD, &format!("{count} {noun} {verb}.")));
     }
 
+    /// A dependency the user asks for: it stays, whatever needs it.
+    pub fn now_asked(&self, name: &str) {
+        self.note(&format!(
+            "  {name} was there as a dependency: it now counts as asked for"
+        ));
+    }
+
     /// What an installation will do.
     pub fn plan(&self, plan: &Plan, dry_run: bool) {
         for (name, version) in &plan.already_installed {
             self.note(&format!("  {name} {version} is already installed"));
+        }
+        for name in &plan.now_asked {
+            self.note(&format!(
+                "  {name} is there as a dependency: it will count as asked for"
+            ));
         }
         for (name, version) in &plan.held {
             self.note(&format!("  {name} is pinned at {version}: left alone"));
@@ -1559,6 +1571,7 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
             "name": name,
             "version": version,
         })).collect::<Vec<_>>(),
+        "now_asked": plan.now_asked,
         "missing_dependencies": plan.missing_dependencies,
         "held": plan.held.iter().map(|(name, version)| json!({
             "name": name,

@@ -237,6 +237,9 @@ pub fn use_versions(
             if !provided.active {
                 ferro.switch(name, version)?;
             }
+            if ferro.ask_for(name)? {
+                out.now_asked(name);
+            }
             out.done(
                 name,
                 &format!(

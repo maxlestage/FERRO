@@ -632,6 +632,70 @@ fn proposed(said: &str) -> Vec<Vec<&str>> {
     commands.map(|text| text.split(' ').collect()).collect()
 }
 
+/// A package there as a dependency, then asked for, stays.
+#[test]
+fn a_dependency_asked_for_counts_as_such() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("lib", "2.0.0", &[]);
+    world.publish("app", "1.0.0", &["lib"]);
+    let project = world.dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let explicit = || {
+        let list = world.json(&["list"]);
+        let list = list.as_array().unwrap();
+        let lib = list.iter().find(|p| p["name"] == "lib").unwrap();
+        (
+            lib["explicit"] == true,
+            lib["version"].as_str().unwrap().to_owned(),
+        )
+    };
+    let will = "lib is there as a dependency: it will count as asked for";
+    let said = "lib was there as a dependency: it now counts as asked for";
+    let again = || {
+        for package in ["app", "lib@1.0.0", "lib@2.0.0", "lib"] {
+            world.ferro(&["uninstall", package]);
+        }
+        world.ok(&["install", "app"]);
+        assert!(!explicit().0);
+    };
+    again();
+    // Not for a dry run, an upgrade, a repair, nor the file of a project.
+    assert!(world.ok(&["install", "lib", "--dry-run"]).contains(will));
+    world.ok(&["install", "lib", "--explain"]);
+    world.ok(&["upgrade", "lib"]);
+    std::fs::remove_dir_all(world.home().join("packages/lib/2.0.0")).unwrap();
+    world.ok(&["doctor", "--fix", "--yes"]);
+    std::fs::write(project.join("ferro.toml"), "[tools]\nlib = \"2\"\n").unwrap();
+    world.ok_in(&project, &["install"]);
+    assert!(!explicit().0);
+    let output = world.json(&["install", "lib"]);
+    assert_eq!(output["now_asked"][0], "lib");
+    assert!(explicit().0);
+    assert!(!world.ok(&["install", "lib"]).contains(will));
+    world.ok(&["uninstall", "app"]);
+    world.ok(&["autoremove"]);
+    assert!(explicit().0);
+
+    // Another version, while a project holds the one in use, then one that is beside.
+    again();
+    world.ok_in(&project, &["use", "lib@2.0.0"]);
+    assert!(world.ok(&["install", "lib@1.0.0"]).contains(will));
+    assert_eq!(explicit(), (true, "1.0.0".to_owned()));
+    // `use --global`, of one that is there, installed now, or beside.
+    for version in ["2.0.0", "1.0.0"] {
+        for beside in [false, true] {
+            again();
+            if beside && version == "1.0.0" {
+                world.ok(&["install", "lib@1.0.0", "--side-by-side"]);
+            }
+            let used = world.ok(&["use", "--global", &format!("lib@{version}")]);
+            assert!(used.contains(said), "{used}");
+            assert_eq!(explicit(), (true, version.to_owned()));
+        }
+    }
+}
+
 /// What a version put beside needs and cannot come with it is named, with what works.
 #[test]
 fn what_a_version_beside_misses_is_said_without_failing() {

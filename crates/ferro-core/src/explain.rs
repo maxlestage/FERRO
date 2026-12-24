@@ -204,6 +204,11 @@ impl Ferro {
         }
 
         let mut notes = Vec::new();
+        for name in &plan.now_asked {
+            notes.push(format!(
+                "{name} is there as a dependency: it will count as asked for"
+            ));
+        }
         for (name, version) in &plan.already_installed {
             notes.push(format!(
                 "{name} {version} is already installed: left as it is"

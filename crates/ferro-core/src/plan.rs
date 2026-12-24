@@ -43,7 +43,10 @@ pub struct Plan {
     pub steps: Vec<PlanStep>,
     /// Asked for but already there: `(name, version)`.
     pub already_installed: Vec<(String, String)>,
-    /// With `no_dependencies`: what the installed packages will miss.
+    /// Asked for, and there as a dependency until now: it will count as asked for.
+    pub now_asked: Vec<String>,
+    /// With `no_dependencies`, or for a version kept beside: what the installed packages
+    /// will miss.
     pub missing_dependencies: Vec<String>,
     pub force: bool,
     /// An upgrade: installed versions are replaced.
@@ -380,10 +383,17 @@ impl Ferro {
         }
         let resolution = resolve(&planner, &requests, !options.no_dependencies)
             .map_err(|failed| failure(self, failed))?;
-        for decision in &resolution.decisions {
-            if decision.requested && decision.action == Action::Keep {
+        for decision in resolution.decisions.iter().filter(|d| d.requested) {
+            if decision.action == Action::Keep {
                 plan.already_installed
                     .push((decision.name.clone(), decision.version.to_string()));
+            }
+            if self
+                .db
+                .installed(&decision.name)?
+                .is_some_and(|p| !p.explicit)
+            {
+                plan.now_asked.push(decision.name.clone());
             }
         }
         self.plan_from(&planner, &resolution, &mut plan, options.build_from_source)?;

@@ -550,6 +550,7 @@ impl Ferro {
             let installed = self.db.installed(&step.formula.package.name)?;
             step.explicit = installed.is_some_and(|p| p.explicit);
         }
+        plan.now_asked.clear();
         if plan.builds().next().is_some() && !accept_builds {
             return Err(Error::BuildNotAccepted);
         }

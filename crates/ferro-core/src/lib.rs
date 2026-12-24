@@ -482,6 +482,9 @@ impl Ferro {
             installed.push(package);
         }
         drop(installer);
+        for name in &plan.now_asked {
+            self.db.ask_for(name)?;
+        }
         // The cache stays within its limit; a failure there fails no installation.
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
