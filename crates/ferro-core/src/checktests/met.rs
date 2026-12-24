@@ -7,7 +7,10 @@ use crate::{WithdrawalRequest, WithdrawalSeverity};
 
 /// `test`, the registry added here, withdraws the only version of `name`.
 fn withdraw(world: &World, name: &str, severity: WithdrawalSeverity) {
-    let registry = world.paths().registries().join("test");
+    withdraw_from(&world.paths().registries().join("test"), name, severity);
+}
+
+fn withdraw_from(registry: &Path, name: &str, severity: WithdrawalSeverity) {
     let request = WithdrawalRequest {
         name,
         version: Some("1.0.0"),
@@ -15,7 +18,7 @@ fn withdraw(world: &World, name: &str, severity: WithdrawalSeverity) {
         reason: "it sends the environment away",
         instead: None,
     };
-    crate::withdraw_version(&registry, &request).unwrap();
+    crate::withdraw_version(registry, &request).unwrap();
 }
 
 fn check(world: &World, file: &Path) -> Vec<FormulaCheck> {
@@ -181,6 +184,17 @@ fn what_was_withdrawn_is_not_tried_in_silence() {
     // Without it, it is not said to have what it withdrew.
     let said = problems(&world.check(&run()));
     assert!(said.len() == 1 && !said[0].contains("--with"), "{said:?}");
+
+    // The registry that is checked withdraws what one of its packages needs.
+    world.write("base", "echo base", &[], &["base"]);
+    assert!(problems(&world.check(&run())).is_empty());
+    withdraw_from(&world.registry(), "base", WithdrawalSeverity::Broken);
+    let said = problems(&world.check(&run()));
+    assert!(
+        said.len() == 1 && said[0].contains("cannot be installed: it needs base"),
+        "{said:?}"
+    );
+    assert!(said[0].contains("withdrew 1.0.0 on "), "{said:?}");
 
     // The same version from a file: it is another one, and is said to have its number.
     let file = world.paths().registries();

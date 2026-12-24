@@ -328,6 +328,11 @@ keys it tells is not recorded in `ferro history`.
   that runs as you can write both, as it can replace `ferro` itself. What the server sends
   is refused beyond 16 MB for the catalog, 1 MB for its signature and 64 kB for the file that
   announces it.
+- **The official catalog, a single maintainer.** Whoever can write in the repository of FERRO,
+  or in its CI, can publish a catalog and a `ferro` that everyone accepts: nobody else has to
+  agree. A number of maintainers who must, a published history of what each one changed and
+  copies of the catalog on other servers wait for a second maintainer. Any other registry can
+  already ask for several keys (`--threshold`).
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, or in a catalog signed as the binary is, so they are as trustworthy
   as the binary. Registries added

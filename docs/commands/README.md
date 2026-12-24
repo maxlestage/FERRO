@@ -517,11 +517,14 @@ it are then told, and why.
 ```sh
 ferro tap withdraw ./my-registry tool@1.1.0 --severity dangerous --instead 1.1.1 \
   --reason "sends the environment to its author"
+ferro formula check ./my-registry
 ferro tap sign ./my-registry --key ~/.ferro-signing.key
 ```
 
 The first command puts `formulas/tool/1.1.0.withdrawn` in place of the formula (see
-[the file](../formulas/README.md#withdrawn-versions)), the second one makes it count. Without
+[the file](../formulas/README.md#withdrawn-versions)). The second one says what the signature
+would refuse, and, with `--run`, which packages of the registry needed the version that goes and
+can no longer be installed. The last one makes the withdrawal count. Without
 a version, the whole package is withdrawn. `--severity` is `broken` (by default: it does not
 work as it should) or `dangerous` (it harms who has it). The reason is one line of plain
 text, 300 characters at most, without any address, double quote or backquote. `--instead` names a version of the same
