@@ -1,5 +1,7 @@
 //! What a policy asks of the packages and the applications of Homebrew.
 
+use ferro_brew::cask::CaskEntry;
+
 use super::graph::{font, publish_all};
 use super::*;
 use crate::{CaskOptions, Policy};
@@ -162,4 +164,33 @@ fn what_an_allowed_package_needs_can_come_with_it() {
         install(&mut ferro, &["low"], Mode::Upgrade).unwrap()[0],
         "low 2"
     );
+}
+
+#[test]
+fn an_application_can_be_refused_without_a_digest() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let bare = |token: &str| CaskEntry {
+        sha256: None,
+        ..font(token, "2", &[], &[])
+    };
+    let casks = vec![font("font-good", "2", &[], &[]), bare("font-bare")];
+    publish_all(
+        &ferro,
+        Catalog {
+            casks,
+            ..Catalog::default()
+        },
+    );
+    // Every policy that an older FERRO wrote has this line, whatever was asked for.
+    rule(&mut ferro, "[security]\nrequire_checksum = true\n");
+    assert_eq!(application(&ferro, "font-bare"), Ok(1));
+
+    let wanted = "[security]\nrequire_vendor_checksum = true\n";
+    rule(&mut ferro, wanted);
+    denied(
+        application(&ferro, "font-bare"),
+        "its vendor gives no digest to check it by",
+    );
+    assert_eq!(application(&ferro, "font-good"), Ok(1));
 }

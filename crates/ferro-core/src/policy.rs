@@ -8,6 +8,7 @@
 //! [security]
 //! require_signed_registry = true   # no package from an unsigned registry or a file
 //! require_attestation = false      # a verified build attestation for every artifact
+//! require_vendor_checksum = true   # no application whose vendor gives no digest
 //!
 //! [registries]
 //! allow = ["official", "company"]  # empty: any
@@ -133,6 +134,9 @@ pub struct SecurityRules {
     /// FERRO always checks the SHA-256 of every artifact: `false` is refused.
     #[serde(deserialize_with = "always")]
     pub require_checksum: bool,
+    /// Refuses the applications of Homebrew whose vendor gives no digest. Apart from
+    /// `require_checksum`, which older FERRO wrote in every policy, asked or not.
+    pub require_vendor_checksum: bool,
 }
 
 impl Default for SecurityRules {
@@ -141,6 +145,7 @@ impl Default for SecurityRules {
             require_signed_registry: false,
             require_attestation: false,
             require_checksum: true,
+            require_vendor_checksum: false,
         }
     }
 }
@@ -396,6 +401,15 @@ impl Policy {
         (!self.builds.allow).then(|| format!("{named} does not allow builds from source"))
     }
 
+    fn no_vendor_checksum(&self) -> Option<String> {
+        self.security.require_vendor_checksum.then(|| {
+            format!(
+                "its vendor gives no digest to check it by, and {} requires one (`require_vendor_checksum`)",
+                self.named()
+            )
+        })
+    }
+
     /// Why no service may start, whoever its package is from.
     fn no_services(&self) -> Option<String> {
         (!self.services.allow).then(|| format!("{} does not allow services", self.named()))
@@ -536,6 +550,11 @@ impl Ferro {
             needed,
         };
         self.refusal_by_name(policy, asked)
+    }
+
+    /// Why the policy refuses an application whose vendor gives no digest.
+    pub(crate) fn vendor_refusal(&self) -> Option<String> {
+        self.policy.no_vendor_checksum()
     }
 
     fn refusal_by_name(&self, policy: &Policy, asked: Asked<'_>) -> Option<String> {

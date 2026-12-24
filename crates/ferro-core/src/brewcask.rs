@@ -738,6 +738,10 @@ impl Ferro {
                             .to_owned(),
                     }));
                 }
+                if let Some(reason) = self.vendor_refusal() {
+                    let name = cask.token;
+                    return Err(refused(BrewError::Unavailable { name, reason }));
+                }
                 plan.warnings.push(format!(
                     "{}: no digest is published for it, so only its address (HTTPS) says that it \
                      is the right file",
