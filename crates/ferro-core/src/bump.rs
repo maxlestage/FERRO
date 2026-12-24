@@ -4,34 +4,81 @@
 //! artifacts are (see [`VENDORS`]). Its version replaces the old one in the formula and
 //! in the addresses of its artifacts; each artifact is downloaded, its SHA-256
 //! recomputed, and its commands looked at: one made for another processor than the
-//! formula says is refused. The new formula is checked before it is written. Nothing is
-//! written when any of this fails: the formula stays as it was.
+//! formula says is refused. The new formula is checked, and its test commands run when it is
+//! asked for, before it is written. Nothing is written when any of this fails: the formula
+//! stays as it was. A file named after its version (`tool-1.4.0.toml`) stays, and the new
+//! version is written beside it; another one (`tool.toml`) is written again.
 //!
 //! The CI runs it on the official registry every week (`.github/workflows/catalog.yml`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use ferro_model::{Formula, parse_version};
+use ferro_cache::ArtifactCache;
+use ferro_model::{Formula, Version, parse_version};
+use ferro_security::Sha256Hex;
 use serde::Serialize;
 
+use crate::check::{Trial, collect, formula_of, problems_of};
 use crate::diagnose::binary_platform;
+use crate::tested::{Trying, Work};
 use crate::{Error, Ferro};
 
 /// What became of a formula.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Bump {
+    /// The formula that was read.
+    pub file: String,
     pub name: String,
     pub from: String,
     /// The latest version found (the same as `from` when up to date).
     pub to: Option<String>,
-    /// `updated`, `available` (with `--check`), `current` or `skipped`.
+    /// `updated`, `available` (with `--check`), `current`, `skipped`, `failed` (its test
+    /// commands did not pass: it stays as it was) or `error` (it cannot be read or written).
     pub status: &'static str,
-    /// Why it was skipped.
+    /// Why it was left as it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// How many artifacts were downloaded and their SHA-256 recomputed.
     pub artifacts: usize,
+    /// The new file, when the one of the old version stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
+    /// What to know of a formula that was updated: why its test commands were not run, and
+    /// what was withdrawn of it or of what it needs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// How formulas are brought up to date.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct BumpOptions {
+    /// This version rather than the latest one.
+    pub version: Option<String>,
+    /// Only say which ones have a newer version.
+    pub check: bool,
+    /// Install each new formula in a home that is thrown away, and run its test commands.
+    pub run: bool,
+    /// With `run`: build from source what has no binary here.
+    pub build: bool,
+    /// With `run`: added registries that the packages may need.
+    pub with: Vec<String>,
+    pub trying: Trying,
+}
+
+/// A formula brought to a new version, and not written yet.
+struct Rewritten {
+    formula: Formula,
+    text: String,
+    artifacts: usize,
+    from: String,
+}
+
+/// What is to be done of a formula.
+enum Next {
+    /// Nothing more.
+    Done(Bump),
+    Write(Box<Rewritten>),
 }
 
 /// The version a release tag names: from its first digit (`v1.2.3`, `jq-1.8.1`,
@@ -196,16 +243,194 @@ fn at(mirror: Option<&str>, address: &str) -> String {
     }
 }
 
-/// A directory that goes when it is no longer used.
-struct Work(PathBuf);
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+/// Where the version `new` of the formula `file` is written: in a file of its own when this
+/// one is named after its version (`tool-1.4.0.toml`, `1.4.0.toml`). `h2.toml` is not, for
+/// version 2 of `h2`.
+fn written_in(file: &Path, name: &str, old: &str, new: &str) -> PathBuf {
+    let stem = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let place = stem.rfind(old).filter(|at| {
+        let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit() || c == '.');
+        stem != name
+            && !digit(stem[..*at].chars().next_back())
+            && !digit(stem[at + old.len()..].chars().next())
+    });
+    match place {
+        Some(at) => {
+            let after = &stem[at + old.len()..];
+            file.with_file_name(format!("{}{new}{after}.toml", &stem[..at]))
+        }
+        None => file.to_path_buf(),
     }
 }
 
+/// The other formulas of `name` in the directory of `file`, with their versions.
+fn beside(file: &Path, name: &str) -> Vec<(String, Version)> {
+    let directory = match file.parent() {
+        Some(parent) if parent != Path::new("") => parent,
+        _ => Path::new("."),
+    };
+    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+    let others = entries.filter(|entry| {
+        let path = entry.path();
+        entry.file_type().is_ok_and(|kind| kind.is_file())
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "toml")
+            && path.file_name() != file.file_name()
+    });
+    let mut found: Vec<(String, Version)> = others
+        .filter_map(|entry| {
+            let (_, formula) = formula_of(&entry.path()).ok()?;
+            let version = parse_version(&formula.package.version).ok()?;
+            let file = entry.file_name().to_string_lossy().into_owned();
+            (formula.package.name == name).then_some((file, version))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Writes `text` in `to`, whole or not at all, with the permissions of `like`: a full disk
+/// or a computer turned off loses nothing of what was there.
+fn put(to: &Path, text: &str, like: &Path) -> std::io::Result<()> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let new = to.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let done = ferro_platform::write_flushed(&new, text)
+        .and_then(|()| std::fs::set_permissions(&new, like.metadata()?.permissions()))
+        .and_then(|()| std::fs::rename(&new, to));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    done
+}
+
 impl Ferro {
+    /// Brings the formulas `paths` name (files or directories) to the latest release of
+    /// their projects. Of a package, only the newest version is looked at. One that cannot
+    /// be read, or brought there, is said, and the others are done.
+    pub fn formula_bumps(
+        &mut self,
+        paths: &[PathBuf],
+        options: &BumpOptions,
+        mirror: Option<&str>,
+        progress: &mut dyn ferro_installer::Progress,
+        mut told: impl FnMut(&Bump),
+    ) -> Result<Vec<Bump>, Error> {
+        self.known_registries(&options.with)?;
+        let isolation = match options.run {
+            true => {
+                let isolation = self.trying(options.trying)?;
+                self.hold()?;
+                isolation
+            }
+            false => None,
+        };
+        let mut bumps = Vec::new();
+        let mut tell = |bump: Bump| {
+            told(&bump);
+            bumps.push(bump);
+        };
+        // The newest file of each package of each directory.
+        let mut newest: Vec<(PathBuf, Formula)> = Vec::new();
+        for (file, named) in collect(paths) {
+            let formula = match formula_of(&file) {
+                Ok((_, formula)) => formula,
+                Err(error) => {
+                    tell(Bump::error(&file, None, &error));
+                    continue;
+                }
+            };
+            let version = |formula: &Formula| parse_version(&formula.package.version).ok();
+            let same = newest.iter_mut().find(|(other, known)| {
+                other.parent() == file.parent() && known.package.name == formula.package.name
+            });
+            match same {
+                None => newest.push((file, formula)),
+                Some(known) => {
+                    let mut older = (file, formula);
+                    if version(&known.1) < version(&older.1) {
+                        std::mem::swap(known, &mut older);
+                    }
+                    if named {
+                        let newer = &known.1.package.version;
+                        let reason = format!("{newer} is there, and is newer");
+                        tell(Bump::left(&older.0, &older.1, reason));
+                    }
+                }
+            }
+        }
+        for (file, formula) in newest {
+            let bump = self.bump_one(&file, options, isolation.as_ref(), mirror, progress);
+            tell(match bump {
+                Ok(bump) => bump,
+                Err(error) => Bump::error(&file, Some(&formula), &error),
+            });
+        }
+        if options.run
+            && let Err(error) = self.trim_cache()
+        {
+            tracing::warn!("the cache could not be trimmed: {error}");
+        }
+        Ok(bumps)
+    }
+
+    fn bump_one(
+        &self,
+        file: &Path,
+        options: &BumpOptions,
+        isolation: Option<&ferro_build::Isolation>,
+        mirror: Option<&str>,
+        progress: &mut dyn ferro_installer::Progress,
+    ) -> Result<Bump, Error> {
+        let wanted = options.version.as_deref();
+        let new = match self.rewrite(file, wanted, options.check, options.run, mirror)? {
+            Next::Done(bump) => return Ok(bump),
+            Next::Write(new) => new,
+        };
+        let mut note = None;
+        if options.run {
+            let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+            let root = real.parent().and_then(crate::check::registry_above);
+            let (registry, registries) = self.registries_beside(root.as_deref(), &options.with);
+            let trial = Trial {
+                registry: &registry,
+                registries: &registries,
+                isolation,
+                build: options.build,
+                attested: false,
+                trying: options.trying,
+            };
+            let problems = match self.try_formula(&new.formula, &trial, progress) {
+                Ok(tests) => {
+                    let problems = problems_of(&tests);
+                    let not_run = tests.not_run.map(|why| format!("not run: {why}"));
+                    let said: Vec<String> = not_run.into_iter().chain(tests.notes).collect();
+                    note = Some(said.join("; ")).filter(|note| !note.is_empty());
+                    problems
+                }
+                Err(problem) => vec![problem],
+            };
+            if !problems.is_empty() {
+                let version = &new.formula.package.version;
+                return Ok(Bump {
+                    status: "failed",
+                    to: Some(version.clone()),
+                    reason: Some(format!("{version}: {}", problems.join("; "))),
+                    ..new.bump(file)
+                });
+            }
+        }
+        let written = new.write(file)?;
+        let said: Vec<String> = note.into_iter().chain(written.note.clone()).collect();
+        Ok(Bump {
+            note: Some(said.join("; ")).filter(|note| !note.is_empty()),
+            ..written
+        })
+    }
+
     /// Brings the formula in `file` to the latest release of its project (or to
     /// `wanted`). With `check`, only says whether a newer release exists. `mirror`: for
     /// tests, where `https://<host>/<path>` is found as `<mirror>/<host>/<path>`.
@@ -216,6 +441,22 @@ impl Ferro {
         check: bool,
         mirror: Option<&str>,
     ) -> Result<Bump, Error> {
+        match self.rewrite(file, wanted, check, false, mirror)? {
+            Next::Done(bump) => Ok(bump),
+            Next::Write(new) => new.write(file),
+        }
+    }
+
+    /// The formula in `file`, brought to its latest release: nothing is written yet. `keep`:
+    /// what is to be installed here stays in the cache.
+    fn rewrite(
+        &self,
+        file: &Path,
+        wanted: Option<&str>,
+        check: bool,
+        keep: bool,
+        mirror: Option<&str>,
+    ) -> Result<Next, Error> {
         let io = |action: &'static str, path: &Path| {
             let path = path.display().to_string();
             move |source| Error::Io {
@@ -224,17 +465,17 @@ impl Ferro {
                 source,
             }
         };
-        let text = std::fs::read_to_string(file).map_err(io("read", file))?;
-        let formula = ferro_formula::parse(&text, &file.display().to_string())?;
+        let (text, formula) = formula_of(file)?;
         let name = formula.package.name.as_str().to_owned();
         let old = formula.package.version.clone();
-        let done = |status: &'static str, to: Option<String>, reason: Option<String>| Bump {
-            name: name.clone(),
-            from: old.clone(),
-            to,
-            status,
-            reason,
-            artifacts: 0,
+        let left = Bump::left(file, &formula, String::new());
+        let done = |status: &'static str, to: Option<String>, reason: Option<String>| {
+            Next::Done(Bump {
+                to,
+                status,
+                reason,
+                ..left.clone()
+            })
         };
         let skipped = |reason: String| Ok(done("skipped", None, Some(reason)));
         let work = Work(
@@ -244,6 +485,14 @@ impl Ferro {
         );
         std::fs::create_dir_all(&work.0).map_err(io("create", &work.0))?;
 
+        // The other versions of the package, in files of their own.
+        let beside = beside(file, &name);
+        if wanted.is_none()
+            && let Ok(old) = parse_version(&old)
+            && let Some((other, version)) = beside.iter().find(|(_, version)| *version > old)
+        {
+            return skipped(format!("{version} is there, in {other}, and is newer"));
+        }
         let new = match wanted {
             Some(version) => version.to_owned(),
             None => match self.latest_version(&formula, &work.0, mirror)? {
@@ -254,8 +503,25 @@ impl Ferro {
         let (Ok(old_parsed), Ok(new_parsed)) = (parse_version(&old), parse_version(&new)) else {
             return skipped(format!("`{old}` or `{new}` is not a version"));
         };
-        if new_parsed <= old_parsed && wanted.is_none() {
+        // The version it has already is never written again: another file at the same address
+        // is what a SHA-256 is there to see.
+        if new_parsed == old_parsed || (new_parsed < old_parsed && wanted.is_none()) {
             return Ok(done("current", Some(old.clone()), None));
+        }
+        if let Some((other, _)) = beside.iter().find(|(_, version)| *version == new_parsed) {
+            return skipped(format!("{new} is there already, in {other}"));
+        }
+        // What was withdrawn does not come back under the same number.
+        if let Some(withdrawal) = ferro_registry::withdrawn::beside(file, &name, &new) {
+            return skipped(format!(
+                "{new} was withdrawn on {} (\"{}\")",
+                withdrawal.date, withdrawal.reason
+            ));
+        }
+        let to = written_in(file, &name, &old, &new);
+        if to != file && to.exists() {
+            let to = to.display();
+            return skipped(format!("{new} is the latest release, and {to} is there"));
         }
         if check {
             return Ok(done("available", Some(new), None));
@@ -327,11 +593,26 @@ impl Ferro {
                 ));
             }
         }
-        std::fs::write(file, rewritten).map_err(io("write", file))?;
-        Ok(Bump {
+        if keep && self.config.cache.enabled {
+            let here = checked
+                .binary_for(self.platform)
+                .map(|b| (&b.url, &b.sha256));
+            let source = checked.source.as_ref();
+            let source = source.and_then(|s| Some((s.url.as_ref()?, s.sha256.as_ref()?)));
+            for (url, sha256) in here.into_iter().chain(source) {
+                if let Some((artifact, _)) = artifacts.get(url)
+                    && let Ok(digest) = Sha256Hex::parse(sha256)
+                {
+                    ArtifactCache::new(self.paths.cache()).store(artifact, &digest)?;
+                }
+            }
+        }
+        Ok(Next::Write(Box::new(Rewritten {
+            formula: checked,
+            text: rewritten,
             artifacts: artifacts.len(),
-            ..done("updated", Some(new), None)
-        })
+            from: old,
+        })))
     }
 
     /// The latest version of the project of `formula`, or why it cannot be known.
@@ -381,9 +662,87 @@ impl Ferro {
     }
 }
 
+impl Rewritten {
+    fn bump(&self, file: &Path) -> Bump {
+        Bump {
+            from: self.from.clone(),
+            to: Some(self.formula.package.version.clone()),
+            status: "updated",
+            reason: None,
+            artifacts: self.artifacts,
+            ..Bump::left(file, &self.formula, String::new())
+        }
+    }
+
+    /// Writes it, in the file of the old version or beside it.
+    fn write(&self, file: &Path) -> Result<Bump, Error> {
+        let package = &self.formula.package;
+        let to = written_in(file, &package.name, &self.from, &package.version);
+        put(&to, &self.text, file).map_err(|source| Error::Io {
+            action: "write",
+            path: to.display().to_string(),
+            source,
+        })?;
+        // The registry has the old version no longer: what advised it in place of a
+        // withdrawn one could not be signed.
+        let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        let registry = real.parent().and_then(crate::check::registry_above);
+        let mut note = None;
+        if let Some(registry) = registry.filter(|_| to == file) {
+            let (name, new) = (&package.name, &package.version);
+            let advised = ferro_registry::withdrawn::follow(&registry, name, &self.from, new)
+                .map_err(|problem| crate::withdrawn::failed(&registry, problem))?;
+            if !advised.is_empty() {
+                note = Some(format!(
+                    "{} advised {}: {new} now",
+                    advised.join(", "),
+                    self.from
+                ));
+            }
+        }
+        Ok(Bump {
+            note,
+            written: (to != file).then(|| to.display().to_string()),
+            ..self.bump(file)
+        })
+    }
+}
+
+impl Bump {
+    /// The formula in `file`, left as it is, and why.
+    fn left(file: &Path, formula: &Formula, reason: String) -> Bump {
+        Bump {
+            file: file.display().to_string(),
+            name: formula.package.name.clone(),
+            from: formula.package.version.clone(),
+            to: None,
+            status: "skipped",
+            reason: Some(reason),
+            artifacts: 0,
+            written: None,
+            note: None,
+        }
+    }
+
+    fn error(file: &Path, formula: Option<&Formula>, error: &Error) -> Bump {
+        let package = formula.map(|formula| &formula.package);
+        Bump {
+            file: file.display().to_string(),
+            name: package.map_or_else(String::new, |p| p.name.clone()),
+            from: package.map_or_else(String::new, |p| p.version.clone()),
+            to: None,
+            status: "error",
+            reason: Some(error.to_string()),
+            artifacts: 0,
+            written: None,
+            note: None,
+        }
+    }
+}
+
 /// Why `artifact` is not what `binary` says: it cannot be extracted into `directory`, a
 /// command is missing, or is made for another system or processor.
-fn unfit(
+pub(crate) fn unfit(
     formula: &Formula,
     binary: &ferro_model::Binary,
     artifact: &Path,
@@ -484,6 +843,30 @@ mod tests {
             assert_eq!(release_tag(page).as_deref(), Some(tag));
         }
         assert_eq!(release_tag("https://github.com/a/b/releases"), None);
+    }
+
+    #[test]
+    fn a_file_named_after_its_version_stays() {
+        let to = |file: &str, name: &str, old: &str, new: &str| {
+            let to = written_in(&Path::new("formulas/x").join(file), name, old, new);
+            to.file_name().unwrap().to_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            to("tool-1.4.0.toml", "tool", "1.4.0", "1.5.0"),
+            "tool-1.5.0.toml"
+        );
+        assert_eq!(to("1.4.0.toml", "tool", "1.4.0", "1.5.0"), "1.5.0.toml");
+        assert_eq!(to("tool-v2-lts.toml", "tool", "2", "3"), "tool-v3-lts.toml");
+        assert_eq!(to("h2-2.toml", "h2", "2", "3"), "h2-3.toml");
+        // Another version, a name that ends like one, a file for all versions.
+        for (file, name, old) in [
+            ("tool.toml", "tool", "1.4.0"),
+            ("h2.toml", "h2", "2"),
+            ("tool-1.4.0.toml", "tool", "1.4"),
+            ("tool-11.4.toml", "tool", "1.4"),
+        ] {
+            assert_eq!(to(file, name, old, "9.0"), file);
+        }
     }
 
     #[test]

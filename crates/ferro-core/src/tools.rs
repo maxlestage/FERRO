@@ -26,8 +26,9 @@ pub enum Provision {
 
 impl Ferro {
     /// What it takes for a version of `name` that answers `want` to be installed:
-    /// nothing when one is (the newest of them is used), an installation otherwise,
-    /// of the newest version the registries have that answers.
+    /// nothing when one is (the newest of them is used, one that was withdrawn only when
+    /// no other answers), an installation otherwise, of the newest version the registries
+    /// have that answers.
     pub fn plan_tool(
         &self,
         registry: Option<&str>,
@@ -42,7 +43,10 @@ impl Ferro {
             .map(|package| (package, true))
             .chain(kept.iter().map(|package| (package, false)))
             .filter(|(package, _)| want.accepts(&package.version))
-            .max_by_key(|(package, _)| parse_version(&package.version).ok());
+            .max_by_key(|(package, _)| {
+                let good = self.withdrawal_of(package).is_none();
+                (good, parse_version(&package.version).ok())
+            });
         if let Some((package, active)) = present {
             return Ok(Provision::Present {
                 package: Box::new(package.clone()),
@@ -64,7 +68,10 @@ impl Ferro {
         // The exact version the registries give for what was asked.
         let found = self.find_its(&spec, "ferro use")?;
         let version = found.formula.package.version;
-        let exact = format!("{}/{}@{version}", found.registry, spec.name);
+        let exact = match &spec.registry {
+            Some(registry) => format!("{registry}/{}@{version}", spec.name),
+            None => format!("{}@{version}", spec.name),
+        };
         Ok(Provision::Beside(self.plan_side_by_side(&exact)?))
     }
 

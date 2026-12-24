@@ -9,11 +9,13 @@ use ferro_model::{Arch, Os, Platform};
 
 mod boot;
 mod disk;
+mod processes;
 mod twins;
 pub use boot::{Boot, boot};
 pub use disk::{
     exchange, flush, flush_alone, flush_file, flush_since, flushing, watch, write_flushed,
 };
+pub use processes::end_all;
 pub use twins::{Draft, Twins};
 
 #[cfg(not(unix))]

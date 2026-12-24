@@ -29,18 +29,23 @@ fn ci(branch: &str) -> Workflow {
     }
 }
 
+/// The official package that the tests take, called jq there: any of them can be withdrawn
+/// one day.
+fn name() -> String {
+    let (file, text) = ferro_registry::OFFICIAL.first().unwrap();
+    ferro_formula::parse(text, file).unwrap().package.name
+}
+
 /// The formula of jq embedded in FERRO, at another version.
 fn jq(version: &str) -> (String, String) {
-    let (_, text) = ferro_registry::OFFICIAL
-        .iter()
-        .find(|(file, _)| *file == "jq.toml")
-        .unwrap();
-    let there = ferro_formula::parse(text, "jq").unwrap().package.version;
+    let (file, text) = ferro_registry::OFFICIAL.first().unwrap();
+    let there = ferro_formula::parse(text, file).unwrap().package;
     let text = text.replace(
-        &format!("version = \"{there}\""),
+        &format!("version = \"{}\"", there.version),
         &format!("version = \"{version}\""),
     );
-    ("formulas/jq/jq.toml".to_owned(), text)
+    let name = there.name;
+    (format!("formulas/{name}/{name}.toml"), text)
 }
 
 fn catalog(version: u64, of_jq: &str) -> Published {
@@ -139,14 +144,14 @@ impl Site {
 /// The version of jq a FERRO started now would install.
 fn jq_of(ferro: &Ferro) -> String {
     let again = Ferro::open(ferro.paths.clone()).unwrap();
-    let spec = ferro_model::PackageSpec::parse("jq").unwrap();
+    let spec = ferro_model::PackageSpec::parse(&name()).unwrap();
     let found = again.registries().find(&spec).unwrap();
     found.formula.package.version.clone()
 }
 
 fn embedded_jq() -> String {
     let set = ferro_registry::RegistrySet::official();
-    let spec = ferro_model::PackageSpec::parse("jq").unwrap();
+    let spec = ferro_model::PackageSpec::parse(&name()).unwrap();
     set.find(&spec).unwrap().formula.package.version.clone()
 }
 
@@ -198,6 +203,44 @@ fn a_catalog_published_by_the_ci_is_used_from_then_on() {
     ferro.set_config("registry.official", "embedded").unwrap();
     assert_eq!(jq_of(&ferro), embedded_jq());
     assert!(ferro.update(None).unwrap().is_empty());
+}
+
+/// A version of FERRO's own registry, embedded or not, withdrawn between two versions of
+/// FERRO.
+#[test]
+fn a_catalog_withdraws_a_version() {
+    let site = Site::new();
+    let mut ferro = site.ferro();
+    let version = embedded_jq();
+    let mut withdrawn = catalog(40_101, "0.1.0");
+    withdrawn.files.push((
+        format!("formulas/{0}/{version}.withdrawn", name()),
+        format!(
+            "schema = 1\nname = \"{}\"\nversion = \"{version}\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"it loses data\"\n",
+            name()
+        ),
+    ));
+    let asked = [crate::Target::parse(&format!("{}@{version}", name())).unwrap()];
+    let plan = |ferro: &Ferro| ferro.plan_install(&asked, crate::InstallOptions::default());
+    plan(&ferro).unwrap();
+    site.publish("dl", &withdrawn);
+    site.update(&mut ferro);
+    let refused = plan(&ferro).unwrap_err().to_string();
+    let said = format!("registry `official` withdrew {version} on 2026-12-23 as broken");
+    assert!(refused.contains(&said), "{refused}");
+    // Known also while the catalog that says so is damaged, and the one embedded is used.
+    let state = read_state(&ferro.paths).unwrap().unwrap();
+    let [archive, _] = files(&ferro.paths, &state.sha256);
+    std::fs::write(&archive, "damaged").unwrap();
+    let refused = plan(&Ferro::open(ferro.paths.clone()).unwrap()).unwrap_err();
+    assert!(refused.to_string().contains(&said), "{refused}");
+    ferro.set_config("registry.official", "embedded").unwrap();
+    plan(&Ferro::open(ferro.paths.clone()).unwrap()).unwrap();
+    ferro.set_config("registry.official", "published").unwrap();
+    // Taken back.
+    site.publish("dl", &catalog(40_201, &version));
+    site.update(&mut ferro);
+    plan(&ferro).unwrap();
 }
 
 #[test]
@@ -419,15 +462,19 @@ fn formulas_for_a_later_ferro_are_told_where_the_catalog_is_looked_at() {
     let site = Site::new();
     let mut ferro = site.ferro();
     let mut published = catalog(40_101, "1.90.0");
+    let known = {
+        let texts = ferro_registry::OFFICIAL.iter();
+        let names = texts.map(|(file, text)| ferro_formula::parse(text, file).unwrap());
+        let mut names = names.map(|formula| formula.package.name);
+        names.find(|other| *other != name()).unwrap()
+    };
     let later = |name: &str| {
         (
             format!("formulas/{name}/{name}.toml"),
             "schema = 2\n".to_owned(),
         )
     };
-    published
-        .files
-        .extend([later("ripgrep"), later("unheard-of")]);
+    published.files.extend([later(&known), later("unheard-of")]);
     site.publish("dl", &published);
     let report = site.update(&mut ferro);
     assert!(
@@ -435,7 +482,7 @@ fn formulas_for_a_later_ferro_are_told_where_the_catalog_is_looked_at() {
             && report.notes[0].contains("unheard-of"),
         "{report:?}"
     );
-    // ripgrep is still there, as this FERRO knows it.
+    // The one it embeds is still there, as this FERRO knows it.
     assert_eq!(report.formulas, Some(2));
     let again = Ferro::open(ferro.paths.clone()).unwrap();
     assert!(again.registries().warnings().is_empty());
@@ -445,7 +492,33 @@ fn formulas_for_a_later_ferro_are_told_where_the_catalog_is_looked_at() {
         .find(|c| c.name == "official catalog")
         .unwrap();
     assert_eq!(check.status, Status::Warning);
-    assert!(check.detail.contains("ripgrep"), "{check:?}");
+    assert!(check.detail.contains(&known), "{check:?}");
+
+    // A formula that needs one is not at fault: this FERRO cannot try it.
+    let archive = tar_gz(&[Entry::bin("tool-1.0.0/bin/tool", "#!/bin/sh\n")]);
+    let url = site.server.serve("/tool.tar.gz", archive.clone());
+    let digest = ferro_testkit::sha256(&archive);
+    let text = ferro_testkit::tool_formula("tool", "1.0.0", &url, &digest, &["unheard-of"]);
+    let file = site.dir.path().join("tool.toml");
+    std::fs::write(&file, text).unwrap();
+    drop((ferro, again));
+    let options = crate::CheckOptions {
+        run: true,
+        trying: crate::Trying {
+            without_isolation: true,
+            ..crate::Trying::default()
+        },
+        ..crate::CheckOptions::default()
+    };
+    let checks = (site.ferro())
+        .check_formulas(&[file], &options, &mut crate::Silent)
+        .unwrap();
+    let why = checks[0].tests.as_ref().unwrap().not_run.as_deref();
+    let why = why.unwrap_or_default();
+    assert!(
+        checks[0].valid && why.contains("`unheard-of` needs a newer ferro"),
+        "{checks:?}"
+    );
 }
 
 #[test]
@@ -463,7 +536,7 @@ fn a_catalog_set_aside_withdraws_nothing() {
     let mut ferro = site.ferro();
     ferro.set_config("homebrew.enabled", "false").unwrap();
     let new = |(_, text): (String, String)| {
-        let text = text.replacen("name = \"jq\"", "name = \"new\"", 1);
+        let text = text.replacen(&format!("name = \"{}\"", name()), "name = \"new\"", 1);
         ("formulas/new/new.toml".to_owned(), text)
     };
     let mut published = catalog(40_101, "1.90.0");
@@ -503,7 +576,7 @@ fn a_catalog_set_aside_withdraws_nothing() {
         (retired, lost)
     };
     let steps = |ferro: &Ferro| {
-        let target = crate::Target::parse("jq").unwrap();
+        let target = crate::Target::parse(&name()).unwrap();
         let plan = ferro.plan_install(&[target], crate::InstallOptions::default());
         let explained = ferro.explain_plan(&plan.unwrap());
         explained.steps[0].actions.join("; ")

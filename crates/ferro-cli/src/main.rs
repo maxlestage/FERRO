@@ -5,6 +5,7 @@ mod args;
 mod brew;
 mod brewjson;
 mod cask;
+mod formula;
 mod general;
 mod graph;
 mod here;
@@ -13,6 +14,7 @@ mod reproduce;
 mod sbom;
 mod shell;
 mod vulns;
+mod withdrawn;
 
 use std::process::ExitCode;
 
@@ -125,6 +127,24 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
             };
             signed_registry(out, directory, &signed);
             return Ok(ExitCode::SUCCESS);
+        }
+        Command::Tap {
+            command:
+                TapCommand::Withdraw {
+                    directory,
+                    package,
+                    reason,
+                    severity,
+                    instead,
+                    undo,
+                },
+        } => {
+            let severity = match severity.as_str() {
+                "dangerous" => ferro_core::WithdrawalSeverity::Dangerous,
+                _ => ferro_core::WithdrawalSeverity::Broken,
+            };
+            let advice = (reason.as_deref(), severity, instead.as_deref());
+            return withdrawn::withdraw(out, directory, package, advice, *undo);
         }
         Command::Tap {
             command:
@@ -385,10 +405,15 @@ fn own(
             dependencies,
         } => {
             let packages = ferro.list()?;
+            let withdrawn = ferro.withdrawn()?;
             if out.json {
-                out.json(&packages);
+                match withdrawn.is_empty() {
+                    true => out.json(&packages),
+                    false => out.json(&withdrawn::list_json(&packages, &withdrawn)),
+                }
             } else {
                 out.list(&packages, *versions, *dependencies);
+                withdrawn::warn(out, &withdrawn);
             }
         }
         Command::Info { package } => {
@@ -409,10 +434,14 @@ fn own(
         }
         Command::Outdated => {
             let outdated = ferro.outdated()?;
+            let withdrawn = ferro.withdrawn()?;
+            let unfollowed = ferro.unfollowed()?;
             if out.json {
-                out.json(&outdated);
+                let mut rows = withdrawn::outdated_json(&outdated, &withdrawn);
+                rows.extend(output::unfollowed_json(&unfollowed, &ferro.pins()?));
+                out.json(&rows);
             } else {
-                out.outdated(&outdated, &ferro.unfollowed()?);
+                withdrawn::outdated(out, &outdated, &withdrawn, &unfollowed);
             }
         }
         Command::Upgrade {
@@ -747,15 +776,30 @@ fn own(
             packages,
             package,
             deep,
+            run,
+            allow_no_isolation,
         } => {
             let names: Vec<String> = packages.iter().chain(package).cloned().collect();
+            let how = formula::trying(*allow_no_isolation);
+            if *run {
+                // Said before the files are read, which may take long.
+                ferro.trying(how)?;
+            }
             let report = general::verify(ferro, &names, *deep, out)?;
-            if out.json {
-                out.json(&report);
-            } else {
+            if !out.json {
                 out.verify(&report);
             }
-            if !report.intact() {
+            let mut passed = true;
+            if *run {
+                let (tests, all) = formula::verify_run(ferro, &names, &report, how, out)?;
+                let mut whole = json!(report);
+                whole["tests"] = json!(tests);
+                out.json_only(&whole);
+                passed = all;
+            } else {
+                out.json_only(&report);
+            }
+            if !report.intact() || !passed {
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -789,11 +833,24 @@ fn own(
                             restored.files
                         ),
                     );
+                    let installed = ferro.installed(&restored.name)?;
+                    let withdrawn = installed.map(|p| ferro.withdrawn_here(&p)).transpose()?;
+                    let withdrawn = withdrawn.flatten();
                     if !check.intact() {
                         out.line(&format!(
-                            "warning: its files are still not what was installed: `ferro install --force {}` installs it again",
-                            restored.name
+                            "warning: its files are still not what was installed{}",
+                            match &withdrawn {
+                                // What to do is said next.
+                                Some(_) => String::new(),
+                                None => format!(
+                                    ": `ferro install --force {}` installs it again",
+                                    restored.name
+                                ),
+                            }
                         ));
+                    }
+                    if let Some(withdrawn) = withdrawn {
+                        out.warning(&withdrawn.line());
                     }
                 }
             }
@@ -996,7 +1053,10 @@ fn own(
                     }
                 }
             }
-            TapCommand::Sign { .. } | TapCommand::Delegate { .. } | TapCommand::Rotate { .. } => {
+            TapCommand::Sign { .. }
+            | TapCommand::Withdraw { .. }
+            | TapCommand::Delegate { .. }
+            | TapCommand::Rotate { .. } => {
                 unreachable!("handled above")
             }
         },
@@ -1006,7 +1066,14 @@ fn own(
         Command::Versions { package } => {
             let (active, kept) = ferro.versions(package)?;
             if out.json {
-                out.json(&json!({ "active": active, "kept": kept }));
+                let mut found = json!({ "active": active, "kept": kept });
+                let withdrawn = ferro.withdrawn()?;
+                let withdrawn = withdrawn.iter().filter(|w| w.name == *package);
+                let withdrawn: Vec<_> = withdrawn.collect();
+                if !withdrawn.is_empty() {
+                    found["withdrawn"] = json!(withdrawn);
+                }
+                out.json(&found);
             } else if active.is_none() && kept.is_empty() {
                 out.line(&format!("{package} is not installed"));
             } else {
@@ -1024,12 +1091,16 @@ fn own(
                         version.bins.join(", ")
                     ));
                 }
+                let mut withdrawn = ferro.withdrawn()?;
+                withdrawn.retain(|w| w.name == *package);
+                withdrawn::warn(out, &withdrawn);
             }
         }
         Command::Switch { package, version } => {
             let (active, kept) = ferro.switch(package, version)?;
+            let withdrawn = ferro.withdrawn_here(&kept)?;
             if out.json {
-                out.json(&json!({ "active": active, "kept": kept }));
+                out.json(&json!({ "active": active, "kept": kept, "withdrawn": withdrawn }));
             } else {
                 out.done(
                     &active.name,
@@ -1040,6 +1111,9 @@ fn own(
                         kept.bins.join(", ")
                     ),
                 );
+                if let Some(withdrawn) = withdrawn {
+                    out.warning(&withdrawn.line());
+                }
             }
         }
         Command::Formula { command } => return formula(ferro, command, out),
@@ -1625,94 +1699,31 @@ fn ferro_self(
 }
 
 fn formula(
-    ferro: &Ferro,
+    ferro: &mut Ferro,
     command: &FormulaCommand,
     out: &mut Output,
 ) -> Result<ExitCode, ferro_core::Error> {
     match command {
-        FormulaCommand::Check { files } => {
-            let mut failed = 0;
-            let mut reports = Vec::new();
-            for file in files {
-                let shown = file.display().to_string();
-                let checked = ferro_formula::load(file)
-                    .map_err(|error| error.to_string())
-                    .and_then(|formula| match Ferro::formula_place(file, &formula) {
-                        Some((problem, true)) => Err(problem),
-                        place => Ok((formula, place)),
-                    });
-                match checked {
-                    Ok((formula, place)) => {
-                        if let Some((problem, _)) = place {
-                            misplaced(out, &problem);
-                        }
-                        let platforms = Ferro::formula_platforms(&formula);
-                        // Where each artifact comes from, compared with its repository.
-                        let repository = formula.package.repository.as_deref();
-                        let origins: Vec<(String, ferro_model::Origin)> = formula
-                            .binaries
-                            .iter()
-                            .map(|b| b.url.clone())
-                            .chain(formula.source.as_ref().and_then(|s| s.url.clone()))
-                            .map(|url| {
-                                let origin = ferro_model::origin(&url, repository);
-                                (url, origin)
-                            })
-                            .collect();
-                        if out.json {
-                            reports.push(json!({
-                                "file": shown,
-                                "valid": true,
-                                "name": formula.package.name,
-                                "version": formula.package.version,
-                                "platforms": platforms.iter().map(|(p, how)| json!({ "platform": p, "how": how })).collect::<Vec<_>>(),
-                                "repository": repository,
-                                "provenance": origins.iter().map(|(url, origin)| json!({ "url": url, "origin": origin })).collect::<Vec<_>>(),
-                            }));
-                        } else {
-                            out.done(
-                                &shown,
-                                &format!(
-                                    "{} {} is valid",
-                                    formula.package.name, formula.package.version
-                                ),
-                            );
-                            for (platform, how) in &platforms {
-                                out.line(&format!(
-                                    "    {platform:<15} {}",
-                                    match *how {
-                                        "binary" => "precompiled binary",
-                                        "build" => "built from source",
-                                        _ => "nothing to install: no binary, no [build]",
-                                    }
-                                ));
-                            }
-                            if repository.is_none() {
-                                out.line("    note: no package.repository: where its artifacts come from cannot be checked");
-                            }
-                            for (url, origin) in &origins {
-                                if !origin.is_declared() {
-                                    out.line(&format!("    note: {url} comes from {origin}"));
-                                }
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        failed += 1;
-                        if out.json {
-                            reports.push(json!({ "file": shown, "valid": false, "error": error }));
-                        } else {
-                            out.failed(&error);
-                        }
-                    }
-                }
-            }
-            if out.json {
-                out.json(&reports);
-            }
-            if failed > 0 {
-                return Ok(ExitCode::FAILURE);
-            }
+        FormulaCommand::Check {
+            files,
+            deep,
+            run,
+            build,
+            strict,
+            against,
+            with,
+            allow_no_isolation,
+        } => {
+            let options = ferro_core::CheckOptions {
+                deep: *deep || *run,
+                run: *run,
+                build: *build,
+                strict: *strict,
+                against: against.clone(),
+                with: with.clone(),
+                trying: formula::trying(*allow_no_isolation),
+            };
+            return formula::check(ferro, files, &options, out);
         }
         FormulaCommand::New {
             name,
@@ -1729,6 +1740,14 @@ fn formula(
                 path: path.display().to_string(),
                 source,
             };
+            // `my-registry/formulas/tool/tool.toml`, of a registry that is not there yet.
+            if let Some(directory) = path.parent() {
+                std::fs::create_dir_all(directory).map_err(|source| ferro_core::Error::Io {
+                    action: "create",
+                    path: directory.display().to_string(),
+                    source,
+                })?;
+            }
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -1760,42 +1779,43 @@ fn formula(
             files,
             version,
             check,
+            run,
+            build,
+            with,
+            allow_no_isolation,
         } => {
-            if version.is_some() && files.len() > 1 {
-                eprintln!("error: --version is for one formula at a time");
-                return Ok(ExitCode::FAILURE);
-            }
-            let mut bumps = Vec::new();
-            for file in files {
-                let bump = ferro.formula_bump(file, version.as_deref(), *check, None)?;
-                if !out.json {
-                    let to = bump.to.as_deref().unwrap_or("?");
-                    let text = match bump.status {
-                        "updated" => format!(
-                            "{} → {to} ({} artifact(s) downloaded, SHA-256 recomputed)",
-                            bump.from, bump.artifacts
-                        ),
-                        "available" => format!("{} → {to} available", bump.from),
-                        "current" => format!("{} is the latest release", bump.from),
-                        _ => format!(
-                            "{} left as it is: {}",
-                            bump.from,
-                            bump.reason.as_deref().unwrap_or("")
-                        ),
-                    };
-                    out.done(&bump.name, &text);
-                }
-                bumps.push(bump);
-            }
-            if out.json {
-                out.json(&bumps);
-            }
+            let options = ferro_core::BumpOptions {
+                version: version.clone(),
+                check: *check,
+                run: *run,
+                build: *build,
+                with: with.clone(),
+                trying: formula::trying(*allow_no_isolation),
+            };
+            return formula::bump(ferro, files, &options, out);
         }
     }
     Ok(ExitCode::SUCCESS)
 }
 
-/// `ferro bundle …`
+/// The end of a dry run: an error for what the command itself would refuse, a withdrawn
+/// version for one.
+fn would_be_refused(
+    ferro: &Ferro,
+    bundle: &ferro_core::Bundle,
+    out: &Output,
+) -> Result<(), ferro_core::Error> {
+    let missing = ferro.bundle_taps_missing(bundle)?;
+    if missing.is_empty() {
+        return ferro.plan_bundle(bundle).map(drop);
+    }
+    out.warning(&format!(
+        "whether its packages can be had is not known yet: {} would be added first",
+        missing.join(", ")
+    ));
+    Ok(())
+}
+
 /// Makes the environment what `bundle` says (`bundle import|sync`, `profile use`).
 fn sync_bundle(
     ferro: &mut Ferro,
@@ -1814,7 +1834,7 @@ fn sync_bundle(
             out.bundle_diff(&diff);
             out.line("Dry run: nothing was changed.");
         }
-        return Ok(());
+        return would_be_refused(ferro, bundle, out);
     }
     let added = ferro.bundle_add_taps(bundle)?;
     for tap in &added {
@@ -1946,6 +1966,7 @@ fn snapshot(
                     }
                     out.line("Dry run: nothing was changed.");
                 }
+                would_be_refused(ferro, &bundle, out)?;
                 return Ok(ExitCode::SUCCESS);
             }
             let added = ferro.bundle_add_taps(&bundle)?;
@@ -2277,6 +2298,13 @@ fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), 
         if outdated > 0 {
             out.line(&format!(
                 "{outdated} package(s) can be upgraded: run `ferro upgrade`."
+            ));
+        }
+        // Said at each refresh, and not only the day it was withdrawn.
+        let withdrawn = ferro.withdrawn()?.len();
+        if withdrawn > 0 {
+            out.line(&format!(
+                "{withdrawn} installed version(s) were withdrawn: `ferro outdated` says why and what to do."
             ));
         }
     }

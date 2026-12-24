@@ -365,8 +365,11 @@ impl Ferro {
         let unwritten = installed.iter().filter(|p| p.formula.is_none());
         let unwritten: BTreeSet<&str> = unwritten.map(|p| p.name.as_str()).collect();
 
+        let withdrawn = plan.withdrawn.iter().map(crate::WithdrawnPackage::line);
         let mut impact = UpgradeImpact {
-            notes: crate::Unfollowed::lines(&plan.unfollowed),
+            notes: withdrawn
+                .chain(crate::Unfollowed::lines(&plan.unfollowed))
+                .collect(),
             ..UpgradeImpact::default()
         };
         for upgrade in &plan.steps {
@@ -454,6 +457,7 @@ impl Ferro {
             let taken = step(&name).map(|s| s.formula.package.version.clone());
             let concerned = taken.is_some()
                 || plan.up_to_date.contains(&name)
+                || plan.left_out.contains_key(&name)
                 || plan.held.iter().any(|(held, _)| *held == name);
             if !concerned || taken.as_ref() == Some(&available) {
                 continue;
@@ -480,7 +484,10 @@ impl Ferro {
                 })
             };
             impact.held.push(Held {
-                unusable: found.map(why).transpose()?.flatten(),
+                unusable: match plan.left_out.get(&name) {
+                    Some(why) => Some(why.clone()),
+                    None => found.map(why).transpose()?.flatten(),
+                },
                 refused_by: refusing.collect(),
                 package: name,
                 installed: outdated.installed,

@@ -352,30 +352,50 @@ fn installs_from_a_formula_file_and_reports_mistakes() {
             .fails(&["uninstall", "absent"])
             .contains("absent is not installed")
     );
+    world.publish("grepper", "1.0.0", &[]);
     assert!(
         world
-            .fails(&["info", "ripgrap"])
-            .contains("did you mean ripgrep?")
+            .fails(&["info", "gripper"])
+            .contains("did you mean grepper?")
     );
 }
 
 #[test]
 fn the_official_packages_are_known_without_a_network() {
     let world = World::new();
-    let info = world.ok(&["info", "ripgrep"]);
+    // Any of them can be withdrawn one day: the first ones that need no other.
+    let all = world.json(&["search"]);
+    let all = all.as_array().unwrap().iter();
+    let official = all.filter(|package| package["registry"] == "official");
+    let mut names = Vec::new();
+    for package in official {
+        let name = package["name"].as_str().unwrap().to_owned();
+        let about = world.json(&["info", &name]);
+        let needs = about["formula"]["dependencies"]["packages"].as_array();
+        if about["binary"].is_object() && needs.is_none_or(Vec::is_empty) {
+            names.push(name);
+        }
+        if names.len() == 4 {
+            break;
+        }
+    }
+    let info = world.ok(&["info", &names[0]]);
     assert!(
-        info.contains("Registry:      official") && info.contains("Commands:      rg"),
+        info.contains("Registry:      official") && info.contains("Commands:      "),
         "{info}"
     );
     assert!(info.contains("not installed"), "{info}");
-    let plan = world.json(&["install", "ripgrep", "fd", "bat", "jq", "--dry-run"]);
+    let [a, b, c, d] = &names[..] else {
+        panic!("{names:?}")
+    };
+    let plan = world.json(&["install", a, b, c, d, "--dry-run"]);
     let planned: Vec<&str> = plan["planned"]
         .as_array()
         .unwrap()
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(planned, ["ripgrep", "fd", "bat", "jq"]);
+    assert_eq!(planned, names);
     assert_eq!(plan["installed"].as_array().unwrap().len(), 0);
 }
 
@@ -519,10 +539,13 @@ fn search_outdated_upgrade_and_pins() {
     );
     let all = world.json(&["search"]);
     assert!(all.as_array().unwrap().len() >= 6, "{all}");
-    assert_eq!(
-        world.json(&["search", "--category", "json"])[0]["name"],
-        "jq"
-    );
+    let some = all.as_array().unwrap().iter();
+    let mut some =
+        some.filter_map(|package| Some((&package["name"], package["categories"].get(0)?)));
+    let (name, category) = some.next_back().unwrap();
+    let found = world.json(&["search", "--category", category.as_str().unwrap()]);
+    let mut found = found.as_array().unwrap().iter();
+    assert!(found.any(|package| package["name"] == *name), "{name}");
     assert_eq!(world.ok(&["search", "zzzz"]), "");
 
     assert_eq!(world.ok(&["outdated"]), "");
@@ -586,7 +609,7 @@ fn packages_no_longer_followed_are_told() {
     world.ok(&["install", "mine/tool", "base"]);
     world.ok(&["tap", "remove", "mine", "--force"]);
     let line = "tool: no longer upgraded, its registry `mine` was removed. \
-                `ferro install --force test/tool` would put that of `test` in its place";
+                `ferro install --force test/tool` installs the one of `test`, which is another package";
     for command in ["outdated", "upgrade"] {
         let output = world.ferro(&[command]);
         let (said, warned) = (text(&output.stdout), text(&output.stderr));
@@ -622,6 +645,86 @@ fn packages_no_longer_followed_are_told() {
     assert!(
         kept.iter()
             .any(|p| p["id"] == "tool@1.5.0" && p["beside"] == true)
+    );
+}
+
+/// A package that its registry withdrew is not said to be no longer offered as well.
+#[test]
+fn what_was_withdrawn_is_told_once() {
+    let world = World::new();
+    let root = world.dir.path();
+    let mine = root.join("mine");
+    let mine = mine.to_str().unwrap();
+    for name in ["bad", "gone", "rest"] {
+        publish_tool(&world.server, root, "mine", name, "1.0.0", &[]);
+    }
+    let url = serve_registry(&world, Path::new(mine));
+    world.ok(&["tap", "add", "mine", &url]);
+    world.ok(&["install", "bad", "gone"]);
+    world.publish("bad", "2.0.0", &[]);
+    world.publish("gone", "2.0.0", &[]);
+    world.ok(&["tap", "withdraw", mine, "bad", "--reason", "it fails"]);
+    std::fs::remove_dir_all(root.join("mine/formulas/gone")).unwrap();
+    serve_registry(&world, Path::new(mine));
+    world.ok(&["update", "mine"]);
+
+    let instead = |name: &str| {
+        format!(
+            "`ferro install --force test/{name}` installs the one of `test`, which is another package"
+        )
+    };
+    let withdrew = "bad 1.0.0: registry `mine` withdrew it on ";
+    let lost = "gone: no longer upgraded, its registry `mine` no longer offers it";
+    for command in [
+        &["outdated"][..],
+        &["upgrade"],
+        &["upgrade", "--explain"],
+        &["doctor"],
+    ] {
+        let output = world.ferro(command);
+        let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        for (name, line) in [("bad", withdrew), ("gone", lost)] {
+            assert_eq!(said.matches(line).count(), 1, "{command:?}: {said}");
+            assert_eq!(said.matches(&instead(name)).count(), 1, "{said}");
+        }
+        assert_eq!(said.matches("no longer offers").count(), 1, "{said}");
+        assert!(!said.contains("up to date"), "{command:?}: {said}");
+    }
+
+    let name = |row: &serde_json::Value| row["name"].as_str().unwrap().to_owned();
+    let names = |rows: &serde_json::Value| -> Vec<String> {
+        rows.as_array().unwrap().iter().map(name).collect()
+    };
+    let upgrade = world.json(&["upgrade", "--dry-run"]);
+    assert_eq!(names(&upgrade["withdrawn"]), ["bad"]);
+    assert_eq!(names(&upgrade["unfollowed"]), ["gone"]);
+    world.ok(&["pin", "gone"]);
+    let outdated = world.json(&["outdated"]);
+    assert_eq!(names(&outdated), ["bad", "gone"]);
+    for (row, (told, other)) in outdated
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([("withdrawn", "unfollowed"), ("unfollowed", "withdrawn")])
+    {
+        assert!(row["available"].is_null() && row[other].is_null(), "{row}");
+        assert_eq!(row[told]["name"], row["name"]);
+    }
+    assert_eq!(outdated[1]["pinned"], "1.0.0");
+    assert_eq!(outdated[1]["unfollowed"]["why"], "not_offered");
+    let info = |name: &str| (world.json(&["info", name]), world.ok(&["info", name]));
+    let (json, said) = info("bad");
+    assert!(json["unfollowed"].is_null() && json["withdrawn"][0]["name"] == "bad");
+    assert!(
+        said.contains("Withdrawn:") && !said.contains("Followed:"),
+        "{said}"
+    );
+    let (json, said) = info("gone");
+    assert_eq!(json["unfollowed"]["others"][0], "test");
+    assert_eq!(json["withdrawn"].as_array().unwrap().len(), 0);
+    assert!(
+        said.contains(lost) && !said.contains("Withdrawn:"),
+        "{said}"
     );
 }
 
@@ -761,7 +864,7 @@ fn a_version_only_another_registry_has_is_pointed_at() {
         let error = text(&output.stderr);
         assert!(!output.status.success(), "{asked:?}");
         assert!(
-            error.contains("which has no version `2`; `oth` has one"),
+            error.contains("which has no version `2`. `ferro "),
             "{error}"
         );
         assert_eq!(proposed(&error).concat().join(" "), command);
@@ -1327,6 +1430,7 @@ fn builds_from_source_are_shown_and_accepted() {
     }
     world.ok(&["config", "set", "build.sandbox", "auto"]);
 
+    world.publish("binary-only", "1.0.0", &[]);
     world.ok(&["config", "set", "build.enabled", "false"]);
     world.ok(&["uninstall", "maker"]);
     assert!(
@@ -1336,7 +1440,7 @@ fn builds_from_source_are_shown_and_accepted() {
     );
     assert!(
         world
-            .fails(&["install", "jq", "--build-from-source", "--dry-run"])
+            .fails(&["install", "binary-only", "--build-from-source", "--dry-run"])
             .contains("cannot be built")
     );
 }
@@ -1520,7 +1624,7 @@ fn a_delegated_key_publishes_only_its_packages() {
         "team",
     ]);
     assert!(
-        refused.contains("2 formulas are not valid, nothing was written")
+        refused.contains("2 files are not valid, nothing was written")
             && refused.contains(
                 "other-9.9.9.toml is the formula of `other`: it belongs in formulas/other/"
             ),
@@ -1959,10 +2063,14 @@ fn formulas_are_written_checked_and_digested() {
         std::fs::create_dir_all(formulas.join(name)).unwrap();
         std::fs::copy(&file, formulas.join(name).join("tool.toml")).unwrap();
     }
+    // Another version: two files of the same are a problem of their own.
+    let other = std::fs::read_to_string(&file).unwrap();
+    let other = other.replace("version = \"1.2.0\"", "version = \"1.1.0\"");
+    std::fs::write(formulas.join("other/tool.toml"), other).unwrap();
     // It has to be once the registry delegates packages, and is said before.
     let output = world.ferro_in(&formulas, &["formula", "check", "other/tool.toml"]);
     assert!(output.status.success());
-    assert!(text(&output.stdout).contains("tool 1.2.0 is valid"));
+    assert!(text(&output.stdout).contains("tool 1.1.0 is valid"));
     let said = text(&output.stderr);
     assert!(
         said.contains(
@@ -1970,11 +2078,14 @@ fn formulas_are_written_checked_and_digested() {
         ),
         "{said}"
     );
-    std::fs::write(
-        world.dir.path().join("ferro-registry.toml"),
-        "schema = 1\nversion = 1\nsigned_at = \"\"\nexpires = \"\"\n[[delegation]]\nname = \"team\"\nkey = \"\"\npackages = [\"lib*\"]\n",
-    )
-    .unwrap();
+    let key = world.dir.path().join("team.key");
+    let key = world.ok(&["key", "generate", key.to_str().unwrap()]);
+    let key = key.lines().find(|line| line.starts_with("ed25519:"));
+    let delegating = format!(
+        "schema = 1\nversion = 1\nsigned_at = \"\"\nexpires = \"\"\n[[delegation]]\nname = \"team\"\nkey = \"{}\"\npackages = [\"lib*\"]\n",
+        key.unwrap()
+    );
+    std::fs::write(world.dir.path().join("ferro-registry.toml"), delegating).unwrap();
     world.ok_in(&formulas, &["formula", "check", "tool/tool.toml"]);
     world.ok_in(&formulas.join("tool"), &["formula", "check", "tool.toml"]);
     for (directory, named) in [
@@ -2180,6 +2291,235 @@ fn versions_side_by_side_from_the_command_line() {
     );
     world.ok(&["uninstall", "tool"]);
     assert!(world.ok(&["versions", "tool"]).contains("not installed"));
+}
+
+/// A version left out because of a withdrawal: it is said, and nothing is up to date.
+#[test]
+fn a_version_left_out_is_not_up_to_date() {
+    let world = World::new();
+    for (name, version) in [("tool", "1.0.0"), ("app", "1.0.0")] {
+        world.publish(name, version, &[]);
+        world.ok(&["install", name]);
+    }
+    let upgrade = || {
+        let output = world.ferro(&["upgrade"]);
+        (text(&output.stdout), text(&output.stderr))
+    };
+    assert!(upgrade().0.contains("Everything is up to date."));
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("app", "2.0.0", &["tool >=2"]);
+    let registry = world.home().join("registries/test");
+    let registry = registry.to_str().unwrap();
+    world.ok(&[
+        "tap",
+        "withdraw",
+        registry,
+        "tool@2.0.0",
+        "--reason",
+        "it fails",
+    ]);
+    let (done, said) = upgrade();
+    assert!(
+        done.contains("Nothing to upgrade.") && !done.contains("up to date"),
+        "{done}"
+    );
+    let left = "app 2.0.0 is left out: it needs tool >=2, and registry `test` withdrew 2.0.0";
+    assert_eq!(said.matches(left).count(), 1, "{said}");
+}
+
+/// What was withdrawn is not installed again: it is not advised where its files changed.
+#[test]
+fn a_withdrawn_version_is_not_advised_to_be_installed_again() {
+    let world = World::new();
+    for name in ["bad", "good"] {
+        world.publish(name, "1.0.0", &[]);
+        world.ok(&["install", name]);
+    }
+    let registry = world.home().join("registries/test");
+    let registry = registry.to_str().unwrap();
+    world.ok(&["tap", "withdraw", registry, "bad", "--reason", "it fails"]);
+    let damage = |name: &str| {
+        let file = format!("packages/{name}/1.0.0/bin/{name}");
+        let file = world.home().join(file);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(file, "#!/bin/sh\n").unwrap();
+    };
+    let said = |args: &[&str]| {
+        let output = world.ferro(args);
+        format!("{}{}", text(&output.stdout), text(&output.stderr))
+    };
+    let (again, withdrew) = ("ferro install --force", "registry `test` withdrew it on ");
+    damage("bad");
+    let verify = said(&["verify"]);
+    assert!(
+        verify.contains("Action: review recommended (`ferro quarantine"),
+        "{verify}"
+    );
+    assert!(
+        verify.contains(withdrew) && !verify.contains(again),
+        "{verify}"
+    );
+    let row = world.ferro(&["verify", "bad", "--json"]).stdout;
+    let row: Value = serde_json::from_slice(&row).unwrap();
+    assert_eq!(row["packages"][0]["withdrawn"], true);
+    world.ok(&["quarantine", "bad"]);
+    let doctor = said(&["doctor"]);
+    assert!(
+        doctor.contains("quarantine restore") && !doctor.contains(again),
+        "{doctor}"
+    );
+    let restored = said(&["quarantine", "restore", "bad"]);
+    assert!(
+        restored.contains("still not what was installed"),
+        "{restored}"
+    );
+    assert_eq!(restored.matches(withdrew).count(), 1, "{restored}");
+    assert!(!restored.contains(again), "{restored}");
+    std::fs::remove_file(world.home().join("bin/bad")).unwrap();
+    let conflict = said(&["conflict", "bad"]);
+    assert!(
+        conflict.contains("`ferro uninstall bad`") && !conflict.contains(again),
+        "{conflict}"
+    );
+
+    // The others are, as before.
+    damage("good");
+    assert!(said(&["verify"]).contains(again));
+    world.ok(&["quarantine", "good"]);
+    assert!(said(&["doctor"]).contains(again));
+    let restored = said(&["quarantine", "restore", "good"]);
+    assert!(
+        restored.contains("`ferro install --force good` installs it again"),
+        "{restored}"
+    );
+}
+
+/// A withdrawn version kept beside answers for a directory only when no other does, and it
+/// is said each time. No directory is made to ask for it.
+#[test]
+fn a_directory_uses_a_withdrawn_version_last() {
+    let world = World::new();
+    for version in ["1.0.0", "1.1.0"] {
+        world.publish("tool", version, &[]);
+    }
+    let project = world.dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let file = project.join("ferro.toml");
+    let ask = |want: &str| std::fs::write(&file, format!("[tools]\ntool = \"{want}\"\n")).unwrap();
+    let both = |args: &[&str]| {
+        let output = world.ferro_in(&project, args);
+        (text(&output.stdout), text(&output.stderr))
+    };
+    ask("1");
+    world.ok(&["install", "tool@1.1.0"]);
+    world.ok(&["install", "--side-by-side", "tool@1.0.0"]);
+    let registry = world.home().join("registries/test");
+    let registry = registry.to_str().unwrap();
+    world.ok(&["tap", "withdraw", registry, "tool@1.1.0", "--reason", "bad"]);
+    let withdrew = "tool 1.1.0: registry `test` withdrew it on ";
+
+    // The way back that is proposed leaves the other one beside, which is said.
+    let switched = world.ferro(&["switch", "tool", "1.0.0"]);
+    let said = text(&switched.stderr);
+    assert!(
+        said.contains(withdrew) && said.contains("`ferro uninstall tool@1.1.0`"),
+        "{said}"
+    );
+    for want in ["1", "latest"] {
+        ask(want);
+        let (which, said) = both(&["which", "tool"]);
+        assert!(
+            which.contains("/tool/1.0.0/") && said.is_empty(),
+            "{which}{said}"
+        );
+        let (run, said) = both(&["exec", "--", "tool"]);
+        assert_eq!((run.as_str(), said.as_str()), ("tool 1.0.0\n", ""));
+        let asked = format!("tool@{want}").replace("@latest", "");
+        let (run, said) = both(&["exec", &asked, "--", "tool"]);
+        assert_eq!((run.as_str(), said.as_str()), ("tool 1.0.0\n", ""));
+        let (current, said) = both(&["current"]);
+        assert!(
+            current.contains("1.0.0") && said.is_empty(),
+            "{current}{said}"
+        );
+        assert_eq!(both(&["hook-env", "bash"]).1, "");
+        for args in [
+            &["install"][..],
+            &["install", "--dry-run"],
+            &["use", &asked],
+        ] {
+            let (done, said) = both(args);
+            assert!(
+                done.contains("1.0.0") && !said.contains("withdrew"),
+                "{done}{said}"
+            );
+        }
+        assert!(
+            world
+                .ok(&["use", "-g", &asked])
+                .contains("1.0.0 is the active version")
+        );
+    }
+
+    // Only that one answers: it is used, and said once by each.
+    ask("1.1");
+    let told = "No other installed version answers `tool = \"1.1\"`: `ferro outdated` says";
+    for args in [
+        &["which", "tool"][..],
+        &["current"],
+        &["exec", "--", "tool"],
+        &["hook-env", "bash"],
+    ] {
+        let (done, said) = both(args);
+        assert_eq!(said.matches(withdrew).count(), 1, "{args:?}: {done}{said}");
+        assert!(said.contains(told), "{said}");
+    }
+    let removes = "`ferro uninstall tool@1.1.0` removes it";
+    for args in [
+        &["install"][..],
+        &["install", "--dry-run"],
+        &["exec", "tool@1.1.0", "--", "tool"],
+    ] {
+        let (done, said) = both(args);
+        assert!(done.contains("1.1.0"), "{args:?}: {done}{said}");
+        assert_eq!(said.matches(withdrew).count(), 1, "{args:?}: {done}{said}");
+        assert!(said.contains(removes), "{said}");
+    }
+    let json = |args: &[&str]| -> Value {
+        let args: Vec<&str> = args.iter().copied().chain(["--json"]).collect();
+        serde_json::from_str(&both(&args).0).unwrap()
+    };
+    let said = |value: &Value| value.to_string().contains("withdrew it on");
+    assert!(said(&json(&["which", "tool"])["withdrawn"]));
+    assert!(said(&json(&["current"])["tools"][0]["withdrawn"]));
+    assert_eq!(
+        json(&["install"])["tools"][0]["withdrawn"]["version"],
+        "1.1.0"
+    );
+
+    // It is not written: another machine would not be given it.
+    ask("latest");
+    for asked in ["tool@1.1.0", "test/tool@1.1"] {
+        let output = world.ferro_in(&project, &["use", asked]);
+        let said = text(&output.stderr);
+        assert!(
+            !output.status.success() && said.contains("is not written in "),
+            "{said}"
+        );
+        assert!(
+            said.contains("registry `test` withdrew 1.1.0 on "),
+            "{said}"
+        );
+        assert!(std::fs::read_to_string(&file).unwrap().contains("latest"));
+    }
+    // Taken back: nothing more is said, by the hook either.
+    world.publish("tool", "1.1.0", &[]);
+    world.ok(&["tap", "withdraw", registry, "tool@1.1.0", "--undo"]);
+    world.ok(&["list"]);
+    assert_eq!(
+        both(&["exec", "--", "tool"]),
+        ("tool 1.1.0\n".to_owned(), String::new())
+    );
 }
 
 #[test]
@@ -3973,4 +4313,269 @@ fn a_package_in_two_profiles_is_whole_in_both() {
     // Removed here, it stays there.
     world.ok(&["uninstall", "tool"]);
     world.ok(&["--profile", "work", "verify"]);
+}
+
+/// The registry in `directory`, as an archive on the server.
+fn serve_registry(world: &World, directory: &Path) -> String {
+    let mut entries = Vec::new();
+    let mut pending = vec![directory.to_owned()];
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let name = path.strip_prefix(directory).unwrap().to_str().unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            entries.push(ferro_testkit::Entry::file(&format!("r/{name}"), &text));
+        }
+    }
+    let archive = ferro_testkit::tar_gz(&entries);
+    world.server.serve("/registry.tar.gz", archive)
+}
+
+#[test]
+fn a_version_is_withdrawn_and_those_who_have_it_are_told() {
+    let world = World::new();
+    let publish = |name: &str, version: &str| {
+        let root = world.dir.path();
+        ferro_testkit::publish_tool(&world.server, root, "acme", name, version, &[]);
+    };
+    publish("tool", "1.0.0");
+    publish("tool", "1.1.0");
+    let registry = world.dir.path().join("acme");
+    let directory = registry.to_str().unwrap();
+    let key = world.dir.path().join("signing.key");
+    let key = key.to_str().unwrap();
+    let created = world.ok(&["key", "generate", key]);
+    let public = created.lines().last().unwrap().to_owned();
+    let sign = || world.ok(&["tap", "sign", directory, "--key", key]);
+    sign();
+    let url = serve_registry(&world, &registry);
+    world.ok(&["tap", "add", "acme", &url, "--key", &public]);
+    world.ok(&["install", "tool"]);
+
+    // What cannot be shown as it is, or leads somewhere, is not written.
+    let withdraw = ["tap", "withdraw", directory, "tool@1.1.0"];
+    let with = |more: &[&str]| -> Vec<String> {
+        let all = withdraw.iter().chain(more);
+        all.map(|text| (*text).to_owned()).collect()
+    };
+    let refused = |more: &[&str], said: &str| {
+        let args = with(more);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let error = world.fails(&args);
+        assert!(error.contains(said), "{error}");
+        assert!(registry.join("formulas/tool/tool-1.1.0.toml").exists());
+    };
+    refused(&["--reason", "see https://example.org"], "has an address");
+    refused(&["--reason", "a\u{1b}[2Jb"], "one line of plain text");
+    refused(
+        &["--reason", "it fails", "--instead", "7.0.0"],
+        "no such version",
+    );
+    assert_eq!(world.ferro(&withdraw).status.code(), Some(2), "no reason");
+
+    let reason = "it sends the environment away";
+    let args = with(&[
+        "--reason",
+        reason,
+        "--severity",
+        "dangerous",
+        "--instead",
+        "1.0.0",
+    ]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = world.ok(&args);
+    assert!(done.contains("formulas/tool/1.1.0.withdrawn"), "{done}");
+    assert!(done.contains("ferro tap sign"), "{done}");
+    publish("just", "1.61.0");
+    sign();
+    serve_registry(&world, &registry);
+
+    let update = world.ferro(&["update", "acme"]);
+    let (said, told) = (text(&update.stdout), text(&update.stderr));
+    assert!(said.contains("signed today"), "{said}");
+    assert!(said.contains("new: just 1.61.0"), "{said}");
+    let why = format!("\"{reason}\"; use 1.0.0 instead");
+    let remedy = "`ferro install --force acme/tool@1.0.0` goes back to 1.0.0";
+    assert!(told.contains(&why) && told.contains(remedy), "{told}");
+    assert!(
+        said.contains("1 installed version(s) were withdrawn"),
+        "{said}"
+    );
+
+    // Every command says it, and changes nothing.
+    for command in [
+        &["outdated"][..],
+        &["upgrade"],
+        &["list"],
+        &["versions", "tool"],
+    ] {
+        let output = world.ferro(command);
+        assert!(output.status.success());
+        let told = text(&output.stderr);
+        assert!(told.contains(&why), "{command:?}: {told}");
+        assert!(!text(&output.stdout).contains("up to date"), "{command:?}");
+    }
+    assert!(world.ok(&["info", "tool"]).contains("(installed here)"));
+    assert!(world.ok(&["tap", "info", "acme"]).contains("Withdrawn:"));
+    for command in ["audit", "doctor"] {
+        let output = world.ferro(&[command]);
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert!(text(&output.stdout).contains(&why), "{command}");
+    }
+    assert!(
+        world
+            .fails(&["install", "tool@1.1.0", "--force"])
+            .contains(&why)
+    );
+    assert!(world.run_installed("tool").contains("1.1.0"));
+
+    let audit = world.ferro(&["audit"]);
+    assert!(text(&audit.stdout).contains("1 package(s) withdrawn as dangerous."));
+
+    // The fields that were there are still there.
+    let outdated = world.json(&["outdated"]);
+    let row = &outdated[0];
+    assert_eq!(row["installed"], "1.1.0");
+    assert!(row["available"].is_null());
+    assert_eq!(row["withdrawn"]["severity"], "dangerous");
+    let list = world.json(&["list"]);
+    assert_eq!(list[0]["version"], "1.1.0");
+    assert_eq!(list[0]["withdrawn"]["reason"], reason);
+    assert_eq!(
+        world.json(&["info", "tool"])["withdrawn"][0]["instead"],
+        "1.0.0"
+    );
+    let plan = world.json(&["upgrade", "--dry-run"]);
+    assert_eq!(plan["withdrawn"][0]["name"], "tool");
+
+    // What is said does what it says.
+    world.ok(&["install", "--force", "acme/tool@1.0.0"]);
+    assert_eq!(world.json(&["outdated"]).as_array().unwrap().len(), 0);
+    assert!(world.json(&["list"])[0].get("withdrawn").is_none());
+
+    // Taken back: the formula is to be put back by hand.
+    let undone = world.ok(&["tap", "withdraw", directory, "tool@1.1.0", "--undo"]);
+    assert!(undone.contains("no longer withdrawn"), "{undone}");
+    publish("tool", "1.1.0");
+    sign();
+    serve_registry(&world, &registry);
+    let update = world.json(&["update", "acme"]);
+    assert_eq!(update[0]["changes"]["restored"][0]["version"], "1.1.0");
+    world.ok(&["upgrade"]);
+    assert!(world.run_installed("tool").contains("1.1.0"));
+}
+
+/// What a registry withdrew, and what only another one has: the user says which one.
+#[test]
+fn the_same_name_in_another_registry_is_not_taken_in_silence() {
+    let world = World::new();
+    let registries = world.home().join("registries");
+    let publish = |registry: &str, name: &str, version: &str, needs: &[&str]| {
+        ferro_testkit::publish_tool(&world.server, &registries, registry, name, version, needs);
+    };
+    publish("acme", "app", "1.0.0", &["tool"]);
+    publish("other", "tool", "9.0.0", &[]);
+    publish("other", "theirs", "1.0.0", &["tool"]);
+    let acme = registries.join("acme");
+    let withdraw = |what: &str| {
+        let directory = acme.to_str().unwrap();
+        world.ok(&["tap", "withdraw", directory, what, "--reason", "it harms"])
+    };
+    withdraw("tool");
+    let refused = world.fails(&["install", "tool"]);
+    assert!(refused.contains("registry `acme` withdrew it"), "{refused}");
+    assert!(
+        refused.contains("`ferro install other/tool` installs"),
+        "{refused}"
+    );
+    // Its own packages have their own: it is told.
+    let taken = world.ferro(&["install", "theirs"]);
+    assert!(taken.status.success());
+    let said = "warning: registry `acme` withdrew its own tool";
+    assert!(
+        text(&taken.stderr).contains(said),
+        "{}",
+        text(&taken.stderr)
+    );
+    world.ok(&["uninstall", "theirs"]);
+    world.ok(&["autoremove"]);
+    let plan = world.json(&["install", "theirs", "--dry-run"]);
+    assert_eq!(plan["notes"].as_array().unwrap().len(), 1);
+
+    // Held back by another package: one row, and one reason.
+    publish("acme", "part", "1.0.0", &[]);
+    publish("acme", "uses", "1.0.0", &["part <2"]);
+    world.ok(&["install", "uses", "part"]);
+    publish("acme", "part", "2.0.0", &[]);
+    withdraw("part@1.0.0");
+    let outdated = world.json(&["outdated"]);
+    assert_eq!(outdated.as_array().unwrap().len(), 1, "{outdated}");
+    let remedy = outdated[0]["remedy"].as_str().unwrap();
+    assert!(remedy.contains("uses 1.0.0 needs part <2"), "{remedy}");
+
+    // Taken back, one of two ways it is written.
+    let directory = acme.to_str().unwrap();
+    withdraw("part");
+    let undone = world.ferro(&["tap", "withdraw", directory, "part@1.0.0", "--undo"]);
+    assert!(!text(&undone.stdout).contains("no longer withdrawn"));
+    assert!(text(&undone.stderr).contains("still withdrawn, with the whole package"));
+}
+
+/// Its files, and their names, are those of others: nothing of them moves the cursor.
+#[test]
+fn what_a_registry_writes_does_not_command_the_terminal() {
+    let world = World::new();
+    let registries = world.home().join("registries");
+    ferro_testkit::publish_tool(&world.server, &registries, "acme", "tool", "1.0.0", &[]);
+    let tool = registries.join("acme/formulas/tool");
+    let version = "schema = 1\nname = \"tool\"\nversion = \"\\u001b[2J1.0\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"x\"\n";
+    std::fs::write(tool.join("1.0.withdrawn"), version).unwrap();
+    std::fs::write(tool.join("\u{1b}[31mred.toml"), "?").unwrap();
+    std::fs::write(tool.join("\u{1b}[31mred.withdrawn"), "?").unwrap();
+    let directory = registries.join("acme");
+    let directory = directory.to_str().unwrap();
+    let key = world.dir.path().join("signing.key");
+    let key = key.to_str().unwrap();
+    world.ok(&["key", "generate", key]);
+    for command in [
+        &["doctor"][..],
+        &["tap", "info", "acme"],
+        &["tap", "list"],
+        &["tap", "sign", directory, "--key", key],
+        &["tap", "add", "copy", directory],
+        &["tap", "info", "copy"],
+        &["update"],
+        &["search", "tool"],
+        &["install", "acme/tool", "--dry-run"],
+        &["formula", "check", directory],
+    ] {
+        let output = world.ferro(command);
+        let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        assert!(!said.contains('\u{1b}'), "{command:?}: {said:?}");
+    }
+}
+
+/// More than ten changes of a kind are counted.
+#[test]
+fn update_is_brief_when_much_changes() {
+    let world = World::new();
+    let publish = |name: &str| {
+        let root = world.dir.path();
+        ferro_testkit::publish_tool(&world.server, root, "acme", name, "1.0.0", &[]);
+    };
+    publish("tool");
+    let registry = world.dir.path().join("acme");
+    let url = serve_registry(&world, &registry);
+    world.ok(&["tap", "add", "acme", &url]);
+    for number in 10..23 {
+        publish(&format!("p{number}"));
+    }
+    serve_registry(&world, &registry);
+    let said = world.ok(&["update", "acme"]);
+    assert!(said.contains("p19 1.0.0 and 3 more"), "{said}");
+    assert!(!said.contains("p20"), "{said}");
 }

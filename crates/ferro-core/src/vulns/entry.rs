@@ -4,6 +4,7 @@
 //! decided here (see `judge.rs`): what is stated is written down with who states it, and
 //! what is there but could not be read is written down too.
 
+use ferro_security::printable;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -93,38 +94,6 @@ pub enum Reading {
     Elsewhere,
     /// Its identifier is not one: it is not what it should be.
     Refused,
-}
-
-/// Text of others, on one line, without anything a terminal obeys, nor what turns the
-/// direction of the text around; at most `limit` characters.
-pub fn printable(text: &str, limit: usize) -> String {
-    let clean: String = text
-        .chars()
-        .take(limit * 8)
-        .map(|c| match c {
-            // What turns the text around, then what is not seen.
-            '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' => ' ',
-            '\u{2060}'..='\u{206f}' | '\u{ad}' | '\u{34f}' | '\u{115f}'..='\u{1160}' => ' ',
-            '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{3164}' => ' ',
-            '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' => ' ',
-            '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}' => ' ',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .collect();
-    let mut line = String::new();
-    for word in clean.split_whitespace() {
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
-    }
-    if line.chars().count() > limit {
-        line = line.chars().take(limit.saturating_sub(1)).collect();
-        line.truncate(line.trim_end().len());
-        line.push('…');
-    }
-    line
 }
 
 /// An identifier (`CVE-2026-1234`, `GHSA-hwpq-rrpf-pgcq`), or nothing when it does not

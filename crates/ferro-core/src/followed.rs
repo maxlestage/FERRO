@@ -1,14 +1,16 @@
 //! A package stays with the registry it came from. When that one gives nothing of it any
 //! more, FERRO says so, why, and what can be done; it never takes another registry's
-//! package of the same name by itself.
+//! package of the same name by itself. What its registry withdrew is not here: that is said
+//! instead (`withdrawn.rs`), and a package is in one of the two only.
 
 use std::collections::BTreeSet;
 use std::fmt;
 
 use ferro_model::{Formula, InstalledPackage, PackageSpec, TapKind, parse_version};
-use ferro_registry::{Found, OFFICIAL_REGISTRY, is_registry};
+use ferro_registry::{Found, OFFICIAL_REGISTRY, RegistryError, is_registry};
 use serde::Serialize;
 
+use crate::plan::unusable;
 use crate::{Error, Ferro, InstallOptions, PlanStep, Target};
 
 /// Why nothing comes any more from the registry of an installed package.
@@ -34,15 +36,20 @@ pub struct Unfollowed {
     pub registry: String,
     #[serde(flatten)]
     pub lost: Lost,
-    /// The registries that have a package of this name.
+    /// The registries that have a package of this name for this machine.
     pub others: Vec<String>,
     /// Another one takes its place once it is unpinned.
     pub pinned: bool,
 }
 
-fn quoted(names: &[String], and: &str) -> String {
-    let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-    names.join(and)
+/// The command that installs packages of another registry, `named` as commands take them:
+/// said the same way wherever one is refused, or gets nothing any more.
+pub(crate) fn from_another(flag: &str, named: &[String], registry: &str) -> String {
+    let which = match named.len() {
+        1 => format!("the one of {registry}, which is another package"),
+        _ => format!("those of {registry}, which are other packages"),
+    };
+    format!("`ferro install {flag}{}` installs {which}", named.join(" "))
 }
 
 /// What comes first for those that are pinned.
@@ -84,12 +91,10 @@ impl fmt::Display for Unfollowed {
 
 impl Unfollowed {
     fn replacement(&self) -> Option<String> {
-        let (name, other) = (&self.name, self.others.first()?);
-        Some(format!(
-            "{}`ferro install --force {other}/{name}` would put the `{name}` of {} in its place",
-            unpin(&[self]),
-            quoted(&self.others, " or ")
-        ))
+        let other = self.others.first()?;
+        let named = [format!("{other}/{}", self.name)];
+        let another = from_another("--force ", &named, &format!("`{other}`"));
+        Some(format!("{}{another}", unpin(&[self])))
     }
 
     /// Its registry may still have it.
@@ -153,19 +158,14 @@ impl Unfollowed {
             return line;
         };
         let names: Vec<String> = names.iter().map(|name| format!("{other}/{name}")).collect();
-        format!(
-            "{line}. {}`ferro install --force {}` would put {} of `{other}` in {} place",
-            unpin(group),
-            names.join(" "),
-            if alone { "that" } else { "those" },
-            their
-        )
+        let another = from_another("--force ", &names, &format!("`{other}`"));
+        format!("{line}. {}{another}", unpin(group))
     }
 }
 
 impl Ferro {
-    /// The installed packages whose registry gives nothing of them any more. One installed
-    /// from a formula file never had any.
+    /// The installed packages whose registry gives nothing of them any more, and did not
+    /// [withdraw](Self::withdrawn) them. One installed from a formula file never had any.
     pub fn unfollowed(&self) -> Result<Vec<Unfollowed>, Error> {
         let mut all = Vec::new();
         for package in self.db.all_installed()? {
@@ -178,64 +178,110 @@ impl Ferro {
         &self,
         package: &InstalledPackage,
     ) -> Result<Option<Unfollowed>, Error> {
-        let mut having = self.having(&package.name);
-        if package.registry == "file" || having.remove(&package.registry) {
+        if self.gets_more(package) || self.withdrawal_of(package).is_some() {
             return Ok(None);
         }
-        let lost = self.lost(package)?;
-        Ok(Some(Unfollowed {
+        Ok(Some(self.without(package, self.lost(package)?)?))
+    }
+
+    /// What is said of a package that its registry gives nothing of.
+    pub(crate) fn without(
+        &self,
+        package: &InstalledPackage,
+        lost: Lost,
+    ) -> Result<Unfollowed, Error> {
+        Ok(Unfollowed {
             name: package.name.clone(),
             version: package.version.clone(),
             registry: package.registry.clone(),
             pinned: self.db.pinned(&package.name)?.is_some(),
             others: match lost {
                 Lost::Aside(_) | Lost::Unusable(_) => Vec::new(),
-                _ => having.into_iter().collect(),
+                _ => self.others(package)?,
             },
             lost,
-        }))
+        })
     }
 
-    /// The registries in use that have a package `name`.
-    fn having(&self, name: &str) -> BTreeSet<String> {
-        let all = self.registries.formulas();
-        all.filter(|(_, formula)| formula.package.name == name)
-            .map(|(registry, _)| registry.to_owned())
-            .collect()
+    /// Whether the registry of a package has something of it. One installed from a formula
+    /// file has none to follow.
+    pub(crate) fn gets_more(&self, package: &InstalledPackage) -> bool {
+        let mut all = self.registries.formulas();
+        package.registry == "file"
+            || all
+                .any(|(registry, f)| registry == package.registry && f.package.name == package.name)
+    }
+
+    /// Why nothing more comes from the registry of an installed package, and what can be done:
+    /// it was withdrawn, or is not followed any more.
+    pub(crate) fn nothing_more(&self, package: &InstalledPackage) -> Result<Option<String>, Error> {
+        if self.gets_more(package) {
+            return Ok(None);
+        }
+        if let Some(withdrawn) = self.withdrawn_package(package, false)? {
+            return Ok(Some(withdrawn.line()));
+        }
+        Ok(self.unfollowed_one(package)?.map(|u| u.to_string()))
+    }
+
+    /// The other registries that have a package of this name which can be installed here.
+    pub(crate) fn others(&self, package: &InstalledPackage) -> Result<Vec<String>, Error> {
+        let mut others = BTreeSet::new();
+        for (registry, formula) in self.registries.formulas() {
+            let build = formula.binary_for(self.platform).is_none();
+            if formula.package.name == package.name
+                && registry != package.registry
+                && unusable(formula, self.platform).is_none()
+                && self.policy_refusal(registry, formula, build)?.is_none()
+            {
+                others.insert(registry.to_owned());
+            }
+        }
+        Ok(others.into_iter().collect())
+    }
+
+    /// Why the registry of this name, one that is added, is not used: it was removed, or is
+    /// set aside. `None`: it is used.
+    pub(crate) fn unused(&self, registry: &str) -> Result<Option<Lost>, Error> {
+        let directory = self.paths.registries().join(registry);
+        let tap = self.db.tap(registry)?;
+        if tap.is_none() && std::fs::symlink_metadata(&directory).is_err() {
+            return Ok(Some(Lost::Removed));
+        }
+        if !is_registry(&directory) {
+            return Ok(Some(Lost::Aside(match tap {
+                Some(tap) if tap.kind == TapKind::Local => {
+                    format!("there is no registry in {} any more", tap.source)
+                }
+                _ => format!("its files are missing (`ferro update {registry}`)"),
+            })));
+        }
+        let mut used = self.registries.registries().into_iter();
+        if used.any(|(known, _)| known == registry) {
+            return Ok(None);
+        }
+        // Said when the registries were read.
+        let mut warnings = self.registries.warnings().iter();
+        let start = format!("registry `{registry}` is not used: ");
+        let why = warnings.find_map(|warning| warning.strip_prefix(&start));
+        let why = why.unwrap_or("it could not be read").to_owned();
+        Ok(Some(Lost::Aside(why)))
     }
 
     /// Why the registry of a package does not have what is looked for in it.
-    fn lost(&self, package: &InstalledPackage) -> Result<Lost, Error> {
+    pub(crate) fn lost(&self, package: &InstalledPackage) -> Result<Lost, Error> {
         let (name, registry) = (&package.name, &package.registry);
         if registry == OFFICIAL_REGISTRY {
             return Ok(self
                 .official_aside(name)
                 .map_or(Lost::NotOffered, Lost::Unusable));
         }
-        let directory = self.paths.registries().join(registry);
-        let tap = self.db.tap(registry)?;
-        if tap.is_none() && std::fs::symlink_metadata(&directory).is_err() {
-            return Ok(Lost::Removed);
-        }
-        if !is_registry(&directory) {
-            return Ok(Lost::Aside(match tap {
-                Some(tap) if tap.kind == TapKind::Local => {
-                    format!("there is no registry in {} any more", tap.source)
-                }
-                _ => format!("its files are missing (`ferro update {registry}`)"),
-            }));
+        if let Some(lost) = self.unused(registry)? {
+            return Ok(lost);
         }
         let mut warnings = self.registries.warnings().iter();
-        let mut used = self.registries.registries().into_iter();
-        if !used.any(|(known, _)| known == registry) {
-            // Said when the registries were read.
-            let start = format!("registry `{registry}` is not used: ");
-            let why = warnings.find_map(|warning| warning.strip_prefix(&start));
-            return Ok(Lost::Aside(
-                why.unwrap_or("it could not be read").to_owned(),
-            ));
-        }
         // One that is left out alone.
+        let directory = self.paths.registries().join(registry);
         let place = directory.join("formulas").join(name).display().to_string();
         let left_out = [
             format!("{place}/"),
@@ -252,53 +298,44 @@ impl Ferro {
         )
     }
 
-    /// The formula a user asks for: of an installed package, the one of the registry it
-    /// came from, unless another is named. `command`: the one that takes it from another
-    /// registry.
+    /// The formula a user asks for ([`find`](Self::find)), to put it beside the version that
+    /// is installed. `command`: the one that takes it from another registry, when only that
+    /// one has the version asked for.
     pub(crate) fn find_its(
         &self,
         spec: &PackageSpec,
         command: &'static str,
     ) -> Result<Found, Error> {
-        let installed = self.db.installed(spec.name.as_str())?;
-        let Some(package) = installed.filter(|p| spec.registry.is_none() && p.registry != "file")
-        else {
-            return Ok(self.registries.find(spec)?);
-        };
-        if let Some(unfollowed) = self.unfollowed_one(&package)? {
-            return Err(Error::NoLongerOffered(Box::new(unfollowed)));
-        }
-        let its = PackageSpec {
-            registry: Some(package.registry.clone()),
-            ..spec.clone()
-        };
-        let error = match self.registries.find(&its) {
+        let error = match self.find(spec) {
             Ok(found) => return Ok(found),
-            Err(error) => error,
+            Err(error) => self.withdrawn_beside(spec, error),
         };
-        let Some(version) = &spec.version else {
-            return Err(error.into());
-        };
-        let mut others = self.registries.formulas().filter(|(_, formula)| {
-            formula.package.name == package.name
-                && parse_version(&formula.package.version).is_ok_and(|v| version.matches(&v))
-        });
-        Err(match others.next() {
-            Some((other, _)) => Error::Elsewhere {
-                name: package.name,
-                registry: package.registry,
-                version: version.to_string(),
-                other: other.to_owned(),
-                command,
-            },
-            None => error.into(),
-        })
+        let installed = self.db.installed(spec.name.as_str())?;
+        if let Some(package) = installed.filter(|p| spec.registry.is_none() && p.registry != "file")
+            && let Error::Registry(RegistryError::NoSuchVersion { .. }) = &error
+            && let Some(version) = &spec.version
+        {
+            let there = |other: &String| {
+                let what = format!("{other}/{}@{version}", spec.name);
+                *other != package.registry && self.plan_side_by_side(&what).is_ok()
+            };
+            if let Some(other) = self.registries.offering(spec).into_iter().find(there) {
+                return Err(Error::Elsewhere {
+                    name: package.name,
+                    registry: package.registry,
+                    version: version.to_string(),
+                    other,
+                    command,
+                });
+            }
+        }
+        Err(error)
     }
-
     /// To install a package again: the formula FERRO kept of the installed version, when
     /// what is `offered` has none that answers `spec`, or when it came from a formula file.
     /// The package was accepted with it from a registry; one that is not used now, or that
-    /// signatures are required of, is not got round this way.
+    /// signatures are required of, is not got round this way, nor is a withdrawal. A registry
+    /// has no say about what came from a file.
     pub(crate) fn kept_formula(
         &self,
         spec: &PackageSpec,
@@ -325,6 +362,20 @@ impl Ferro {
         }
         if offered()?.iter().any(|(_, f)| answers(&f.package.version)) {
             return Ok(None);
+        }
+        // Asked for by its version, or with nothing else offered, it was refused before; one
+        // that is pinned at it is not.
+        if answers(&package.version)
+            && let Some(withdrawn) = self.withdrawn_package(&package, false)?
+        {
+            return Err(Error::Policy {
+                name: package.name,
+                reason: format!(
+                    "{}. {}",
+                    withdrawn.withdrawal.told(&withdrawn.registry),
+                    withdrawn.remedy
+                ),
+            });
         }
         let unfollowed = self.unfollowed_one(&package)?;
         if let Some(lost) = &unfollowed
@@ -414,23 +465,20 @@ impl Ferro {
     }
 
     /// What a formula needs and cannot have: an installed package that is too old for it,
-    /// and that gets nothing newer.
+    /// and that gets nothing newer, with the reason.
     pub(crate) fn out_of_reach(
         &self,
         formula: &Formula,
-    ) -> Result<Option<(String, Unfollowed)>, Error> {
+    ) -> Result<Option<(String, InstalledPackage)>, Error> {
         for text in &formula.dependencies.packages {
             let Ok(wanted) = ferro_model::Dependency::parse(text) else {
                 continue;
             };
             if let Some(package) = self.db.installed(wanted.name.as_str())?
                 && !parse_version(&package.version).is_ok_and(|v| wanted.accepts(&v))
-                && let Some(unfollowed) = self.unfollowed_one(&package)?
+                && let Some(why) = self.nothing_more(&package)?
             {
-                return Ok(Some((
-                    format!("it needs {text}, and {unfollowed}"),
-                    unfollowed,
-                )));
+                return Ok(Some((format!("it needs {text}, and {why}"), package)));
             }
         }
         Ok(None)

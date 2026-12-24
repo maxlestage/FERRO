@@ -216,10 +216,12 @@ impl Ferro {
         }
         let aside = impact.held.iter().filter(|held| !held.pinned);
         notes.extend(aside.map(ToString::to_string));
+        notes.extend(plan.withdrawn.iter().map(crate::WithdrawnPackage::line));
         notes.extend(crate::Unfollowed::lines(&plan.unfollowed));
         for (name, version) in &plan.held {
             notes.push(format!("{name} is pinned at {version}: left as it is"));
         }
+        notes.extend(plan.notes.iter().cloned());
         for dependency in &plan.missing_dependencies {
             notes.push(format!(
                 "{dependency} is needed but not installed (--no-dependencies)"

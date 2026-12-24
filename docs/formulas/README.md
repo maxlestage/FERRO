@@ -63,7 +63,8 @@ A formula needs at least one `[[binary]]` or a `[source]` with a `[build]`. FERR
 installs the binary of your platform when there is one, and builds from source
 otherwise (or with `ferro install --build-from-source`), after showing you the
 commands and asking you to accept them: see [Builds from source](#builds-from-source).
-`test.commands` is read, not run.
+Installing runs none of `test.commands`: only `ferro verify --run`, `ferro formula check --run`
+and `ferro formula bump --run` do, isolated.
 
 ### Versions
 
@@ -287,9 +288,15 @@ A formula is refused, with every problem listed, when:
 
 ```sh
 ferro formula new tool --version 1.4.0      # tool.toml, every section to fill in
+ferro formula new tool --output my-registry/formulas/tool/tool.toml   # in a registry, made if needed
 ferro formula digest https://example.org/tool-1.4.0-x86_64-linux.tar.gz
 ferro formula check tool.toml                # problems, and what each platform gets
+ferro formula check tool.toml --run          # also downloaded, installed aside and tried
 ```
+
+`--run` needs test commands: `[test]` with `commands = ["tool --version"]`. A command starts
+with a command of the package, and is given to `/bin/sh` as it is written. It has no network, an
+empty home and 60 seconds ([in detail](../commands/README.md#is-a-registry-ready-to-be-published)).
 
 ## Using your own formulas
 
@@ -317,7 +324,92 @@ FERRO asks you to choose: `ferro install community/tool`.
 [delegates](#delegations) packages is used without the formulas that are in the directory of
 another package, and `ferro formula check` refuses them; in the other registries they are
 used, and `check` points them out. Files in other places than
-`formulas/<package>/<file>.toml` are not read.
+`formulas/<package>/<file>.toml` and `formulas/<package>/<version>.withdrawn` are not read.
+
+Before you publish it, one command says whether it can be:
+
+```sh
+ferro formula check ~/my-formulas --run
+```
+
+From nothing to a published registry, and what comes after:
+
+```sh
+ferro formula new tool --output my-registry/formulas/tool/tool.toml   # then fill it in
+ferro formula check my-registry --run            # can it be published?
+ferro tap sign my-registry --key signing.key     # once `ferro key generate signing.key` made the key
+ferro formula bump my-registry --run             # new releases: then check, and sign again
+ferro tap withdraw my-registry tool@1.1.0 --severity dangerous --instead 1.1.1 --reason "…"   # then sign again
+```
+
+`bump` needs `package.repository`. In a file named after its version (`tool-1.1.0.toml`), the
+new release is written beside, and the older one can still be installed; `tool.toml` is written
+again, and has only the latest.
+
+Its packages may need others of the same registry, or official ones. Needing those of a third
+registry works only for people who added it too
+([how to check it](../commands/README.md#is-a-registry-ready-to-be-published)).
+
+### Rules of a registry
+
+A file `registry.toml` at the root of a registry says how it is maintained. `ferro formula
+check` reads it; those who install from the registry do not need it.
+
+```toml
+rules = "strict"    # every formula follows the rules of the official registry
+
+[hosts]             # the packages whose vendor publishes on a host of its own, and that host
+node = "nodejs.org"
+```
+
+The strict rules are those of `ferro formula check --strict`: the four platforms, a licence, a
+homepage, a `package.repository` that the artifacts come from (or the host given in
+`[hosts]`), and a test command. A file that cannot be read, or that asks for rules FERRO does
+not know, is a problem.
+
+## Withdrawn versions
+
+`ferro tap withdraw` writes `formulas/<package>/<version>.withdrawn` in place of the formula
+([what it does](../commands/README.md#withdrawn-versions)):
+
+```toml
+# formulas/tool/1.1.0.withdrawn
+schema = 1
+name = "tool"
+version = "1.1.0"          # "*", in all.withdrawn: the whole package
+date = "2026-12-23"
+severity = "dangerous"     # or "broken"
+reason = "sends the environment to its author"
+instead = "1.1.1"          # optional: a version of this package that the registry has
+artifacts = ["<SHA-256>"]  # what the formula gave, to know it from something else later
+```
+
+`all.withdrawn` has them by version, in a table:
+
+```toml
+[versions]
+"1.1.0" = ["<SHA-256>"]
+"1.1.1" = ["<SHA-256>"]
+```
+
+There is one file per version, named as the formula wrote it: `ferro tap withdraw` puts it in
+place of any other about the same version (`1.1` and `1.1.0`), and keeps the digests that an
+earlier one had. When it withdraws the version that another withdrawal advised, that advice
+becomes the new one, or goes.
+
+It is signed as formulas are, by whoever signs those of its package, and in a registry that
+[delegates](#delegations) packages it is used only in the directory of its package. When a
+formula of that version is there as well, the withdrawal wins; `tap sign` and `formula check`
+refuse the two together, a reason that is too long, has an address, quotes or characters that are not seen, and an
+`instead` that the registry does not have. When it is read, whoever signed it, the reason is
+cleaned the same way and such an `instead` is left out. Fields that are not known are
+ignored, a severity that is not known counts as `dangerous`, and a file that cannot be read
+is pointed out without keeping the registry from being used.
+
+FERRO 0.44 and earlier do not read these files, and say nothing of them: for them the version
+is gone, without a reason. In the official catalog, FERRO 0.40.1 to 0.43 can even install it
+still: when all that the catalog has left of the package needs a newer FERRO, they use the
+formula they embed, which may be the withdrawn one.
 
 ## Signed registries
 
@@ -343,8 +435,8 @@ links are refused. Files outside `formulas/` (a README, the CI) are not covered.
 version goes from 1 to 9223372036854775807; another one is refused.
 
 `tap sign` and `tap delegate`, `--add` included, first read the formulas about to be
-signed. They list all that is wrong and write nothing when a formula is not valid, has the
-version of another one of the same package or, in a registry that delegates packages, is
+signed, and the withdrawals. They list all that is wrong and write nothing when a formula is
+not valid, has the version of another one of the same package or, in a registry that delegates packages, is
 not in the directory of its name. Without a delegation, the last case is a warning.
 
 Since each formula carries the SHA-256 of its artifacts, the signature covers the

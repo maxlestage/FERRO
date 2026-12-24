@@ -125,6 +125,10 @@ pub enum Error {
     )]
     NoIsolation { reason: String },
     #[error(
+        "nothing was run: test commands are programs of others, run without network and without anything of yours, and FERRO cannot isolate them here: {reason}. To run them with your rights all the same: --allow-no-isolation"
+    )]
+    TestsNotIsolated { reason: String },
+    #[error(
         "{name} has no build attestation FERRO can verify ({reason}), and security.attestations is `required`"
     )]
     NotAttested { name: String, reason: String },
@@ -190,6 +194,24 @@ pub enum Error {
     PolicyFile { origin: String, problem: String },
     #[error("{0}")]
     ServiceRefused(String),
+    #[error("cannot withdraw anything in {directory}: {problem}")]
+    Withdraw {
+        directory: String,
+        problem: ferro_registry::TrustError,
+    },
+    #[error("{name} {version} cannot be the active version: {reason}")]
+    Withdrawn {
+        name: String,
+        version: String,
+        reason: String,
+    },
+    #[error("`{name} = \"{want}\"` is not written in {file}: {reason}")]
+    NotWritten {
+        name: String,
+        want: String,
+        file: String,
+        reason: String,
+    },
     #[error("{name} cannot be installed: {reason}")]
     Policy { name: String, reason: String },
     #[error("`{0}` is not a host name (e.g. github.com)")]
@@ -204,6 +226,8 @@ pub enum Error {
     TapReserved(String),
     #[error("there is no registry named `{0}` (see `ferro tap list`)")]
     UnknownTap(String),
+    #[error("registry `{name}` is not used: {why}")]
+    TapAside { name: String, why: String },
     #[error("the official registry is part of FERRO: it cannot be removed")]
     OfficialTap,
     #[error("{origin} is not a FERRO registry: it has no `formulas/` directory")]
@@ -220,7 +244,7 @@ pub enum Error {
     NoLongerOffered(Box<crate::Unfollowed>),
     /// A `ferro.toml`, `ferro use`, `--side-by-side`: the version is in another registry.
     #[error(
-        "`{name}` was installed from the registry `{registry}`, which has no version `{version}`; `{other}` has one: `{command} {other}/{name}@{version}`"
+        "`{name}` was installed from the registry `{registry}`, which has no version `{version}`. `{command} {other}/{name}@{version}` installs the one of `{other}`, which is another package"
     )]
     Elsewhere {
         name: String,

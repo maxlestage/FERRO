@@ -239,23 +239,30 @@ fn a_formula_file_installs_like_a_registry_package() {
     assert!(matches!(ferro.info(&target), Err(Error::Formula(_))));
 }
 
+/// The names of some official packages, that have a binary for this machine and need no
+/// other: any of them can be withdrawn one day.
+fn official(count: usize, here: Platform) -> Vec<String> {
+    let set = ferro_registry::RegistrySet::official();
+    let alone = set
+        .formulas()
+        .filter(|(_, f)| f.dependencies.packages.is_empty() && f.binary_for(here).is_some());
+    let names = alone.map(|(_, formula)| formula.package.name.clone());
+    names.take(count).collect()
+}
+
 #[test]
 fn the_official_registry_is_known_out_of_the_box() {
     let world = World::new();
     let ferro = world.ferro();
-    let info = ferro.info(&Target::parse("ripgrep").unwrap()).unwrap();
+    let names = official(4, ferro.platform());
+    let info = ferro.info(&Target::parse(&names[0]).unwrap()).unwrap();
     assert_eq!(info.registry, "official");
     assert_eq!(info.platform, ferro.platform());
-    assert!(
-        info.binary
-            .unwrap()
-            .url
-            .starts_with("https://github.com/BurntSushi/ripgrep/")
-    );
+    assert!(info.binary.unwrap().url.starts_with("https://"));
     // Planned without touching the network.
     let plan = ferro
         .plan_install(
-            &targets(&["ripgrep", "fd", "bat", "jq"]),
+            &targets(&names.iter().map(String::as_str).collect::<Vec<_>>()),
             InstallOptions::default(),
         )
         .unwrap();
@@ -384,9 +391,15 @@ fn the_doctor_finds_what_is_broken() {
 fn search_finds_packages_and_tells_which_are_installed() {
     let world = World::new();
     world.publish("grepper", "1.0.0", &[]);
+    world.publish("mygrep", "1.0.0", &[]);
+    let pager = world.publish("pager", "1.0.0", &[]);
+    let text = std::fs::read_to_string(&pager).unwrap();
+    let text = text.replace("The pager tool", "For diff and grep output");
+    std::fs::write(&pager, text).unwrap();
     let mut ferro = world.ferro();
     install(&mut ferro, &["grepper"], InstallOptions::default()).unwrap();
-    let results = ferro.search("grep", None).unwrap();
+    let mut results = ferro.search("grep", None).unwrap();
+    results.retain(|r| r.found.registry == "test");
     let found: Vec<(&str, Option<&str>)> = results
         .iter()
         .map(|r| {
@@ -396,14 +409,13 @@ fn search_finds_packages_and_tells_which_are_installed() {
             )
         })
         .collect();
-    // Names first, then descriptions (delta: "… for git, diff and grep output").
+    // Names first, then descriptions.
     assert_eq!(
         found,
         [
             ("grepper", Some("1.0.0")),
-            ("ast-grep", None),
-            ("ripgrep", None),
-            ("delta", None)
+            ("mygrep", None),
+            ("pager", None)
         ]
     );
     assert!(ferro.search("zzz", None).unwrap().is_empty());
@@ -2537,12 +2549,12 @@ fn an_audit_finds_what_its_signed_registry_does_not_offer() {
     let or = ", or published in the directory of another package, maybe by a key that does not sign for `other` (FERRO 0.40.0 and earlier did not check)";
     let gone = |or: &str| {
         format!(
-            "its registry `mine` no longer has this package: withdrawn{or}: `ferro uninstall other` removes it"
+            "its registry `mine` no longer has this package: removed{or}: `ferro uninstall other` removes it"
         )
     };
     let older = |or: &str| {
         format!(
-            "its registry `mine` no longer has this version, and none after it: withdrawn{or}: `ferro install --force mine/other` puts back the latest it has"
+            "its registry `mine` no longer has this version, and none after it: removed{or}: `ferro install --force mine/other` puts back the latest it has"
         )
     };
     let another = |or: &str| {
@@ -2592,7 +2604,10 @@ fn an_audit_finds_what_its_signed_registry_does_not_offer() {
     };
     assert_eq!(note("other"), Some(only_later("")));
     world.ferro().pin("other").unwrap();
-    assert_eq!(note("other"), Some(only_later("`ferro unpin other` then ")));
+    assert_eq!(
+        note("other"),
+        Some(only_later("`ferro unpin other`, then "))
+    );
     world.ferro().unpin("other").unwrap();
     assert_eq!(note("tool"), None);
 

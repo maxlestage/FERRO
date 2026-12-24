@@ -340,6 +340,10 @@ fn summary(
     let (partial, left) = partial.fold((0, 0), |(packages, left), p| {
         (packages + 1, left + p.not_compared + p.unreadable)
     });
+    let count = |n: usize| match n {
+        1 => "1 vulnerability".to_owned(),
+        n => format!("{n} vulnerabilities"),
+    };
     let mut line = match (checked, vulnerable) {
         (0, _) => "No package could be checked.".to_owned(),
         (_, 0) if partial > 0 => {
@@ -350,12 +354,14 @@ fn summary(
         }
         (_, 0) => format!("{checked} package(s) checked: no vulnerability known."),
         _ => format!(
-            "{checked} package(s) checked: {known} vulnerabilities known, in {vulnerable} of them."
+            "{checked} package(s) checked: {} known, in {vulnerable} of them.",
+            count(known)
         ),
     };
     if partial > 0 {
         line.push_str(&format!(
-            " {partial} checked in part: {left} vulnerabilities they may have or not."
+            " {partial} checked in part: {} they may have or not.",
+            count(left)
         ));
     }
     if skipped > 0 && checked > 0 {

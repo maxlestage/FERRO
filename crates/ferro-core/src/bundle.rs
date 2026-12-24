@@ -247,6 +247,17 @@ impl Ferro {
         Ok(diff)
     }
 
+    /// The formula kept with an installed package, when it is what `wanted` asks for.
+    fn as_in_the_bundle(&self, wanted: &BundlePackage) -> Result<Option<Formula>, Error> {
+        let installed = self.db.installed(&wanted.name)?;
+        let same =
+            installed.filter(|p| (&p.registry, &p.version) == (&wanted.registry, &wanted.version));
+        let formula = same
+            .and_then(|package| package.formula)
+            .and_then(|text| ferro_formula::parse(&text, &wanted.name).ok());
+        Ok(formula.filter(|formula| formula_digest(formula) == wanted.formula_sha256))
+    }
+
     /// The formulas a bundle names, each checked against its digest.
     fn bundle_formulas(
         &self,
@@ -254,6 +265,12 @@ impl Ferro {
     ) -> Result<HashMap<String, Vec<(String, Formula)>>, Error> {
         let mut fixed = HashMap::new();
         for package in &bundle.packages {
+            // What is there already is not looked for: withdrawn since or not, it stays.
+            if let Some(formula) = self.as_in_the_bundle(package)? {
+                let formula = vec![(package.registry.clone(), formula)];
+                fixed.insert(package.name.clone(), formula);
+                continue;
+            }
             let changed = |problem: String| Error::BundleChanged {
                 name: package.name.clone(),
                 version: package.version.clone(),
@@ -271,6 +288,15 @@ impl Ferro {
                     })
                     .map(|(_, formula)| formula.clone())
                     .ok_or_else(|| {
+                        let (name, version) = (&package.name, &package.version);
+                        if let Some(reason) =
+                            self.withdrawal_refusal(&package.registry, name, version)
+                        {
+                            return Error::Policy {
+                                name: name.clone(),
+                                reason,
+                            };
+                        }
                         changed(format!(
                             "registry `{}` has no such version (`ferro update {}`?)",
                             package.registry, package.registry
@@ -308,27 +334,43 @@ impl Ferro {
 
     fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
         for wanted in &bundle.taps {
-            match self.db.tap(&wanted.name)? {
-                Some(tap)
-                    if tap.source == wanted.source
-                        && (wanted.key.is_none() || tap.key == wanted.key) => {}
-                Some(tap) => {
-                    return Err(Error::Bundle {
-                        origin: wanted.name.clone(),
-                        problem: format!(
-                            "a registry of this name exists with another source or key ({}): remove or rename it first",
-                            tap.source
-                        ),
-                    });
-                }
-                None if wanted.name == OFFICIAL_REGISTRY => {}
-                None => {
-                    self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
-                    synced.taps_added.push(wanted.name.clone());
-                }
+            if self.lacks_tap(wanted)? {
+                self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
+                synced.taps_added.push(wanted.name.clone());
             }
         }
         Ok(())
+    }
+
+    /// Whether the registry `wanted` is to be added; an error when another has its name.
+    fn lacks_tap(&self, wanted: &BundleTap) -> Result<bool, Error> {
+        match self.db.tap(&wanted.name)? {
+            Some(tap)
+                if tap.source == wanted.source
+                    && (wanted.key.is_none() || tap.key == wanted.key) =>
+            {
+                Ok(false)
+            }
+            Some(tap) => Err(Error::Bundle {
+                origin: wanted.name.clone(),
+                problem: format!(
+                    "a registry of this name exists with another source or key ({}): remove or rename it first",
+                    tap.source
+                ),
+            }),
+            None => Ok(wanted.name != OFFICIAL_REGISTRY),
+        }
+    }
+
+    /// The registries of `bundle` that are not here, and would be added.
+    pub fn bundle_taps_missing(&self, bundle: &Bundle) -> Result<Vec<String>, Error> {
+        let mut missing = Vec::new();
+        for wanted in &bundle.taps {
+            if self.lacks_tap(wanted)? {
+                missing.push(wanted.name.clone());
+            }
+        }
+        Ok(missing)
     }
 
     /// What importing `bundle` installs: its packages at their exact versions. The

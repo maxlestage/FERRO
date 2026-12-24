@@ -295,17 +295,61 @@ fn a_name_is_ours_first_then_homebrew_s() {
     let mut world = World::new();
     world.publish("both", "1.0", &[]);
     world.publish("theirs", "1.0", &[]);
-    world.publish("node@24", "24.1", &[]);
+    world.publish("lang@24", "24.1", &[]);
     let registries = Paths::at(world.root()).registries();
     publish_tool(&world.server, &registries, "test", "both", "2.0.0", &[]);
-    let mut ferro = world.ferro();
+    let ferro = world.ferro();
     let takes = |ferro: &Ferro, name: &str| ferro.brew_takes(name).unwrap();
     assert_eq!(takes(&ferro, "both"), None);
     assert_eq!(takes(&ferro, "homebrew/both").as_deref(), Some("both"));
     assert_eq!(takes(&ferro, "theirs").as_deref(), Some("theirs"));
-    assert_eq!(takes(&ferro, "node@24").as_deref(), Some("node@24"));
+    assert_eq!(takes(&ferro, "lang@24").as_deref(), Some("lang@24"));
     assert_eq!(takes(&ferro, "neither"), None);
     assert_eq!(takes(&ferro, "test/both"), None);
+
+    // Withdrawn by a registry that was added: it has no say about Homebrew's package,
+    // which is taken, and this is told.
+    let request = WithdrawalRequest {
+        name: "both",
+        version: None,
+        severity: WithdrawalSeverity::Dangerous,
+        reason: "it harms",
+        instead: None,
+    };
+    let test = registries.join("test");
+    withdraw_version(&test, &request).unwrap();
+    let mut ferro = {
+        drop(ferro);
+        world.ferro()
+    };
+    assert_eq!(takes(&ferro, "both").as_deref(), Some("both"));
+    let told = ferro.withdrawn_elsewhere("both", "homebrew");
+    assert!(
+        told.len() == 1 && told[0].contains("registry `test` withdrew its own both"),
+        "{told:?}"
+    );
+    assert!(told[0].contains("The one of `homebrew` is another package"));
+    // A dependency is not looked for there: the command that installs it is given.
+    publish_tool(
+        &world.server,
+        &registries,
+        "test",
+        "app",
+        "1.0.0",
+        &["both"],
+    );
+    let app = [crate::Target::parse("app").unwrap()];
+    let refused = {
+        drop(ferro);
+        ferro = world.ferro();
+        ferro.plan_install(&app, crate::InstallOptions::default())
+    };
+    let refused = refused.unwrap_err().to_string();
+    assert!(
+        refused.contains("`ferro install homebrew/both` installs the one of Homebrew"),
+        "{refused}"
+    );
+    assert_eq!(takes(&ferro, "homebrew/both").as_deref(), Some("both"));
 
     // Once installed from Homebrew, it stays Homebrew's.
     install(&mut ferro, &["both"], Mode::Install).unwrap();

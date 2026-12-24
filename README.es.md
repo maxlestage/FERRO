@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.44.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.45.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
@@ -82,7 +82,7 @@ Installing ripgrep...
 | **Habla JSON** | `--json` en cada comando; `completions` para bash, zsh, fish, elvish y PowerShell |
 | **Tiene una interfaz** | `ui`: paquetes instalados y disponibles, actualizaciones y servicios, en la terminal |
 | **Ejecuta servicios** | `services start`, `stop`, `list`: paquetes en segundo plano, mediante systemd (Linux) o launchd (macOS), para el usuario |
-| **Ayuda a escribir fórmulas** | `formula new`, `formula digest`, `formula check` |
+| **Ayuda a escribir fórmulas** | `formula new`, `formula digest`; `formula check --run` dice si un registro se puede publicar: archivos, SHA-256, comandos y procesador comprobados para las cuatro plataformas, comandos de prueba ejecutados aislados; `formula bump` actualiza una carpeta entera; `tap withdraw` retira una versión defectuosa o peligrosa, y dice a quienes la tienen qué comando ejecutar |
 
 Plataformas: macOS (Apple Silicon e Intel) y Linux (x86_64 y ARM64).
 

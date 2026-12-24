@@ -38,6 +38,8 @@ pub struct PackageCheck {
     /// What deserves attention: trust, provenance, quarantine.
     pub notes: Vec<String>,
     pub quarantined: bool,
+    /// Its registry withdrew this version: it is not installed again (a note says it).
+    pub withdrawn: bool,
     pub provenance: Provenance,
 }
 
@@ -107,7 +109,9 @@ impl Ferro {
                 .into_iter()
                 .map(|f| (f.path, f.digest))
                 .collect();
-            let present: BTreeMap<String, String> = if directory.is_dir() {
+            // The audit just read every file: only to say what became of some.
+            let some = !audit.changed.is_empty() || !audit.added.is_empty();
+            let present: BTreeMap<String, String> = if some && directory.is_dir() {
                 ferro_security::digest_tree(&directory)
                     .map_err(ferro_installer::InstallError::from)?
                     .into_iter()
@@ -230,8 +234,10 @@ impl Ferro {
                 for dependency in &kept.dependencies {
                     if !names_installed.contains(&dependency.as_str()) {
                         incomplete = true;
+                        let how = self.not_to_be_had(dependency);
+                        let how = how.unwrap_or_else(|| format!("`ferro install {dependency}`"));
                         notes.push(format!(
-                            "{}, kept beside it, needs {dependency}, which is not installed: `ferro install {dependency}`",
+                            "{}, kept beside it, needs {dependency}, which is not installed: {how}",
                             kept_id(&kept)
                         ));
                     }
@@ -252,6 +258,7 @@ impl Ferro {
                 issues,
                 notes,
                 quarantined: quarantine.is_some(),
+                withdrawn: self.withdrawal_of(package).is_some(),
                 provenance: audit.provenance,
             });
         }

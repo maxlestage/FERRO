@@ -1,5 +1,6 @@
 //! The official catalog as it is published between two versions of FERRO: an archive
-//! signed by FERRO's CI, which holds `catalog.toml` and `formulas/<package>/*.toml`.
+//! signed by FERRO's CI, which holds `catalog.toml` and `formulas/<package>/*.toml`, with the
+//! versions [withdrawn](crate::withdrawn).
 //! Whether it can be trusted is not decided here: this reads what a trusted one says.
 //!
 //! It may come from a later FERRO. Its header ignores what it does not know, and says
@@ -12,7 +13,7 @@ use std::path::Path;
 use ferro_model::{Formula, format_date, parse_date};
 use serde::{Deserialize, Serialize};
 
-use crate::OFFICIAL;
+use crate::{OFFICIAL, Withdrawal};
 
 /// The file that says what the archive is.
 pub const HEADER: &str = "catalog.toml";
@@ -56,12 +57,11 @@ pub struct Catalog {
     pub header: Header,
     /// The formulas, by the directory they are in: the package they are of.
     packages: BTreeMap<String, Vec<(String, Vec<u8>)>>,
-    /// The packages with a version that was withdrawn (`formulas/<package>/*.withdrawn`,
-    /// which only a later FERRO reads). It can be the one embedded.
-    withdrawn: BTreeSet<String>,
+    /// The withdrawals: package, file, content.
+    withdrawn: Vec<(String, String, Vec<u8>)>,
 }
 
-/// A formula of the published catalog that this FERRO cannot read.
+/// A formula, or a withdrawal, of the published catalog that this FERRO cannot read.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Unreadable {
     pub package: String,
@@ -76,7 +76,7 @@ impl Catalog {
         let invalid = |problem: String| CatalogError::NotACatalog(problem);
         let mut header = None;
         let mut packages: BTreeMap<String, Vec<_>> = BTreeMap::new();
-        let mut withdrawn = BTreeSet::new();
+        let mut withdrawn = Vec::new();
         for (name, content) in files {
             let name = name.strip_prefix("./").unwrap_or(&name);
             let parts: Vec<&str> = name.split('/').collect();
@@ -86,8 +86,8 @@ impl Catalog {
                     let formulas = packages.entry((*package).to_owned()).or_default();
                     formulas.push(((*file).to_owned(), content));
                 }
-                ["formulas", package, file] if file.ends_with(".withdrawn") => {
-                    withdrawn.insert((*package).to_owned());
+                ["formulas", package, file] if crate::is_withdrawal(name) => {
+                    withdrawn.push(((*package).to_owned(), (*file).to_owned(), content));
                 }
                 _ => {}
             }
@@ -126,38 +126,64 @@ impl Catalog {
         })
     }
 
-    /// Its formulas, and those that this FERRO cannot read. A package none of whose
-    /// formulas can be read has the ones embedded in FERRO, unless a version of it was
-    /// withdrawn.
-    pub fn formulas(&self) -> (Vec<Formula>, Vec<Unreadable>) {
-        let mut formulas = Vec::new();
+    /// Its formulas, what it withdraws, and what this FERRO cannot read. A package none of
+    /// whose formulas can be read has the ones embedded in FERRO, unless what was withdrawn
+    /// of it cannot be read either: they may be it.
+    pub fn contents(&self) -> (Vec<Formula>, Vec<Withdrawal>, Vec<Unreadable>) {
+        self.contents_over(embedded)
+    }
+
+    fn contents_over(
+        &self,
+        embedded: impl Fn(&str) -> Vec<Formula>,
+    ) -> (Vec<Formula>, Vec<Withdrawal>, Vec<Unreadable>) {
         let mut unreadable = Vec::new();
+        let mut withdrawals = Vec::new();
+        let mut unknown = BTreeSet::new();
+        for (package, file, content) in &self.withdrawn {
+            match read_withdrawal(package, file, content) {
+                Ok(withdrawal) => withdrawals.push(withdrawal),
+                Err(problem) => {
+                    unknown.insert(package);
+                    unreadable.push(Unreadable {
+                        package: package.clone(),
+                        used: None,
+                        problem,
+                    });
+                }
+            }
+        }
+        let mut formulas = Vec::new();
         for (package, files) in &self.packages {
-            let mut problems = Vec::new();
             let mut readable = Vec::new();
             for (file, content) in files {
                 match read_formula(package, file, content) {
                     Ok(formula) => readable.push(formula),
-                    Err(problem) => problems.push(problem),
+                    Err(problem) => unreadable.push(Unreadable {
+                        package: package.clone(),
+                        used: None,
+                        problem,
+                    }),
                 }
             }
-            if readable.is_empty() && !self.withdrawn.contains(package) {
+            if readable.is_empty() && !unknown.contains(package) {
                 readable = embedded(package);
             }
-            let version = |formula: &Formula| {
-                ferro_model::parse_version(&formula.package.version)
-                    .ok()
-                    .map(|version| (version, formula.package.version.clone()))
-            };
-            let used = readable.iter().filter_map(version).max();
-            unreadable.extend(problems.into_iter().map(|problem| Unreadable {
-                package: package.clone(),
-                used: used.as_ref().map(|(_, text)| text.clone()),
-                problem,
-            }));
             formulas.extend(readable);
         }
-        (formulas, unreadable)
+        crate::withdrawn::apply(&mut formulas, &mut withdrawals);
+        // What is used in the place of the others: what is withdrawn is not.
+        for left in &mut unreadable {
+            left.problem = ferro_security::printable(&left.problem, 2_000);
+            left.package = ferro_security::printable(&left.package, 200);
+            let versions = formulas.iter().map(|f| &f.package);
+            left.used = versions
+                .filter(|package| package.name == left.package)
+                .max_by_key(|package| ferro_model::parse_version(&package.version).ok())
+                .map(|package| package.version.clone());
+        }
+        unreadable.sort_by(|a, b| a.package.cmp(&b.package));
+        (formulas, withdrawals, unreadable)
     }
 }
 
@@ -167,11 +193,25 @@ fn read_formula(package: &str, file: &str, content: &[u8]) -> Result<Formula, St
     let origin = format!("official/{package}/{file}");
     let text = std::str::from_utf8(content).map_err(|e| format!("{origin}: {e}"))?;
     let formula = ferro_formula::parse(text, &origin).map_err(|e| e.to_string())?;
-    match crate::in_its_place(Path::new(&origin), &formula) {
+    match crate::in_its_place(Path::new(&origin), &formula.package.name) {
         Ok(()) => Ok(formula),
         Err(_) => Err(format!(
             "{origin} is the formula of `{}`: not used",
             formula.package.name
+        )),
+    }
+}
+
+/// One withdrawal, found in the directory of `package`: it is about no other one.
+fn read_withdrawal(package: &str, file: &str, content: &[u8]) -> Result<Withdrawal, String> {
+    let origin = format!("official/{package}/{file}");
+    let text = std::str::from_utf8(content).map_err(|e| format!("{origin}: {e}"))?;
+    let withdrawal = Withdrawal::read(text).map_err(|e| format!("{origin}: {e}"))?;
+    match crate::in_its_place(Path::new(&origin), &withdrawal.name) {
+        Ok(()) => Ok(withdrawal),
+        Err(_) => Err(format!(
+            "{origin} withdraws `{}`: not used",
+            withdrawal.name
         )),
     }
 }
@@ -199,13 +239,45 @@ mod tests {
         (HEADER.to_owned(), text.into_bytes())
     }
 
+    /// A registry made up: what the official one has is not the matter here, and any of it
+    /// may be withdrawn one day.
+    const EMBEDDED: [(&str, &str); 5] = [
+        ("bat", "0.27.0"),
+        ("fd", "10.5.2"),
+        ("jq", "1.8.2"),
+        ("just", "1.61.0"),
+        ("xh", "0.26.3"),
+    ];
+
+    fn text_of(name: &str) -> String {
+        let (_, version) = EMBEDDED.iter().find(|(known, _)| *known == name).unwrap();
+        let url = format!("https://example.org/{name}.tar.gz");
+        ferro_testkit::tool_formula(name, version, &url, &"a".repeat(64), &[])
+    }
+
+    fn embedded(name: &str) -> Vec<Formula> {
+        let known = EMBEDDED.iter().any(|(known, _)| *known == name);
+        let text = known.then(|| text_of(name)).into_iter();
+        text.map(|t| ferro_formula::parse(&t, name).unwrap())
+            .collect()
+    }
+
+    fn contents(catalog: &Catalog) -> (Vec<Formula>, Vec<Withdrawal>, Vec<Unreadable>) {
+        catalog.contents_over(embedded)
+    }
+
+    #[test]
+    fn what_is_embedded_is_found_by_its_name() {
+        let (file, text) = OFFICIAL.first().unwrap();
+        let name = ferro_formula::parse(text, file).unwrap().package.name;
+        let found = super::embedded(&name);
+        assert!(!found.is_empty() && found.iter().all(|f| f.package.name == name));
+        assert!(super::embedded("no-such-package").is_empty());
+    }
+
     /// The embedded formula of `name`, changed.
     fn formula(name: &str, file: &str, change: impl Fn(String) -> String) -> (String, Vec<u8>) {
-        let (_, text) = OFFICIAL
-            .iter()
-            .find(|(file, _)| *file == format!("{name}.toml"))
-            .unwrap();
-        let text = change((*text).to_owned()).into_bytes();
+        let text = change(text_of(name)).into_bytes();
         (format!("formulas/{name}/{file}"), text)
     }
 
@@ -238,7 +310,7 @@ mod tests {
         let read = Catalog::read(all).unwrap();
         assert_eq!(read.header.version, 41201);
 
-        let (formulas, unreadable) = read.formulas();
+        let (formulas, _, unreadable) = contents(&read);
         let versions: Vec<_> = formulas
             .iter()
             .map(|f| (f.package.name.as_str(), f.package.version.as_str()))
@@ -283,7 +355,7 @@ mod tests {
             later("bat"),
             ("formulas/fd/all.withdrawn".into(), b"?".to_vec()),
         ];
-        let (formulas, unreadable) = catalog(files).unwrap().formulas();
+        let (formulas, _, unreadable) = contents(&catalog(files).unwrap());
         let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
         assert_eq!(names, ["bat"]);
         let jq = unreadable.iter().find(|u| u.package == "jq").unwrap();
@@ -299,11 +371,48 @@ mod tests {
             formula("jq", "jq.toml", as_it_is),
             ("formulas/just/jq.toml".into(), text),
         ];
-        let (formulas, unreadable) = catalog(files).unwrap().formulas();
+        let (formulas, _, unreadable) = contents(&catalog(files).unwrap());
         let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
         assert_eq!(names, ["jq", "just"], "the embedded one of `just` is used");
         assert_eq!(unreadable.len(), 1);
         assert!(unreadable[0].problem.contains("is the formula of `jq`"));
+    }
+
+    #[test]
+    fn a_catalog_withdraws_versions_even_embedded_ones() {
+        let as_it_is = |text: String| text;
+        let withdrawal = |name: &str, version: &str| {
+            format!(
+                "schema = 1\nname = \"{name}\"\nversion = \"{version}\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"it fails\"\n"
+            )
+            .into_bytes()
+        };
+        let there = embedded("fd")[0].package.version.clone();
+        let files = vec![
+            formula("jq", "jq.toml", as_it_is),
+            formula("xh", "xh.toml", as_it_is),
+            // Not readable: the one embedded would be used, and it is withdrawn.
+            formula("fd", "fd.toml", |t| t.replace("schema = 1", "schema = 2")),
+            (
+                format!("formulas/fd/{there}.withdrawn"),
+                withdrawal("fd", &there),
+            ),
+            // Not in its place: nothing is withdrawn.
+            (
+                "formulas/jq/all.withdrawn".to_owned(),
+                withdrawal("xh", "*"),
+            ),
+        ];
+        let (formulas, withdrawals, unreadable) = contents(&catalog(files).unwrap());
+        let names: Vec<_> = formulas.iter().map(|f| f.package.name.as_str()).collect();
+        assert_eq!(names, ["jq", "xh"]);
+        assert_eq!(withdrawals.len(), 1);
+        assert!(unreadable[1].problem.contains("withdraws `xh`: not used"));
+        // Withdrawn, the embedded one is not said to be used in the place of the other.
+        assert_eq!(
+            (&*unreadable[0].package, &unreadable[0].used),
+            ("fd", &None)
+        );
     }
 
     #[test]

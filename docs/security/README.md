@@ -21,8 +21,17 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   the sources: FERRO shows each of them first, and builds only what you accepted (an
   answer on the terminal, or `--yes`); `build.enabled = false` turns builds off.
   Sources are verified against their SHA-256 and extracted safely like any artifact,
-  the build runs with a cleared environment, and its output is logged. Test commands
-  are read, not run.
+  the build runs with a cleared environment, and its output is logged. Installing runs
+  no test command.
+- **Test commands, only when you ask.** `ferro verify --run`, `ferro formula check --run` and
+  `ferro formula bump --run` run the programs of others, isolated like builds and with less in
+  view: no network, no other process, only the system and the packages of FERRO to read (on
+  macOS, what the limits below say), an empty home to write in, thrown away, an environment with
+  nothing of yours, 60 seconds. `build.sandbox = "off"` does not change it. Where FERRO cannot
+  isolate, nothing runs, unless you add `--allow-no-isolation`; a program that detaches
+  itself can then outlive its time. `verify --run` runs nothing of a package whose files
+  changed, nor of one that was [withdrawn](#withdrawn-versions) as dangerous or that needs
+  such a one.
 - **FERRO itself, signed.** Every binary of FERRO is signed by its CI: a build
   attestation (SLSA provenance) made with Sigstore, published next to it as
   `<archive>.sigstore.json` with its SHA-256 and its manifest. `ferro self update`
@@ -252,9 +261,61 @@ update` and `ferro audit`. In such a registry, the audit points out every packag
 kept beside included, whose exact version the registry does not offer today with the same
 artifact, and gives the command that remedies: `ferro upgrade`, `ferro install --force
 <registry>/<package>` or `ferro uninstall`. It cannot tell a package installed this way from
-an old version that was withdrawn since: in both cases nothing shows any more who may sign
-it. The registry is asked before the key recorded at the installation: after a rotation,
+an old version that was deleted since: in both cases nothing shows any more who may sign it.
+One that was [withdrawn](#withdrawn-versions) is told with its reason. The registry is asked before the key recorded at the installation: after a rotation,
 what it still offers is not a warning.
+
+## Withdrawn versions
+
+A registry can [withdraw](../commands/README.md#withdrawn-versions) a version it published:
+FERRO then refuses it whoever insists, and tells those who have it. This is what it does and
+does not:
+
+- **It gives no other right.** A withdrawal is signed as the formulas are, by the keys that
+  sign for its package today: those of the registry or those of the delegation. It says
+  nothing of another package, nor of another registry, FERRO's own included. Whoever holds
+  these keys can withdraw good versions: they could already delete them.
+- **It cannot be used to push a version.** `instead` is only shown if it is a version of the
+  same package that the same registry offers, and FERRO never installs, replaces, goes back
+  or removes anything because of a withdrawal: it gives the command. That command stays
+  within the registry the package came from. A package of the same name of another registry is
+  not put in its place: when nothing says which one you want, FERRO refuses and gives the
+  command that names it. Otherwise, making a registry withdraw a package would be a way to
+  have yours installed.
+- **It cannot be used to block the others.** A registry can withdraw `git` without ever
+  having had it. This does not stop the official `git`, nor what the packages of another
+  registry need of it: they are installed, with a warning. Between two registries that you
+  added, it makes FERRO ask which one is meant, and no more: a registry can do the same
+  by publishing a package of that name, and `ferro install other/tool` always answers.
+- **Its text is the text of others.** Characters that a terminal obeys, that are not seen or
+  that turn the text around are removed, the reason is cut at 300 characters, shown between
+  quotes that nothing in it seems to close, without the backquotes that FERRO writes its
+  commands between (nor what looks like either), and its addresses are left out (`https://…`, `www.…`, `host.org/path`,
+  `host.org:8080/…`, `192.0.2.7/…`, `name@host.org`, in letters of full width too). A bare name such as `example.org` is not told from a file name and stays:
+  do not follow what a reason would have you do beyond the command that FERRO gives.
+- **A mirror can hide it, for a time.** Whoever serves the registry cannot remove the
+  withdrawal alone, which would break the signature, nor give back an older copy to a FERRO
+  that saw a later one. They can keep serving the last copy from before the withdrawal, or
+  fail: nothing shows it but the age of the signature, which `ferro update` says, until it
+  expires and the registry is left out. Sign for a short time (`--days`) if this matters.
+  A registry without a key has none of this protection.
+- **It is known once the registry was refreshed.** Nothing is asked for in the background.
+- **It is not forgotten with its registry.** FERRO records what a signed registry withdrew
+  each time its signature is checked. When its files no longer verify (changed, expired, put
+  back as they were before), are missing, or once it is removed (`tap remove`), the versions
+  that came from it stay withdrawn, for `switch`, `rollback` and the formulas FERRO kept too,
+  until the registry says something else under a valid signature. A registry that was removed
+  has no effect on the packages of the others. The withdrawals of a registry without a
+  signature are not recorded: they count while it is there and has them. If you add a
+  registry without a key under the name of a signed one, what that one withdrew is forgotten.
+- **It is about registries.** A formula file, a portable bundle opened where the registry is
+  not there, and a copy under another registry name are not concerned.
+
+`ferro update` also warns when a version comes back with other files after it was withdrawn,
+or changes files without a word, when it has a copy of before to compare with. A withdrawal
+keeps the SHA-256 of what it takes away, version by version; where one does not, those of the
+installed version are used, and FERRO says which versions it could not compare. The change of
+keys it tells is not recorded in `ferro history`.
 
 ## What is not there yet
 
@@ -267,6 +328,11 @@ what it still offers is not a warning.
   that runs as you can write both, as it can replace `ferro` itself. What the server sends
   is refused beyond 16 MB for the catalog, 1 MB for its signature and 64 kB for the file that
   announces it.
+- **The official catalog, a single maintainer.** Whoever can write in the repository of FERRO,
+  or in its CI, can publish a catalog and a `ferro` that everyone accepts: nobody else has to
+  agree. A number of maintainers who must, a published history of what each one changed and
+  copies of the catalog on other servers wait for a second maintainer. Any other registry can
+  already ask for several keys (`--threshold`).
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, or in a catalog signed as the binary is, so they are as trustworthy
   as the binary. Registries added

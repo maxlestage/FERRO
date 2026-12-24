@@ -16,6 +16,10 @@ impl Ferro {
     /// that is not installed.
     pub fn plan_side_by_side(&self, spec: &str) -> Result<Plan, Error> {
         let parsed = PackageSpec::parse(spec)?;
+        // The user said which one, or has it.
+        let followed = |package: InstalledPackage| package.registry != "file";
+        let installed = self.db.installed(parsed.name.as_str())?;
+        let known = parsed.registry.is_some() || installed.is_some_and(followed);
         if parsed.version.is_none() {
             return Err(Error::NoVersion(spec.to_owned()));
         }
@@ -39,10 +43,11 @@ impl Ferro {
         if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
             return Err(Error::Policy { name, reason });
         }
-        let mut plan = Plan::default();
-        match self.plan_needed(&formula) {
-            Ok(needed) => plan.steps = needed,
-            Err(left_out) => plan.missing_dependencies = left_out,
+        // After what it needs, and what is said of it.
+        let mut plan = self.plan_needed(&registry, &formula)?;
+        if !known {
+            let elsewhere = self.withdrawn_elsewhere(&name, &registry);
+            plan.notes.splice(..0, elsewhere);
         }
         plan.steps.push(PlanStep {
             formula,
@@ -51,6 +56,7 @@ impl Ferro {
             replaces: None,
             build,
         });
+        self.tell_dependencies(&mut plan)?;
         Ok(plan)
     }
 
@@ -132,6 +138,15 @@ impl Ferro {
             return Err(Error::Pinned {
                 name: name.to_owned(),
                 version: pinned,
+            });
+        }
+        if let Some(kept) = self.db.kept(name, version)?
+            && let Some(reason) = self.withdrawal_refusal(&kept.registry, name, version)
+        {
+            return Err(Error::Withdrawn {
+                name: name.to_owned(),
+                version: version.to_owned(),
+                reason,
             });
         }
         let downloader = ferro_downloader::Downloader::new(DownloadOptions::default())?;

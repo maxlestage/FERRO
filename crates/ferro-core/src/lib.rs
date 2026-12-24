@@ -11,6 +11,8 @@ mod brewproof;
 mod bump;
 mod bundle;
 mod catalog;
+mod changes;
+mod check;
 mod clean;
 mod conflict;
 mod diagnose;
@@ -37,12 +39,14 @@ mod services;
 mod snapshot;
 mod takeover;
 mod taps;
+mod tested;
 mod tools;
 mod verify;
 mod versions;
 mod vulns;
 mod watch;
 mod why;
+mod withdrawn;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -53,18 +57,22 @@ use ferro_db::Database;
 use ferro_downloader::{Downloader, Options as DownloadOptions};
 use ferro_installer::{Installer, Request};
 use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, TransactionRecord};
-use ferro_registry::{RegistrySet, Trust};
+use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
 pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
 pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
-pub use bump::{Bump, tag_version};
+pub use bump::{Bump, BumpOptions, tag_version};
 pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
 };
 pub use catalog::Official;
+pub use changes::{
+    Changes, KeyChange, NamedVersion, NewWithdrawal, Restored as TakenBack, Updated,
+};
+pub use check::{ArtifactCheck, ArtifactOrigin, CheckOptions, FormulaCheck, Given};
 pub use clean::{CleanItem, CleanPlan, Cleaned};
 pub use conflict::Conflict;
 pub use diagnose::Fix;
@@ -83,7 +91,10 @@ pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
-pub use ferro_registry::{Verified, manifest::out_of_place};
+pub use ferro_registry::withdrawn::Request as WithdrawalRequest;
+pub use ferro_registry::{
+    Severity as WithdrawalSeverity, Verified, Withdrawal, Withdrew, manifest::out_of_place,
+};
 pub use followed::{Lost, Unfollowed};
 pub use graph::{
     Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
@@ -107,6 +118,7 @@ pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
 };
+pub use tested::{PackageTests, Tested, Trying};
 pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};
 pub use vulns::{
@@ -115,6 +127,7 @@ pub use vulns::{
 };
 pub use watch::{Watch, WatchEvent};
 pub use why::{Tree, Why};
+pub use withdrawn::{WithdrawnPackage, undo_withdrawal, withdraw_version};
 
 /// The schema of the database this FERRO knows.
 pub use ferro_db::SCHEMA;
@@ -149,6 +162,10 @@ pub struct Info {
     pub binary: Option<Binary>,
     pub platform: Platform,
     pub installed: Option<InstalledPackage>,
+    /// What its registry withdrew of this package.
+    pub withdrawn: Vec<Withdrawal>,
+    /// It is installed, and gets nothing newer from its registry.
+    pub unfollowed: Option<Unfollowed>,
 }
 
 #[derive(Debug)]
@@ -174,7 +191,13 @@ pub struct Ferro {
 /// and notes the manifest versions seen (an older one is refused later: a rollback).
 fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<RegistrySet, Error> {
     let (catalog, problem) = catalog::load(paths, config);
+    let seen = db.seen_withdrawals()?;
+    let mut remembered = withdrawn::remembered(&seen);
+    if problem.is_none() {
+        remembered.remove(OFFICIAL_REGISTRY);
+    }
     let mut trust = Trust {
+        remembered,
         catalog,
         require_signatures: config.security.require_signatures,
         now: ferro_db::now(),
@@ -219,6 +242,10 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
             tracing::warn!("{name}: the version seen could not be recorded: {error}");
         }
     }
+    if let Err(error) = withdrawn::remember(db, &registries, &seen) {
+        tracing::warn!("what the registries withdrew could not be recorded: {error}");
+    }
+    withdrawn::note_here(paths, db, &registries);
     Ok(registries)
 }
 
@@ -379,7 +406,7 @@ impl Ferro {
     fn resolve(&self, target: &Target) -> Result<(Formula, String), Error> {
         match target {
             Target::Package(spec) => {
-                let found = self.registries.find(spec)?;
+                let found = self.find(spec)?;
                 Ok((found.formula, found.registry))
             }
             Target::File(path) => Ok((ferro_formula::load(path)?, "file".to_owned())),
@@ -485,6 +512,8 @@ impl Ferro {
         for name in &plan.now_asked {
             self.db.ask_for(name)?;
         }
+        // The same version can now be that of another registry.
+        withdrawn::note_here(&self.paths, &self.db, &self.registries);
         // The cache stays within its limit; a failure there fails no installation.
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
@@ -547,7 +576,7 @@ impl Ferro {
         let path = file.canonicalize().ok()?;
         let formulas = path.parent()?.parent()?;
         if formulas.file_name()? != "formulas"
-            || ferro_registry::in_its_place(&path, formula).is_ok()
+            || ferro_registry::in_its_place(&path, &formula.package.name).is_ok()
         {
             return None;
         }
@@ -655,14 +684,50 @@ impl Ferro {
 
     /// What is known about a package: its formula, and whether it is installed.
     pub fn info(&self, target: &Target) -> Result<Info, Error> {
-        let (formula, registry) = self.resolve(target)?;
+        let (formula, registry) = match self.resolve(target) {
+            Ok(found) => found,
+            Err(error) => self.installed_formula(target).ok_or(error)?,
+        };
+        let name = &formula.package.name;
+        let withdrawn = self.registries.all_withdrawals();
+        let withdrawn = withdrawn.filter(|(of, w)| *of == registry && w.name == *name);
+        let installed = self.db.installed(name)?;
+        let own = installed.as_ref().filter(|p| p.registry == registry);
+        let unfollowed = own.map(|p| self.unfollowed_one(p)).transpose()?;
         Ok(Info {
+            unfollowed: unfollowed.flatten(),
+            withdrawn: withdrawn
+                .map(|(_, withdrawal)| withdrawal.clone())
+                .collect(),
             binary: formula.binary_for(self.platform).cloned(),
-            installed: self.db.installed(&formula.package.name)?,
+            installed,
             platform: self.platform,
             formula,
             registry,
         })
+    }
+
+    /// The formula kept with an installed package that was withdrawn, or that its registry
+    /// has no more, when it is the version asked for: there is no other one to say what it is.
+    /// With its registry named, what this one has is asked for.
+    fn installed_formula(&self, target: &Target) -> Option<(Formula, String)> {
+        let Target::Package(spec) = target else {
+            return None;
+        };
+        let package = self.db.installed(spec.name.as_str()).ok()??;
+        let version = ferro_model::parse_version(&package.version).ok()?;
+        let from = spec.registry.as_ref();
+        let asked = spec.version.is_none_or(|wanted| wanted.matches(&version))
+            && from.is_none_or(|registry| *registry == package.registry);
+        if !asked {
+            return None;
+        }
+        let withdrawn = self.withdrawal_of(&package).is_some();
+        if !withdrawn && (from.is_some() || self.unfollowed_one(&package).ok()?.is_none()) {
+            return None;
+        }
+        let formula = ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()?;
+        Some((formula, package.registry))
     }
 
     /// The last operations, most recent first.
@@ -702,6 +767,10 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
 #[cfg(test)]
 mod brewtests;
 #[cfg(test)]
+mod checktests;
+#[cfg(test)]
 mod reproducetests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod withdrawntests;

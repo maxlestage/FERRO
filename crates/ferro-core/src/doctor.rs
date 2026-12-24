@@ -5,7 +5,7 @@ use ferro_cache::ArtifactCache;
 use ferro_model::{InstalledPackage, TransactionStatus};
 
 use crate::graph::kept_id;
-use crate::{Ferro, is_inside};
+use crate::{Ferro, WithdrawalSeverity, WithdrawnPackage, is_inside};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -161,6 +161,7 @@ impl Ferro {
         });
 
         checks.push(self.check_official());
+        checks.extend(self.check_withdrawn());
 
         // A registry added with `ferro tap add` whose files are gone.
         let broken_taps: Vec<String> = self
@@ -395,7 +396,27 @@ impl Ferro {
         checks
     }
 
-    /// The packages that get no newer version any more, if any.
+    /// The installed versions their registry withdrew. FERRO takes none of them away: there
+    /// is nothing for `--fix`.
+    fn check_withdrawn(&self) -> Option<Check> {
+        let withdrawn = match self.withdrawn() {
+            Ok(withdrawn) => withdrawn,
+            Err(error) => {
+                return Some(Check::new("withdrawn", Status::Failure, error.to_string()));
+            }
+        };
+        let dangerous =
+            |w: &WithdrawnPackage| w.withdrawal.severity == WithdrawalSeverity::Dangerous;
+        let status = match withdrawn.iter().any(dangerous) {
+            true => Status::Failure,
+            false => Status::Warning,
+        };
+        let told: Vec<String> = withdrawn.iter().map(WithdrawnPackage::line).collect();
+        (!told.is_empty()).then(|| Check::new("withdrawn", status, told.join("; ")))
+    }
+
+    /// The packages that get no newer version any more, if any. Those that were withdrawn
+    /// are told apart.
     fn check_followed(&self) -> Option<Check> {
         let unfollowed = self.unfollowed().unwrap_or_default();
         (!unfollowed.is_empty()).then(|| {
@@ -466,6 +487,8 @@ impl Ferro {
             let mut detail = problems.join("; ");
             let (mut again, mut commands) = (Vec::new(), Vec::new());
             let mut stuck = String::new();
+            // What was withdrawn is told with what to do: it is not installed again.
+            broken.retain(|package| self.withdrawal_of(package).is_none());
             for package in broken {
                 match self.put_back(package) {
                     Ok(what) => {

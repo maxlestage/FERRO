@@ -102,12 +102,11 @@ jobs:
           $ferro version
           # Every official package, built from source where it has no binary for
           # this platform (the build logs are shown if one fails).
-          packages=$(ls registry/official/formulas)
+          packages=$(printf '%s\n' registry/official/formulas/*/*.toml | cut -d / -f 4 | sort -u)
           # On failure: the end of the build logs.
           FERRO_HOMEBREW=0 $ferro install --yes $packages || { tail -n 60 "$FERRO_HOME"/logs/build-*.log; exit 1; }
-      # The test commands of each formula, with the installed commands: FERRO's own
-      # packages alone, and only the directories of the system beside them. Homebrew,
-      # which the runners have, cannot answer in their place.
+      # The loop that `ferro verify --run` replaces, kept until both have agreed once on the
+      # four platforms: to remove then.
       - name: Without Homebrew
         env:
           FERRO_HOMEBREW: "0"
@@ -118,6 +117,7 @@ jobs:
             sed -n 's/^commands = \[\(.*\)\]$/\1/p' "$formula" | tr ',' '\n' | sed 's/^ *"//; s/" *$//' |
               while read -r command; do
                 echo "\$ $command"
+                echo "$command" >> "$RUNNER_TEMP/commands.txt"
                 program=$(PATH="$alone" sh -c 'command -v "$1"' sh "${command%% *}" || true)
                 if [ "$program" != "$FERRO_HOME/bin/${command%% *}" ]; then
                   echo "::error::${command%% *} is \`$program\`, not the one of FERRO"; exit 1
@@ -139,11 +139,28 @@ jobs:
             done
             echo "$seen programs for $(uname -m)" && test "$seen" -gt 100
           fi
+      # Whether the official registry can be published; then the test commands of each
+      # formula, with the installed commands: FERRO's own packages alone, isolated, and
+      # only the directories of the system beside them. Homebrew, which the runners have,
+      # cannot answer in their place. Every program is for the processor of this machine.
+      - name: The test commands
+        env:
+          FERRO_HOMEBREW: "0"
+        run: |
+          export FERRO_HOME="$RUNNER_TEMP/ferro"
+          ferro="./target/$TARGET/release/ferro"
+          $ferro formula check registry/official
+          # On failure: the same, as a person reads it.
+          $ferro verify --run --json > "$RUNNER_TEMP/verify.json" || { $ferro verify --run; exit 1; }
+          jq -r '.tests[].tests[] | "$ \(.command)\n\(.said)"' "$RUNNER_TEMP/verify.json"
+          jq -e '[.tests[].programs] | add | . > 100' "$RUNNER_TEMP/verify.json"
+          jq -r '.tests[].tests[].command' "$RUNNER_TEMP/verify.json" | sort > "$RUNNER_TEMP/by-ferro.txt"
+          sort "$RUNNER_TEMP/commands.txt" | diff - "$RUNNER_TEMP/by-ferro.txt"
       - name: The other operations
         run: |
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           ferro="./target/$TARGET/release/ferro"
-          packages=$(ls registry/official/formulas)
+          packages=$(printf '%s\n' registry/official/formulas/*/*.toml | cut -d / -f 4 | sort -u)
           $ferro audit
           $ferro watch --once
           $ferro conflict
@@ -151,18 +168,19 @@ jobs:
           PATH="$FERRO_HOME/bin:$PATH" $ferro doctor
           $ferro search grep
           $ferro outdated
-          $ferro pin jq && $ferro upgrade --dry-run && $ferro unpin jq
+          one=$(scripts/one-package.sh name)
+          $ferro pin "$one" && $ferro upgrade --dry-run && $ferro unpin "$one"
           $ferro tap add mine "$PWD/registry/official" && $ferro update && $ferro tap list
           $ferro tap remove mine --force
-          # jq last: the rollback below brings back the last removal.
-          $ferro uninstall $(printf '%s\n' $packages | grep -vx jq)
+          # That one last: the rollback below brings back the last removal.
+          $ferro uninstall $(printf '%s\n' $packages | grep -vxF "$one")
           # A portable bundle, installed elsewhere without a network.
-          $ferro bundle pack -o "$RUNNER_TEMP/jq.tar.gz"
+          $ferro bundle pack -o "$RUNNER_TEMP/one.tar.gz"
           HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 FERRO_HOME="$RUNNER_TEMP/offline" \
-            $ferro bundle import --yes "$RUNNER_TEMP/jq.tar.gz"
-          "$RUNNER_TEMP/offline/bin/jq" --version
-          $ferro uninstall jq
-          $ferro rollback && "$FERRO_HOME/bin/jq" --version && $ferro uninstall jq
+            $ferro bundle import --yes "$RUNNER_TEMP/one.tar.gz"
+          scripts/one-package.sh run "$RUNNER_TEMP/offline/bin"
+          $ferro uninstall "$one"
+          $ferro rollback && scripts/one-package.sh run "$FERRO_HOME/bin" && $ferro uninstall "$one"
           $ferro history --limit 5
           $ferro cleanup --all
           test -z "$($ferro list)"
@@ -203,8 +221,8 @@ jobs:
         run: |
           FERRO_DOWNLOAD_URL="file://$PWD/dl" FERRO_HOME="$RUNNER_TEMP/fresh" sh scripts/install.sh
           "$RUNNER_TEMP/fresh/bin/ferro" version
-          FERRO_HOME="$RUNNER_TEMP/fresh" "$RUNNER_TEMP/fresh/bin/ferro" install jq
-          "$RUNNER_TEMP/fresh/bin/jq" --version
+          FERRO_HOME="$RUNNER_TEMP/fresh" "$RUNNER_TEMP/fresh/bin/ferro" install "$(scripts/one-package.sh name)"
+          scripts/one-package.sh run "$RUNNER_TEMP/fresh/bin"
           # A damaged download is refused.
           echo "0000  $ASSET.tar.gz" > "dl/$ASSET.tar.gz.sha256.bad"
           mkdir bad && cp "dl/$ASSET.tar.gz" bad/ && cp "dl/$ASSET.tar.gz.sha256.bad" "bad/$ASSET.tar.gz.sha256"
@@ -239,13 +257,19 @@ jobs:
           path: dl/
           if-no-files-found: error
       # After a failure on macOS: what the sandbox of builds refused to the programs
-      # of a build (shells, compilers, linkers, build tools), most frequent first.
+      # of a build (shells, compilers, linkers, build tools) and to those of the packages,
+      # most frequent first.
       - name: What the sandbox refused (macOS)
         if: failure() && runner.os == 'macOS'
         run: |
-          log show --last 30m --style compact --predicate 'eventMessage CONTAINS "deny(1) file-"' |
+          programs="sh bash zsh dash make gmake cc c++ gcc g++ clang clang++ ld ar as ranlib strip libtool lipo nm otool dsymutil codesign xcrun xcode-select xcodebuild cargo rustc rustdoc build_script_build build-script-build git cmake ninja meson python python3 python3.12 python3.13 python3.14 perl ruby pkg-config install cp mv rm ln mkdir sed awk grep cat tar env uname sw_vers hello maker tree tokei eza delta sandbox-exec"
+          # Those of the packages too, which `ferro verify --run` isolates.
+          for program in "$RUNNER_TEMP"/ferro/bin/*; do
+            programs="$programs $(basename "$program") $(basename "$(realpath "$program")")"
+          done
+          log show --last 30m --style compact --predicate 'eventMessage CONTAINS "deny(1) file-" OR eventMessage CONTAINS "deny(1) network"' |
             sed -n -E 's/.*Sandbox: ([^(]+)\([0-9]+\) deny\(1\) (.*)/\1 \2/p' |
-            grep -E '^(sh|bash|zsh|dash|make|gmake|cc|c\+\+|gcc|g\+\+|clang|clang\+\+|ld|ar|as|ranlib|strip|libtool|lipo|nm|otool|dsymutil|codesign|xcrun|xcode-select|xcodebuild|cargo|rustc|rustdoc|build_script_build|build-script-build|git|cmake|ninja|meson|python[0-9.]*|perl|ruby|pkg-config|install|cp|mv|rm|ln|mkdir|sed|awk|grep|cat|tar|env|uname|sw_vers|hello|maker|tree|tokei|eza|delta|sandbox-exec) ' |
+            awk -v programs="$programs" 'BEGIN { split(programs, all); for (i in all) known[all[i]] = 1 } $1 in known' |
             sort | uniq -c | sort -rn | head -n 150 || true
 
   catalog:

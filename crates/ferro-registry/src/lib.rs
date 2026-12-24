@@ -4,19 +4,24 @@
 //! When several registries have a package of the same name, FERRO does not choose
 //! silently: the user names the registry (`community/git`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::io::Read as _;
 use std::path::Path;
 
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
+use ferro_security::printable;
 
 pub mod catalog;
 pub mod manifest;
+pub mod rules;
+pub mod withdrawn;
 
 pub use catalog::{Catalog, CatalogError, Unreadable};
 pub use manifest::{
     DELEGATIONS, Delegation, KeySet, MANIFEST, SIGNATURE, TrustError, Verified, VerifiedDelegation,
 };
+pub use withdrawn::{Severity, Withdrawal, Withdrew};
 
 include!(concat!(env!("OUT_DIR"), "/official.rs"));
 
@@ -36,6 +41,14 @@ pub enum RegistryError {
         wanted: String,
         available: Vec<String>,
     },
+    /// What was asked for was withdrawn by its registry. `told` says when and why, `others`
+    /// the registries that have a package of this name: it is taken only when it is named.
+    #[error("{name} cannot be installed: {told}{}", named_only(name, others))]
+    Withdrawn {
+        name: String,
+        told: String,
+        others: Vec<String>,
+    },
     #[error("there is no registry named `{0}`")]
     UnknownRegistry(String),
     #[error(
@@ -54,6 +67,20 @@ fn suggest(suggestions: &[String]) -> String {
         String::new()
     } else {
         format!(": did you mean {}?", suggestions.join(", "))
+    }
+}
+
+fn named_only(name: &str, others: &[String]) -> String {
+    match others.first() {
+        None => String::new(),
+        Some(other) => format!(
+            ". The one of {} is another package, to be asked for by its whole name: `{other}/{name}`",
+            others
+                .iter()
+                .map(|o| format!("`{o}`"))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ),
     }
 }
 
@@ -98,13 +125,17 @@ pub struct Trust {
     /// The keys of each signed registry, and the highest manifest version seen.
     pub keys: HashMap<String, (KeySet, u64)>,
     /// The highest version seen of each delegated manifest, by registry.
-    pub delegations: HashMap<String, std::collections::BTreeMap<String, u64>>,
+    pub delegations: HashMap<String, BTreeMap<String, u64>>,
     /// The official catalog downloaded, once verified, in place of the one embedded.
     pub catalog: Option<Catalog>,
     /// Leave out the registries that are not signed.
     pub require_signatures: bool,
     /// Now, in seconds since the Unix epoch: for expiry dates.
     pub now: i64,
+    /// What signed registries were last seen to have withdrawn: it stays so while one does
+    /// not verify, and for what came from it once it is removed. Of the official one, when
+    /// the catalog downloaded cannot be used.
+    pub remembered: BTreeMap<String, Vec<Withdrawal>>,
 }
 
 /// Every registry FERRO knows.
@@ -116,13 +147,18 @@ pub struct RegistrySet {
     /// What the official catalog in use says of itself, unless it is the one embedded.
     published: Option<catalog::Header>,
     unreadable: Vec<Unreadable>,
+    /// What each registry withdrew: none of it is among its formulas.
+    withdrawn: Vec<(String, Withdrawal)>,
+    /// What registries that are not there any more had withdrawn: it is about what came
+    /// from them, and has nothing to do with the others.
+    removed: Vec<(String, Withdrawal)>,
 }
 
 impl RegistrySet {
     /// The official registry alone.
     pub fn official() -> Self {
         let mut warnings = Vec::new();
-        let formulas = OFFICIAL
+        let mut formulas: Vec<Formula> = OFFICIAL
             .iter()
             .filter_map(|(file, text)| {
                 ferro_formula::parse(text, &format!("official/{file}"))
@@ -130,30 +166,39 @@ impl RegistrySet {
                     .ok()
             })
             .collect();
+        let mut withdrawals: Vec<Withdrawal> = OFFICIAL_WITHDRAWN
+            .iter()
+            .filter_map(|(file, text)| {
+                Withdrawal::read(text)
+                    .map_err(|e| warnings.push(format!("official/{file}: {e}")))
+                    .ok()
+            })
+            .collect();
+        withdrawn::apply(&mut formulas, &mut withdrawals);
+        let warnings = clean(warnings);
         RegistrySet {
             registries: vec![Registry {
                 name: OFFICIAL_REGISTRY.to_owned(),
                 formulas,
             }],
             warnings,
-            verified: Vec::new(),
-            published: None,
-            unreadable: Vec::new(),
+            withdrawn: of_registry(OFFICIAL_REGISTRY, withdrawals),
+            ..RegistrySet::default()
         }
     }
 
     /// The official registry alone, as a catalog says it is.
     fn published(catalog: &Catalog) -> Self {
-        let (formulas, unreadable) = catalog.formulas();
+        let (formulas, withdrawals, unreadable) = catalog.contents();
         RegistrySet {
             registries: vec![Registry {
                 name: OFFICIAL_REGISTRY.to_owned(),
                 formulas,
             }],
-            warnings: Vec::new(),
-            verified: Vec::new(),
             published: Some(catalog.header.clone()),
             unreadable,
+            withdrawn: of_registry(OFFICIAL_REGISTRY, withdrawals),
+            ..RegistrySet::default()
         }
     }
 
@@ -163,6 +208,34 @@ impl RegistrySet {
         RegistrySet::load_trusted(directory, &Trust::default())
     }
 
+    /// The official registry of this set and those `with` names, and beside them the one in
+    /// `directory`, as those who would add it under `name` would have them. It takes the place
+    /// of the one of its name.
+    pub fn beside_official(&self, name: &str, directory: Option<&Path>, with: &[String]) -> Self {
+        let official = |registry: &str| {
+            name != registry
+                && (registry == OFFICIAL_REGISTRY || with.iter().any(|with| with == registry))
+        };
+        let read = directory.map(|directory| (directory, manifest::delegates(directory)));
+        let read = read.map_or_else(Contents::default, |(directory, delegates)| {
+            read_registry(directory, delegates)
+        });
+        let registries = self.registries.iter().filter(|r| official(&r.name));
+        let withdrawn = self.withdrawn.iter().filter(|(of, _)| official(of));
+        let own = Registry {
+            name: name.to_owned(),
+            formulas: read.formulas,
+        };
+        RegistrySet {
+            registries: registries.cloned().chain([own]).collect(),
+            withdrawn: (withdrawn.cloned())
+                .chain(of_registry(name, read.withdrawals))
+                .collect(),
+            warnings: clean(read.warnings),
+            ..RegistrySet::default()
+        }
+    }
+
     /// Like [`load`](Self::load), checking the signed registries: one that does not
     /// verify is left out entirely, and the reason given in the warnings.
     pub fn load_trusted(directory: &Path, trust: &Trust) -> Self {
@@ -170,6 +243,14 @@ impl RegistrySet {
             Some(catalog) => RegistrySet::published(catalog),
             None => RegistrySet::official(),
         };
+        if let Some(remembered) = trust.remembered.get(OFFICIAL_REGISTRY) {
+            let mut remembered = remembered.clone();
+            for registry in &mut set.registries {
+                withdrawn::apply(&mut registry.formulas, &mut remembered);
+            }
+            set.withdrawn
+                .extend(of_registry(OFFICIAL_REGISTRY, remembered));
+        }
         let mut names: Vec<_> = std::fs::read_dir(directory)
             .into_iter()
             .flatten()
@@ -178,28 +259,49 @@ impl RegistrySet {
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect();
         names.sort();
+        for (name, withdrawals) in &trust.remembered {
+            if name == OFFICIAL_REGISTRY || names.contains(name) {
+                continue;
+            }
+            let withdrawals = of_registry(name, withdrawals.clone());
+            match trust.keys.contains_key(name) {
+                // Its files are missing.
+                true => set.withdrawn.extend(withdrawals),
+                false => set.removed.extend(withdrawals.into_iter().map(|(name, w)| {
+                    let instead = None;
+                    (name, Withdrawal { instead, ..w })
+                })),
+            }
+        }
         for name in names {
             let path = directory.join(&name);
             let mut delegates = false;
             match trust.keys.get(&name) {
-                Some((key, seen)) => match manifest::verify_with(
-                    &path,
-                    key,
-                    *seen,
-                    trust.delegations.get(&name).unwrap_or(&Default::default()),
-                    trust.now,
-                ) {
-                    Ok(verified) => {
-                        delegates = verified.delegates();
-                        set.verified.push((name.clone(), verified));
+                Some((key, seen)) => {
+                    let none = Default::default();
+                    let others = trust.delegations.get(&name).unwrap_or(&none);
+                    let verify = |now| manifest::verify_with(&path, key, *seen, others, now);
+                    match verify(trust.now) {
+                        Ok(verified) => {
+                            delegates = verified.delegates();
+                            set.verified.push((name.clone(), verified));
+                        }
+                        Err(error) => {
+                            set.warnings.push(format!(
+                                "registry `{name}` is not used: {error} (`ferro tap verify {name}`)"
+                            ));
+                            // Too old to install from, but signed: what it withdrew stays so.
+                            if let Ok(verified) = verify(i64::MIN) {
+                                let old = read_registry(&path, verified.delegates());
+                                set.withdrawn.extend(of_registry(&name, old.withdrawals));
+                            } else if let Some(remembered) = trust.remembered.get(&name) {
+                                // Changed, or put back as it was before.
+                                set.withdrawn.extend(of_registry(&name, remembered.clone()));
+                            }
+                            continue;
+                        }
                     }
-                    Err(error) => {
-                        set.warnings.push(format!(
-                            "registry `{name}` is not used: {error} (`ferro tap verify {name}`)"
-                        ));
-                        continue;
-                    }
-                },
+                }
                 None if trust.require_signatures => {
                     set.warnings.push(format!(
                         "registry `{name}` is not used: it is not signed, and security.require_signatures is on"
@@ -208,14 +310,22 @@ impl RegistrySet {
                 }
                 None => {}
             }
-            let (formulas, warnings) = read_registry(&path, delegates);
-            set.warnings.extend(warnings);
-            // A local registry named like the official one adds to it.
+            let read = read_registry(&path, delegates);
+            set.warnings.extend(read.warnings);
+            // A local registry named like the official one adds to it, and takes nothing
+            // from it.
             match set.registries.iter_mut().find(|r| r.name == name) {
-                Some(registry) => registry.formulas.extend(formulas),
-                None => set.registries.push(Registry { name, formulas }),
+                Some(registry) => registry.formulas.extend(read.formulas),
+                None => {
+                    set.withdrawn.extend(of_registry(&name, read.withdrawals));
+                    set.registries.push(Registry {
+                        name,
+                        formulas: read.formulas,
+                    });
+                }
             }
         }
+        set.warnings = clean(set.warnings);
         set
     }
 
@@ -237,6 +347,108 @@ impl RegistrySet {
             })
     }
 
+    /// What each registry withdrew.
+    pub fn withdrawals(&self) -> impl Iterator<Item = (&str, &Withdrawal)> {
+        self.withdrawn.iter().map(|(r, w)| (r.as_str(), w))
+    }
+
+    /// The same, with what those that were removed had withdrawn: for what came from them.
+    pub fn all_withdrawals(&self) -> impl Iterator<Item = (&str, &Withdrawal)> {
+        let removed = self.removed.iter().map(|(r, w)| (r.as_str(), w));
+        self.withdrawals().chain(removed)
+    }
+
+    /// Whether `registry` withdrew this version of `name`, and why: the worst that it says
+    /// of it, then what is about this very version.
+    pub fn withdrawn(&self, registry: &str, name: &str, version: &str) -> Option<&Withdrawal> {
+        self.all_withdrawals()
+            .filter(|(of, withdrawal)| *of == registry && withdrawal.covers(name, version))
+            .map(|(_, withdrawal)| withdrawal)
+            .max_by_key(|withdrawal| (withdrawal.severity, !withdrawal.is_whole()))
+    }
+
+    /// What the registries withdrew of what `spec` asks for, by registry: of each, what is
+    /// about the newest version speaks for the others. One that still has something to
+    /// answer with is left out: it is as if it never had the versions that have gone.
+    pub fn withdrawn_for(&self, spec: &PackageSpec) -> Vec<(&str, &Withdrawal)> {
+        let name = spec.name.as_str();
+        let version = |withdrawal: &Withdrawal| parse_version(&withdrawal.version).ok();
+        let mut found: Vec<(&str, &Withdrawal)> = Vec::new();
+        let named = spec.registry.is_some();
+        let removed = self.all_withdrawals().skip(self.withdrawn.len());
+        let removed = removed.filter(|_| named);
+        for (registry, withdrawal) in self.withdrawals().chain(removed) {
+            let wanted = |v| spec.version.is_none_or(|wanted| wanted.matches(&v));
+            if spec.registry.as_deref().is_some_and(|r| r != registry)
+                || withdrawal.name != name
+                || !(withdrawal.is_whole() || version(withdrawal).is_some_and(wanted))
+            {
+                continue;
+            }
+            let rank = |w: &Withdrawal| (w.is_whole(), version(w));
+            match found.iter_mut().find(|(of, _)| *of == registry) {
+                Some((_, known)) if rank(known) < rank(withdrawal) => *known = withdrawal,
+                Some(_) => {}
+                None => found.push((registry, withdrawal)),
+            }
+        }
+        let offers = self.offering(spec);
+        found.retain(|(registry, _)| !offers.iter().any(|offer| offer == registry));
+        found
+    }
+
+    /// The registries that have something to answer `spec` with, in their order.
+    pub fn offering(&self, spec: &PackageSpec) -> Vec<String> {
+        let mut registries: Vec<String> = Vec::new();
+        for (registry, formula) in self.formulas() {
+            let wanted = |version| spec.version.is_none_or(|wanted| wanted.matches(&version));
+            if formula.package.name == spec.name.as_str()
+                && spec.registry.as_deref().is_none_or(|r| r == registry)
+                && parse_version(&formula.package.version).is_ok_and(wanted)
+                && !registries.iter().any(|known| known == registry)
+            {
+                registries.push(registry.to_owned());
+            }
+        }
+        registries
+    }
+
+    /// The withdrawal that keeps the package of `from` from being taken for what `spec`
+    /// asks for without naming a registry. `origins`: the registries what is asked for was
+    /// expected from: that of the packages that need it, or of the one that is installed.
+    ///
+    /// The registry that withdrew it had it, or says so: what another one calls the same is
+    /// not put in its place in silence. Between two registries that were added, this gives
+    /// nobody more than publishing a package does: the user names the one that is meant.
+    /// But a registry has no say about FERRO's own, nor about the packages that another
+    /// one needs of itself: withdrawing `git` keeps nobody from the official `git`, but
+    /// for what this registry alone needs.
+    pub fn held_back(
+        &self,
+        spec: &PackageSpec,
+        from: &str,
+        origins: &BTreeSet<String>,
+    ) -> Option<(&str, &Withdrawal)> {
+        let alone = |by: &str| origins.len() == 1 && origins.contains(by);
+        let own = from == OFFICIAL_REGISTRY || origins.contains(from);
+        self.withdrawn_for(spec)
+            .into_iter()
+            .find(|(by, _)| *by != from && (alone(by) || !own))
+    }
+
+    fn withdrawn_error(&self, spec: &PackageSpec, by: (&str, &Withdrawal)) -> RegistryError {
+        let mut others = match spec.registry {
+            Some(_) => Vec::new(),
+            None => self.offering(spec),
+        };
+        others.retain(|registry| registry != by.0);
+        RegistryError::Withdrawn {
+            name: spec.name.as_str().to_owned(),
+            told: by.1.told(by.0),
+            others,
+        }
+    }
+
     /// Formulas that were left out, and why.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
@@ -244,7 +456,7 @@ impl RegistrySet {
 
     /// Adds what else is wrong with the registries.
     pub fn warn(&mut self, warnings: impl IntoIterator<Item = String>) {
-        self.warnings.extend(warnings);
+        self.warnings.extend(clean(warnings));
     }
 
     /// What the official catalog in use says of itself; `None`: it is the one embedded.
@@ -274,6 +486,16 @@ impl RegistrySet {
 
     /// The formula a user asks for: the newest version that matches.
     pub fn find(&self, spec: &PackageSpec) -> Result<Found, RegistryError> {
+        self.find_from(spec, &BTreeSet::new())
+    }
+
+    /// The same, for what is expected from the registries `origins` (see
+    /// [`held_back`](Self::held_back)).
+    pub fn find_from(
+        &self,
+        spec: &PackageSpec,
+        origins: &BTreeSet<String>,
+    ) -> Result<Found, RegistryError> {
         if let Some(wanted) = &spec.registry
             && !self.registries.iter().any(|r| &r.name == wanted)
         {
@@ -297,16 +519,25 @@ impl RegistrySet {
                 ))
             })
             .collect();
+        let matches = |(_, _, version): &&(&str, &Formula, Version)| {
+            spec.version.is_none_or(|wanted| wanted.matches(version))
+        };
+        if !named.iter().any(|known| matches(&known))
+            && let mut withdrawn = self.withdrawn_for(spec)
+            && let Some(position) = withdrawn
+                .iter()
+                .position(|(by, _)| origins.contains(*by))
+                .or((!withdrawn.is_empty()).then_some(0))
+        {
+            return Err(self.withdrawn_error(spec, withdrawn.swap_remove(position)));
+        }
         if named.is_empty() {
             return Err(RegistryError::NotFound {
                 name: name.to_owned(),
                 suggestions: self.suggestions(name),
             });
         }
-        let matching: Vec<&(&str, &Formula, Version)> = named
-            .iter()
-            .filter(|(_, _, version)| spec.version.is_none_or(|wanted| wanted.matches(version)))
-            .collect();
+        let matching: Vec<_> = named.iter().filter(matches).collect();
         if matching.is_empty() {
             let mut available: Vec<String> = named.iter().map(|(_, _, v)| v.to_string()).collect();
             available.dedup();
@@ -324,6 +555,11 @@ impl RegistrySet {
                 name: name.to_owned(),
                 registries,
             });
+        }
+        if spec.registry.is_none()
+            && let Some(by) = self.held_back(spec, &registries[0], origins)
+        {
+            return Err(self.withdrawn_error(spec, by));
         }
         let (registry, formula, _) = matching
             .into_iter()
@@ -407,49 +643,145 @@ pub fn is_registry(directory: &Path) -> bool {
     directory.join("formulas").is_dir()
 }
 
-/// Whether the formula read in `file` is in its place: `formulas/<package>/<file>.toml`
-/// holds a formula of `<package>`, letter for letter. The manifests of a registry that
+/// Whether `path`, from the root of a registry, is that of a formula.
+pub fn is_formula(path: &str) -> bool {
+    in_a_package(path, "toml")
+}
+
+/// Whether `path`, from the root of a registry, is that of a withdrawal.
+pub fn is_withdrawal(path: &str) -> bool {
+    in_a_package(path, withdrawn::EXTENSION)
+}
+
+fn in_a_package(path: &str, extension: &str) -> bool {
+    path.split('/').count() == 3 && Path::new(path).extension().is_some_and(|e| e == extension)
+}
+
+/// What is said of the registries has text of others in it, names of files included: it is
+/// made fit to be shown where it is made.
+fn clean(warnings: impl IntoIterator<Item = String>) -> Vec<String> {
+    let warnings = warnings.into_iter();
+    warnings.map(|warning| printable(&warning, 2_000)).collect()
+}
+
+fn of_registry(name: &str, withdrawals: Vec<Withdrawal>) -> Vec<(String, Withdrawal)> {
+    let named = withdrawals.into_iter().map(|w| (name.to_owned(), w));
+    named.collect()
+}
+
+/// Whether what `file` says about the package `name` is in its place:
+/// `formulas/<package>/<file>` is about `<package>`, letter for letter. The manifests of a registry that
 /// delegates packages say by directory who signs for what, and a package is installed under
 /// the name written in its formula: a key would otherwise sign for any package. `Err` has
 /// the directory.
-pub fn in_its_place(file: &Path, formula: &Formula) -> Result<(), String> {
+pub fn in_its_place(file: &Path, name: &str) -> Result<(), String> {
     let directory = file.parent().and_then(Path::file_name).unwrap_or_default();
-    if directory == formula.package.name.as_str() {
+    if directory == name {
         Ok(())
     } else {
         Err(directory.to_string_lossy().into_owned())
     }
 }
 
-/// The formulas of the registry in `directory`, and why the others cannot be used. The
-/// formulas of a registry come from here only. When it `delegates` packages (as its
+/// What a registry holds.
+#[derive(Default, Debug)]
+pub struct Contents {
+    /// Those that can be used: not the withdrawn ones.
+    pub formulas: Vec<Formula>,
+    pub withdrawals: Vec<Withdrawal>,
+    /// Why the others cannot be used.
+    pub warnings: Vec<String>,
+}
+
+/// The most that a formula or a withdrawal holds, and the manifests: far above any.
+const LARGEST: u64 = 1024 * 1024;
+pub(crate) const LARGEST_MANIFEST: u64 = 64 * LARGEST;
+
+/// The content of a file that others wrote. A link is not followed: it can lead to what
+/// never ends, or waits for someone, and every command reads the registries.
+pub(crate) fn read_file(file: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let failed = |e: std::io::Error| e.to_string();
+    if !std::fs::symlink_metadata(file).map_err(failed)?.is_file() {
+        return Err("it is not read, as it is a link or not a plain file".to_owned());
+    }
+    let mut content = Vec::new();
+    let opened = std::fs::File::open(file).map_err(failed)?;
+    opened
+        .take(limit + 1)
+        .read_to_end(&mut content)
+        .map_err(failed)?;
+    match content.len() as u64 > limit {
+        true => Err(format!(
+            "it is not read, as it is larger than {limit} bytes"
+        )),
+        false => Ok(content),
+    }
+}
+
+/// The text of a formula, of a withdrawal or of the settings of a registry, read as it is
+/// where it is used: neither through a link nor beyond a megabyte. Whoever checks or signs
+/// one is told what those who would install it are.
+pub fn read_text(file: &Path) -> Result<String, String> {
+    String::from_utf8(read_file(file, LARGEST)?).map_err(|e| e.to_string())
+}
+
+/// The same, of a file that may not be there.
+pub(crate) fn read_if_there(file: &Path, limit: u64) -> Result<Option<String>, String> {
+    match std::fs::symlink_metadata(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => String::from_utf8(read_file(file, limit)?)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+    }
+}
+
+/// The formulas of the registry in `directory`, what it withdrew, and why the others cannot
+/// be used. What is in a registry comes from here only. When it `delegates` packages (as its
 /// signature says, [`Verified::delegates`]), one that is not [in its place](in_its_place) is
 /// left out; there is nothing to get round in another one.
-pub fn read_registry(directory: &Path, delegates: bool) -> (Vec<Formula>, Vec<String>) {
-    let mut files = Vec::new();
+pub fn read_registry(directory: &Path, delegates: bool) -> Contents {
+    let mut read = Contents::default();
+    let elsewhere = |file: &Path, name: &str, what: &str| {
+        let place = in_its_place(file, name).err().filter(|_| delegates)?;
+        Some(format!(
+            "{} is not used: it is {what} `{name}` in the directory of `{place}`, and this registry delegates packages by directory. Its maintainer has to move it to formulas/{name}/ and sign again",
+            file.display()
+        ))
+    };
     for package in read_sorted(&directory.join("formulas")) {
-        files.extend(
-            read_sorted(&package)
-                .into_iter()
-                .filter(|f| f.extension().is_some_and(|e| e == "toml")),
-        );
-    }
-    let mut formulas = Vec::new();
-    let mut warnings = Vec::new();
-    for file in files {
-        match ferro_formula::load(&file) {
-            Ok(formula) => match in_its_place(&file, &formula) {
-                Err(place) if delegates => warnings.push(format!(
-                    "{} is not used: it is the formula of `{name}` in the directory of `{place}`, and this registry delegates packages by directory. Its maintainer has to move it to formulas/{name}/ and sign again",
-                    file.display(),
-                    name = formula.package.name
-                )),
-                _ => formulas.push(formula),
-            },
-            Err(error) => warnings.push(error.to_string()),
+        for file in read_sorted(&package) {
+            let extension = file.extension().unwrap_or_default();
+            if extension == "toml" {
+                let shown = file.display().to_string();
+                let text = read_text(&file).map_err(|e| format!("{shown}: {e}"));
+                let formula = text.and_then(|text| {
+                    ferro_formula::parse(&text, &shown).map_err(|error| error.to_string())
+                });
+                match formula {
+                    Ok(formula) => {
+                        match elsewhere(&file, &formula.package.name, "the formula of") {
+                            Some(warning) => read.warnings.push(warning),
+                            None => read.formulas.push(formula),
+                        }
+                    }
+                    Err(error) => read.warnings.push(error),
+                }
+            } else if extension == withdrawn::EXTENSION {
+                match read_text(&file).and_then(|text| Withdrawal::read(&text)) {
+                    Ok(withdrawal) => {
+                        match elsewhere(&file, &withdrawal.name, "the withdrawal of") {
+                            Some(warning) => read.warnings.push(warning),
+                            None => read.withdrawals.push(withdrawal),
+                        }
+                    }
+                    Err(error) => read.warnings.push(format!("{}: {error}", file.display())),
+                }
+            }
         }
     }
-    (formulas, warnings)
+    withdrawn::apply(&mut read.formulas, &mut read.withdrawals);
+    read.warnings = clean(read.warnings);
+    read
 }
 
 /// How well a formula matches a query (lowercase); `None` when it does not.
@@ -506,7 +838,6 @@ fn distance(a: &str, b: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use ferro_model::Platform;
     use ferro_testkit::TempDir;
 
     use super::*;
@@ -539,75 +870,263 @@ bin = ["{name}"]
         std::fs::write(dir.join(format!("{name}-{version}.toml")), text).unwrap();
     }
 
-    /// The packages whose vendor publishes on a host of its own, and that host.
-    const OWN_HOSTS: [(&str, &str); 5] = [
-        ("docker", "download.docker.com"),
-        ("go", "go.dev"),
-        ("helm", "get.helm.sh"),
-        ("kubectl", "dl.k8s.io"),
-        ("node", "nodejs.org"),
-    ];
+    fn root() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn official() -> std::path::PathBuf {
+        root().join("registry/official")
+    }
+
+    /// A package of the official registry: any of them can be withdrawn one day.
+    fn a_package() -> Formula {
+        let (file, text) = OFFICIAL.first().expect("a formula");
+        ferro_formula::parse(text, file).unwrap()
+    }
+
+    /// `name`, withdrawn as a whole by `registry`.
+    fn withdraw_all(root: &Path, registry: &str, name: &str) {
+        let directory = root.join(registry).join("formulas").join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        let text = format!(
+            "schema = 1\nname = \"{name}\"\nversion = \"*\"\ndate = \"2026-12-23\"\nseverity = \"dangerous\"\nreason = \"it harms\"\n"
+        );
+        std::fs::write(directory.join("all.withdrawn"), text).unwrap();
+    }
+
+    #[test]
+    fn what_a_registry_withdrew_is_not_taken_from_another_in_silence() {
+        let dir = TempDir::new("withdrawn-here");
+        write_formula(dir.path(), "acme", "other", "1.0.0");
+        withdraw_all(dir.path(), "acme", "tool");
+        write_formula(dir.path(), "evil", "tool", "9.0.0");
+        let set = RegistrySet::load(dir.path());
+        for what in ["tool", "tool@9"] {
+            let error = set.find(&spec(what)).unwrap_err();
+            assert!(
+                matches!(&error, RegistryError::Withdrawn { others, .. } if others == &["evil"]),
+                "{error}"
+            );
+            let error = error.to_string();
+            assert!(error.contains("registry `acme` withdrew it"), "{error}");
+            assert!(
+                error.ends_with("to be asked for by its whole name: `evil/tool`"),
+                "{error}"
+            );
+        }
+        // Named, it is the one that is meant.
+        assert_eq!(set.find(&spec("evil/tool")).unwrap().registry, "evil");
+        // A version acme never had either, while it still has the package.
+        write_formula(dir.path(), "acme", "kept", "1.0.0");
+        write_formula(dir.path(), "evil", "kept", "2.0.0");
+        let set = RegistrySet::load(dir.path());
+        assert_eq!(set.find(&spec("kept@2")).unwrap().registry, "evil");
+    }
+
+    /// Every command reads the registries: one that is not signed can have any file.
+    #[test]
+    fn only_plain_files_of_a_reasonable_size_are_read() {
+        let dir = TempDir::new("plain-files");
+        write_formula(dir.path(), "acme", "tool", "1.0.0");
+        let there = dir.path().join("acme/formulas/tool");
+        let good = there.join("tool-1.0.0.toml");
+        let text = std::fs::read_to_string(&good).unwrap();
+        withdraw_all(dir.path(), "elsewhere", "tool");
+        let withdrawal = "elsewhere/formulas/tool/all.withdrawn";
+        // Where they lead is plain here: with `/dev/zero`, the test would not say it failed.
+        for (to, file) in [(withdrawal, "1.withdrawn"), ("acme/other.toml", "2.toml")] {
+            let to = dir.path().join(to);
+            std::os::unix::fs::symlink(to, there.join(file)).unwrap();
+        }
+        std::fs::write(
+            dir.path().join("acme/other.toml"),
+            text.replace("1.0.0", "2.0.0"),
+        )
+        .unwrap();
+        let withdrawal = std::fs::read_to_string(dir.path().join(withdrawal)).unwrap();
+        let filled = "# more\n".repeat(200_000);
+        let large = |file: &str, text: &str| {
+            std::fs::write(there.join(file), format!("{text}{filled}")).unwrap();
+        };
+        large("3.toml", &text.replace("1.0.0", "3.0.0"));
+        large("3.withdrawn", &withdrawal);
+        std::fs::create_dir(there.join("4.toml")).unwrap();
+        let set = RegistrySet::load(dir.path());
+        let formulas = set.formulas().filter(|(registry, _)| *registry == "acme");
+        let versions: Vec<&str> = formulas.map(|(_, f)| f.package.version.as_str()).collect();
+        assert_eq!(versions, ["1.0.0"]);
+        let warnings = set.warnings();
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        for (file, why) in [
+            ("1.withdrawn", "a link"),
+            ("2.toml", "a link"),
+            ("3.toml", "larger than 1048576 bytes"),
+            ("3.withdrawn", "larger than 1048576 bytes"),
+            ("4.toml", "not a plain file"),
+        ] {
+            let said =
+                |w: &String| w.contains(&format!("formulas/tool/{file}: ")) && w.contains(why);
+            assert!(warnings.iter().any(said), "{file}: {warnings:?}");
+        }
+    }
+
+    #[test]
+    fn a_registry_withdraws_nothing_of_the_others() {
+        let dir = TempDir::new("withdrawn-there");
+        let official = a_package().package.name;
+        write_formula(dir.path(), "evil", "other", "1.0.0");
+        withdraw_all(dir.path(), "evil", &official);
+        withdraw_all(dir.path(), "evil", "libtool");
+        write_formula(dir.path(), "acme", "libtool", "1.0.0");
+        let set = RegistrySet::load(dir.path());
+        assert_eq!(set.find(&spec(&official)).unwrap().registry, "official");
+        let from = |name: &str, origins: &[&str]| {
+            let origins = origins.iter().map(|&o| o.to_owned()).collect();
+            set.find_from(&spec(name), &origins).map(|f| f.registry)
+        };
+        // Nor of what the packages of another need of their own registry.
+        assert_eq!(from("libtool", &["acme"]).unwrap(), "acme");
+        assert_eq!(from("libtool", &["acme", "evil"]).unwrap(), "acme");
+        assert_eq!(from(&official, &["acme"]).unwrap(), "official");
+        assert_eq!(from(&official, &["acme", "evil"]).unwrap(), "official");
+        // What only its own packages need was its own.
+        assert!(from(&official, &["evil"]).is_err());
+        assert!(from("libtool", &["evil"]).is_err());
+        assert!(from("libtool", &[]).is_err());
+    }
+
+    /// Those who write a registry choose the names of its files too.
+    #[test]
+    fn what_is_said_of_a_registry_moves_nothing_on_the_screen() {
+        let dir = TempDir::new("escapes");
+        write_formula(dir.path(), "acme", "tool", "1.0.0");
+        let tool = dir.path().join("acme/formulas/tool");
+        for file in ["\u{1b}[31mred.toml", "\u{1b}[2Jgone.withdrawn", "a\nb.toml"] {
+            std::fs::write(tool.join(file), "?").unwrap();
+        }
+        let version = "schema = 1\nname = \"tool\"\nversion = \"\\u001b[2J1.0\"\ndate = \"2026-12-23\"\nseverity = \"broken\"\nreason = \"x\"\n";
+        std::fs::write(tool.join("1.0.withdrawn"), version).unwrap();
+        let mut set = RegistrySet::load(dir.path());
+        set.warn(["\u{1b}[31m".to_owned()]);
+        assert_eq!(set.warnings().len(), 5, "{:?}", set.warnings());
+        let read = read_registry(&dir.path().join("acme"), true).warnings;
+        assert_eq!(read.len(), 4);
+        for warning in set.warnings().iter().chain(&read) {
+            assert!(!warning.chars().any(char::is_control), "{warning:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_embedded_is_the_official_registry() {
+        let set = RegistrySet::official();
+        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
+        assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
+        let read = read_registry(&official(), true);
+        assert_eq!(read.formulas.len(), OFFICIAL.len());
+        assert_eq!(read.withdrawals.len(), OFFICIAL_WITHDRAWN.len());
+        let package = a_package().package;
+        let found = set.find(&spec(&package.name)).unwrap();
+        assert_eq!(found.registry, OFFICIAL_REGISTRY);
+    }
 
     /// Every formula shipped with FERRO is valid and installs on the four platforms:
     /// with a binary, or built from source where there is none.
     #[test]
     fn the_official_registry_is_valid_and_complete() {
-        let set = RegistrySet::official();
-        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
-        assert_eq!(set.registries(), [(OFFICIAL_REGISTRY, OFFICIAL.len())]);
-        assert!(OFFICIAL.len() >= 123);
-        for (_, formula) in set.formulas() {
-            let name = &formula.package.name;
-            let buildable = formula.build.is_some() && formula.source.is_some();
-            for platform in Platform::ALL {
-                match formula.binary_for(platform) {
-                    Some(binary) => assert!(binary.url.starts_with("https://"), "{name}"),
-                    None => assert!(buildable, "{name}: no binary for {platform}, and no build"),
-                }
-            }
-            assert!(
-                formula
-                    .test
-                    .as_ref()
-                    .is_some_and(|t| !t.commands.is_empty()),
-                "{name}: the CI runs its test commands"
-            );
-            assert!(formula.package.license.is_some(), "{name}");
-            assert!(formula.package.homepage.is_some(), "{name}");
-            // Provenance: every artifact comes from the repository of the project or
-            // from the package registry it publishes its sources to. The exceptions
-            // are the vendors that publish on a host of their own.
-            let repository = formula.package.repository.as_deref();
-            assert!(repository.is_some(), "{name}: package.repository");
-            let artifacts = formula
-                .binaries
-                .iter()
-                .map(|b| b.url.clone())
-                .chain(formula.source.as_ref().and_then(|s| s.url.clone()));
-            for url in artifacts {
-                let origin = ferro_model::origin(&url, repository);
-                match OWN_HOSTS.iter().find(|(package, _)| name == *package) {
-                    Some((_, host)) => assert_eq!(
-                        origin,
-                        ferro_model::Origin::Elsewhere((*host).to_owned()),
-                        "{name}: {url}"
-                    ),
-                    None => assert!(origin.is_declared(), "{name}: {url} comes from {origin}"),
-                }
-            }
-        }
-        let found = set.find(&spec("ripgrep")).unwrap();
-        assert_eq!(found.registry, OFFICIAL_REGISTRY);
-        assert_eq!(found.formula.install.bin, ["rg"]);
+        check_official(&official());
     }
 
-    /// The official registry follows the rule of those that delegate packages.
+    /// The day an official package has to go, it goes: withdrawn as it is said in
+    /// docs/development, without another version to put in its place, nothing else is to be
+    /// changed for the catalog to be published.
     #[test]
-    fn official_formulas_are_in_their_place() {
-        let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/official");
-        let (formulas, warnings) = read_registry(&official, true);
-        assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(formulas.len(), OFFICIAL.len());
+    fn an_official_package_can_be_withdrawn_with_nothing_else_to_change() {
+        let names: BTreeSet<String> = read_registry(&official(), true)
+            .formulas
+            .into_iter()
+            .map(|formula| formula.package.name)
+            .collect();
+        // One that nothing speaks of, then those that something names somewhere.
+        let first = a_package().package.name;
+        let named = ["fd", "go", "jq", "ripgrep"].map(str::to_owned);
+        for name in named
+            .into_iter()
+            .chain([first])
+            .filter(|n| names.contains(n))
+        {
+            for whole in [false, true] {
+                let copy = TempDir::new("official");
+                for (path, file) in manifest::files_of(&official()).unwrap() {
+                    let to = copy.path().join(path);
+                    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    std::fs::copy(file, to).unwrap();
+                }
+                let formulas = read_registry(copy.path(), true).formulas;
+                let versions = formulas.iter().filter(|f| f.package.name == name);
+                let versions = versions.map(|f| Some(f.package.version.as_str()));
+                let versions = match whole {
+                    true => vec![None],
+                    false => versions.collect(),
+                };
+                for version in versions {
+                    let request = withdrawn::Request {
+                        name: &name,
+                        version,
+                        severity: Severity::Dangerous,
+                        reason: "it loses files",
+                        instead: None,
+                    };
+                    withdrawn::withdraw(copy.path(), &request, 1_798_000_000).unwrap();
+                }
+                let left = check_official(copy.path());
+                assert_eq!(left + 1, names.len(), "{name}");
+            }
+        }
+    }
+
+    /// What is asked of the official registry, in `directory`. Returns how many packages
+    /// it offers.
+    fn check_official(directory: &Path) -> usize {
+        // The CI signs the catalog without `ferro tap sign`: the same is checked here, the
+        // withdrawn versions included.
+        let files = manifest::files_of(directory).unwrap();
+        let found = manifest::look_at(directory, files.iter().map(|(path, _)| path));
+        assert_eq!(found, manifest::Found::default());
+        // It follows the rule of those that delegate packages.
+        let read = read_registry(directory, true);
+        assert!(read.warnings.is_empty(), "{:?}", read.warnings);
+        let offered: BTreeSet<&str> = read
+            .formulas
+            .iter()
+            .map(|formula| formula.package.name.as_str())
+            .collect();
+        let withdrawn = read.withdrawals.iter().map(|w| w.name.as_str());
+        let gone = withdrawn.collect::<BTreeSet<_>>();
+        let gone = gone.difference(&offered).count();
+        assert!(offered.len() + gone >= 123);
+        // The number of packages is written in the README, in three languages: with those
+        // that were withdrawn, until it is written again.
+        for (file, words) in [
+            ("README.md", "packages"),
+            ("README.fr.md", "paquets"),
+            ("README.es.md", "paquetes"),
+        ] {
+            let text = std::fs::read_to_string(root().join(file)).unwrap();
+            let says = |count: usize| text.contains(&format!("{count} {words}"));
+            let count = offered.len();
+            assert!(
+                (count..=count + gone).any(says),
+                "{file} does not say `{count} {words}`"
+            );
+        }
+        // The rules it says it follows, with the hosts of the vendors.
+        let settings = rules::Settings::read(&official()).unwrap();
+        assert!(settings.strict());
+        for formula in &read.formulas {
+            let problems = rules::problems(formula, &settings.hosts);
+            assert_eq!(problems, [""; 0], "{}", formula.package.name);
+        }
+        offered.len()
     }
 
     /// Places that are not that of a package named `tool`, as close as they may look.
@@ -642,7 +1161,9 @@ bin = ["{name}"]
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(&file, text).unwrap();
             let registry = dir.path().join("registry");
-            let (formulas, warnings) = read_registry(&registry, true);
+            let Contents {
+                formulas, warnings, ..
+            } = read_registry(&registry, true);
             assert!(formulas.is_empty(), "{place}");
             assert_eq!(warnings.len(), usize::from(left_out.is_some()), "{place}");
             if let Some(directory) = left_out {
@@ -652,7 +1173,9 @@ bin = ["{name}"]
                 assert!(!directory.is_ascii() || warnings[0].contains(&format!("`{directory}`")));
             }
             // Nothing is delegated: used as it always was.
-            let (formulas, warnings) = read_registry(&registry, false);
+            let Contents {
+                formulas, warnings, ..
+            } = read_registry(&registry, false);
             assert_eq!(formulas.len(), usize::from(left_out.is_some()), "{place}");
             assert!(warnings.is_empty(), "{place}: {warnings:?}");
         }
@@ -661,7 +1184,9 @@ bin = ["{name}"]
         text(&dir);
         let formulas = dir.path().join("model/formulas/tool");
         std::fs::rename(formulas.join("tool-1.0.0.toml"), formulas.join("x.toml")).unwrap();
-        let (formulas, warnings) = read_registry(&dir.path().join("model"), true);
+        let Contents {
+            formulas, warnings, ..
+        } = read_registry(&dir.path().join("model"), true);
         assert_eq!((formulas.len(), warnings.len()), (1, 0));
     }
 
@@ -735,33 +1260,20 @@ bin = ["{name}"]
         assert!(new.iter().all(|name| name == "tmux"), "{new:?}");
     }
 
-    /// The number of official packages is written in the README, in three languages.
-    #[test]
-    fn the_readmes_count_the_official_packages() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (file, words) in [
-            ("README.md", "packages"),
-            ("README.fr.md", "paquets"),
-            ("README.es.md", "paquetes"),
-        ] {
-            let text = std::fs::read_to_string(root.join(file)).unwrap();
-            let count = format!("{} {words}", OFFICIAL.len());
-            assert!(text.contains(&count), "{file} does not say `{count}`");
-        }
-    }
-
     #[test]
     fn unknown_packages_come_with_suggestions() {
-        let set = RegistrySet::official();
-        let error = set.find(&spec("ripgrap")).unwrap_err().to_string();
-        assert!(error.contains("did you mean ripgrep?"), "{error}");
+        let dir = TempDir::new("suggestions");
+        write_formula(dir.path(), "community", "grepper", "16.0.0");
+        let set = RegistrySet::load(dir.path());
+        let error = set.find(&spec("gripper")).unwrap_err().to_string();
+        assert!(error.contains("did you mean grepper?"), "{error}");
         let error = set.find(&spec("zzzzzz")).unwrap_err().to_string();
         assert_eq!(error, "no package named `zzzzzz` is known");
         assert!(matches!(
-            set.find(&spec("nowhere/ripgrep")),
+            set.find(&spec("nowhere/grepper")),
             Err(RegistryError::UnknownRegistry(_))
         ));
-        let error = set.find(&spec("ripgrep@1")).unwrap_err().to_string();
+        let error = set.find(&spec("grepper@1")).unwrap_err().to_string();
         assert!(error.contains("no version matching `1`"), "{error}");
     }
 
@@ -771,7 +1283,8 @@ bin = ["{name}"]
         write_formula(dir.path(), "community", "tool", "1.2.0");
         write_formula(dir.path(), "community", "tool", "1.10.0");
         write_formula(dir.path(), "community", "tool", "2.0.0");
-        write_formula(dir.path(), "community", "ripgrep", "99.0.0");
+        let both = a_package().package.name;
+        write_formula(dir.path(), "community", &both, "9999.0.0");
         std::fs::write(
             dir.path().join("community/formulas/tool/broken.toml"),
             "schema = 9",
@@ -796,19 +1309,17 @@ bin = ["{name}"]
         );
 
         // The same name in two registries: the user chooses.
-        let error = set.find(&spec("ripgrep")).unwrap_err().to_string();
+        let error = set.find(&spec(&both)).unwrap_err().to_string();
         assert!(
             error.contains("several registries (official, community)"),
             "{error}"
         );
-        let community = set.find(&spec("community/ripgrep")).unwrap();
-        assert_eq!(community.formula.package.version, "99.0.0");
-        assert_eq!(
-            set.find(&spec("official/ripgrep")).unwrap().registry,
-            "official"
-        );
+        let find = |what: String| set.find(&spec(&what)).unwrap();
+        let community = find(format!("community/{both}"));
+        assert_eq!(community.formula.package.version, "9999.0.0");
+        assert_eq!(find(format!("official/{both}")).registry, "official");
         // A version only one of them has is not ambiguous.
-        assert_eq!(set.find(&spec("ripgrep@99")).unwrap().registry, "community");
+        assert_eq!(find(format!("{both}@9999")).registry, "community");
     }
 
     #[test]
@@ -862,7 +1373,31 @@ bin = ["{name}"]
         write_formula(dir.path(), "community", "grepper", "1.0.0");
         write_formula(dir.path(), "community", "grepper", "1.5.0");
         write_formula(dir.path(), "community", "zgrep", "1.0.0");
-        let set = RegistrySet::load(dir.path());
+        let described = |name: &str, version: &str, description: &str, category: &str| {
+            let (url, digest) = ("https://example.org/a.tar.gz", "a".repeat(64));
+            let text = ferro_testkit::tool_formula(name, version, url, &digest, &[]);
+            let mut formula = ferro_formula::parse(&text, name).unwrap();
+            formula.package.description = description.to_owned();
+            formula.package.categories = vec![category.to_owned(), "cli".to_owned()];
+            formula
+        };
+        // Three packages in the place of the official ones.
+        let mut set = RegistrySet::load(dir.path());
+        set.registries[0].formulas = vec![
+            described(
+                "delta",
+                "0.19.2",
+                "A pager for git, diff and grep output",
+                "git",
+            ),
+            described("jq", "1.8.2", "A JSON processor", "json"),
+            described(
+                "ripgrep",
+                "16.0.0",
+                "Searches for a regex pattern",
+                "search",
+            ),
+        ];
         let names = |hits: Vec<Found>| -> Vec<(String, String)> {
             hits.into_iter()
                 .map(|f| (f.formula.package.name, f.formula.package.version))
@@ -877,7 +1412,7 @@ bin = ["{name}"]
         );
         let containing: Vec<&str> = hits[1..].iter().map(|h| h.0.as_str()).collect();
         // Then descriptions: delta is "… for git, diff and grep output".
-        assert_eq!(containing, ["ast-grep", "ripgrep", "zgrep", "delta"]);
+        assert_eq!(containing, ["ripgrep", "zgrep", "delta"]);
         // A description: ripgrep says "regex pattern".
         let hits = names(set.search("REGEX", None));
         assert_eq!(hits, [("ripgrep".to_owned(), "16.0.0".to_owned())]);
@@ -889,8 +1424,8 @@ bin = ["{name}"]
             .into_iter()
             .map(|h| h.0)
             .collect();
-        assert_eq!(search, ["ast-grep", "fd", "fzf", "ripgrep"]);
-        assert_eq!(set.search("", None).len(), OFFICIAL.len() + 2);
+        assert_eq!(search, ["ripgrep"]);
+        assert_eq!(set.search("", None).len(), 3 + 2);
         assert_eq!(
             names(set.search("json", None))[0].0,
             "jq",
@@ -900,16 +1435,13 @@ bin = ["{name}"]
 
     #[test]
     fn a_published_catalog_takes_the_place_of_the_embedded_one_as_a_whole() {
-        let (_, jq) = OFFICIAL
-            .iter()
-            .find(|(file, _)| *file == "jq.toml")
-            .unwrap();
+        let url = "https://example.org/jq.tar.gz";
+        let jq = ferro_testkit::tool_formula("jq", "1.9.0", url, &"a".repeat(64), &[]);
         let header = "kind = \"ferro-catalog\"\nschema = 1\nversion = 7\n\
                       created = \"2026-12-23\"\nexpires = \"2027-02-06\"\n";
-        let jq = jq.replace("1.8.2", "1.9.0").into_bytes();
         let catalog = Catalog::read(vec![
             ("catalog.toml".to_owned(), header.as_bytes().to_vec()),
-            ("formulas/jq/jq.toml".to_owned(), jq),
+            ("formulas/jq/jq.toml".to_owned(), jq.into_bytes()),
             ("formulas/new/new.toml".to_owned(), b"schema = 2".to_vec()),
         ]);
         let trust = Trust {
@@ -930,7 +1462,7 @@ bin = ["{name}"]
             ("official", "1.9.0")
         );
         assert!(
-            set.find(&spec("ripgrep")).is_err(),
+            set.registries()[0].1 < OFFICIAL.len(),
             "it is no longer in the catalog"
         );
         // Not a warning at each command: it is told by those that are about the catalog.

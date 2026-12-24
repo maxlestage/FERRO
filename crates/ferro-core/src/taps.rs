@@ -22,11 +22,14 @@ use std::process::Command;
 
 use ferro_archive::{Options as ExtractOptions, extract};
 use ferro_model::{ArchiveFormat, PackageName, Tap, TapKind};
-use ferro_registry::{KeySet, OFFICIAL_REGISTRY, Verified, is_registry, manifest, read_registry};
+use ferro_registry::{
+    KeySet, OFFICIAL_REGISTRY, Verified, Withdrawal, is_registry, manifest, read_registry,
+};
 use ferro_security::{PublicKey, SecretKey, check_url};
 use serde::Serialize;
 
-use crate::{Error, Ferro};
+use crate::changes::between;
+use crate::{Changes, Error, Ferro};
 
 /// Names that cannot be given to a registry.
 const RESERVED: [&str; 2] = [OFFICIAL_REGISTRY, "file"];
@@ -39,6 +42,9 @@ pub struct TapInfo {
     pub formulas: usize,
     /// Formulas that cannot, and why.
     pub warnings: Vec<String>,
+    /// What it withdrew.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub withdrawn: Vec<Withdrawal>,
     /// Installed packages that came from it.
     pub installed: Vec<String>,
     /// For a signed registry: whether its signature holds.
@@ -71,6 +77,12 @@ pub struct TapUpdate {
     /// What else is to know: it did not fail.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// The date a signed registry was last signed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<String>,
+    /// What is not as it was; `None` when it was not refreshed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Changes>,
 }
 
 impl Ferro {
@@ -106,6 +118,7 @@ impl Ferro {
             },
             formulas: official_count,
             warnings: Vec::new(),
+            withdrawn: self.withdrawn_from(OFFICIAL_REGISTRY),
             installed: self.db.installed_from(OFFICIAL_REGISTRY)?,
             signature: None,
             official: Some(official),
@@ -125,18 +138,25 @@ impl Ferro {
             },
         });
         let delegates = matches!(&signature, Some(SignatureStatus::Valid(v)) if v.delegates());
-        let (formulas, warnings) = read_registry(&self.tap_dir(&tap.name), delegates);
+        let read = read_registry(&self.tap_dir(&tap.name), delegates);
         // A registry whose signature fails is not used: none of its formulas are.
         let usable = !matches!(signature, Some(SignatureStatus::Invalid { .. }))
             && (tap.key.is_some() || !self.config.security.require_signatures);
         Ok(TapInfo {
             installed: self.db.installed_from(&tap.name)?,
-            formulas: if usable { formulas.len() } else { 0 },
-            warnings,
+            formulas: if usable { read.formulas.len() } else { 0 },
+            warnings: read.warnings,
+            withdrawn: self.withdrawn_from(&tap.name),
             signature,
             official: None,
             tap,
         })
+    }
+
+    fn withdrawn_from(&self, registry: &str) -> Vec<Withdrawal> {
+        let all = self.registries.withdrawals();
+        let of = all.filter(|(from, _)| *from == registry);
+        of.map(|(_, withdrawal)| withdrawal.clone()).collect()
     }
 
     /// Checks the signature of a signed registry as it is now on disk.
@@ -246,9 +266,23 @@ impl Ferro {
             .ok_or_else(|| Error::UnknownTap(name.to_owned()))
     }
 
-    /// Whether the policy of `registry` lets `formula` be installed this way (built
-    /// from source or not); the reason when it does not.
+    /// Why `formula` cannot be taken from `registry`: it was withdrawn, or the policies do
+    /// not let it be installed this way (built from source or not).
     pub(crate) fn policy_refusal(
+        &self,
+        registry: &str,
+        formula: &ferro_model::Formula,
+        build: bool,
+    ) -> Result<Option<String>, Error> {
+        let package = &formula.package;
+        match self.withdrawal_refusal(registry, &package.name, &package.version) {
+            Some(withdrawn) => Ok(Some(withdrawn)),
+            None => self.policies_refusal(registry, formula, build),
+        }
+    }
+
+    /// The same, of the policies alone: that of the environment and that of the registry.
+    pub(crate) fn policies_refusal(
         &self,
         registry: &str,
         formula: &ferro_model::Formula,
@@ -438,6 +472,11 @@ impl Ferro {
             ],
             None => self.db.taps()?,
         };
+        let before = self.registries.clone();
+        let keys: BTreeMap<String, Option<String>> = taps
+            .iter()
+            .map(|tap| (tap.name.clone(), tap.key.clone()))
+            .collect();
         let official = name.is_none_or(|name| name == OFFICIAL_REGISTRY);
         let official = official.then(|| self.update_official()).flatten();
         let mut report = Vec::from_iter(official);
@@ -451,6 +490,8 @@ impl Ferro {
                     error: None,
                     created: None,
                     notes: Vec::new(),
+                    signed_at: None,
+                    changes: None,
                 },
                 Err(error) => TapUpdate {
                     name: tap.name,
@@ -459,10 +500,26 @@ impl Ferro {
                     error: Some(error.to_string()),
                     created: None,
                     notes: Vec::new(),
+                    signed_at: None,
+                    changes: None,
                 },
             });
         }
         self.reload_registries();
+        let withdrawn = self.withdrawn()?;
+        let mut here = self.db.all_installed()?;
+        here.extend(self.db.all_kept()?);
+        for update in &mut report {
+            let name = &update.name;
+            let mut verified = self.registries.verified().iter();
+            let verified = verified.find(|(of, _)| of == name);
+            update.signed_at = verified.map(|(_, verified)| verified.signed_at.clone());
+            if update.error.is_none() {
+                let key = keys.get(name).and_then(Option::as_deref);
+                let after = &self.registries;
+                update.changes = Some(between(&before, after, name, key, &withdrawn, &here));
+            }
+        }
         Ok(report)
     }
 
@@ -524,12 +581,12 @@ impl Ferro {
         }
         self.db.touch_tap(&tap.name)?;
         let delegates = verified.is_some_and(|verified| verified.delegates());
-        Ok(read_registry(&destination, delegates).0.len())
+        Ok(read_registry(&destination, delegates).formulas.len())
     }
 
     /// Fetches a Git or archive registry into a staging directory, and checks it.
     /// Returns the directory to move into place.
-    fn fetch(&self, name: &str, kind: TapKind, source: &str) -> Result<PathBuf, Error> {
+    pub(crate) fn fetch(&self, name: &str, kind: TapKind, source: &str) -> Result<PathBuf, Error> {
         let staging = self.paths.tmp().join(format!("tap-{name}"));
         let _ = fs::remove_dir_all(&staging);
         let result = match kind {
@@ -739,7 +796,7 @@ pub fn sign_registry(directory: &Path, key: &Path, days: u32) -> Result<Verified
 }
 
 /// What kind of registry a source is, and the source as it is recorded.
-fn classify(source: &str) -> Result<(TapKind, String), Error> {
+pub(crate) fn classify(source: &str) -> Result<(TapKind, String), Error> {
     if source.contains("://") {
         check_url(source).map_err(|e| Error::TapSource(format!("{source}: {e}")))?;
         let kind = if ArchiveFormat::from_url(source).is_some() {

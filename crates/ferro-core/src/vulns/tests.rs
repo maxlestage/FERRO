@@ -2,12 +2,13 @@
 //! their links, but for those to the advisories of the projects).
 
 use super::bounds::{Nothing, Range, Said, Stop, names, plain};
-use super::entry::{Entry, Raw, Reading, printable};
+use super::entry::{Entry, Raw, Reading};
 use super::judge::{
     Because, Branches, Case, End, Judgement, Of, Start, Statement, Unknown, Verdict, Voice, Word,
 };
 use super::project::{Project, modules, projects};
 use super::*;
+use ferro_security::printable;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

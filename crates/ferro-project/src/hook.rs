@@ -55,6 +55,7 @@ pub fn hook(paths: &Paths, directory: &Path, path: &[PathBuf], previous: &str) -
             missing.tool.file.display()
         ));
     }
+    notes.extend(env.warnings());
     // A problem is part of the state: it is told once, not at every prompt.
     let mut state = env.state();
     if !notes.is_empty() {

@@ -111,7 +111,10 @@ impl Ferro {
                                     bin.display()
                                 ),
                             },
-                            fix: Some(format!("`ferro install --force {}`", package.name)),
+                            fix: Some(match self.withdrawn_package(package, false)? {
+                                Some(withdrawn) => withdrawn.remedy,
+                                None => format!("`ferro install --force {}`", package.name),
+                            }),
                         });
                     }
                 }
@@ -202,6 +205,11 @@ impl Ferro {
             if let Some(registries) = registries_of.get(package.name.as_str())
                 && registries.len() > 1
             {
+                let others = self.others(package)?.into_iter().map(|other| {
+                    let named = [format!("{other}/{}", package.name)];
+                    crate::followed::from_another("--force ", &named, &format!("`{other}`"))
+                });
+                let others: Vec<String> = others.collect();
                 conflicts.push(Conflict {
                     kind: "registry",
                     packages: vec![package.name.clone()],
@@ -211,21 +219,16 @@ impl Ferro {
                         package.registry,
                         registries.join(", ")
                     ),
-                    fix: Some({
-                        let others = registries.iter().filter(|r| **r != package.registry);
-                        let commands: Vec<String> = others
-                            .map(|other| {
-                                format!("`ferro install --force {other}/{}`", package.name)
-                            })
-                            .collect();
-                        let commands = commands.join(" or ");
-                        match package.registry.as_str() {
-                            "file" => format!("choose one: {commands}"),
-                            its => format!(
-                                "it is upgraded from `{its}` only; {commands} takes the other one"
-                            ),
+                    fix: match (package.registry.as_str(), others.join(", or ")) {
+                        ("file", others) if others.is_empty() => None,
+                        ("file", others) => Some(format!("choose one: {others}")),
+                        (its, others) if others.is_empty() => {
+                            Some(format!("it is upgraded from `{its}` only"))
                         }
-                    }),
+                        (its, others) => {
+                            Some(format!("it is upgraded from `{its}` only. {others}"))
+                        }
+                    },
                 });
             }
         }

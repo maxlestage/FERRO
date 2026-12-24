@@ -40,6 +40,8 @@ pub enum RetiredState {
     Disabled,
     /// Where it came from does not have it any more.
     Gone,
+    /// Its registry withdrew it, and says why.
+    Withdrawn,
 }
 
 /// Why a package is on its way out, as published: FERRO guesses nothing.
@@ -64,6 +66,7 @@ impl fmt::Display for Retirement {
             RetiredState::Deprecated => "deprecated",
             RetiredState::Disabled => "disabled",
             RetiredState::Gone => "no longer published",
+            RetiredState::Withdrawn => "withdrawn",
         })?;
         if let Some(since) = &self.since {
             write!(f, " since {since}")?;
@@ -105,7 +108,7 @@ pub struct GraphPackage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retired: Option<Retirement>,
     /// An old version kept beside the one in use, which nothing leads to. `ferro graph` has
-    /// those of FERRO's own packages that need something.
+    /// those of FERRO's own packages that need something, or that were withdrawn.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub beside: bool,
 }
@@ -583,6 +586,7 @@ impl Graph {
                 RetiredState::Deprecated => "deprecated".to_owned(),
                 RetiredState::Disabled => "disabled".to_owned(),
                 RetiredState::Gone => "no longer published".to_owned(),
+                RetiredState::Withdrawn => "withdrawn".to_owned(),
             });
         }
         lines
@@ -1155,7 +1159,7 @@ impl Ferro {
     pub fn graph(&self, named: &[String]) -> Result<Graph, Error> {
         let installed = self.db.all_installed()?;
         let mut kept = self.db.all_kept()?;
-        kept.retain(|package| !package.dependencies.is_empty());
+        kept.retain(|p| !p.dependencies.is_empty() || self.withdrawal_of(p).is_some());
         let mut graph = own_with(&installed, &kept);
         let pins: BTreeSet<String> = self.db.pins()?.into_iter().map(|(name, ..)| name).collect();
         let plan = self.plan_autoremove()?;
@@ -1167,7 +1171,27 @@ impl Ferro {
             package.pinned = pins.contains(&package.id);
             package.stays = stays.remove(&package.id);
         }
-        // A registry that is not used says nothing of its packages.
+        let there = installed.iter().map(|p| (p.name.clone(), p));
+        for (id, package) in there.chain(kept.iter().map(|p| (kept_id(p), p))) {
+            if let Some(withdrawal) = self.withdrawal_of(package)
+                && let Some(found) = graph.packages.iter_mut().find(|p| p.id == id)
+            {
+                let (severity, reason) = (withdrawal.severity.as_str(), &withdrawal.reason);
+                let instead = withdrawal.instead.as_ref();
+                found.retired = Some(Retirement {
+                    state: RetiredState::Withdrawn,
+                    since: Some(withdrawal.date.clone()),
+                    disabled_on: None,
+                    because: format!(
+                        "is {severity} according to the registry `{}`: \"{reason}\"",
+                        package.registry
+                    ),
+                    replacement: instead.map(|version| format!("{}@{version}", package.name)),
+                });
+            }
+        }
+        // A registry that is not used says nothing of its packages. What was withdrawn is not
+        // among them.
         for lost in self.unfollowed()? {
             if lost.lost == Lost::NotOffered
                 && let Some(found) = graph.packages.iter_mut().find(|p| p.id == lost.name)

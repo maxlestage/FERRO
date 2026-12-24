@@ -190,14 +190,16 @@ administrator if it needs to, without asking.
 ## `ferro list`
 
 One name per line. `--versions` adds the versions, `--dependencies` what each package
-needs and which ones were installed as dependencies.
+needs and which ones were installed as dependencies. What was
+[withdrawn](#withdrawn-versions) is told on standard error.
 
 ## `ferro info <package>`
 
 The description, license, registry, platforms, dependencies, commands, the artifact
 for this machine with its SHA-256, and whether it is installed. For an installed
 package, its provenance: the registry, whether it was signed (and with which key),
-precompiled or built from source.
+precompiled or built from source. The versions of it that its registry
+[withdrew](#withdrawn-versions) are listed, with the reason.
 
 ## `ferro search [query]`
 
@@ -212,6 +214,10 @@ The installed packages that have a newer version in their registry: installed an
 available versions, `(major)` when the major version changes, and the pin when there
 is one. Packages installed from a formula file are not compared.
 
+An installed version that its registry [withdrew](#withdrawn-versions) is listed too, with
+the reason and the command to run, even when there is no newer one it can go to: `available` is then
+`null` with `--json`, and `withdrawn` and `remedy` tell the rest.
+
 ## `ferro upgrade [package]...`
 
 Upgrades the packages named, or every installed package (also `--all`), to the
@@ -222,6 +228,11 @@ alone, and said so. Each upgrade is a transaction like an installation: if it fa
 the previous version is put back. Unlike `install --force`, an upgrade never
 replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
 New versions built from source are shown and accepted as with `install` (`--yes`).
+When an installed version was [withdrawn](#withdrawn-versions) and there is none after it,
+or something installed keeps it out, `upgrade` says so and what to run, and does not go down
+by itself. A new version that needs a withdrawn package, or a version of one that was
+withdrawn, is left out, and said: the rest is
+upgraded.
 An upgrade does not take away a version a directory still asks for in its
 `ferro.toml`: the new version becomes the active one, and the one it would have
 replaced stays beside it (see [versions per directory](#versions-per-directory)).
@@ -229,8 +240,9 @@ Like every change of versions kept side by side, such an upgrade is left out by
 `ferro rollback`: `ferro switch <package> <version>` goes back.
 An upgrade changes versions only: a package installed as a dependency remains one. A
 package whose registry gives nothing of it any more is named, with what can be done
-([why](#a-package-stays-with-its-registry)); `ferro outdated` and `ferro doctor` name it
-too (`unfollowed` in the JSON of `upgrade`).
+([why](#a-package-stays-with-its-registry)); `ferro outdated`, `ferro doctor` and
+`ferro info` name it too. In their JSON, a package is `withdrawn` or `unfollowed`, never
+both; in that of `outdated`, such a package is a row whose `available` is `null`.
 
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
@@ -395,6 +407,7 @@ ferro tap key <name> <public key>... [--threshold N] | --remove
 ferro tap update [name]
 ferro tap remove <name> [--force]
 ferro tap sign <directory> --key <file> [--days 90 | --add | --delegation <name>]
+ferro tap withdraw <directory> <package>[@<version>] --reason <text> [--severity broken|dangerous] [--instead <version>] | --undo
 ferro tap delegate <directory> <name> --to <public key>... [--threshold N] [--under <delegation>] --packages a,lib* --key <file> | --remove
 ferro tap rotate <directory> --to <public key>... [--threshold N] --key <file> | --add --key <file>
 ```
@@ -426,25 +439,27 @@ Another registry's package of the same name is never taken for a newer version o
 installed one: not by `upgrade`, nor by `ferro use` or `--side-by-side`, unless it is named
 (`other/tool@2`). A `ferro.toml` cannot name a registry: when only another one has the
 version it asks for, `ferro install` and `ferro exec` say which, and `ferro use other/tool@2`
-installs it. When nothing comes any more from the
-registry of a package, FERRO says which of these it is:
+installs it. When nothing comes any more from the registry of a package, FERRO says which of
+these it is:
 
 | Its registry | What FERRO says |
 |---|---|
-| was removed, or no longer offers the package | that it is no longer upgraded, and which other registry has a package of this name |
+| [withdrew](#withdrawn-versions) it | that, with the date, the reason and what to do; not that it is no longer offered as well |
+| was removed, or no longer offers the package | that it is no longer upgraded, and which other registry has a package of this name for this machine |
 | is there but is not used: changed since it was signed, expired, not signed when it must be, files missing | why. No other registry is suggested: put that right first |
 | is used, but its formula of the package, or the catalog that has it, cannot be | why, and no other registry either |
 
-`ferro install --force other/tool` puts the package of another registry in its place. What
+`ferro install --force other/tool` puts the package of another registry in its place:
+wherever FERRO gives this command, it says that it is another package. What
 it needs stays with its registry as well: name those that must move with it (`ferro
 install --force team/app team/lib`). A pinned package is unpinned first (`ferro unpin tool`).
 
 When no registry offers the installed version any more, `ferro install --force tool@1.0.0`
 (and `ferro doctor --fix`) installs it again from the formula FERRO kept, as `ferro
 rollback` does: the artifact is verified and the policies apply as for any installation.
-This is refused while its registry is one that is not used, and when signatures are required
-and none was recorded for it. A package installed from a formula file is always put back
-from the formula kept.
+This is refused while its registry is one that is not used, for a version that its registry
+withdrew, and when signatures are required and none was recorded for it. A package installed
+from a formula file is always put back from the formula kept: no registry has a say about it.
 
 ### Signed registries
 
@@ -483,7 +498,7 @@ The formulas are read first, by `tap delegate` and `--add` too. When some would 
 used, all are listed and nothing is written:
 
 ```
-error: cannot sign ./my-registry: 2 formulas are not valid, nothing was written
+error: cannot sign ./my-registry: 2 files are not valid, nothing was written
   formulas/just/just-1.toml is not a valid formula: line 12: unknown field `sha265`, …
   formulas/tool/tool-9.9.9.toml is the formula of `other`: it belongs in formulas/other/
 ```
@@ -493,6 +508,92 @@ Two formulas of a package with the same version are refused too: only one would 
 A formula in the directory of another package is refused only if the registry
 [delegates](#delegations) packages, or did until now. Otherwise it is signed and used, with
 a warning. `tap delegate` lists all of them before the first delegation: move them first.
+
+### Withdrawn versions
+
+A version that should not have been published is withdrawn, not only deleted: those who have
+it are then told, and why.
+
+```sh
+ferro tap withdraw ./my-registry tool@1.1.0 --severity dangerous --instead 1.1.1 \
+  --reason "sends the environment to its author"
+ferro formula check ./my-registry
+ferro tap sign ./my-registry --key ~/.ferro-signing.key
+```
+
+The first command puts `formulas/tool/1.1.0.withdrawn` in place of the formula (see
+[the file](../formulas/README.md#withdrawn-versions)). The second one says what the signature
+would refuse, and, with `--run`, which packages of the registry needed the version that goes and
+can no longer be installed. The last one makes the withdrawal count. Without
+a version, the whole package is withdrawn. `--severity` is `broken` (by default: it does not
+work as it should) or `dangerous` (it harms who has it). The reason is one line of plain
+text, 300 characters at most, without any address, double quote or backquote. `--instead` names a version of the same
+package that the registry still has. When the package is
+[delegated](#delegations), its delegate signs: the command says so. A version already deleted
+can still be withdrawn. If an earlier withdrawal of the package advised the version that goes
+now, its advice becomes the new one, or goes, and the command says it. It also names the
+packages of the registry that needed the version, when no version left answers them.
+
+For those who use the registry, once `ferro update` has refreshed it:
+
+| Command | A withdrawn version |
+|---|---|
+| `install`, with `--force` too, `install --side-by-side`, `rollback`, `reproduce`, `switch`, or as a dependency | Refused, with the registry, the date, the reason and the version to use instead |
+| `bundle import`, `snapshot restore`, a profile | Refused if it has to be installed; when it is there already, as the bundle has it, it stays, and is told |
+| `install`, `upgrade`, when what they install needs one that is installed | It stays, and is told, whatever depends on it in between |
+| `outdated`, `list`, `versions` | Told, with the command to run |
+| `use`, `exec`, `install` in a [project](#versions-per-directory), `which`, `current`, the shell hook | Chosen only when no other installed version answers, and told. `use` writes no request in a `ferro.toml` that only a withdrawn version answers |
+| `upgrade` | Goes to a later version if there is one; otherwise gives the command that goes back to an earlier one or removes the package, and changes nothing |
+| `audit`, `doctor` | Failure when it is dangerous, warning when it is broken |
+| `verify --run` | Not run when it is dangerous, nor is what needs it; run and told when it is broken |
+| `formula check --run`, `formula bump --run` | Never installed for a package that needs it, in the registries of `--with` too: that is a problem, with the reason |
+| `info`, `tap info`, `graph`, `update` | Told |
+
+**What is installed keeps working**, versions kept beside included: FERRO never removes it,
+replaces it or stops it by itself. The command that is told was tried first, as `--dry-run`
+does: it goes up if something newer can be had, to a version below the newest if this one
+cannot be, and says which installed package keeps the newest out. Otherwise it goes to a good
+version kept beside, back to an earlier one, or removes the
+package with what needs it, versions kept beside included. When its registry has nothing left
+of it and another one has the name, the command that installs that one is given too.
+`doctor --fix` installs again the other broken packages, not a withdrawn one, not even from
+the formula FERRO kept.
+
+**Another registry is not used in its place in silence.** When `acme` withdrew `tool` and
+only `other` has one:
+
+```
+$ ferro install tool
+error: tool cannot be installed: registry `acme` withdrew it on 2026-12-23 as dangerous: "sends the environment to its author". `ferro install other/tool` installs the one of `other`, which is another package
+```
+
+The same goes for a dependency, a version put beside another, and one that a `ferro.toml`
+asks for. A package that is installed [stays with its
+registry](#a-package-stays-with-its-registry): only that one can withdraw it. But a registry
+has no say about the packages of the others: what it withdraws does not keep you from
+
+- FERRO's own packages (`official`);
+- those that the packages of a registry need of this same registry;
+- Homebrew's, when FERRO takes a name there (what `official` withdrew is refused, with
+  `ferro install homebrew/tool` as the command).
+
+They are then installed, and a warning says that another registry withdrew its own. The one
+exception is what only the packages of the registry that withdrew it need: it was its own.
+
+A package installed from a formula file has no registry of its own, and follows the only one
+that has its name. When that one is alone because another withdrew its own, the package stays
+as it is, and the command that names the one that is left is given. `ferro install --force
+tool` puts it back from the formula it came from, and says when a registry withdrew this
+version of its own.
+
+`ferro tap withdraw <directory> tool@1.1.0 --undo` takes a withdrawal back. The formula is to
+be put back from the history of the registry, then the registry signed. When the whole package
+is withdrawn too, the command says so: the version is still refused. If a version comes back
+with other files, `ferro update` warns, and says so when it cannot compare them: a new number
+is better.
+
+What Homebrew disables or deprecates is told by Homebrew's own catalog, with its date, its
+reason and what replaces it: `ferro tap withdraw` is for the registries of FERRO.
 
 ### Several keys
 
@@ -610,7 +711,30 @@ Refreshes [the official catalog](#the-official-catalog) and the registries added
 `ferro tap add` (all of them, or one; `ferro update official` for the first alone): Git and
 archive registries are fetched again, local ones are read again. A registry that
 cannot be refreshed keeps its previous formulas, and the command fails after
-refreshing the others. It then says how many packages can be upgraded.
+refreshing the others.
+
+It says what changed in each of them, signed or not, ten items of a kind at most (`--json`
+has them all, in `changes`):
+
+```
+$ ferro update
+Refreshing the registries...
+✓ official     123 formula(s), published on 2026-12-23
+  updated: jq 1.8.1 → 1.8.2
+✓ acme         14 formula(s), signed 41 days ago
+  new: just 1.61.0
+warning: tool 1.1.0: registry `acme` withdrew it on 2026-12-23 as dangerous: "sends the environment to its author"; use 1.1.1 instead. `ferro upgrade tool` puts 1.1.1 in its place
+warning: registry `acme` changed its keys: 2 of …1f6c4f2c, …8d2291aa, …b35507be now
+2 package(s) can be upgraded: run `ferro upgrade`.
+1 installed version(s) were withdrawn: `ferro outdated` says why and what to do.
+```
+
+New packages and versions, versions that are gone, [withdrawn](#withdrawn-versions) or no
+longer withdrawn, versions whose files are no longer the same under the same number, and new
+keys or delegations. An installed version that was withdrawn is always told in full. The date
+of the last signature shows a registry that is no longer refreshed. The copy of before is
+compared with the new one: a local directory, which is read where it is, has none, so
+nothing is said of its changes, nor of those that come with a new `ferro`.
 
 ### The official catalog
 
@@ -630,6 +754,9 @@ It takes the place of the whole embedded catalog, once
 fails (no network, a signature that is not the one of FERRO's CI, an older catalog), the
 one in use stays, `ferro update` says why and goes on: this alone never makes it fail.
 `ferro self update` brings a `ferro` with its own catalog, which is used if it is newer.
+
+A published catalog can also [withdraw](#withdrawn-versions) a version, the one embedded in
+`ferro` included.
 
 A formula written for a newer FERRO is not guessed at: another version of the package that
 this one can read is used, or the embedded one, and `ferro update`, `ferro tap info
@@ -730,17 +857,19 @@ precompiled binary of the version, or a build from source when it has none for t
 machine (shown and accepted like any build, `-y` to accept it without being asked).
 It touches neither the active version nor its commands. What the version needs and is not
 installed comes first, as dependencies; when that would replace an installed package, or
-cannot be planned, it is left out and named, with `ferro install <package>`. `ferro switch` exchanges them: the kept version
-becomes active (its commands take the plain names, its record replaces the active
+cannot be planned, it is left out and named, with `ferro install <package>`. What was
+[withdrawn](#withdrawn-versions), or needs it, is never installed for this: the reason is said
+instead, with the package of another registry if there is one, and the rest comes. `ferro
+switch` exchanges them: the kept version becomes active (its commands take the plain names, its record replaces the active
 one) and the version active until then is kept under versioned names; a pinned
-package is not switched, nor is one to a version whose files are gone. Each of these steps is in `ferro history`; `ferro rollback`
-leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
+package is not switched, nor is one to a version whose files are gone. Each of these steps is
+in `ferro history`; `ferro rollback` leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only. What a kept version needs counts as what the
 active one needs: `ferro why`, `graph`, `verify` and `doctor` name it `tool@1.0.0`, and
 `uninstall` refuses to remove it. When it is missing, the active version is not at fault:
-`verify` says it in a note (`attention`) and `doctor` in a warning. A kept version that a rollback, a snapshot or a profile
-makes active again is no longer kept beside.
+`verify` says it in a note (`attention`) and `doctor` in a warning. A kept version that a
+rollback, a snapshot or a profile makes active again is no longer kept beside.
 
 ## Versions per directory
 
@@ -764,7 +893,8 @@ ripgrep = "latest"   # the newest installed
 
 A version is `latest`, or a version written as far as it matters: `1` is any 1.x.y,
 `1.26` any 1.26.x, `1.26.3` that one. The newest installed version that answers is
-used; `ferro use go` (without a version) writes `latest`. A `ferro.toml` holds for its
+used, a [withdrawn](#withdrawn-versions) one only when no other answers: FERRO then says it.
+`ferro use go` (without a version) writes `latest`. A `ferro.toml` holds for its
 directory and every directory under it; where several apply, the nearest one decides,
 package by package. The rest of the file is yours: `ferro use` changes one line.
 
@@ -802,8 +932,9 @@ the command: where a directory asks for versions that are not the active ones, F
 links their commands into a directory of their own (`~/.ferro/tools/<key>/`) and the
 hook puts it on the `PATH` ahead of `bin/`. A command starts exactly as fast as
 without FERRO. The hook itself runs before each prompt (in zsh and fish, as soon as
-the directory changes too); it reads the `ferro.toml` files and the links of `bin/`,
-never the database or a registry, and prints nothing when nothing changed: it costs
+the directory changes too); it reads the `ferro.toml` files, the links of `bin/` and the list
+of the installed versions that were withdrawn (`~/.ferro/state/withdrawn`, which the other
+commands keep up to date; no file when there is none), never the database or a registry, and prints nothing when nothing changed: it costs
 what starting a process costs, and under a millisecond more
 ([measured](../development/README.md#036-the-shell-hook)). A version that
 is not installed is said once, with the command that installs it.
@@ -924,6 +1055,7 @@ compares); one whose registry no longer has its version is compared with the for
 |---|---|
 | A file changed, missing, or not installed by FERRO | failure (exit code `1`); `ferro install --force <package>` puts the files back, or why it cannot |
 | A package installed by FERRO 0.7 or older (no digests recorded) | warning: reinstall it with `--force` to make it auditable |
+| Its version, or one kept beside it, [withdrawn](#withdrawn-versions) by its registry | failure if it is dangerous, warning if it is broken, with the command that remedies |
 | Its registry removed, or no longer verifying | warning |
 | Its signed registry has this version, with the same artifact | nothing to say, even if the keys of the registry were replaced since |
 | Its signed registry no longer has this package, has neither this version nor a later one, or gives another artifact for it | warning, with the command that remedies |
@@ -1125,7 +1257,7 @@ What the answer is worth depends on the entries, which are not all precise:
 - Reports of robots (OSS-Fuzz) that nobody confirmed are listed apart, and do not change
   the exit code.
 
-## `ferro verify [package]... [--package <name>] [--deep]`
+## `ferro verify [package]... [--package <name>] [--deep] [--run]`
 
 The proof of what is installed and of its state, for every package or those named:
 
@@ -1156,6 +1288,17 @@ Action: review recommended
 Each package is `verified`, `modified` (exit code `1`) or `attention` (intact, but its
 trust, a quarantine or a version kept beside it deserves a look). `--json` gives every expected and actual
 digest.
+
+`--run` also runs the test commands of the formulas (`jq --version`), once the files are
+verified, and looks at the processor each program is made for. Installing a package runs
+none of them. The programs are those of others, so they run as
+[`formula check --run`](#is-a-registry-ready-to-be-published) does: isolated, with only the
+packages of FERRO and the directories of the system in the `PATH`. A command that fails, that
+is not one of the package, or a program for another processor gives the exit code `1`. A
+package whose files were changed, or that is in quarantine, is not run, and counts as one to
+look at. So is one that its registry [withdrew](#withdrawn-versions) as dangerous, or that needs
+such a one, however deep: the reason is given (`withdrawn` and `not_run` in the JSON). One that
+was withdrawn as broken is run, and told (`notes`).
 
 ## `ferro sbom [package]... [--format spdx|cyclonedx] [--output <file>]`
 
@@ -1404,8 +1547,9 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | system, directories, configuration, database | FERRO itself | missing directories created |
 | `PATH` | `~/.ferro/bin` on the `PATH` | advice (your shell profile is yours) |
 | registries, taps, signatures | readable, signatures holding, none expiring within 14 days | advice |
+| withdrawn | installed versions that their registry [withdrew](#withdrawn-versions): failure if one is dangerous | advice: FERRO takes none of them away |
 | packages | files present, every command leading to them | installed again (`install --force`), or why it cannot be |
-| followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more (only when there are some) | advice |
+| followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more, without having withdrawn them (only when there are some) | advice |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
 | dependencies | installed packages, and versions kept beside them, whose dependencies are not installed (a warning when only the kept ones miss them) | the missing ones installed |
@@ -1478,13 +1622,13 @@ whatever its length. What stands out follows, if there is something:
 | Not installed | What an installed package needs and that is not there |
 | At a version that is not accepted | A requirement (`library <2`) the installed version does not meet |
 | In a circle | Packages that need each other |
-| On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or no longer offered by the registry it came from |
+| On their way out | Deprecated or disabled by Homebrew, with the day, the reason and what replaces it; or gone from Homebrew's catalog, or [withdrawn](#withdrawn-versions) or no longer offered by the registry it came from |
 
 A Homebrew whose packages are not in it is named, with the reason (`homebrew_left_out` in
 the JSON), as `ferro sbom` does.
 
 A [version kept beside](#versions-side-by-side) the active one is drawn when it needs
-something, as `tool@1.0.0` (`beside` in the JSON).
+something or was withdrawn, as `tool@1.0.0` (`beside` in the JSON).
 
 It is worked out on all that is installed, then shown for the packages named: a
 missing one is "needed by" all that need it, drawn or not.
@@ -1679,18 +1823,82 @@ other commands do not.
 ```sh
 ferro formula new <name> [--version 1.0.0] [-o file]   # <name>.toml by default
 ferro formula digest <file or https://…>               # the SHA-256 to write in it
-ferro formula check <file>...                          # exit code 1 if one is invalid
-ferro formula bump <file>... [--check] [--version V]   # the latest release of each
+ferro formula check <file or directory>...             # exit code 1 if one is invalid
+ferro formula bump <file or directory>...              # the latest release of each
 ```
 
 `new` writes a formula with every section, marked `REPLACE` where it must be filled
-in; it never overwrites a file. `digest` gives the SHA-256 of an artifact, from a
+in; it never overwrites a file, and makes the directories of `--output`
+(`my-registry/formulas/tool/tool.toml`) when they are not there. `digest` gives the SHA-256 of an artifact, from a
 file or downloaded over HTTPS (and thrown away). `check` applies every check of the
 [format](../formulas/README.md#checks) and tells, for each platform the formula
 supports, whether it installs a precompiled binary, builds from source, or has
 nothing to install. A file in a directory `formulas/<package>/` should be a formula of
 `<package>`: another one is refused if the registry delegates packages, else pointed out. A formula still holding the placeholders of the template is
 refused.
+
+### Is a registry ready to be published?
+
+One command says it, for a registry on your disk:
+
+```sh
+ferro formula check my-registry --run
+```
+
+```
+Test commands run isolated with bubblewrap 0.9.0: no network, nothing of yours, writes only in a temporary home.
+✓ jq 1.8.2
+    `jq --version`: jq-1.8.2
+✗ my-registry/formulas/tool/tool.toml   tool 1.4.0
+    https://example.org/tool-1.4.0-macos.tar.gz: for macos aarch64: `bin/tool` is made for macOS Intel
+2 formulas, 1 not run: 1 problem in 1 file, to correct before this is published.
+```
+
+It goes through every file and lists every problem at the end; the exit code is `1` when there
+is one. Each level does what the one before does:
+
+| | What is checked |
+|---|---|
+| `ferro formula check <directory>` | The text: every formula and every [withdrawal](#withdrawn-versions), its place, two files for one version, what `ferro tap sign` would refuse. Nothing is downloaded |
+| `--deep` | What the formulas give, for the four platforms, whatever yours is: each artifact downloaded, its SHA-256, the commands it must hold and the processor they are made for, the build attestation |
+| `--run` | Each formula installed for your platform in a home of its own, thrown away at the end, then its `[test]` commands. What has no binary for your platform is "not run", unless `--build` builds it from source; that is no problem, and the reason is given |
+
+| Option | |
+|---|---|
+| `--strict` | Also what the official registry asks: the four platforms, a licence, a homepage, a repository that the artifacts come from, a test command. A registry that has `rules = "strict"` in [`registry.toml`](../formulas/README.md#rules-of-a-registry) is always checked so |
+| `--against <directory or address>` | `--deep` and `--run` only for the formulas that are not the same in this registry: the one already published, for a quick check of what changed. Every text is still checked |
+| `--with <name>` | With `--run`: a registry added here that its packages need (see below); as many times as needed |
+| `--json` | Everything, for a script: the problems of each file, and in `notes` what keeps nobody from using it yet |
+
+A file checked alone is checked as a part of its registry: a withdrawal may name a version that
+is beside it, and two files of the same version are both told of the other.
+
+**A signed registry that changed since** its signature is refused by those who trust it. The
+check then says that it can be published "once it is signed again", what changed, and whose
+delegation it is to sign, when there is one. A `ferro-registry.toml` that cannot be read, or a
+file that no signed registry can have (a link, a name with a `\`), is a problem.
+
+**What nobody would read** is a problem too. Those who use the registry read no link in it, and
+no formula, withdrawal or `registry.toml` beyond a megabyte: neither do the check, `ferro formula
+bump` and `ferro tap sign`, which say so. A link outside any registry, that you name yourself,
+stands for the file it leads to.
+
+**A package that needs another registry.** `--run` has what everyone who adds your registry has:
+it and the official one. A package that needs one of another registry is "not run", and the
+check says which registry added here has it. `--with` tries it with that one. Those who install
+it need to have added both: say it where you publish. When the only version that would do was
+[withdrawn](#withdrawn-versions), the package cannot be installed by anyone: that is a problem, and
+the check gives the reason. A formula checked alone, outside any registry, whose version a registry
+withdrew from its own package of the same name, is tried, and this is told.
+
+**The test commands are programs of others.** They run without network, see nothing of your
+files nor of your environment, write only in the temporary home, and are ended after 60
+seconds with all they started. This takes bubblewrap on Linux, and nothing to install on
+macOS. Where FERRO cannot isolate them it runs nothing and says so; `--allow-no-isolation`
+accepts that they run with your rights, there only. The first word of a command must be a
+command of the package: `ls` in the formula of `tool` would only try the system.
+
+### The latest release of each
 
 `bump` brings formulas to the latest release of their project, or to `--version` for
 one formula. The latest release is the one GitHub's `releases/latest` leads to (never a
@@ -1702,9 +1910,30 @@ artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
 formula is checked before it is written. When an artifact is not where the new
 version should put it (the project renamed its files), does not hold the commands of
 the formula, or holds them for another system or processor than the formula says, the
-formula is left as it was and the reason is shown. `--check` only says which formulas have a newer
-release. A formula published anywhere else is left as it is. The CI runs
-it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
+formula is left as it was and the reason is shown. A formula published anywhere else is left as
+it is.
+
+```sh
+ferro formula bump my-registry                 # every formula of a directory
+ferro formula bump my-registry --check         # only say which have a newer release
+ferro formula bump my-registry --run           # write only those whose test commands pass
+ferro formula bump tool.toml --version 1.4.0   # one formula, one version
+```
+
+- Of the versions of a package, only the newest is brought forward. In a file named after its
+  version (`tool-1.4.0.toml`) the new one is written beside, and the older ones stay; a file
+  with another name (`tool.toml`) is written again. A formula named alone is left as it is when a
+  newer version of its package is beside it, or already the one asked for. A link is never
+  written through.
+- A version that a formula has already is never written again, even if its artifact is no longer
+  the same: that is what the SHA-256 is there to see, and `formula check --deep` says it.
+- When a file written again was the only one with its version, the withdrawals of the package
+  that [advised it](#withdrawn-versions) advise the new one, which is said.
+- With `--run` (and `--build`), the new formula is installed and tried as `formula check --run`
+  does, before it is written, `--with` included. One that fails leaves its file as it was.
+- A file that cannot be read is said, and does not stop the others; the exit code is then `1`.
+
+The CI runs it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
 the packages that changed are installed and run, then committed to `dev`, whose CI
 tests the four platforms before the new catalog reaches `master` and is published for
 [`ferro update`](#the-official-catalog).

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ferro_config::Paths;
-use ferro_core::project::{self, Env, PROJECT_FILE, Tool, Want};
-use ferro_core::{Error, Ferro, Provision};
+use ferro_core::project::{self, Env, PROJECT_FILE, Resolved, Tool, Want};
+use ferro_core::{Error, Ferro, Provision, WithdrawnPackage};
 use ferro_model::{InstalledPackage, PackageSpec, VersionSpec, parse_version};
 use serde_json::json;
 
@@ -60,9 +60,18 @@ pub fn without_installation(
                     .filter(|target| target.starts_with(paths.packages()))
                     .ok_or_else(|| Error::UnknownCommand(command.clone()))?,
             };
+            let gives = |tool: &&Resolved| {
+                let version = tool.version.as_deref().unwrap_or_default();
+                file.starts_with(paths.package_dir(&tool.tool.name, version))
+            };
+            let tool = env.tools.iter().find(gives);
             if out.json {
-                out.json(&json!({ "command": command, "path": file }));
+                let withdrawn = tool.and_then(|tool| tool.withdrawn.as_ref());
+                out.json(&json!({ "command": command, "path": file, "withdrawn": withdrawn }));
             } else {
+                if let Some(warning) = tool.and_then(Resolved::warning) {
+                    out.warning(&warning);
+                }
                 out.line(&file.display().to_string());
             }
         }
@@ -93,6 +102,9 @@ pub fn without_installation(
                 // Installed first, which takes the installation.
                 return Ok(None);
             }
+            for warning in env.warnings() {
+                out.warning(&warning);
+            }
             return exec(paths, &env, command).map(Some);
         }
         _ => return Ok(None),
@@ -116,6 +128,7 @@ fn current(paths: &Paths, out: &mut Output) -> Result<ExitCode, Error> {
                     "version": resolved.version,
                     "active": resolved.version.is_some() && resolved.active,
                     "file": resolved.tool.file,
+                    "withdrawn": resolved.withdrawn,
                 })
             })
             .collect();
@@ -134,6 +147,9 @@ fn current(paths: &Paths, out: &mut Output) -> Result<ExitCode, Error> {
                 resolved.tool.want.to_string(),
                 resolved.tool.file.display()
             ));
+        }
+        for warning in env.warnings() {
+            out.warning(&warning);
         }
         if missing > 0 {
             out.hint("`ferro install` installs what is not installed.");
@@ -166,6 +182,21 @@ struct Provided {
     active: bool,
     /// It was installed just now.
     installed: bool,
+    /// It was withdrawn, and no other answers.
+    withdrawn: Option<WithdrawnPackage>,
+}
+
+/// Says that a version about to be used was withdrawn, and what to do.
+fn warn_withdrawn(
+    ferro: &Ferro,
+    package: &InstalledPackage,
+    out: &Output,
+) -> Result<Option<WithdrawnPackage>, Error> {
+    let withdrawn = ferro.withdrawn_here(package)?;
+    if let Some(withdrawn) = &withdrawn {
+        out.warning(&withdrawn.line());
+    }
+    Ok(withdrawn)
 }
 
 /// Makes a version of `name` that answers `want` available: the newest installed
@@ -181,6 +212,7 @@ fn provide(
 ) -> Result<Provided, Error> {
     match ferro.plan_tool(registry, name, want)? {
         Provision::Present { package, active } => Ok(Provided {
+            withdrawn: warn_withdrawn(ferro, &package, out)?,
             package: *package,
             active,
             installed: false,
@@ -200,6 +232,7 @@ fn provide(
                 package,
                 active: true,
                 installed: true,
+                withdrawn: None,
             })
         }
         Provision::Beside(plan) => {
@@ -209,6 +242,7 @@ fn provide(
                 package: ferro.install_side_by_side(&plan, out)?,
                 active: false,
                 installed: true,
+                withdrawn: None,
             })
         }
     }
@@ -231,6 +265,12 @@ pub fn use_versions(
         let spec = PackageSpec::parse(text)?;
         let want = spec.version.map_or(Want::Latest, Want::Version);
         let name = spec.name.as_str();
+        if !global
+            && let Provision::Present { package, .. } =
+                ferro.plan_tool(spec.registry.as_deref(), name, &want)?
+        {
+            ferro.refuse_to_ask_for(&package, &want, &file)?;
+        }
         let provided = provide(ferro, spec.registry.as_deref(), name, &want, yes, out);
         let provided = provided.map_err(|error| match error {
             Error::Elsewhere {
@@ -275,6 +315,7 @@ pub fn use_versions(
             "asked": want.to_string(),
             "version": version,
             "installed": provided.installed,
+            "withdrawn": provided.withdrawn,
         }));
     }
     if out.json {
@@ -306,10 +347,13 @@ pub fn install_asked(
     for tool in &tools {
         if dry_run {
             match ferro.plan_tool(None, &tool.name, &tool.want)? {
-                Provision::Present { package, .. } => out.line(&format!(
-                    "  {} {} is already installed",
-                    package.name, package.version
-                )),
+                Provision::Present { package, .. } => {
+                    warn_withdrawn(ferro, &package, out)?;
+                    out.line(&format!(
+                        "  {} {} is already installed",
+                        package.name, package.version
+                    ));
+                }
                 Provision::Install(plan) | Provision::Beside(plan) => out.plan(&plan, true),
             }
             continue;
@@ -333,6 +377,7 @@ pub fn install_asked(
             "asked": tool.want.to_string(),
             "version": provided.package.version,
             "installed": provided.installed,
+            "withdrawn": provided.withdrawn,
         }));
     }
     if out.json && !dry_run {

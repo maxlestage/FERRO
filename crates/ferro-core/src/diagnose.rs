@@ -120,6 +120,10 @@ impl Ferro {
         if let Ok(quarantined) = self.db.quarantined()
             && !quarantined.is_empty()
         {
+            let again = quarantined.iter().any(|q| {
+                let package = self.db.installed(&q.name).ok().flatten();
+                package.is_none_or(|package| self.withdrawal_of(&package).is_none())
+            });
             checks.push(
                 Check::new(
                     "quarantine",
@@ -133,7 +137,11 @@ impl Ferro {
                             .join(", ")
                     ),
                 )
-                .advising("`ferro quarantine inspect <package>`, then `ferro install --force <package>` or `ferro quarantine restore <package>`"),
+                // One that was withdrawn is not installed again.
+                .advising(match again {
+                    true => "`ferro quarantine inspect <package>`, then `ferro install --force <package>` or `ferro quarantine restore <package>`",
+                    false => "`ferro quarantine inspect <package>`, then `ferro quarantine restore <package>`",
+                }),
             );
         }
         if let Some(check) = self.check_disk() {
@@ -277,8 +285,19 @@ impl Ferro {
             .map(|(dependency, needers)| format!("{dependency} (needed by {})", needers.join(", ")))
             .collect::<Vec<_>>()
             .join("; ");
-        Check::new("dependencies", status, format!("missing: {detail}"))
-            .proposing(Fix::InstallMissing(missing.into_keys().collect()))
+        // One that was withdrawn does not keep the others from being installed.
+        let (mut names, mut detail) = (Vec::new(), format!("missing: {detail}"));
+        for name in missing.into_keys() {
+            match self.not_to_be_had(&name) {
+                Some(why) => detail.push_str(&format!("; {name}: {why}")),
+                None => names.push(name),
+            }
+        }
+        let check = Check::new("dependencies", status, detail);
+        match names.is_empty() {
+            true => check,
+            false => check.proposing(Fix::InstallMissing(names)),
+        }
     }
 
     /// Commands built for another system or processor than this machine.
@@ -306,7 +325,10 @@ impl Ferro {
                         package.name,
                         built_for.describe()
                     ));
-                    names.push(package.name.clone());
+                    // What was withdrawn cannot be installed again.
+                    if self.withdrawal_of(package).is_none() {
+                        names.push(package.name.clone());
+                    }
                 }
             }
         }
@@ -318,7 +340,7 @@ impl Ferro {
                 format!("every command is built for {}", self.platform),
             )
         } else {
-            Check::new(
+            let check = Check::new(
                 "architecture",
                 Status::Failure,
                 format!(
@@ -326,8 +348,11 @@ impl Ferro {
                     self.platform,
                     wrong.join("; ")
                 ),
-            )
-            .proposing(Fix::Reinstall(names))
+            );
+            match names.is_empty() {
+                true => check,
+                false => check.proposing(Fix::Reinstall(names)),
+            }
         }
     }
 

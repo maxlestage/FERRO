@@ -62,7 +62,7 @@ pub enum InstallError {
         reason: String,
     },
     #[error(
-        "{name} has no precompiled binary for {platform}: building from source arrives with the build engine"
+        "{name} has nothing to install on {platform}: its formula has neither a binary nor a build for it"
     )]
     NoBinary { name: String, platform: Platform },
     #[error("{name} cannot be installed: the command `{command}` already belongs to {owner}")]

@@ -23,11 +23,13 @@ mod env;
 mod file;
 mod hook;
 mod known;
+mod withdrawn;
 
 pub use env::{Env, Installed, InstalledVersion, Resolved, path_with};
 pub use file::{PROJECT_FILE, Tool, Want, nearest_with, set, tools, unset};
 pub use hook::{Hook, hook};
 pub use known::{known, remember};
+pub use withdrawn::{WithdrawnVersion, note_withdrawn};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {

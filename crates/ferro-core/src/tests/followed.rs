@@ -139,7 +139,10 @@ fn a_version_beside_comes_from_the_registry_of_the_package() {
     };
     for plan in asked(&ferro, None) {
         let error = plan.unwrap_err().to_string();
-        assert!(error.contains("no version `3`; `other` has one"), "{error}");
+        assert!(
+            error.contains("no version `3`. `ferro ") && error.contains("other/tool@3` installs"),
+            "{error}"
+        );
     }
     for plan in asked(&ferro, Some("other")) {
         assert_eq!(plan.unwrap().steps[0].registry, "other");
@@ -174,7 +177,7 @@ fn packages_no_longer_followed_are_named_with_what_to_do() {
     let plan = ferro.plan_upgrade(&[]).unwrap();
     assert!(plan.steps.is_empty() && plan.up_to_date.is_empty());
     let line = "app, lib: no longer upgraded, their registry `mine` was removed. \
-                `ferro install --force team/app team/lib` would put those of `team` in their place";
+                `ferro install --force team/app team/lib` installs those of `team`, which are other packages";
     assert_eq!(Unfollowed::lines(&plan.unfollowed), [line]);
     assert_eq!(lines(&ferro), [line]);
     assert_eq!(check(&ferro, "followed").unwrap().detail, line);
@@ -188,8 +191,8 @@ fn packages_no_longer_followed_are_named_with_what_to_do() {
 
     // Wherever something else ends on it, the same is said.
     let why = "`lib` was installed from the registry `mine`, which was removed: it cannot be \
-               installed again from there. `ferro install --force team/lib` would put the `lib` \
-               of `team` in its place";
+               installed again from there. `ferro install --force team/lib` installs the one of \
+               `team`, which is another package";
     for (what, options) in [
         ("needs", InstallOptions::default()),
         ("lib@2.0.0", InstallOptions::default()),
@@ -530,7 +533,7 @@ fn a_package_from_a_file_is_put_back_as_it_was() {
     }
     let conflicts = ferro.conflicts(&[], &[]).unwrap();
     let conflict = conflicts.iter().find(|c| c.kind == "registry").unwrap();
-    let choice = "choose one: `ferro install --force one/tool` or `ferro install --force two/tool`";
+    let choice = "choose one: `ferro install --force one/tool` installs the one of `one`, which is another package, or `ferro install --force two/tool` installs the one of `two`, which is another package";
     assert_eq!(conflict.fix.as_deref(), Some(choice));
     install(&mut ferro, &["two/tool"], FORCE).unwrap();
     assert_eq!(tool_of(&ferro), ("two".into(), "3.0.0".into()));

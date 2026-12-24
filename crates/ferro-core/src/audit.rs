@@ -12,7 +12,7 @@ use ferro_model::{InstalledFile, InstalledPackage, Version, parse_version};
 use ferro_registry::{OFFICIAL_REGISTRY, Verified};
 use serde::Serialize;
 
-use crate::{Error, Ferro, Status};
+use crate::{Error, Ferro, Status, WithdrawalSeverity};
 
 /// Where an installed package comes from.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -72,6 +72,17 @@ pub struct Audit {
     pub added: Vec<String>,
     /// What else deserves attention, worst first.
     pub notes: Vec<String>,
+    /// Whether it, or a version kept beside it, was withdrawn as dangerous.
+    pub dangerous: bool,
+}
+
+impl Audit {
+    /// Whether it is no longer what was installed.
+    pub fn is_changed(&self) -> bool {
+        let files = [&self.changed, &self.missing, &self.added];
+        let same = files.iter().all(|files| files.is_empty());
+        !same || (self.status == Status::Failure && !self.dangerous)
+    }
 }
 
 impl Ferro {
@@ -249,6 +260,7 @@ impl Ferro {
             missing: Vec::new(),
             added: Vec::new(),
             notes: Vec::new(),
+            dangerous: false,
         };
         let warn = |audit: &mut Audit, note: String| {
             if audit.status == Status::Ok {
@@ -258,13 +270,20 @@ impl Ferro {
         };
 
         // The files, against what was installed.
+        let withdrawn = self.withdrawn_package(package, false)?;
         let recorded = self.db.files(&package.name)?;
         if recorded.is_empty() {
             warn(
                 &mut audit,
                 format!(
-                    "installed by FERRO 0.7 or older, without the digests of its files: `ferro install --force {}` makes it auditable",
-                    package.name
+                    "installed by FERRO 0.7 or older, without the digests of its files{}",
+                    match &withdrawn {
+                        Some(_) => String::new(),
+                        None => format!(
+                            ": `ferro install --force {}` makes it auditable",
+                            package.name
+                        ),
+                    }
                 ),
             );
         } else {
@@ -288,9 +307,13 @@ impl Ferro {
             audit.added = unknown(&present, &recorded);
             if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
                 audit.status = Status::Failure;
-                let remedy = match self.put_back(package) {
-                    Ok(what) => format!("`ferro install --force {what}` puts them back"),
-                    Err(why) => why,
+                let remedy = match &withdrawn {
+                    // What to do comes with it, below.
+                    Some(_) => "they are not put back, as it was withdrawn".to_owned(),
+                    None => match self.put_back(package) {
+                        Ok(what) => format!("`ferro install --force {what}` puts them back"),
+                        Err(why) => why,
+                    },
                 };
                 audit
                     .notes
@@ -300,6 +323,13 @@ impl Ferro {
 
         // The provenance, against the trust given today.
         let registry = package.registry.as_str();
+        if let Some(withdrawn) = &withdrawn {
+            if withdrawn.withdrawal.severity == WithdrawalSeverity::Dangerous {
+                audit.status = Status::Failure;
+                audit.dangerous = true;
+            }
+            warn(&mut audit, withdrawn.told());
+        }
         if registry == "file" {
             warn(
                 &mut audit,
@@ -318,6 +348,8 @@ impl Ferro {
                     &mut audit,
                     format!("its registry `{registry}` was removed: it is no longer upgraded"),
                 ),
+                // Said already, with what to do.
+                (_, Some(_)) if withdrawn.is_some() => {}
                 (_, Some(Offer::Same)) => {}
                 (_, Some(Offer::Not { problem, remedy })) => warn(
                     &mut audit,
@@ -346,6 +378,18 @@ impl Ferro {
         }
         // The versions kept beside it, where another key could have published them.
         for kept in self.db.kept_versions(&package.name)? {
+            if let Some(withdrawn) = self.withdrawn_package(&kept, true)? {
+                if withdrawn.withdrawal.severity == WithdrawalSeverity::Dangerous {
+                    audit.status = Status::Failure;
+                    audit.dangerous = true;
+                }
+                let told = withdrawn.told();
+                warn(
+                    &mut audit,
+                    format!("{}, kept beside it: {told}", kept.version),
+                );
+                continue;
+            }
             if self
                 .verified(&kept.registry)
                 .is_some_and(Verified::delegates)
@@ -364,7 +408,7 @@ impl Ferro {
             .formula
             .as_deref()
             .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            && let Some(reason) = self.policy_refusal(registry, &formula, package.built)?
+            && let Some(reason) = self.policies_refusal(registry, &formula, package.built)?
         {
             warn(&mut audit, format!("no longer allowed: {reason}"));
         }
@@ -399,7 +443,7 @@ impl Ferro {
         };
         // A pinned package is not replaced.
         let unpin = if self.db.pinned(name).ok().flatten().is_some() {
-            format!("`ferro unpin {name}` then ")
+            format!("`ferro unpin {name}`, then ")
         } else {
             String::new()
         };
@@ -420,13 +464,13 @@ impl Ferro {
             .collect();
         if offered.is_empty() {
             return Offer::Not {
-                problem: format!("no longer has this package: withdrawn{or}"),
+                problem: format!("no longer has this package: removed{or}"),
                 remedy: format!("`ferro uninstall {name}` removes it"),
             };
         }
         if offered.iter().all(|(v, _)| *v < version) {
             return Offer::Not {
-                problem: format!("no longer has this version, and none after it: withdrawn{or}"),
+                problem: format!("no longer has this version, and none after it: removed{or}"),
                 remedy: format!(
                     "{unpin}`ferro install --force {registry}/{name}` puts back the latest it has"
                 ),

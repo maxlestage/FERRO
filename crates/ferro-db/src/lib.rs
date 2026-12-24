@@ -8,6 +8,7 @@
 //! ([`MADE_WITH`]), so that going back to an older FERRO is not prevented.
 
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,7 +17,9 @@ use ferro_model::{
     TransactionStatus,
 };
 use rusqlite::backup::Backup;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -203,6 +206,15 @@ const CLONED: &str = "
         files     INTEGER NOT NULL,
         bytes     INTEGER NOT NULL,
         PRIMARY KEY (name, version)
+    )";
+
+/// What the signed registries were last seen to have withdrawn, for when one is not used or
+/// was removed. Not a step of the schema either: an older FERRO goes on without it.
+const SEEN_WITHDRAWALS: &str = "
+    CREATE TABLE IF NOT EXISTS seen_withdrawals (
+        registry   TEXT NOT NULL,
+        withdrawal TEXT NOT NULL,
+        PRIMARY KEY (registry, withdrawal)
     )";
 
 fn schema_of(connection: &Connection) -> rusqlite::Result<u32> {
@@ -467,7 +479,7 @@ impl Database {
                     cloned.bytes.cast_signed()
                 ],
             )?;
-        } else if self.has_cloned()? {
+        } else if self.has_table("cloned")? {
             self.connection.execute(
                 "DELETE FROM cloned WHERE name = ?1 AND version = ?2",
                 [name, version],
@@ -476,17 +488,18 @@ impl Database {
         Ok(())
     }
 
-    fn has_cloned(&self) -> rusqlite::Result<bool> {
+    /// Whether one of the tables made when they are needed is there.
+    fn has_table(&self, name: &str) -> rusqlite::Result<bool> {
         self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cloned')",
-            [],
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+            [name],
             |row| row.get(0),
         )
     }
 
     /// What was cloned when the packages that are here, in use or kept, were installed.
     pub fn cloned(&self) -> Result<Cloned, DbError> {
-        if !self.has_cloned()? {
+        if !self.has_table("cloned")? {
             return Ok(Cloned::default());
         }
         Ok(self.connection.query_row(
@@ -677,6 +690,16 @@ impl Database {
     /// Every installed package, by name.
     pub fn all_installed(&self) -> Result<Vec<InstalledPackage>, DbError> {
         self.select_installed("ORDER BY name", [])
+    }
+
+    /// The name, the version and the registry of all that is here, in use or kept beside.
+    pub fn versions_here(&self) -> Result<Vec<(String, String, String)>, DbError> {
+        let mut statement = self.connection.prepare(
+            "SELECT name, version, registry FROM installed
+             UNION SELECT name, version, record ->> 'registry' FROM kept_versions",
+        )?;
+        let all = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        Ok(all.collect::<Result<_, _>>()?)
     }
 
     fn select_installed<P: rusqlite::Params>(
@@ -906,6 +929,50 @@ impl Database {
             .connection
             .execute("DELETE FROM taps WHERE name = ?1", [name])?
             > 0)
+    }
+
+    /// What each signed registry was last seen to have withdrawn: the text of each file.
+    pub fn seen_withdrawals(&self) -> Result<BTreeMap<String, BTreeSet<String>>, DbError> {
+        let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        if !self.has_table("seen_withdrawals")? {
+            return Ok(seen);
+        }
+        let mut statement = self
+            .connection
+            .prepare("SELECT registry, withdrawal FROM seen_withdrawals")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        for row in rows {
+            let (registry, withdrawal) = row?;
+            seen.entry(registry).or_default().insert(withdrawal);
+        }
+        Ok(seen)
+    }
+
+    /// Records what `registry` withdrew, in place of what was seen before.
+    pub fn saw_withdrawals(
+        &self,
+        registry: &str,
+        withdrawals: &BTreeSet<String>,
+    ) -> Result<(), DbError> {
+        if withdrawals.is_empty() && !self.has_table("seen_withdrawals")? {
+            return Ok(());
+        }
+        // Another ferro may be writing the same: one that reads first and writes next would
+        // be refused at once, instead of waiting.
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        transaction.execute(SEEN_WITHDRAWALS, [])?;
+        transaction.execute(
+            "DELETE FROM seen_withdrawals WHERE registry = ?1",
+            [registry],
+        )?;
+        for withdrawal in withdrawals {
+            transaction.execute(
+                "INSERT INTO seen_withdrawals (registry, withdrawal) VALUES (?1, ?2)",
+                [registry, withdrawal],
+            )?;
+        }
+        Ok(transaction.commit()?)
     }
 
     /// Notes that a registry was just refreshed.
@@ -1583,7 +1650,7 @@ mod tests {
         let (one, two) = (("jq", "1.0.0"), ("jq", "2.0.0"));
         db.record_cloned(1, one, Cloned::default()).unwrap();
         assert_eq!(db.cloned().unwrap(), Cloned::default());
-        assert!(!db.has_cloned().unwrap());
+        assert!(!db.has_table("cloned").unwrap());
 
         db.record_cloned(1, one, of(2, 5_000_000_000)).unwrap();
         db.record_cloned(2, ("gone", "1.0.0"), of(7, 7)).unwrap();
@@ -1602,6 +1669,56 @@ mod tests {
 
     /// FERRO 0.34 to 0.40 opens a database that has it. What it installs again, in the same
     /// second too, or removes, does not count, though it says nothing of it.
+    /// A table made when there is something to put in it: the schema stays that of before.
+    #[test]
+    fn what_was_withdrawn_is_remembered_by_registry() {
+        let db = Database::in_memory().unwrap();
+        let of = |all: &[&str]| all.iter().map(|&w| w.to_owned()).collect::<BTreeSet<_>>();
+        db.saw_withdrawals("acme", &of(&[])).unwrap();
+        assert!(db.seen_withdrawals().unwrap().is_empty());
+        assert!(!db.has_table("seen_withdrawals").unwrap());
+        db.saw_withdrawals("acme", &of(&["a", "b"])).unwrap();
+        db.saw_withdrawals("other", &of(&["a"])).unwrap();
+        db.saw_withdrawals("acme", &of(&["b", "c"])).unwrap();
+        let seen = db.seen_withdrawals().unwrap();
+        assert_eq!(
+            (&seen["acme"], &seen["other"]),
+            (&of(&["b", "c"]), &of(&["a"]))
+        );
+        db.saw_withdrawals("acme", &of(&[])).unwrap();
+        assert_eq!(db.seen_withdrawals().unwrap().len(), 1);
+        assert_eq!(db.schema_version().unwrap(), 13);
+    }
+
+    /// Several ferro started together note the same: each waits for the others.
+    #[test]
+    fn those_who_note_withdrawals_at_once_wait_for_each_other() {
+        let path =
+            std::env::temp_dir().join(format!("ferro-db-once-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Database::open(&path).unwrap();
+        let together = std::sync::Barrier::new(6);
+        std::thread::scope(|scope| {
+            for one in 0..6 {
+                let (path, together) = (&path, &together);
+                scope.spawn(move || {
+                    let db = Database::open(path).unwrap();
+                    // As long as a slow disk needs: whoever is refused at once does not wait.
+                    let longest = std::time::Duration::from_secs(120);
+                    db.connection.busy_timeout(longest).unwrap();
+                    together.wait();
+                    for round in 0..40 {
+                        let what = BTreeSet::from([format!("{one} {round}")]);
+                        db.saw_withdrawals("acme", &what).unwrap();
+                    }
+                });
+            }
+        });
+        let seen = Database::open(&path).unwrap().seen_withdrawals().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(seen["acme"].len(), 1);
+    }
+
     #[test]
     fn what_was_cloned_does_not_outlive_what_an_older_one_does() {
         let mut db = Database::in_memory().unwrap();

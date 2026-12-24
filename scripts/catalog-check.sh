@@ -42,7 +42,7 @@ test "$(official home '.official.unreadable | length')" = 0 || fail "some formul
 there=$(find registry/official/formulas -name '*.toml' | wc -l)
 test "$(official home .formulas)" = "$((there))" || fail "it does not have $there formulas"
 FERRO_HOME=$work/home "$ferro" tap verify official
-FERRO_HOME=$work/home "$ferro" info jq
+FERRO_HOME=$work/home "$ferro" info "$(scripts/one-package.sh name)"
 
 # The installed catalog, changed: not used.
 changed=$(ls "$work"/home/catalog/*.tar.gz)

@@ -229,10 +229,9 @@ impl Ferro {
         let embedded = ferro_registry::EMBEDDED_VERSION;
         if self.registries.official_catalog().is_some() {
             let mut unreadable = self.registries.unreadable().iter();
-            return (unreadable.any(|left| left.package == name))
-                .then(|| {
-                    format!("the formula of `{name}` in `official` needs a newer ferro (`ferro self update`)")
-                });
+            return (unreadable.any(|left| left.package == name)).then(|| {
+                format!("what `official` has of `{name}` needs a newer ferro (`ferro self update`)")
+            });
         }
         match read_state(&self.paths) {
             Ok(None) => None,
@@ -318,6 +317,8 @@ impl Ferro {
             error: None,
             created: self.official().created,
             notes,
+            signed_at: None,
+            changes: None,
         }
     }
 
@@ -432,7 +433,7 @@ impl Ferro {
         if catalog.header.expired(ferro_db::now()) {
             return Err(format!("it expired on {}", catalog.header.expires));
         }
-        if catalog.formulas().0.is_empty() {
+        if catalog.contents().0.is_empty() {
             return Err("this ferro can read none of its formulas".to_owned());
         }
         self.place(&digest, &archive, &bundle)?;

@@ -7,7 +7,7 @@ use ferro_config::{Color, Config};
 use ferro_core::{
     Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, Left, Official, Outdated, Plan,
     Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo,
-    TapUpdate, Unfollowed, Verified,
+    TapUpdate, Unfollowed, Verified, WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -234,6 +234,10 @@ impl Output {
         for (name, version) in &plan.held {
             self.note(&format!("  {name} is pinned at {version}: left alone"));
         }
+        crate::withdrawn::warn(self, &plan.withdrawn);
+        for note in &plan.notes {
+            self.warning(note);
+        }
         for step in &plan.steps {
             let package = &step.formula.package;
             let mut line = format!("  {} {} ({})", package.name, package.version, step.registry);
@@ -333,7 +337,11 @@ impl Output {
             self.done(&package.name, &detail);
         }
         if upgraded.is_empty() {
-            self.note(up_to_date(&plan.unfollowed));
+            // What is left out was told just before.
+            self.note(match plan.notes.is_empty() {
+                true => up_to_date(&plan.withdrawn, &plan.unfollowed),
+                false => "Nothing to upgrade.",
+            });
         } else {
             self.summary(upgraded.len(), "upgraded");
         }
@@ -369,7 +377,7 @@ impl Output {
         }
     }
 
-    pub fn outdated(&self, outdated: &[Outdated], unfollowed: &[Unfollowed]) {
+    pub fn outdated(&self, outdated: &[Outdated]) {
         for package in outdated {
             let mut line = format!(
                 "{:<14} {} → {}",
@@ -381,12 +389,11 @@ impl Output {
             if let Some(pinned) = &package.pinned {
                 line.push_str(&format!("  (pinned at {pinned})"));
             }
+            if package.withdrawn.is_some() {
+                line.push_str(&format!("  {}", self.paint(YELLOW, "(withdrawn)")));
+            }
             self.line(&line);
         }
-        if outdated.is_empty() {
-            self.hint(up_to_date(unfollowed));
-        }
-        self.unfollowed(unfollowed);
     }
 
     pub fn pins(&self, pins: &[(String, String, i64)]) {
@@ -652,6 +659,12 @@ impl Output {
                 info.installed.join(", ")
             },
         );
+        for withdrawal in &info.withdrawn {
+            row(
+                "Withdrawn:",
+                format!("{} {}", withdrawal.name, crate::withdrawn::row(withdrawal)),
+            );
+        }
         for warning in &info.warnings {
             row("Unusable:", warning.replace('\n', " "));
         }
@@ -849,7 +862,11 @@ impl Output {
                         .as_ref()
                         .map(|day| format!(", published on {day}"));
                     let of = of.unwrap_or_default();
-                    self.done(&tap.name, &format!("{count} formula(s){of}"));
+                    let signed = crate::withdrawn::signed(tap.signed_at.as_deref());
+                    self.done(&tap.name, &format!("{count} formula(s){of}{signed}"));
+                    if let Some(changes) = &tap.changes {
+                        crate::withdrawn::changes(self, &tap.name, changes);
+                    }
                 }
                 (None, Some(error)) => self.line(&format!(
                     "{} {:<12} {error}",
@@ -963,6 +980,21 @@ impl Output {
                 None => "not installed".to_owned(),
             },
         );
+        for withdrawal in &info.withdrawn {
+            let installed = info.installed.as_ref();
+            let here = installed.is_some_and(|package| {
+                package.registry == info.registry
+                    && withdrawal.covers(&package.name, &package.version)
+            });
+            let here = if here { " (installed here)" } else { "" };
+            row(
+                "Withdrawn:",
+                format!("{}{here}", crate::withdrawn::row(withdrawal)),
+            );
+        }
+        for line in Unfollowed::lines(info.unfollowed.as_slice()) {
+            row("Followed:", line);
+        }
         if let Some(installed) = &info.installed {
             row(
                 "Provenance:",
@@ -1002,20 +1034,22 @@ impl Output {
                 self.line(&format!("    {note}"));
             }
         }
-        let failures = audits
-            .iter()
-            .filter(|a| a.status == Status::Failure)
-            .count();
+        let changed = audits.iter().filter(|a| a.is_changed()).count();
+        let dangerous = audits.iter().filter(|a| a.dangerous).count();
         let warnings = audits
             .iter()
             .filter(|a| a.status == Status::Warning)
             .count();
         self.line(&self.paint(
             BOLD,
-            &match (failures, warnings) {
-                (0, 0) => format!("{} package(s) audited: all as installed.", audits.len()),
-                (0, w) => format!("{} package(s) audited, {w} with a warning.", audits.len()),
-                (f, _) => format!("{f} package(s) changed since they were installed."),
+            &match (changed, dangerous, warnings) {
+                (0, 0, 0) => format!("{} package(s) audited: all as installed.", audits.len()),
+                (0, 0, w) => format!("{} package(s) audited, {w} with a warning.", audits.len()),
+                (c, 0, _) => format!("{c} package(s) changed since they were installed."),
+                (0, d, _) => format!("{d} package(s) withdrawn as dangerous."),
+                (c, d, _) => format!(
+                    "{c} package(s) changed since they were installed, {d} withdrawn as dangerous."
+                ),
             },
         ));
     }
@@ -1215,9 +1249,15 @@ impl Output {
         }
         if report.modified > 0 {
             self.line("");
+            let mut modified = report.packages.iter().filter(|p| p.verdict == "modified");
+            // One that was withdrawn is told what to do with in its notes.
+            let again = match modified.any(|package| !package.withdrawn) {
+                true => ", `ferro install --force <package>` installs it again",
+                false => "",
+            };
             self.line(&self.paint(
                 BOLD,
-                "Action: review recommended (`ferro quarantine <package>` keeps it from running, `ferro install --force <package>` installs it again).",
+                &format!("Action: review recommended (`ferro quarantine <package>` keeps it from running{again})."),
             ));
         }
     }
@@ -1578,7 +1618,9 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
             "version": version,
         })).collect::<Vec<_>>(),
         "up_to_date": plan.up_to_date,
+        "withdrawn": plan.withdrawn,
         "unfollowed": plan.unfollowed,
+        "notes": plan.notes,
         "installed": installed,
     })
 }
@@ -1591,14 +1633,34 @@ pub fn info_json(info: &Info) -> serde_json::Value {
         "platform": info.platform,
         "binary": info.binary,
         "installed": info.installed,
+        "withdrawn": info.withdrawn,
+        "unfollowed": info.unfollowed,
     })
 }
 
-fn up_to_date(unfollowed: &[Unfollowed]) -> &'static str {
-    match unfollowed {
-        [] => "Everything is up to date.",
-        _ => "Nothing to upgrade.",
+/// When there is no newer version.
+pub fn up_to_date(withdrawn: &[WithdrawnPackage], unfollowed: &[Unfollowed]) -> &'static str {
+    match withdrawn.is_empty() && unfollowed.is_empty() {
+        true => "Everything is up to date.",
+        false => "Nothing to upgrade.",
     }
+}
+
+/// The rows of `ferro outdated --json` for the packages that get nothing newer any more.
+pub fn unfollowed_json(unfollowed: &[Unfollowed], pins: &[(String, String, i64)]) -> Vec<Value> {
+    let rows = unfollowed.iter().map(|package| {
+        let pinned = pins.iter().find(|(name, ..)| *name == package.name);
+        json!({
+            "name": package.name,
+            "installed": package.version,
+            "available": null,
+            "registry": package.registry,
+            "pinned": pinned.map(|(_, version, _)| version),
+            "major": false,
+            "unfollowed": package,
+        })
+    });
+    rows.collect()
 }
 
 /// Where a package comes from, on one line.
