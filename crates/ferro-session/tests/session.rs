@@ -560,8 +560,10 @@ fn gives_up(talk: &mut Talk, want: Want) {
     // The journal is the one of the process: what the other tests warn of is heard here too.
     let journal = |told: &Tell| matches!(told, Tell::Again(_) | Tell::Warning(_));
     let said: Vec<Tell> = talk.told.try_iter().filter(|t| !journal(t)).collect();
-    let last = said.last().unwrap_or(&Tell::Waiting);
-    assert_eq!(last, &Tell::Waiting, "{said:?}");
+    // An attempt may be going on at this very moment: it says that it waits, too.
+    if said.last().is_some_and(|last| last != &Tell::Waiting) {
+        talk.until(|told| matches!(told, Tell::Waiting).then_some(()));
+    }
     talk.session.ask(Ask::Stop);
     let end = talk.end();
     assert!(end.stopped && end.done.is_empty(), "{end:?}");
