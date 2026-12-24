@@ -12,7 +12,8 @@ use crate::{Error, Ferro, Plan, PlanStep};
 impl Ferro {
     /// Plans the installation of the version `spec` names (`node@22.11.0`) beside
     /// the active one: one step, built from source when it has no binary for this
-    /// machine (which must be accepted, like any build).
+    /// machine (which must be accepted, like any build), after those of what it needs and
+    /// that is not installed.
     pub fn plan_side_by_side(&self, spec: &str) -> Result<Plan, Error> {
         let parsed = PackageSpec::parse(spec)?;
         // The user said which one, or has it.
@@ -22,8 +23,7 @@ impl Ferro {
         if parsed.version.is_none() {
             return Err(Error::NoVersion(spec.to_owned()));
         }
-        let found = self.find(&parsed);
-        let found = found.map_err(|e| self.withdrawn_beside(&parsed, e))?;
+        let found = self.find_its(&parsed, "ferro install --side-by-side")?;
         let formula = found.formula.clone();
         let registry = found.registry.to_owned();
         let name = formula.package.name.clone();
@@ -43,21 +43,19 @@ impl Ferro {
         if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
             return Err(Error::Policy { name, reason });
         }
-        let elsewhere = match known {
-            true => Vec::new(),
-            false => self.withdrawn_elsewhere(&name, &registry),
-        };
-        let mut plan = Plan {
-            notes: elsewhere,
-            steps: vec![PlanStep {
-                formula,
-                registry,
-                explicit: true,
-                replaces: None,
-                build,
-            }],
-            ..Plan::default()
-        };
+        // After what it needs, and what is said of it.
+        let mut plan = self.plan_needed(&registry, &formula)?;
+        if !known {
+            let elsewhere = self.withdrawn_elsewhere(&name, &registry);
+            plan.notes.splice(..0, elsewhere);
+        }
+        plan.steps.push(PlanStep {
+            formula,
+            registry,
+            explicit: true,
+            replaces: None,
+            build,
+        });
         self.tell_dependencies(&mut plan)?;
         Ok(plan)
     }
@@ -70,7 +68,14 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<InstalledPackage, Error> {
         self.lock()?;
-        let step = plan.steps.first().ok_or(Error::NothingToRollBack)?;
+        let (step, needed) = plan.steps.split_last().ok_or(Error::NothingToRollBack)?;
+        if !needed.is_empty() {
+            let needed = Plan {
+                steps: needed.to_vec(),
+                ..Plan::default()
+            };
+            self.install(&needed, progress)?;
+        }
         let isolation = if step.build {
             self.build_isolation()?
         } else {
@@ -128,6 +133,7 @@ impl Ferro {
         version: &str,
     ) -> Result<(InstalledPackage, InstalledPackage), Error> {
         self.lock()?;
+        self.once_only(name)?;
         if let Some(pinned) = self.db.pinned(name)? {
             return Err(Error::Pinned {
                 name: name.to_owned(),
@@ -149,6 +155,23 @@ impl Ferro {
         // A service of the package now runs the active version.
         self.refresh_service_of(&switched.0);
         Ok(switched)
+    }
+
+    /// Records that the user asked for an installed package. Returns whether it was there as
+    /// a dependency until then.
+    pub fn ask_for(&mut self, name: &str) -> Result<bool, Error> {
+        self.lock()?;
+        Ok(self.db.ask_for(name)?)
+    }
+
+    /// An older FERRO could leave a version both in use and kept beside: it is only in use.
+    pub(crate) fn once_only(&mut self, name: &str) -> Result<(), Error> {
+        if let Some(active) = self.db.installed(name)?
+            && self.db.kept(name, &active.version)?.is_some()
+        {
+            self.remove_kept(name, &active.version)?;
+        }
+        Ok(())
     }
 
     /// Removes a version kept side by side.

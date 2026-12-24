@@ -314,6 +314,31 @@ enum Batch {
     Number(i64),
 }
 
+/// The keys that signed a formula are kept with it in the history, in a comment at its end:
+/// every FERRO that reads this database reads the formula.
+const SIGNED_BY: &str = "\n# signed by ";
+
+fn signed_text(state: &PackageState) -> Option<String> {
+    let formula = state.formula.as_ref()?;
+    Some(match &state.signed_by {
+        Some(signer) => format!("{formula}{SIGNED_BY}{signer}"),
+        None => formula.clone(),
+    })
+}
+
+fn signer_in(text: Option<String>) -> (Option<String>, Option<String>) {
+    let Some(text) = text else {
+        return (None, None);
+    };
+    match text.rsplit_once(SIGNED_BY) {
+        // Not the end of a text in the formula itself.
+        Some((formula, signer)) if !signer.contains(['\n', '"', '\'']) => {
+            (Some(formula.to_owned()), Some(signer.to_owned()))
+        }
+        _ => (Some(text), None),
+    }
+}
+
 impl Database {
     /// Opens the database, creating or upgrading it as needed.
     pub fn open(path: &Path) -> Result<Self, DbError> {
@@ -492,6 +517,12 @@ impl Database {
                 })
             },
         )?)
+    }
+
+    /// Records that the user asked for an installed package. Returns whether that is new.
+    pub fn ask_for(&self, name: &str) -> Result<bool, DbError> {
+        let sql = "UPDATE installed SET explicit = 1 WHERE name = ?1 AND explicit = 0";
+        Ok(self.connection.execute(sql, [name])? > 0)
     }
 
     /// Records a package, replacing what was recorded under the same name.
@@ -1077,11 +1108,11 @@ impl Database {
             params![
                 snapshot.package.registry,
                 snapshot.package.explicit,
-                snapshot.package.formula,
+                signed_text(&snapshot.package),
                 previous.map(|p| &p.version),
                 previous.map(|p| &p.registry),
                 previous.map(|p| p.explicit),
-                previous.and_then(|p| p.formula.as_ref()),
+                previous.and_then(signed_text),
                 id
             ],
         )?;
@@ -1099,19 +1130,23 @@ impl Database {
                 [id],
                 |row| {
                     let previous_version: Option<String> = row.get(4)?;
+                    let (formula, signed_by) = signer_in(row.get(3)?);
+                    let (previous_formula, previous_signer) = signer_in(row.get(7)?);
                     Ok(Snapshot {
                         package: PackageState {
                             version: row.get(0)?,
                             registry: row.get(1)?,
                             explicit: row.get(2)?,
-                            formula: row.get(3)?,
+                            formula,
+                            signed_by,
                         },
                         previous: match previous_version {
                             Some(version) => Some(PackageState {
                                 version,
                                 registry: row.get(5)?,
                                 explicit: row.get(6)?,
-                                formula: row.get(7)?,
+                                formula: previous_formula,
+                                signed_by: previous_signer,
                             }),
                             None => None,
                         },
@@ -1538,19 +1573,28 @@ mod tests {
         let snapshot = Snapshot {
             package: PackageState {
                 version: "1.0.0".to_owned(),
-                formula: Some("schema = 1".to_owned()),
-                registry: "official".to_owned(),
+                formula: Some("schema = 1\n".to_owned()),
+                registry: "community".to_owned(),
                 explicit: true,
+                signed_by: Some("ed25519:ab (delegation `team` of ed25519:cd)".to_owned()),
             },
             previous: Some(PackageState {
                 version: "0.9.0".to_owned(),
                 formula: None,
                 registry: "community".to_owned(),
                 explicit: false,
+                signed_by: None,
             }),
         };
         db.set_snapshot(first, &snapshot).unwrap();
-        assert_eq!(db.snapshot(first).unwrap(), Some(snapshot));
+        assert_eq!(db.snapshot(first).unwrap(), Some(snapshot.clone()));
+        // A formula cannot say itself who signed it.
+        let mut forged = snapshot;
+        forged.package.signed_by = None;
+        forged.package.formula =
+            Some("description = '''\n# signed by ed25519:ab\n'''\n".to_owned());
+        db.set_snapshot(first, &forged).unwrap();
+        assert_eq!(db.snapshot(first).unwrap(), Some(forged));
         assert_eq!(
             db.transaction(first)
                 .unwrap()

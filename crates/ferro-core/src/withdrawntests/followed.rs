@@ -216,7 +216,9 @@ fn asked(ferro: &Ferro, registry: Option<&str>, version: &str) -> Result<Plan, S
             Ok(beside.1)
         }
         (Err(beside), Err(provided)) => {
-            assert_eq!(beside, provided);
+            // Each says the command it was asked with.
+            let used = provided.replace("ferro use ", "ferro install --side-by-side ");
+            assert_eq!(beside, used);
             Err(beside)
         }
         other => panic!("{other:?}"),
@@ -259,7 +261,11 @@ fn who_answers_depends_on_what_is_installed() {
     run(&mut there.ferro(), beside).unwrap();
     // One it never had, while the other has it.
     let told = asked(&there.ferro(), None, "9").unwrap_err();
-    assert!(told.contains("available: 1.1.0, 1.1.1"), "{told}");
+    assert!(told.contains("`acme`, which has no version `9`"), "{told}");
+    assert!(told.ends_with(ANOTHER), "{told}");
+    let command = "ferro install --side-by-side other/tool@9";
+    assert_eq!(commands(&told), [command]);
+    run(&mut there.ferro(), command).unwrap();
     // It has nothing left, and withdrew something else.
     let there = nothing_left("tool@1.0.0");
     there.publish("other", "tool", "1.0.0", &[]);
@@ -371,12 +377,14 @@ fn an_upgrade_left_aside_names_what_was_withdrawn() {
 
 // ----- Versions kept beside --------------------------------------------------------------
 
-/// `tool` 1.1.1 is in use, 1.0.0 beside it, which alone needs `old`.
+/// `tool` 1.1.1 is in use, 1.0.0 beside it, which alone needs `old`: it does not come with it.
 fn with_a_need(world: &World, old: &str) {
     world.publish("acme", "tool", "1.0.0", &[old]);
     let mut ferro = world.ferro();
     install(&mut ferro, "acme/tool@1.1.1", InstallOptions::default()).unwrap();
-    beside(&mut ferro, "tool@1.0.0").unwrap();
+    let mut plan = ferro.plan_side_by_side("tool@1.0.0").unwrap();
+    plan.steps.drain(..plan.steps.len() - 1);
+    ferro.install_side_by_side(&plan, &mut Silent).unwrap();
 }
 
 #[test]
@@ -421,6 +429,8 @@ fn what_a_kept_version_needs_is_expected_from_its_registry() {
     world.withdraw(name);
     let check = dependencies();
     assert!(check.detail.contains("tool@1.0.0 (kept beside)"));
+    let command = format!("`ferro install official/{name}` installs the one of `official`");
+    assert!(check.detail.contains(&command), "{}", check.detail);
     assert_eq!(
         check.action, None,
         "the official one is not taken in silence"

@@ -271,11 +271,30 @@ pub fn use_versions(
         {
             ferro.refuse_to_ask_for(&package, &want, &file)?;
         }
-        let provided = provide(ferro, spec.registry.as_deref(), name, &want, yes, out)?;
+        let provided = provide(ferro, spec.registry.as_deref(), name, &want, yes, out);
+        let provided = provided.map_err(|error| match error {
+            Error::Elsewhere {
+                name,
+                registry,
+                version,
+                other,
+                ..
+            } if global => Error::Elsewhere {
+                name,
+                registry,
+                version,
+                other,
+                command: "ferro use --global",
+            },
+            error => error,
+        })?;
         let version = &provided.package.version;
         if global {
             if !provided.active {
                 ferro.switch(name, version)?;
+            }
+            if ferro.ask_for(name)? {
+                out.now_asked(name);
             }
             out.done(
                 name,

@@ -307,10 +307,13 @@ impl Ferro {
             audit.added = unknown(&present, &recorded);
             if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
                 audit.status = Status::Failure;
-                let (Ok(remedy) | Err(remedy)) = match withdrawn {
+                let remedy = match &withdrawn {
                     // What to do comes with it, below.
-                    Some(_) => Err("they are not put back, as it was withdrawn".to_owned()),
-                    None => self.put_back(package),
+                    Some(_) => "they are not put back, as it was withdrawn".to_owned(),
+                    None => match self.put_back(package) {
+                        Ok(what) => format!("`ferro install --force {what}` puts them back"),
+                        Err(why) => why,
+                    },
                 };
                 audit
                     .notes
@@ -440,7 +443,7 @@ impl Ferro {
         };
         // A pinned package is not replaced.
         let unpin = if self.db.pinned(name).ok().flatten().is_some() {
-            format!("`ferro unpin {name}` then ")
+            format!("`ferro unpin {name}`, then ")
         } else {
             String::new()
         };

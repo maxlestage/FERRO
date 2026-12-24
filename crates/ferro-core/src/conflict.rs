@@ -205,11 +205,11 @@ impl Ferro {
             if let Some(registries) = registries_of.get(package.name.as_str())
                 && registries.len() > 1
             {
-                let other = registries.iter().find(|other| **other != package.registry);
-                let other = other.map(|other| {
+                let others = self.others(package)?.into_iter().map(|other| {
                     let named = [format!("{other}/{}", package.name)];
                     crate::followed::from_another("--force ", &named, &format!("`{other}`"))
                 });
+                let others: Vec<String> = others.collect();
                 conflicts.push(Conflict {
                     kind: "registry",
                     packages: vec![package.name.clone()],
@@ -219,11 +219,16 @@ impl Ferro {
                         package.registry,
                         registries.join(", ")
                     ),
-                    fix: Some(format!(
-                        "it is upgraded from `{}` only. {}",
-                        package.registry,
-                        other.unwrap_or_default()
-                    )),
+                    fix: match (package.registry.as_str(), others.join(", or ")) {
+                        ("file", others) if others.is_empty() => None,
+                        ("file", others) => Some(format!("choose one: {others}")),
+                        (its, others) if others.is_empty() => {
+                            Some(format!("it is upgraded from `{its}` only"))
+                        }
+                        (its, others) => {
+                            Some(format!("it is upgraded from `{its}` only. {others}"))
+                        }
+                    },
                 });
             }
         }

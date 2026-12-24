@@ -100,6 +100,11 @@ and those of the packages already installed. It keeps an installed version that 
 good enough, replaces one that is too old, and takes older versions when the newest
 do not fit. Dependencies are installed first, each once.
 
+A package that is there as a dependency counts as asked for once you name it (`ferro
+install lib`, `ferro use --global lib@2`), also when it is already installed: FERRO says so
+(`now_asked` in the JSON), and `ferro autoremove` leaves it from then on. An upgrade, `ferro
+doctor --fix` and the `ferro.toml` of a project do not change that.
+
 An unknown package, a platform without a binary, a circle of dependencies, or
 requirements that cannot all hold stop the command before any change. A conflict
 says who needs what:
@@ -431,26 +436,30 @@ came from it.
 ### A package stays with its registry
 
 Another registry's package of the same name is never taken for a newer version of an
-installed one: not by `upgrade`, nor by `ferro use`, `--side-by-side` or the `ferro.toml` of
-a project, unless it is named (`other/tool@2`). When nothing comes any more from the
-registry of a package, FERRO says which of these it is:
+installed one: not by `upgrade`, nor by `ferro use` or `--side-by-side`, unless it is named
+(`other/tool@2`). A `ferro.toml` cannot name a registry: when only another one has the
+version it asks for, `ferro install` and `ferro exec` say which, and `ferro use other/tool@2`
+installs it. When nothing comes any more from the registry of a package, FERRO says which of
+these it is:
 
 | Its registry | What FERRO says |
 |---|---|
 | [withdrew](#withdrawn-versions) it | that, with the date, the reason and what to do; not that it is no longer offered as well |
 | was removed, or no longer offers the package | that it is no longer upgraded, and which other registry has a package of this name for this machine |
 | is there but is not used: changed since it was signed, expired, not signed when it must be, files missing | why. No other registry is suggested: put that right first |
+| is used, but its formula of the package, or the catalog that has it, cannot be | why, and no other registry either |
 
 `ferro install --force other/tool` puts the package of another registry in its place:
 wherever FERRO gives this command, it says that it is another package. What
 it needs stays with its registry as well: name those that must move with it (`ferro
-install --force team/app team/lib`).
+install --force team/app team/lib`). A pinned package is unpinned first (`ferro unpin tool`).
 
-When no registry offers the package any more, `ferro install --force tool` (and `ferro
-doctor --fix`) installs the same version again from the formula FERRO kept, as `ferro
+When no registry offers the installed version any more, `ferro install --force tool@1.0.0`
+(and `ferro doctor --fix`) installs it again from the formula FERRO kept, as `ferro
 rollback` does: the artifact is verified and the policies apply as for any installation.
-This is refused while its registry is one that is not used, and for a version that its
-registry withdrew.
+This is refused while its registry is one that is not used, for a version that its registry
+withdrew, and when signatures are required and none was recorded for it. A package installed
+from a formula file is always put back from the formula kept: no registry has a say about it.
 
 ### Signed registries
 
@@ -554,8 +563,8 @@ error: tool cannot be installed: registry `acme` withdrew it on 2026-12-23 as da
 
 The same goes for a dependency, a version put beside another, and one that a `ferro.toml`
 asks for. A package that is installed [stays with its
-registry](#a-package-stays-with-its-registry): only that one can withdraw it. But a registry has no say about the packages of the others: what it withdraws does
-not keep you from
+registry](#a-package-stays-with-its-registry): only that one can withdraw it. But a registry
+has no say about the packages of the others: what it withdraws does not keep you from
 
 - FERRO's own packages (`official`);
 - those that the packages of a registry need of this same registry;
@@ -567,7 +576,9 @@ exception is what only the packages of the registry that withdrew it need: it wa
 
 A package installed from a formula file has no registry of its own, and follows the only one
 that has its name. When that one is alone because another withdrew its own, the package stays
-as it is, and the command that names the one that is left is given.
+as it is, and the command that names the one that is left is given. `ferro install --force
+tool` puts it back from the formula it came from, and says when a registry withdrew this
+version of its own.
 
 `ferro tap withdraw <directory> tool@1.1.0 --undo` takes a withdrawal back. The formula is to
 be put back from the history of the registry, then the registry signed. When the whole package
@@ -838,16 +849,21 @@ other versions beside it, each in its own directory, with its commands named
 from a verified registry, under the same policies as any installation: the
 precompiled binary of the version, or a build from source when it has none for this
 machine (shown and accepted like any build, `-y` to accept it without being asked).
-It touches neither the active version nor its commands. `ferro switch` exchanges them: the kept version
-becomes active (its commands take the plain names, its record replaces the active
+It touches neither the active version nor its commands. What the version needs and is not
+installed comes first, as dependencies; when that would replace an installed package, or
+cannot be planned, it is left out and named, with `ferro install <package>`. What was
+[withdrawn](#withdrawn-versions), or needs it, is never installed for this: the reason is said
+instead, with the package of another registry if there is one, and the rest comes. `ferro
+switch` exchanges them: the kept version becomes active (its commands take the plain names, its record replaces the active
 one) and the version active until then is kept under versioned names; a pinned
-package is not switched, nor is one to a version whose files are gone. Each of these steps is in `ferro history`; `ferro rollback`
-leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
+package is not switched, nor is one to a version whose files are gone. Each of these steps is
+in `ferro history`; `ferro rollback` leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only. What a kept version needs counts as what the
 active one needs: `ferro why`, `graph`, `verify` and `doctor` name it `tool@1.0.0`, and
-`uninstall` refuses to remove it. A kept version that a rollback, a snapshot or a profile
-makes active again is no longer kept beside.
+`uninstall` refuses to remove it. When it is missing, the active version is not at fault:
+`verify` says it in a note (`attention`) and `doctor` in a warning. A kept version that a
+rollback, a snapshot or a profile makes active again is no longer kept beside.
 
 ## Versions per directory
 
@@ -1264,7 +1280,7 @@ Action: review recommended
 ```
 
 Each package is `verified`, `modified` (exit code `1`) or `attention` (intact, but its
-trust or a quarantine deserves a look). `--json` gives every expected and actual
+trust, a quarantine or a version kept beside it deserves a look). `--json` gives every expected and actual
 digest.
 
 ## `ferro sbom [package]... [--format spdx|cyclonedx] [--output <file>]`
@@ -1519,7 +1535,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more, without having withdrawn them (only when there are some) | advice |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
-| dependencies | installed packages, and versions kept beside them, whose dependencies are not installed | the missing ones installed |
+| dependencies | installed packages, and versions kept beside them, whose dependencies are not installed (a warning when only the kept ones miss them) | the missing ones installed |
 | architecture | commands built for another system or processor (ELF and Mach-O headers, universal binaries) | installed again |
 | permissions | files of FERRO writable by group or others, or set-user/set-group | write access and those bits taken away |
 | leftovers | directories of packages FERRO no longer has, service files of packages that are gone | removed |

@@ -326,7 +326,7 @@ fn a_pin_holds_a_withdrawn_version_and_is_named() {
     assert_eq!(plan.held.len(), 1);
     assert_eq!(
         plan.withdrawn[0].remedy,
-        "`ferro unpin tool` then `ferro upgrade tool` puts 1.1.1 in its place"
+        "`ferro unpin tool`, then `ferro upgrade tool` puts 1.1.1 in its place"
     );
 }
 
@@ -1475,3 +1475,4 @@ fn update_says_when_the_keys_change() {
 
 /// With what a registry gives nothing of any more, without a word.
 mod followed;
+mod together;

@@ -45,7 +45,10 @@ pub struct Plan {
     pub steps: Vec<PlanStep>,
     /// Asked for but already there: `(name, version)`.
     pub already_installed: Vec<(String, String)>,
-    /// With `no_dependencies`: what the installed packages will miss.
+    /// Asked for, and there as a dependency until now: it will count as asked for.
+    pub now_asked: Vec<String>,
+    /// With `no_dependencies`, or for a version kept beside: what the installed packages
+    /// will miss.
     pub missing_dependencies: Vec<String>,
     pub force: bool,
     /// An upgrade: installed versions are replaced.
@@ -317,6 +320,12 @@ impl Provider for Planner<'_> {
     }
 }
 
+/// What is said of a package that is installed without something it needs.
+fn installed_without(formula: &Formula, missing: &str, why: &str) -> String {
+    let (name, version) = (&formula.package.name, &formula.package.version);
+    format!("{name} {version} is installed without {missing}: {why}")
+}
+
 /// What the resolver could not do. A version that was withdrawn is not among those it
 /// says are available: it is told apart.
 fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
@@ -341,6 +350,13 @@ fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
             ..
         } => {
             let message = failure.to_string();
+            if let (Ok(Some(_)), Some((said, "  available: none"))) =
+                (ferro.db.pinned(package), message.rsplit_once('\n'))
+            {
+                return Error::Conflict {
+                    message: format!("{said}\n  `ferro unpin {package}` lets it change"),
+                };
+            }
             let installed = ferro.db.installed(package).ok().flatten();
             let installed = installed.filter(|p| p.registry != "file");
             // An installed package that gets nothing newer: why, instead of its versions.
@@ -508,33 +524,37 @@ impl Ferro {
             let Ok(needed) = Dependency::parse(text) else {
                 continue;
             };
-            let what = needed.name.as_str();
-            let answers = |version: &str| parse_version(version).is_ok_and(|v| needed.accepts(&v));
-            let installed = self.db.installed(what)?;
-            if installed.as_ref().is_some_and(|p| answers(&p.version)) {
-                continue;
-            }
-            // An installed package stays with its registry.
-            let own = installed
-                .filter(|p| p.registry != "file")
-                .map(|p| p.registry);
-            let from = |registry: &str| own.as_deref().is_none_or(|own| own == registry);
-            let mut offered = self.registries.formulas();
-            if offered
-                .any(|(r, f)| from(r) && f.package.name == what && answers(&f.package.version))
-            {
-                continue;
-            }
-            let withdrawals = self.registries.withdrawals();
-            let withdrawn = withdrawals
-                .filter(|(r, w)| from(r) && w.name == what && answers(&w.version))
-                .max_by_key(|(_, w)| parse_version(&w.version).ok());
-            if let Some((registry, withdrawal)) = withdrawn {
-                let why = format!("it needs {text}, and {}", withdrawal.told(registry));
+            if let Some(why) = self.withdrawn_from_it(&needed)? {
+                let why = format!("it needs {text}, and {why}");
                 return Ok(Some((newest.package.version.clone(), why)));
             }
         }
         Ok(None)
+    }
+
+    /// The withdrawal of the version `needed` asks for, when neither what is installed nor
+    /// what is offered answers it.
+    fn withdrawn_from_it(&self, needed: &Dependency) -> Result<Option<String>, Error> {
+        let what = needed.name.as_str();
+        let answers = |version: &str| parse_version(version).is_ok_and(|v| needed.accepts(&v));
+        let installed = self.db.installed(what)?;
+        if installed.as_ref().is_some_and(|p| answers(&p.version)) {
+            return Ok(None);
+        }
+        // An installed package stays with its registry.
+        let own = installed
+            .filter(|p| p.registry != "file")
+            .map(|p| p.registry);
+        let from = |registry: &str| own.as_deref().is_none_or(|own| own == registry);
+        let mut offered = self.registries.formulas();
+        if offered.any(|(r, f)| from(r) && f.package.name == what && answers(&f.package.version)) {
+            return Ok(None);
+        }
+        let withdrawals = self.registries.withdrawals();
+        let withdrawn = withdrawals
+            .filter(|(r, w)| from(r) && w.name == what && answers(&w.version))
+            .max_by_key(|(_, w)| parse_version(&w.version).ok());
+        Ok(withdrawn.map(|(registry, withdrawal)| withdrawal.told(registry)))
     }
 
     /// What was left out, or passed over, because of a withdrawal.
@@ -585,6 +605,11 @@ impl Ferro {
         }
         for step in &plan.steps {
             let name = &step.formula.package.name;
+            if step.registry == "file" {
+                let version = &step.formula.package.version;
+                plan.notes.extend(self.withdrawn_like(name, version));
+                continue;
+            }
             // Not where the user said which one, or has it.
             let installed = self.db.installed(name)?;
             if installed.is_none_or(|p| p.registry == "file") && !planner.fixed.contains_key(name) {
@@ -640,7 +665,7 @@ impl Ferro {
                             .insert(spec.name.as_str().to_owned(), formulas);
                     } else if options.force
                         && let Some(kept) =
-                            self.kept_formula(spec, &planner.pool(spec.name.as_str())?)?
+                            self.kept_formula(spec, || planner.pool(spec.name.as_str()))?
                     {
                         let name = spec.name.as_str().to_owned();
                         planner.fixed.insert(name, vec![kept]);
@@ -667,11 +692,18 @@ impl Ferro {
         }
         let resolution = resolve(&planner, &requests, !options.no_dependencies)
             .map_err(|failed| failure(&planner, failed))?;
-        for decision in &resolution.decisions {
-            if decision.requested && decision.action == Action::Keep && asking.told {
+        for decision in resolution.decisions.iter().filter(|d| d.requested) {
+            if decision.action == Action::Keep && asking.told {
                 plan.tell(self.withdrawn_named(&decision.name)?);
                 plan.already_installed
                     .push((decision.name.clone(), decision.version.to_string()));
+            }
+            if self
+                .db
+                .installed(&decision.name)?
+                .is_some_and(|p| !p.explicit)
+            {
+                plan.now_asked.push(decision.name.clone());
             }
         }
         self.plan_from(&planner, &resolution, &mut plan, options.build_from_source)?;
@@ -684,16 +716,117 @@ impl Ferro {
                     };
                     let name = dependency.name.as_str().to_owned();
                     let planned = plan.steps.iter().any(|s| s.formula.package.name == name);
-                    if !planned
-                        && self.db.installed(&name)?.is_none()
-                        && !plan.missing_dependencies.contains(&name)
+                    if planned
+                        || self.db.installed(&name)?.is_some()
+                        || plan.missing_dependencies.contains(&name)
                     {
-                        plan.missing_dependencies.push(name);
+                        continue;
+                    }
+                    let why = match asking.told {
+                        true => self.not_to_be_given(&step.registry, &dependency)?,
+                        false => None,
+                    };
+                    match why {
+                        Some(why) => plan
+                            .notes
+                            .push(installed_without(&step.formula, &name, &why)),
+                        None => plan.missing_dependencies.push(name),
                     }
                 }
             }
         }
         Ok(plan)
+    }
+
+    /// Plans what `formula`, of `registry`, needs that is not installed, for a version put
+    /// beside the active one. What was withdrawn, or cannot be had without it, is left out
+    /// with the reason; the others are only named, when installing them cannot be planned or
+    /// would change what is installed.
+    pub(crate) fn plan_needed(&self, registry: &str, formula: &Formula) -> Result<Plan, Error> {
+        let mut left_out = Plan::default();
+        let mut wanted = Vec::new();
+        for text in &formula.dependencies.packages {
+            let Ok(needed) = Dependency::parse(text) else {
+                continue;
+            };
+            if self.db.installed(needed.name.as_str())?.is_some() {
+                continue;
+            }
+            let why = match self.not_to_be_given(registry, &needed)? {
+                Some(why) => Some(why),
+                None => match self.plan_these(registry, formula, std::slice::from_ref(&needed)) {
+                    Err(error @ Error::Policy { .. }) => Some(error.to_string()),
+                    _ => None,
+                },
+            };
+            match why {
+                Some(why) => {
+                    left_out
+                        .notes
+                        .push(installed_without(formula, needed.name.as_str(), &why))
+                }
+                None => wanted.push(needed),
+            }
+        }
+        let mut plan = match self.plan_these(registry, formula, &wanted) {
+            Ok(plan) if plan.steps.iter().all(|step| step.replaces.is_none()) => plan,
+            _ => Plan {
+                missing_dependencies: wanted.iter().map(|d| d.name.as_str().to_owned()).collect(),
+                ..Plan::default()
+            },
+        };
+        for step in &mut plan.steps {
+            step.explicit = false;
+        }
+        plan.notes.splice(..0, left_out.notes);
+        Ok(plan)
+    }
+
+    /// The installation of these dependencies of `formula`, of `registry`.
+    fn plan_these(
+        &self,
+        registry: &str,
+        formula: &Formula,
+        needed: &[Dependency],
+    ) -> Result<Plan, Error> {
+        let mut plan = Plan::default();
+        let planner = self.planner(Asking::REALLY);
+        // What needs them says from which registry they are expected.
+        let mut theirs = formula.clone();
+        let named = |name: &str| needed.iter().any(|d| d.name.as_str() == name);
+        let all = &mut theirs.dependencies.packages;
+        all.retain(|text| Dependency::parse(text).is_ok_and(|d| named(d.name.as_str())));
+        let theirs = (registry.to_owned(), theirs);
+        planner.handed.borrow_mut().push(theirs);
+        let requests = needed.iter().map(|needed| Request {
+            name: needed.name.as_str().to_owned(),
+            req: needed.req.clone(),
+            mode: Mode::Install,
+        });
+        let requests: Vec<Request> = requests.collect();
+        let resolution =
+            resolve(&planner, &requests, true).map_err(|failed| failure(&planner, failed))?;
+        self.plan_from(&planner, &resolution, &mut plan, false)?;
+        Ok(plan)
+    }
+
+    /// Why what a package of `registry` needs, and that is not installed, is not to be had:
+    /// it was withdrawn, or the versions that answer were. `None`: it is not this.
+    fn not_to_be_given(
+        &self,
+        registry: &str,
+        needed: &Dependency,
+    ) -> Result<Option<String>, Error> {
+        let name = needed.name.as_str();
+        let mut origins = self.origins(name)?;
+        origins.insert(registry.to_owned());
+        let spec = PackageSpec::parse(name)?;
+        if let Err(why @ RegistryError::Withdrawn { .. }) =
+            self.registries.find_from(&spec, &origins)
+        {
+            return Ok(Some(self.withheld(name, why, true)));
+        }
+        self.withdrawn_from_it(needed)
     }
 
     /// A plan where each package of `fixed` can only be the formula given (a bundle:

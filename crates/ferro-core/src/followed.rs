@@ -6,12 +6,12 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use ferro_model::{Formula, InstalledPackage, PackageName, PackageSpec, TapKind, parse_version};
-use ferro_registry::{OFFICIAL_REGISTRY, is_registry};
+use ferro_model::{Formula, InstalledPackage, PackageSpec, TapKind, parse_version};
+use ferro_registry::{Found, OFFICIAL_REGISTRY, RegistryError, is_registry};
 use serde::Serialize;
 
 use crate::plan::unusable;
-use crate::{Error, Ferro, InstallOptions, Target};
+use crate::{Error, Ferro, InstallOptions, PlanStep, Target};
 
 /// Why nothing comes any more from the registry of an installed package.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -22,6 +22,9 @@ pub enum Lost {
     /// It is there and is not used, for this reason. What it has is not known: no other
     /// is suggested in its place.
     Aside(String),
+    /// It is used, but not for this package: its formula, or the catalog that has it, cannot
+    /// be. No other registry is suggested either.
+    Unusable(String),
     NotOffered,
 }
 
@@ -35,6 +38,8 @@ pub struct Unfollowed {
     pub lost: Lost,
     /// The registries that have a package of this name for this machine.
     pub others: Vec<String>,
+    /// Another one takes its place once it is unpinned.
+    pub pinned: bool,
 }
 
 /// The command that installs packages of another registry, `named` as commands take them:
@@ -47,6 +52,18 @@ pub(crate) fn from_another(flag: &str, named: &[String], registry: &str) -> Stri
     format!("`ferro install {flag}{}` installs {which}", named.join(" "))
 }
 
+/// What comes first for those that are pinned.
+fn unpin(all: &[&Unfollowed]) -> String {
+    let pinned = all.iter().filter(|one| one.pinned);
+    let commands: Vec<String> = pinned
+        .map(|one| format!("`ferro unpin {}`", one.name))
+        .collect();
+    match commands.is_empty() {
+        true => String::new(),
+        false => format!("{}, then ", commands.join(", ")),
+    }
+}
+
 /// Why it cannot be installed from its registry, and what can be.
 impl fmt::Display for Unfollowed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -56,6 +73,10 @@ impl fmt::Display for Unfollowed {
         match &self.lost {
             Lost::Removed => write!(f, "which was removed: {again}")?,
             Lost::NotOffered => write!(f, "which no longer offers it: {again}")?,
+            Lost::Unusable(why) => write!(
+                f,
+                "and {why}. It cannot be installed again from there until that is put right"
+            )?,
             Lost::Aside(why) => write!(
                 f,
                 "which is not used: {why}. It cannot be installed again from there until that is put right"
@@ -72,7 +93,13 @@ impl Unfollowed {
     fn replacement(&self) -> Option<String> {
         let other = self.others.first()?;
         let named = [format!("{other}/{}", self.name)];
-        Some(from_another("--force ", &named, &format!("`{other}`")))
+        let another = from_another("--force ", &named, &format!("`{other}`"));
+        Some(format!("{}{another}", unpin(&[self])))
+    }
+
+    /// Its registry may still have it.
+    fn is_aside(&self) -> bool {
+        matches!(self.lost, Lost::Aside(_) | Lost::Unusable(_))
     }
 
     /// Why its files cannot be put back, and what can be done.
@@ -82,10 +109,11 @@ impl Unfollowed {
             Lost::Removed => format!("its registry `{registry}` was removed"),
             Lost::NotOffered => format!("its registry `{registry}` no longer offers it"),
             Lost::Aside(why) => format!("its registry `{registry}` is not used: {why}"),
+            Lost::Unusable(why) => why.clone(),
         };
         match self.replacement() {
             Some(replacement) => format!("{why}. {replacement}"),
-            None if matches!(self.lost, Lost::Aside(_)) => why,
+            None if self.is_aside() => why,
             None => format!("{why}: `ferro uninstall {}` removes it", self.name),
         }
     }
@@ -124,13 +152,14 @@ impl Unfollowed {
             Lost::Aside(why) => {
                 format!("{line}not upgraded, {their} registry `{registry}` is not used: {why}")
             }
+            Lost::Unusable(why) => format!("{line}not upgraded, {why}"),
         };
         let Some(other) = first.others.first() else {
             return line;
         };
         let names: Vec<String> = names.iter().map(|name| format!("{other}/{name}")).collect();
         let another = from_another("--force ", &names, &format!("`{other}`"));
-        format!("{line}. {another}")
+        format!("{line}. {}{another}", unpin(group))
     }
 }
 
@@ -165,8 +194,9 @@ impl Ferro {
             name: package.name.clone(),
             version: package.version.clone(),
             registry: package.registry.clone(),
+            pinned: self.db.pinned(&package.name)?.is_some(),
             others: match lost {
-                Lost::Aside(_) => Vec::new(),
+                Lost::Aside(_) | Lost::Unusable(_) => Vec::new(),
                 _ => self.others(package)?,
             },
             lost,
@@ -216,7 +246,7 @@ impl Ferro {
         if registry == OFFICIAL_REGISTRY {
             return Ok(self
                 .official_aside(name)
-                .map_or(Lost::NotOffered, Lost::Aside));
+                .map_or(Lost::NotOffered, Lost::Unusable));
         }
         let directory = self.paths.registries().join(registry);
         let tap = self.db.tap(registry)?;
@@ -231,19 +261,15 @@ impl Ferro {
                 _ => format!("its files are missing (`ferro update {registry}`)"),
             }));
         }
+        let mut warnings = self.registries.warnings().iter();
         let mut used = self.registries.registries().into_iter();
         if !used.any(|(known, _)| known == registry) {
-            let problem = match &tap {
-                Some(tap) if tap.key.is_some() => match self.check(tap) {
-                    Err(Error::Untrusted { problem, .. }) => {
-                        format!("it no longer verifies, {problem} (`ferro tap verify {registry}`)")
-                    }
-                    Err(error) => error.to_string(),
-                    Ok(_) => "it could not be read".to_owned(),
-                },
-                _ => "it is not signed, and security.require_signatures is on".to_owned(),
-            };
-            return Ok(Lost::Aside(problem));
+            // Said when the registries were read.
+            let start = format!("registry `{registry}` is not used: ");
+            let why = warnings.find_map(|warning| warning.strip_prefix(&start));
+            return Ok(Lost::Aside(
+                why.unwrap_or("it could not be read").to_owned(),
+            ));
         }
         // One that is left out alone.
         let place = directory.join("formulas").join(name).display().to_string();
@@ -252,25 +278,58 @@ impl Ferro {
             format!("{place}.toml"),
             format!("the formula of `{name}`"),
         ];
-        let mut problems = self.registries.warnings().iter();
         Ok(
-            match problems.any(|w| left_out.iter().any(|text| w.contains(text))) {
-                true => Lost::Aside(format!(
-                    "its formula of `{name}` cannot be used (`ferro tap info {registry}`)"
+            match warnings.any(|w| left_out.iter().any(|text| w.contains(text))) {
+                true => Lost::Unusable(format!(
+                    "the formula of `{name}` in `{registry}` cannot be used (`ferro tap info {registry}`)"
                 )),
                 false => Lost::NotOffered,
             },
         )
     }
 
+    /// The formula a user asks for ([`find`](Self::find)), to put it beside the version that
+    /// is installed. `command`: the one that takes it from another registry, when only that
+    /// one has the version asked for.
+    pub(crate) fn find_its(
+        &self,
+        spec: &PackageSpec,
+        command: &'static str,
+    ) -> Result<Found, Error> {
+        let error = match self.find(spec) {
+            Ok(found) => return Ok(found),
+            Err(error) => self.withdrawn_beside(spec, error),
+        };
+        let installed = self.db.installed(spec.name.as_str())?;
+        if let Some(package) = installed.filter(|p| spec.registry.is_none() && p.registry != "file")
+            && let Error::Registry(RegistryError::NoSuchVersion { .. }) = &error
+            && let Some(version) = &spec.version
+        {
+            let there = |other: &String| {
+                let what = format!("{other}/{}@{version}", spec.name);
+                *other != package.registry && self.plan_side_by_side(&what).is_ok()
+            };
+            if let Some(other) = self.registries.offering(spec).into_iter().find(there) {
+                return Err(Error::Elsewhere {
+                    name: package.name,
+                    registry: package.registry,
+                    version: version.to_string(),
+                    other,
+                    command,
+                });
+            }
+        }
+        Err(error)
+    }
     /// To install a package again: the formula FERRO kept of the installed version, when
-    /// what is `offered` has none that answers `spec`. The package was accepted with it from
-    /// a registry; one that is not used now, or that signatures are required of, is not got
-    /// round this way, nor is a withdrawal.
+    /// what is `offered` has none that answers `spec`, or when it came from a formula file.
+    /// The package was accepted with it from a registry; one that is not used now, or that
+    /// signatures are required of, is not got round this way, nor is a withdrawal. A registry
+    /// has no say about what came from a file.
     pub(crate) fn kept_formula(
         &self,
         spec: &PackageSpec,
-        offered: &[(String, Formula)],
+        offered: impl FnOnce() -> Result<Vec<(String, Formula)>, Error>,
     ) -> Result<Option<(String, Formula)>, Error> {
         let name = spec.name.as_str();
         let Some(package) = self.db.installed(name)? else {
@@ -282,7 +341,16 @@ impl Ferro {
             false => parse_version(version)
                 .is_ok_and(|v| spec.version.is_none_or(|wanted| wanted.matches(&v))),
         };
-        if offered.iter().any(|(_, f)| answers(&f.package.version)) {
+        let kept = package
+            .formula
+            .as_deref()
+            .filter(|_| answers(&package.version));
+        let kept = kept.and_then(|text| ferro_formula::parse(text, name).ok());
+        let kept = kept.map(|formula| (package.registry.clone(), formula));
+        if package.registry == "file" {
+            return Ok(kept);
+        }
+        if offered()?.iter().any(|(_, f)| answers(&f.package.version)) {
             return Ok(None);
         }
         // Asked for by its version, or with nothing else offered, it was refused before; one
@@ -299,44 +367,36 @@ impl Ferro {
                 ),
             });
         }
-        let registry = &package.registry;
         let unfollowed = self.unfollowed_one(&package)?;
-        if registry != "file" {
-            let lost = match &unfollowed {
-                Some(unfollowed) => unfollowed.lost.clone(),
-                None => self.lost(&package)?,
-            };
-            if matches!(lost, Lost::Aside(_))
-                || unfollowed.as_ref().is_some_and(|u| !u.others.is_empty())
-            {
-                return Err(Error::NoLongerOffered(unfollowed.unwrap_or(Unfollowed {
-                    name: name.to_owned(),
-                    version: package.version.clone(),
-                    registry: registry.clone(),
-                    lost,
-                    others: Vec::new(),
-                })));
-            }
-            if self.config.security.require_signatures
-                && registry != OFFICIAL_REGISTRY
-                && package.signed_by.is_none()
-            {
-                return Err(Error::Policy {
-                    name: name.to_owned(),
-                    reason: format!(
-                        "it came from `{registry}`, which was not signed, and security.require_signatures is on"
-                    ),
-                });
-            }
+        if let Some(lost) = &unfollowed
+            && (lost.is_aside() || !lost.others.is_empty())
+        {
+            return Err(Error::NoLongerOffered(Box::new(lost.clone())));
         }
-        let kept = package.formula.as_deref();
-        let kept = kept.and_then(|text| ferro_formula::parse(text, name).ok());
-        match (kept, unfollowed) {
-            (Some(formula), _) if answers(&package.version) => {
-                Ok(Some((package.registry, formula)))
+        let rule = match () {
+            () if self.config.security.require_signatures => {
+                Some("security.require_signatures is on")
             }
-            (_, Some(unfollowed)) => Err(Error::NoLongerOffered(unfollowed)),
-            _ => Ok(None),
+            () if self.policy.security.require_signed_registry => {
+                Some("the policy requires signed registries")
+            }
+            () => None,
+        };
+        if let Some(rule) = rule
+            && package.registry != OFFICIAL_REGISTRY
+            && package.signed_by.is_none()
+        {
+            return Err(Error::Policy {
+                name: name.to_owned(),
+                reason: format!(
+                    "no signature is recorded for the one installed from `{}`, and {rule}",
+                    package.registry
+                ),
+            });
+        }
+        match (kept, unfollowed) {
+            (None, Some(unfollowed)) => Err(Error::NoLongerOffered(Box::new(unfollowed))),
+            (kept, _) => Ok(kept),
         }
     }
 
@@ -355,29 +415,43 @@ impl Ferro {
         (same && !offered).then_some(package.signed_by).flatten()
     }
 
-    /// What puts the files of an installed package back; `Err`: why nothing does, and what
-    /// can be done.
+    /// What `ferro install --force` takes to put the files of an installed package back: its
+    /// name, with its version when a newer one would come otherwise. `Err`: why nothing puts
+    /// them back, and what can be done.
     pub(crate) fn put_back(&self, package: &InstalledPackage) -> Result<String, String> {
         let name = &package.name;
         let force = InstallOptions {
             force: true,
             ..InstallOptions::default()
         };
-        let plan = PackageName::new(name)
-            .map_err(Error::from)
-            .and_then(|name| {
-                let spec = PackageSpec {
-                    registry: None,
-                    name,
-                    version: None,
-                };
-                self.plan_install(&[Target::Package(spec)], force)
-            });
-        match plan {
-            Ok(_) => Ok(format!("`ferro install --force {name}` puts them back")),
-            Err(Error::NoLongerOffered(unfollowed)) => Err(unfollowed.not_put_back()),
-            Err(error) => Err(error.to_string()),
+        let planned = |target: &str| {
+            let plan = self.plan_install(&[Target::parse(target)?], force)?;
+            let mut steps = plan.steps.into_iter();
+            Ok::<_, Error>(steps.find(|step| step.formula.package.name == *name))
+        };
+        let same = |step: &PlanStep| {
+            step.formula.package.version == package.version && step.registry == package.registry
+        };
+        let newest = planned(name);
+        if matches!(&newest, Ok(Some(step)) if same(step)) {
+            return Ok(name.clone());
         }
+        let exact = format!("{name}@{}", package.version);
+        if matches!(planned(&exact), Ok(Some(step)) if same(&step)) {
+            return Ok(exact);
+        }
+        Err(match newest {
+            Ok(step) => {
+                let version = step.map(|step| step.formula.package.version);
+                format!(
+                    "nothing has {} any more: `ferro install --force {name}` installs {} in its place",
+                    package.version,
+                    version.unwrap_or_default()
+                )
+            }
+            Err(Error::NoLongerOffered(unfollowed)) => unfollowed.not_put_back(),
+            Err(error) => error.to_string(),
+        })
     }
 
     /// What a formula needs and cannot have: an installed package that is too old for it,

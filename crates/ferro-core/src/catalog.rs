@@ -229,8 +229,9 @@ impl Ferro {
         let embedded = ferro_registry::EMBEDDED_VERSION;
         if self.registries.official_catalog().is_some() {
             let mut unreadable = self.registries.unreadable().iter();
-            return (unreadable.any(|left| left.package == name))
-                .then(|| "what it has of it needs a newer ferro (`ferro self update`)".to_owned());
+            return (unreadable.any(|left| left.package == name)).then(|| {
+                format!("what `official` has of `{name}` needs a newer ferro (`ferro self update`)")
+            });
         }
         match read_state(&self.paths) {
             Ok(None) => None,

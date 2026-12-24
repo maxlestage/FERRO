@@ -505,6 +505,9 @@ impl Ferro {
             installed.push(package);
         }
         drop(installer);
+        for name in &plan.now_asked {
+            self.db.ask_for(name)?;
+        }
         // The same version can now be that of another registry.
         withdrawn::note_here(&self.paths, &self.db, &self.registries);
         // The cache stays within its limit; a failure there fails no installation.
@@ -644,6 +647,7 @@ impl Ferro {
     /// Removes an installed package.
     pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
         self.lock()?;
+        self.once_only(name)?;
         // The kept versions would be left without the package they belong to.
         let kept = self.db.kept_versions(name)?;
         if !kept.is_empty() {

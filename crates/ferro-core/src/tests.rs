@@ -6,6 +6,16 @@ use ferro_testkit::{TempDir, TestServer, publish_tool};
 
 use super::*;
 
+/// The definitions of services are in the real home of the user: a test that writes one is
+/// alone, and one that counts what is left over waits for it.
+static SERVICES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn no_service_written() -> std::sync::RwLockReadGuard<'static, ()> {
+    SERVICES
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A FERRO home with a local registry served by a test server.
 struct World {
     dir: TempDir,
@@ -309,6 +319,7 @@ fn settings_are_changed_and_persist() {
 
 #[test]
 fn the_doctor_finds_what_is_broken() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("tool", "1.0.0", &[]);
     let mut ferro = world.ferro();
@@ -815,6 +826,7 @@ fn cleanup_goes_on_after_what_it_cannot_remove() {
 
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("used", "1.0.0", &[]);
     world.publish("gone", "1.0.0", &[]);
@@ -1142,6 +1154,16 @@ fn a_git_registry_is_cloned_and_refreshed() {
     git(&bare, &["update-server-info"]);
     world.server.serve_tree("/registry.git", &bare);
     assert_eq!(ferro.update(None).unwrap()[0].formulas, Some(2));
+
+    // Its files are lost: what is proposed brings them back.
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    std::fs::remove_dir_all(ferro.paths().registries().join("community")).unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let lost = ferro.unfollowed().unwrap().remove(0).to_string();
+    assert!(lost.contains("(`ferro update community`)"), "{lost}");
+    ferro.update(Some("community")).unwrap();
+    assert!(ferro.unfollowed().unwrap().is_empty());
 
     let error = ferro
         .tap_add("missing", &world.server.url("/nowhere.git"), None)
@@ -2080,6 +2102,9 @@ fn a_bundle_holds_versions_and_refuses_changed_formulas() {
 
 #[test]
 fn a_package_service_is_described_started_and_stopped() {
+    let _alone = SERVICES
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let world = World::new();
     let formula = world.publish("daemon", "1.0.0", &[]);
     let text = std::fs::read_to_string(&formula).unwrap();
@@ -2542,10 +2567,18 @@ fn an_audit_finds_what_its_signed_registry_does_not_offer() {
     assert_eq!(note("other"), Some(older(or)));
     // Removed, then put back from the formula FERRO kept: said again.
     let mut ferro = world.ferro();
-    ferro.uninstall("other", false).unwrap();
+    let signed_by = ferro.uninstall("other", false).unwrap().signed_by;
     let rollback = ferro.plan_rollback(None).unwrap();
     ferro.rollback(&rollback, &mut Silent).unwrap();
-    assert_eq!(ferro.installed("other").unwrap().unwrap().signed_by, None);
+    let mut back = ferro.installed("other").unwrap().unwrap();
+    assert!(signed_by.is_some() && back.signed_by == signed_by);
+    drop(ferro);
+    assert_eq!(note("other"), Some(older(or)));
+    // FERRO 0.43 and earlier forgot who signed it.
+    let mut ferro = world.ferro();
+    back.signed_by = None;
+    back.files = ferro.db.files("other").unwrap();
+    ferro.db.record_installed(&back).unwrap();
     drop(ferro);
     assert_eq!(note("other"), Some(older(or)));
     std::fs::remove_dir_all(directory.join("formulas/other")).unwrap();
@@ -2571,7 +2604,10 @@ fn an_audit_finds_what_its_signed_registry_does_not_offer() {
     };
     assert_eq!(note("other"), Some(only_later("")));
     world.ferro().pin("other").unwrap();
-    assert_eq!(note("other"), Some(only_later("`ferro unpin other` then ")));
+    assert_eq!(
+        note("other"),
+        Some(only_later("`ferro unpin other`, then "))
+    );
     world.ferro().unpin("other").unwrap();
     assert_eq!(note("tool"), None);
 
@@ -3159,6 +3195,7 @@ fn explain_gives_the_reason_of_every_step_and_changes_nothing() {
 
 #[test]
 fn doctor_finds_problems_around_ferro_and_fixes_them_when_asked() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("library", "1.0.0", &[]);
     world.publish("app", "1.0.0", &["library"]);

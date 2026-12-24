@@ -54,14 +54,19 @@ fn what_a_version_kept_beside_needs_is_said_everywhere() {
     // Missing all the same, it is found, and comes back as a dependency.
     ferro.uninstall("old", true).unwrap();
     let report = ferro.verify(&["tool".into()], false, &mut Silent).unwrap();
-    let issue = &report.packages[0].issues[0];
-    assert_eq!(issue.path, "old (of tool@1.0.0, kept beside)");
+    // The one in use misses nothing.
+    let tool = &report.packages[0];
+    assert!(report.intact() && tool.issues.is_empty());
+    assert_eq!(tool.verdict, "attention");
+    let note = "tool@1.0.0, kept beside it, needs old, which is not installed: `ferro install old`";
+    assert!(tool.notes.contains(&note.to_owned()), "{:?}", tool.notes);
     let mut checks = ferro.doctor().into_iter();
     let check = checks.find(|c| c.name == "dependencies").unwrap();
     assert_eq!(
         check.detail,
         "missing: old (needed by tool@1.0.0 (kept beside))"
     );
+    assert_eq!(check.status, Status::Warning);
     ferro
         .apply_fix(&check.action.unwrap(), false, &mut Silent)
         .unwrap();
@@ -152,4 +157,62 @@ fn a_version_whose_files_are_gone_is_not_switched_to() {
     ferro.remove_kept("tool", "1.0.0").unwrap();
     beside(&mut ferro, "tool@1.0.0");
     ferro.switch("tool", "1.0.0").unwrap();
+}
+
+/// An older FERRO left a version both in use and beside: nothing can be done of it twice.
+#[test]
+fn a_version_recorded_twice_can_be_uninstalled_and_rolled_back() {
+    for undone in ["uninstall", "switch", "rollback"] {
+        let world = World::new();
+        world.publish("tool", "1.0.0", &[]);
+        let mut ferro = world.ferro();
+        install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+        let mut twice = ferro.installed("tool").unwrap().unwrap();
+        twice.bins = vec!["tool@1.0.0".into()];
+        ferro.db.record_kept(&twice).unwrap();
+        match undone {
+            "uninstall" => drop(ferro.uninstall("tool", false).unwrap()),
+            "switch" => {
+                ferro.switch("tool", "1.0.0").unwrap_err();
+                assert!(ferro.paths().package_dir("tool", "1.0.0").is_dir());
+            }
+            _ => {
+                let rollback = ferro.plan_rollback(None).unwrap();
+                ferro.rollback(&rollback, &mut Silent).unwrap();
+            }
+        }
+        let (active, kept) = ferro.versions("tool").unwrap();
+        assert_eq!((active.is_some(), kept.len()), (undone == "switch", 0));
+        assert_eq!(ferro.uninstall("tool", false).is_ok(), undone == "switch");
+    }
+}
+
+/// What the version put beside needs comes with it, and changes nothing that is there.
+#[test]
+fn what_a_version_beside_needs_is_installed_or_named() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("old", "1.0.0", &["base"]);
+    world.publish("other", "1.0.0", &["base >=2"]);
+    world.publish("tool", "1.0.0", &["old"]);
+    world.publish("tool", "1.1.0", &["other"]);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let plan = ferro.plan_side_by_side("tool@1.0.0").unwrap();
+    assert_eq!(
+        names(&plan),
+        [("base", false), ("old", false), ("tool", true)]
+    );
+    ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+    assert!(!ferro.installed("old").unwrap().unwrap().explicit);
+    assert_eq!(version_of(&ferro, "tool").as_deref(), Some("2.0.0"));
+    assert!(ferro.verify(&[], false, &mut Silent).unwrap().intact());
+    drop(ferro);
+    // `base` would be replaced.
+    world.publish("base", "2.0.0", &[]);
+    let ferro = world.ferro();
+    let plan = ferro.plan_side_by_side("tool@1.1.0").unwrap();
+    assert_eq!(names(&plan), [("tool", true)]);
+    assert_eq!(plan.missing_dependencies, ["other"]);
 }

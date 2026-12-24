@@ -229,7 +229,7 @@ impl Ferro {
             unpinned: pinned.then_some(name.as_str()),
         };
         let unpin = match pinned {
-            true => format!("`ferro unpin {name}` then "),
+            true => format!("`ferro unpin {name}`, then "),
             false => String::new(),
         };
 
@@ -342,7 +342,11 @@ impl Ferro {
             ));
         }
         ways.push(self.removal(name)?);
-        if newer.is_empty() && older.is_empty() {
+        let lost = match self.gets_more(package) {
+            true => None,
+            false => Some(self.lost(package)?),
+        };
+        if newer.is_empty() && older.is_empty() && !matches!(lost, Some(Lost::Unusable(_))) {
             ways.extend(from_other(self.others(package)?));
         }
         let ways = ways.join(", ");
@@ -355,9 +359,12 @@ impl Ferro {
                     format!("{text} cannot take its place (`ferro upgrade {name}` says why)")
                 }
             },
-            None if older.is_empty() => {
-                "Its registry has no other version for this machine".to_owned()
-            }
+            None if older.is_empty() => match lost {
+                Some(Lost::Unusable(why)) => {
+                    format!("What else there is of it is not known, as {why}")
+                }
+                _ => "Its registry has no other version for this machine".to_owned(),
+            },
             None => "There is no version after it for this machine".to_owned(),
         };
         Ok((None, format!("{why}: {ways}")))
@@ -476,7 +483,7 @@ impl Ferro {
             true => None,
             false => Some(self.lost(&package)?),
         };
-        let aside = matches!(lost, Some(Lost::Aside(_)));
+        let aside = matches!(lost, Some(Lost::Aside(_) | Lost::Unusable(_)));
         // What it withdrew is known also while it is not used. It says nothing of the package
         // when the version that is installed is another one.
         let there = self.withdrawal_of(&package);
@@ -493,7 +500,7 @@ impl Ferro {
             return Err(RegistryError::Withdrawn { name, told, others }.into());
         }
         Err(match lost {
-            Some(lost) => Error::NoLongerOffered(self.without(&package, lost)?),
+            Some(lost) => Error::NoLongerOffered(Box::new(self.without(&package, lost)?)),
             None => error.into(),
         })
     }
@@ -514,6 +521,9 @@ impl Ferro {
             Some(_) => "--force ",
             None => "",
         };
+        // It is put back from its own formula.
+        let from_file = |p: &InstalledPackage| spec.registry.is_none() && p.registry == "file";
+        let force = force && !installed.as_ref().is_some_and(from_file);
         let there = installed.is_some_and(|package| {
             spec.version.is_none_or(|wanted| {
                 parse_version(&package.version).is_ok_and(|version| wanted.matches(&version))
@@ -523,6 +533,16 @@ impl Ferro {
             true => Ok(()),
             false if told => Err(self.with_the_others(spec, error, flag)),
             false => Err(error),
+        }
+    }
+
+    /// Why a package that is needed is not to be installed, with what can be: it was withdrawn.
+    pub(crate) fn not_to_be_had(&self, name: &str) -> Option<String> {
+        let spec = PackageSpec::parse(name).ok()?;
+        match self.refuse_withdrawn(&spec, false, true) {
+            Err(Error::Policy { reason, .. }) => Some(reason),
+            Err(error) => Some(error.to_string()),
+            Ok(()) => None,
         }
     }
 
@@ -590,6 +610,20 @@ impl Ferro {
         let by = self.registries.withdrawn_for(spec);
         let has_a_say = |by: &str| by == OFFICIAL_REGISTRY || origins.contains(by);
         Ok(!by.is_empty() && (!others.is_empty() || by.iter().any(|(by, _)| has_a_say(by))))
+    }
+
+    /// The registries that withdrew this version of their own, when it is installed from a
+    /// formula file: they have no say about it, and it can be the same one.
+    pub(crate) fn withdrawn_like(&self, name: &str, version: &str) -> Vec<String> {
+        let Ok(spec) = PackageSpec::parse(&format!("{name}@{version}")) else {
+            return Vec::new();
+        };
+        let all = self.registries.withdrawn_for(&spec).into_iter();
+        all.map(|(by, withdrawal)| {
+            let its_own = withdrawal.told_of(by, &format!("its own {name} {version}"));
+            format!("{its_own}. This one comes from a formula file")
+        })
+        .collect()
     }
 
     /// The registries that withdrew their own package of this name, when the one of `from`

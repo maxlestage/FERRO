@@ -42,6 +42,13 @@ check() {
 }
 not() { ! "$@"; }
 part() { echo; echo "== $1"; }
+# Builds a package twice: the same files, or differences FERRO explains in full. A build on
+# macOS holds its directory and an identifier of the linker, which sandbox-exec cannot hide.
+twice() {
+    "$ferro" reproduce --yes "$1" --json > "$work/twice.json"
+    jq . "$work/twice.json"
+    jq -e --arg name "$1" '.[0].name == $name and all(.[].differences[]; .complete == true)' "$work/twice.json"
+}
 # Every program and library of a package has a signature macOS accepts. On Intel a program
 # may have none, as those Homebrew compiled there: a wrong one is refused there too.
 signed() {
@@ -221,7 +228,7 @@ own() {
     check "the profile verifies" "$ferro" --profile second verify
     check "the profile goes" "$ferro" profile delete --yes second
     check "the first node still runs" "$FERRO_HOME/bin/node" --version
-    check "tree, built twice from its source, is the same" "$ferro" reproduce --yes tree
+    check "tree, built twice from its source, is the same but for what macOS puts in it" twice tree
     check "verify" "$ferro" verify
     check "uninstall" "$ferro" uninstall tree node
 }

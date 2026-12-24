@@ -88,7 +88,8 @@ jobs:
           fi
       # Unit tests of every crate, and the `ferro` binary from the outside, against
       # a registry served by a local HTTP server.
-      - run: cargo test --locked --workspace
+      # Every failure at once: a Mac is waited for a long time.
+      - run: cargo test --locked --workspace --no-fail-fast
       # The official formulas, for real: downloaded, verified, installed and run
       # on this platform.
       - name: Install the official packages

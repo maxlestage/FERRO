@@ -172,19 +172,6 @@ impl Ferro {
                     });
                 }
             }
-            // What the versions kept beside it need.
-            for kept in self.db.kept_versions(&package.name)? {
-                for dependency in &kept.dependencies {
-                    if !names_installed.contains(&dependency.as_str()) {
-                        issues.push(Issue {
-                            kind: "dependency",
-                            path: format!("{dependency} (of {}, kept beside)", kept_id(&kept)),
-                            expected: Some("installed".to_owned()),
-                            actual: Some("not installed".to_owned()),
-                        });
-                    }
-                }
-            }
             // The build attestation, verified again against what was recorded.
             let mut notes: Vec<String> = audit
                 .notes
@@ -239,9 +226,24 @@ impl Ferro {
                     ),
                 );
             }
+            // What the versions kept beside it need: it is not this one that misses it.
+            let mut incomplete = false;
+            for kept in self.db.kept_versions(&package.name)? {
+                for dependency in &kept.dependencies {
+                    if !names_installed.contains(&dependency.as_str()) {
+                        incomplete = true;
+                        let how = self.not_to_be_had(dependency);
+                        let how = how.unwrap_or_else(|| format!("`ferro install {dependency}`"));
+                        notes.push(format!(
+                            "{}, kept beside it, needs {dependency}, which is not installed: {how}",
+                            kept_id(&kept)
+                        ));
+                    }
+                }
+            }
             let verdict = if !issues.is_empty() {
                 "modified"
-            } else if audit.status != Status::Ok || quarantine.is_some() {
+            } else if audit.status != Status::Ok || quarantine.is_some() || incomplete {
                 "attention"
             } else {
                 "verified"
