@@ -383,6 +383,13 @@ fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
 }
 
 impl Ferro {
+    /// `name`, when it is installed, and its version as it was published: `1.0`, which is
+    /// compared as `1.0.0`.
+    fn there(&self, name: &str) -> Result<Option<(String, String)>, Error> {
+        let installed = self.db.installed(name)?;
+        Ok(installed.map(|package| (package.name, package.version)))
+    }
+
     /// The installed version of `name`, when it was withdrawn.
     fn withdrawn_named(&self, name: &str) -> Result<Option<WithdrawnPackage>, Error> {
         match self.db.installed(name)? {
@@ -458,10 +465,9 @@ impl Ferro {
                 // All that is upgraded was not asked for: it stays what it is.
                 explicit: (decision.requested && !plan.upgrade)
                     || installed.as_ref().is_some_and(|p| p.explicit),
-                replaces: match &decision.action {
-                    Action::Replace { from } => Some(from.to_string()),
-                    _ => None,
-                },
+                replaces: installed
+                    .filter(|_| matches!(decision.action, Action::Replace { .. }))
+                    .map(|package| package.version),
             });
         }
         if planner.asking.told {
@@ -695,8 +701,7 @@ impl Ferro {
         for decision in resolution.decisions.iter().filter(|d| d.requested) {
             if decision.action == Action::Keep && asking.told {
                 plan.tell(self.withdrawn_named(&decision.name)?);
-                plan.already_installed
-                    .push((decision.name.clone(), decision.version.to_string()));
+                plan.already_installed.extend(self.there(&decision.name)?);
             }
             if self
                 .db
@@ -857,8 +862,7 @@ impl Ferro {
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
                 plan.tell(self.withdrawn_named(&decision.name)?);
-                plan.already_installed
-                    .push((decision.name.clone(), decision.version.to_string()));
+                plan.already_installed.extend(self.there(&decision.name)?);
             }
         }
         self.plan_from(&planner, &resolution, &mut plan, false)?;

@@ -174,7 +174,7 @@ fn a_package_of_ferro_and_an_application_are_upgraded_together() {
     world.publish("2");
     let said = world.ferro("upgrade --dry-run mine font-one homebrew/cask/docker", 0);
     for line in [
-        "  mine 2 (test), replaces 1.0.0",
+        "  mine 2 (test), replaces 1",
         "  font-one 4 (homebrew cask), replaces 3",
         "  docker 4 (homebrew cask), replaces 3",
     ] {
