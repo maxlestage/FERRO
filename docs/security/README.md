@@ -29,7 +29,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   macOS, what the limits below say), an empty home to write in, thrown away, an environment with
   nothing of yours, 60 seconds. `build.sandbox = "off"` does not change it. Where FERRO cannot
   isolate, nothing runs, unless you add `--allow-no-isolation`; a program that detaches
-  itself can then outlive its time.
+  itself can then outlive its time. `verify --run` runs nothing of a package whose files
+  changed, nor of one that was [withdrawn](#withdrawn-versions) as dangerous or that needs
+  such a one.
 - **FERRO itself, signed.** Every binary of FERRO is signed by its CI: a build
   attestation (SLSA provenance) made with Sigstore, published next to it as
   `<archive>.sigstore.json` with its SHA-256 and its manifest. `ferro self update`

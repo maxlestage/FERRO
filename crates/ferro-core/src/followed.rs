@@ -240,6 +240,34 @@ impl Ferro {
         Ok(others.into_iter().collect())
     }
 
+    /// Why the registry of this name, one that is added, is not used: it was removed, or is
+    /// set aside. `None`: it is used.
+    pub(crate) fn unused(&self, registry: &str) -> Result<Option<Lost>, Error> {
+        let directory = self.paths.registries().join(registry);
+        let tap = self.db.tap(registry)?;
+        if tap.is_none() && std::fs::symlink_metadata(&directory).is_err() {
+            return Ok(Some(Lost::Removed));
+        }
+        if !is_registry(&directory) {
+            return Ok(Some(Lost::Aside(match tap {
+                Some(tap) if tap.kind == TapKind::Local => {
+                    format!("there is no registry in {} any more", tap.source)
+                }
+                _ => format!("its files are missing (`ferro update {registry}`)"),
+            })));
+        }
+        let mut used = self.registries.registries().into_iter();
+        if used.any(|(known, _)| known == registry) {
+            return Ok(None);
+        }
+        // Said when the registries were read.
+        let mut warnings = self.registries.warnings().iter();
+        let start = format!("registry `{registry}` is not used: ");
+        let why = warnings.find_map(|warning| warning.strip_prefix(&start));
+        let why = why.unwrap_or("it could not be read").to_owned();
+        Ok(Some(Lost::Aside(why)))
+    }
+
     /// Why the registry of a package does not have what is looked for in it.
     pub(crate) fn lost(&self, package: &InstalledPackage) -> Result<Lost, Error> {
         let (name, registry) = (&package.name, &package.registry);
@@ -248,30 +276,12 @@ impl Ferro {
                 .official_aside(name)
                 .map_or(Lost::NotOffered, Lost::Unusable));
         }
-        let directory = self.paths.registries().join(registry);
-        let tap = self.db.tap(registry)?;
-        if tap.is_none() && std::fs::symlink_metadata(&directory).is_err() {
-            return Ok(Lost::Removed);
-        }
-        if !is_registry(&directory) {
-            return Ok(Lost::Aside(match tap {
-                Some(tap) if tap.kind == TapKind::Local => {
-                    format!("there is no registry in {} any more", tap.source)
-                }
-                _ => format!("its files are missing (`ferro update {registry}`)"),
-            }));
+        if let Some(lost) = self.unused(registry)? {
+            return Ok(lost);
         }
         let mut warnings = self.registries.warnings().iter();
-        let mut used = self.registries.registries().into_iter();
-        if !used.any(|(known, _)| known == registry) {
-            // Said when the registries were read.
-            let start = format!("registry `{registry}` is not used: ");
-            let why = warnings.find_map(|warning| warning.strip_prefix(&start));
-            return Ok(Lost::Aside(
-                why.unwrap_or("it could not be read").to_owned(),
-            ));
-        }
         // One that is left out alone.
+        let directory = self.paths.registries().join(registry);
         let place = directory.join("formulas").join(name).display().to_string();
         let left_out = [
             format!("{place}/"),

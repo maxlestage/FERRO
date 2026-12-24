@@ -20,6 +20,7 @@ use ferro_security::printable;
 use serde::Serialize;
 
 use crate::bump::unfit;
+use crate::followed::Lost;
 use crate::tested::{Bench, NO_TEST, PackageTests, Trying, Work};
 use crate::{Error, Ferro};
 
@@ -555,10 +556,19 @@ impl Ferro {
             let mut there = self.registries.registries().into_iter();
             there.any(|(other, _)| other == name)
         };
-        match names.iter().find(|name| !known(name)) {
-            Some(unknown) => Err(Error::UnknownTap(unknown.clone())),
-            None => Ok(()),
-        }
+        let Some(name) = names.iter().find(|name| !known(name)) else {
+            return Ok(());
+        };
+        let name = name.clone();
+        // A name that is none could be the path of anything.
+        let lost = match PackageName::new(&name) {
+            Ok(_) => self.unused(&name)?,
+            Err(_) => None,
+        };
+        Err(match lost {
+            Some(Lost::Aside(why)) => Error::TapAside { name, why },
+            _ => Error::UnknownTap(name),
+        })
     }
 
     /// What someone who adds the registry in `root` has: its name, and it beside the
@@ -622,7 +632,12 @@ impl Ferro {
         };
         let fixed = (trial.registry.to_owned(), formula.clone());
         let fixed = HashMap::from([(package.name.clone(), vec![fixed])]);
-        let cannot = |error: Error| format!("it cannot be installed: {error}");
+        let cannot = |error: Error| match error {
+            Error::Policy { name, reason } if name == package.name => {
+                format!("it cannot be installed: {reason}")
+            }
+            error => format!("it cannot be installed: {error}"),
+        };
         let plan = match home.plan_fixed(fixed, std::slice::from_ref(&package.name)) {
             Ok(plan) => plan,
             Err(error) => {
@@ -655,6 +670,8 @@ impl Ferro {
         Ok(PackageTests {
             not_run: tests.is_empty().then(|| NO_TEST.to_owned()),
             tests,
+            // What was withdrawn, and is tried all the same or was passed over.
+            notes: plan.notes.clone(),
             ..not_run(formula, String::new())
         })
     }

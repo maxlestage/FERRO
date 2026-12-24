@@ -226,6 +226,8 @@ pub enum Error {
     TapReserved(String),
     #[error("there is no registry named `{0}` (see `ferro tap list`)")]
     UnknownTap(String),
+    #[error("registry `{name}` is not used: {why}")]
+    TapAside { name: String, why: String },
     #[error("the official registry is part of FERRO: it cannot be removed")]
     OfficialTap,
     #[error("{origin} is not a FERRO registry: it has no `formulas/` directory")]

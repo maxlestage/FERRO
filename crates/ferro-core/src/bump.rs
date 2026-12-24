@@ -44,7 +44,8 @@ pub struct Bump {
     /// The new file, when the one of the old version stays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub written: Option<String>,
-    /// What to know of a formula that was updated: its test commands were not run, and why.
+    /// What to know of a formula that was updated: why its test commands were not run, and
+    /// what was withdrawn of it or of what it needs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -405,7 +406,9 @@ impl Ferro {
             let problems = match self.try_formula(&new.formula, &trial, progress) {
                 Ok(tests) => {
                     let problems = problems_of(&tests);
-                    note = tests.not_run.map(|why| format!("not run: {why}"));
+                    let not_run = tests.not_run.map(|why| format!("not run: {why}"));
+                    let said: Vec<String> = not_run.into_iter().chain(tests.notes).collect();
+                    note = Some(said.join("; ")).filter(|note| !note.is_empty());
                     problems
                 }
                 Err(problem) => vec![problem],

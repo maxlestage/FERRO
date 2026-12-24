@@ -145,6 +145,13 @@ fn refused(check: &FormulaCheck, out: &Output) {
     {
         out.line(&format!("    not run: {why}"));
     }
+    noted(check.tests.as_ref(), out);
+}
+
+fn noted(tests: Option<&PackageTests>, out: &Output) {
+    for note in tests.iter().flat_map(|tests| &tests.notes) {
+        out.line(&format!("    note: {note}"));
+    }
 }
 
 /// The commands that ran, each with what it said first.
@@ -158,6 +165,7 @@ fn tested(tests: &PackageTests, out: &Output) {
     if let Some(why) = &tests.not_run {
         out.line(&format!("    not run: {why}"));
     }
+    noted(Some(tests), out);
 }
 
 fn plural(count: usize, what: &str) -> String {

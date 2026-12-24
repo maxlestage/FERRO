@@ -541,6 +541,8 @@ For those who use the registry, once `ferro update` has refreshed it:
 | `use`, `exec`, `install` in a [project](#versions-per-directory), `which`, `current`, the shell hook | Chosen only when no other installed version answers, and told. `use` writes no request in a `ferro.toml` that only a withdrawn version answers |
 | `upgrade` | Goes to a later version if there is one; otherwise gives the command that goes back to an earlier one or removes the package, and changes nothing |
 | `audit`, `doctor` | Failure when it is dangerous, warning when it is broken |
+| `verify --run` | Not run when it is dangerous, nor is what needs it; run and told when it is broken |
+| `formula check --run`, `formula bump --run` | Never installed for a package that needs it, in the registries of `--with` too: that is a problem, with the reason |
 | `info`, `tap info`, `graph`, `update` | Told |
 
 **What is installed keeps working**, versions kept beside included: FERRO never removes it,
@@ -1290,7 +1292,9 @@ none of them. The programs are those of others, so they run as
 packages of FERRO and the directories of the system in the `PATH`. A command that fails, that
 is not one of the package, or a program for another processor gives the exit code `1`. A
 package whose files were changed, or that is in quarantine, is not run, and counts as one to
-look at.
+look at. So is one that its registry [withdrew](#withdrawn-versions) as dangerous, or that needs
+such a one, however deep: the reason is given (`withdrawn` and `not_run` in the JSON). One that
+was withdrawn as broken is run, and told (`notes`).
 
 ## `ferro sbom [package]... [--format spdx|cyclonedx] [--output <file>]`
 
@@ -1878,7 +1882,10 @@ stands for the file it leads to.
 **A package that needs another registry.** `--run` has what everyone who adds your registry has:
 it and the official one. A package that needs one of another registry is "not run", and the
 check says which registry added here has it. `--with` tries it with that one. Those who install
-it need to have added both: say it where you publish.
+it need to have added both: say it where you publish. When the only version that would do was
+[withdrawn](#withdrawn-versions), the package cannot be installed by anyone: that is a problem, and
+the check gives the reason. A formula checked alone, outside any registry, whose version a registry
+withdrew from its own package of the same name, is tried, and this is told.
 
 **The test commands are programs of others.** They run without network, see nothing of your
 files nor of your environment, write only in the temporary home, and are ended after 60

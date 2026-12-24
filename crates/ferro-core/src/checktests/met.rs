@@ -1,8 +1,22 @@
-//! Where the checks meet the files that nobody reads and the reasons that nobody signs.
+//! Where the checks meet what was withdrawn, and the files that nobody reads.
 
 use std::os::unix::fs::symlink;
 
 use super::*;
+use crate::{WithdrawalRequest, WithdrawalSeverity};
+
+/// `test`, the registry added here, withdraws the only version of `name`.
+fn withdraw(world: &World, name: &str, severity: WithdrawalSeverity) {
+    let registry = world.paths().registries().join("test");
+    let request = WithdrawalRequest {
+        name,
+        version: Some("1.0.0"),
+        severity,
+        reason: "it sends the environment away",
+        instead: None,
+    };
+    crate::withdraw_version(&registry, &request).unwrap();
+}
 
 fn check(world: &World, file: &Path) -> Vec<FormulaCheck> {
     let mut ferro = world.ferro();
@@ -136,4 +150,125 @@ fn a_reason_that_cannot_be_signed_does_not_pass_the_check() {
             let _ = std::fs::remove_file(world.registry().join(file));
         }
     }
+}
+
+/// Neither a registry named with `--with` nor the formula of a file gets a withdrawn version
+/// installed or run without a word.
+#[test]
+fn what_was_withdrawn_is_not_tried_in_silence() {
+    let world = World::new();
+    for name in ["base", "alone"] {
+        publish(&world, name, "echo it ran", &[name]);
+    }
+    std::fs::remove_dir_all(world.registry()).unwrap();
+    world.write("needs", "base", &["base"], &["needs"]);
+    let with = CheckOptions {
+        with: vec!["test".to_owned()],
+        ..run()
+    };
+    let checks = world.check(&with);
+    assert!(checks[0].valid && checks[0].tests.as_ref().unwrap().notes.is_empty());
+    withdraw(&world, "base", WithdrawalSeverity::Dangerous);
+    let checks = world.check(&with);
+    let said = problems(&checks);
+    assert!(checks[0].tests.is_none(), "{checks:?}");
+    assert!(
+        said.len() == 1
+            && said[0].contains("registry `test` withdrew")
+            && said[0].contains("it sends the environment away"),
+        "{said:?}"
+    );
+    // Without it, it is not said to have what it withdrew.
+    let said = problems(&world.check(&run()));
+    assert!(said.len() == 1 && !said[0].contains("--with"), "{said:?}");
+
+    // The same version from a file: it is another one, and is said to have its number.
+    let file = world.paths().registries();
+    let file = file.join("test/formulas/alone/formula.toml");
+    let alone = world.dir.path().join("alone.toml");
+    std::fs::copy(&file, &alone).unwrap();
+    withdraw(&world, "alone", WithdrawalSeverity::Dangerous);
+    let checks = (world.ferro())
+        .check_formulas(std::slice::from_ref(&alone), &with, &mut Silent)
+        .unwrap();
+    let tests = checks[0].tests.as_ref().unwrap();
+    assert_eq!(tests.tests[0].said, "it ran");
+    assert!(
+        tests.notes.len() == 1
+            && tests.notes[0].contains("registry `test` withdrew its own alone 1.0.0"),
+        "{tests:?}"
+    );
+}
+
+/// A registry that is added and set aside is not said not to be there.
+#[test]
+fn a_registry_that_is_not_used_is_not_said_to_be_unknown() {
+    let world = World::new();
+    let file = world.write("tool", "echo tool", &[], &["tool"]);
+    publish(&world, "base", "echo base", &["base"]);
+    let registry = world.paths().registries().join("test");
+    std::fs::write(registry.join("ferro-registry.toml"), "changed").unwrap();
+    let mut config = world.ferro().config().clone();
+    config.security.require_signatures = true;
+    config.save(&world.paths().config_file()).unwrap();
+    let mut ferro = world.ferro();
+    let with = CheckOptions {
+        with: vec!["test".to_owned()],
+        ..run()
+    };
+    let refused = ferro.check_formulas(&[file], &with, &mut Silent);
+    let error = refused.unwrap_err().to_string();
+    assert!(
+        error.starts_with("registry `test` is not used: "),
+        "{error}"
+    );
+}
+
+/// `ferro verify --run`: what is dangerous is not run, nor what needs it, and what is broken
+/// is run with a word.
+#[test]
+fn a_dangerous_version_is_not_run_nor_what_needs_it() {
+    let world = World::new();
+    for name in ["base", "good", "old"] {
+        publish(&world, name, &format!("echo {name}"), &[name]);
+    }
+    let file = world.write("needs", "base", &["base"], &["needs"]);
+    let to = world.paths().registries().join("test/formulas/needs");
+    std::fs::create_dir_all(&to).unwrap();
+    std::fs::rename(file, to.join("formula.toml")).unwrap();
+    let mut ferro = world.ferro();
+    let names = ["good", "needs", "old"].map(|name| Target::parse(name).unwrap());
+    let plan = ferro
+        .plan_install(&names, InstallOptions::default())
+        .unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    assert!(verify(&mut ferro, &[]).iter().all(PackageTests::passed));
+    drop(ferro);
+    withdraw(&world, "base", WithdrawalSeverity::Dangerous);
+    withdraw(&world, "old", WithdrawalSeverity::Broken);
+    let mut ferro = world.ferro();
+    let all = verify(&mut ferro, &[]);
+    let of = |name: &str| all.iter().find(|tests| tests.name == name).unwrap();
+    for (name, start) in [
+        ("base", "registry `test` withdrew 1.0.0 on "),
+        (
+            "needs",
+            "it needs base 1.0.0, and registry `test` withdrew ",
+        ),
+    ] {
+        let tests = of(name);
+        assert!(tests.tests.is_empty() && !tests.passed(), "{tests:?}");
+        assert!(tests.withdrawn && !tests.changed);
+        assert!(
+            tests.not_run.as_deref().unwrap().starts_with(start),
+            "{tests:?}"
+        );
+    }
+    let old = of("old");
+    assert!(old.passed() && old.tests[0].said == "old", "{old:?}");
+    assert!(old.notes[0].contains("withdrew 1.0.0 on ") && old.notes[0].contains("as broken"));
+    assert!(of("good").passed() && of("good").notes.is_empty());
+    // Named alone, it is told of what it needs all the same.
+    let tests = verify(&mut ferro, &["needs"]);
+    assert!(tests.len() == 1 && tests[0].withdrawn, "{tests:?}");
 }

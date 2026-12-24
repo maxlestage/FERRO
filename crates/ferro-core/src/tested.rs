@@ -3,6 +3,7 @@
 //! `ferro formula bump --run`. The programs are those of others: they run with no network,
 //! see nothing of the user, and write in a temporary home (`ferro_build::run_isolated`).
 
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,6 +12,7 @@ use std::time::Duration;
 use ferro_build::{Contained, Isolation, run_isolated};
 use ferro_config::Paths;
 use ferro_model::InstalledPackage;
+use ferro_registry::Severity;
 use ferro_security::printable;
 use serde::Serialize;
 
@@ -59,6 +61,11 @@ pub struct PackageTests {
     pub foreign: Vec<String>,
     /// It was not run because it is no longer what was installed.
     pub changed: bool,
+    /// It was not run because it, or a package it needs, was withdrawn as dangerous.
+    pub withdrawn: bool,
+    /// What was withdrawn, of it or of what it needs, and does not keep it from running.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Why nothing was run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_run: Option<String>,
@@ -66,7 +73,10 @@ pub struct PackageTests {
 
 impl PackageTests {
     pub fn passed(&self) -> bool {
-        !self.changed && self.foreign.is_empty() && self.tests.iter().all(|t| t.problem.is_none())
+        !self.changed
+            && !self.withdrawn
+            && self.foreign.is_empty()
+            && self.tests.iter().all(|t| t.problem.is_none())
     }
 }
 
@@ -178,7 +188,8 @@ impl Ferro {
 
     /// Runs the test commands of the installed packages `names` (all of them when it is
     /// empty), several packages at a time, and looks at what their programs are made for.
-    /// One that `report` found changed is not run.
+    /// One that `report` found changed is not run, nor is one that was withdrawn as
+    /// dangerous, or that needs such a one.
     pub fn verify_tests(
         &mut self,
         names: &[String],
@@ -187,8 +198,12 @@ impl Ferro {
     ) -> Result<Vec<PackageTests>, Error> {
         let isolation = self.trying(how)?;
         self.hold()?;
-        let mut packages = self.db.all_installed()?;
+        let installed = self.db.all_installed()?;
+        let mut packages = installed.clone();
         packages.retain(|package| names.is_empty() || names.contains(&package.name));
+        let withdrawn: Vec<Withdrawn> = (packages.iter())
+            .map(|package| self.withdrawn_with(package, &installed))
+            .collect();
         let work = Work::new(
             self.paths
                 .tmp()
@@ -214,8 +229,21 @@ impl Ferro {
                             break;
                         };
                         let home = work.0.join(index.to_string());
-                        let tested =
-                            test_installed(package, changed(package), &bench, platform, &home);
+                        let gone = &withdrawn[index];
+                        let tested = match (changed(package), &gone.dangerous) {
+                            (false, Some(why)) => PackageTests {
+                                withdrawn: true,
+                                not_run: Some(why.clone()),
+                                ..named(package)
+                            },
+                            (changed, _) => {
+                                test_installed(package, changed, &bench, platform, &home)
+                            }
+                        };
+                        let tested = PackageTests {
+                            notes: gone.others.clone(),
+                            ..tested
+                        };
                         let _ = ferro_platform::remove_tree(&home);
                         if let Ok(mut results) = results.lock() {
                             results[index] = Some(tested);
@@ -240,6 +268,54 @@ impl Ferro {
         }
         Ok(results)
     }
+
+    /// What was withdrawn among `package` and all it needs, which its commands may run.
+    fn withdrawn_with(
+        &self,
+        package: &InstalledPackage,
+        installed: &[InstalledPackage],
+    ) -> Withdrawn {
+        let mut found = Withdrawn::default();
+        let mut seen = BTreeSet::from([package.name.as_str()]);
+        let mut pending = VecDeque::from([package]);
+        while let Some(one) = pending.pop_front() {
+            if let Some(withdrawal) = self.withdrawal_of(one) {
+                let told = withdrawal.told(&one.registry);
+                let told = match one.name == package.name {
+                    true => told,
+                    false => format!("it needs {} {}, and {told}", one.name, one.version),
+                };
+                match withdrawal.severity {
+                    Severity::Dangerous if found.dangerous.is_none() => {
+                        found.dangerous = Some(told);
+                    }
+                    _ => found.others.push(told),
+                }
+            }
+            for name in &one.dependencies {
+                if seen.insert(name) {
+                    pending.extend(installed.iter().find(|other| other.name == *name));
+                }
+            }
+        }
+        found
+    }
+}
+
+/// What was withdrawn of a package and of what it needs.
+#[derive(Default)]
+struct Withdrawn {
+    /// Why it is not run.
+    dangerous: Option<String>,
+    others: Vec<String>,
+}
+
+fn named(package: &InstalledPackage) -> PackageTests {
+    PackageTests {
+        name: package.name.clone(),
+        version: package.version.clone(),
+        ..PackageTests::default()
+    }
 }
 
 fn test_installed(
@@ -249,11 +325,7 @@ fn test_installed(
     platform: ferro_model::Platform,
     home: &Path,
 ) -> PackageTests {
-    let mut tests = PackageTests {
-        name: package.name.clone(),
-        version: package.version.clone(),
-        ..PackageTests::default()
-    };
+    let mut tests = named(package);
     if changed {
         tests.changed = true;
         tests.not_run = Some("it is no longer what was installed: nothing of it is run".to_owned());

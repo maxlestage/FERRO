@@ -427,3 +427,53 @@ fn a_new_maintainer_publishes_a_registry_from_nothing() {
         "{said}"
     );
 }
+
+/// A version that was withdrawn as dangerous is neither run nor installed aside, and both
+/// answers say so with the reason.
+#[test]
+fn a_withdrawn_version_is_never_tried_without_a_word() {
+    let world = World::new();
+    world.publish("base", &["base"]);
+    world.publish("good", &["good"]);
+    let install = ["install", "--yes", "base", "good"];
+    assert_eq!(world.ferro(&install).0, 0);
+    let registry = world.registry();
+    let withdraw = ["tap", "withdraw", path(&registry), "base@1.0.0"];
+    let why = ["--severity", "dangerous", "--reason", "it opens a door"];
+    assert_eq!(world.ferro(&[&withdraw[..], &why].concat()).0, 0);
+
+    let (code, said, _) = world.run(&["verify", "--run"]);
+    let why = "withdrew 1.0.0 on ";
+    let line = said.lines().find(|line| line.contains("    not run: "));
+    let line = line.unwrap_or_else(|| panic!("{said}"));
+    assert!(code == 1 && line.contains(why) && line.contains("it opens a door"));
+    assert!(
+        said.contains("`good`: good 1.0.0") && !said.contains("`base`"),
+        "{said}"
+    );
+    assert!(said.contains("1 package to look at"), "{said}");
+    let (code, said, _) = world.run(&["verify", "--run", "base", "--json"]);
+    let json: Value = serde_json::from_str(&said).unwrap();
+    let tests = &json["tests"][0];
+    assert!(code == 1 && tests["withdrawn"] == true, "{said}");
+    assert!(tests["not_run"].as_str().unwrap().contains(why));
+
+    // A formula of another registry that needs it.
+    let mine = world.dir.path().join("mine");
+    let file = publish_tool(&world.server, &mine, "mine", "needs", "1.0.0", &["base"]);
+    let formula = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        format!("{formula}\n[test]\ncommands = [\"needs\"]\n"),
+    )
+    .unwrap();
+    for with in [&["--with", "test"][..], &[]] {
+        let args = [&["formula", "check", "--run", path(&file)][..], with].concat();
+        let (code, said, beside) = world.run(&args);
+        assert!(code == 1 && !said.contains("--with"), "{said}{beside}");
+        let once = said.matches("cannot be installed").count() == 1;
+        assert!(once, "{said}{beside}");
+        let told = said.contains("it opens a door");
+        assert_eq!(told, !with.is_empty(), "{said}{beside}");
+    }
+}
