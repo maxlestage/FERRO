@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use ferro_testkit::{
@@ -258,6 +258,283 @@ fn a_policy_is_kept_as_it_was_written() {
     assert!(world.fails(&["rollback"]).contains("nothing to roll back"));
 }
 
+// ----- What asks the policy ------------------------------------------------------------------
+
+/// What a command does with a policy.
+enum Asks {
+    /// These, run where the policy refuses all, are refused: in the directory `project` of
+    /// [`World::whole`]. `DIR` is the directory of the world.
+    Refused(&'static [&'static str]),
+    /// These do what else they do, say what the policy keeps back, and succeed.
+    Said(&'static [&'static str]),
+    /// It installs and starts nothing.
+    Nothing,
+    /// It could seem to, and why the policy is not asked, or is and cannot be seen here.
+    Not(&'static str),
+}
+use Asks::{Not, Nothing, Refused, Said};
+
+/// Every command of FERRO. A new one does not pass the test until it is here: does it install,
+/// put back, switch or start something? Then it must ask the policy, and is run here.
+const COMMANDS: &[(&str, Asks)] = &[
+    (
+        "install",
+        Refused(&[
+            "install new",
+            "install new --dry-run",
+            "install new@1.0.0 --side-by-side",
+            "install --force tool",
+            "install DIR/file.toml",
+            "install built --yes",
+            // What the directory asks for.
+            "install",
+            "install homebrew/brewed",
+            "install homebrew/cask/font-test",
+            "install new homebrew/brewed",
+        ]),
+    ),
+    (
+        "use",
+        Refused(&["use new", "use --global new", "use --global tool@2.0.0"]),
+    ),
+    ("unuse", Nothing),
+    ("current", Nothing),
+    ("which", Nothing),
+    ("exec", Refused(&["exec new -- new", "exec -- new"])),
+    ("activate", Nothing),
+    ("uninstall", Nothing),
+    ("list", Nothing),
+    ("info", Nothing),
+    ("search", Nothing),
+    ("outdated", Nothing),
+    (
+        "upgrade",
+        Refused(&["upgrade", "upgrade old", "upgrade homebrew/wget"]),
+    ),
+    (
+        "brew bundle install",
+        Refused(&["brew bundle install --file DIR/Brewfile"]),
+    ),
+    ("brew bundle check", Nothing),
+    ("brew bundle dump", Nothing),
+    ("brew bundle list", Nothing),
+    ("brew status", Nothing),
+    (
+        "brew install",
+        Refused(&["brew install brewed", "brew install --cask font-test"]),
+    ),
+    ("brew reinstall", Refused(&["brew reinstall wget"])),
+    ("brew uninstall", Nothing),
+    ("brew upgrade", Said(&["brew upgrade"])),
+    ("brew update", Nothing),
+    ("brew list", Nothing),
+    ("brew leaves", Nothing),
+    ("brew info", Nothing),
+    ("brew desc", Nothing),
+    ("brew home", Nothing),
+    ("brew search", Nothing),
+    ("brew outdated", Nothing),
+    ("brew deps", Nothing),
+    ("brew missing", Nothing),
+    ("brew uses", Nothing),
+    ("brew autoremove", Nothing),
+    ("brew cleanup", Nothing),
+    ("brew switch", Refused(&["brew switch wget 1.0"])),
+    ("brew pin", Nothing),
+    ("brew unpin", Nothing),
+    ("brew link", Not("what is installed already")),
+    ("brew unlink", Nothing),
+    ("brew postinstall", Not("what is installed already")),
+    ("brew services list", Nothing),
+    (
+        "brew services start",
+        Refused(&["brew services start wget"]),
+    ),
+    ("brew services stop", Nothing),
+    (
+        "brew services restart",
+        Refused(&["brew services restart wget"]),
+    ),
+    ("brew prefix", Nothing),
+    ("brew cellar", Nothing),
+    ("brew caskroom", Nothing),
+    ("brew cache", Nothing),
+    ("brew analytics", Nothing),
+    ("brew repository", Nothing),
+    ("brew version", Nothing),
+    ("brew tap", Nothing),
+    ("brew shellenv", Nothing),
+    (
+        "brew setup",
+        Not("its packages are installed again by `brew install`; it writes outside of the test"),
+    ),
+    ("brew retire", Nothing),
+    ("brew restore", Not("it is Homebrew that is put back")),
+    ("pin", Nothing),
+    ("unpin", Nothing),
+    ("pins", Nothing),
+    ("autoremove", Nothing),
+    ("cleanup", Nothing),
+    ("cache info", Nothing),
+    ("cache list", Nothing),
+    ("cache clean", Nothing),
+    ("cache clear", Nothing),
+    ("update", Not("a registry that is here already")),
+    ("bundle export", Nothing),
+    (
+        "bundle import",
+        Refused(&[
+            "bundle import DIR/before.toml",
+            "bundle import DIR/before.toml --dry-run",
+            "bundle import DIR/taps.toml",
+            "bundle import DIR/taps.toml --dry-run",
+        ]),
+    ),
+    ("bundle diff", Nothing),
+    ("bundle pack", Nothing),
+    ("bundle sync", Refused(&["bundle sync DIR/before.toml"])),
+    ("versions", Nothing),
+    ("switch", Refused(&["switch tool 2.0.0", "switch wget 1.0"])),
+    ("profile list", Nothing),
+    ("profile create", Nothing),
+    ("profile switch", Nothing),
+    ("profile current", Nothing),
+    ("profile delete", Nothing),
+    ("profile save", Nothing),
+    ("profile use", Refused(&["profile use before"])),
+    ("profile diff", Nothing),
+    ("profile show", Nothing),
+    ("profile remove", Nothing),
+    ("services list", Nothing),
+    ("services info", Nothing),
+    (
+        "services start",
+        Refused(&["services start daemon", "services start wget"]),
+    ),
+    ("services stop", Nothing),
+    (
+        "services restart",
+        Refused(&["services restart daemon", "services restart wget"]),
+    ),
+    (
+        "formula check",
+        Not("a formula is tried in a home made for it, which goes afterwards"),
+    ),
+    ("formula new", Nothing),
+    ("formula digest", Nothing),
+    ("formula bump", Nothing),
+    ("key generate", Nothing),
+    ("key public", Nothing),
+    ("tap list", Nothing),
+    ("tap add", Refused(&["tap add other DIR/other"])),
+    ("tap verify", Nothing),
+    ("tap policy", Nothing),
+    ("tap key", Nothing),
+    ("tap sign", Nothing),
+    ("tap withdraw", Nothing),
+    ("tap delegate", Nothing),
+    ("tap rotate", Nothing),
+    ("tap remove", Nothing),
+    ("tap info", Nothing),
+    ("tap update", Not("a registry that is here already")),
+    (
+        "rollback",
+        Refused(&["rollback", "rollback gone", "rollback --all"]),
+    ),
+    ("verify", Nothing),
+    ("reproduce", Refused(&["reproduce built --yes"])),
+    ("quarantine inspect", Nothing),
+    (
+        "quarantine restore",
+        Not("what is installed already gets its commands back"),
+    ),
+    ("quarantine list", Nothing),
+    ("policy show", Nothing),
+    ("policy test", Nothing),
+    ("policy apply", Nothing),
+    ("policy clear", Nothing),
+    ("snapshot create", Nothing),
+    ("snapshot list", Nothing),
+    ("snapshot show", Nothing),
+    (
+        "snapshot restore",
+        Refused(&[
+            "snapshot restore before",
+            "snapshot restore --file DIR/before.toml",
+        ]),
+    ),
+    ("snapshot export", Nothing),
+    ("snapshot remove", Nothing),
+    ("clean", Nothing),
+    ("history", Nothing),
+    ("doctor", Refused(&["doctor --fix --yes"])),
+    ("why", Nothing),
+    ("graph", Nothing),
+    ("audit", Nothing),
+    ("sbom", Nothing),
+    ("watch", Nothing),
+    ("env show", Nothing),
+    ("env export", Nothing),
+    ("env diff", Nothing),
+    ("conflict", Nothing),
+    ("config list", Nothing),
+    ("config get", Nothing),
+    ("config set", Nothing),
+    ("config reset", Nothing),
+    ("config path", Nothing),
+    (
+        "ui",
+        Not("it asks for the plans of `install`, `upgrade` and `services`"),
+    ),
+    ("self update", Not("FERRO itself, which no rule is about")),
+    ("version", Nothing),
+    ("completions", Nothing),
+];
+
+/// The commands that `ferro <of> --help` lists, those of each in turn.
+fn commands(world: &World, of: &str) -> Vec<String> {
+    let mut args: Vec<&str> = of.split_whitespace().collect();
+    args.push("--help");
+    let help = world.ok(&args);
+    let lines = help.lines().skip_while(|line| *line != "Commands:").skip(1);
+    // The rest of a long description is further to the right.
+    let names = lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter(|line| !line.starts_with(' '))
+        .filter_map(|line| line.split_whitespace().next());
+    let mut all = Vec::new();
+    for name in names.filter(|name| *name != "help") {
+        let whole = format!("{of} {name}").trim().to_owned();
+        match commands(world, &whole) {
+            inside if inside.is_empty() => all.push(whole),
+            inside => all.extend(inside),
+        }
+    }
+    all
+}
+
+/// Every file and link under `directory`, but for what a refusal may write: the logs, the
+/// locks, what is downloaded, and the database, which `ferro list` and `ferro history` tell.
+fn tree(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if ["logs", "cache", "tmp", "state", "lock"]
+            .iter()
+            .any(|n| name == *n)
+        {
+            continue;
+        }
+        if entry.file_type().unwrap().is_dir() {
+            tree(&path, found);
+        } else {
+            let target = std::fs::read_link(&path).unwrap_or_default();
+            found.push(path.join(target));
+        }
+    }
+}
+
 impl World {
     fn prefix(&self) -> PathBuf {
         self.dir.path().join("prefix")
@@ -286,7 +563,7 @@ impl World {
         format!("{printed}{said}")
     }
 
-    /// One of each: what each command would install, put back or start.
+    /// One of each: what each command of [`COMMANDS`] would install, put back or start.
     fn whole() -> World {
         use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
         let world = World::new();
@@ -423,6 +700,68 @@ esac
         Index::write(&file, &catalog, &tag).unwrap();
         std::fs::write(file.with_extension("etag"), "").unwrap();
         world
+    }
+
+    /// All that is installed, running or added.
+    fn state(&self) -> (Vec<PathBuf>, String, String) {
+        let mut files = Vec::new();
+        tree(self.dir.path(), &mut files);
+        files.sort();
+        let kept = self.ok(&["versions", "tool"]);
+        (files, self.ok(&["list", "--versions"]), kept)
+    }
+}
+
+#[test]
+fn every_command_that_installs_or_starts_something_asks_the_policy() {
+    let world = World::whole();
+    let known: Vec<&str> = COMMANDS.iter().map(|(name, _)| *name).collect();
+    let all = commands(&world, "");
+    for name in &all {
+        assert!(known.contains(&&**name), "`{name}` is not in the table");
+    }
+    for name in &known {
+        assert!(all.iter().any(|n| n == name), "`{name}` does not exist");
+    }
+
+    let refusing = "[packages]\ndeny = [\"*\"]\n[registries]\ndeny = [\"other\"]\n\
+                    [services]\nallow = false\n";
+    // One that nobody can read refuses as much.
+    for policy in [refusing, "[future]\n"] {
+        std::fs::write(world.policy(), policy).unwrap();
+        let mut before = world.state();
+        let named = world.policy().display().to_string();
+        let mut wrong = Vec::new();
+        for (name, asks) in COMMANDS {
+            let (lines, refused) = match asks {
+                Refused(lines) => (*lines, true),
+                // Nothing at all is upgraded when the policy cannot be read.
+                Said(lines) => (*lines, policy != refusing),
+                Nothing => continue,
+                Not(why) => {
+                    assert!(!why.is_empty(), "{name}");
+                    continue;
+                }
+            };
+            for line in lines {
+                let line = line.replace("DIR", &world.dir.path().display().to_string());
+                let args: Vec<&str> = line.split_whitespace().collect();
+                let output = world.whole_ferro(&args);
+                let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
+                if output.status.success() == refused || !said.contains(&named) {
+                    wrong.push(format!("`{line}`: {said}"));
+                }
+                let after = world.state();
+                if after != before {
+                    let new = after.0.iter().filter(|file| !before.0.contains(file));
+                    let new: Vec<_> = new.collect();
+                    let (list, kept) = (&after.1, &after.2);
+                    wrong.push(format!("`{line}` changed something: {new:?}\n{list}{kept}"));
+                    before = after;
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{policy}\n{}", wrong.join("\n"));
     }
 }
 
