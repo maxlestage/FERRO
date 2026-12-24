@@ -354,9 +354,10 @@ impl Default for ServiceRules {
 impl Policy {
     /// Reads and checks a policy file.
     pub fn parse(text: &str, origin: &str) -> Result<Policy, Error> {
+        // It tells what is in the file, which can be that of somebody else.
         let invalid = |problem: String| Error::PolicyFile {
             origin: origin.to_owned(),
-            problem,
+            problem: ferro_security::printable(&problem, 1000),
         };
         // One cut short by a full disk or a power cut would allow everything.
         if text.trim().is_empty() {

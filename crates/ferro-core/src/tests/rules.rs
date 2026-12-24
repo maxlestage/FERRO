@@ -85,6 +85,23 @@ fn a_version_with_a_comma_is_refused_with_what_to_write() {
     }
 }
 
+/// A file to check first is that of somebody else: its refusal is not to look like a success.
+#[test]
+fn what_a_policy_holds_does_not_command_the_terminal() {
+    let hidden = "\\u001b[1A\\u001b[2K\\n\\u001b[32mvalid\\u001b[8m";
+    for text in [
+        format!("\"{hidden}\" = 1\n"),
+        format!("[platforms]\nos = [\"{hidden}\"]\n"),
+        format!("[platforms]\narch = [\"{hidden}\"]\n"),
+        format!("[services]\nhardening = \"{hidden}\"\n"),
+        format!("[versions]\ndeny = [\"{hidden}\"]\n"),
+    ] {
+        let said = Policy::parse(&text, "test").unwrap_err().to_string();
+        assert!(!said.contains(char::is_control), "{said:?}");
+        assert!(said.contains("[32mvalid"), "{said:?}");
+    }
+}
+
 #[test]
 fn a_rule_can_name_the_registry() {
     let world = World::new();
