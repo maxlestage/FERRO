@@ -14,7 +14,7 @@ use ferro_config::{Attestations, Paths, Sandbox};
 use ferro_db::Database;
 use ferro_downloader::Downloader;
 use ferro_installer::{InstallError, Progress};
-use ferro_model::{Binary, Dependency, Formula, PackageName, Platform, parse_version};
+use ferro_model::{Binary, Dependency, Formula, PackageName, Platform, Version, parse_version};
 use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Withdrawal, manifest, rules};
 use ferro_security::printable;
 use serde::Serialize;
@@ -698,64 +698,93 @@ impl Ferro {
             Error::Unsupported {
                 name: of, platform, ..
             } => Some(Ok(nothing(of, format!("nothing for {platform}")))),
-            Error::MissingDependency {
-                name: by,
-                dependency,
-            } => {
+            Error::MissingDependency { dependency, .. } => {
                 // The official registry may have it, for another FERRO.
                 if trial.registry != OFFICIAL_REGISTRY
                     && let Some(why) = self.official_aside(dependency)
                 {
                     return Some(Ok(format!("it needs {dependency}, and {why}")));
                 }
-                let others = || {
-                    let all = self.registries.formulas();
-                    all.filter(|(registry, formula)| {
-                        *registry != trial.registry && formula.package.name == *dependency
-                    })
-                };
-                // What asks for it, and the versions it accepts.
-                let needs: Vec<Dependency> = trial
-                    .registries
-                    .formulas()
-                    .map(|(_, formula)| formula)
-                    .filter(|formula| formula.package.name == *by && by != name)
-                    .chain(std::iter::once(formula).filter(|_| by == name))
-                    .flat_map(|formula| &formula.dependencies.packages)
-                    .filter_map(|text| Dependency::parse(text).ok())
-                    .filter(|needs| needs.name.as_str() == dependency)
-                    .collect();
-                let fits = |version: &str| {
-                    let version = parse_version(version);
-                    version.is_ok_and(|v| needs.is_empty() || needs.iter().any(|n| n.accepts(&v)))
-                };
-                let mut taps: Vec<&str> = others()
-                    .filter(|(_, formula)| fits(&formula.package.version))
-                    .map(|(registry, _)| registry)
-                    .collect();
-                taps.dedup();
-                let none = "neither this registry nor the official one has";
-                Some(match (taps.as_slice(), others().next()) {
-                    ([tap], _) => Ok(format!(
-                        "it needs {dependency}, which {none}; `{tap}` has it here (--with {tap} uses it)"
-                    )),
-                    ([first, ..], _) => Ok(format!(
-                        "it needs {dependency}, which {none}; `{}` have it here: name one (--with {first}, for example)",
-                        taps.join("`, `")
-                    )),
-                    ([], Some((tap, _))) => Err(format!(
-                        "it cannot be installed: it needs {}, which {none}; `{tap}` has {dependency} here, but no version that fits",
-                        needs
-                            .first()
-                            .map_or(dependency.clone(), ToString::to_string)
-                    )),
-                    ([], None) => Err(format!(
-                        "it cannot be installed: it needs {dependency}, which {none}"
-                    )),
-                })
+                Some(self.another_has(formula, dependency, trial))
             }
             _ => None,
         }
+    }
+
+    /// Which registry added here has a version of `dependency` that would do for `formula`:
+    /// the one to name with `--with`. `Err`: none has, and why.
+    fn another_has(
+        &self,
+        formula: &Formula,
+        dependency: &str,
+        trial: &Trial<'_>,
+    ) -> Result<String, String> {
+        // By package that asks for it, among all that the formula leads to, what each of its
+        // versions accepts.
+        let mut needs: Vec<Vec<Dependency>> = Vec::new();
+        let mut known = vec![formula.package.name.clone()];
+        let mut left = vec![vec![formula]];
+        while let Some(versions) = left.pop() {
+            let mut accepted = Vec::new();
+            for text in versions.iter().flat_map(|f| &f.dependencies.packages) {
+                let Ok(needed) = Dependency::parse(text) else {
+                    continue;
+                };
+                let name = needed.name.as_str();
+                if name == dependency {
+                    accepted.push(needed);
+                } else if !known.iter().any(|known| known == name) {
+                    known.push(name.to_owned());
+                    let all = trial.registries.formulas().map(|(_, formula)| formula);
+                    left.push(all.filter(|f| f.package.name == name).collect());
+                }
+            }
+            if !accepted.is_empty() {
+                needs.push(accepted);
+            }
+        }
+        let fits = |version: &str| {
+            let accepts = |v: &Version| needs.iter().all(|any| any.iter().any(|n| n.accepts(v)));
+            parse_version(version).is_ok_and(|version| accepts(&version))
+        };
+        let others = || {
+            let all = self.registries.formulas();
+            all.filter(|(registry, formula)| {
+                *registry != trial.registry && formula.package.name == dependency
+            })
+        };
+        let mut taps: Vec<&str> = others()
+            .filter(|(_, formula)| fits(&formula.package.version))
+            .map(|(registry, _)| registry)
+            .collect();
+        taps.dedup();
+        let none =
+            format!("it needs {dependency}, which neither this registry nor the official one has");
+        match taps.as_slice() {
+            [tap] => {
+                return Ok(format!(
+                    "{none}; `{tap}` has it here (--with {tap} uses it)"
+                ));
+            }
+            [first, ..] => {
+                return Ok(format!(
+                    "{none}; `{}` have it here: name one (--with {first}, for example)",
+                    taps.join("`, `")
+                ));
+            }
+            [] => {}
+        }
+        let mut withdrawn = self.registries.withdrawals().filter(|(registry, w)| {
+            *registry != trial.registry
+                && w.name == dependency
+                && (w.is_whole() || fits(&w.version))
+        });
+        let more = match (withdrawn.next(), others().next()) {
+            (Some((registry, withdrawal)), _) => format!("; {}", withdrawal.told(registry)),
+            (None, Some((tap, _))) => format!("; `{tap}` has it here, but no version that fits"),
+            (None, None) => String::new(),
+        };
+        Err(format!("it cannot be installed: {none}{more}"))
     }
 
     /// The logs of the builds of a home about to go, kept with those of this one; `said`,

@@ -473,8 +473,8 @@ fn a_withdrawn_version_is_never_tried_without_a_word() {
         assert!(code == 1 && !said.contains("--with"), "{said}{beside}");
         let once = said.matches("cannot be installed").count() == 1;
         assert!(once, "{said}{beside}");
-        let told = said.contains("it opens a door");
-        assert_eq!(told, !with.is_empty(), "{said}{beside}");
+        // Told whether the registry that withdrew it is named or not.
+        assert!(said.contains("it opens a door"), "{said}{beside}");
     }
 }
 
@@ -488,6 +488,7 @@ fn a_dry_run_of_a_bundle_refuses_what_the_command_would() {
     for step in [
         &["install", "tool"][..],
         &["bundle", "export", bundle],
+        &["snapshot", "create", "before"],
         &["uninstall", "tool"],
     ] {
         let (code, _, said) = world.ferro(step);
@@ -509,11 +510,31 @@ fn a_dry_run_of_a_bundle_refuses_what_the_command_would() {
         "it sends the environment away",
     ];
     assert_eq!(world.ferro(&withdraw).0, 0);
-    for args in [&preview[..], &preview[..3]] {
+    let restore = ["snapshot", "restore", "before", "--dry-run"];
+    for args in [&preview[..], &preview[..3], &restore, &restore[..3]] {
         let (code, printed, said) = world.ferro(args);
         assert!(
             code == 1 && said.contains("registry `test` withdrew"),
             "{args:?}: {printed}{said}"
         );
     }
+
+    // Another registry has the name of one of the bundle.
+    let text = std::fs::read_to_string(bundle).unwrap();
+    let other = "[[tap]]\nname = \"mine\"\nsource = \"https://example.org/other\"\n";
+    std::fs::write(bundle, format!("{text}\n{other}")).unwrap();
+    let (code, printed, said) = world.ferro(&preview);
+    assert!(
+        code == 0 && said.contains("mine would be added first"),
+        "{printed}{said}"
+    );
+    let here = world.dir.path().join("mine");
+    std::fs::create_dir_all(here.join("formulas")).unwrap();
+    let added = world.ferro(&["tap", "add", "mine", here.to_str().unwrap()]);
+    assert_eq!(added.0, 0, "{added:?}");
+    let (code, _, said) = world.ferro(&preview);
+    assert!(
+        code == 1 && said.contains("another source or key"),
+        "{said}"
+    );
 }

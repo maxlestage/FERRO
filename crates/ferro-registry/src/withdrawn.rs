@@ -566,7 +566,9 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
     let mut gone_from = others;
     gone_from.retain(|(_, _, other)| !other.instead.as_deref().is_none_or(is_offered));
     let adjusted = advise(gone_from, what.instead)?;
-    let needed_by = needed_by(directory, name, &went, &offered)?;
+    // A version whose formula was deleted before goes too; with the whole package, all do.
+    let went: Vec<String> = went.into_iter().chain(version).collect();
+    let needed_by = needed_by(directory, name, wanted.is_some().then_some(&went), &offered)?;
     Ok(Withdrew {
         withdrawal,
         file,
@@ -619,11 +621,11 @@ pub fn follow(
 }
 
 /// The packages of the registry in `directory` that accepted one of the versions of `name`
-/// that `went`, and none of those still `offered`.
+/// that `went` (`None`: any), and none of those still `offered`.
 fn needed_by(
     directory: &Path,
     name: &str,
-    went: &[String],
+    went: Option<&Vec<String>>,
     offered: &[&str],
 ) -> Result<Vec<String>, TrustError> {
     let answers = |needs: &Dependency, version: &str| {
@@ -634,7 +636,7 @@ fn needed_by(
         let mut needs = needs.filter_map(|text| Dependency::parse(text).ok());
         needs.any(|needs| {
             needs.name.as_str() == name
-                && went.iter().any(|version| answers(&needs, version))
+                && went.is_none_or(|all| all.iter().any(|version| answers(&needs, version)))
                 && !offered.iter().any(|version| answers(&needs, version))
         })
     };

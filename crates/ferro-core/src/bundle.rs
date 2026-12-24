@@ -334,34 +334,39 @@ impl Ferro {
 
     fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
         for wanted in &bundle.taps {
-            match self.db.tap(&wanted.name)? {
-                Some(tap)
-                    if tap.source == wanted.source
-                        && (wanted.key.is_none() || tap.key == wanted.key) => {}
-                Some(tap) => {
-                    return Err(Error::Bundle {
-                        origin: wanted.name.clone(),
-                        problem: format!(
-                            "a registry of this name exists with another source or key ({}): remove or rename it first",
-                            tap.source
-                        ),
-                    });
-                }
-                None if wanted.name == OFFICIAL_REGISTRY => {}
-                None => {
-                    self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
-                    synced.taps_added.push(wanted.name.clone());
-                }
+            if self.lacks_tap(wanted)? {
+                self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
+                synced.taps_added.push(wanted.name.clone());
             }
         }
         Ok(())
     }
 
-    /// The registries of `bundle` that are not here, for the most part to be added.
+    /// Whether the registry `wanted` is to be added; an error when another has its name.
+    fn lacks_tap(&self, wanted: &BundleTap) -> Result<bool, Error> {
+        match self.db.tap(&wanted.name)? {
+            Some(tap)
+                if tap.source == wanted.source
+                    && (wanted.key.is_none() || tap.key == wanted.key) =>
+            {
+                Ok(false)
+            }
+            Some(tap) => Err(Error::Bundle {
+                origin: wanted.name.clone(),
+                problem: format!(
+                    "a registry of this name exists with another source or key ({}): remove or rename it first",
+                    tap.source
+                ),
+            }),
+            None => Ok(wanted.name != OFFICIAL_REGISTRY),
+        }
+    }
+
+    /// The registries of `bundle` that are not here, and would be added.
     pub fn bundle_taps_missing(&self, bundle: &Bundle) -> Result<Vec<String>, Error> {
         let mut missing = Vec::new();
         for wanted in &bundle.taps {
-            if wanted.name != OFFICIAL_REGISTRY && self.db.tap(&wanted.name)?.is_none() {
+            if self.lacks_tap(wanted)? {
                 missing.push(wanted.name.clone());
             }
         }

@@ -769,6 +769,9 @@ fn links_on_the_way(path: &Path) -> Vec<PathBuf> {
         .map(|c| c.as_os_str().into())
         .collect();
     while let Some(part) = left.pop() {
+        if part == Path::new(".") {
+            continue;
+        }
         if part == Path::new("..") {
             here.pop();
             continue;
@@ -1739,9 +1742,9 @@ mod tests {
         fs::create_dir_all(root.join("disk/real/ferro/bin")).unwrap();
         fs::write(root.join("disk/secret"), "").unwrap();
         let link = |to: &str, name: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
-        link("disk/../second", "first");
+        link("./disk/../second", "first");
         link(&root.join("disk/real").display().to_string(), "second");
-        link("first", "first-of-all");
+        link("./first", "first-of-all");
         let seen = root.join("first-of-all/ferro/bin");
         assert_eq!(
             links_on_the_way(&seen),

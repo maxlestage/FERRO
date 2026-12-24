@@ -360,7 +360,23 @@ fn a_withdrawal_names_the_packages_that_nothing_answers_any_more() {
         done.unwrap().needed_by
     };
     assert_eq!(withdraw(Some("1.0.0")), ["first 1.0.0"]);
-    assert_eq!(withdraw(None), ["any 1.0.0"]);
+    assert_eq!(withdraw(None), ["any 1.0.0", "first 1.0.0"]);
+    // Their formulas were deleted before.
+    publish("late", "1.0.0", &["gone >=2"]);
+    let withdraw = |version: Option<&str>| {
+        let request = WithdrawalRequest {
+            name: "gone",
+            version,
+            severity: WithdrawalSeverity::Broken,
+            reason: "it does not start",
+            instead: None,
+        };
+        let done = crate::withdraw_version(&registries.join("test"), &request);
+        done.unwrap().needed_by
+    };
+    assert!(withdraw(Some("1.0.0")).is_empty());
+    assert_eq!(withdraw(Some("2.0.0")), ["late 1.0.0"]);
+    assert_eq!(withdraw(None), ["late 1.0.0"]);
 }
 
 /// A registry that has the package, but no version that fits, is not one to add.
@@ -392,9 +408,40 @@ fn only_a_registry_that_has_the_version_needed_is_advised() {
         valid && why.contains("`newer`, `test` have it here: name one"),
         "{why}"
     );
+    // Withdrawn, the only version that would do: the reason, from the one that has it.
+    let request = WithdrawalRequest {
+        name: "base",
+        version: Some("4.0.0"),
+        severity: WithdrawalSeverity::Broken,
+        reason: "it does not start",
+        instead: None,
+    };
+    crate::withdraw_version(&registries.join("newer"), &request).unwrap();
     let (valid, why) = said("base >=4");
+    assert!(
+        !valid && why.contains("registry `newer` withdrew 4.0.0") && !why.contains("--with"),
+        "{why}"
+    );
+    let (valid, why) = said("base >=5");
     assert!(
         !valid && why.contains("no version that fits") && !why.contains("--with"),
         "{why}"
     );
+}
+
+/// What another package further down asks of it counts too.
+#[test]
+fn a_registry_is_advised_only_if_it_answers_all_that_need_it() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    for (registry, version) in [("test", "1.0.0"), ("newer", "3.0.0")] {
+        publish_tool(&world.server, &registries, registry, "base", version, &[]);
+    }
+    world.write("plug", "plug", &["base >=3"], &["plug"]);
+    let file = world.write("needs", "needs", &["base", "plug"], &["needs"]);
+    let checks = world.check(&run());
+    let shown = file.display().to_string();
+    let check = checks.iter().find(|c| c.file == shown).unwrap();
+    let why = check.tests.as_ref().unwrap().not_run.clone().unwrap();
+    assert!(check.valid && why.contains("--with newer uses it"), "{why}");
 }

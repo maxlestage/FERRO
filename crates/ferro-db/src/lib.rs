@@ -1697,11 +1697,16 @@ mod tests {
             std::env::temp_dir().join(format!("ferro-db-once-{}.sqlite", std::process::id()));
         let _ = std::fs::remove_file(&path);
         Database::open(&path).unwrap();
+        let together = std::sync::Barrier::new(6);
         std::thread::scope(|scope| {
             for one in 0..6 {
-                let path = &path;
+                let (path, together) = (&path, &together);
                 scope.spawn(move || {
                     let db = Database::open(path).unwrap();
+                    // As long as a slow disk needs: whoever is refused at once does not wait.
+                    let longest = std::time::Duration::from_secs(120);
+                    db.connection.busy_timeout(longest).unwrap();
+                    together.wait();
                     for round in 0..40 {
                         let what = BTreeSet::from([format!("{one} {round}")]);
                         db.saw_withdrawals("acme", &what).unwrap();
