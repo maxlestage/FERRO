@@ -74,6 +74,12 @@ impl VersionRule {
         let bounds = match wanted {
             "" | "*" | "x" | "X" => Vec::new(),
             wanted => {
+                // Without its sign, what follows a comma would be the rest of a version, which
+                // Homebrew has, or a second version: a rule that holds for none.
+                let signed = |bound: &str| bound.trim().starts_with(['<', '>', '=', '^', '~']);
+                if !wanted.split(',').skip(1).all(signed) {
+                    return None;
+                }
                 let bounds = wanted.split(',').map(|bound| Bound::parse(bound, at));
                 bounds.collect::<Option<Vec<_>>>()?
             }
@@ -92,6 +98,7 @@ impl VersionRule {
         if !version.starts_with("HEAD") && !version.contains(|c: char| c.is_ascii_digit()) {
             return Covers::Unknown;
         }
+        let version = bare(version);
         match self.bounds.iter().all(|b| b.holds(version, homebrew)) {
             true => Covers::Yes,
             false => Covers::No,
@@ -103,6 +110,13 @@ impl VersionRule {
 pub(super) fn is_named(name: &str, package: &str) -> bool {
     let versioned = package.strip_prefix(name);
     versioned.is_some_and(|rest| rest.is_empty() || rest.starts_with('@'))
+}
+
+/// A version without the `v` that many projects write before it.
+fn bare(version: &str) -> &str {
+    let number = version.strip_prefix(['v', 'V']);
+    let number = number.filter(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+    number.unwrap_or(version)
 }
 
 impl Bound {
@@ -132,6 +146,7 @@ impl Bound {
         {
             (of, any) = (before, true);
         }
+        of = bare(of);
         let known = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ':');
         let digit = |c: char| c.is_ascii_digit();
         if !of.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -265,6 +280,11 @@ mod tests {
             ("tool *", &["0.1", "9-beta", "latest"], &[]),
             ("tool@<2", &["1.9"], &["2"]),
             ("tool@21, <21.5", &["21.4.9"], &["21.5", "20"]),
+            // As its project writes it.
+            ("tool@v1.2", &["1.2.9", "v1.2.9"], &["1.3.0", "v1.3"]),
+            ("tool <v2", &["1.9", "v1.9"], &["2.0", "v2.0"]),
+            ("tool >=v1.2, <V2", &["1.2"], &["1.1", "2.0"]),
+            ("tool@1.2", &["v1.2.9"], &["v1.3"]),
         ] {
             for homebrew in [false, true] {
                 for version in covered {
@@ -350,6 +370,14 @@ mod tests {
             "node !3",
             "company/node <3",
             "node ^r5",
+            "node@v",
+            // The rest of a version of Homebrew, or a second one: together they hold for none.
+            "node@1.2.3,4567",
+            "node =1.2.3,4567",
+            "node <=1.2.3,4567",
+            "node 1.2.3,4567",
+            "node@1.2.3,2026-01-01",
+            "node@21, 22",
             "node@3.*.2",
             "node~",
             "lib* <3",
@@ -448,11 +476,9 @@ mod tests {
         let catalog = Catalog::read(&jws::open(&raw).unwrap(), &tag).unwrap();
         let formulas = catalog.formulas.iter().map(|f| (&f.name, &f.version));
         let casks = catalog.casks.iter().map(|c| (&c.token, &c.version));
-        let (mut all, mut unknown) = (0, 0);
+        let (mut all, mut unknown, mut commas) = (0, 0, 0);
         for (name, version) in formulas.chain(casks) {
             all += 1;
-            // A comma separates two requirements: the build that follows one is left out.
-            let written = version.split(',').next().unwrap_or_default();
             assert_eq!(
                 covers(&format!("{name} *"), name, version, true),
                 Covers::Yes
@@ -463,8 +489,24 @@ mod tests {
                 assert_eq!(covers(&rule, name, version, true), Covers::Unknown);
                 continue;
             }
+            let mut rules = vec![format!("{name} ={version}")];
+            // A comma separates two requirements: such a version is refused, and is to be
+            // written without what follows it.
+            if version.contains(',') {
+                commas += 1;
+                for rule in [&rules[0], &format!("{name} <={version}")] {
+                    assert_eq!(VersionRule::parse(rule), None, "{rule}");
+                }
+                rules.clear();
+            }
+            let written = version.split(',').next().unwrap_or_default();
+            if !name.contains('@') {
+                rules.push(format!("{name}@{written}"));
+            }
             for sign in ["=", "<="] {
-                let rule = format!("{name} {sign}{written}");
+                rules.push(format!("{name} {sign}{written}"));
+            }
+            for rule in rules {
                 assert_eq!(
                     covers(&rule, name, version, true),
                     Covers::Yes,
@@ -481,7 +523,7 @@ mod tests {
             }
         }
         println!("{all} versions, {unknown} of which tell nothing");
-        assert!(all > 16_000);
+        assert!(all > 16_000 && commas > 800);
     }
 
     #[test]

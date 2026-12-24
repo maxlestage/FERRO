@@ -73,6 +73,15 @@ fn versions_are_refused_as_they_are_written() {
 }
 
 #[test]
+fn a_version_with_a_comma_is_refused_with_what_to_write() {
+    let text = "[versions]\ndeny = [\"font@3.0.1,d916271\"]\n";
+    let said = Policy::parse(text, "test").unwrap_err().to_string();
+    for expected in ["line 2", "`font@3.0.1,d916271`", "write `font@3.0.1`"] {
+        assert!(said.contains(expected), "{said}");
+    }
+}
+
+#[test]
 fn a_rule_can_name_the_registry() {
     let world = World::new();
     world.publish("tool", "1.0.0", &[]);

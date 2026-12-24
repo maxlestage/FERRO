@@ -453,21 +453,27 @@ package that needs it: *app cannot be installed: it needs lib9, and lib9 is not 
 | `openssl <3` | all that comes before 3, 3.0.0-rc.1 included |
 | `openssl <=3.4` | all that comes before 3.4, and all of 3.4.x |
 | `openssl >3.4`, `openssl >=3.5` | what comes after 3.4.x; 3.5 and what follows |
-| `xz >=5.6.0, <5.6.2` | both at once |
+| `xz >=5.6.0, <5.6.2` | both at once; what follows a comma has its sign |
 | `tool ^1.2`, `tool ~1.2`, `tool 1.2` | from 1.2 on, before 2; before 1.3; as `^1.2` |
 | `openssl@3 <3.5` | the package `openssl@3` of Homebrew alone, before 3.5 |
 
 Versions are compared in their order, pre-releases and the revisions of Homebrew included, and
 those that are not made of three numbers (`2026-12-03`, `10.6p1`) in the order of Homebrew. A
 package whose version tells nothing (`latest`) is refused when a rule names it with a version:
-nobody can tell. A pre-release is a version that says so (`alpha`, `beta`, `rc`, `pre`, `dev`,
-`nightly`, `canary`, `snapshot`); a `-` alone does not make one.
+nobody can tell. The `v` that a project writes before its versions changes nothing: `node@v21`
+is `node@21`. Some applications of Homebrew have a comma in their version (`3.0.1,d916271`):
+write what comes before it, `font-3270@3.0.1`. The whole is refused when the file is read, for
+it would be two versions at once.
+
+A pre-release is a version that says so (`alpha`, `beta`, `rc`, `pre`, `dev`, `nightly`,
+`canary`, `snapshot`); a `-` alone does not make one.
 
 **The digests**: `require_checksum` is about FERRO's own artifacts, which are always checked,
 and changes nothing. Some vendors give no digest for the application that Homebrew describes;
 FERRO says so, and installs it. `require_vendor_checksum = true` refuses them.
 
-**Policies written before these rules** need no change, and become stricter by themselves:
+**Policies written before these rules** become stricter by themselves, and need no change but
+for the last point here:
 
 - `versions.deny` now covers the versions of Homebrew that are not made of three numbers,
   pre-releases, and `node@22` where the rule says `node`; `packages.deny` covers `node@22` too;
@@ -476,7 +482,9 @@ FERRO says so, and installs it. `require_vendor_checksum = true` refuses them.
 - `test`, `apply` and `doctor` now report what they did not see: run `ferro policy test`
   before an automatic job depends on its exit code;
 - one rule covers less: `tool@1.0.0` was read as "1.0.0 and all that follows, before 2", and is
-  now 1.0.0; in the same way, `tool@1.2` is now 1.2.x. Write `tool ^1.0.0` for what it did.
+  now 1.0.0; in the same way, `tool@1.2` is now 1.2.x. Write `tool ^1.0.0` for what it did;
+- one rule is refused: `tool >=1.2, 1.5`, where what follows the comma has no sign. Write
+  `tool >=1.2, ^1.5`.
 
 `allow_needed` and `require_vendor_checksum` are off until they are written. An older FERRO
 refuses a file that has them.

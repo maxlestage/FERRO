@@ -67,12 +67,21 @@ fn checked<'de, D: serde::Deserializer<'de>>(
 
 fn version_rules<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
     checked(list, |rule| {
-        let known = VersionRule::parse(rule).is_some();
-        (!known).then(|| {
+        if VersionRule::parse(rule).is_some() {
+            return None;
+        }
+        // Such as FERRO shows the version of some applications: `3.0.1,d916271`.
+        let whole = rule.split_once(',').map(|(before, _)| before);
+        let hint = whole.filter(|rule| VersionRule::parse(rule).is_some());
+        let hint = hint.map(|before| {
             format!(
-                "versions.deny: `{rule}` is not a package and the versions refused (`node@21`, `openssl <3`, `xz >=5.6.0, <5.6.2`)"
+                ". What follows a comma has a sign (`<`, `>=`, `^`…); for a version that has a comma, write `{before}`"
             )
-        })
+        });
+        Some(format!(
+            "versions.deny: `{rule}` is not a package and the versions refused (`node@21`, `openssl <3`, `xz >=5.6.0, <5.6.2`){}",
+            hint.unwrap_or_default()
+        ))
     })
 }
 
