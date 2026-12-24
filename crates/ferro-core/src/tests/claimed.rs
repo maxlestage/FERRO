@@ -303,6 +303,35 @@ fn what_an_older_ferro_believed_shows_nothing_of_a_signed_registry() {
 }
 
 #[test]
+fn a_formula_no_registry_signs_is_refused_where_signatures_are_required() {
+    let world = World::new();
+    let file = world.dir.path().join("tool.toml");
+    std::fs::write(&file, served_formula(&world, "tool", "1.0.0")).unwrap();
+    let mut ferro = world.ferro();
+    install(
+        &mut ferro,
+        &[file.to_str().unwrap()],
+        InstallOptions::default(),
+    )
+    .unwrap();
+    let here = ferro.bundle_export().unwrap();
+    ferro.uninstall("tool", false).unwrap();
+    ferro
+        .set_config("security.require_signatures", "true")
+        .unwrap();
+    let mut other = elsewhere(&world);
+    other
+        .set_config("security.require_signatures", "true")
+        .unwrap();
+    let why = "security.require_signatures is on, and no registry signs it";
+    refused(&other, &here, why);
+    refused(&other, &claims("official", &mine(&world, "1.0.0")), why);
+    // The one that was installed here, by hand, comes back.
+    ferro.bundle_sync(&here, false, &mut Silent).unwrap();
+    assert_eq!(registry_of(&ferro), "file");
+}
+
+#[test]
 fn what_is_not_the_name_of_a_registry_is_not_told_as_it_is() {
     let world = World::new();
     let ferro = world.ferro();
