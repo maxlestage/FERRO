@@ -254,6 +254,13 @@ fn the_file_is_not_a_formula_that_is_not_valid() {
     // Of many files, only what matters.
     assert!(!said.contains("what the projects say"), "{said}");
     assert_eq!(world.ok(&["formula", "bump", "--check", path(&file)]), "");
+    // Nothing is said to be right of what is not there.
+    std::fs::remove_file(&file).unwrap();
+    for command in [&["formula", "check"][..], &["formula", "bump", "--check"]] {
+        let (code, out, err) = world.ferro(&[command, &[path(&file)]].concat());
+        assert_eq!(code, 1, "{command:?}: {out}{err}");
+        assert!(format!("{out}{err}").contains("cannot read"), "{out}{err}");
+    }
 }
 
 /// The tests that matter most: a registry without the file, or whose file cannot be read,

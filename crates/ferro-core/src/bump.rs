@@ -265,26 +265,41 @@ pub(crate) fn released_version(tag: &str, formula: &Formula) -> Result<String, S
     }
 }
 
-/// The tag that the artifacts of `formula`, or its source, are taken from, on GitHub or GitLab.
+/// The tag that the artifacts of `formula`, or its source, are taken from, in its repository on
+/// GitHub or GitLab. Those of another repository have tags of their own.
 fn own_tag(formula: &Formula) -> Option<String> {
+    let repository = formula.package.repository.as_deref()?;
+    let github = github_repository(repository);
+    let project = match &github {
+        Some(project) => format!("https://github.com/{project}/"),
+        None => format!("https://gitlab.com/{}/", gitlab_repository(repository)?),
+    };
     let binaries = formula.binaries.iter().map(|binary| binary.url.as_str());
     let source = (formula.source.as_ref()).and_then(|source| source.url.as_deref());
     let tag_in = |address: &str| {
-        let after = |place: &str| address.split_once(place).map(|(_, rest)| rest);
-        let tag = if address.starts_with("https://github.com/") {
-            // A tag may have a `/`, written so or as `%2F`.
-            match after("/releases/download/") {
+        let start = address.get(..project.len())?;
+        let rest = &address[project.len()..];
+        // A tag may have a `/`, written so or as `%2F`.
+        let tag = if !start.eq_ignore_ascii_case(&project) {
+            return None;
+        } else if github.is_some() {
+            match rest.strip_prefix("releases/download/") {
                 Some(rest) => rest.rsplit_once('/')?.0,
-                None => archive_name(after("/archive/refs/tags/")?)?,
-            }
-        } else if address.starts_with("https://gitlab.com/") {
-            match after("/-/releases/") {
-                Some(rest) => rest.split_once("/downloads/")?.0,
-                None => after("/-/archive/")?.rsplit_once('/')?.0,
+                None => {
+                    let rest = rest.strip_prefix("archive/")?;
+                    archive_name(rest.strip_prefix("refs/tags/").unwrap_or(rest))?
+                }
             }
         } else {
-            return None;
+            match rest.strip_prefix("-/releases/") {
+                Some(rest) => rest.split_once("/downloads/")?.0,
+                None => rest.strip_prefix("-/archive/")?.rsplit_once('/')?.0,
+            }
         };
+        // Another reference than a tag.
+        if tag.starts_with("refs/") {
+            return None;
+        }
         Some(percent_decode(tag)).filter(|tag| tag.contains(&formula.package.version))
     };
     binaries.chain(source).find_map(tag_in)
@@ -335,8 +350,8 @@ fn percent_decode(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&text[i + 1..i + 3], 16)
+            && let Some(digits) = text.get(i + 1..i + 3)
+            && let Ok(byte) = u8::from_str_radix(digits, 16)
         {
             out.push(byte);
             i += 3;
@@ -1004,5 +1019,8 @@ mod tests {
             percent_decode("%40biomejs%2Fbiome%402.3.1"),
             "@biomejs/biome@2.3.1"
         );
+        for text in ["%a\u{20ac}", "100%", "%4"] {
+            assert_eq!(percent_decode(text), text);
+        }
     }
 }

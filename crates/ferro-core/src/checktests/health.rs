@@ -739,33 +739,51 @@ fn the_release_of_another_thing_of_the_repository_is_not_that_of_the_package() {
     }
 
     // However the address is written, and whatever is there.
-    let parsed = |url: &str| {
+    let parsed = |repository: &str, url: &str| {
         formula(&world, "tool", "5.8.3", repository, url);
         let file = world.registry().join("formulas/tool/tool.toml");
         crate::check::formula_of(&file).unwrap().1
     };
     let release = crate::bump::released_version;
-    let lab = "https://gitlab.com/acme/tool/-";
-    for url in [
-        of("tool/v{v}"),
-        format!("{repository}/archive/refs/tags/tool/v{{v}}.tar.gz"),
-        format!("{lab}/releases/tool%2Fv{{v}}/downloads/tool.tar.gz"),
-        format!("{lab}/archive/tool%2Fv{{v}}/tool.tar.gz"),
+    let lab = "https://gitlab.com/acme/tool";
+    for (repository, url) in [
+        (repository, of("tool/v{v}")),
+        ("https://github.com/Acme/Tool.git", of("tool/v{v}")),
+        (
+            repository,
+            format!("{repository}/archive/refs/tags/tool/v{{v}}.tar.gz"),
+        ),
+        (
+            repository,
+            format!("{repository}/archive/tool/v{{v}}.tar.gz"),
+        ),
+        (
+            lab,
+            format!("{lab}/-/releases/tool%2Fv{{v}}/downloads/tool.tar.gz"),
+        ),
+        (lab, format!("{lab}/-/archive/tool%2Fv{{v}}/tool.tar.gz")),
     ] {
-        let formula = parsed(&url);
+        let formula = parsed(repository, &url);
         assert_eq!(release("tool/v5.8.4", &formula).as_deref(), Ok("5.8.4"));
         assert!(release("lib/v5.8.4", &formula).is_err(), "{url}");
     }
     // A digit in what precedes the version is not the version.
-    let formula = parsed(&of("b3sum-{v}"));
+    let formula = parsed(repository, &of("b3sum-{v}"));
     assert_eq!(release("b3sum-6.0.0", &formula).as_deref(), Ok("6.0.0"));
     assert!(release("b2sum-6.0.0", &formula).is_err());
     // Its addresses do not say: every tag will do.
     for url in [
         "https://example.org/tool-{v}.tar.gz".to_owned(),
         of("stable"),
+        // Nor do those of another repository, or of a branch.
+        "https://github.com/acme/tool-builds/releases/download/tool-{v}/tool.tar.gz".to_owned(),
+        "https://github.com/acme/made/releases/download/tool-{v}/tool.tar.gz".to_owned(),
+        format!("{repository}/archive/refs/heads/tool/v{{v}}.tar.gz"),
+        // Written by mistake.
+        of("%a\u{20ac}"),
     ] {
-        assert_eq!(release("lib/v6.0.0", &parsed(&url)).as_deref(), Ok("6.0.0"));
+        let formula = parsed(repository, &url);
+        assert_eq!(release("lib/v6.0.0", &formula).as_deref(), Ok("6.0.0"));
     }
 }
 

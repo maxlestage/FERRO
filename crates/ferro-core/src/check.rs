@@ -185,7 +185,9 @@ fn items_of(paths: &[PathBuf]) -> Vec<Item> {
         } else {
             let shown = path.display().to_string();
             // `formulas/*` names it too, and it is not a formula.
-            let about = place_in(path).filter(|(_, relative)| relative == projects::PLACE);
+            let about = place_in(path).filter(|(_, relative)| {
+                relative == projects::PLACE && path.symlink_metadata().is_ok()
+            });
             if let Some(place) = about {
                 items.push(match is_link(path) {
                     true => Item::linked(shown, path.clone(), place),
