@@ -149,7 +149,7 @@ impl Ferro {
             let needed = !receipt.on_request();
             let compiled = receipt.says("poured_from_bottle") == Some(false);
             let refused = |version: &str| {
-                self.brew_refusal_under(policy, name, version, needed)
+                self.brew_refusal_under(policy, Asked::brewed(name, version, needed))
                     .or_else(|| policy.source_refusal(source.as_deref()?))
                     .or_else(|| policy.no_builds().filter(|_| compiled))
             };
@@ -169,8 +169,9 @@ impl Ferro {
                 true => Some("file"),
                 false => cask.tap.as_deref().filter(|tap| *tap != "homebrew/cask"),
             };
+            let asked = Asked::application(&cask.token, version, !cask.on_request);
             let refused = self
-                .brew_refusal_under(policy, &cask.token, version, !cask.on_request)
+                .brew_refusal_under(policy, asked)
                 .or_else(|| policy.source_refusal(source?));
             if let Some(reason) = refused {
                 check.breaks(HOMEBREW, &cask.token, version, reason);

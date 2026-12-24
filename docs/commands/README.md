@@ -435,6 +435,9 @@ the reason of a rule. Both commands leave a line in `ferro history`.
 `company/tool`). A `*` at the end is for all that starts so: `lib*`, `company/*`. Denied, a
 name is also that of its versions in Homebrew: `node` denies `node@22`, but not `node-build`.
 Allowed, it is only itself. `deny` wins over `allow`, and an empty `allow` allows any package.
+Homebrew has packages and applications, sometimes of the same name: `homebrew/core/docker` is
+the package alone, `homebrew/cask/docker` the application alone, and `homebrew/docker` both.
+In the same way, `deny = ["homebrew/cask/*"]` refuses all the applications, and nothing else.
 
 **What an allowed package needs** must be in `allow` too, unless `allow_needed = true`: the
 list is then asked only of the packages that somebody asks for, and what these need comes with

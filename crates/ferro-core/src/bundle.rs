@@ -525,6 +525,7 @@ impl Ferro {
                     version,
                     // Whether something needs it is known with the formulas (`plan_bundle`).
                     needed: !package.explicit,
+                    application: false,
                 })
             {
                 let name = name.clone();

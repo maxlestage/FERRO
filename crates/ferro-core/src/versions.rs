@@ -201,7 +201,7 @@ impl Ferro {
     /// only as others need it.
     pub fn check_ask_for(&self, name: &str) -> Result<(), Error> {
         let there = self.db.installed(name)?.filter(|p| !p.explicit);
-        match there.and_then(|p| self.policy_asking_refusal(&p.registry, name)) {
+        match there.and_then(|p| self.policy_asking_refusal(Asked::installed(&p))) {
             Some(reason) => Err(Error::Policy {
                 name: name.to_owned(),
                 reason,

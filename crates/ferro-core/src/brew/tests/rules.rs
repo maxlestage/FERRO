@@ -108,6 +108,36 @@ fn a_rule_means_the_same_for_the_packages_of_homebrew() {
 }
 
 #[test]
+fn a_rule_can_name_a_package_or_the_application_of_the_same_name() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let twin = "font-twin";
+    let catalog = Catalog {
+        formulas: vec![world.formula(twin, "1.0", &[])],
+        casks: vec![font(twin, "1.0", &[], &[])],
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog);
+    for (text, package, app) in [
+        ("deny = [\"homebrew/core/font-twin\"]", false, true),
+        ("deny = [\"homebrew/cask/font-twin\"]", true, false),
+        ("deny = [\"homebrew/core/*\"]", false, true),
+        ("deny = [\"homebrew/cask/*\"]", true, false),
+        ("deny = [\"homebrew/font-twin\"]", false, false),
+        ("allow = [\"homebrew/core/font-twin\"]", true, false),
+        ("allow = [\"homebrew/cask/font-twin\"]", false, true),
+        ("allow = [\"homebrew/core/*\"]", true, false),
+        ("allow = [\"homebrew/cask/*\"]", false, true),
+        ("allow = [\"homebrew/font-twin\"]", true, true),
+        ("allow = [\"company/cask/*\"]", false, false),
+    ] {
+        rule(&mut ferro, &format!("[packages]\n{text}\n"));
+        assert_eq!(planned(&ferro, twin).is_ok(), package, "{text}");
+        assert_eq!(application(&ferro, twin).is_ok(), app, "{text}");
+    }
+}
+
+#[test]
 fn what_an_allowed_package_needs_can_come_with_it() {
     let Some(world) = World::new() else { return };
     let mut ferro = world.ferro();

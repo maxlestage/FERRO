@@ -209,28 +209,34 @@ impl PackageRules {
         registries.any(|(from, _)| matches(from, registry))
     }
 
-    /// Whether a pattern is about a package of `registry`, with the name it is given.
-    fn about(pattern: &str, registry: &str, named: impl Fn(&str) -> bool) -> bool {
-        match pattern.split_once('/') {
-            // An application is also called `homebrew/cask/zed`.
-            Some((from, pattern)) => {
-                matches(from, registry) && named(pattern.strip_prefix("cask/").unwrap_or(pattern))
-            }
-            None => named(pattern),
+    /// Whether a pattern is about a package, with the name it is given.
+    fn about(pattern: &str, asked: Asked<'_>, named: impl Fn(&str) -> bool) -> bool {
+        let Some((from, pattern)) = pattern.split_once('/') else {
+            return named(pattern);
+        };
+        if !matches(from, asked.registry) {
+            return false;
+        }
+        // Homebrew has packages and applications: `homebrew/core/zed`, `homebrew/cask/zed`.
+        match pattern
+            .split_once('/')
+            .filter(|_| asked.registry == HOMEBREW)
+        {
+            Some(("cask", pattern)) => asked.application && named(pattern),
+            Some(("core", pattern)) => !asked.application && named(pattern),
+            _ => named(pattern),
         }
     }
 
-    fn allows(&self, registry: &str, name: &str) -> bool {
-        let mut allowed = self.allow.iter();
-        self.allow.is_empty()
-            || allowed.any(|p| PackageRules::about(p, registry, |p| matches(p, name)))
+    fn allows(&self, asked: Asked<'_>) -> bool {
+        let named = |p: &str| matches(p, asked.name);
+        self.allow.is_empty() || self.allow.iter().any(|p| Self::about(p, asked, named))
     }
 
     /// The pattern that denies a package: that of `node` denies the `node@22` of Homebrew.
-    fn denies(&self, registry: &str, name: &str) -> Option<&String> {
-        let named = |p: &str| matches(p, name) || versions::is_named(p, name);
-        let mut denied = self.deny.iter();
-        denied.find(|p| PackageRules::about(p, registry, named))
+    fn denies(&self, asked: Asked<'_>) -> Option<&String> {
+        let named = |p: &str| matches(p, asked.name) || versions::is_named(p, asked.name);
+        self.deny.iter().find(|p| Self::about(p, asked, named))
     }
 }
 
@@ -242,6 +248,8 @@ pub(crate) struct Asked<'a> {
     pub version: &'a str,
     /// Something needs it, and nobody asks for it.
     pub needed: bool,
+    /// One of the applications of Homebrew, which can have the name of a package.
+    pub application: bool,
 }
 
 impl<'a> Asked<'a> {
@@ -251,6 +259,25 @@ impl<'a> Asked<'a> {
             name: &package.name,
             version: &package.version,
             needed: !package.explicit,
+            application: false,
+        }
+    }
+
+    /// A package of Homebrew.
+    pub(crate) fn brewed(name: &'a str, version: &'a str, needed: bool) -> Asked<'a> {
+        Asked {
+            registry: HOMEBREW,
+            name,
+            version,
+            needed,
+            application: false,
+        }
+    }
+
+    pub(crate) fn application(name: &'a str, version: &'a str, needed: bool) -> Asked<'a> {
+        Asked {
+            application: true,
+            ..Asked::brewed(name, version, needed)
         }
     }
 }
@@ -493,9 +520,9 @@ impl Ferro {
 
     /// Why a package that is here because others need it is not to become one asked for: the
     /// list of the packages allowed was not asked about it.
-    pub(crate) fn policy_asking_refusal(&self, registry: &str, name: &str) -> Option<String> {
+    pub(crate) fn policy_asking_refusal(&self, asked: Asked<'_>) -> Option<String> {
         let packages = &self.policy.packages;
-        (packages.allow_needed && !packages.allows(registry, name)).then(|| {
+        (packages.allow_needed && !packages.allows(asked)).then(|| {
             format!(
                 "it is here because others need it, and it is not in `packages.allow` of {}",
                 self.policy.named()
@@ -547,30 +574,18 @@ impl Ferro {
 
     /// Why the policy refuses a package or an application of Homebrew, whose catalog is always
     /// signed.
-    pub(crate) fn brew_refusal(&self, name: &str, version: &str, needed: bool) -> Option<String> {
+    pub(crate) fn brew_refusal(&self, asked: Asked<'_>) -> Option<String> {
         self.policy_unusable()
-            .or_else(|| self.brew_refusal_under(&self.policy, name, version, needed))
+            .or_else(|| self.brew_refusal_under(&self.policy, asked))
     }
 
-    fn brew_refusal_under(
-        &self,
-        policy: &Policy,
-        name: &str,
-        version: &str,
-        needed: bool,
-    ) -> Option<String> {
+    fn brew_refusal_under(&self, policy: &Policy, asked: Asked<'_>) -> Option<String> {
         if policy.security.require_attestation {
             return Some(format!(
                 "{} requires a build attestation, which FERRO does not verify for the packages of Homebrew",
                 policy.named()
             ));
         }
-        let asked = Asked {
-            registry: HOMEBREW,
-            name,
-            version,
-            needed,
-        };
         self.refusal_by_name(policy, asked)
     }
 
@@ -585,6 +600,7 @@ impl Ferro {
             name,
             version,
             needed,
+            ..
         } = asked;
         let named = policy.named();
         let platform = self.platform.to_string();
@@ -605,10 +621,10 @@ impl Ferro {
             return Some(format!("its registry `{registry}` is {how} by {named}"));
         }
         let packages = &policy.packages;
-        if let Some(pattern) = packages.denies(registry, name) {
+        if let Some(pattern) = packages.denies(asked) {
             return Some(format!("{name} is denied by {named} (`{pattern}`)"));
         }
-        if !packages.allows(registry, name) && !(needed && packages.allow_needed) {
+        if !packages.allows(asked) && !(needed && packages.allow_needed) {
             let hint = match needed {
                 true => {
                     "; `allow_needed = true` under `[packages]` lets in what the packages asked for need"

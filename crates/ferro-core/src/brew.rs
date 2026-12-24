@@ -34,6 +34,7 @@ use crate::brewaccess::{is_fresh, unusable};
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::Left;
+use crate::policy::Asked;
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
@@ -609,7 +610,7 @@ impl Ferro {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
             let needed = !step.on_request;
-            let Some(reason) = self.brew_refusal(name, version, needed) else {
+            let Some(reason) = self.brew_refusal(Asked::brewed(name, version, needed)) else {
                 continue;
             };
             // Of a dependency, the user knows the package that brings it.
@@ -631,7 +632,7 @@ impl Ferro {
             .into());
         }
         for name in &plan.to_keep {
-            if let Some(reason) = self.policy_asking_refusal("homebrew", name) {
+            if let Some(reason) = self.policy_asking_refusal(Asked::brewed(name, "", false)) {
                 let name = name.clone();
                 return Err(BrewError::Unavailable { name, reason }.into());
             }
@@ -1677,7 +1678,7 @@ impl Ferro {
         let installed = self.brew_need(name)?;
         let name = installed.keg.name;
         let needed = !installed.receipt.on_request();
-        if let Some(reason) = self.brew_refusal(&name, version, needed) {
+        if let Some(reason) = self.brew_refusal(Asked::brewed(&name, version, needed)) {
             let version = version.to_owned();
             return Err(Error::NotActive {
                 name,

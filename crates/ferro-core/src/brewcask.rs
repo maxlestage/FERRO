@@ -20,6 +20,7 @@ use ferro_security::Sha256Hex;
 
 use crate::brew::{Place, home, made_on, today};
 use crate::graph::Kind;
+use crate::policy::Asked;
 use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
@@ -710,7 +711,9 @@ impl Ferro {
             // One that another needed stays so when it is upgraded.
             let needed = !asked || present.as_ref().is_some_and(|here| !here.on_request);
             let refused = |error: BrewError| because_of(error.into(), &token);
-            if let Some(reason) = self.brew_refusal(&cask.token, &cask.version, needed) {
+            if let Some(reason) =
+                self.brew_refusal(Asked::application(&cask.token, &cask.version, needed))
+            {
                 let name = cask.token;
                 return Err(refused(BrewError::Unavailable { name, reason }));
             }
