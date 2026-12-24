@@ -2,6 +2,7 @@
 //! downloaded is kept.
 
 use ferro_brew::BrewError;
+use ferro_build::BuildError;
 use ferro_downloader::{DownloadError, Stop};
 use ferro_installer::InstallError;
 
@@ -37,13 +38,14 @@ impl Ferro {
         if !self.stop.asked() || grave(&error) {
             return error;
         }
-        if !matches!(
-            error,
+        match &error {
             Error::Stopped { .. }
-                | Error::Download(DownloadError::Stopped)
-                | Error::Install(InstallError::Download(DownloadError::Stopped))
-        ) {
-            tracing::warn!("{error}");
+            | Error::Download(DownloadError::Stopped)
+            | Error::Install(InstallError::Download(DownloadError::Stopped)) => {}
+            // A build that Ctrl+C ended: the history says so.
+            Error::Install(InstallError::Build(BuildError::Failed { code, .. }))
+                if code == "signal" => {}
+            _ => tracing::warn!("{error}"),
         }
         Error::Stopped { done, of }
     }

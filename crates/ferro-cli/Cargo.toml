@@ -27,6 +27,7 @@ clap.workspace = true
 clap_complete.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+signal-hook.workspace = true
 tracing.workspace = true
 ferro-platform.workspace = true
 

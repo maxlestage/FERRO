@@ -1478,6 +1478,15 @@ fn programs_are_run_with_what_they_are_given() {
     // One that stays in the background is not waited for.
     let begun = std::time::Instant::now();
     assert!(System.run(&shell("sleep 5 & echo done")).unwrap().success);
+    // One that Ctrl+C ended is run again: the application is being put in place.
+    let room = TempDir::new("cask-again");
+    let marker = room.path().join("begun");
+    let script = format!(
+        "[ -e '{0}' ] || {{ : > '{0}'; kill -INT $$; }}; echo again",
+        marker.display()
+    );
+    let answer = System.run(&shell(&script)).unwrap();
+    assert_eq!((answer.success, &*answer.stdout), (true, "again\n"));
     let slow = shell("exec sleep 5").within(Duration::from_millis(100));
     let error = System.run(&slow).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);

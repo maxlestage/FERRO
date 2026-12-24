@@ -543,6 +543,8 @@ pub fn install(
     asked: &Asked,
     out: &mut Output,
 ) -> Result<(), Error> {
+    // The packages of FERRO's own registries may have been first.
+    out.go_on()?;
     let all = names.is_empty();
     let (packages, casks) = match mode {
         Mode::Upgrade => cask::split_installed(ferro, names, kind)?,
@@ -550,13 +552,23 @@ pub fn install(
     };
     let mut said = json!({});
     let any = !packages.is_empty() || (all && !kind.cask);
+    let all_casks = casks.is_empty();
+    let more = !all_casks || (all && !kind.formula && !ferro.cask_list()?.is_empty());
+    if more {
+        out.then(match all_casks {
+            true => vec!["the applications".to_owned()],
+            false => casks.clone(),
+        });
+    }
     if any {
         let plan = ferro.brew_plan(&packages, mode)?;
         show_plan(ferro, &plan, asked.dry_run, out)?;
         let done = if asked.dry_run {
             Vec::new()
         } else {
-            ferro.brew_install(&plan, asked.force, out)?
+            out.stoppable(step_names(&plan), |out| {
+                ferro.brew_install(&plan, asked.force, out)
+            })?
         };
         if !asked.dry_run && !out.json {
             let nothing = done.is_empty() && mode == Mode::Upgrade;
@@ -585,7 +597,8 @@ pub fn install(
         }
         said = plan_json(&plan, &done);
     }
-    if !casks.is_empty() || (all && !kind.formula && !ferro.cask_list()?.is_empty()) {
+    if more {
+        out.go_on()?;
         said["casks"] = cask::install(ferro, &casks, mode, asked, !any, out)?;
     }
     if out.json {
@@ -676,6 +689,14 @@ fn uninstalled(removed: &[Installed], out: &Output) {
         let done = format!("{} uninstalled", package.keg.version);
         out.done(&package.keg.name, &done);
     }
+}
+
+/// The packages of a plan, as they are said to be done or not.
+pub fn step_names(plan: &Plan) -> Vec<String> {
+    let packages = plan.steps.iter().map(|step| &step.formula);
+    packages
+        .map(|f| format!("{} {}", f.name, f.version))
+        .collect()
 }
 
 pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Result<(), Error> {
@@ -1532,10 +1553,14 @@ fn bundle(
     }
     let plan = ferro.brew_bundle_plan(&file, &needs)?;
     show_plan(ferro, &plan, false, out)?;
-    let done = ferro.brew_install(&plan, false, out)?;
+    out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
+    let done = out.stoppable(step_names(&plan), |out| {
+        ferro.brew_install(&plan, false, out)
+    })?;
     if !out.json {
         show_done(&done, Mode::Install, false, out);
     }
+    out.go_on()?;
     let casks = cask::bundle(ferro, &needs, options.yes, out)?;
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
     let said = ferro.brew_bundle_settle(path, &file, &changed)?;

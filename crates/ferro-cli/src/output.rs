@@ -5,13 +5,15 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, LastRelease, Left, Official,
+    Attestation, Autoremove, CacheEntry, Check, Cleanup, Error, Info, LastRelease, Left, Official,
     Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
-    SignatureStatus, Status, Step, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
+    SignatureStatus, Status, Step, Stop, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
     WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
+
+use crate::interrupt::{self, Interrupt};
 
 const ORANGE: &str = "\x1b[1;38;5;208m";
 const GREEN: &str = "\x1b[32m";
@@ -44,6 +46,12 @@ pub struct Output {
     prefetched: Vec<String>,
     /// The JSON of a command made of several parts, kept to be printed as one.
     parts: Option<RefCell<Vec<Value>>>,
+    interrupt: Interrupt,
+    /// What was installed, what was not when it was asked to stop, and what comes after:
+    /// said when it did.
+    done: Vec<String>,
+    not_done: Vec<String>,
+    next: Vec<String>,
 }
 
 fn joined(own: Value, homebrew: Value) -> Value {
@@ -88,7 +96,82 @@ impl Output {
             downloading: None,
             prefetched: Vec::new(),
             parts: None,
+            interrupt: Interrupt::default(),
+            done: Vec::new(),
+            not_done: Vec::new(),
+            next: Vec::new(),
         }
+    }
+
+    /// What asks the engine to stop: the first Ctrl+C of [`stoppable`](Self::stoppable).
+    pub fn stop(&self) -> Stop {
+        self.interrupt.stop()
+    }
+
+    /// Runs an installation that Ctrl+C asks to stop, of the packages `names`, in their
+    /// order.
+    pub fn stoppable<T>(
+        &mut self,
+        mut names: Vec<String>,
+        work: impl FnOnce(&mut Output) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut interrupt = std::mem::take(&mut self.interrupt);
+        let json = self.json;
+        let tell = || {
+            // Standard error only has the error, as JSON.
+            if !json {
+                interrupt::tell();
+            }
+        };
+        let result = interrupt.during(tell, || work(self));
+        self.interrupt = interrupt;
+        match &result {
+            Ok(_) => self.done.append(&mut names),
+            Err(Error::Stopped { done, .. }) => {
+                self.not_done = names.split_off((*done).min(names.len()));
+                self.done.append(&mut names);
+            }
+            Err(_) => {}
+        }
+        result
+    }
+
+    /// What the command does after what it is about to do.
+    pub fn then(&mut self, next: Vec<String>) {
+        self.next = next;
+    }
+
+    /// Goes on with what comes after, unless it was asked to stop.
+    pub fn go_on(&mut self) -> Result<(), Error> {
+        if self.interrupt.is_asked() && !self.next.is_empty() {
+            let of = self.next.len();
+            return Err(Error::Stopped { done: 0, of });
+        }
+        self.next.clear();
+        Ok(())
+    }
+
+    /// Says what was done, and what was not, by a command that was asked to stop.
+    pub fn stopped(&self) {
+        let left: Vec<&str> = self
+            .not_done
+            .iter()
+            .chain(&self.next)
+            .map(|name| &**name)
+            .collect();
+        if self.json {
+            let error = "stopped, as asked";
+            let said = json!({ "error": error, "causes": [], "done": self.done, "not_done": left });
+            complain!("{said}");
+            return;
+        }
+        let done = match self.done.as_slice() {
+            [] => "nothing".to_owned(),
+            done => done.join(", "),
+        };
+        complain!("{}", self.paint(BOLD, "Stopped, as asked."));
+        complain!("  done:     {done}");
+        complain!("  not done: {}", left.join(", "));
     }
 
     /// Keeps the JSON printed from now on, until [`Output::join`].
@@ -1612,6 +1695,14 @@ pub fn size(bytes: u64) -> String {
         1_024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1_024.0),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
     }
+}
+
+/// The packages of a plan, as they are said to be done or not.
+pub fn names(plan: &Plan) -> Vec<String> {
+    let packages = plan.steps.iter().map(|step| &step.formula.package);
+    packages
+        .map(|p| format!("{} {}", p.name, p.version))
+        .collect()
 }
 
 /// The result of `ferro rollback`, for `--json`.

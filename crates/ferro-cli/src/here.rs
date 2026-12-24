@@ -7,12 +7,12 @@ use std::process::ExitCode;
 
 use ferro_config::Paths;
 use ferro_core::project::{self, Env, PROJECT_FILE, Resolved, Tool, Want};
-use ferro_core::{Error, Ferro, Provision, WithdrawnPackage};
+use ferro_core::{Error, Ferro, Plan, Provision, WithdrawnPackage};
 use ferro_model::{InstalledPackage, PackageSpec, VersionSpec, parse_version};
 use serde_json::json;
 
 use crate::args::Command;
-use crate::output::Output;
+use crate::output::{Output, names};
 use crate::shell::{self, Shell};
 
 fn here() -> Result<PathBuf, Error> {
@@ -201,15 +201,18 @@ fn warn_withdrawn(
 
 /// Makes a version of `name` that answers `want` available: the newest installed
 /// one, or the newest of the registries, installed now (as the active version of a
-/// package that is new, beside the active one otherwise).
+/// package that is new, beside the active one otherwise). `stoppable`: Ctrl+C asks it to
+/// stop between two packages, when installing is all there is to do.
 fn provide(
     ferro: &mut Ferro,
     registry: Option<&str>,
     name: &str,
     want: &Want,
     yes: bool,
+    stoppable: bool,
     out: &mut Output,
 ) -> Result<Provided, Error> {
+    let stoppable = |plan: &Plan| stoppable.then(|| names(plan));
     match ferro.plan_tool(registry, name, want)? {
         Provision::Present { package, active } => Ok(Provided {
             withdrawn: warn_withdrawn(ferro, &package, out)?,
@@ -220,7 +223,10 @@ fn provide(
         Provision::Install(plan) => {
             out.plan(&plan, false);
             crate::confirm_builds(ferro, &plan, yes, out)?;
-            let installed = ferro.install(&plan, out)?;
+            let installed = match stoppable(&plan) {
+                Some(names) => out.stoppable(names, |out| ferro.install(&plan, out))?,
+                None => ferro.install(&plan, out)?,
+            };
             let package = installed
                 .into_iter()
                 .find(|package| package.name == name)
@@ -238,8 +244,14 @@ fn provide(
         Provision::Beside(plan) => {
             out.plan(&plan, false);
             crate::confirm_builds(ferro, &plan, yes, out)?;
+            let package = match stoppable(&plan) {
+                Some(names) => {
+                    out.stoppable(names, |out| ferro.install_side_by_side(&plan, out))?
+                }
+                None => ferro.install_side_by_side(&plan, out)?,
+            };
             Ok(Provided {
-                package: ferro.install_side_by_side(&plan, out)?,
+                package,
                 active: false,
                 installed: true,
                 withdrawn: None,
@@ -271,7 +283,15 @@ pub fn use_versions(
         {
             ferro.refuse_to_ask_for(&package, &want, &file)?;
         }
-        let provided = provide(ferro, spec.registry.as_deref(), name, &want, yes, out);
+        let provided = provide(
+            ferro,
+            spec.registry.as_deref(),
+            name,
+            &want,
+            yes,
+            false,
+            out,
+        );
         let provided = provided.map_err(|error| match error {
             Error::Elsewhere {
                 name,
@@ -344,7 +364,8 @@ pub fn install_asked(
     }
     out.banner();
     let mut report = Vec::new();
-    for tool in &tools {
+    for (at, tool) in tools.iter().enumerate() {
+        let after = |at: usize| tools[at..].iter().map(|tool| tool.name.clone()).collect();
         if dry_run {
             match ferro.plan_tool(None, &tool.name, &tool.want)? {
                 Provision::Present { package, .. } => {
@@ -358,7 +379,10 @@ pub fn install_asked(
             }
             continue;
         }
-        let provided = provide(ferro, None, &tool.name, &tool.want, yes, out)?;
+        out.then(after(at));
+        out.go_on()?;
+        out.then(after(at + 1));
+        let provided = provide(ferro, None, &tool.name, &tool.want, yes, true, out)?;
         out.done(
             &tool.name,
             &format!(
@@ -403,12 +427,20 @@ pub fn exec_with(
     // What the directory asks for, but for the packages named here.
     tools.retain(|tool| named.iter().all(|spec| spec.name.as_str() != tool.name));
     for tool in &tools {
-        provide(&mut ferro, None, &tool.name, &tool.want, yes, out)?;
+        provide(&mut ferro, None, &tool.name, &tool.want, yes, false, out)?;
     }
     for spec in named {
         let want = spec.version.map_or(Want::Latest, Want::Version);
         let name = spec.name.as_str();
-        let provided = provide(&mut ferro, spec.registry.as_deref(), name, &want, yes, out)?;
+        let provided = provide(
+            &mut ferro,
+            spec.registry.as_deref(),
+            name,
+            &want,
+            yes,
+            false,
+            out,
+        )?;
         // Exactly the version made available, whatever else is installed.
         let exact = parse_version(&provided.package.version).map_or(want, |version| {
             Want::Version(VersionSpec::exactly(&version))

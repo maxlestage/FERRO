@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -131,65 +131,75 @@ pub struct System;
 
 impl Runner for System {
     fn run(&self, call: &Call) -> io::Result<Answer> {
-        let mut command = if call.root {
-            let mut command = Command::new("/usr/bin/sudo");
-            command.arg("--");
-            if !call.env.is_empty() {
-                // `sudo` does not let the environment through.
-                command.arg("/usr/bin/env");
-                command.args(
-                    call.env
-                        .iter()
-                        .map(|(name, value)| format!("{name}={value}")),
-                );
-            }
-            command.arg(&call.program);
-            command
-        } else {
-            Command::new(&call.program)
-        };
-        if call.clean {
-            command.env_clear();
+        let (status, answer) = run_once(call)?;
+        // Not `sudo`: Ctrl+C may be the answer to its question.
+        if !call.root && ferro_platform::is_interrupted(status) {
+            return run_once(call).map(|(_, answer)| answer);
         }
-        command.args(&call.args);
-        command.envs(call.env.iter().map(|(name, value)| (name, value)));
-        // Files, not pipes: a program left running in the background would hold a pipe
-        // open, and be waited for.
-        let (mut out, mut err) = (scratch()?, scratch()?);
-        command.stdout(out.try_clone()?).stderr(err.try_clone()?);
-        if call.input.is_empty() {
-            command.stdin(Stdio::null());
-        } else {
-            let mut input = scratch()?;
-            input.write_all(&call.input)?;
-            input.rewind()?;
-            command.stdin(input);
-        }
-        let mut child = start(|| command.spawn())?;
-        let begun = Instant::now();
-        let status = loop {
-            let Some(limit) = call.limit else {
-                break child.wait()?;
-            };
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if begun.elapsed() > limit {
-                child.kill()?;
-                child.wait()?;
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("it did not end within {} seconds", limit.as_secs()),
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        Ok(Answer {
-            success: status.success(),
-            stdout: content(&mut out)?,
-            stderr: content(&mut err)?,
-        })
+        Ok(answer)
     }
+}
+
+fn run_once(call: &Call) -> io::Result<(ExitStatus, Answer)> {
+    let mut command = if call.root {
+        let mut command = Command::new("/usr/bin/sudo");
+        command.arg("--");
+        if !call.env.is_empty() {
+            // `sudo` does not let the environment through.
+            command.arg("/usr/bin/env");
+            command.args(
+                call.env
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}")),
+            );
+        }
+        command.arg(&call.program);
+        command
+    } else {
+        Command::new(&call.program)
+    };
+    if call.clean {
+        command.env_clear();
+    }
+    command.args(&call.args);
+    command.envs(call.env.iter().map(|(name, value)| (name, value)));
+    // Files, not pipes: a program left running in the background would hold a pipe
+    // open, and be waited for.
+    let (mut out, mut err) = (scratch()?, scratch()?);
+    command.stdout(out.try_clone()?).stderr(err.try_clone()?);
+    if call.input.is_empty() {
+        command.stdin(Stdio::null());
+    } else {
+        let mut input = scratch()?;
+        input.write_all(&call.input)?;
+        input.rewind()?;
+        command.stdin(input);
+    }
+    let mut child = start(|| command.spawn())?;
+    let begun = Instant::now();
+    let status = loop {
+        let Some(limit) = call.limit else {
+            break child.wait()?;
+        };
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if begun.elapsed() > limit {
+            child.kill()?;
+            child.wait()?;
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("it did not end within {} seconds", limit.as_secs()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let answer = Answer {
+        success: status.success(),
+        stdout: content(&mut out)?,
+        stderr: content(&mut err)?,
+    };
+    Ok((status, answer))
 }
 
 /// A file without a name, which goes away with the last program that has it open.

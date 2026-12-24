@@ -51,6 +51,7 @@ rusqlite = { version = "0.43", features = ["bundled", "backup"] }     # the loca
 semver = "1"                                                          # versions
 serde = { version = "1", features = ["derive"] }                      # formulas, configuration, JSON output
 serde_json = "1"                                                      # --json
+signal-hook = { version = "0.3", default-features = false }           # the first Ctrl+C of an installation asks it to stop (already there for the terminal)
 sha2 = "0.11"                                                         # integrity of artifacts
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }  # signatures of registries
 base64 = "0.23"                                                       # attestations (Sigstore bundles)

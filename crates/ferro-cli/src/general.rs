@@ -70,6 +70,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 ferro.brew_plan(&packages, Mode::Install)?;
             }
             let dry_run = *dry_run || cli.explain;
+            out.then(theirs.clone());
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 let mode = if *force {
                     Mode::Reinstall
@@ -117,6 +118,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 ferro.brew_plan(&theirs, Mode::Upgrade)?;
             }
             let dry_run = *dry_run || cli.explain;
+            out.then(match theirs.is_empty() {
+                true => vec!["the packages of Homebrew".to_owned()],
+                false => theirs.clone(),
+            });
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 let asked = Asked {
                     dry_run,

@@ -748,6 +748,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "signal-hook",
  "tracing",
 ]
 
@@ -917,6 +918,7 @@ dependencies = [
 name = "ferro-services"
 version = "0.48.0"
 dependencies = [
+ "ferro-platform",
  "ferro-testkit",
  "thiserror",
 ]

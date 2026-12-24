@@ -148,10 +148,7 @@ impl fmt::Display for Manager {
 
 fn run(program: &str, args: &[&str]) -> Result<String, ServiceError> {
     let shown = || format!("{program} {}", args.join(" "));
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
+    let output = ferro_platform::output(Command::new(program).args(args).stdin(Stdio::null()))
         .map_err(|e| ServiceError::Command {
             command: shown(),
             message: e.to_string(),

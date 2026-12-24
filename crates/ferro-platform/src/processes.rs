@@ -1,7 +1,9 @@
 //! Programs of others, ended with what they started.
 
 use std::collections::BTreeSet;
-use std::process::{Command, Stdio};
+use std::io;
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Command, ExitStatus, Output, Stdio};
 
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
@@ -14,6 +16,22 @@ pub fn end_all(leader: u32) {
     }
     for child in below.into_iter().filter_map(pid) {
         let _ = kill_process(child, Signal::KILL);
+    }
+}
+
+/// Whether Ctrl+C ended this program. The terminal sends it to the programs FERRO runs as
+/// well as to FERRO, which first finishes what it has begun: a program that was at work
+/// for that is run again.
+pub fn is_interrupted(status: ExitStatus) -> bool {
+    status.signal() == Some(Signal::INT.as_raw())
+}
+
+/// What a program answers, run again if Ctrl+C ended it (see [`is_interrupted`]).
+pub fn output(command: &mut Command) -> io::Result<Output> {
+    let output = command.output()?;
+    match is_interrupted(output.status) {
+        true => command.output(),
+        false => Ok(output),
     }
 }
 
@@ -73,6 +91,24 @@ mod tests {
         let listed = "1 0\n 20 1\n 21 20\n 22 21\n 30 1\n 31 30\nnot a line\n 20 22\n";
         assert_eq!(under(20, listed), [21, 22]);
         assert_eq!(under(99, listed), [0; 0]);
+    }
+
+    #[test]
+    fn a_program_ended_by_ctrl_c_is_run_again_once() {
+        let run = |script: &str| {
+            let mut command = Command::new("/bin/sh");
+            let output = output(command.args(["-c", script])).unwrap();
+            (output.status.code(), output.stdout)
+        };
+        let marker = std::env::temp_dir().join(format!("ferro-again-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let shown = marker.display();
+        let first = format!("[ -e '{shown}' ] || {{ : > '{shown}'; kill -INT $$; }}; echo done");
+        assert_eq!(run(&first), (Some(0), b"done\n".to_vec()));
+        std::fs::remove_file(&marker).unwrap();
+        // One that always ends so, or that fails by itself, is not insisted on.
+        assert_eq!(run("kill -INT $$"), (None, Vec::new()));
+        assert_eq!(run("echo once; exit 3"), (Some(3), b"once\n".to_vec()));
     }
 
     #[test]

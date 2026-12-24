@@ -126,7 +126,7 @@ pub fn compiler_libraries(prefix: &Prefix) -> Result<(), BrewError> {
         crate::fs::remove_any(&cache).map_err(failed("remove", &cache))?;
         let ldconfig = prefix.opt("glibc").join("sbin/ldconfig");
         // As with Homebrew, not an error: programs also have the path of what they use.
-        match start(|| Command::new(&ldconfig).stdin(Stdio::null()).output()) {
+        match start(|| ferro_platform::output(Command::new(&ldconfig).stdin(Stdio::null()))) {
             Ok(output) if output.status.success() => {}
             Ok(output) => tracing::warn!(
                 "{} failed: {}",

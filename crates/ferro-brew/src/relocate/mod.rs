@@ -298,11 +298,12 @@ fn file(path: &Path, name: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<
                 .map_err(failed("sign", path))
         };
         allow(mode | 0o200)?;
-        let output = std::process::Command::new("/usr/bin/codesign")
+        let mut codesign = std::process::Command::new("/usr/bin/codesign");
+        codesign
             .args(["--sign", "-", "--force"])
             .arg("--preserve-metadata=entitlements,requirements,flags,runtime")
-            .arg(path)
-            .output()
+            .arg(path);
+        let output = ferro_platform::output(&mut codesign)
             .map_err(|e| refused(format!("cannot sign it: {e}")))?;
         allow(mode)?;
         if !output.status.success() {
