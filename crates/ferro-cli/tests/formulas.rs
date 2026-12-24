@@ -237,3 +237,21 @@ fn bump_goes_on_after_a_file_it_cannot_read() {
     let (code, said, _) = world.ferro(&args);
     assert!(code == 0 && said.contains("1.0.0 already"), "{said}");
 }
+
+#[test]
+fn verify_run_does_not_say_all_is_well_of_what_it_did_not_run() {
+    let world = World::new();
+    world.publish("good", &["good"]);
+    world.publish("changed", &["changed"]);
+    assert_eq!(world.ferro(&["install", "--yes", "good", "changed"]).0, 0);
+    let program = world.home().join("packages/changed/1.0.0/bin/changed");
+    std::fs::write(&program, "#!/bin/sh\necho something else\n").unwrap();
+    let (code, said, _) = world.run(&["verify", "--run"]);
+    assert_eq!(code, 1, "{said}");
+    assert!(
+        said.contains("✗ changed 1.0.0\n    not run: it is no longer"),
+        "{said}"
+    );
+    let last = said.trim_end().lines().last().unwrap();
+    assert!(last.ends_with("1 package to look at."), "{last}");
+}

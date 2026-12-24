@@ -57,6 +57,8 @@ pub struct PackageTests {
     pub programs: usize,
     /// Its programs that are made for another system or processor.
     pub foreign: Vec<String>,
+    /// It was not run because it is no longer what was installed.
+    pub changed: bool,
     /// Why nothing was run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_run: Option<String>,
@@ -64,7 +66,7 @@ pub struct PackageTests {
 
 impl PackageTests {
     pub fn passed(&self) -> bool {
-        self.foreign.is_empty() && self.tests.iter().all(|t| t.problem.is_none())
+        !self.changed && self.foreign.is_empty() && self.tests.iter().all(|t| t.problem.is_none())
     }
 }
 
@@ -253,6 +255,7 @@ fn test_installed(
         ..PackageTests::default()
     };
     if changed {
+        tests.changed = true;
         tests.not_run = Some("it is no longer what was installed: nothing of it is run".to_owned());
         return tests;
     }

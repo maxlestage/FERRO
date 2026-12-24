@@ -1263,7 +1263,8 @@ none of them. The programs are those of others, so they run as
 [`formula check --run`](#is-a-registry-ready-to-be-published) does: isolated, with only the
 packages of FERRO and the directories of the system in the `PATH`. A command that fails, that
 is not one of the package, or a program for another processor gives the exit code `1`. A
-package whose files were changed, or that is in quarantine, is not run.
+package whose files were changed, or that is in quarantine, is not run, and counts as one to
+look at.
 
 ## `ferro sbom [package]... [--format spdx|cyclonedx] [--output <file>]`
 

@@ -680,7 +680,7 @@ fn the_commands_of_installed_packages_are_run() {
     assert_eq!(problem, Some("it ended with code 1: oops"));
     assert!(!of("second").passed() && of("third").not_run.is_some());
     // What was changed since is not run.
-    assert!(of("touched").tests.is_empty());
+    assert!(of("touched").tests.is_empty() && !of("touched").passed());
     assert!(
         of("touched")
             .not_run
