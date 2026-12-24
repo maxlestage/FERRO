@@ -322,8 +322,12 @@ impl Ferro {
         if let Some(reason) = self.policy_refusal(claimed, formula, build)? {
             return Ok(Some(reason));
         }
-        let Some(reason) = self.policy_refusal("file", formula, build)? else {
-            return Ok(None);
+        let reason = match self.policy_refusal("file", formula, build)? {
+            Some(reason) => reason,
+            None if self.config.security.require_signatures => {
+                "security.require_signatures is on, and no registry signs it".to_owned()
+            }
+            None => return Ok(None),
         };
         if claimed == "file" {
             return Ok(Some(reason));

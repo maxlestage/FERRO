@@ -937,7 +937,7 @@ a registry that is signed, with its keys. Otherwise:
    registry the [policy](#ferro-policy-show--test---file-f--apply-file---force--clear)
    refuses, is refused;
 2. then it counts as a formula file. A policy that has `require_signed_registry`, or a list of
-   registries without `file`, refuses it;
+   registries without `file`, refuses it, and so does `security.require_signatures`;
 3. if neither refuses, it is installed, recorded as `file`, and FERRO says why (`notes` with
    `--json`).
 
@@ -1944,7 +1944,7 @@ ferro config path
 | `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |
 | `build.sandbox` | `required` | Isolate builds: `required` (or do not build), `auto` (when the system can), `off` |
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
-| `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
+| `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`), and refuse what a bundle holds that [no registry here vouches for](#where-a-formula-of-a-bundle-comes-from) |
 | `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
 | `security.advisories` | `https://api.osv.dev` | The service `ferro audit --vulnerabilities` asks, HTTPS only. Once it is changed, a FERRO that does not know it (before 0.44) refuses `config.toml` |
 | `homebrew.enabled` | `true` | Install the packages of [Homebrew](../homebrew/README.md) too |
