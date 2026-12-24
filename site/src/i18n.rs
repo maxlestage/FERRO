@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 44],
+    pub history_list: [(&'static str, &'static str); 45],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -975,7 +975,7 @@ pub const EN: Texts = Texts {
         (
             "41 · Package health",
             "First part done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. The projects of the official packages come next.",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day. Projects that are archived or gone come next.",
         ),
     ],
     platforms: Head {
@@ -1145,6 +1145,10 @@ pub const EN: Texts = Texts {
         (
             "0.46",
             "Packages on their way out: what Homebrew deprecates, disables or no longer publishes is told by info, search, install, outdated, upgrade, update and doctor.",
+        ),
+        (
+            "0.47",
+            "The latest release of each project: ferro info gives it with its day, for the packages of a registry that has asked their projects. ferro formula bump --health asks them, and tells whoever looks after the registry which ones are archived, moved or gone.",
         ),
     ],
     faq: Head {
@@ -2372,7 +2376,7 @@ pub const FR: Texts = Texts {
         (
             "41 · Santé des paquets",
             "Première partie faite",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. Les projets des paquets officiels viendront ensuite.",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour. Les projets archivés ou disparus viendront ensuite.",
         ),
     ],
     platforms: Head {
@@ -2551,6 +2555,10 @@ pub const FR: Texts = Texts {
         (
             "0.46",
             "Les paquets sur le départ : ce que Homebrew déprécie, désactive ou ne publie plus est dit par info, search, install, outdated, upgrade, update et doctor.",
+        ),
+        (
+            "0.47",
+            "La dernière version de chaque projet : ferro info la donne avec son jour, pour les paquets d'un registre qui a interrogé leurs projets. ferro formula bump --health les interroge, et dit à qui s'occupe du registre lesquels sont archivés, déplacés ou introuvables.",
         ),
     ],
     faq: Head {
@@ -3771,7 +3779,7 @@ pub const ES: Texts = Texts {
         (
             "41 · Salud de los paquetes",
             "Primera parte hecha",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. Los proyectos de los paquetes oficiales vendrán después.",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día. Los proyectos archivados o desaparecidos vendrán después.",
         ),
     ],
     platforms: Head {
@@ -3947,6 +3955,10 @@ pub const ES: Texts = Texts {
         (
             "0.46",
             "Los paquetes que van a desaparecer: lo que Homebrew declara obsoleto, desactiva o deja de publicar lo dicen info, search, install, outdated, upgrade, update y doctor.",
+        ),
+        (
+            "0.47",
+            "La última versión de cada proyecto: ferro info la da con su día, para los paquetes de un registro que ha preguntado a sus proyectos. ferro formula bump --health les pregunta, y dice a quien cuida del registro cuáles están archivados, se han movido o ya no se encuentran.",
         ),
     ],
     faq: Head {

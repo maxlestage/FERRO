@@ -324,7 +324,8 @@ FERRO asks you to choose: `ferro install community/tool`.
 [delegates](#delegations) packages is used without the formulas that are in the directory of
 another package, and `ferro formula check` refuses them; in the other registries they are
 used, and `check` points them out. Files in other places than
-`formulas/<package>/<file>.toml` and `formulas/<package>/<version>.withdrawn` are not read.
+`formulas/<package>/<file>.toml`, `formulas/<package>/<version>.withdrawn` and
+`formulas/projects.health` are not read.
 
 Before you publish it, one command says whether it can be:
 
@@ -339,6 +340,7 @@ ferro formula new tool --output my-registry/formulas/tool/tool.toml   # then fil
 ferro formula check my-registry --run            # can it be published?
 ferro tap sign my-registry --key signing.key     # once `ferro key generate signing.key` made the key
 ferro formula bump my-registry --run             # new releases: then check, and sign again
+ferro formula bump my-registry --health          # what the projects say of themselves: then sign again
 ferro tap withdraw my-registry tool@1.1.0 --severity dangerous --instead 1.1.1 --reason "…"   # then sign again
 ```
 
@@ -410,6 +412,35 @@ FERRO 0.44 and earlier do not read these files, and say nothing of them: for the
 is gone, without a reason. In the official catalog, FERRO 0.40.1 to 0.43 can even install it
 still: when all that the catalog has left of the package needs a newer FERRO, they use the
 formula they embed, which may be the withdrawn one.
+
+## What the projects say
+
+`ferro formula bump --health` writes `formulas/projects.health`
+([what it does](../commands/README.md#what-the-projects-say-of-themselves)), one line for each
+package:
+
+```toml
+schema = 1
+checked = "2026-12-28"     # the day the projects were asked
+
+[packages]
+"go" = { repository = "https://go.googlesource.com/go", latest = "1.27.5", released = "2026-12-08", by = "file" }
+"mkcert" = { repository = "https://github.com/FiloSottile/mkcert", latest = "1.4.4", released = "2022-04-26" }
+"tool" = { repository = "https://github.com/acme/tool", archived = ["2026-12-07", "2026-12-14", "2026-12-28"], instead = "other" }
+```
+
+| Key | |
+|---|---|
+| `repository` | The `package.repository` of the formula when it was asked. Once the formula has another one, the line says nothing any more |
+| `latest`, `released` | The latest release, and its day. `by = "file"`: the day of its file, where the vendor gives no other |
+| `archived`, `missing` | The days it was seen archived, or was not found: the first ones, at most three |
+| `checked` | When this project did not answer the last time, the day it did |
+| `instead` | Written by hand, and kept: another package to use, of this registry or of Homebrew (`homebrew/other`) |
+
+It is optional, and signed with the rest of the registry. When it cannot be read, nothing is said
+of any project, `ferro tap info` gives the reason, `ferro formula check` refuses it, and every
+formula is there all the same. Fields that are not known are ignored. A registry speaks of its own
+packages only. FERRO 0.45 and earlier do not read it, and use the registry as before.
 
 ## Signed registries
 

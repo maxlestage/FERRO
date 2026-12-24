@@ -202,6 +202,21 @@ precompiled or built from source. The versions of it that its registry
 [withdrew](#withdrawn-versions) are listed, with the reason. For Homebrew's, the row
 `State` says that it is [on its way out](#when-a-package-is-on-its-way-out).
 
+When the registry of a package [asked its project](#what-the-projects-say-of-themselves), the row
+`Last release` gives the latest one, and when it was published:
+
+```
+Last release:  1.4.4 on 2022-04-26, the latest of github.com/FiloSottile/mkcert on 2026-12-28
+Last release:  1.27.5 on 2026-12-08 (the day of its file), the latest of go.dev on 2026-12-28
+```
+
+The last day is the one the project was asked: it may have published another version since. When
+the newest version of the registry is another one, the row ends with it (`; the registry has
+1.4.3`). An old release is no fault: a finished tool has no reason to change. `info` asks nobody,
+and there is no such row when the registry does not know. In JSON, `release` holds `version`,
+`on`, `by` (`release`, or `file` when the day is that of its file), `from` and `checked`; it is
+left out when it is not known.
+
 ## `ferro search [query]`
 
 Searches every registry: the name first (exact, then starting with the query, then
@@ -1737,8 +1752,9 @@ What is not said, and why:
 
 - the age of a package, or that a project is abandoned: a finished tool has no reason to
   change, and only what is published counts;
-- the state of the projects of FERRO's own packages: it is not known yet. A version that
-  a registry takes back is [withdrawn](#withdrawn-versions);
+- that the project of a package of FERRO's registries is archived or gone: only those who look
+  after the registry are [told](#what-the-projects-say-of-themselves), for now. `ferro info` gives
+  its latest release. A version that a registry takes back is [withdrawn](#withdrawn-versions);
 - anything, among what is installed, of what comes from another tap or from a file, which
   this catalog does not have, nor of a Homebrew that FERRO [does not take care
   of](../homebrew/README.md). `info` and `search` describe the package of Homebrew's catalog,
@@ -1904,6 +1920,7 @@ ferro formula new <name> [--version 1.0.0] [-o file]   # <name>.toml by default
 ferro formula digest <file or https://…>               # the SHA-256 to write in it
 ferro formula check <file or directory>...             # exit code 1 if one is invalid
 ferro formula bump <file or directory>...              # the latest release of each
+ferro formula bump --health <registry>                 # what their projects say of themselves
 ```
 
 `new` writes a formula with every section, marked `REPLACE` where it must be filled
@@ -1938,7 +1955,7 @@ is one. Each level does what the one before does:
 
 | | What is checked |
 |---|---|
-| `ferro formula check <directory>` | The text: every formula and every [withdrawal](#withdrawn-versions), its place, two files for one version, what `ferro tap sign` would refuse. Nothing is downloaded |
+| `ferro formula check <directory>` | The text: every formula and every [withdrawal](#withdrawn-versions), its place, two files for one version, [what the projects say](#what-the-projects-say-of-themselves), what `ferro tap sign` would refuse. Nothing is downloaded |
 | `--deep` | What the formulas give, for the four platforms, whatever yours is: each artifact downloaded, its SHA-256, the commands it must hold and the processor they are made for, the build attestation |
 | `--run` | Each formula installed for your platform in a home of its own, thrown away at the end, then its `[test]` commands. What has no binary for your platform is "not run", unless `--build` builds it from source; that is no problem, and the reason is given |
 
@@ -2012,8 +2029,51 @@ ferro formula bump tool.toml --version 1.4.0   # one formula, one version
   does, before it is written, `--with` included. One that fails leaves its file as it was.
 - A file that cannot be read is said, and does not stop the others; the exit code is then `1`.
 
-The CI runs it on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
-the packages that changed are installed and run, then committed to `dev`, whose CI
+### What the projects say of themselves
+
+```sh
+ferro formula bump --health my-registry
+```
+
+No formula changes. The project of each package of the registry is asked when its latest release
+was published, whether it is archived, whether it answers under another name, and whether it is
+still there. The answers are written in `my-registry/formulas/projects.health`
+([what it holds](../formulas/README.md#what-the-projects-say)), for `ferro info`; it is signed with
+the registry.
+
+```
+✓ go           1.27.5 on 2026-12-08 (the day of its file)
+! gone         its repository is not found (404, seen on 1 day: sure from the 3rd, 14 days after the first)
+· helm         not known this time: https://get.helm.sh/helm-latest-version answered 429
+✓ mkcert       1.4.4 on 2022-04-26
+✓ tool         1.1.0 on 2024-03-02
+! tool         its repository is archived (since 2026-12-07)
+✓ vale         3.20.0 on 2026-12-01
+! vale         its repository answers as github.com/vale-cli/vale: correct `repository` in its formula
+5 projects answered of 6. formulas/projects.health written: sign the registry again (`ferro tap sign`)
+```
+
+- GitHub and GitLab are asked, and the vendors that `bump` knows for the releases of theirs. A
+  package whose repository is elsewhere is `not asked`. The day is that of the release, or,
+  for `go.dev`, `dl.k8s.io`, `get.helm.sh` and `download.docker.com`, that of its file there.
+- `archived` and `not found` are sure once seen on three days, the last at least 14 days after the
+  first: run it every week. One good answer clears them. What did not answer, refused, or asked to
+  wait says nothing: what was known stays, with its day.
+- More than three repositories not found for the first time together: the service is the likelier
+  cause, and none is written down.
+- Nothing is written when nothing changed, except once in three weeks, for the day.
+- What a project says goes to those who look after the registry. Users see its latest release
+  only. A private repository answers as one that is not there.
+- The exit code is `1` only when the file, or the registry, cannot be read or written.
+
+GitHub answers about 60 requests an hour to who gives no name: enough for 30 packages. With a
+token in `GITHUB_TOKEN`, many more. FERRO sends it to `https://api.github.com/` alone, never after
+a redirection to another host, and writes it nowhere; it needs no right at all for public
+repositories.
+
+The CI runs both on the official registry every Monday ([`catalog.yml`](../../.github/workflows/catalog.yml)):
+the projects are asked, then
+the packages that changed are installed and run, and all is committed to `dev`, whose CI
 tests the four platforms before the new catalog reaches `master` and is published for
 [`ferro update`](#the-official-catalog).
 

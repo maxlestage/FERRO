@@ -82,7 +82,7 @@ Installing ripgrep...
 | **Habla JSON** | `--json` en cada comando; `completions` para bash, zsh, fish, elvish y PowerShell |
 | **Tiene una interfaz** | `ui`: paquetes instalados y disponibles, actualizaciones y servicios, en la terminal |
 | **Ejecuta servicios** | `services start`, `stop`, `list`: paquetes en segundo plano, mediante systemd (Linux) o launchd (macOS), para el usuario |
-| **Ayuda a escribir fórmulas** | `formula new`, `formula digest`; `formula check --run` dice si un registro se puede publicar: archivos, SHA-256, comandos y procesador comprobados para las cuatro plataformas, comandos de prueba ejecutados aislados; `formula bump` actualiza una carpeta entera; `tap withdraw` retira una versión defectuosa o peligrosa, y dice a quienes la tienen qué comando ejecutar |
+| **Ayuda a escribir fórmulas** | `formula new`, `formula digest`; `formula check --run` dice si un registro se puede publicar: archivos, SHA-256, comandos y procesador comprobados para las cuatro plataformas, comandos de prueba ejecutados aislados; `formula bump` actualiza una carpeta entera y, con `--health`, pregunta a cada proyecto su última versión, y si está archivado o ya no se encuentra; `tap withdraw` retira una versión defectuosa o peligrosa, y dice a quienes la tienen qué comando ejecutar |
 
 Plataformas: macOS (Apple Silicon e Intel) y Linux (x86_64 y ARM64).
 

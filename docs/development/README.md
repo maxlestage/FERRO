@@ -184,12 +184,23 @@ commands and audits the installation.
 
 ### What the projects say of themselves
 
-[`scripts/projects-probe.sh`](../../scripts/projects-probe.sh) asks GitHub and GitLab about the
-project of each official package: archived by its authors, moved, not found, and its latest
-release. It only prints. The workflow
-[`projects.yml`](../../.github/workflows/projects.yml) runs it when it is started by hand, with
-the token of the workflow, which can only read. A project that moved has its `repository` to be
-corrected in its formula: `ferro formula bump` follows the redirection without a word.
+Every Monday, [`catalog.yml`](../../.github/workflows/catalog.yml) runs
+[`ferro formula bump --health`](../commands/README.md#what-the-projects-say-of-themselves) on the
+official registry, before anything runs a program of others, with the token of the workflow. What
+the projects answer goes to `dev` in `registry/official/formulas/projects.health`, which the
+published catalog and the binaries take with the formulas. The run has a warning for each project
+that is archived, moved or not found:
+
+- moved: check that it is the same project, then correct `repository` in its formula. `ferro
+  formula bump` follows the redirection without a word, whoever has the address now;
+- archived or gone: nobody but the maintainer is told. Look for another source, or for a package
+  to advise (`instead`, in the file).
+
+Everything works without the file: nothing is said of the projects then.
+
+[`scripts/projects-probe.sh`](../../scripts/projects-probe.sh) asks GitHub and GitLab the same and
+only prints. [`projects.yml`](../../.github/workflows/projects.yml) runs it when it is started by
+hand, with a token that can only read.
 
 ### Withdrawing an official version
 
@@ -478,7 +489,7 @@ order, and what is there already is built upon, not made again:
 | 38. Reproducible builds (0.44) | The same formula built twice and compared, file by file; the toolchain written down; differences explained | Isolated builds, verified sources, attestations | Done: [`ferro reproduce`](../commands/README.md#ferro-reproduce-package), [the same conditions for every build](../formulas/README.md#the-same-conditions-for-every-build), [measured](#reproducible-builds) on Linux; not on a Mac yet |
 | 39. SBOM (0.44) | What is installed, as SPDX and CycloneDX | The licence, version, source and SHA-256 of each package | **Done**: `ferro sbom` writes FERRO's packages, those of Homebrew and its applications, or those named with all they need, as SPDX 2.3 or CycloneDX 1.6: address downloaded and SHA-256 checked, licence declared, purl, the dependencies of `ferro graph`, and the sources and patches Homebrew compiled each from. What is not known, or not complete, is said to be; neither the login nor the name of the machine; the same state gives the same file (`SOURCE_DATE_EPOCH`). Accepted by the official schemas, the tools of both projects, syft and osv-scanner |
 | 40. Registry platform (0.45) | Several maintainers, publication and validation of formulas made automatic, history, replication | Signed registries, private or not, delegated keys, `ferro formula check` and `bump` | **Done** for one maintainer: `ferro update` also refreshes [the official catalog](../commands/README.md#the-official-catalog), signed by the CI, so that a formula no longer waits for a version of FERRO, and says what changed in every registry; a registry can [withdraw a version](../commands/README.md#withdrawn-versions), which is then refused and told to those who have it, with the command to run; an installed package [stays with its registry](../commands/README.md#a-package-stays-with-its-registry); [`ferro formula check`](../commands/README.md#is-a-registry-ready-to-be-published) says whether a whole registry can be published, artifacts and test commands included, `formula bump --run` writes only what passes them, and `verify --run` runs those of what is installed. To do: several maintainers for the official registry, with a number of them who must agree before anything is published; a published history of what each one changed; its replication on other servers. They wait for a second maintainer: with one, they would protect from nothing. The keys and their number (`--threshold`, `tap delegate`, `tap sign --add`) are there for any registry |
-| 41. Package health (0.46) | Packages without a release for long, deprecated, or whose source is gone | Homebrew's deprecations | First part done (0.46): what Homebrew deprecates, disables or no longer publishes is [told](../commands/README.md#when-a-package-is-on-its-way-out) before an installation (`info`, `search`, `install`) and after it (`outdated`, `upgrade`, `update`, `doctor`, `graph`), with its last day, what replaces it and the state of that one, from the signed catalog already there. Nothing is removed because of it, and no age makes a package suspect. Then: the last release of the projects of the official packages, and those whose source is archived or gone, gathered by the CI |
+| 41. Package health (0.46) | Packages without a release for long, deprecated, or whose source is gone | Homebrew's deprecations | First part done (0.46): what Homebrew deprecates, disables or no longer publishes is [told](../commands/README.md#when-a-package-is-on-its-way-out) before an installation (`info`, `search`, `install`) and after it (`outdated`, `upgrade`, `update`, `doctor`, `graph`), with its last day, what replaces it and the state of that one, from the signed catalog already there. Nothing is removed because of it, and no age makes a package suspect. The CI asks the project of each official package every Monday ([`formula bump --health`](../commands/README.md#what-the-projects-say-of-themselves)): `ferro info` gives its latest release and the day of it. Then: telling users whose source is archived or gone, which only the maintainer is told so far |
 | 42. FERRO Desktop | A graphical application, in Rust like the rest | `ferro ui`, in the terminal | To do |
 | 43. Central policies | The same policy for many machines, from one place | `ferro policy`, signed registries | To do |
 
