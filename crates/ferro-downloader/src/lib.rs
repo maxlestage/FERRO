@@ -8,6 +8,8 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
@@ -37,7 +39,36 @@ pub enum DownloadError {
     TooLarge { url: String, limit: usize },
     #[error("cannot start the downloader: {0}")]
     Setup(String),
+    /// As asked by its [`Stop`]. What was received stays, for the next time.
+    #[error("the download was stopped")]
+    Stopped,
 }
+
+/// Asks for what is going on to stop at the next moment where nothing is left half done:
+/// between two packages, or in the middle of a download. All its clones are the same
+/// request, which is never taken back.
+#[derive(Clone, Debug, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub fn ask(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn asked(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// A flag that something else raises, a signal for instance.
+impl From<Arc<AtomicBool>> for Stop {
+    fn from(flag: Arc<AtomicBool>) -> Stop {
+        Stop(flag)
+    }
+}
+
+/// How long a download may take to see that it is to stop, when nothing comes.
+const LOOK: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Options {
@@ -74,6 +105,9 @@ pub struct Ask<'a> {
     pub etag: Option<&'a str>,
     /// Accept a file compressed for the way: `compressed` says if it was.
     pub gzip: bool,
+    /// The destination is named after what the file holds: what was received of it is
+    /// continued.
+    pub resume: bool,
     /// What else to say (`User-Agent`, `Referer`), by name.
     pub headers: &'a [(&'a str, String)],
     /// The most bytes the file may have: no more is written, and it is refused.
@@ -90,6 +124,7 @@ impl std::fmt::Debug for Ask<'_> {
             .field("accept", &self.accept)
             .field("etag", &self.etag)
             .field("gzip", &self.gzip)
+            .field("resume", &self.resume)
             .field("headers", &self.headers)
             .field("limit", &self.limit)
             .field("token", &self.token.map(|_| "…"))
@@ -133,6 +168,8 @@ fn public_token(url: &str) -> Option<&'static str> {
 enum Failure {
     Retry(DownloadError),
     Fatal(DownloadError),
+    /// Not a failure of the file: what was received of it stays.
+    Stopped,
 }
 
 #[derive(Debug)]
@@ -144,6 +181,7 @@ pub struct Downloader {
     retries: u32,
     /// The pause before the second attempt; doubled before each of the next ones.
     backoff: Duration,
+    stop: Stop,
 }
 
 impl Downloader {
@@ -181,6 +219,7 @@ impl Downloader {
             runtime,
             retries: options.retries,
             backoff: Duration::from_millis(500),
+            stop: Stop::default(),
         })
     }
 
@@ -188,6 +227,17 @@ impl Downloader {
     pub fn with_backoff(mut self, backoff: Duration) -> Self {
         self.backoff = backoff;
         self
+    }
+
+    /// Stops its downloads when `stop` asks for it.
+    pub fn with_stop(mut self, stop: Stop) -> Self {
+        self.stop = stop;
+        self
+    }
+
+    /// Whether it was asked to stop.
+    pub fn is_stopped(&self) -> bool {
+        self.stop.asked()
     }
 
     /// The address `url` leads to once its redirections are followed (a GitHub
@@ -303,7 +353,7 @@ impl Downloader {
     ) -> Result<Answer, DownloadError> {
         check_url(url)?;
         let part = part_path(destination);
-        if *ask != Ask::default() {
+        if *ask != Ask::default() && !ask.resume {
             // What was received of another document, or of another form of this one,
             // cannot be continued.
             let _ = fs::remove_file(&part);
@@ -328,10 +378,15 @@ impl Downloader {
                     // resumes from it.
                     return Err(error);
                 }
+                Err(Failure::Stopped) => return Err(DownloadError::Stopped),
                 Err(Failure::Retry(error)) => {
                     attempt += 1;
                     tracing::warn!(%url, attempt, "download failed, trying again: {error}");
-                    std::thread::sleep(self.backoff * 2u32.pow(attempt - 1));
+                    let pause = self.backoff * 2u32.pow(attempt - 1);
+                    let waited = async { self.unless_stopped(tokio::time::sleep(pause)).await };
+                    if self.runtime.block_on(waited).is_err() {
+                        return Err(DownloadError::Stopped);
+                    }
                 }
             }
         };
@@ -355,6 +410,19 @@ impl Downloader {
             from: said.from,
             disposition: said.disposition,
         })
+    }
+
+    /// What `work` gives, unless this is to stop before: also while a server says nothing.
+    async fn unless_stopped<T>(&self, work: impl Future<Output = T>) -> Result<T, Failure> {
+        let mut work = std::pin::pin!(work);
+        loop {
+            if self.stop.asked() {
+                return Err(Failure::Stopped);
+            }
+            if let Ok(done) = tokio::time::timeout(LOOK, work.as_mut()).await {
+                return Ok(done);
+            }
+        }
     }
 
     /// One request: continues the `.part` file when there is one. Returns what its
@@ -392,7 +460,8 @@ impl Downloader {
         if let Some(token) = ask.token {
             request = request.bearer_auth(token);
         }
-        let mut response = request.send().await.map_err(network)?;
+        let answer = self.unless_stopped(request.send()).await?;
+        let mut response = answer.map_err(network)?;
         let status = response.status();
         let header = |name| {
             let value = response.headers().get(name)?;
@@ -441,7 +510,11 @@ impl Downloader {
         };
         within(total.unwrap_or(0))?;
         progress(received, total);
-        while let Some(chunk) = response.chunk().await.map_err(network)? {
+        while let Some(chunk) = self
+            .unless_stopped(response.chunk())
+            .await?
+            .map_err(network)?
+        {
             within(received + chunk.len() as u64)?;
             file.write_all(&chunk).map_err(write)?;
             received += chunk.len() as u64;
@@ -525,6 +598,7 @@ async fn post(
         match once().await {
             Ok(answer) => return Ok(answer),
             Err(Failure::Fatal(error)) => return Err(error),
+            Err(Failure::Stopped) => return Err(DownloadError::Stopped),
             Err(Failure::Retry(error)) if attempt >= retries => return Err(error),
             Err(Failure::Retry(error)) => {
                 attempt += 1;
@@ -763,6 +837,104 @@ mod tests {
             server.ranges("/big").last().map(String::as_str),
             Some("bytes=1000-")
         );
+    }
+
+    /// Asks to stop once `path` was asked for `times` times.
+    fn stop_at(server: &TestServer, path: &str, times: usize, stop: &Stop) {
+        while server.hits(path) < times {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stop.ask();
+    }
+
+    #[test]
+    fn a_download_that_is_stopped_keeps_what_it_has() {
+        let (server, dir) = (TestServer::start(), TempDir::new("stop"));
+        let url = server.serve("/tool.tar.gz", body());
+        let destination = dir.path().join("tool.tar.gz");
+        let stop = Stop::default();
+        // The server sends a part, then nothing more.
+        server.hold_after("/tool.tar.gz", 300_000);
+        let mut last = 0;
+        let error = downloader(3)
+            .with_stop(stop.clone())
+            .download(&url, &destination, &mut |received, _| {
+                last = received;
+                if received == 300_000 {
+                    stop.ask();
+                }
+            })
+            .unwrap_err();
+        assert!(matches!(error, DownloadError::Stopped), "{error}");
+        let part = part_path(&destination);
+        assert_eq!((last, server.hits("/tool.tar.gz")), (300_000, 1));
+        assert_eq!(fs::read(&part).unwrap(), body()[..300_000]);
+        // The next one asks for the rest only.
+        server.release("/tool.tar.gz");
+        let done = downloader(0)
+            .download(&url, &destination, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(done.sha256.as_str(), sha256(&body()));
+        assert_eq!(server.ranges("/tool.tar.gz"), ["bytes=300000-"]);
+        assert!(destination.exists() && !part.exists());
+        // One that is asked to stop before it begins asks for nothing.
+        let again = downloader(0).with_stop(stop);
+        let again = again.download(&url, &destination, &mut |_, _| {});
+        assert!(matches!(again, Err(DownloadError::Stopped)));
+        assert_eq!(server.hits("/tool.tar.gz"), 2);
+    }
+
+    #[test]
+    fn it_stops_while_a_server_says_nothing_and_between_two_attempts() {
+        let (server, dir) = (TestServer::start(), TempDir::new("stop-wait"));
+        let destination = dir.path().join("file");
+        let minutes = Duration::from_secs(600);
+        let slow = |stop: &Stop| {
+            let timeout = minutes;
+            let options = Options {
+                timeout,
+                retries: 3,
+            };
+            let downloader = Downloader::new(options).unwrap().with_backoff(minutes);
+            downloader.with_stop(stop.clone())
+        };
+        server.serve("/silent", "content");
+        server.hold("/silent");
+        server.serve("/down", "content");
+        server.fail_first("/down", 9);
+        for path in ["/silent", "/down"] {
+            let stop = Stop::default();
+            let begun = std::time::Instant::now();
+            let stopped = std::thread::scope(|scope| {
+                scope.spawn(|| stop_at(&server, path, 1, &stop));
+                slow(&stop).download(&server.url(path), &destination, &mut |_, _| {})
+            });
+            assert!(matches!(stopped, Err(DownloadError::Stopped)), "{path}");
+            assert!(begun.elapsed() < Duration::from_secs(60), "{path}");
+            assert_eq!(server.hits(path), 1);
+        }
+    }
+
+    #[test]
+    fn what_was_received_of_a_file_named_after_its_content_is_continued() {
+        let (server, dir) = (TestServer::start(), TempDir::new("resume"));
+        let url = server.serve("/app.dmg", body());
+        let destination = dir.path().join("app.dmg");
+        let headers = [("Referer", "https://example.org".to_owned())];
+        for (resume, asked) in [(false, None), (true, Some("bytes=300000-"))] {
+            fs::write(part_path(&destination), &body()[..300_000]).unwrap();
+            let ask = Ask {
+                headers: &headers,
+                resume,
+                ..Ask::default()
+            };
+            let downloader = downloader(0);
+            downloader
+                .ask(&url, &ask, &destination, &mut |_, _| {})
+                .unwrap();
+            assert_eq!(fs::read(&destination).unwrap(), body());
+            assert_eq!(server.ranges("/app.dmg").last().map(|r| &**r), asked);
+        }
     }
 
     #[test]

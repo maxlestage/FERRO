@@ -698,7 +698,8 @@ impl<'a> Installer<'a> {
     /// digested. Their transactions, one after the other, then only have to move,
     /// link and record them. What failed here is done again by its transaction,
     /// which reports the error. Does nothing without a cache, or for fewer than two
-    /// packages. Returns how many artifacts were downloaded.
+    /// packages. Asked to stop, it says nothing of it: the caller looks before it goes
+    /// on. Returns how many artifacts were downloaded.
     pub fn prefetch(
         &self,
         packages: &[(&Formula, bool)],
@@ -738,6 +739,9 @@ impl<'a> Installer<'a> {
                 let (next, work) = (&next, &work);
                 scope.spawn(move || {
                     loop {
+                        if self.downloader.is_stopped() {
+                            break;
+                        }
                         let index = next.fetch_add(1, Ordering::Relaxed);
                         let Some((formula, url, digest, extract)) = work.get(index) else {
                             break;

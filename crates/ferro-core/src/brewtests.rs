@@ -693,3 +693,5 @@ fn a_brewfile_is_followed() {
     let needs = ferro.brew_bundle_needs(&file, true).unwrap();
     assert_eq!((needs.packages.len(), needs.gaps.len()), (0, 1));
 }
+
+mod stopping;

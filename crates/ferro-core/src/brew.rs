@@ -649,13 +649,15 @@ impl Ferro {
 
     /// Installs what a plan says. The packages are all downloaded, verified and
     /// prepared before anything changes; each is then put in place, and one that
-    /// cannot be leaves everything as it was before it.
+    /// cannot be leaves everything as it was before it. Asked to stop, it does so while
+    /// they are prepared, or before the next one.
     pub fn brew_install(
         &mut self,
         plan: &Plan,
         overwrite: bool,
         progress: &mut dyn Progress,
     ) -> Result<Vec<BrewDone>, Error> {
+        self.go_on(0, plan.steps.len())?;
         self.lock()?;
         let place = self.brew_place()?;
         let prefix = &place.prefix;
@@ -713,6 +715,8 @@ impl Ferro {
         }
         match placed {
             Ok(()) => Ok(done),
+            // They are the first ones of the plan.
+            Err(error @ Error::Stopped { .. }) => Err(error),
             Err(error) => {
                 let done = done.iter().map(|d| format!("{} {}", d.name, d.version));
                 Err(partly(done.collect(), "installed", error))
@@ -753,7 +757,13 @@ impl Ferro {
         let certificates = certificates(&plan.steps, place.tag.is_linux());
         let mut placed: Vec<Placed> = Vec::new();
         let mut failure = None;
+        let of = plan.steps.len();
         for (i, (step, staged)) in plan.steps.iter().zip(staged).enumerate() {
+            // Those before are finished below, as after a failure.
+            if let Err(stopped) = self.go_on(i, of) {
+                failure = Some(stopped);
+                break;
+            }
             let formula = &step.formula;
             progress.step(&formula.name, Step::Install);
             let action = if step.replaces.is_some() {
@@ -773,7 +783,7 @@ impl Ferro {
                     let detail = error.to_string();
                     let failed = TransactionStatus::Failed;
                     self.db.finish(id, failed, Some(&detail))?;
-                    failure = Some(error);
+                    failure = Some(self.or_stopped(error, i, of));
                     break;
                 }
             }
@@ -1046,7 +1056,8 @@ impl Ferro {
         Ok(jobs)
     }
 
-    /// Downloads, verifies and prepares the packages of a plan, several at a time.
+    /// Downloads, verifies and prepares the packages of a plan, several at a time: all of
+    /// them, or none.
     fn brew_stage(
         &self,
         place: &Place,
@@ -1075,6 +1086,7 @@ impl Ferro {
                 .collect(),
         };
         let next = AtomicUsize::new(0);
+        // One of them failed: the others are of no use.
         let stop = AtomicBool::new(false);
         let mut ready: Vec<Option<Staged>> = Vec::new();
         ready.resize_with(count, || None);
@@ -1087,7 +1099,10 @@ impl Ferro {
                 scope.spawn(move || {
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= count || stop.load(Ordering::Relaxed) {
+                        if i >= count
+                            || stop.load(Ordering::Relaxed)
+                            || workshop.downloader.is_stopped()
+                        {
                             break;
                         }
                         let tell = |step| drop(sender.send(Said::Step(i, step)));
@@ -1123,8 +1138,11 @@ impl Ferro {
             }
         });
         match failure {
-            Some(error) => Err(error),
-            None => Ok(ready.into_iter().flatten().collect()),
+            Some(error) => Err(self.or_stopped(error, 0, count)),
+            // Some may not have been begun.
+            None => self
+                .go_on(0, count)
+                .map(|()| ready.into_iter().flatten().collect()),
         }
     }
 

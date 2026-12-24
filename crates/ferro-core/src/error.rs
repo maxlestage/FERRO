@@ -27,6 +27,10 @@ pub enum Error {
         what: &'static str,
         source: Box<Error>,
     },
+    /// As it was asked to (see [`crate::Ferro::set_stop`]): `done` packages of the `of` are
+    /// in place, the first ones of the plan, and nothing of the others is.
+    #[error("stopped, as asked: {done} of {of} package{} done", if *of == 1 { "" } else { "s" })]
+    Stopped { done: usize, of: usize },
     #[error(transparent)]
     Name(#[from] ferro_model::NameError),
     #[error(transparent)]

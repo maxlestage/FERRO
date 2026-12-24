@@ -67,6 +67,8 @@ impl Ferro {
         plan: &Plan,
         progress: &mut dyn Progress,
     ) -> Result<InstalledPackage, Error> {
+        let of = plan.steps.len();
+        self.go_on(0, of)?;
         self.lock()?;
         let (step, needed) = plan.steps.split_last().ok_or(Error::NothingToRollBack)?;
         if !needed.is_empty() {
@@ -74,7 +76,11 @@ impl Ferro {
                 steps: needed.to_vec(),
                 ..Plan::default()
             };
-            self.install(&needed, progress)?;
+            self.install(&needed, progress)
+                .map_err(|error| match error {
+                    Error::Stopped { done, .. } => Error::Stopped { done, of },
+                    error => error,
+                })?;
         }
         let isolation = if step.build {
             self.build_isolation()?
@@ -102,7 +108,10 @@ impl Ferro {
             .registries
             .signer_of(&step.registry, &step.formula)
             .map(|signer| signer.to_string());
-        let attestation = self.attest(&step.formula, step.build, &downloader)?;
+        let attestation = self
+            .attest(&step.formula, step.build, &downloader)
+            .map_err(|error| self.or_stopped(error, needed.len(), of))?;
+        self.go_on(needed.len(), of)?;
         let request = Request {
             formula: &step.formula,
             registry: &step.registry,
@@ -114,7 +123,9 @@ impl Ferro {
             signed_by: signed_by.as_deref(),
             attestation: attestation.as_deref(),
         };
-        Ok(installer.install_side_by_side(&mut self.db, request, progress)?)
+        installer
+            .install_side_by_side(&mut self.db, request, progress)
+            .map_err(|error| self.or_stopped(error.into(), needed.len(), of))
     }
 
     /// The active version of a package, and the versions kept beside it.
