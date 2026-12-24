@@ -831,6 +831,15 @@ fn a_version_left_out_for_what_it_needs_is_told() {
         assert_eq!(plan.notes, std::slice::from_ref(&said));
         assert!(plan.up_to_date.is_empty(), "{:?}", plan.up_to_date);
     }
+    // A pin is reason enough.
+    ferro.db.pin("app", "1.0.0").unwrap();
+    let pinned = ferro.plan_upgrade(&[]).unwrap();
+    assert_eq!(
+        (pinned.held.len(), pinned.notes.len()),
+        (1, 0),
+        "{pinned:?}"
+    );
+    ferro.db.unpin("app").unwrap();
     let impact = ferro
         .upgrade_impact(&["app".to_owned()], &crate::CaskOptions::default())
         .unwrap();

@@ -573,6 +573,10 @@ impl Ferro {
                 continue;
             }
             let (name, chosen) = (&decision.name, &decision.version);
+            // The pin is what holds it, and is told.
+            if plan.upgrade && self.db.pinned(name)?.is_some() {
+                continue;
+            }
             if let Some((version, why)) = self.left_out(planner, name, chosen)? {
                 plan.notes
                     .push(format!("{name} {version} is left out: {why}"));
