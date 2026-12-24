@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use ferro_config::{Color, Config};
@@ -24,9 +25,16 @@ const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
 
-/// Writes on the standard output. Whoever reads it may stop before the end (`| head`,
-/// `| grep -q`): the work goes on, and that is not an error.
+/// Writes on the standard output, in the place of the line that is written again and again.
 pub fn say(text: &str) {
+    let mut line = line();
+    line.erase();
+    put(text);
+}
+
+/// Whoever reads the standard output may stop before the end (`| head`, `| grep -q`): the
+/// work goes on, and that is not an error.
+fn put(text: &str) {
     let mut out = std::io::stdout().lock();
     if let Err(error) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
         && error.kind() != std::io::ErrorKind::BrokenPipe
@@ -42,6 +50,33 @@ struct Line {
     since: Option<Instant>,
 }
 
+/// The one of the downloads. Warnings come from their threads: nothing is written on the
+/// terminal without it.
+static LINE: Mutex<Line> = Mutex::new(Line {
+    width: 0,
+    since: None,
+});
+
+fn line() -> MutexGuard<'static, Line> {
+    LINE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Standard error, where a warning takes the place of the line of the downloads.
+#[derive(Debug)]
+pub struct Warnings;
+
+impl Write for Warnings {
+    fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+        let mut line = line();
+        line.erase();
+        std::io::stderr().write(text)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stderr().flush()
+    }
+}
+
 impl Line {
     /// Writes it over the last one, at most ten times a second.
     fn write(&mut self, text: &str) {
@@ -49,18 +84,22 @@ impl Line {
         if self.since.is_some_and(|since| since.elapsed() < lately) {
             return;
         }
+        self.show(text);
+        self.since = Some(Instant::now());
+    }
+
+    fn show(&mut self, text: &str) {
         let width = text.chars().count();
         // Without escape codes: with NO_COLOR, there are none.
         let rest = " ".repeat(self.width.saturating_sub(width));
-        say(&format!("\r{text}{rest}"));
+        put(&format!("\r{text}{rest}"));
         self.width = width;
-        self.since = Some(Instant::now());
     }
 
     /// Leaves its place to another line.
     fn erase(&mut self) {
         if self.width > 0 {
-            say(&format!("\r{}\r", " ".repeat(self.width)));
+            put(&format!("\r{}\r", " ".repeat(self.width)));
         }
         *self = Line::default();
     }
@@ -102,9 +141,8 @@ pub struct Output {
     /// Packages whose artifact was downloaded ahead: their installation does not say
     /// again that it comes from the cache.
     prefetched: Vec<String>,
-    /// What several downloads have received, and of how much, and the line that says it.
+    /// What several downloads have received, and of how much.
     receiving: Vec<(String, u64, Option<u64>)>,
-    line: Line,
     stop: Stop,
     /// The JSON of a command made of several parts, kept to be printed as one.
     parts: Option<RefCell<Vec<Value>>>,
@@ -145,7 +183,7 @@ macro_rules! say {
 /// The same on standard error.
 macro_rules! complain {
     ($($text:tt)*) => {{
-        let _ = writeln!(std::io::stderr(), $($text)*);
+        let _ = Warnings.write_all((format!($($text)*) + "\n").as_bytes());
     }};
 }
 
@@ -159,7 +197,6 @@ impl Output {
             downloading: None,
             prefetched: Vec::new(),
             receiving: Vec::new(),
-            line: Line::default(),
             stop: interrupt.stop(),
             parts: None,
             interrupt,
@@ -211,7 +248,7 @@ impl Output {
         }
         // One column less: some terminals go to the next line when the last is written.
         let width = ferro_platform::columns().unwrap_or(80).min(80) - 1;
-        self.line.write(&received(&self.receiving, width));
+        line().write(&received(&self.receiving, width));
     }
 
     /// What the command does after what it is about to do.
@@ -1717,7 +1754,7 @@ impl Progress for Output {
     fn step(&mut self, package: &str, step: Step) {
         self.downloading = None;
         self.receiving.clear();
-        self.line.erase();
+        line().erase();
         let text = match step {
             Step::Download => format!("Downloading {package}..."),
             Step::Cached if self.prefetched.iter().any(|p| p == package) => return,
@@ -1751,7 +1788,7 @@ impl Progress for Output {
     }
 
     fn prefetched(&mut self, package: &str, verified: bool) {
-        self.line.erase();
+        line().erase();
         self.receiving.retain(|(name, ..)| name != package);
         if verified {
             self.prefetched.push(package.to_owned());
@@ -1774,12 +1811,18 @@ impl Progress for Output {
             return;
         }
         self.downloading = Some((package.to_owned(), tenth));
-        say(&format!(
-            "\r  {:>5.1} / {:.1} MB{}",
+        let text = format!(
+            "  {:>5.1} / {:.1} MB",
             received as f64 / 1_048_576.0,
-            total as f64 / 1_048_576.0,
-            if received >= total { "\n" } else { "" }
-        ));
+            total as f64 / 1_048_576.0
+        );
+        let mut line = line();
+        line.show(&text);
+        if received >= total {
+            // It stays.
+            put("\n");
+            *line = Line::default();
+        }
     }
 }
 

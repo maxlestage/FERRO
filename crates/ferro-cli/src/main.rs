@@ -239,7 +239,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         _ => Verbosity::Normal,
     };
     let _ = paths.ensure();
-    ferro_logging::init(Some(&paths.log_file()), verbosity);
+    ferro_logging::init(Some(&paths.log_file()), verbosity, || output::Warnings);
     if let Command::FerroSelf { command } = &cli.command {
         let ferro = Ferro::for_self_update(paths)?;
         out.configure(ferro.config());

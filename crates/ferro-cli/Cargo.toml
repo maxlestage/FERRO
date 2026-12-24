@@ -35,3 +35,5 @@ ferro-platform.workspace = true
 rusqlite.workspace = true
 ferro-testkit.workspace = true
 serde_json.workspace = true
+# What is shown on a terminal, on one that is made up.
+rustix = { workspace = true, features = ["pty"] }

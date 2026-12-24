@@ -746,6 +746,7 @@ dependencies = [
  "ferro-testkit",
  "ferro-tui",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "signal-hook",

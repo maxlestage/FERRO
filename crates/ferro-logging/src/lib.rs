@@ -2,6 +2,7 @@
 //! terminal when asked (`--verbose`).
 
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -33,11 +34,15 @@ impl Verbosity {
     }
 }
 
-/// Starts the logs: the terminal (standard error) at `verbosity`, and `log_file` with
-/// every detail when it can be opened. Does nothing the second time.
-pub fn init(log_file: Option<&Path>, verbosity: Verbosity) {
+/// Starts the logs: the terminal, as `terminal` writes to it, at `verbosity`, and `log_file`
+/// with every detail when it can be opened. Does nothing the second time.
+pub fn init<W: Write + 'static>(
+    log_file: Option<&Path>,
+    verbosity: Verbosity,
+    terminal: fn() -> W,
+) {
     let terminal = tracing_subscriber::fmt::layer()
-        .with_writer(std::io::stderr)
+        .with_writer(terminal)
         .with_target(false)
         .without_time()
         .with_filter(LevelFilter::from_level(verbosity.level()));
@@ -63,10 +68,10 @@ mod tests {
     fn logs_reach_the_file() {
         let path = std::env::temp_dir().join(format!("ferro-logging-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        init(Some(&path), Verbosity::Quiet);
+        init(Some(&path), Verbosity::Quiet, std::io::stderr);
         tracing::info!(package = "ripgrep", "installed");
         // A second call keeps the first configuration.
-        init(None, Verbosity::Verbose);
+        init(None, Verbosity::Verbose, std::io::stderr);
         let log = std::fs::read_to_string(&path).unwrap();
         assert!(
             log.contains("installed") && log.contains("ripgrep"),
