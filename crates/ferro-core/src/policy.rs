@@ -547,23 +547,47 @@ impl Ferro {
         }
     }
 
-    /// Whether a service may start, by the policy.
+    /// Why no service may start, whoever its package is from.
+    fn services_refusal(&self) -> Option<String> {
+        self.policy_unusable().or_else(|| {
+            (!self.policy.services.allow)
+                .then(|| format!("{} does not allow services", self.policy.named()))
+        })
+    }
+
+    /// Whether the policy wants the full hardening of services.
+    pub(crate) fn policy_hardens(&self) -> bool {
+        self.policy.services.hardening.as_deref() == Some("full")
+    }
+
+    pub(crate) fn policy_not_hardened(&self) -> String {
+        format!(
+            "{} requires the full hardening of services, which this system does not give",
+            self.policy.named()
+        )
+    }
+
+    /// Why the service of a package of FERRO's registries may not start, by the policy.
     pub(crate) fn policy_service_refusal(&self) -> Option<String> {
-        if let Some(unusable) = self.policy_unusable() {
-            return Some(unusable);
-        }
-        let named = self.policy.named();
-        let rules = &self.policy.services;
-        if !rules.allow {
-            return Some(format!("{named} does not allow services"));
-        }
-        if rules.hardening.as_deref() == Some("full")
-            && self.config.services.hardening != ferro_config::ServiceHardening::Full
-        {
-            return Some(format!(
-                "{named} requires the full hardening of services (`ferro config set services.hardening full`)"
-            ));
-        }
-        None
+        self.services_refusal().or_else(|| {
+            let less = self.config.services.hardening != ferro_config::ServiceHardening::Full;
+            (self.policy_hardens() && less).then(|| {
+                format!(
+                    "{} requires the full hardening of services (`ferro config set services.hardening full`)",
+                    self.policy.named()
+                )
+            })
+        })
+    }
+
+    /// The same for a package of Homebrew, whose services run as Homebrew describes them.
+    pub(crate) fn brew_service_refusal(&self) -> Option<String> {
+        self.services_refusal().or_else(|| {
+            let level = self.policy.services.hardening.as_deref()?;
+            Some(format!(
+                "{} requires the {level} hardening of services, and FERRO does not harden those of Homebrew",
+                self.policy.named()
+            ))
+        })
     }
 }

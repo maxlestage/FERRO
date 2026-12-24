@@ -21,6 +21,10 @@ pub enum ServiceError {
     NoManager(String),
     #[error("`{command}` failed: {message}")]
     Command { command: String, message: String },
+    #[error(
+        "the service of {0} is not started: this system gives services no namespace, which the full hardening needs"
+    )]
+    NotHardened(String),
     #[error("cannot {action} {path}: {source}")]
     Io {
         action: &'static str,
@@ -258,8 +262,8 @@ impl Manager {
     /// Starts a service, and at every login from now on. Starting a started service
     /// replaces its description and restarts it.
     /// Returns the hardening it runs with: the one asked for, or `Basic` where the
-    /// system cannot give more.
-    pub fn start(&self, spec: &Spec) -> Result<Hardening, ServiceError> {
+    /// system cannot give more and `least` lets it. It is not left running otherwise.
+    pub fn start(&self, spec: &Spec, least: Hardening) -> Result<Hardening, ServiceError> {
         let file = self.file(&spec.package);
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent).map_err(|e| io("create", parent, e))?;
@@ -291,6 +295,10 @@ impl Manager {
                     .unwrap_or_default();
                     if spec.hardening != Hardening::Full || status.trim() != "226" {
                         return Err(error);
+                    }
+                    if least == Hardening::Full {
+                        self.stop(&spec.package)?;
+                        return Err(ServiceError::NotHardened(spec.package.clone()));
                     }
                     let basic = Spec {
                         hardening: Hardening::Basic,

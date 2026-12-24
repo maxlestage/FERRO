@@ -272,6 +272,9 @@ impl Ferro {
             manager.stop(&keg.name)?;
             return Ok(Vec::new());
         }
+        if let Some(reason) = self.brew_service_refusal() {
+            return Err(crate::services::refused(&keg.name, &reason));
+        }
         let service =
             self.brew_service_of(&place, &keg.name)?
                 .ok_or_else(|| BrewError::Unavailable {

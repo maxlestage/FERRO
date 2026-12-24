@@ -1310,6 +1310,11 @@ impl Ferro {
                     Ok(messages) => {
                         notes.push("its service was restarted".to_owned());
                         notes.extend(messages);
+                        // The old version would run meanwhile, and the new one at the next login.
+                        notes.extend(
+                            self.brew_service_refusal()
+                                .map(|reason| crate::services::breaks(&formula.name, &reason)),
+                        );
                     }
                     Err(error) => notes.push(format!("its service was not restarted: {error}")),
                 }
