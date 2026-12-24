@@ -658,15 +658,7 @@ pub fn hits_json(packages: &[Hit], casks: &[Hit]) -> Vec<Value> {
 
 /// How to run the commands just installed, when the shell does not find them.
 fn show_path(ferro: &Ferro, done: &[BrewDone], out: &Output) -> Result<(), Error> {
-    let prefix = ferro.brew_place()?.prefix;
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let path: Vec<_> = std::env::split_paths(&path).collect();
-    let hidden = ["bin", "sbin"].into_iter().any(|name| {
-        let directory = prefix.root().join(name);
-        let mut commands = done.iter().filter(|p| p.on_request && p.linked);
-        commands.any(|p| prefix.opt(&p.name).join(name).is_dir()) && !path.contains(&directory)
-    });
-    if hidden {
+    if ferro.brew_hidden(done)? {
         out.hint(
             "To run them by their name, put `eval \"$(ferro brew shellenv)\"` in the file of \
              your shell (fish: `ferro brew shellenv fish | source`).",

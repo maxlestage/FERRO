@@ -724,6 +724,18 @@ impl Ferro {
         }
     }
 
+    /// Whether the shell does not find the commands of what was just installed.
+    pub fn brew_hidden(&self, done: &[BrewDone]) -> Result<bool, Error> {
+        let prefix = self.brew_place()?.prefix;
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path: Vec<_> = std::env::split_paths(&path).collect();
+        Ok(["bin", "sbin"].into_iter().any(|name| {
+            let directory = prefix.root().join(name);
+            let mut commands = done.iter().filter(|p| p.on_request && p.linked);
+            commands.any(|p| prefix.opt(&p.name).join(name).is_dir()) && !path.contains(&directory)
+        }))
+    }
+
     /// Puts the packages of a plan in place one after the other. One that cannot be
     /// stops there, and those before it, in `done`, are finished all the same.
     fn brew_put_all(
