@@ -514,7 +514,20 @@ impl Ferro {
             let mut verified = self.registries.verified().iter();
             registry == ferro_registry::OFFICIAL_REGISTRY || verified.any(|(v, _)| v == registry)
         };
-        (policy.security.require_signed_registry && !signed()).then(|| policy.unsigned(registry))
+        if !policy.security.require_signed_registry || signed() {
+            return None;
+        }
+        // Nobody can tell whether one that is not here is signed.
+        let gone = registry != "file"
+            && !self.registries.has(registry)
+            && self.db.tap(registry).is_ok_and(|tap| tap.is_none());
+        Some(match gone {
+            true => format!(
+                "{} requires signed registries, and `{registry}` is not here (`ferro tap add` adds it)",
+                policy.named()
+            ),
+            false => policy.unsigned(registry),
+        })
     }
 
     /// Why the policy refuses a package or an application of Homebrew, whose catalog is always

@@ -454,3 +454,31 @@ fn a_registry_placed_by_hand_is_known() {
     let said = told(&elsewhere(&world), "1.0.0");
     assert!(said.contains(why), "{said}");
 }
+
+#[test]
+fn a_signed_registry_that_is_not_here_is_not_said_to_be_unsigned() {
+    let world = World::new();
+    let company = Company::new(&world);
+    let mut ferro = world.ferro();
+    company.add(&mut ferro);
+    let bundle = claims("company", &mine(&world, "1.0.0"));
+    let mut other = elsewhere(&world);
+    let strict = "[security]\nrequire_signed_registry = true\n";
+    rule(&mut other, strict);
+    let why = "requires signed registries, and `company` is not here (`ferro tap add` adds it)";
+    refused(&other, &bundle, why);
+    // What the refusal says to do is enough.
+    company.add(&mut other);
+    assert_eq!(
+        other.plan_bundle(&bundle).unwrap().steps[0].registry,
+        "company"
+    );
+    // One that is here, and not signed.
+    let registries = world.paths().registries();
+    publish_tool(&world.server, &registries, "plain", "tool", "3.0.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    rule(&mut ferro, strict);
+    let why = "requires signed registries, and `plain` is not signed";
+    refused(&ferro, &claims("plain", &mine(&world, "3.0.0")), why);
+}
