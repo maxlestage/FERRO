@@ -1,6 +1,9 @@
 //! `ferro graph`: all that is installed, what needs what, and what stands out.
 
-use ferro_core::{CaskOptions, Error, Ferro, Graph, GraphPackage, Source, Summary, UpgradeImpact};
+use ferro_core::{
+    CaskOptions, Error, Ferro, Graph, GraphPackage, Leaving, Retirement, Source, Summary,
+    UpgradeImpact,
+};
 use serde_json::json;
 
 use crate::args::{GraphArgs, GraphFormat};
@@ -224,6 +227,43 @@ fn line(graph: &Graph, package: &GraphPackage) -> String {
     line.trim_end().to_owned()
 }
 
+/// A part of an answer, if it has something to say.
+fn part(title: &str, lines: Vec<String>, out: &Output) {
+    if !lines.is_empty() {
+        out.line("");
+        out.line(&out.paint_bold(title));
+        for line in lines {
+            out.line(&format!("  {line}"));
+        }
+    }
+}
+
+/// The part about packages on their way out: why, until when, and who needs them, called as
+/// they are here.
+fn leaving<'a>(
+    packages: impl Iterator<Item = (&'a str, &'a Retirement, Vec<String>)>,
+    out: &Output,
+) {
+    let rows = packages.map(|(called, retired, needed_by)| {
+        let mut text = retired.to_string();
+        if !needed_by.is_empty() {
+            text.push_str(&format!(" (needed by {})", few(&needed_by)));
+        }
+        (called, text)
+    });
+    let lines = columns(&rows.collect::<Vec<_>>());
+    part("On their way out", lines, out);
+}
+
+/// The same for `ferro outdated`, which has the details of what other commands count or name.
+pub fn on_their_way_out(packages: &[Leaving], out: &Output) {
+    let packages = packages.iter();
+    leaving(
+        packages.map(|p| (p.called.as_str(), &p.retired, p.needed_by.clone())),
+        out,
+    );
+}
+
 /// The parts of the summary that have something to say. `graph`: all that is installed;
 /// `shown`: the part of it that was asked for.
 fn stand_out(graph: &Graph, shown: &Graph, summary: &Summary, reverse: bool, out: &Output) {
@@ -231,15 +271,7 @@ fn stand_out(graph: &Graph, shown: &Graph, summary: &Summary, reverse: bool, out
         let names = ids.iter().map(|id| called(graph, id).to_owned());
         names.collect()
     };
-    let part = |title: &str, lines: Vec<String>| {
-        if !lines.is_empty() {
-            out.line("");
-            out.line(&out.paint_bold(title));
-            for line in lines {
-                out.line(&format!("  {line}"));
-            }
-        }
-    };
+    let part = |title: &str, lines: Vec<String>| part(title, lines, out);
     // What needs a package is above, already in full.
     if !reverse {
         let title = match summary.shared.len() {
@@ -293,15 +325,12 @@ fn stand_out(graph: &Graph, shown: &Graph, summary: &Summary, reverse: bool, out
         names.join(" → ")
     });
     part("In a circle", cycles.collect());
-    let rows = summary.retired.iter().filter_map(|needed| {
+    let retired = summary.retired.iter().filter_map(|needed| {
         let retired = graph.package(&needed.package)?.retired.as_ref()?;
-        let mut text = retired.to_string();
-        if !needed.needed_by.is_empty() {
-            text.push_str(&format!(" ({})", needed_by(&needed.needed_by)));
-        }
-        Some((called(graph, &needed.package), text))
+        let called = called(graph, &needed.package);
+        Some((called, retired, names(&needed.needed_by)))
     });
-    part("On their way out", columns(&rows.collect::<Vec<_>>()));
+    leaving(retired, out);
     let homebrew = |p: &GraphPackage| p.installed && p.source == Source::Homebrew;
     if shown.catalog.is_none() && shown.packages.iter().any(homebrew) {
         out.hint(

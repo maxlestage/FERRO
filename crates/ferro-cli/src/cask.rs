@@ -297,13 +297,14 @@ pub fn outdated_line(cask: &CaskOutdated) -> String {
 }
 
 pub fn info_json(info: &CaskInfo) -> Value {
-    json!({
+    let said = json!({
         "source": "homebrew",
         "kind": "cask",
         "cask": info.cask,
         "installed": info.installed.as_ref().map(json),
         "refusal": info.refusal,
-    })
+    });
+    brew::with_retired(said, info.retired.as_ref())
 }
 
 pub fn show_info(info: &CaskInfo, out: &Output) {
@@ -365,7 +366,9 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
         .as_ref()
         .map(|i| i.version.as_deref().unwrap_or("?"));
     row("Installed", version.unwrap_or("no"));
-    if let Some(refusal) = &info.refusal {
+    let refusal = info.refusal.as_deref();
+    row("State", &brew::state_row(info.retired.as_ref(), refusal));
+    if let Some(refusal) = refusal {
         out.warning(refusal);
     }
     if let Some(caveats) = &cask.caveats {

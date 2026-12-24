@@ -432,18 +432,7 @@ fn own(
                 out.search(&results);
             }
         }
-        Command::Outdated => {
-            let outdated = ferro.outdated()?;
-            let withdrawn = ferro.withdrawn()?;
-            let unfollowed = ferro.unfollowed()?;
-            if out.json {
-                let mut rows = withdrawn::outdated_json(&outdated, &withdrawn);
-                rows.extend(output::unfollowed_json(&unfollowed, &ferro.pins()?));
-                out.json(&rows);
-            } else {
-                withdrawn::outdated(out, &outdated, &withdrawn, &unfollowed);
-            }
-        }
+        Command::Outdated => withdrawn::own_outdated(ferro, false, out)?,
         Command::Upgrade {
             packages,
             dry_run,

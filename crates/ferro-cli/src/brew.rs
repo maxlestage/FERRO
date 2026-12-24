@@ -10,7 +10,7 @@ use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOptions,
-    CaskOutdated, Error, Ferro, ServiceAction,
+    CaskOutdated, Error, Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
 };
 use serde_json::{Value, json};
 
@@ -256,14 +256,21 @@ pub fn run(
                 out.json(&hits_json(&hits, &casks));
             } else {
                 for hit in &hits {
-                    out.line(&hit_line(hit));
+                    out.line(&match state(hit) {
+                        Some(state) => format!("{}  ({state})", hit_line(hit)),
+                        None => hit_line(hit),
+                    });
                 }
                 for hit in &casks {
-                    out.line(&format!("{}  (cask)", hit_line(hit)));
+                    out.line(&marked(hit, "cask"));
                 }
-                let hits = [hits, casks].concat();
-                if hits.is_empty() {
-                    out.hint("No package of Homebrew matches.");
+                let refused = ferro.brew_refused(query, !kind.cask, !kind.formula);
+                match refused {
+                    Some(why) => not_offered(query, &why, out),
+                    None if hits.is_empty() && casks.is_empty() => {
+                        out.hint("No package of Homebrew matches.");
+                    }
+                    None => {}
                 }
             }
         }
@@ -593,6 +600,26 @@ pub fn search(
     Ok((packages, casks))
 }
 
+/// The state of a package that still installs, but will not for long.
+fn state(hit: &Hit) -> Option<&'static str> {
+    // The others are not found.
+    hit.retired.as_ref().map(|_| "deprecated")
+}
+
+/// A result of a search, and where it is from.
+pub fn marked(hit: &Hit, from: &str) -> String {
+    match state(hit) {
+        Some(state) => format!("{}  ({from}, {state})", hit_line(hit)),
+        None => format!("{}  ({from})", hit_line(hit)),
+    }
+}
+
+/// Why the package that has exactly the name looked for is not among the results.
+pub fn not_offered(query: &str, why: &str, out: &Output) {
+    let name = query.trim().to_lowercase();
+    out.warning(&format!("{name} is not offered: {why}"));
+}
+
 pub fn hits_json(packages: &[Hit], casks: &[Hit]) -> Vec<Value> {
     let casks = casks.iter().map(|hit| {
         let mut hit = hit_json(hit);
@@ -641,7 +668,9 @@ fn uninstalled(removed: &[Installed], out: &Output) {
 
 pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Result<(), Error> {
     for (name, version) in &plan.already {
-        out.note(&format!("  {name} {version} is already installed"));
+        if !plan.over.contains(name) {
+            out.note(&format!("  {name} {version} is already installed"));
+        }
     }
     for warning in &plan.warnings {
         out.warning(warning);
@@ -1003,13 +1032,7 @@ fn each(
 
 pub fn show_outdated(outdated: &[BrewOutdated], casks: &[CaskOutdated], out: &Output) {
     if out.json {
-        let casks = casks.iter().map(|cask| {
-            let mut cask = json!(cask);
-            cask["kind"] = "cask".into();
-            cask
-        });
-        let all = outdated.iter().map(|p| json!(p)).chain(casks);
-        out.json(&all.collect::<Vec<_>>());
+        out.json(&outdated_json(outdated, casks, &[]));
         return;
     }
     for package in outdated {
@@ -1030,14 +1053,99 @@ pub fn show_outdated(outdated: &[BrewOutdated], casks: &[CaskOutdated], out: &Ou
     }
 }
 
+/// The rows of `ferro outdated --json` for Homebrew: what has a newer version, then what gets
+/// none any more. What is only deprecated has none: it would be taken for an upgrade.
+pub fn outdated_json(
+    outdated: &[BrewOutdated],
+    casks: &[CaskOutdated],
+    leaving: &[Leaving],
+) -> Vec<Value> {
+    let retired = |mut row: Value, kind: Kind| {
+        let mut leaving = leaving.iter().filter(|p| p.kind == kind);
+        if let Some(package) = leaving.find(|p| row["name"] == p.name) {
+            row["retired"] = json!(package.retired);
+        }
+        row
+    };
+    let rows = outdated.iter().map(|p| retired(json!(p), Kind::Package));
+    let casks_rows = casks.iter().map(|cask| {
+        let mut row = json!(cask);
+        row["kind"] = "cask".into();
+        retired(row, Kind::Cask)
+    });
+    let over = leaving.iter().filter(|package| {
+        package.retired.is_over()
+            && match package.kind {
+                Kind::Package => outdated.iter().all(|o| o.name != package.name),
+                Kind::Cask => casks.iter().all(|o| o.name != package.name),
+            }
+    });
+    let over = over.map(|package| {
+        let mut row = json!({
+            "name": package.name,
+            "installed": package.version,
+            "available": null,
+            "pinned": package.pinned,
+            "source": "homebrew",
+            "retired": package.retired,
+        });
+        if package.kind == Kind::Cask {
+            row["kind"] = "cask".into();
+        }
+        row
+    });
+    rows.chain(casks_rows).chain(over).collect()
+}
+
+/// `ferro upgrade`: those that get nothing newer any more, unless the plan named them.
+pub fn say_over(ferro: &Ferro, out: &Output) -> Result<(), Error> {
+    let over = ferro.over()?;
+    if !over.is_empty() {
+        let get = match over.len() {
+            1 => "1 package gets".to_owned(),
+            several => format!("{several} packages get"),
+        };
+        out.hint(&format!(
+            "{get} nothing newer from Homebrew any more: {}. `ferro outdated` says why.",
+            over.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 pub fn info_json(info: &BrewInfo) -> Value {
-    json!({
+    let said = json!({
         "source": "homebrew",
         "package": info.formula,
         "installed": info.installed.as_ref().map(package_json),
         "refusal": info.refusal,
         "needs": info.closure,
-    })
+    });
+    with_retired(said, info.retired.as_ref())
+}
+
+/// What `ferro info --json` says of a package on its way out, and the day of the catalog it
+/// is from. Nothing is added for the others.
+pub fn with_retired(mut said: Value, retired: Option<&(Retirement, String)>) -> Value {
+    if let Some((retired, catalog)) = retired {
+        said["retired"] = json!(retired);
+        said["catalog"] = json!(catalog);
+    }
+    said
+}
+
+/// The row `State` of `ferro info`: empty when there is nothing to say, or when the refusal
+/// to install it says it already.
+pub fn state_row(retired: Option<&(Retirement, String)>, refusal: Option<&str>) -> String {
+    match retired {
+        Some((retired, _))
+            if retired.state == RetiredState::Deprecated
+                || refusal.is_none_or(|refusal| !refusal.contains(&retired.because)) =>
+        {
+            retired.to_string()
+        }
+        _ => String::new(),
+    }
 }
 
 pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Error> {
@@ -1074,7 +1182,9 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
         }
         None => row("Installed", "no"),
     }
-    if let Some(refusal) = &info.refusal {
+    let refusal = info.refusal.as_deref();
+    row("State", &state_row(info.retired.as_ref(), refusal));
+    if let Some(refusal) = refusal {
         out.warning(refusal);
     }
     if let Some(caveats) = &formula.caveats {
@@ -1203,12 +1313,16 @@ pub fn service_json(service: &BrewService) -> Value {
 }
 
 pub fn hit_json(hit: &Hit) -> Value {
-    json!({
+    let mut said = json!({
         "name": hit.name,
         "version": hit.version,
         "description": hit.description,
         "source": "homebrew",
-    })
+    });
+    if let Some(retired) = &hit.retired {
+        said["retired"] = json!(retired);
+    }
+    said
 }
 
 pub fn hit_line(hit: &Hit) -> String {
@@ -1442,7 +1556,67 @@ fn show_gaps(gaps: &[BundleGap], out: &Output) {
 
 #[cfg(test)]
 mod tests {
-    use super::as_ferro;
+    use ferro_core::{BrewOutdated, CaskOutdated, Kind, Leaving, RetiredState, Retirement};
+    use serde_json::json;
+
+    use super::{as_ferro, outdated_json};
+
+    #[test]
+    fn a_package_has_one_row_of_outdated() {
+        let leaving = |name: &str, kind: Kind, state: RetiredState| Leaving {
+            name: name.into(),
+            called: name.into(),
+            version: Some("1".into()),
+            kind,
+            pinned: true,
+            retired: Retirement {
+                state,
+                since: None,
+                disabled_on: None,
+                because: "is old".into(),
+                replacement: None,
+                replacement_state: None,
+            },
+            needed_by: Vec::new(),
+        };
+        let packages = [BrewOutdated {
+            name: "tool".into(),
+            installed: "1".into(),
+            available: "2".into(),
+            pinned: false,
+        }];
+        let casks = [CaskOutdated {
+            name: "app".into(),
+            installed: "1".into(),
+            available: "2".into(),
+            pinned: false,
+        }];
+        let rows = outdated_json(
+            &packages,
+            &casks,
+            &[
+                leaving("app", Kind::Cask, RetiredState::Disabled),
+                leaving("aging", Kind::Package, RetiredState::Deprecated),
+                // Not the package of this name.
+                leaving("tool", Kind::Cask, RetiredState::Gone),
+                leaving("tool", Kind::Package, RetiredState::Disabled),
+            ],
+        );
+        let retired = |state: &str| json!({ "state": state, "because": "is old" });
+        let row = |name: &str, state: &str| {
+            json!({
+                "name": name, "installed": "1", "available": "2", "pinned": false,
+                "retired": retired(state),
+            })
+        };
+        let mut app = row("app", "disabled");
+        app["kind"] = "cask".into();
+        let gone = json!({
+            "name": "tool", "installed": "1", "available": null, "pinned": true,
+            "source": "homebrew", "kind": "cask", "retired": retired("gone"),
+        });
+        assert_eq!(rows, [row("tool", "disabled"), app, gone]);
+    }
 
     #[test]
     fn the_options_of_brew_are_commands() {

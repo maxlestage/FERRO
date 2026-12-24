@@ -340,7 +340,7 @@ impl Output {
             // What is left out was told just before.
             self.note(match plan.notes.is_empty() {
                 true => up_to_date(&plan.withdrawn, &plan.unfollowed),
-                false => "Nothing to upgrade.",
+                false => NOTHING_NEWER,
             });
         } else {
             self.summary(upgraded.len(), "upgraded");
@@ -1638,11 +1638,14 @@ pub fn info_json(info: &Info) -> serde_json::Value {
     })
 }
 
+/// When there is no newer version, and there will be none for some.
+pub const NOTHING_NEWER: &str = "Nothing to upgrade.";
+
 /// When there is no newer version.
 pub fn up_to_date(withdrawn: &[WithdrawnPackage], unfollowed: &[Unfollowed]) -> &'static str {
     match withdrawn.is_empty() && unfollowed.is_empty() {
         true => "Everything is up to date.",
-        false => "Nothing to upgrade.",
+        false => NOTHING_NEWER,
     }
 }
 

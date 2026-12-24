@@ -4,13 +4,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ferro_core::{
-    Changes, Error, KeyChange, Outdated, Unfollowed, Withdrawal, WithdrawalRequest,
-    WithdrawalSeverity, WithdrawnPackage, undo_withdrawal, withdraw_version,
+    Changes, Error, Ferro, KeyChange, Outdated, Withdrawal, WithdrawalRequest, WithdrawalSeverity,
+    WithdrawnPackage, undo_withdrawal, withdraw_version,
 };
 use ferro_model::InstalledPackage;
 use serde_json::{Value, json};
 
-use crate::output::{Output, up_to_date};
+use crate::output::{NOTHING_NEWER, Output, unfollowed_json, up_to_date};
 
 /// The most items said of a kind: `--json` has them all.
 const MOST: usize = 10;
@@ -135,14 +135,20 @@ fn stuck<'a>(
     withdrawn.iter().filter(move |w| !there(w))
 }
 
-pub fn outdated(
-    out: &Output,
-    outdated: &[Outdated],
-    withdrawn: &[WithdrawnPackage],
-    unfollowed: &[Unfollowed],
-) {
-    out.outdated(outdated);
-    for package in stuck(withdrawn, outdated) {
+/// `ferro outdated`, for FERRO's own packages. `over`: some of Homebrew's get nothing newer
+/// any more, which is told after them.
+pub fn own_outdated(ferro: &Ferro, over: bool, out: &Output) -> Result<(), Error> {
+    let outdated = ferro.outdated()?;
+    let withdrawn = ferro.withdrawn()?;
+    let unfollowed = ferro.unfollowed()?;
+    if out.json {
+        let mut rows = outdated_json(&outdated, &withdrawn);
+        rows.extend(unfollowed_json(&unfollowed, &ferro.pins()?));
+        out.json(&rows);
+        return Ok(());
+    }
+    out.outdated(&outdated);
+    for package in stuck(&withdrawn, &outdated) {
         let kept = if package.kept { "  (kept beside)" } else { "" };
         out.line(&format!(
             "{:<14} {} withdrawn{kept}",
@@ -150,10 +156,14 @@ pub fn outdated(
         ));
     }
     if outdated.is_empty() {
-        out.hint(up_to_date(withdrawn, unfollowed));
+        out.hint(match over {
+            true => NOTHING_NEWER,
+            false => up_to_date(&withdrawn, &unfollowed),
+        });
     }
-    warn(out, withdrawn);
-    out.unfollowed(unfollowed);
+    warn(out, &withdrawn);
+    out.unfollowed(&unfollowed);
+    Ok(())
 }
 
 /// Each installed version that was withdrawn: why, and what to do.
