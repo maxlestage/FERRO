@@ -171,6 +171,9 @@ pub struct Catalog {
     pub cask_migrations: BTreeMap<String, String>,
     /// Formulas and casks that could not be read, and why.
     pub problems: Vec<String>,
+    /// Their names: Homebrew publishes them all the same.
+    pub unread: BTreeSet<String>,
+    pub unread_casks: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -542,7 +545,10 @@ impl Catalog {
             };
             match read {
                 Ok(formula) => catalog.formulas.push(formula),
-                Err(problem) => catalog.problems.push(format!("{name}: {problem}")),
+                Err(problem) => {
+                    catalog.problems.push(format!("{name}: {problem}"));
+                    catalog.unread.insert(name.clone());
+                }
             }
         }
         // The names of dependencies, by their real name.
@@ -577,7 +583,10 @@ impl Catalog {
                     cask.old_tokens = former.remove(token.as_str()).unwrap_or_default();
                     self.casks.push(cask);
                 }
-                Err(problem) => self.problems.push(format!("{token}: {problem}")),
+                Err(problem) => {
+                    self.problems.push(format!("{token}: {problem}"));
+                    self.unread_casks.insert(token.clone());
+                }
             }
         }
         // Said once, not for each of them: it is not enough to do without any cask.

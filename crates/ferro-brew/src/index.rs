@@ -88,11 +88,11 @@ fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
 /// found all the same: it is only not said to be on its way out.
 fn marked<T: DeserializeOwned>(
     found: Vec<(Hit, String)>,
-    retired: impl Fn(&T) -> Result<Option<Retirement>, BrewError>,
+    retired: impl Fn(&T) -> Option<Retirement>,
 ) -> Vec<Hit> {
     let marked = found.into_iter().map(|(mut hit, data)| {
         let read = serde_json::from_str(&data).ok();
-        hit.retired = read.and_then(|read| retired(&read).ok().flatten());
+        hit.retired = read.and_then(|read| retired(&read));
         hit
     });
     marked.collect()
@@ -225,6 +225,23 @@ impl Index {
             Some(formula) => Lookup::Formula(Box::new(formula)),
             None => Lookup::Unknown,
         })
+    }
+
+    /// Whether Homebrew publishes a formula, or a cask, of this name that FERRO could not
+    /// read. Its other names lead to it too.
+    pub fn unread(&self, name: &str, cask: bool) -> Result<bool, BrewError> {
+        let table = if cask {
+            "cask_other_name"
+        } else {
+            "other_name"
+        };
+        self.db
+            .prepare_cached(&format!(
+                "SELECT EXISTS (SELECT 1 FROM {table} WHERE kind = 'unread' AND name IN
+                     (?1, (SELECT target FROM {table} WHERE name = ?1)))"
+            ))
+            .and_then(|mut s| s.query_row([name], |r| r.get(0)))
+            .map_err(|e| failed(&e))
     }
 
     /// Those named and everything they need to run, dependencies first: the order
@@ -513,6 +530,10 @@ fn fill(path: &Path, catalog: &Catalog, tag: &Tag) -> rusqlite::Result<()> {
                 other.execute([name.as_str(), kind, target])?;
             }
         }
+        // Leading nowhere: for an earlier FERRO too, they are not known.
+        for name in &catalog.unread {
+            other.execute([name.as_str(), "unread", ""])?;
+        }
         let mut cask = transaction.prepare("INSERT INTO cask VALUES (?1,?2,?3,?4,?5,?6,?7)")?;
         for c in &catalog.casks {
             let data = serde_json::to_string(c)
@@ -536,6 +557,9 @@ fn fill(path: &Path, catalog: &Catalog, tag: &Tag) -> rusqlite::Result<()> {
             for (name, target) in names {
                 other.execute([name.as_str(), kind, target])?;
             }
+        }
+        for token in &catalog.unread_casks {
+            other.execute([token.as_str(), "unread", ""])?;
         }
     }
     transaction.commit()?;

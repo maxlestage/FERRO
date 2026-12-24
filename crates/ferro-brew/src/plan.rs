@@ -520,7 +520,7 @@ impl<'a> Planner<'a> {
                 }
             });
         }
-        if let Some(retired) = leaving::formula(index, &formula, system.today)? {
+        if let Some(retired) = leaving::formula(index, &formula, system.today) {
             plan.warnings.push(format!(
                 "{} is on its way out of Homebrew: {}",
                 formula.name,

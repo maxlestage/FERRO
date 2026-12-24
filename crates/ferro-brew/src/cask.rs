@@ -1426,7 +1426,8 @@ mod tests {
             raw
         };
         let payload = json!({
-            "metadata": {"bottle_tag": "x86_64_linux"}, "formulae": {},
+            "metadata": {"bottle_tag": "x86_64_linux"},
+            "formulae": {"good": {"stable_version": "1"}, "slash": {"stable_version": "1/2"}},
             "casks": {
                 "new": cask(json!({"colour": "blue"})),
                 "other": cask(json!({"colour": "red"})),
@@ -1440,8 +1441,13 @@ mod tests {
         let tokens: Vec<&str> = catalog.casks.iter().map(|c| c.token.as_str()).collect();
         assert_eq!(tokens, ["new", "nothing", "other"]);
         assert!(get(&catalog, "nothing").incompatible && !get(&catalog, "new").incompatible);
-        assert_eq!(catalog.problems.len(), 4, "{:?}", catalog.problems);
-        assert!(catalog.problems[3].contains("`colour`"));
+        assert_eq!(catalog.problems.len(), 5, "{:?}", catalog.problems);
+        assert!(catalog.problems[4].contains("`colour`"));
+        // Homebrew publishes them all the same: their names are kept.
+        assert_eq!(catalog.formulas.len(), 1);
+        assert_eq!(catalog.unread, ["slash".to_owned()].into());
+        let unread = ["../bad", "sum", "version"].map(str::to_owned);
+        assert_eq!(catalog.unread_casks, unread.into());
     }
 
     #[test]

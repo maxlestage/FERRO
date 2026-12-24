@@ -1,5 +1,6 @@
 //! What is on its way out of Homebrew: deprecated, or disabled, according to its catalog.
-//! What is to replace it is looked at too: it may be on its way out itself.
+//! What is to replace it is looked at too: it may be on its way out itself. All this is only
+//! told: when what replaces it cannot be read, its name is told alone.
 
 use ferro_model::{ReplacementState, RetiredState, Retirement};
 
@@ -7,17 +8,13 @@ use crate::api::{BrewFormula, Retired};
 use crate::{BrewError, CaskEntry, CaskLookup, Index, Lookup};
 
 /// What Homebrew says of a package on its way out, on `today` (`2026-12-23`).
-pub fn formula(
-    index: &Index,
-    formula: &BrewFormula,
-    today: &str,
-) -> Result<Option<Retirement>, BrewError> {
+pub fn formula(index: &Index, formula: &BrewFormula, today: &str) -> Option<Retirement> {
     let (deprecated, disabled) = (formula.deprecated.clone(), formula.disabled.clone());
     looked_at(index, leaving(deprecated, disabled, today), false, today)
 }
 
 /// The same for an application.
-pub fn cask(index: &Index, cask: &CaskEntry, today: &str) -> Result<Option<Retirement>, BrewError> {
+pub fn cask(index: &Index, cask: &CaskEntry, today: &str) -> Option<Retirement> {
     let (deprecated, disabled) = (cask.deprecated.clone(), cask.disabled.clone());
     looked_at(index, leaving(deprecated, disabled, today), true, today)
 }
@@ -91,22 +88,29 @@ fn looked_at(
     retirement: Option<Retirement>,
     cask: bool,
     today: &str,
-) -> Result<Option<Retirement>, BrewError> {
-    let Some(mut retirement) = retirement else {
-        return Ok(None);
-    };
+) -> Option<Retirement> {
+    let mut retirement = retirement?;
     if let Some(name) = &retirement.replacement {
-        let (name, state) = replacement(index, name, cask, today)?;
+        let (name, state) = replacement(index, name, cask, today);
         retirement.replacement = Some(name);
         retirement.replacement_state = state;
     }
-    Ok(Some(retirement))
+    Some(retirement)
 }
 
 /// What the commands call `name`, which replaces a package, or an application (`cask`),
 /// and what is wrong with it, if anything. `homebrew/cask/<name>` and
 /// `homebrew/core/<name>` can only be one of the two.
 pub fn replacement(
+    index: &Index,
+    name: &str,
+    cask: bool,
+    today: &str,
+) -> (String, Option<ReplacementState>) {
+    looked_for(index, name, cask, today).unwrap_or_else(|_| (name.to_owned(), None))
+}
+
+fn looked_for(
     index: &Index,
     name: &str,
     cask: bool,
@@ -135,6 +139,12 @@ pub fn replacement(
             if let Some(state) = found {
                 return Ok((called(name, application), state));
             }
+        }
+    }
+    // One FERRO could not read is there, and nothing more is known of it.
+    for &application in &kinds {
+        if index.unread(name, application)? {
+            return Ok((called(name, application), None));
         }
     }
     let name = match kinds.as_slice() {
@@ -251,7 +261,9 @@ mod tests {
         let catalog = Catalog {
             formulas: formulas.to_vec(),
             casks: casks.to_vec(),
-            aliases: pairs(&[("fine", "good"), ("past", "over")]),
+            aliases: pairs(&[("fine", "good"), ("past", "over"), ("odd", "strange")]),
+            unread: ["strange".to_owned()].into(),
+            unread_casks: ["strange-app".to_owned()].into(),
             renames: pairs(&[("former", "aging")]),
             cask_renames: pairs(&[("vault", "vault-app"), ("former-app", "over-app")]),
             ..Catalog::default()
@@ -322,13 +334,13 @@ mod tests {
 
     #[test]
     fn a_replacement_is_looked_at_before_it_is_named() {
-        let (_dir, index) = index();
+        let (dir, index) = index();
         let of_package = |other: &str| {
             let retired = BrewFormula {
                 deprecated: why("2026-01-01", "is not maintained", Some(other)),
                 ..package("old")
             };
-            let retired = formula(&index, &retired, TODAY).unwrap().unwrap();
+            let retired = formula(&index, &retired, TODAY).unwrap();
             let start = "deprecated since 2026-01-01: it is not maintained; ";
             let said = retired.to_string();
             assert_eq!(
@@ -344,6 +356,10 @@ mod tests {
             ("former", "former replaces it, but is deprecated too"),
             ("over", "over replaces it, but is disabled"),
             ("lost", "lost replaces it, but is not in Homebrew's catalog"),
+            // FERRO could not read them: they are there, and that is all it knows.
+            ("strange", "strange replaces it"),
+            ("odd", "odd replaces it"),
+            ("strange-app", "homebrew/cask/strange-app replaces it"),
             ("good-app", "homebrew/cask/good-app replaces it"),
             (
                 "aging-app",
@@ -370,7 +386,7 @@ mod tests {
                 disabled: why("2026-01-01", "is discontinued", Some(other)),
                 ..application("vault-app")
             };
-            let retired = cask(&index, &retired, TODAY).unwrap().unwrap();
+            let retired = cask(&index, &retired, TODAY).unwrap();
             retired.tail()
         };
         for (other, said) in [
@@ -384,6 +400,38 @@ mod tests {
             let said = format!("it is discontinued; {said}");
             assert_eq!(of_application(other), said);
         }
+
+        // The index is damaged where what replaces it is: its name is told alone.
+        let db = rusqlite::Connection::open(dir.path().join("index.db")).unwrap();
+        db.execute_batch(
+            "UPDATE formula SET data = '{' WHERE name = 'aging';
+             UPDATE cask SET data = '{' WHERE token = 'over-app';",
+        )
+        .unwrap();
+        assert_eq!(of_package("aging"), "aging replaces it");
+        assert_eq!(
+            of_application("over-app"),
+            "it is discontinued; over-app replaces it"
+        );
+    }
+
+    #[test]
+    fn what_could_not_be_read_is_known_to_be_there() {
+        let (_dir, index) = index();
+        let unread = |name: &str, cask: bool| index.unread(name, cask).unwrap();
+        assert!(unread("strange", false) && unread("odd", false));
+        assert!(unread("strange-app", true));
+        assert!(!unread("strange", true) && !unread("strange-app", false));
+        for name in ["good", "fine", "lost", ""] {
+            assert!(!unread(name, false) && !unread(name, true), "{name}");
+        }
+        // It cannot be used for all that.
+        for name in ["strange", "odd"] {
+            assert_eq!(index.resolve(name).unwrap(), Lookup::Unknown);
+        }
+        let application = index.resolve_cask("strange-app").unwrap();
+        assert_eq!(application, CaskLookup::Unknown);
+        assert!(index.search("strange", TODAY, 9).unwrap().is_empty());
     }
 
     #[test]

@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use ferro_brew::cask::CaskEntry;
 use ferro_brew::survey::Cask;
-use ferro_brew::{BrewFormula, CaskLookup, Index, Installed, Lookup, leaving};
-use ferro_model::{RetiredState, Retirement};
+use ferro_brew::{BrewFormula, CaskLookup, Index, Installed, Lookup, Prefix, caskroom, leaving};
+use ferro_model::{ReplacementState, RetiredState, Retirement};
 
 use crate::brew::{made_on, today};
 use crate::doctor::{Check, Status};
@@ -56,6 +56,24 @@ pub(crate) fn cask_source(cask: &Cask) -> Option<String> {
     }
 }
 
+/// The former names that lead to what is installed under another one: Homebrew leaves a link
+/// from each to the new one.
+fn former(prefix: &Prefix, kind: Kind) -> Vec<(String, String)> {
+    let place = match kind {
+        Kind::Package => prefix.cellar().to_owned(),
+        Kind::Cask => prefix.root().join("Caskroom"),
+    };
+    let names = std::fs::read_dir(place).into_iter().flatten().flatten();
+    let names = names.filter_map(|entry| entry.file_name().into_string().ok());
+    let pairs = names.map(|name| match kind {
+        Kind::Package => (name.clone(), prefix.current_name(name)),
+        Kind::Cask => (name.clone(), caskroom::current_name(prefix, &name)),
+    });
+    let mut pairs: Vec<_> = pairs.filter(|(name, now)| name != now).collect();
+    pairs.sort();
+    pairs
+}
+
 /// Whether Homebrew's catalog can say something of what comes from `source`. What comes
 /// from another source, or a file, is another package. When nothing says where it comes
 /// from, it is taken for Homebrew's, as for an upgrade.
@@ -78,40 +96,45 @@ pub(crate) fn retirement(
     if !is_homebrews(source, kind) {
         return Ok(None);
     }
-    // When nothing says where it comes from, not to be in the catalog proves nothing.
-    let gone = |because: &str, to: Option<String>| -> Result<Option<Retirement>, Error> {
-        if source.is_none() {
+    let unknown = || {
+        // When nothing says where it comes from, not to be in the catalog proves nothing. Nor
+        // does it when FERRO could not read what the catalog says of it.
+        if source.is_none() || index.unread(name, kind == Kind::Cask)? {
             return Ok(None);
         }
-        let mut gone = gone(because.to_owned(), None);
-        if let Some(to) = to {
-            let (to, state) = leaving::replacement(index, &to, kind == Kind::Cask, today)?;
-            gone.replacement = Some(to);
-            gone.replacement_state = state;
+        let because = "is not in Homebrew's catalog any more";
+        Ok(Some(gone(because.to_owned(), None)))
+    };
+    let moved = |because: &str, to: &str| {
+        let (to, state) = leaving::replacement(index, to, kind == Kind::Cask, today);
+        // Homebrew goes on saying where it went after it took that away too.
+        if source.is_none() || state == Some(ReplacementState::Missing) {
+            return unknown();
         }
+        let mut gone = gone(because.to_owned(), Some(to));
+        gone.replacement_state = state;
         Ok(Some(gone))
     };
-    let unknown = "is not in Homebrew's catalog any more";
-    let of_formula = |f: &BrewFormula| Ok(leaving::formula(index, f, today)?);
-    let of_cask = |c: &CaskEntry| Ok(leaving::cask(index, c, today)?);
+    let of_formula = |f: &BrewFormula| Ok(leaving::formula(index, f, today));
+    let of_cask = |c: &CaskEntry| Ok(leaving::cask(index, c, today));
     match kind {
         Kind::Package => match index.resolve(name)? {
             // An alias leads to another package.
             Lookup::Formula(f) if f.name != name => Ok(None),
             Lookup::Formula(f) | Lookup::Renamed { formula: f, .. } => of_formula(&f),
-            Lookup::Cask(token) => gone(
+            Lookup::Cask(token) => moved(
                 "is an application for Homebrew now",
-                Some(format!("homebrew/cask/{token}")),
+                &format!("homebrew/cask/{token}"),
             ),
-            Lookup::Unknown => gone(unknown, None),
+            Lookup::Unknown => unknown(),
         },
         Kind::Cask => match index.resolve_cask(name)? {
             CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => of_cask(&cask),
-            CaskLookup::Formula(name) => gone(
+            CaskLookup::Formula(name) => moved(
                 "is a package for Homebrew now",
-                Some(format!("homebrew/core/{name}")),
+                &format!("homebrew/core/{name}"),
             ),
-            CaskLookup::Unknown => gone(unknown, None),
+            CaskLookup::Unknown => unknown(),
         },
     }
 }
@@ -134,16 +157,34 @@ impl Ferro {
         let prefix = self.brew_place()?.prefix;
         let (installed, casks) = (prefix.all(), Self::casks_in(&prefix));
         let today = today();
-        // Installed after the catalog was made, by Homebrew itself: it may only be too new
-        // for this one.
-        let sure = |retired: &Retirement, time: Option<i64>| {
-            retired.state != RetiredState::Gone || time.is_none_or(|t| t <= index.generated_at())
+        let former = [former(&prefix, Kind::Package), former(&prefix, Kind::Cask)];
+        // What cannot be read of one of them does not cost the others.
+        let retired = |source: Option<&str>, kind: Kind, name: &str, time: Option<i64>| {
+            let told = |name: &str| retirement(index, source, kind, name, &today).ok();
+            let retired = told(name)??;
+            if retired.state != RetiredState::Gone {
+                return Some(retired);
+            }
+            // Installed after the catalog was made, by Homebrew itself: it may only be too new
+            // for this one.
+            if time.is_some_and(|t| t > index.generated_at()) {
+                return None;
+            }
+            // Homebrew gave it another name since, and left a link from the former one: the
+            // catalog has only that one.
+            let mut names = former[usize::from(kind == Kind::Cask)].iter();
+            let known = names.find_map(|(former, now)| match now == name {
+                true => told(former)
+                    .filter(|r| r.as_ref().is_none_or(|r| r.state != RetiredState::Gone)),
+                false => None,
+            });
+            known.unwrap_or(Some(retired))
         };
         let mut found = Vec::new();
         for package in &installed {
             let (name, source) = (&package.keg.name, source(package));
-            let retired = retirement(index, source.as_deref(), Kind::Package, name, &today)?;
-            if let Some(retired) = retired.filter(|r| sure(r, package.receipt.time())) {
+            let time = package.receipt.time();
+            if let Some(retired) = retired(source.as_deref(), Kind::Package, name, time) {
                 found.push(Leaving {
                     name: name.clone(),
                     called: format!("homebrew/{name}"),
@@ -157,8 +198,7 @@ impl Ferro {
         }
         for cask in &casks {
             let (name, source) = (&cask.token, cask_source(cask));
-            let retired = retirement(index, source.as_deref(), Kind::Cask, name, &today)?;
-            if let Some(retired) = retired.filter(|r| sure(r, cask.time)) {
+            if let Some(retired) = retired(source.as_deref(), Kind::Cask, name, cask.time) {
                 found.push(Leaving {
                     name: name.clone(),
                     called: format!("homebrew/cask/{name}"),
@@ -170,12 +210,17 @@ impl Ferro {
                 });
             }
         }
+        found.sort_by(|a, b| (&a.name, a.kind).cmp(&(&b.name, b.kind)));
         if found.is_empty() {
             return Ok(found);
         }
-        // What needs them, as `ferro graph` tells it.
-        let names = Names::new(&prefix, Some(index), &installed, &casks)?;
-        let graph = graph::homebrew(&names, &installed, &[], &casks)?;
+        // What needs them, as `ferro graph` tells it. That can take more of the catalog than
+        // can be read of a damaged one: they are told without it.
+        let graph = Names::new(&prefix, Some(index), &installed, &casks)
+            .and_then(|names| graph::homebrew(&names, &installed, &[], &casks));
+        let Ok(graph) = graph else {
+            return Ok(found);
+        };
         let own = self.db.all_installed()?;
         let own: BTreeSet<&str> = own.iter().map(|p| p.name.as_str()).collect();
         let called = |id: &str| {
@@ -195,7 +240,6 @@ impl Ferro {
             package.needed_by = users.collect();
             package.called = called(&package.called);
         }
-        found.sort_by(|a, b| (&a.name, a.kind).cmp(&(&b.name, b.kind)));
         Ok(found)
     }
 

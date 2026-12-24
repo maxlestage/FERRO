@@ -2,11 +2,13 @@
 
 use ferro_brew::api::Retired;
 use ferro_brew::cask::CaskEntry;
+use rusqlite::Connection;
 use serde_json::json;
 
 use super::graph::{font, publish_all};
 use super::*;
 use crate::{CaskOptions, Kind, Leaving, RetiredState};
+use std::os::unix::fs::symlink;
 
 const OLD: &str = "is no longer maintained";
 
@@ -227,4 +229,173 @@ fn a_disabled_package_that_is_named_stays_as_it_is() {
     );
     assert_eq!(listed(&ferro), ["over"]);
     assert_eq!(ferro.over().unwrap(), ["over"]);
+}
+
+/// The receipt of an application of Homebrew, older than the catalogs of these tests.
+fn old_receipt() -> Option<serde_json::Value> {
+    Some(json!({ "source": { "tap": "homebrew/cask" }, "time": 1_000 }))
+}
+
+#[test]
+fn what_ferro_could_not_read_is_not_said_to_be_gone() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let catalog = Catalog {
+        generated_at: 2_000,
+        unread: ["strange".to_owned()].into(),
+        unread_casks: ["font-strange".to_owned()].into(),
+        renames: [("odd".to_owned(), "strange".to_owned())].into(),
+        migrations: [("away".to_owned(), "homebrew/cask/font-strange".to_owned())].into(),
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog);
+    for name in ["strange", "odd", "vanished", "away"] {
+        world.keg(name, "1", &[], json!({ "time": 1_000 }));
+    }
+    world.room("font-strange", "1", old_receipt());
+    world.room("font-vanished", "1", old_receipt());
+    let found = ferro.on_their_way_out().unwrap();
+    let said: Vec<_> = found
+        .iter()
+        .map(|l| format!("{} {}", l.called, l.retired))
+        .collect();
+    let gone = "no longer published: it is not in Homebrew's catalog any more";
+    let away = "no longer published: it is an application for Homebrew now; \
+                homebrew/cask/font-strange replaces it";
+    assert_eq!(
+        said,
+        [
+            format!("away {away}"),
+            format!("font-vanished {gone}"),
+            format!("vanished {gone}")
+        ]
+    );
+}
+
+#[test]
+fn what_became_something_that_is_gone_too_is_only_gone() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    let catalog = Catalog {
+        generated_at: 2_000,
+        formulas: vec![world.formula("tool", "1", &[])],
+        casks: vec![font("font-new", "1", &[], &[])],
+        migrations: [
+            pair("lost", "homebrew/cask"),
+            pair("changed", "homebrew/cask/font-new"),
+        ]
+        .into(),
+        cask_migrations: [
+            pair("font-lost", "homebrew/core/nothing"),
+            pair("font-tool", "homebrew/core/tool"),
+        ]
+        .into(),
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog);
+    for name in ["lost", "changed"] {
+        world.keg(name, "1", &[], json!({ "time": 1_000 }));
+    }
+    for token in ["font-lost", "font-tool"] {
+        world.room(token, "1", old_receipt());
+    }
+    let found = ferro.on_their_way_out().unwrap();
+    let said: Vec<_> = found
+        .iter()
+        .map(|l| format!("{} {}", l.called, l.retired.tail()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "changed it is an application for Homebrew now; homebrew/cask/font-new replaces it",
+            "font-lost it is not in Homebrew's catalog any more",
+            "font-tool it is a package for Homebrew now; homebrew/tool replaces it",
+            "lost it is not in Homebrew's catalog any more",
+        ]
+    );
+    let lost = found.iter().filter(|l| l.name.ends_with("lost"));
+    for package in lost {
+        assert_eq!(package.retired.replacement, None);
+        assert_eq!(package.retired.replacement_state, None);
+    }
+}
+
+#[test]
+fn a_name_given_since_the_catalog_is_not_said_to_be_gone() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let catalog = Catalog {
+        generated_at: 2_000,
+        formulas: vec![
+            world.formula("before", "1", &[]),
+            BrewFormula {
+                deprecated: since("2026-01-05", None),
+                ..world.formula("aging", "1", &[])
+            },
+        ],
+        casks: vec![font("font-before", "1", &[], &[])],
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog);
+    // As Homebrew leaves them: the receipt keeps its date, and a link its former name.
+    let cellar = world.prefix().join("Cellar");
+    for (former, name) in [
+        ("before", "after"),
+        ("aging", "aged"),
+        ("never", "vanished"),
+    ] {
+        world.keg(name, "1", &[], json!({ "time": 1_000 }));
+        symlink(name, cellar.join(former)).unwrap();
+    }
+    // It had another name before, which the catalog does not have any more.
+    symlink("after", cellar.join("ancient")).unwrap();
+    let caskroom = world.prefix().join("Caskroom");
+    for (former, name) in [
+        ("font-before", "font-after"),
+        ("font-never", "font-vanished"),
+    ] {
+        world.room(name, "1", old_receipt());
+        symlink(name, caskroom.join(former)).unwrap();
+    }
+    // What the catalog says of the former name is true of it, and an unknown one proves
+    // nothing.
+    let expected = [
+        ("aged", RetiredState::Deprecated),
+        ("font-vanished", RetiredState::Gone),
+        ("vanished", RetiredState::Gone),
+    ];
+    let expected = expected.map(|(name, state)| (name.to_owned(), state, Vec::new()));
+    assert_eq!(told(&ferro), expected);
+}
+
+#[test]
+fn a_damaged_catalog_costs_only_what_cannot_be_read() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let over = |name: &str| BrewFormula {
+        disabled: since("2026-01-05", None),
+        ..world.formula(name, "1", &[])
+    };
+    publish(&ferro, vec![over("over"), over("torn")], &[]);
+    for name in ["over", "torn"] {
+        world.keg(name, "1", &[], json!({}));
+    }
+    world.keg("tool", "1", &[("over", true)], json!({ "source": {} }));
+    let needed = vec!["tool".to_owned()];
+    let expected = |called: &str, by: Vec<String>| (called.to_owned(), RetiredState::Disabled, by);
+    let whole = [
+        expected("over", needed.clone()),
+        expected("torn", Vec::new()),
+    ];
+    assert_eq!(told(&ferro), whole);
+    let tag = ferro.brew_tag().unwrap();
+    let db = Connection::open(ferro.brew_store(&tag).index_file()).unwrap();
+    db.execute_batch("UPDATE formula SET data = '{' WHERE name = 'torn'")
+        .unwrap();
+    assert_eq!(told(&ferro)[0].0, "over", "{:?}", told(&ferro));
+    // The list of all the names cannot be read either: who needs it is not told.
+    db.execute_batch("INSERT INTO formula VALUES (x'ff', '1', '', 0, NULL, '{}')")
+        .unwrap();
+    assert_eq!(told(&ferro), [expected("homebrew/over", Vec::new())]);
 }

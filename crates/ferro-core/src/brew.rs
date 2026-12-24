@@ -388,7 +388,7 @@ impl Ferro {
         let today = today();
         let refusal = plan::refusal(&formula, &Self::brew_system(&place, &index, &today)?);
         let closure = index.closure(std::slice::from_ref(&formula.name))?;
-        let retired = leaving::formula(&index, &formula, &today)?;
+        let retired = leaving::formula(&index, &formula, &today);
         Ok(BrewInfo {
             retired: retired.map(|retired| (retired, made_on(&index))),
             installed: place.prefix.installed(&formula.name),

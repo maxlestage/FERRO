@@ -438,7 +438,7 @@ impl Ferro {
         let cask = Self::cask_entry(&index, name)?;
         let cask = cask.localised(&languages(place.tag.is_linux()))?;
         let refusal = self.cask_system(&place, true, |system| Ok(cask::refusal(&cask, system)))?;
-        let retired = leaving::cask(&index, &cask, &today())?;
+        let retired = leaving::cask(&index, &cask, &today());
         Ok(CaskInfo {
             retired: retired.map(|retired| (retired, made_on(&index))),
             installed: self.cask_installed(&cask.token)?,
@@ -667,7 +667,7 @@ impl Ferro {
                     }));
                 }
             }
-            if let Some(retired) = leaving::cask(index, &cask, &today())? {
+            if let Some(retired) = leaving::cask(index, &cask, &today()) {
                 plan.warnings.push(format!(
                     "{} is on its way out of Homebrew: {}",
                     cask.token,

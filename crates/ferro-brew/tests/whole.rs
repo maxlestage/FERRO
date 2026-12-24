@@ -80,11 +80,11 @@ fn the_whole_catalog_is_usable() {
 /// in the keywords of Homebrew, and a search marks those that still install.
 fn told(index: &Index, catalog: &Catalog, today: &str) {
     let formulas = catalog.formulas.iter().map(|formula| {
-        let retired = leaving::formula(index, formula, today).expect("a readable index");
+        let retired = leaving::formula(index, formula, today);
         (&formula.name, retired, formula.is_deprecated(today))
     });
     let casks = catalog.casks.iter().map(|cask| {
-        let retired = leaving::cask(index, cask, today).expect("a readable index");
+        let retired = leaving::cask(index, cask, today);
         (&cask.token, retired, cask.is_deprecated(today))
     });
     let mut marked = [BTreeSet::new(), BTreeSet::new()];
