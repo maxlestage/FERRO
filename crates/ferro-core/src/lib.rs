@@ -176,7 +176,7 @@ pub struct Ferro {
     registries: RegistrySet,
     platform: Platform,
     /// Held while this FERRO changes the installation.
-    lock: Option<File>,
+    lock: Option<Alone>,
     /// Interrupted operations put back in order, that no cleaning up has counted yet.
     recovered: u64,
     /// The interrupted operations that could not be put right yet: what they left stays.
@@ -247,6 +247,17 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
     }
     withdrawn::note_here(paths, db, &registries);
     Ok(registries)
+}
+
+/// Held by the only FERRO that changes an installation.
+#[derive(Debug)]
+struct Alone(File);
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        // Closing the file is not enough while a program just started still has it.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Ferro {
@@ -390,7 +401,7 @@ impl Ferro {
         let file = File::create(&path).map_err(io)?;
         match file.try_lock() {
             Ok(()) => {
-                self.lock = Some(file);
+                self.lock = Some(Alone(file));
                 let (packages, tmp) = (self.paths.packages(), self.paths.tmp());
                 ferro_platform::watch([&*self.paths.root, &packages, &tmp, &self.paths.bin()]);
                 Ok(())
