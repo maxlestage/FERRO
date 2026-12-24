@@ -233,6 +233,13 @@ impl PackageRules {
         self.allow.is_empty() || self.allow.iter().any(|p| Self::about(p, asked, named))
     }
 
+    /// What allows the package of this name of another registry.
+    fn allows_elsewhere(&self, name: &str) -> Option<String> {
+        let mut named = self.allow.iter().filter(|p| !p.contains('*'));
+        let found = named.find(|p| p.rsplit_once('/').is_some_and(|(_, n)| n == name))?;
+        Some(ferro_security::printable(found, 128))
+    }
+
     /// The pattern that denies a package: that of `node` denies the `node@22` of Homebrew.
     fn denies(&self, asked: Asked<'_>) -> Option<&String> {
         let named = |p: &str| matches(p, asked.name) || versions::is_named(p, asked.name);
@@ -600,7 +607,7 @@ impl Ferro {
             name,
             version,
             needed,
-            ..
+            application,
         } = asked;
         let named = policy.named();
         let platform = self.platform.to_string();
@@ -631,8 +638,23 @@ impl Ferro {
                 }
                 false => "",
             };
+            // Its name alone would be in the file.
+            let (called, other) = match packages.allows_elsewhere(name) {
+                Some(other) => {
+                    let cask = if application { "cask/" } else { "" };
+                    let how = match needed {
+                        true => String::new(),
+                        false => format!(" (`ferro install {other}`)"),
+                    };
+                    (
+                        format!("{registry}/{cask}{name}"),
+                        format!(", which has `{other}`{how}"),
+                    )
+                }
+                None => (name.to_owned(), String::new()),
+            };
             return Some(format!(
-                "{name} is not in `packages.allow` of {named}{hint}"
+                "{called} is not in `packages.allow` of {named}{other}{hint}"
             ));
         }
         if !policy.versions.allow_prerelease

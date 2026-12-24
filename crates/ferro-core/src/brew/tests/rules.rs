@@ -135,6 +135,15 @@ fn a_rule_can_name_a_package_or_the_application_of_the_same_name() {
         assert_eq!(planned(&ferro, twin).is_ok(), package, "{text}");
         assert_eq!(application(&ferro, twin).is_ok(), app, "{text}");
     }
+    // The refusal says what is allowed, and how to ask for it.
+    rule(
+        &mut ferro,
+        "[packages]\nallow = [\"homebrew/cask/font-twin\"]\n",
+    );
+    denied(
+        planned(&ferro, twin),
+        "which has `homebrew/cask/font-twin` (`ferro install homebrew/cask/font-twin`)",
+    );
 }
 
 #[test]

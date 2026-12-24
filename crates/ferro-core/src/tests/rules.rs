@@ -103,6 +103,20 @@ fn a_rule_can_name_the_registry() {
     );
     assert_eq!(planned(&ferro, "tool"), ["tool 1.0.0"]);
     assert!(refused(&ferro, "other").contains("(`test/ot*`)"));
+
+    // The one of another registry is allowed: it is not enough to say that `tool` is not.
+    rule(
+        &mut ferro,
+        "[packages]\nallow = [\"tools\", \"company/*\", \"homebrew/tool\"]\n",
+    );
+    let named = ferro.policy_file().display().to_string();
+    assert_eq!(
+        refused(&ferro, "tool"),
+        format!(
+            "tool cannot be installed: test/tool is not in `packages.allow` of the policy {named}, \
+             which has `homebrew/tool` (`ferro install homebrew/tool`)"
+        )
+    );
 }
 
 const APP_ALONE: &str = "[packages]\nallow = [\"app\"]\n";
