@@ -10,7 +10,7 @@ ferro uninstall fd            # remove one
 ferro install wget            # one of Homebrew, with all it needs (see Homebrew)
 ferro brew status             # the Homebrew of this machine, and how to take over from it
 ferro list                    # what is installed
-ferro list --released         # the same by day of release, the oldest first
+ferro list --released         # the day of release of what you asked for, the oldest first
 ferro info jq                 # what is known about a package
 ferro search grep             # find packages
 ferro outdated                # what has a newer version
@@ -207,8 +207,10 @@ The day is the one that the registry of the package knows of [its
 project](#what-the-projects-say-of-themselves), as in the row `Last release` of `info`; nobody is
 asked. It is `not known`:
 
-- for another version than the latest of the project, or one that the registry no longer has;
-- when the registry does not say what the projects of its packages answered.
+- for another version than the latest of the project, or one that the registry no longer has, or now
+  gives as another file;
+- when the registry does not say what the projects of its packages answered;
+- for a package installed from a formula file.
 
 The packages and applications of Homebrew are left out, and counted: it publishes no day of
 release. The day that the files of its packages carry is not a safe one: it is that of the source,
@@ -216,9 +218,10 @@ before the corrections added to it, and some tools write the same one in everyth
 day says when, not whether a project is looked after: a finished tool has no reason to change. FERRO
 calls nothing old, and no other command uses that day.
 
-With `--json`, each package has `name`, `version`, `source` (its registry),
+With `--json`, each package has `name`, `version`, `source` (its registry, or `file`),
 `released` and `by` (`release`, or `file` when the day is that of its file); both are `null` when the
-day is not known.
+day is not known. A [withdrawn](#withdrawn-versions) version has `withdrawn` and `remedy` too, as with
+`ferro list --json`.
 
 ## `ferro info <package>`
 

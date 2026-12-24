@@ -960,6 +960,10 @@ impl Output {
             self.hint(
                 "A day says when, not whether a project is looked after: a finished tool has no reason to change.",
             );
+        } else if !list.packages.is_empty() {
+            self.hint(
+                "No day is known: a registry has only that of the latest release of a project, once it asked for it.",
+            );
         }
         if list.homebrew > 0 {
             self.hint(&format!(

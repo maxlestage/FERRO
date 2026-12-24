@@ -216,7 +216,8 @@ fn without_the_file_no_day_is_known() {
             false => std::fs::write(file, text).unwrap(),
         }
         let (code, out, err) = world.ferro("list --released");
-        assert_eq!((code, err.as_str()), (Some(0), ""), "{out}");
+        let none = "No day is known: a registry has only that of the latest release of a project, once it asked for it.\n";
+        assert_eq!((code, err.as_str()), (Some(0), none), "{out}");
         assert_eq!(out.lines().count(), 5, "{out}");
         assert!(out.lines().all(|l| l.starts_with("not known   ")), "{out}");
         assert_eq!(world.ferro("list --versions --dependencies"), list);
@@ -270,6 +271,24 @@ fn the_packages_of_homebrew_are_only_counted() {
     assert_eq!(err, KNOWN);
 }
 
+/// The registry gives another file under the same name and version: its day is not that of the
+/// one installed.
+#[test]
+fn a_replaced_formula_does_not_date_what_is_installed() {
+    let world = world();
+    let file = "registries/test/formulas/old/old-1.0.0.toml";
+    let file = world.home().join(file);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let start = text.find("sha256 = \"").unwrap() + "sha256 = \"".len();
+    let sum = &text[start..start + 64];
+    let other = "a".repeat(64);
+    std::fs::write(&file, text.replace(sum, &other)).unwrap();
+    let (code, out, err) = world.ferro("list --released");
+    assert_eq!((code, err.as_str()), (Some(0), KNOWN));
+    assert!(out.contains("not known     old 1.0.0\n"), "{out}");
+    assert!(out.contains("2026-12-01    new 1.0.0\n"), "{out}");
+}
+
 /// A withdrawn version is to be left, whatever its day, which its registry does not know any
 /// more.
 #[test]
@@ -288,4 +307,12 @@ fn what_was_withdrawn_is_told_here_too() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("not known     old 1.0.0\n"), "{out}");
     assert!(err.contains("it loses files"), "{err}");
+    let rows = world.json("list --released --json");
+    let of = |name: &str| {
+        let mut rows = rows.as_array().unwrap().iter();
+        rows.find(|row| row["name"] == name).unwrap().clone()
+    };
+    assert_eq!(of("old")["withdrawn"]["reason"], "it loses files", "{rows}");
+    assert!(of("old")["remedy"].is_string(), "{rows}");
+    assert!(of("new").get("withdrawn").is_none(), "{rows}");
 }

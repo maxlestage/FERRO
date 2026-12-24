@@ -406,11 +406,12 @@ fn own(
             ..
         } => {
             let list = ferro.released(*dependencies)?;
+            let withdrawn = ferro.withdrawn()?;
             if out.json {
-                out.json(&list.packages);
+                out.json(&withdrawn::list_json(&list.packages, &withdrawn));
             } else {
                 out.released(&list);
-                withdrawn::warn(out, &ferro.withdrawn()?);
+                withdrawn::warn(out, &withdrawn);
             }
         }
         Command::List {

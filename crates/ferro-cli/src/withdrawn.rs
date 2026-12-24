@@ -7,7 +7,7 @@ use ferro_core::{
     Changes, Error, Ferro, KeyChange, Outdated, Withdrawal, WithdrawalRequest, WithdrawalSeverity,
     WithdrawnPackage, undo_withdrawal, withdraw_version,
 };
-use ferro_model::InstalledPackage;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::output::{NOTHING_NEWER, Output, unfollowed_json, up_to_date};
@@ -174,13 +174,12 @@ pub fn warn(out: &Output, withdrawn: &[WithdrawnPackage]) {
 }
 
 /// The installed packages, for `--json`: those that were withdrawn say so.
-pub fn list_json(packages: &[InstalledPackage], withdrawn: &[WithdrawnPackage]) -> Value {
+pub fn list_json(packages: &[impl Serialize], withdrawn: &[WithdrawnPackage]) -> Value {
     let rows = packages.iter().map(|package| {
         let mut row = json!(package);
         let mut active = withdrawn.iter().filter(|w| !w.kept);
-        if let (Some(row), Some(found)) =
-            (row.as_object_mut(), active.find(|w| w.name == package.name))
-        {
+        let found = active.find(|w| row["name"] == w.name.as_str());
+        if let (Some(row), Some(found)) = (row.as_object_mut(), found) {
             row.insert("withdrawn".to_owned(), json!(found.withdrawal));
             row.insert("remedy".to_owned(), json!(found.remedy));
         }

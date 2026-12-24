@@ -371,7 +371,7 @@ fn newest(formulas: Vec<Formula>) -> Vec<Formula> {
     newest
 }
 
-fn by(release: &Release) -> &'static str {
+pub(crate) fn by(release: &Release) -> &'static str {
     match release.by_file {
         true => "file",
         false => "release",

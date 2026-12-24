@@ -4,9 +4,14 @@
 //!
 //! It is only a day: nothing is called old, and nothing is sorted out because of it.
 
+use std::collections::BTreeMap;
+
+use ferro_model::InstalledPackage;
+use ferro_registry::projects::Projects;
+use ferro_registry::withdrawn::artifacts;
 use serde::Serialize;
 
-use crate::bumphealth::same_version;
+use crate::bumphealth::{by, same_version};
 use crate::{Error, Ferro};
 
 /// A package that FERRO installed from a registry, and the day of its version.
@@ -36,12 +41,19 @@ impl Ferro {
     /// The day of each package asked for by name; with `dependencies`, of the others too.
     pub fn released(&self, dependencies: bool) -> Result<ReleasedList, Error> {
         let mut list = ReleasedList::default();
+        // What each registry says, read once.
+        let mut known: BTreeMap<String, Option<Projects>> = BTreeMap::new();
         for package in self.db.all_installed()? {
             if !package.explicit && !dependencies {
                 list.dependencies += 1;
                 continue;
             }
-            let day = self.release_day(&package.registry, &package.name, &package.version);
+            let projects = known.entry(package.registry.clone()).or_insert_with(|| {
+                let projects = self.registries.projects(&package.registry);
+                projects.and_then(Result::ok)
+            });
+            let projects = projects.as_ref();
+            let day = projects.and_then(|projects| self.release_day(projects, &package));
             let (released, by) = day.unzip();
             list.packages.push(Released {
                 name: package.name,
@@ -62,20 +74,24 @@ impl Ferro {
         Ok(list)
     }
 
-    /// The day `version` was published, as `registry` knows it, and whose day it is. It knows
-    /// only that of the latest release of a project: the others have none.
+    /// The day the version of `package` was published, as its registry knows it from
+    /// `projects`, and whose day it is. It knows only that of the latest release of a project:
+    /// the others have none.
     fn release_day(
         &self,
-        registry: &str,
-        name: &str,
-        version: &str,
+        projects: &Projects,
+        package: &InstalledPackage,
     ) -> Option<(String, &'static str)> {
         let mut all = self.registries.formulas();
         let (_, formula) = all.find(|(of, formula)| {
-            let package = &formula.package;
-            *of == registry && package.name == name && package.version == version
+            let same = &formula.package;
+            *of == package.registry && same.name == package.name && same.version == package.version
         })?;
-        let latest = self.last_release(registry, formula)?;
-        same_version(&latest.version, version).then_some((latest.on, latest.by))
+        // The registry may give another file by now, even of another project.
+        if !artifacts(formula).contains(&package.sha256.to_ascii_lowercase()) {
+            return None;
+        }
+        let release = projects.of(formula)?.release.as_ref()?;
+        same_version(&release.version, &package.version).then(|| (release.on.clone(), by(release)))
     }
 }
