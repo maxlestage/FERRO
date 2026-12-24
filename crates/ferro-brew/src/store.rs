@@ -20,6 +20,9 @@ pub enum Refreshed {
     /// It was the current one already.
     Same,
     New,
+    /// An older one was served, as happens for a while after a publication: the one here
+    /// stays.
+    Older,
 }
 
 /// Where the catalog of a system is kept.
@@ -80,7 +83,7 @@ impl Store {
             .map_err(|e| BrewError::Catalog(e.to_string()))?;
         let (etag, compressed) = match answer {
             Answer::Unchanged => {
-                write_atomically(&record, known.unwrap_or_default().as_bytes())?;
+                self.checked(known.as_deref())?;
                 return Ok(Refreshed::Same);
             }
             Answer::File {
@@ -90,16 +93,34 @@ impl Store {
         let document = read(&received, compressed);
         let _ = fs::remove_file(&received);
         let catalog = Catalog::read(&jws::open(&document?)?, &self.tag)?;
-        if let Some(current) = &current
-            && catalog.generated_at < current.generated_at()
-        {
-            return Err(BrewError::Catalog(
-                "the one published is older than the one here: it is not taken".to_owned(),
-            ));
+        self.take(
+            &catalog,
+            current.as_ref(),
+            known.as_deref(),
+            etag.as_deref(),
+        )
+    }
+
+    /// Puts a catalog signed by Homebrew in place, unless it is older than the one there is.
+    fn take(
+        &self,
+        catalog: &Catalog,
+        current: Option<&Index>,
+        known: Option<&str>,
+        etag: Option<&str>,
+    ) -> Result<Refreshed, BrewError> {
+        if current.is_some_and(|c| catalog.generated_at < c.generated_at()) {
+            self.checked(known)?;
+            return Ok(Refreshed::Older);
         }
-        Index::write(&self.index_file(), &catalog, &self.tag)?;
-        write_atomically(&record, etag.unwrap_or_default().as_bytes())?;
+        Index::write(&self.index_file(), catalog, &self.tag)?;
+        self.checked(etag)?;
         Ok(Refreshed::New)
+    }
+
+    /// Records that the catalog here was compared just now, with what names it.
+    fn checked(&self, etag: Option<&str>) -> Result<(), BrewError> {
+        write_atomically(&self.file("etag"), etag.unwrap_or_default().as_bytes())
     }
 }
 
@@ -151,5 +172,34 @@ mod tests {
         }
         // Nothing left behind.
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_older_catalog_is_not_taken_and_is_no_failure() {
+        let dir = TempDir::new("brew-older");
+        let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+        let store = Store::new(dir.path(), &tag);
+        let made = |generated_at| Catalog {
+            generated_at,
+            ..Catalog::default()
+        };
+        let take = |generated_at, known, etag| {
+            let current = store.open().unwrap();
+            store.take(&made(generated_at), current.as_ref(), known, etag)
+        };
+        let here = || store.open().unwrap().unwrap().generated_at();
+        let etag = || fs::read_to_string(store.file("etag")).unwrap();
+
+        assert_eq!(take(5, None, Some("five")).unwrap(), Refreshed::New);
+        // Another server still has the one before.
+        assert_eq!(
+            take(4, Some("five"), Some("four")).unwrap(),
+            Refreshed::Older
+        );
+        assert_eq!((here(), etag().as_str()), (5, "five"));
+        // It is not downloaded again at each command.
+        assert!(store.age().unwrap() < Duration::from_secs(60));
+        assert_eq!(take(6, Some("five"), Some("six")).unwrap(), Refreshed::New);
+        assert_eq!((here(), etag().as_str()), (6, "six"));
     }
 }

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::plan::{Mode, Plan};
+use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOptions,
@@ -168,16 +169,18 @@ pub fn run(
         BrewCommand::Update => {
             let refreshed = ferro.brew_update()?;
             let count = ferro.brew_index()?.len()?;
-            let new = refreshed == ferro_core::homebrew::store::Refreshed::New;
+            let (new, state) = match refreshed {
+                Refreshed::New => (true, ""),
+                Refreshed::Same => (false, ", nothing new since the last time"),
+                Refreshed::Older => (
+                    false,
+                    ", the ones here: the catalog served now is older, and is not taken",
+                ),
+            };
             if out.json {
                 out.json(&json!({ "name": "homebrew", "packages": count, "changed": new }));
-            } else if new {
-                out.done("homebrew", &format!("{count} packages"));
             } else {
-                out.done(
-                    "homebrew",
-                    &format!("{count} packages, nothing new since the last time"),
-                );
+                out.done("homebrew", &format!("{count} packages{state}"));
             }
         }
         BrewCommand::List { pinned: true, .. } => {
