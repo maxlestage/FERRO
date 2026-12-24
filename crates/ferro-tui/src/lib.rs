@@ -10,6 +10,7 @@
 //! interface is there, other commands can change it, and what they changed is seen.
 
 use std::collections::BTreeMap;
+use std::panic::resume_unwind;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -605,17 +606,18 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     }
 }
 
-/// Runs an action while `turn` paints the interface and gives it the keys, again and again.
+/// Does an action, as [`perform`] does, while `turn` paints the interface and gives it the
+/// keys, again and again.
 fn work(
-    paths: &Paths,
     app: &mut App,
     action: &Action,
+    perform: impl FnOnce(Stop, Sender<String>) -> String + Send,
     mut turn: impl FnMut(&mut App) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let stop = app.begin(action);
     let (to, told): (_, Receiver<String>) = channel();
     let (message, painted) = std::thread::scope(|scope| {
-        let work = scope.spawn(|| perform(paths, action, stop.clone(), to));
+        let work = scope.spawn(|| perform(stop.clone(), to));
         let mut painted = Ok(());
         while !work.is_finished() && painted.is_ok() {
             if let Some(last) = told.try_iter().last() {
@@ -626,8 +628,9 @@ fn work(
         if painted.is_err() {
             stop.ask();
         }
-        // A panic is already told.
-        let message = work.join().unwrap_or_else(|_| "Not done.".to_owned());
+        // A panic is told already, on a terminal that is no longer the interface's: it ends
+        // here too.
+        let message = work.join().unwrap_or_else(|panic| resume_unwind(panic));
         (message, painted)
     });
     app.ended(message);
@@ -670,7 +673,8 @@ pub fn run(paths: &Paths) -> Result<(), Error> {
             let Some(action) = app.on_key(key.code, key.modifiers) else {
                 continue;
             };
-            work(paths, &mut app, &action, |app| {
+            let perform = |stop, to| perform(paths, &action, stop, to);
+            work(&mut app, &action, perform, |app| {
                 terminal.draw(|frame| draw(frame, app)).map_err(io)?;
                 if let Some(key) = pressed(Duration::from_millis(50))? {
                     app.on_key(key.code, key.modifiers);
@@ -833,7 +837,8 @@ mod tests {
     /// An action, without a terminal: what it tells, and the end.
     fn act(paths: &Paths, app: &mut App, action: Action) -> (Vec<String>, String) {
         let mut told = Vec::new();
-        work(paths, app, &action, |app| {
+        let perform = |stop, to| perform(paths, &action, stop, to);
+        work(app, &action, perform, |app| {
             told.extend(app.message.clone());
             std::thread::sleep(Duration::from_millis(2));
             Ok(())
@@ -938,7 +943,8 @@ mod tests {
         let action = Action::Install("tool".to_owned());
         let mut told = Vec::new();
         let begun = std::time::Instant::now();
-        work(paths, &mut app, &action, |app| {
+        let perform = |stop, to| perform(paths, &action, stop, to);
+        work(&mut app, &action, perform, |app| {
             if begun.elapsed() > Duration::from_secs(30) {
                 world.server.release(path);
             }
@@ -970,6 +976,17 @@ mod tests {
             .rollback_batch(false, &mut ferro_core::Silent)
             .unwrap();
         assert!(ferro.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_panic_of_the_action_ends_the_interface() {
+        let mut app = app();
+        let action = Action::Install("bat".to_owned());
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            work(&mut app, &action, |_, _| panic!("trial"), |_| Ok(()))
+        }));
+        let panic = ended.unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"trial"));
     }
 
     #[test]
