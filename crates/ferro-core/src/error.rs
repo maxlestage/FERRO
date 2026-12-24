@@ -229,6 +229,8 @@ pub enum Error {
     KeyExists(String),
     #[error("there is already a registry named `{0}`")]
     TapExists(String),
+    #[error("registry `{name}` cannot be added: {reason}")]
+    TapRefused { name: String, reason: String },
     #[error("`{0}` is a name FERRO keeps for itself: choose another one")]
     TapReserved(String),
     #[error("there is no registry named `{0}` (see `ferro tap list`)")]

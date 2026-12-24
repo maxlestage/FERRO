@@ -354,6 +354,31 @@ impl Ferro {
             .or_else(|| self.refusal_under(&self.policy, registry, name, version, build))
     }
 
+    /// Why the policy refuses a package of `registry` for its name and its version alone.
+    pub(crate) fn policy_name_refusal(
+        &self,
+        registry: &str,
+        name: &str,
+        version: &str,
+    ) -> Option<String> {
+        self.policy_unusable()
+            .or_else(|| self.refusal_by_name(&self.policy, registry, name, version))
+    }
+
+    /// Why a registry is not to be added: nothing could be installed from it, or nobody can
+    /// tell.
+    pub(crate) fn registry_refusal(&self, registry: &str, signed: bool) -> Option<String> {
+        if let Some(unusable) = self.policy_unusable() {
+            return Some(unusable);
+        }
+        let named = self.policy.named();
+        if let Some(how) = self.policy.registries.refusal(registry) {
+            return Some(format!("it is {how} by {named}"));
+        }
+        (self.policy.security.require_signed_registry && !signed)
+            .then(|| format!("{named} requires signed registries (`--key`)"))
+    }
+
     /// Why the policy refuses a package that is there, for the attestation it was installed
     /// without.
     pub(crate) fn policy_unattested(&self, package: &InstalledPackage) -> Option<String> {

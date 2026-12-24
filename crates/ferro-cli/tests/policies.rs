@@ -511,3 +511,60 @@ fn a_service_does_not_start_with_less_than_the_required_hardening() {
     let expected = "FERRO does not harden those of Homebrew";
     assert!(said.contains(&named) && said.contains(expected), "{said}");
 }
+
+#[test]
+fn a_registry_the_policy_refuses_is_not_added() {
+    let world = World::new();
+    for (registry, package) in [("one", "first"), ("two", "second")] {
+        publish_tool(
+            &world.server,
+            world.dir.path(),
+            registry,
+            package,
+            "1.0.0",
+            &[],
+        );
+    }
+    let path = |name: &str| world.dir.path().join(name).display().to_string();
+    let bundle = path("bundle.toml");
+    for name in ["one", "two"] {
+        world.ok(&["tap", "add", name, &path(name)]);
+    }
+    world.ok(&["install", "second"]);
+    world.ok(&["bundle", "export", &bundle]);
+    world.ok(&["uninstall", "second"]);
+    for name in ["one", "two"] {
+        world.ok(&["tap", "remove", name]);
+    }
+    let named = format!("the policy {}", world.policy().display());
+    let policy = |text: &str| std::fs::write(world.policy(), text).unwrap();
+    // But for the registry inside of FERRO.
+    let none = || {
+        let list = world.json(&["tap", "list"]);
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    };
+
+    // By its name, or for a key it does not have.
+    policy("[registries]\nallow = [\"one\"]\n");
+    let said = world.fails(&["tap", "add", "two", &path("two")]);
+    let expected = format!("registry `two` cannot be added: it is not allowed by {named}");
+    assert!(said.contains(&expected), "{said}");
+    // The first of the bundle is not added before the second is refused.
+    let said = world.fails(&["bundle", "import", &bundle]);
+    assert!(said.contains(&expected), "{said}");
+    none();
+    policy("[security]\nrequire_signed_registry = true\n");
+    let said = world.fails(&["tap", "add", "one", &path("one")]);
+    assert!(
+        said.contains(&format!("{named} requires signed registries")),
+        "{said}"
+    );
+    none();
+    // Nor is one for a package that is refused.
+    policy("[packages]\ndeny = [\"second\"]\n");
+    assert!(world.fails(&["bundle", "import", &bundle]).contains(&named));
+    none();
+    world.ok(&["policy", "clear"]);
+    world.ok(&["bundle", "import", &bundle]);
+    assert_eq!(world.installed(), ["second 1.0.0"]);
+}

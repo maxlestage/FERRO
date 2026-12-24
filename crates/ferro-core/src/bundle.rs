@@ -429,13 +429,42 @@ impl Ferro {
     }
 
     fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
-        for wanted in &bundle.taps {
-            if self.lacks_tap(wanted)? {
-                self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
-                synced.taps_added.push(wanted.name.clone());
-            }
+        // All that can be refused is, before any is added: they would stay.
+        for wanted in self.taps_to_add(bundle)? {
+            self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
+            synced.taps_added.push(wanted.name.clone());
         }
         Ok(())
+    }
+
+    /// The registries of `bundle` that are not here; an error when the policy refuses one of
+    /// them, or a package for its name or its version.
+    fn taps_to_add<'a>(&self, bundle: &'a Bundle) -> Result<Vec<&'a BundleTap>, Error> {
+        let mut missing = Vec::new();
+        for wanted in &bundle.taps {
+            if !self.lacks_tap(wanted)? {
+                continue;
+            }
+            if let Some(reason) = self.registry_refusal(&wanted.name, wanted.key.is_some()) {
+                let name = wanted.name.clone();
+                return Err(Error::TapRefused { name, reason });
+            }
+            missing.push(wanted);
+        }
+        if missing.is_empty() {
+            return Ok(missing);
+        }
+        for package in &bundle.packages {
+            let (name, version) = (&package.name, &package.version);
+            let there = self.db.installed(name)?;
+            if there.is_none_or(|there| there.version != *version)
+                && let Some(reason) = self.policy_name_refusal(&package.registry, name, version)
+            {
+                let name = name.clone();
+                return Err(Error::Policy { name, reason });
+            }
+        }
+        Ok(missing)
     }
 
     /// Whether the registry `wanted` is to be added; an error when another has its name.
@@ -460,13 +489,8 @@ impl Ferro {
 
     /// The registries of `bundle` that are not here, and would be added.
     pub fn bundle_taps_missing(&self, bundle: &Bundle) -> Result<Vec<String>, Error> {
-        let mut missing = Vec::new();
-        for wanted in &bundle.taps {
-            if self.lacks_tap(wanted)? {
-                missing.push(wanted.name.clone());
-            }
-        }
-        Ok(missing)
+        let missing = self.taps_to_add(bundle)?.into_iter();
+        Ok(missing.map(|wanted| wanted.name.clone()).collect())
     }
 
     /// What importing `bundle` installs: its packages at their exact versions. The

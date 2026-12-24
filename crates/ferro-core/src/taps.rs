@@ -400,6 +400,9 @@ impl Ferro {
         if key.is_none() && self.config.security.require_signatures {
             return Err(Error::SignatureRequired(name));
         }
+        if let Some(reason) = self.registry_refusal(&name, key.is_some()) {
+            return Err(Error::TapRefused { name, reason });
+        }
         let destination = self.tap_dir(&name);
         if self.db.tap(&name)?.is_some() || fs::symlink_metadata(&destination).is_ok() {
             return Err(Error::TapExists(name));
