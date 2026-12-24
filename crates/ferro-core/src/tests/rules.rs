@@ -1,4 +1,5 @@
-//! What the rules of a policy mean for the packages of FERRO's registries.
+//! What the rules of a policy mean for the packages of FERRO's registries, and what a check
+//! of what is installed sees.
 
 use super::*;
 
@@ -29,7 +30,9 @@ fn planned(ferro: &Ferro, name: &str) -> Vec<String> {
 
 /// What breaks the policy in force: name, version and reason.
 fn broken(ferro: &Ferro) -> Vec<(String, String, String)> {
-    let all = ferro.policy_violations(None).unwrap().into_iter();
+    let check = ferro.policy_check(None).unwrap();
+    assert!(check.not_judged.is_empty(), "{check:?}");
+    let all = check.violations.into_iter();
     all.map(|v| (v.package, v.version, v.reason)).collect()
 }
 
@@ -189,4 +192,67 @@ fn a_bundle_does_not_get_round_the_list() {
     bundle.packages.retain(|p| p.name != "stray");
     let plan = there.plan_bundle(&bundle).unwrap();
     assert_eq!(names(&plan), [("lib9", false), ("app", true)]);
+}
+
+#[test]
+fn a_check_sees_all_that_is_here() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("old", "1.0.0", &[]);
+    let mut ferro = alone(&world);
+    install(
+        &mut ferro,
+        &["tool@2.0.0", "old"],
+        InstallOptions::default(),
+    )
+    .unwrap();
+    let beside = ferro.plan_side_by_side("tool@1.0.0").unwrap();
+    ferro.install_side_by_side(&beside, &mut Silent).unwrap();
+
+    // A version kept beside.
+    rule(&mut ferro, "[versions]\ndeny = [\"tool <2\"]\n");
+    let told = broken(&ferro);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!((&*told[0].0, &*told[0].1), ("tool", "1.0.0"));
+    assert!(told[0].2.starts_with("kept beside the version in use: "));
+    let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
+    let noted = "1.0.0, kept beside it, is no longer allowed: ";
+    assert!(
+        audit.notes.iter().any(|n| n.starts_with(noted)),
+        "{audit:?}"
+    );
+
+    // The attestation that none of them has.
+    rule(&mut ferro, "[security]\nrequire_attestation = true\n");
+    let told = broken(&ferro);
+    assert_eq!(told.len(), 3, "{told:?}");
+    assert!(
+        told.iter()
+            .all(|t| t.2.contains("without a verified build attestation"))
+    );
+    let doctor = ferro
+        .doctor()
+        .into_iter()
+        .find(|c| c.name == "policy")
+        .unwrap();
+    assert_eq!(doctor.status, Status::Warning);
+
+    // One that FERRO 0.3 installed, without its formula.
+    let package = ferro.installed("old").unwrap().unwrap();
+    let bare = InstalledPackage {
+        formula: None,
+        ..package
+    };
+    ferro.db.record_installed(&bare).unwrap();
+    rule(&mut ferro, "[packages]\ndeny = [\"old\"]\n");
+    assert_eq!(broken(&ferro).len(), 1);
+    let audit = &ferro.audit(&["old".to_owned()]).unwrap()[0];
+    assert!(
+        audit
+            .notes
+            .iter()
+            .any(|n| n.starts_with("no longer allowed: ")),
+        "{audit:?}"
+    );
 }

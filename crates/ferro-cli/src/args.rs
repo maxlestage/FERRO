@@ -780,8 +780,8 @@ pub enum ProfileCommand {
 pub enum PolicyCommand {
     /// The policy in force, and its file
     Show,
-    /// Check a policy (this one, or --file) against what is installed (exit code 1
-    /// when a package breaks it)
+    /// Check a policy (this one, or --file) against all that is here: the packages, those
+    /// of Homebrew, the versions kept, the services (exit code 1 when something breaks it)
     Test {
         #[arg(long)]
         file: Option<std::path::PathBuf>,
@@ -790,8 +790,8 @@ pub enum PolicyCommand {
     #[command(arg_required_else_help = true)]
     Apply {
         file: std::path::PathBuf,
-        /// Apply it even when installed packages break it (they stay, and are
-        /// reported by `ferro audit`)
+        /// Apply it even when something here breaks it (it stays, and is reported by
+        /// `ferro policy test` and `ferro doctor`)
         #[arg(long)]
         force: bool,
     },

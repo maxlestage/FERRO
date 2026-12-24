@@ -43,8 +43,10 @@ use serde::{Deserialize, Serialize};
 use crate::profiles::write_atomically;
 use crate::{Error, Ferro};
 
+mod check;
 mod versions;
 
+pub use check::{NotJudged, PolicyCheck, Violation};
 use versions::{Covers, VersionRule};
 
 /// The registry of Homebrew's packages and applications, for a policy.
@@ -298,14 +300,6 @@ impl Default for ServiceRules {
             hardening: None,
         }
     }
-}
-
-/// A package installed now that the policy would refuse.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
-pub struct Violation {
-    pub package: String,
-    pub version: String,
-    pub reason: String,
 }
 
 impl Policy {
@@ -619,30 +613,6 @@ impl Ferro {
             }
         }
         None
-    }
-
-    /// The installed packages the policy (this one, or `candidate`) refuses.
-    pub fn policy_violations(&self, candidate: Option<&Policy>) -> Result<Vec<Violation>, Error> {
-        let policy = match candidate {
-            Some(policy) => policy,
-            None => {
-                self.policy_usable()?;
-                &self.policy
-            }
-        };
-        let mut violations = Vec::new();
-        for package in self.db.all_installed()? {
-            if let Some(reason) =
-                self.refusal_under(policy, Asked::installed(&package), package.built)
-            {
-                violations.push(Violation {
-                    package: package.name,
-                    version: package.version,
-                    reason,
-                });
-            }
-        }
-        Ok(violations)
     }
 
     /// Writes `policy`, as it was given, as the policy of the environment in use.

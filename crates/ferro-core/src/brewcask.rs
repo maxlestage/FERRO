@@ -165,7 +165,7 @@ impl Drop for Fetched {
 }
 
 /// The languages of the user, as macOS names them, best first.
-fn languages(linux: bool) -> Vec<String> {
+pub(crate) fn languages(linux: bool) -> Vec<String> {
     if linux {
         let names = ["LC_ALL", "LC_MESSAGES", "LANG"];
         let set = names.iter().filter_map(|name| std::env::var(name).ok());
@@ -1188,7 +1188,7 @@ impl Ferro {
     }
 }
 
-fn has_digest(cask: &CaskEntry) -> bool {
+pub(crate) fn has_digest(cask: &CaskEntry) -> bool {
     cask.sha256.is_some()
 }
 

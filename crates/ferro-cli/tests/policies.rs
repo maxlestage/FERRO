@@ -909,6 +909,79 @@ fn a_registry_the_policy_refuses_is_not_added() {
 }
 
 #[test]
+fn a_check_says_all_that_breaks_the_policy() {
+    let world = World::whole();
+    let file = world.dir.path().join("team.toml");
+    let named = file.to_str().unwrap();
+    let report = |args: &[&str], code: i32| -> Value {
+        let output = world.whole_ferro(&[args, &["--json"]].concat());
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let found = |report: &Value| -> Vec<String> {
+        let all = report["violations"].as_array().unwrap().iter();
+        let told = |v: &Value| {
+            let of = |key: &str| v[key].as_str().unwrap().to_owned();
+            format!("{} {} {}", of("registry"), of("package"), of("version"))
+        };
+        all.map(told).collect()
+    };
+
+    // A package of Homebrew, which another program installed, and its version before.
+    world.write("team.toml", "[packages]\ndeny = [\"wget\"]\n");
+    let wget = ["homebrew wget 2.0", "homebrew wget 1.0"];
+    let test = report(&["policy", "test", "--file", named], 1);
+    assert_eq!(found(&test), wget);
+    assert_eq!(test["valid"], true);
+    assert_eq!(test["not_judged"], json!([]));
+    assert_eq!(test["policies"], json!([{ "from": named }]));
+    assert_eq!(test["ferro"], env!("CARGO_PKG_VERSION"));
+    let refused = world.whole_ferro(&["policy", "apply", named]);
+    let said = text(&refused.stderr);
+    assert!(said.contains("1 installed package(s) break it"), "{said}");
+    assert!(!world.policy().exists());
+    let said = world.whole_ok(&["policy", "apply", named, "--force"]);
+    assert!(
+        said.contains("\n  wget 2.0: wget is denied by the policy"),
+        "{said}"
+    );
+
+    let in_force = report(&["policy", "test"], 1);
+    assert_eq!(found(&in_force), wget);
+    let from = world.policy().display().to_string();
+    assert_eq!(in_force["policies"], json!([{ "from": from }]));
+    // `audit` is about FERRO's packages: it ends with the others.
+    let said = text(&world.whole_ferro(&["audit"]).stdout);
+    let end = "Of Homebrew's packages, not audited here, these break the policy:\n  wget 2.0: ";
+    assert!(said.contains(end), "{said}");
+    assert!(!text(&world.whole_ferro(&["audit", "tool"]).stdout).contains("Homebrew's"));
+    let doctor = text(&world.whole_ferro(&["doctor"]).stdout);
+    assert!(
+        doctor.contains("what is installed breaks it: wget ("),
+        "{doctor}"
+    );
+    // Without a policy, nothing is asked.
+    world.whole_ok(&["policy", "clear"]);
+    let none = report(&["policy", "test"], 0);
+    assert_eq!((found(&none).len(), &none["policies"]), (0, &json!([])));
+
+    // The services that were started.
+    world.write("team.toml", "[services]\nallow = false\n");
+    assert!(found(&report(&["policy", "test", "--file", named], 0)).is_empty());
+    world.whole_ok(&["services", "start", "daemon"]);
+    let mut started = vec!["test daemon 1.0.0"];
+    if cfg!(target_os = "linux") && !ferro_core::homebrew::runtime::missing_runtime().any() {
+        world.whole_ok(&["services", "start", "wget"]);
+        started.push("homebrew wget 2.0");
+    }
+    let test = report(&["policy", "test", "--file", named], 1);
+    assert_eq!(found(&test), started);
+    let reason = test["violations"][0]["reason"].as_str().unwrap();
+    let expected = "does not allow services. `ferro services stop daemon` stops it";
+    assert!(reason.contains(expected), "{reason}");
+}
+
+#[test]
 fn a_dependency_does_not_become_one_asked_for_against_the_list() {
     let world = World::new();
     let registries = world.home().join("registries");
@@ -933,4 +1006,10 @@ fn a_dependency_does_not_become_one_asked_for_against_the_list() {
         let list = world.ok(&["list", "--versions"]);
         assert!(list.trim_end().ends_with(" 2.0.0"), "{args:?}: {list}");
     }
+    // The version kept beside is one that somebody asked for; what `app` needs is not.
+    let output = world.ferro(&["policy", "test"]);
+    let said = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(1));
+    let one = "1 installed package(s) break it:\n  lib9 1.0.0: kept beside ";
+    assert!(said.contains(one), "{said}");
 }

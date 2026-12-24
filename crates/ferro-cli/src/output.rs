@@ -1335,6 +1335,41 @@ impl Output {
         ));
     }
 
+    /// The packages of Homebrew that break the policy, after the audit of FERRO's own.
+    pub fn audit_homebrew(&self, check: &ferro_core::PolicyCheck) {
+        if !check.violations.is_empty() {
+            self.line("Of Homebrew's packages, not audited here, these break the policy:");
+            self.violations(check);
+        }
+    }
+
+    /// What breaks a policy that can be read, and what nobody can tell of.
+    pub fn policy_check(&self, check: &ferro_core::PolicyCheck) {
+        match (check.names().len(), check.not_judged.is_empty()) {
+            (0, true) => self.done("policy", "valid; every installed package follows it"),
+            (0, false) => self.done("policy", "valid; nothing that can be judged breaks it"),
+            (n, _) => {
+                self.line(&format!(
+                    "The policy is valid; {n} installed package(s) break it:"
+                ));
+                self.violations(check);
+            }
+        }
+        if !check.not_judged.is_empty() {
+            let n = check.not_judged.len();
+            self.line(&format!("{n} could not be judged:"));
+            for unknown in &check.not_judged {
+                self.line(&format!("  {}: {}", unknown.package, unknown.reason));
+            }
+        }
+    }
+
+    pub fn violations(&self, check: &ferro_core::PolicyCheck) {
+        for v in &check.violations {
+            self.line(&format!("  {} {}: {}", v.package, v.version, v.reason));
+        }
+    }
+
     pub fn history(&self, history: &[TransactionRecord]) {
         for record in history {
             let status = match record.status {

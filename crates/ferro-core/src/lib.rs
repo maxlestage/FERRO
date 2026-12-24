@@ -111,7 +111,7 @@ pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, U
 pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};
 pub use plan::{InstallOptions, Plan, PlanStep};
-pub use policy::{Policy, Violation};
+pub use policy::{NotJudged, Policy, PolicyCheck, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use released::{Released, ReleasedList};

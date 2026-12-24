@@ -77,6 +77,41 @@ impl Check {
 }
 
 impl Ferro {
+    /// Whether what is here follows the policy, which can be read.
+    fn check_policy(&self) -> Check {
+        let file = self.policy_file().display().to_string();
+        let check = match self.policy_check(None) {
+            Ok(check) => check,
+            Err(error) => {
+                let said = format!("nobody can tell whether {file} is followed: {error}");
+                return Check::new("policy", Status::Warning, said);
+            }
+        };
+        let unknown = match check.not_judged.len() {
+            0 => String::new(),
+            n => format!("; {n} could not be judged (`ferro policy test`)"),
+        };
+        let names = check.names();
+        if names.is_empty() {
+            let said = format!("{file} is followed{unknown}");
+            return Check::new("policy", Status::Ok, said);
+        }
+        // A policy that refuses Homebrew refuses hundreds: they are all in `policy test`.
+        let told = match &check.violations[..] {
+            few @ ([_] | [_, _] | [_, _, _]) => {
+                let told = few.iter().map(|v| format!("{} ({})", v.package, v.reason));
+                told.collect::<Vec<_>>().join("; ")
+            }
+            _ => match names.len() {
+                n @ 6.. => format!("{} and {} more", names[..5].join(", "), n - 5),
+                _ => names.join(", "),
+            },
+        };
+        let said = format!("what is installed breaks it: {told}{unknown}");
+        Check::new("policy", Status::Warning, said)
+            .advising("`ferro policy test` says why; uninstall or stop them, or change the policy")
+    }
+
     /// The checks beyond FERRO itself.
     pub(crate) fn diagnose(&self) -> Vec<Check> {
         let installed = self.db.all_installed().unwrap_or_default();
@@ -100,28 +135,7 @@ impl Ferro {
                     .advising("until then, nothing is installed and no service is started"),
             );
         } else if self.policy_file().is_file() {
-            let violations = self.policy_violations(None).unwrap_or_default();
-            checks.push(if violations.is_empty() {
-                Check::new(
-                    "policy",
-                    Status::Ok,
-                    format!("{} is followed", self.policy_file().display()),
-                )
-            } else {
-                Check::new(
-                    "policy",
-                    Status::Warning,
-                    format!(
-                        "installed packages break it: {}",
-                        violations
-                            .iter()
-                            .map(|v| format!("{} ({})", v.package, v.reason))
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    ),
-                )
-                .advising("uninstall them, or change the policy (`ferro policy test`)")
-            });
+            checks.push(self.check_policy());
         }
         if let Ok(quarantined) = self.db.quarantined()
             && !quarantined.is_empty()

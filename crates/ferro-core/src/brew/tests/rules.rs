@@ -1,10 +1,12 @@
-//! What a policy asks of the packages and the applications of Homebrew.
+//! What a policy asks of the packages and the applications of Homebrew, and what a check of
+//! what is installed sees of them.
 
 use ferro_brew::cask::CaskEntry;
+use serde_json::json;
 
 use super::graph::{font, publish_all};
 use super::*;
-use crate::{CaskOptions, Policy};
+use crate::{CaskOptions, Policy, Status};
 
 fn rule(ferro: &mut Ferro, text: &str) {
     let policy = Policy::parse(text, "test").unwrap();
@@ -157,6 +159,7 @@ fn what_an_allowed_package_needs_can_come_with_it() {
         "font-more is not in `packages.allow`",
     );
     install(&mut ferro, &["app"], Mode::Install).unwrap();
+    assert!(ferro.policy_check(None).unwrap().violations.is_empty());
     denied(planned(&ferro, "low"), "it is here because others need it");
     // Upgraded, it is still not asked for.
     publish_all(&ferro, catalog("2"));
@@ -174,7 +177,11 @@ fn an_application_can_be_refused_without_a_digest() {
         sha256: None,
         ..font(token, "2", &[], &[])
     };
-    let casks = vec![font("font-good", "2", &[], &[]), bare("font-bare")];
+    let casks = vec![
+        font("font-good", "2", &[], &[]),
+        bare("font-bare"),
+        bare("font-gone"),
+    ];
     publish_all(
         &ferro,
         Catalog {
@@ -182,15 +189,82 @@ fn an_application_can_be_refused_without_a_digest() {
             ..Catalog::default()
         },
     );
+    for (token, version) in [("font-good", "2"), ("font-bare", "2"), ("font-gone", "1")] {
+        let receipt = json!({ "source": { "tap": "homebrew/cask" } });
+        world.room(token, version, Some(receipt));
+    }
     // Every policy that an older FERRO wrote has this line, whatever was asked for.
     rule(&mut ferro, "[security]\nrequire_checksum = true\n");
-    assert_eq!(application(&ferro, "font-bare"), Ok(1));
+    assert!(ferro.policy_check(None).unwrap().violations.is_empty());
 
     let wanted = "[security]\nrequire_vendor_checksum = true\n";
     rule(&mut ferro, wanted);
+    let check = ferro.policy_check(None).unwrap();
+    assert_eq!(check.names(), ["font-bare"]);
+    assert!(
+        check.violations[0]
+            .reason
+            .contains("`require_vendor_checksum`")
+    );
+    // Another version than that of the catalog: nobody knows.
+    assert_eq!(check.not_judged.len(), 1);
+    assert_eq!(check.not_judged[0].package, "font-gone");
+    fs::remove_dir_all(world.prefix().join("Caskroom")).unwrap();
     denied(
         application(&ferro, "font-bare"),
         "its vendor gives no digest to check it by",
     );
     assert_eq!(application(&ferro, "font-good"), Ok(1));
+}
+
+#[test]
+fn a_check_sees_all_that_homebrew_has() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    world.keg("wget", "1", &[], json!({}));
+    world.keg("wget", "2", &[], json!({}));
+    world.keg(
+        "acme",
+        "1",
+        &[],
+        json!({ "source": { "tap": "acme/tools" } }),
+    );
+    world.keg("made", "1", &[], json!({ "poured_from_bottle": false }));
+    world.room(
+        "font-new",
+        "latest",
+        Some(json!({ "source": { "tap": "homebrew/cask" } })),
+    );
+    let broken = |ferro: &Ferro| -> Vec<String> {
+        let check = ferro.policy_check(None).unwrap();
+        assert!(check.not_judged.is_empty(), "{check:?}");
+        let all = check.violations.iter();
+        all.map(|v| format!("{} {} {}", v.registry, v.package, v.version))
+            .collect()
+    };
+    for (text, expected) in [
+        ("[packages]\ndeny = [\"wget\"]", &["wget 2", "wget 1"][..]),
+        ("[versions]\ndeny = [\"wget <2\"]", &["wget 1"]),
+        ("[versions]\ndeny = [\"font-new <2\"]", &["font-new latest"]),
+        ("[registries]\nallow = [\"homebrew\"]", &["acme 1"]),
+        ("[registries]\nallow = [\"homebrew\", \"acme/tools\"]", &[]),
+        ("[security]\nrequire_signed_registry = true", &["acme 1"]),
+        ("[builds]\nallow = false", &["made 1"]),
+        (
+            "[registries]\nallow = [\"official\"]",
+            &["acme 1", "made 1", "wget 2", "wget 1", "font-new latest"],
+        ),
+    ] {
+        rule(&mut ferro, text);
+        let expected: Vec<_> = expected.iter().map(|e| format!("homebrew {e}")).collect();
+        assert_eq!(broken(&ferro), expected, "{text}");
+        let doctor = ferro.doctor().into_iter().find(|c| c.name == "policy");
+        let followed = doctor.unwrap().status == Status::Ok;
+        assert_eq!(followed, expected.is_empty(), "{text}");
+    }
+    let homebrew = ferro.policy_check_homebrew().unwrap();
+    assert_eq!(homebrew.names(), ["acme", "made", "wget", "font-new"]);
+    // Turned off, FERRO says nothing of them.
+    ferro.set_config("homebrew.enabled", "false").unwrap();
+    assert!(broken(&ferro).is_empty());
 }

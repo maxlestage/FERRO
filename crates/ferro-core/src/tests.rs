@@ -3805,7 +3805,7 @@ fn a_policy_refuses_what_it_does_not_allow_and_tells_what_breaks_it() {
         "test",
     )
     .unwrap();
-    let violations = ferro.policy_violations(Some(&policy)).unwrap();
+    let violations = ferro.policy_check(Some(&policy)).unwrap().violations;
     assert_eq!(violations.len(), 1);
     assert_eq!(violations[0].package, "tool");
     ferro.policy_apply(&policy).unwrap();
