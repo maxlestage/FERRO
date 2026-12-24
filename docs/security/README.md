@@ -146,9 +146,11 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Policies.** `ferro policy` writes the rules of an environment in a file: allowed
   and denied registries, packages and versions, pre-releases, signed registries and
   build attestations required, processors and systems, builds from source, services
-  and their hardening. Every installation, upgrade, restoration and rollback is
-  checked against it first; `ferro audit` and `ferro doctor` report what installed
-  packages break it. A policy cannot weaken FERRO: the SHA-256 is always checked.
+  and their hardening. Every installation, upgrade, restoration, rollback and change of
+  the active version is checked against it first, and so is adding a registry or starting
+  a service; `ferro audit` and `ferro doctor` report what installed packages break it.
+  What is installed already keeps working, and a service that runs already goes on: it is
+  reported after an upgrade. A policy cannot weaken FERRO: the SHA-256 is always checked.
   One that cannot be read allows nothing: what installs or starts something is refused, and
   the rest works. It is written in one go, so that a power cut leaves the one before.
 - **Isolated profiles.** `ferro profile create` gives an environment its own
@@ -365,8 +367,8 @@ keys it tells is not recorded in `ferro history`.
   as root) with the hardening it offers (see [services](../commands/README.md#ferro-services)):
   it can read what your user can, but for keys and credentials, and write only its
   own directory, its log and temporary files. With `services.hardening basic`, or
-  where systemd has no namespace to give (it then says so), it can write what your
-  user can. Start only services of packages you trust.
+  where systemd has no namespace to give (it then says so, or refuses when a policy
+  requires the full hardening), it can write what your user can. Start only services of packages you trust.
 - **Attestations, where they cannot be checked.** An attestation says which workflow,
   in which repository and from which commit, built an artifact: not that the workflow
   or the commit can be trusted. Only Sigstore's public instance is known: attestations

@@ -379,8 +379,10 @@ never touched. A dependency that stays is said with the reason, as `autoremove` 
 
 The rules of the environment in use (a machine, an isolated profile, or a team that
 hands the same file around), in its `policy.toml`. They are checked before anything
-is installed, upgraded, restored, rolled back or built, again by `ferro audit`,
-`ferro doctor` and `ferro policy test`, and before a service starts:
+is installed, upgraded, restored, rolled back, built or [made the active
+version](#versions-side-by-side), before a registry is added, and before a service is
+started; and again by `ferro audit`, `ferro doctor` and `ferro policy test`. They hold for
+the packages of Homebrew too, whose registry is `homebrew`:
 
 ```toml
 [security]
@@ -418,10 +420,27 @@ packages break it, unless `--force` (they stay, and `ferro audit` reports them).
 file it is in. The file is kept as it was written, comments included: they are the place for
 the reason of a rule. Both commands leave a line in `ferro history`.
 
+**What a policy leaves alone** is what is there. A package installed before the rule keeps
+working: `ferro exec` runs it, and the shell hook gives its commands, without asking the
+policy; `ferro audit` reports it. In the same way, a policy refuses that you start a service,
+and reports one that runs already: an upgrade or a `ferro switch` restarts it with its new
+version, then says which rule it breaks, and `ferro services stop <package>` stops it.
+
+**What it asks of a service**: `allow = false` refuses to start any, those of Homebrew
+included. With `hardening = "full"`, a service starts with nothing less: it is refused, and not
+left running, where the [system cannot give it](#ferro-services). FERRO does not harden the
+services of Homebrew: a policy that has a `hardening`, `full` or `basic`, refuses to start
+them.
+
+**What it asks of a registry**: `ferro tap add` and `ferro bundle import` do not add one that
+`[registries]` refuses, nor one without a key under `require_signed_registry`. A bundle adds
+none of its registries when one of them is refused, or one of its packages for its name or its
+version.
+
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
 FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
-back, building, starting a service. The refusal gives the file, the line
-and the reason. All the rest works: `list`, `exec`, `update`, `uninstall`, `ferro doctor`,
+back, building, switching to another version, adding a registry, starting a service. The
+refusal gives the file, the line and the reason. All the rest works: `list`, `exec`, `update`, `uninstall`, `ferro doctor`,
 which reports it, and first of all `policy apply` and `policy clear`, which put it right. A
 file with nothing but comments is a policy without rules; an empty one is a mistake. `test
 --file` fails on a file that is missing or cannot be read: run it before you give the file to
@@ -930,7 +949,8 @@ the one exported: another SHA-256 (the registry changed that version), or a vers
 the registry no longer has, refuses the import before anything is installed, so a
 bundle reproduces the same environment or nothing. Formulas installed from a file
 are embedded in the bundle. As every install, builds from source are shown and must
-be accepted (`--yes`), and the policies of the registries apply.
+be accepted (`--yes`), and the policies apply, that of the environment before any registry
+is added.
 
 `diff` lists what is missing (`+`), at another version (`~`), not in the bundle
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
@@ -1005,7 +1025,10 @@ cannot be planned, it is left out and named, with `ferro install <package>`. Wha
 instead, with the package of another registry if there is one, and the rest comes. `ferro
 switch` exchanges them: the kept version becomes active (its commands take the plain names, its record replaces the active
 one) and the version active until then is kept under versioned names; a pinned
-package is not switched, nor is one to a version whose files are gone. Each of these steps is
+package is not switched, nor is one to a version whose files are gone, or that the
+[policies](#ferro-policy-show--test---file-f--apply-file---force--clear) refuse today, although
+they let it in: one without a build attestation, for example, now that they are required. This
+holds for `ferro use --global` and for the packages of Homebrew. Each of these steps is
 in `ferro history`; `ferro rollback` leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only. What a kept version needs counts as what the
@@ -1175,8 +1198,9 @@ Rolling back again goes further back in time: a rollback is never picked by
 number.
 
 A rollback is an ordinary transaction: the artifact comes from the cache, or is
-downloaded again from its address, and is verified as always. It is refused, with
-the reason, when the package changed since the operation (undo the later operations
+downloaded again from its address, and is verified as always, with its build attestation:
+when a policy or `security.attestations` requires them, those of everything `--all` would
+install again are verified before anything is undone. It is refused, with the reason, when the package changed since the operation (undo the later operations
 first), when the package is pinned at another version, when another package needs
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
@@ -2003,7 +2027,9 @@ A service is confined by its manager (`services.hardening`, `full` by default):
 | macOS (launchd) | run through `sandbox-exec`: writing in the home directory refused but for its directory and its log, keys and credentials neither read nor written; files private to the user | files private to the user |
 
 Where systemd cannot give a user's service a namespace (no unprivileged user
-namespaces), `start` falls back to `basic` and says so. `ferro services list` and
+namespaces), `start` falls back to `basic` and says so, unless a
+[policy](#ferro-policy-show--test---file-f--apply-file---force--clear) requires `full`: the
+service is then refused. `ferro services list` and
 `info` show the hardening of each started service. A service that must write
 elsewhere in your home directory runs with `ferro config set services.hardening basic`.
 
