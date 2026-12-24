@@ -581,6 +581,18 @@ fn a_registry_cannot_withdraw_an_official_package() {
         let said = format!("registry `acme` withdrew its own {name}");
         assert!(plan.notes[0].contains(&said), "{:?}", plan.notes);
     }
+    // Also where it takes the place of one that came from a file.
+    let copy = world.dir.path().join("copy.toml");
+    std::fs::rename(world.publish("other", name, "0.0.1", &[]), &copy).unwrap();
+    let mut ferro = world.ferro();
+    let copy = copy.to_str().unwrap();
+    install(&mut ferro, copy, InstallOptions::default()).unwrap();
+    let upgrade = ferro.plan_upgrade(&[]).unwrap();
+    assert_eq!(upgrade.steps[0].registry, "official");
+    let said = format!("registry `acme` withdrew its own {name}");
+    assert!(upgrade.notes[0].contains(&said), "{:?}", upgrade.notes);
+    ferro.uninstall(name, false).unwrap();
+    drop(ferro);
     // For its own package, it withdrew its own.
     let refused = plan(&world, "app").unwrap_err().to_string();
     let command = format!("`ferro install official/{name}`");
@@ -718,6 +730,142 @@ fn what_keeps_the_next_version_out_is_named() {
         world
     });
     assert_eq!(ran, ["ferro upgrade"]);
+}
+
+/// What nobody asked for is told as well: what is installed now rests on it.
+#[test]
+fn a_withdrawn_dependency_that_is_there_is_told() {
+    let world = World::new();
+    world.publish("acme", "app", "1.0.0", &["tool"]);
+    installed(&world, &["app"]);
+    world.withdraw("tool@1.1.0");
+    world.publish("acme", "direct", "1.0.0", &["tool"]);
+    world.publish("acme", "over", "1.0.0", &["app"]);
+    world.publish("acme", "app", "2.0.0", &["tool"]);
+    world.publish("acme", "aside", "1.0.0", &[]);
+    let told = world.told();
+    for what in ["direct", "over"] {
+        let plan = plan(&world, what).unwrap();
+        assert_eq!(plan.steps.len(), 1, "{what}");
+        assert_eq!(plan.withdrawn, std::slice::from_ref(&told), "{what}");
+        assert!(plan.already_installed.is_empty());
+    }
+    let ferro = world.ferro();
+    let both = ["direct", "tool"].map(|what| Target::parse(what).unwrap());
+    let plan_both = ferro.plan_install(&both, InstallOptions::default());
+    assert_eq!(plan_both.unwrap().withdrawn.len(), 1);
+    let beside = ferro.plan_side_by_side("direct@1.0.0").unwrap();
+    assert_eq!(beside.withdrawn, std::slice::from_ref(&told));
+    // The upgrade of what needs it, which leaves it.
+    ferro.db.pin("tool", "1.1.0").unwrap();
+    let plan = ferro.plan_upgrade(&["app".to_owned()]).unwrap();
+    assert_eq!((plan.steps.len(), plan.withdrawn.len()), (1, 1));
+    ferro.db.unpin("tool").unwrap();
+    // Not where it goes, nor where nothing needs it.
+    assert!(ferro.plan_upgrade(&[]).unwrap().withdrawn.is_empty());
+    let aside = [Target::parse("aside").unwrap()];
+    let aside = ferro.plan_install(&aside, InstallOptions::default());
+    assert!(aside.unwrap().withdrawn.is_empty());
+}
+
+/// A new version that needs a version that was withdrawn, and not the package, is left out
+/// as well: it is said, and nothing is called up to date.
+#[test]
+fn a_version_left_out_for_what_it_needs_is_told() {
+    let world = World::new();
+    world.publish("acme", "app", "1.0.0", &["tool"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, "acme/tool@1.0.0", InstallOptions::default()).unwrap();
+    install(&mut ferro, "app", InstallOptions::default()).unwrap();
+    drop(ferro);
+    let need = "tool >=1.1.0, <1.1.1";
+    world.publish("acme", "app", "2.0.0", &[need]);
+    world.withdraw("tool@1.1.0");
+    // That of another registry is another package.
+    world.publish("other", "tool", "1.1.0", &[]);
+    let today = today();
+    let said = format!(
+        "app 2.0.0 is left out: it needs {need}, and registry `acme` withdrew 1.1.0 on {today} as dangerous: \"{WHY}\""
+    );
+    let mut ferro = world.ferro();
+    for names in [vec![], vec!["app".to_owned()]] {
+        let plan = ferro.plan_upgrade(&names).unwrap();
+        assert_eq!(plan.notes, std::slice::from_ref(&said));
+        assert!(plan.up_to_date.is_empty(), "{:?}", plan.up_to_date);
+    }
+    let impact = ferro
+        .upgrade_impact(&["app".to_owned()], &crate::CaskOptions::default())
+        .unwrap();
+    let why = impact.held[0].unusable.as_ref().unwrap();
+    assert!(said.ends_with(why), "{why}");
+    // Another one is installed in its place, unless it is the one asked for.
+    ferro.uninstall("app", false).unwrap();
+    for (what, notes) in [("app", 1), ("app@1", 0)] {
+        let plan = plan(&world, what).unwrap();
+        assert_eq!(plan.steps[0].formula.package.version, "1.0.0");
+        assert_eq!(plan.notes.len(), notes, "{:?}", plan.notes);
+    }
+    // It is what it needs that counts, not that something was withdrawn.
+    world.publish("acme", "app", "2.0.0", &["tool >=9"]);
+    assert_eq!(plan(&world, "app").unwrap().notes, <[String; 0]>::default());
+}
+
+/// Without a registry of its own, a package follows the only one that has it; it does not
+/// go to another one because the first withdrew its own.
+#[test]
+fn a_package_from_a_file_is_not_replaced_in_silence() {
+    let prepare = || {
+        let world = World::new();
+        for registry in ["one", "other"] {
+            world.publish(registry, "mine", "9.0.0", &[]);
+        }
+        world.publish("acme", "aside", "1.0.0", &[]);
+        world.publish("acme", "needs", "1.0.0", &["mine"]);
+        world.publish("acme", "needs9", "1.0.0", &["mine >=9"]);
+        let file = world.publish("away", "mine", "1.0.0", &[]);
+        let copy = world.dir.path().join("mine.toml");
+        std::fs::copy(file, &copy).unwrap();
+        std::fs::remove_dir_all(world.paths().registries().join("away")).unwrap();
+        let mut ferro = world.ferro();
+        install(
+            &mut ferro,
+            copy.to_str().unwrap(),
+            InstallOptions::default(),
+        )
+        .unwrap();
+        install(&mut ferro, "aside", InstallOptions::default()).unwrap();
+        world.publish("acme", "aside", "2.0.0", &[]);
+        world.withdraw_from("one", WithdrawalSeverity::Broken, "mine", None);
+        world
+    };
+    let world = prepare();
+    let ferro = world.ferro();
+    let another =
+        "`ferro install --force other/mine` installs the one of `other`, which is another package";
+    for (names, steps) in [(vec![], 1), (vec!["mine".to_owned()], 0)] {
+        let plan = ferro.plan_upgrade(&names).unwrap();
+        // The others are upgraded all the same.
+        assert_eq!(plan.steps.len(), steps, "{:?}", plan.steps);
+        assert!(plan.steps.iter().all(|s| s.formula.package.name == "aside"));
+        let [note] = &plan.notes[..] else {
+            panic!("{:?}", plan.notes)
+        };
+        let said = "mine 1.0.0, installed from a formula file, stays as it is: registry `one` withdrew it on ";
+        assert!(note.starts_with(said) && note.ends_with(another), "{note}");
+        assert!(plan.up_to_date.is_empty());
+    }
+    let both = |needs: &str| {
+        let both = [needs, "mine"].map(|what| Target::parse(what).unwrap());
+        ferro.plan_install(&both, InstallOptions::default())
+    };
+    let plan = both("needs").unwrap();
+    assert_eq!((plan.steps.len(), plan.notes.len()), (1, 1));
+    let refused = both("needs9").unwrap_err().to_string();
+    assert!(refused.starts_with("needs9 cannot be installed: it needs mine, and registry"));
+    assert!(refused.ends_with(another), "{refused}");
+    drop(ferro);
+    run(&mut world.ferro(), &commands(another)[0]).unwrap();
+    assert!(world.installed().contains(&"mine 9.0.0".to_owned()));
 }
 
 /// Something newer and good is not passed over because the newest cannot be had.

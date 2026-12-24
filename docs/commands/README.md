@@ -225,7 +225,8 @@ replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
 New versions built from source are shown and accepted as with `install` (`--yes`).
 When an installed version was [withdrawn](#withdrawn-versions) and there is none after it,
 or something installed keeps it out, `upgrade` says so and what to run, and does not go down
-by itself. A new version that needs a withdrawn package is left out, and said: the rest is
+by itself. A new version that needs a withdrawn package, or a version of one that was
+withdrawn, is left out, and said: the rest is
 upgraded.
 An upgrade does not take away a version a directory still asks for in its
 `ferro.toml`: the new version becomes the active one, and the one it would have
@@ -526,6 +527,7 @@ For those who use the registry, once `ferro update` has refreshed it:
 |---|---|
 | `install`, with `--force` too, `install --side-by-side`, `rollback`, `reproduce`, `switch`, or as a dependency | Refused, with the registry, the date, the reason and the version to use instead |
 | `bundle import`, `snapshot restore`, a profile | Refused if it has to be installed; when it is there already, as the bundle has it, it stays, and is told |
+| `install`, `upgrade`, when what they install needs one that is installed | It stays, and is told, whatever depends on it in between |
 | `outdated`, `list`, `versions` | Told, with the command to run |
 | `use`, `exec`, `install` in a [project](#versions-per-directory), `which`, `current`, the shell hook | Chosen only when no other installed version answers, and told. `use` writes no request in a `ferro.toml` that only a withdrawn version answers |
 | `upgrade` | Goes to a later version if there is one; otherwise gives the command that goes back to an earlier one or removes the package, and changes nothing |
@@ -562,6 +564,10 @@ not keep you from
 
 They are then installed, and a warning says that another registry withdrew its own. The one
 exception is what only the packages of the registry that withdrew it need: it was its own.
+
+A package installed from a formula file has no registry of its own, and follows the only one
+that has its name. It does not go to one that is the only one because another withdrew its
+own: it stays as it is, and the command that names the one that is left is given.
 
 `ferro tap withdraw <directory> tool@1.1.0 --undo` takes a withdrawal back. The formula is to
 be put back from the history of the registry, then the registry signed. When the whole package

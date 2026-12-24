@@ -47,7 +47,7 @@ impl Ferro {
             true => Vec::new(),
             false => self.withdrawn_elsewhere(&name, &registry),
         };
-        Ok(Plan {
+        let mut plan = Plan {
             notes: elsewhere,
             steps: vec![PlanStep {
                 formula,
@@ -57,7 +57,9 @@ impl Ferro {
                 build,
             }],
             ..Plan::default()
-        })
+        };
+        self.tell_dependencies(&mut plan)?;
+        Ok(plan)
     }
 
     /// Installs the version planned by [`plan_side_by_side`](Self::plan_side_by_side)

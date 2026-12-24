@@ -8,7 +8,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use ferro_model::{Dependency, Formula, PackageName, PackageSpec, Platform, parse_version};
+use ferro_model::{
+    Dependency, Formula, PackageName, PackageSpec, Platform, Version, VersionReq, parse_version,
+};
 use ferro_registry::RegistryError;
 use ferro_resolver::{Action, Candidate, Failure, Installed, Mode, Provider, Request, resolve};
 
@@ -62,6 +64,8 @@ pub struct Plan {
     /// What withdrawals have to do with the rest: versions left out as they need one, names
     /// another registry withdrew.
     pub notes: Vec<String>,
+    /// The packages asked for that are not at their newest version because of one, and why.
+    pub(crate) left_out: BTreeMap<String, String>,
 }
 
 /// How what an installation or an upgrade would do is asked.
@@ -82,6 +86,15 @@ impl Asking<'_> {
 }
 
 impl Plan {
+    /// Adds what was withdrawn, once.
+    fn tell(&mut self, withdrawn: impl IntoIterator<Item = WithdrawnPackage>) {
+        for package in withdrawn {
+            if !self.withdrawn.contains(&package) {
+                self.withdrawn.push(package);
+            }
+        }
+    }
+
     /// The steps that build from source: what must be accepted before installing.
     pub fn builds(&self) -> impl Iterator<Item = &PlanStep> {
         self.steps.iter().filter(|step| step.build)
@@ -108,6 +121,8 @@ struct Planner<'a> {
     /// Names whose formulas are fixed: a formula file, or a registry the user named.
     fixed: HashMap<String, Vec<(String, Formula)>>,
     requested: HashSet<String>,
+    /// The version asked for, when there is one.
+    wanted: HashMap<String, VersionReq>,
     /// The formulas handed to the resolver; a candidate's key is its index here.
     handed: RefCell<Vec<(String, Formula)>>,
     /// Dependencies that were withdrawn: they have no candidate, so that another version of
@@ -150,8 +165,11 @@ impl Planner<'_> {
             }
             .into());
         }
-        if !self.requested.contains(name) && !registries.is_empty() {
-            // Which of them is meant depends on what needs it.
+        let from_file = self.ferro.db.installed(name)?.is_some();
+        if (from_file || !self.requested.contains(name)) && !registries.is_empty() {
+            // Which of them is meant depends on what needs it. One installed from a file
+            // follows the only registry that has it: not one that is alone as another one
+            // withdrew its own.
             let registries = &self.ferro.registries;
             registries.find_from(&PackageSpec::parse(name)?, &self.origins(name)?)?;
         }
@@ -194,15 +212,15 @@ impl Provider for Planner<'_> {
     type Error = Error;
 
     fn candidates(&self, name: &str) -> Result<Vec<Candidate>, Error> {
+        let installed = self.ferro.db.installed(name)?.is_some();
         let pool = match self.pool(name) {
             Err(Error::Registry(why @ RegistryError::Withdrawn { .. }))
-                if !self.requested.contains(name) =>
+                if installed || !self.requested.contains(name) =>
             {
                 return Ok(self.withhold(name, why));
             }
             pool => pool?,
         };
-        let installed = self.ferro.db.installed(name)?.is_some();
         if pool.is_empty() {
             if installed {
                 // Installed from a formula file, or a registry that is gone.
@@ -309,8 +327,9 @@ fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
         {
             let why = planner.withheld.borrow_mut().remove(package);
             let needed_by = planner.needed_by(package);
+            let why = ferro.withheld(package, why.expect("a reason"), planner.asking.told);
             Error::Policy {
-                reason: ferro.withheld(package, why.expect("a reason"), planner.asking.told),
+                reason: format!("it needs {package}, and {why}"),
                 name: needed_by,
             }
         }
@@ -356,19 +375,23 @@ impl Ferro {
         }
     }
 
-    /// What a package needs and cannot have, with the command that installs another
+    /// Why what a package needs cannot be had, with the command that installs another
     /// registry's.
     fn withheld(&self, name: &str, why: RegistryError, told: bool) -> String {
         let mut why = Error::from(why);
         if told && let Ok(spec) = PackageSpec::parse(name) {
-            why = self.with_the_others(&spec, why, "");
+            // One that is there came from a file.
+            let there = self
+                .db
+                .installed(name)
+                .is_ok_and(|package| package.is_some());
+            why = self.with_the_others(&spec, why, if there { "--force " } else { "" });
         }
-        let reason = match why {
+        match why {
             Error::Policy { reason, .. } => reason,
             Error::Registry(RegistryError::Withdrawn { told, .. }) => told,
             other => other.to_string(),
-        };
-        format!("it needs {name}, and {reason}")
+        }
     }
 
     fn planner<'a>(&'a self, asking: Asking<'a>) -> Planner<'a> {
@@ -378,6 +401,7 @@ impl Ferro {
             ferro: self,
             fixed: HashMap::new(),
             requested: HashSet::new(),
+            wanted: HashMap::new(),
             handed: RefCell::new(Vec::new()),
         }
     }
@@ -425,32 +449,146 @@ impl Ferro {
             });
         }
         if planner.asking.told {
-            self.notes(planner, plan);
+            self.tell_dependencies(plan)?;
+            self.notes(planner, resolution, plan)?;
         }
         Ok(())
     }
 
+    /// Adds the installed versions that were withdrawn and that what is installed now rests
+    /// on: nobody asked for them, and they stay.
+    pub(crate) fn tell_dependencies(&self, plan: &mut Plan) -> Result<(), Error> {
+        let of = |formula: &Formula| {
+            let needed = formula.dependencies.packages.iter();
+            let needed = needed.filter_map(|d| Dependency::parse(d).ok());
+            needed
+                .map(|d| d.name.as_str().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let changed = |name: &str| {
+            let mut steps = plan.steps.iter();
+            steps.any(|step| step.formula.package.name == name)
+        };
+        let mut pending: Vec<String> = plan.steps.iter().flat_map(|s| of(&s.formula)).collect();
+        let mut seen = BTreeSet::new();
+        let mut found = Vec::new();
+        while let Some(name) = pending.pop() {
+            if changed(&name) || !seen.insert(name.clone()) {
+                continue;
+            }
+            if let Some(package) = self.db.installed(&name)? {
+                found.extend(self.withdrawn_package(&package, false)?);
+                pending.extend(package.dependencies);
+            }
+        }
+        plan.tell(found);
+        Ok(())
+    }
+
+    /// The newest version of a package that is not chosen, when it is one that was withdrawn
+    /// of what it needs that is missing: its version, and why.
+    fn left_out(
+        &self,
+        planner: &Planner<'_>,
+        name: &str,
+        chosen: &Version,
+    ) -> Result<Option<(String, String)>, Error> {
+        let handed = planner.handed.borrow();
+        let wanted = planner.wanted.get(name);
+        let newer = handed.iter().filter_map(|(_, formula)| {
+            let version = parse_version(&formula.package.version).ok()?;
+            let asked = wanted.is_none_or(|wanted| wanted.matches(&version));
+            let newer = formula.package.name == name && version > *chosen && asked;
+            newer.then_some((version, formula))
+        });
+        let Some((_, newest)) = newer.max_by(|(a, _), (b, _)| a.cmp(b)) else {
+            return Ok(None);
+        };
+        for text in &newest.dependencies.packages {
+            let Ok(needed) = Dependency::parse(text) else {
+                continue;
+            };
+            let what = needed.name.as_str();
+            let answers = |version: &str| parse_version(version).is_ok_and(|v| needed.accepts(&v));
+            let installed = self.db.installed(what)?;
+            if installed.as_ref().is_some_and(|p| answers(&p.version)) {
+                continue;
+            }
+            // An installed package stays with its registry.
+            let own = installed
+                .filter(|p| p.registry != "file")
+                .map(|p| p.registry);
+            let from = |registry: &str| own.as_deref().is_none_or(|own| own == registry);
+            let mut offered = self.registries.formulas();
+            if offered
+                .any(|(r, f)| from(r) && f.package.name == what && answers(&f.package.version))
+            {
+                continue;
+            }
+            let withdrawals = self.registries.withdrawals();
+            let withdrawn = withdrawals
+                .filter(|(r, w)| from(r) && w.name == what && answers(&w.version))
+                .max_by_key(|(_, w)| parse_version(&w.version).ok());
+            if let Some((registry, withdrawal)) = withdrawn {
+                let why = format!("it needs {text}, and {}", withdrawal.told(registry));
+                return Ok(Some((newest.package.version.clone(), why)));
+            }
+        }
+        Ok(None)
+    }
+
     /// What was left out, or passed over, because of a withdrawal.
-    fn notes(&self, planner: &Planner<'_>, plan: &mut Plan) {
+    fn notes(
+        &self,
+        planner: &Planner<'_>,
+        resolution: &ferro_resolver::Resolution,
+        plan: &mut Plan,
+    ) -> Result<(), Error> {
         for (name, why) in planner.withheld.take() {
+            if let Some(package) = self.db.installed(&name)? {
+                if planner.requested.contains(&name) {
+                    let why = self.withheld(&name, why, true);
+                    let version = package.version;
+                    plan.notes.push(format!(
+                        "{name} {version}, installed from a formula file, stays as it is: {why}"
+                    ));
+                    plan.left_out.insert(name, why);
+                }
+                continue;
+            }
             let handed = planner.handed.borrow();
             let chosen = |formula: &Formula| plan.steps.iter().any(|s| s.formula == *formula);
             let mut left = handed.iter().map(|(_, formula)| formula);
             let left = left.find(|f| needs(f, &name) && !chosen(f));
             if let Some(formula) = left {
                 let (package, why) = (&formula.package, self.withheld(&name, why, true));
-                let note = format!("{} {} is left out: {why}", package.name, package.version);
+                let (left, version) = (&package.name, &package.version);
+                let note = format!("{left} {version} is left out: it needs {name}, and {why}");
                 plan.notes.push(note);
+            }
+        }
+        for decision in &resolution.decisions {
+            let there = decision.action == Action::Keep && !plan.upgrade;
+            if !decision.requested || there || planner.fixed.contains_key(&decision.name) {
+                continue;
+            }
+            let (name, chosen) = (&decision.name, &decision.version);
+            if let Some((version, why)) = self.left_out(planner, name, chosen)? {
+                plan.notes
+                    .push(format!("{name} {version} is left out: {why}"));
+                plan.left_out.insert(name.clone(), why);
             }
         }
         for step in &plan.steps {
             let name = &step.formula.package.name;
             // Not where the user said which one, or has it.
-            if step.replaces.is_none() && !planner.fixed.contains_key(name) {
+            let installed = self.db.installed(name)?;
+            if installed.is_none_or(|p| p.registry == "file") && !planner.fixed.contains_key(name) {
                 plan.notes
                     .extend(self.withdrawn_elsewhere(name, &step.registry));
             }
         }
+        Ok(())
     }
 
     /// Decides what installing `targets` means. Fails before anything is downloaded
@@ -518,13 +656,16 @@ impl Ferro {
                 }
             };
             planner.requested.insert(name.clone());
+            planner
+                .wanted
+                .extend(req.clone().map(|req| (name.clone(), req)));
             requests.push(Request { name, req, mode });
         }
         let resolution = resolve(&planner, &requests, !options.no_dependencies)
             .map_err(|failed| failure(&planner, failed))?;
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep && asking.told {
-                plan.withdrawn.extend(self.withdrawn_named(&decision.name)?);
+                plan.tell(self.withdrawn_named(&decision.name)?);
                 plan.already_installed
                     .push((decision.name.clone(), decision.version.to_string()));
             }
@@ -578,7 +719,7 @@ impl Ferro {
             resolve(&planner, &requests, true).map_err(|failed| failure(&planner, failed))?;
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
-                plan.withdrawn.extend(self.withdrawn_named(&decision.name)?);
+                plan.tell(self.withdrawn_named(&decision.name)?);
                 plan.already_installed
                     .push((decision.name.clone(), decision.version.to_string()));
             }
@@ -640,8 +781,8 @@ impl Ferro {
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
                 let withdrawn = self.withdrawn_named(&decision.name)?;
-                let stuck = withdrawn.is_some();
-                plan.withdrawn.extend(withdrawn);
+                let stuck = withdrawn.is_some() || plan.left_out.contains_key(&decision.name);
+                plan.tell(withdrawn);
                 match self.db.pinned(&decision.name)? {
                     Some(pinned) if outdated.contains(&decision.name) => {
                         plan.held.push((decision.name.clone(), pinned));
@@ -660,10 +801,7 @@ impl Ferro {
                 && let Some((found, _)) = self.newest(package)?
                 && let Some((_, needed)) = self.out_of_reach(&found.formula)?
             {
-                let withdrawn = self.withdrawn_package(&needed, false)?;
-                if let Some(needed) = withdrawn.filter(|w| !plan.withdrawn.contains(w)) {
-                    plan.withdrawn.push(needed);
-                }
+                plan.tell(self.withdrawn_package(&needed, false)?);
                 let unfollowed = self.unfollowed_one(&needed)?;
                 if let Some(needed) = unfollowed.filter(|u| !plan.unfollowed.contains(u)) {
                     plan.unfollowed.push(needed);

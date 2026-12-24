@@ -324,7 +324,11 @@ impl Output {
             self.done(&package.name, &detail);
         }
         if upgraded.is_empty() {
-            self.note(up_to_date(&plan.withdrawn, &plan.unfollowed));
+            // What is left out was told just before.
+            self.note(match plan.notes.is_empty() {
+                true => up_to_date(&plan.withdrawn, &plan.unfollowed),
+                false => "Nothing to upgrade.",
+            });
         } else {
             self.summary(upgraded.len(), "upgraded");
         }
