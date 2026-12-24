@@ -2049,6 +2049,40 @@ fn versions_side_by_side_from_the_command_line() {
     assert!(world.ok(&["versions", "tool"]).contains("not installed"));
 }
 
+/// A version left out because of a withdrawal: it is said, and nothing is up to date.
+#[test]
+fn a_version_left_out_is_not_up_to_date() {
+    let world = World::new();
+    for (name, version) in [("tool", "1.0.0"), ("app", "1.0.0")] {
+        world.publish(name, version, &[]);
+        world.ok(&["install", name]);
+    }
+    let upgrade = || {
+        let output = world.ferro(&["upgrade"]);
+        (text(&output.stdout), text(&output.stderr))
+    };
+    assert!(upgrade().0.contains("Everything is up to date."));
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("app", "2.0.0", &["tool >=2"]);
+    let registry = world.home().join("registries/test");
+    let registry = registry.to_str().unwrap();
+    world.ok(&[
+        "tap",
+        "withdraw",
+        registry,
+        "tool@2.0.0",
+        "--reason",
+        "it fails",
+    ]);
+    let (done, said) = upgrade();
+    assert!(
+        done.contains("Nothing to upgrade.") && !done.contains("up to date"),
+        "{done}"
+    );
+    let left = "app 2.0.0 is left out: it needs tool >=2, and registry `test` withdrew 2.0.0";
+    assert_eq!(said.matches(left).count(), 1, "{said}");
+}
+
 /// What was withdrawn is not installed again: it is not advised where its files changed.
 #[test]
 fn a_withdrawn_version_is_not_advised_to_be_installed_again() {

@@ -88,6 +88,44 @@ impl World {
     }
 }
 
+/// What is noted for the shell hook goes as soon as the same version is that of another
+/// registry, also by a rollback.
+#[test]
+fn what_is_noted_follows_what_is_installed() {
+    let world = World::new();
+    world.publish("other", "tool", "1.1.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, "other/tool@1.1.0", InstallOptions::default()).unwrap();
+    install(&mut ferro, "acme/tool@1.1.0", FORCE).unwrap();
+    drop(ferro);
+    let noted = world.paths().withdrawn_file();
+    assert!(!noted.exists());
+    for how in ["rollback", "install"] {
+        world.withdraw("tool@1.1.0");
+        let mut ferro = world.ferro();
+        let text = std::fs::read_to_string(&noted).unwrap();
+        assert!(
+            text.starts_with("tool\t1.1.0\tregistry `acme` withdrew it"),
+            "{text}"
+        );
+        if how == "rollback" {
+            let undo = ferro.plan_rollback(None).unwrap();
+            ferro.rollback(&undo, &mut Silent).unwrap();
+        } else {
+            install(&mut ferro, "other/tool@1.1.0", FORCE).unwrap();
+        }
+        assert!(!noted.exists(), "{how}");
+        let file = world
+            .paths()
+            .registries()
+            .join("acme/formulas/tool/1.1.0.withdrawn");
+        std::fs::remove_file(file).unwrap();
+        drop(ferro);
+        world.publish("acme", "tool", "1.1.0", &[]);
+        install(&mut world.ferro(), "acme/tool@1.1.0", FORCE).unwrap();
+    }
+}
+
 /// The commands between backquotes in what is told.
 fn commands(told: &str) -> Vec<String> {
     let quoted = told.split('`').skip(1).step_by(2);
