@@ -1479,6 +1479,7 @@ fn programs_are_run_with_what_they_are_given() {
     let begun = std::time::Instant::now();
     assert!(System.run(&shell("sleep 5 & echo done")).unwrap().success);
     // One that Ctrl+C ended is run again: the application is being put in place.
+    ferro_testkit::hear_ctrl_c();
     let room = TempDir::new("cask-again");
     let marker = room.path().join("begun");
     let script = format!(

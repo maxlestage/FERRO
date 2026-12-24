@@ -529,6 +529,7 @@ fn programs_run_with_a_clean_environment() {
     assert!(missing.contains("cannot run"), "{missing}");
 
     // One that Ctrl+C ended is run again: the package is being put in place.
+    ferro_testkit::hear_ctrl_c();
     let times = place.at("var/times").display().to_string();
     let script = format!(
         "echo x >> '{times}'; [ -e '{times}.1' ] || {{ : > '{times}.1'; kill -INT $$; }}; echo z"

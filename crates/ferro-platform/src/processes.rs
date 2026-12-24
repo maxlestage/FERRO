@@ -95,6 +95,7 @@ mod tests {
 
     #[test]
     fn a_program_ended_by_ctrl_c_is_run_again_once() {
+        ferro_testkit::hear_ctrl_c();
         let run = |script: &str| {
             let mut command = Command::new("/bin/sh");
             let output = output(command.args(["-c", script])).unwrap();
@@ -109,6 +110,24 @@ mod tests {
         // One that always ends so, or that fails by itself, is not insisted on.
         assert_eq!(run("kill -INT $$"), (None, Vec::new()));
         assert_eq!(run("echo once; exit 3"), (Some(3), b"once\n".to_vec()));
+    }
+
+    /// What a script leaves in the background ignores Ctrl+C, and so do its programs.
+    #[test]
+    fn the_test_before_passes_in_the_background_too() {
+        let mut shell = Command::new("/bin/sh");
+        let test = "processes::tests::a_program_ended_by_ctrl_c_is_run_again_once";
+        let output = shell
+            .args(["-c", "trap '' INT; exec \"$0\" --exact \"$1\""])
+            .arg(std::env::current_exe().unwrap())
+            .arg(test)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
     }
 
     #[test]

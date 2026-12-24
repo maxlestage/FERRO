@@ -62,6 +62,19 @@ pub fn output(program: &std::path::Path) -> std::process::Output {
     panic!("{} is still being written", program.display())
 }
 
+/// Makes Ctrl+C end the programs this process starts from now on, as it does by itself. A
+/// script leaves what it starts in the background without it, and its programs with it. At
+/// `exec`, a signal that is ignored stays so; one that is answered does not.
+pub fn hear_ctrl_c() {
+    use signal_hook::{consts::SIGINT, flag::register_conditional_default};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // This process still ends with it.
+    let always = std::sync::Arc::new(true.into());
+    ONCE.call_once(|| {
+        register_conditional_default(SIGINT, always).expect("a signal that can be answered");
+    });
+}
+
 /// The archive of a made-up tool: `<name>-<version>/bin/<name>`, a script that prints
 /// `<name> <version>`, and a README.
 pub fn tool_archive(name: &str, version: &str) -> Vec<u8> {

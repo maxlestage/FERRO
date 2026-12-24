@@ -866,6 +866,7 @@ name = "ferro-platform"
 version = "0.48.0"
 dependencies = [
  "ferro-model",
+ "ferro-testkit",
  "rustix",
  "thiserror",
 ]
@@ -933,6 +934,7 @@ dependencies = [
  "liblzma",
  "p256",
  "serde_json",
+ "signal-hook",
  "tar",
  "zip",
 ]

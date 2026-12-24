@@ -62,6 +62,7 @@ fn press(child: &Child, group: bool) {
 
 impl World {
     fn new() -> World {
+        ferro_testkit::hear_ctrl_c();
         let world = World {
             dir: TempDir::new("cli-interrupt"),
             server: TestServer::start(),
@@ -151,7 +152,20 @@ impl World {
     }
 }
 
-fn end(child: Child) -> Said {
+fn end(mut child: Child) -> Said {
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(120) {
+            // With what it started, which may hold what is read here.
+            let group = format!("-{}", child.id());
+            let _ = Command::new("kill")
+                .args(["-s", "KILL", "--", &group])
+                .status();
+            let said = Said::from(child.wait_with_output().unwrap());
+            panic!("it did not end: {said:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     child.wait_with_output().unwrap().into()
 }
 
