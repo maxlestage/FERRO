@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use ferro_model::{Formula, PackageName, PackageState, format_date};
+use ferro_model::{Formula, PackageState, format_date};
 use ferro_registry::OFFICIAL_REGISTRY;
 use ferro_security::hash_reader;
 use serde::{Deserialize, Serialize};
@@ -349,12 +349,30 @@ impl Ferro {
 
     /// What can show here that a formula comes from `registry`.
     fn to_show(&self, registry: &str) -> Result<String, Error> {
-        let here = registry == OFFICIAL_REGISTRY || self.db.tap(registry)?.is_some();
-        Ok(match here {
+        let updated = registry == OFFICIAL_REGISTRY || self.db.tap(registry)?.is_some();
+        Ok(match updated {
             true => {
                 format!("the one here does not have it, `ferro update {registry}` may bring it")
             }
+            // Placed by hand.
+            false if self.registries.has(registry) => "the one here does not have it".to_owned(),
             false => "it is not here, `ferro tap add` adds it".to_owned(),
+        })
+    }
+
+    /// Refuses what could not be the name of a registry, as it is told. The directory of one
+    /// placed by hand has the name somebody gave it, here or where the bundle was made.
+    fn registry_named(&self, package: &BundlePackage) -> Result<(), Error> {
+        let name = &package.registry;
+        let usual = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        if self.registries.has(name) || (!name.is_empty() && name.chars().all(usual)) {
+            return Ok(());
+        }
+        let named = ferro_security::printable(name, 64);
+        Err(Error::BundleChanged {
+            name: package.name.clone(),
+            version: package.version.clone(),
+            problem: format!("`{named}` is not the name of a registry"),
         })
     }
 
@@ -372,11 +390,7 @@ impl Ferro {
                 version: package.version.clone(),
                 problem,
             };
-            // It is told, and must be nothing else than a name.
-            if PackageName::new(&package.registry).is_err() {
-                let named = ferro_security::printable(&package.registry, 64);
-                return Err(changed(format!("`{named}` is not the name of a registry")));
-            }
+            self.registry_named(package)?;
             let formula = match &package.formula {
                 Some(text) => ferro_formula::parse(text, &package.name)?,
                 None => self

@@ -424,3 +424,33 @@ fn what_another_registry_of_the_same_name_signed_shows_nothing() {
     rule(&mut ferro, "[security]\nrequire_signed_registry = true\n");
     refused(&ferro, &bundle, "nothing here shows it");
 }
+
+/// A directory placed by hand among the registries is one, whatever letters its name has.
+#[test]
+fn a_registry_placed_by_hand_is_known() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    let name = "My_Company";
+    publish_tool(&world.server, &registries, name, "tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let exported = ferro.bundle_export().unwrap();
+    ferro.uninstall("tool", false).unwrap();
+    let held = claims(name, &mine(&world, "1.0.0"));
+    for bundle in [&exported, &held] {
+        let plan = ferro.plan_bundle(bundle).unwrap();
+        assert_eq!(plan.steps[0].registry, name);
+        assert!(plan.notes.is_empty(), "{:?}", plan.notes);
+    }
+    // It does not have this version. Neither `tap add` nor `update` would do anything.
+    let told = |ferro: &Ferro, version: &str| {
+        let plan = ferro.plan_bundle(&claims(name, &mine(&world, version)));
+        plan.unwrap().notes.join("\n")
+    };
+    let why = "as the bundle says (the one here does not have it): installed";
+    assert!(told(&ferro, "2.0.0").contains(why));
+    // On another machine, it is only a name.
+    let why = "from registry `My_Company`, as the bundle says (it is not here, ";
+    let said = told(&elsewhere(&world), "1.0.0");
+    assert!(said.contains(why), "{said}");
+}
