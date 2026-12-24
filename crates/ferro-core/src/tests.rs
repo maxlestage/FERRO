@@ -2530,10 +2530,18 @@ fn an_audit_finds_what_its_signed_registry_does_not_offer() {
     assert_eq!(note("other"), Some(older(or)));
     // Removed, then put back from the formula FERRO kept: said again.
     let mut ferro = world.ferro();
-    ferro.uninstall("other", false).unwrap();
+    let signed_by = ferro.uninstall("other", false).unwrap().signed_by;
     let rollback = ferro.plan_rollback(None).unwrap();
     ferro.rollback(&rollback, &mut Silent).unwrap();
-    assert_eq!(ferro.installed("other").unwrap().unwrap().signed_by, None);
+    let mut back = ferro.installed("other").unwrap().unwrap();
+    assert!(signed_by.is_some() && back.signed_by == signed_by);
+    drop(ferro);
+    assert_eq!(note("other"), Some(older(or)));
+    // FERRO 0.43 and earlier forgot who signed it.
+    let mut ferro = world.ferro();
+    back.signed_by = None;
+    back.files = ferro.db.files("other").unwrap();
+    ferro.db.record_installed(&back).unwrap();
     drop(ferro);
     assert_eq!(note("other"), Some(older(or)));
     std::fs::remove_dir_all(directory.join("formulas/other")).unwrap();

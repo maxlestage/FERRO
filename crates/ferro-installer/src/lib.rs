@@ -1267,6 +1267,7 @@ fn state(package: &InstalledPackage) -> PackageState {
         formula: package.formula.clone(),
         registry: package.registry.clone(),
         explicit: package.explicit,
+        signed_by: package.signed_by.clone(),
     }
 }
 

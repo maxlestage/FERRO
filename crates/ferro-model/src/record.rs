@@ -114,6 +114,9 @@ pub struct PackageState {
     pub formula: Option<String>,
     pub registry: String,
     pub explicit: bool,
+    /// The keys that signed the formula, as they were recorded with the package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_by: Option<String>,
 }
 
 /// What an operation changed, kept so that it can be undone: the package it
