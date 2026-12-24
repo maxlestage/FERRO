@@ -286,6 +286,21 @@ fn a_download_is_stopped_at_once_and_is_continued() {
     assert_eq!(world.server.ranges(path), ["bytes=100-"]);
 }
 
+/// A script for bash that installs `first`, then `two`.
+fn script(world: &World, first: &str) -> Child {
+    let command = world.command("");
+    let mut shell = Command::new("bash");
+    shell
+        .args(["-c", &format!("\"$0\" install {first}; \"$0\" install two")])
+        .arg(command.get_program())
+        .envs(command.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    shell.spawn().unwrap()
+}
+
 /// A shell only stops a script if what it was running ended by the signal.
 #[test]
 fn a_script_does_not_go_on_with_its_next_command() {
@@ -293,48 +308,31 @@ fn a_script_does_not_go_on_with_its_next_command() {
     for name in ["one", "two"] {
         world.publish(name);
     }
+    let path = "/one-1.0.0.tar.gz";
+    world.server.hold(path);
+    let child = script(&world, "one");
+    wait("the download", || world.server.hits(path) > 0);
+    press(&child, true);
+    let said = end(child);
+    assert_eq!(said.signal, Some(SIGINT), "{said:?}");
+    assert!(world.installed().is_empty());
+
+    // The last package is finished, and the next command is not begun either. The build
+    // does not get the signal: it would end.
     world.publish_slow("slow");
-    let begun = || world.begun().exists();
-    let asked = || world.server.hits("/one-1.0.0.tar.gz") > 0;
-    world.server.hold("/one-1.0.0.tar.gz");
-    // The last package of a command is finished: the command after is not begun either.
-    let cases: [(&str, bool, &dyn Fn() -> bool, &[&str]); 2] = [
-        ("one", true, &asked, &[]),
-        ("--yes slow", false, &begun, &["slow"]),
-    ];
-    for (first, group, busy, installed) in cases {
-        let command = world.command("");
-        let mut shell = Command::new("bash");
-        shell
-            .args(["-c", &format!("\"$0\" install {first}; \"$0\" install two")])
-            .arg(command.get_program())
-            .envs(command.get_envs().filter_map(|(k, v)| Some((k, v?))))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        let mut child = shell.spawn().unwrap();
-        wait("the work", busy);
-        if group {
-            press(&child, true);
-        } else {
-            // The build does not see it, as one that answers it by itself.
-            let below = Command::new("pgrep")
-                .args(["-P", &child.id().to_string()])
-                .output()
-                .unwrap();
-            let ferro = String::from_utf8(below.stdout).unwrap();
-            for one in [ferro.trim(), &child.id().to_string()] {
-                let sent = Command::new("kill").args(["-s", "INT", one]).status();
-                assert!(sent.unwrap().success());
-            }
-            until(&mut child, TOLD);
-            world.go_on();
-        }
-        let said = end(child);
-        assert_eq!(said.signal, Some(SIGINT), "{said:?}");
-        assert_eq!(world.installed(), installed);
-    }
+    let mut child = script(&world, "--yes slow");
+    wait("the build", || world.begun().exists());
+    let shell = child.id().to_string();
+    let below = Command::new("pgrep").args(["-P", &shell]).output().unwrap();
+    let ferro = String::from_utf8(below.stdout).unwrap();
+    let mut kill = Command::new("kill");
+    let sent = kill.args(["-s", "INT", ferro.trim(), &shell]).status();
+    assert!(sent.unwrap().success());
+    until(&mut child, TOLD);
+    world.go_on();
+    let said = end(child);
+    assert_eq!(said.signal, Some(SIGINT), "{said:?}");
+    assert_eq!(world.installed(), ["slow"]);
 }
 
 #[test]
