@@ -192,7 +192,7 @@ fn the_first_one_lets_the_package_that_is_being_installed_be_finished() {
     until(&mut child, TOLD);
     world.go_on();
     let said = end(child);
-    assert_eq!(said.code, Some(130), "{said:?}");
+    assert_eq!(said.signal, Some(SIGINT), "{said:?}");
     assert_eq!(
         said.err,
         "Stopped, as asked.\n  done:     a 1.0.0, b 1.0.0\n  not done: c 1.0.0, d 1.0.0\n"
@@ -216,7 +216,7 @@ fn a_terminal_ends_the_build_too() {
         wait("the build", || world.begun().exists());
         press(&child, true);
         let said = end(child);
-        assert_eq!(said.code, Some(130), "{said:?}");
+        assert_eq!(said.signal, Some(SIGINT), "{said:?}");
         assert_eq!(world.installed(), ["a"]);
         assert_eq!(said.err.contains(TOLD), told, "{said:?}");
         if option == " --json" {
@@ -273,7 +273,7 @@ fn a_download_is_stopped_at_once_and_is_continued() {
     wait("the download", part);
     press(&child, true);
     let said = end(child);
-    assert_eq!(said.code, Some(130));
+    assert_eq!(said.signal, Some(SIGINT));
     assert_eq!(
         said.err,
         format!(
@@ -284,6 +284,57 @@ fn a_download_is_stopped_at_once_and_is_continued() {
     world.server.release(path);
     assert_eq!(world.ferro("install a b c").code, Some(0));
     assert_eq!(world.server.ranges(path), ["bytes=100-"]);
+}
+
+/// A shell only stops a script if what it was running ended by the signal.
+#[test]
+fn a_script_does_not_go_on_with_its_next_command() {
+    let world = World::new();
+    for name in ["one", "two"] {
+        world.publish(name);
+    }
+    world.publish_slow("slow");
+    let begun = || world.begun().exists();
+    let asked = || world.server.hits("/one-1.0.0.tar.gz") > 0;
+    world.server.hold("/one-1.0.0.tar.gz");
+    // The last package of a command is finished: the command after is not begun either.
+    let cases: [(&str, bool, &dyn Fn() -> bool, &[&str]); 2] = [
+        ("one", true, &asked, &[]),
+        ("--yes slow", false, &begun, &["slow"]),
+    ];
+    for (first, group, busy, installed) in cases {
+        let command = world.command("");
+        let mut shell = Command::new("bash");
+        shell
+            .args(["-c", &format!("\"$0\" install {first}; \"$0\" install two")])
+            .arg(command.get_program())
+            .envs(command.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let mut child = shell.spawn().unwrap();
+        wait("the work", busy);
+        if group {
+            press(&child, true);
+        } else {
+            // The build does not see it, as one that answers it by itself.
+            let below = Command::new("pgrep")
+                .args(["-P", &child.id().to_string()])
+                .output()
+                .unwrap();
+            let ferro = String::from_utf8(below.stdout).unwrap();
+            for one in [ferro.trim(), &child.id().to_string()] {
+                let sent = Command::new("kill").args(["-s", "INT", one]).status();
+                assert!(sent.unwrap().success());
+            }
+            until(&mut child, TOLD);
+            world.go_on();
+        }
+        let said = end(child);
+        assert_eq!(said.signal, Some(SIGINT), "{said:?}");
+        assert_eq!(world.installed(), installed);
+    }
 }
 
 #[test]
@@ -339,7 +390,7 @@ fn the_versions_kept_beside_the_active_one_are_installed_one_after_the_other() {
     press(&child, false);
     world.go_on();
     let said = end(child);
-    assert_eq!(said.code, Some(130), "{said:?}");
+    assert_eq!(said.signal, Some(SIGINT), "{said:?}");
     let end_of = "  done:     b 1.0.0\n  not done: c@1.0.0\n";
     assert!(said.err.ends_with(end_of), "{said:?}");
 }
@@ -360,7 +411,7 @@ fn so_is_what_a_directory_asks_for() {
     press(&child, false);
     world.go_on();
     let said = end(child);
-    assert_eq!(said.code, Some(130), "{said:?}");
+    assert_eq!(said.signal, Some(SIGINT), "{said:?}");
     let end_of = "  done:     a 1.0.0, b 1.0.0\n  not done: c\n";
     assert!(said.err.ends_with(end_of), "{said:?}");
 }
@@ -414,7 +465,7 @@ fn the_packages_of_homebrew_come_after_those_of_the_registries() {
     press(&child, false);
     world.go_on();
     let said = end(child);
-    assert_eq!(said.code, Some(130), "{said:?}");
+    assert_eq!(said.signal, Some(SIGINT), "{said:?}");
     let end_of = "  done:     b 1.0.0\n  not done: theirs\n";
     assert!(said.err.ends_with(end_of), "{said:?}");
 
@@ -428,7 +479,7 @@ fn the_packages_of_homebrew_come_after_those_of_the_registries() {
         wait("the download", || world.server.hits(&path) > hits);
         press(&child, true);
         let said = end(child);
-        assert_eq!(said.code, Some(130), "{said:?}");
+        assert_eq!(said.signal, Some(SIGINT), "{said:?}");
         let end_of = "  done:     nothing\n  not done: theirs 2.0\n";
         assert!(said.err.ends_with(end_of), "{said:?}");
     }

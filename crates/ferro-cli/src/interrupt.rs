@@ -104,6 +104,12 @@ impl Interrupt {
     }
 }
 
+/// Ends FERRO as Ctrl+C does by itself. With an exit code, a shell that runs a script takes
+/// Ctrl+C as answered, and goes on with the next command.
+pub fn end() {
+    let _ = signal_hook::low_level::emulate_default_handler(SIGINT);
+}
+
 /// Said at the first Ctrl+C.
 pub fn tell() {
     let mut err = std::io::stderr();

@@ -71,8 +71,9 @@ Options accepted by every command:
 | `--profile <name>` | Run in that isolated profile (`default`: the default environment), without switching to it |
 | `--explain` | `install`, `upgrade` and `uninstall` only: what would happen, step by step and why, and nothing is done (see [`--explain`](#--explain)) |
 
-Exit codes: `0` success, `1` failure, `2` wrong usage, `130` an installation that
-[Ctrl+C stopped](#ctrlc-during-an-installation).
+Exit codes: `0` success, `1` failure, `2` wrong usage. An installation that
+[Ctrl+C stopped](#ctrlc-during-an-installation) ends by the signal, which shells show as
+`130`.
 
 ## `ferro install [package]...`
 
@@ -161,8 +162,10 @@ Stopped, as asked.
 - A package that is being put in place is finished; the next one is not begun. What is
   in place stays, and `ferro rollback --all` undoes it.
 - A build ends, since the terminal sends Ctrl+C to it too: its package is not installed.
-- The exit code is `130`. With `--json`, standard error has one object: `error`, `causes`,
-  `done` and `not_done`.
+- FERRO then ends by the signal, as what Ctrl+C ends does: shells show `130`, and a
+  script does not go on with its next command. So it does when the package in hand was the
+  last one and everything is done.
+- With `--json`, standard error has one object: `error`, `causes`, `done` and `not_done`.
 
 The second Ctrl+C ends FERRO at once, as any Ctrl+C does during its other commands, or
 while it asks a question. What was not finished is [put right](../architecture/README.md#an-installation)

@@ -47,18 +47,23 @@ fn main() -> ExitCode {
     }
     let cli = Cli::parse_from(brew::as_ferro(std::env::args_os()));
     let mut out = Output::new(cli.quiet, cli.json);
-    match run(&cli, &mut out) {
+    let code = match run(&cli, &mut out) {
         Ok(code) => code,
         Err(ferro_core::Error::Stopped { .. }) => {
             out.stopped();
-            // As shells count what Ctrl+C ended.
+            // What shells make of the signal below, should it not end FERRO.
             ExitCode::from(130)
         }
         Err(error) => {
             out.error(&error);
             ExitCode::FAILURE
         }
+    };
+    // Also when all was done: whoever presses Ctrl+C wants the script to stop too.
+    if out.stop().asked() {
+        interrupt::end();
     }
+    code
 }
 
 fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
