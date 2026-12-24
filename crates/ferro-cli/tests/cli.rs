@@ -3871,6 +3871,9 @@ fn a_tool_in_the_home_of_the_user_finds_its_files_when_they_are_shown() {
         "system = \"meson\"",
         &["build/thing"],
     );
+    // On macOS a build reads the temporary directory of the user, where this home would be.
+    let temp = world.dir.path().join("private/T");
+    std::fs::create_dir_all(&temp).unwrap();
     let path = std::env::var("PATH").unwrap_or_default();
     let ferro = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
@@ -3879,6 +3882,7 @@ fn a_tool_in_the_home_of_the_user_finds_its_files_when_they_are_shown() {
             .env("FERRO_HOMEBREW", "0")
             .env("NO_COLOR", "1")
             .env("HOME", &user)
+            .env("TMPDIR", &temp)
             .env("PATH", format!("{}:{path}", bin.display()))
             .env_remove("PYTHONUSERBASE")
             .env("NO_PROXY", "127.0.0.1,localhost")
