@@ -182,6 +182,15 @@ site than their repository. The tests of the repository check the same. The CI i
 official package on the four platforms, builds from source included, runs its test
 commands and audits the installation.
 
+### What the projects say of themselves
+
+[`scripts/projects-probe.sh`](../../scripts/projects-probe.sh) asks GitHub and GitLab about the
+project of each official package: archived by its authors, moved, not found, and its latest
+release. It only prints. The workflow
+[`projects.yml`](../../.github/workflows/projects.yml) runs it when it is started by hand, with
+the token of the workflow, which can only read. A project that moved has its `repository` to be
+corrected in its formula: `ferro formula bump` follows the redirection without a word.
+
 ### Withdrawing an official version
 
 A version that proves broken or dangerous is withdrawn, so that those who have it are told
