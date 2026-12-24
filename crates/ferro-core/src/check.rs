@@ -15,7 +15,9 @@ use ferro_db::Database;
 use ferro_downloader::Downloader;
 use ferro_installer::{InstallError, Progress};
 use ferro_model::{Binary, Dependency, Formula, PackageName, Platform, Version, parse_version};
-use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Withdrawal, manifest, rules};
+use ferro_registry::{
+    OFFICIAL_REGISTRY, Projects, RegistrySet, Withdrawal, manifest, projects, read_registry, rules,
+};
 use ferro_security::printable;
 use serde::Serialize;
 
@@ -97,6 +99,13 @@ pub struct FormulaCheck {
     pub artifacts: Vec<ArtifactCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tests: Option<PackageTests>,
+}
+
+impl FormulaCheck {
+    /// Whether the registry is to be signed again, as its notes say.
+    pub fn to_sign(&self) -> bool {
+        self.registry && self.file.ends_with(manifest::MANIFEST) && !self.notes.is_empty()
+    }
 }
 
 /// A file to check.
@@ -876,6 +885,22 @@ fn registries_of(items: &mut Vec<Item>, whole: bool) -> HashMap<PathBuf, Known> 
                 item.check.notes.push(note.clone())
             });
         }
+        // A link is said with the others.
+        let said = root.join(projects::PLACE);
+        match Projects::load(&root) {
+            Ok(None) => {}
+            Err(_) if whole && is_link(&said) => {}
+            Err(problem) => about(projects::PLACE, &|item| {
+                item.refuse(format!("{}: {problem}", item.check.file));
+            }),
+            Ok(Some(said)) if whole => {
+                let notes = strangers(&said, &root);
+                if !notes.is_empty() {
+                    about(projects::PLACE, &|item| item.check.notes.clone_from(&notes));
+                }
+            }
+            Ok(Some(_)) => {}
+        }
         let entry = Known {
             settings,
             found: manifest::look_around(&root),
@@ -885,6 +910,29 @@ fn registries_of(items: &mut Vec<Item>, whole: bool) -> HashMap<PathBuf, Known> 
         known.insert(root, entry);
     }
     known
+}
+
+/// What the file about the projects names that the registry in `root` does not have: it is
+/// said to nobody.
+fn strangers(said: &Projects, root: &Path) -> Vec<String> {
+    let there = read_registry(root, manifest::delegates(root)).formulas;
+    let has = |name: &str| there.iter().any(|formula| formula.package.name == name);
+    let place = projects::PLACE;
+    let mut notes = Vec::new();
+    for (name, project) in &said.packages {
+        if !has(name) {
+            notes.push(format!(
+                "{place} is about `{name}`, which this registry does not have"
+            ));
+        }
+        let instead = project.instead.as_deref();
+        if let Some(instead) = instead.filter(|i| !i.starts_with("homebrew/") && !has(i)) {
+            notes.push(format!(
+                "{place} says to use `{instead}` in place of `{name}`: this registry does not have it"
+            ));
+        }
+    }
+    notes
 }
 
 /// What the file says, without the network.

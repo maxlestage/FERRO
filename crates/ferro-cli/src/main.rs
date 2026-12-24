@@ -1774,7 +1774,11 @@ fn formula(
             build,
             with,
             allow_no_isolation,
+            health,
         } => {
+            if *health {
+                return formula::health(ferro, files, out);
+            }
             let options = ferro_core::BumpOptions {
                 version: version.clone(),
                 check: *check,

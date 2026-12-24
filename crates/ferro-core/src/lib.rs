@@ -9,6 +9,7 @@ mod brewbundle;
 mod brewcask;
 mod brewproof;
 mod bump;
+mod bumphealth;
 mod bundle;
 mod catalog;
 mod changes;
@@ -65,6 +66,7 @@ pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
 pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
 pub use bump::{Bump, BumpOptions, tag_version};
+pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
 pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
@@ -116,8 +118,9 @@ pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
 pub use takeover::{BrewService, BrewStatus, BrewWhy, ServiceAction, Setup};
 pub use taps::{
-    SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
-    delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
+    SignatureStatus, TapInfo, TapProjects, TapUpdate, cosign_delegation, cosign_registry,
+    cosign_rotation, delegate_registry, generate_key, public_key, rotate_registry, sign_delegation,
+    sign_registry,
 };
 pub use tested::{PackageTests, Tested, Trying};
 pub use tools::Provision;
@@ -167,6 +170,8 @@ pub struct Info {
     pub withdrawn: Vec<Withdrawal>,
     /// It is installed, and gets nothing newer from its registry.
     pub unfollowed: Option<Unfollowed>,
+    /// The latest release of its project, if its registry knows it.
+    pub release: Option<LastRelease>,
 }
 
 #[derive(Debug)]
@@ -707,6 +712,7 @@ impl Ferro {
         let own = installed.as_ref().filter(|p| p.registry == registry);
         let unfollowed = own.map(|p| self.unfollowed_one(p)).transpose()?;
         Ok(Info {
+            release: self.last_release(&registry, &formula),
             unfollowed: unfollowed.flatten(),
             withdrawn: withdrawn
                 .map(|(_, withdrawal)| withdrawal.clone())

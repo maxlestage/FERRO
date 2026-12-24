@@ -90,41 +90,66 @@ pub fn tag_version(tag: &str) -> Option<String> {
 }
 
 /// A vendor whose artifacts are not on GitHub.
-struct Vendor {
+pub(crate) struct Vendor {
     /// How the addresses of its artifacts start.
-    artifacts: &'static str,
+    pub(crate) artifacts: &'static str,
     /// Where it says its latest version.
-    versions: &'static str,
+    pub(crate) versions: &'static str,
     /// Reads it there.
-    read: fn(&str) -> Option<String>,
+    pub(crate) read: fn(&str) -> Option<String>,
+    /// Where the day of a version is.
+    pub(crate) day: Day,
 }
 
-const VENDORS: [Vendor; 5] = [
+impl Vendor {
+    /// The site its artifacts are on.
+    pub(crate) fn host(&self) -> &'static str {
+        let address = self.artifacts.trim_start_matches("https://");
+        address.split('/').next().unwrap_or(address)
+    }
+}
+
+/// Where a vendor says when a version was released.
+pub(crate) enum Day {
+    /// In the page of its versions: `(page, version)`.
+    Page(fn(&str, &str) -> Option<String>),
+    /// There too, but it is the day of the file.
+    Listing(fn(&str, &str) -> Option<String>),
+    /// Nowhere: the day its file was put there is what is known.
+    File,
+}
+
+static VENDORS: [Vendor; 5] = [
     Vendor {
         artifacts: "https://nodejs.org/dist/",
         versions: "https://nodejs.org/dist/index.json",
         read: node_version,
+        day: Day::Page(node_day),
     },
     Vendor {
         artifacts: "https://go.dev/dl/",
         versions: "https://go.dev/dl/?mode=json",
         read: go_version,
+        day: Day::File,
     },
     Vendor {
         artifacts: "https://dl.k8s.io/release/",
         versions: "https://dl.k8s.io/release/stable.txt",
         read: written_version,
+        day: Day::File,
     },
     Vendor {
         artifacts: "https://get.helm.sh/",
         versions: "https://get.helm.sh/helm-latest-version",
         read: written_version,
+        day: Day::File,
     },
     // One directory for each platform, all filled together.
     Vendor {
         artifacts: "https://download.docker.com/",
         versions: "https://download.docker.com/linux/static/stable/x86_64/",
         read: docker_version,
+        day: Day::Listing(docker_day),
     },
 ];
 
@@ -157,6 +182,27 @@ fn node_version(page: &str) -> Option<String> {
         .max_by_key(|version| parse_version(version).ok())
 }
 
+/// The day of a version, in the same list.
+fn node_day(page: &str, version: &str) -> Option<String> {
+    let releases: Vec<serde_json::Value> = serde_json::from_str(page).ok()?;
+    let named = format!("v{version}");
+    let release = releases.iter().find(|r| r["version"] == named.as_str())?;
+    Some(release["date"].as_str()?.to_owned())
+}
+
+/// The vendor that publishes the artifacts of `formula`, when they all come from one that is
+/// known.
+pub(crate) fn vendor_of(formula: &Formula) -> Option<&'static Vendor> {
+    let from = |vendor: &&Vendor| {
+        let mut all = formula.binaries.iter();
+        all.all(|binary| binary.url.starts_with(vendor.artifacts))
+    };
+    VENDORS
+        .iter()
+        .filter(|_| !formula.binaries.is_empty())
+        .find(from)
+}
+
 /// The first stable version of the list of go.dev.
 fn go_version(page: &str) -> Option<String> {
     let releases: Vec<serde_json::Value> = serde_json::from_str(page).ok()?;
@@ -171,6 +217,13 @@ fn docker_version(page: &str) -> Option<String> {
         .filter(|version| parse_version(version).is_ok_and(|v| v.pre.is_empty()))
         .max_by_key(|version| parse_version(version).ok())
         .map(str::to_owned)
+}
+
+/// The day of `docker-<version>.tgz` in the same directory: it follows its name.
+fn docker_day(page: &str, version: &str) -> Option<String> {
+    let (_, after) = page.split_once(&format!(">docker-{version}.tgz</a>"))?;
+    let day = after.lines().next()?.split_whitespace().next()?;
+    Some(day.to_owned())
 }
 
 /// The tag of the release a page is about, on GitHub or GitLab.
@@ -188,17 +241,23 @@ fn latest_release(repository: &str) -> Option<String> {
     if let Some(project) = github_repository(repository) {
         return Some(format!("https://github.com/{project}/releases/latest"));
     }
-    let project = repository
+    let project = gitlab_repository(repository)?;
+    Some(format!(
+        "https://gitlab.com/{project}/-/releases/permalink/latest"
+    ))
+}
+
+/// `group/name` of a GitLab repository address: there may be groups in the group.
+pub(crate) fn gitlab_repository(address: &str) -> Option<&str> {
+    let project = address
         .strip_prefix("https://gitlab.com/")?
         .trim_end_matches('/')
         .trim_end_matches(".git");
-    project
-        .contains('/')
-        .then(|| format!("https://gitlab.com/{project}/-/releases/permalink/latest"))
+    project.contains('/').then_some(project)
 }
 
 /// `owner/name` of a GitHub repository address.
-fn github_repository(address: &str) -> Option<String> {
+pub(crate) fn github_repository(address: &str) -> Option<String> {
     let rest = address
         .strip_prefix("https://github.com/")?
         .trim_end_matches('/')
@@ -236,7 +295,7 @@ fn string_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// The address `mirror` has for `address`: every host is a directory of it.
-fn at(mirror: Option<&str>, address: &str) -> String {
+pub(crate) fn at(mirror: Option<&str>, address: &str) -> String {
     match (mirror, address.strip_prefix("https://")) {
         (Some(mirror), Some(rest)) => format!("{}/{rest}", mirror.trim_end_matches('/')),
         _ => address.to_owned(),
@@ -293,13 +352,16 @@ fn beside(file: &Path, name: &str) -> Vec<(String, Version)> {
     found
 }
 
-/// Writes `text` in `to`, whole or not at all, with the permissions of `like`: a full disk
-/// or a computer turned off loses nothing of what was there.
-fn put(to: &Path, text: &str, like: &Path) -> std::io::Result<()> {
+/// Writes `text` in `to`, whole or not at all, with the permissions of `like` if there is one:
+/// a full disk or a computer turned off loses nothing of what was there.
+pub(crate) fn put(to: &Path, text: &str, like: Option<&Path>) -> std::io::Result<()> {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let new = to.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let done = ferro_platform::write_flushed(&new, text)
-        .and_then(|()| std::fs::set_permissions(&new, like.metadata()?.permissions()))
+        .and_then(|()| match like {
+            Some(like) => std::fs::set_permissions(&new, like.metadata()?.permissions()),
+            None => Ok(()),
+        })
         .and_then(|()| std::fs::rename(&new, to));
     if done.is_err() {
         let _ = std::fs::remove_file(&new);
@@ -623,14 +685,7 @@ impl Ferro {
         mirror: Option<&str>,
     ) -> Result<Result<String, String>, Error> {
         let downloader = self.downloader()?;
-        let vendor = VENDORS.iter().find(|vendor| {
-            !formula.binaries.is_empty()
-                && formula
-                    .binaries
-                    .iter()
-                    .all(|b| b.url.starts_with(vendor.artifacts))
-        });
-        if let Some(vendor) = vendor {
+        if let Some(vendor) = vendor_of(formula) {
             let address = vendor.versions;
             let page = work.join("versions");
             if let Err(error) = downloader.download(&at(mirror, address), &page, &mut |_, _| {}) {
@@ -678,7 +733,7 @@ impl Rewritten {
     fn write(&self, file: &Path) -> Result<Bump, Error> {
         let package = &self.formula.package;
         let to = written_in(file, &package.name, &self.from, &package.version);
-        put(&to, &self.text, file).map_err(|source| Error::Io {
+        put(&to, &self.text, Some(file)).map_err(|source| Error::Io {
             action: "write",
             path: to.display().to_string(),
             source,
@@ -810,10 +865,13 @@ mod tests {
             <a href="docker-30.0.0-rc.1.tgz">docker-30.0.0-rc.1.tgz</a>
             <a href="docker-rootless-extras-31.0.0.tgz">docker-rootless-extras-31.0.0.tgz</a>"#;
         assert_eq!(docker_version(docker).as_deref(), Some("29.10.2"));
-        // An error page is not a version.
-        for vendor in VENDORS {
+        // An error page is not a version, nor a day.
+        for vendor in &VENDORS {
             assert_eq!((vendor.read)("<html>Not found</html>"), None);
             assert_eq!((vendor.read)(""), None);
+            if let Day::Page(day) | Day::Listing(day) = vendor.day {
+                assert_eq!(day("<html>Not found</html>", "1.0.0"), None);
+            }
         }
         assert_eq!(written_version("v1.39.0-alpha.0"), None);
     }

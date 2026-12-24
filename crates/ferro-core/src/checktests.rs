@@ -1215,4 +1215,5 @@ fn what_another_added_registry_has_is_said_and_can_be_used() {
     }
 }
 
+mod health;
 mod met;

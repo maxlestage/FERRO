@@ -5,9 +5,9 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, Left, Official, Outdated, Plan,
-    Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo,
-    TapUpdate, Unfollowed, Verified, WithdrawnPackage,
+    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, LastRelease, Left, Official,
+    Outdated, Plan, Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status,
+    Step, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified, WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -197,6 +197,16 @@ impl Output {
     /// `✓ name   detail`.
     pub fn done(&self, name: &str, detail: &str) {
         self.note(&format!("{} {name:<12} {detail}", self.paint(GREEN, "✓")));
+    }
+
+    /// `! what is to be looked at`, in a report.
+    pub fn attention(&self, text: &str) {
+        self.line(&format!("{} {text}", self.paint(YELLOW, "!")));
+    }
+
+    /// `· what is not known`, in a report.
+    pub fn unknown(&self, text: &str) {
+        self.line(&format!("{} {text}", self.paint(DIM, "·")));
     }
 
     /// `✓ what holds`, in a report.
@@ -666,6 +676,19 @@ impl Output {
                 format!("{} {}", withdrawal.name, crate::withdrawn::row(withdrawal)),
             );
         }
+        match &info.projects {
+            Some(TapProjects::Known { checked, packages }) => row(
+                "Projects:",
+                match packages {
+                    1 => format!("looked at on {checked} (1 package)"),
+                    _ => format!("looked at on {checked} ({packages} packages)"),
+                },
+            ),
+            Some(TapProjects::Unreadable { problem }) => {
+                row("Projects:", format!("cannot be read: {problem}"));
+            }
+            None => {}
+        }
         for warning in &info.warnings {
             row("Unusable:", warning.replace('\n', " "));
         }
@@ -981,6 +1004,9 @@ impl Output {
                 None => "not installed".to_owned(),
             },
         );
+        if let Some(release) = &info.release {
+            row("Last release:", last_release(release));
+        }
         for withdrawal in &info.withdrawn {
             let installed = info.installed.as_ref();
             let here = installed.is_some_and(|package| {
@@ -1628,7 +1654,7 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
 
 /// The result of `ferro info`, for `--json`.
 pub fn info_json(info: &Info) -> serde_json::Value {
-    json!({
+    let mut value = json!({
         "formula": info.formula,
         "registry": info.registry,
         "platform": info.platform,
@@ -1636,7 +1662,27 @@ pub fn info_json(info: &Info) -> serde_json::Value {
         "installed": info.installed,
         "withdrawn": info.withdrawn,
         "unfollowed": info.unfollowed,
-    })
+    });
+    if let Some(release) = &info.release {
+        value["release"] = json!(release);
+    }
+    value
+}
+
+/// The latest release of a project: who says so, and when, as it may have another since.
+fn last_release(release: &LastRelease) -> String {
+    let mut text = format!("{} on {}", release.version, release.on);
+    if release.by == "file" {
+        text.push_str(" (the day of its file)");
+    }
+    text.push_str(&format!(
+        ", the latest of {} on {}",
+        release.from, release.checked
+    ));
+    if let Some(version) = &release.registry_has {
+        text.push_str(&format!("; the registry has {version}"));
+    }
+    text
 }
 
 /// When there is no newer version, and there will be none for some.

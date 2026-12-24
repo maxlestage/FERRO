@@ -1,11 +1,12 @@
-//! `ferro formula check` and `ferro formula bump`, and the test commands of packages
+//! `ferro formula check` and `ferro formula bump`, `--health` included, and the test commands of packages
 //! (`ferro verify --run`): what is said of them.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ferro_core::{
-    Bump, BumpOptions, CheckOptions, Error, Ferro, FormulaCheck, PackageTests, Trying, VerifyReport,
+    Bump, BumpOptions, CheckOptions, Error, Ferro, FormulaCheck, PackageTests, ProjectLook,
+    ProjectsLook, Trying, VerifyReport,
 };
 
 use crate::output::Output;
@@ -206,10 +207,7 @@ fn summary(checks: &[FormulaCheck], options: &CheckOptions, out: &Output) {
         return;
     }
     // Good in itself, and refused by those who trust its signature.
-    let sign = checks
-        .iter()
-        .any(|check| check.registry && !check.notes.is_empty());
-    let when = match sign {
+    let when = match checks.iter().any(FormulaCheck::to_sign) {
         true => " once it is signed again",
         false => "",
     };
@@ -281,6 +279,125 @@ fn bumped(bump: &Bump, asked: bool, out: &Output) {
     out.done(&bump.name, &text);
 }
 
+/// `ferro formula bump --health`: nothing here is an error, the file aside.
+pub fn health(ferro: &Ferro, files: &[PathBuf], out: &Output) -> Result<ExitCode, Error> {
+    let [registry] = files else {
+        eprintln!("error: --health is for one registry at a time");
+        return Ok(ExitCode::FAILURE);
+    };
+    let token = std::env::var("GITHUB_TOKEN").unwrap_or_default();
+    let token = Some(token.trim()).filter(|token| !token.is_empty());
+    out.hint("Asking the project of each package, which takes about a minute for a hundred...");
+    let look = ferro.look_at_projects(registry, &ferro_core::today(), token, None)?;
+    if out.json {
+        out.json(&look);
+        return Ok(ExitCode::SUCCESS);
+    }
+    for line in said_by_projects(&look) {
+        match line {
+            Line::Good(text) => out.passed(&text),
+            Line::Attention(text) => out.attention(&text),
+            Line::Unknown(text) => out.unknown(&text),
+        }
+    }
+    for warning in &look.warnings {
+        out.failed(warning);
+    }
+    out.line(&what_was_written(&look));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A line about the project of a package.
+#[derive(Debug, PartialEq)]
+enum Line {
+    Good(String),
+    /// Something for whoever looks after the registry. The CI makes a warning of it
+    /// (`catalog.yml`).
+    Attention(String),
+    Unknown(String),
+}
+
+fn said_by_projects(look: &ProjectsLook) -> Vec<Line> {
+    let mut lines: Vec<Line> = look
+        .packages
+        .iter()
+        .flat_map(|package| said_by(package, look.not_written))
+        .collect();
+    if look.not_written > 0 {
+        lines.push(Line::Attention(format!(
+            "{} repositories are not found together for the first time: the service is the likelier cause, and none is written down",
+            look.not_written
+        )));
+    }
+    lines
+}
+
+fn said_by(package: &ProjectLook, not_written: usize) -> Vec<Line> {
+    let line = |text: String| format!("{:<12} {text}", package.name);
+    let mut lines = Vec::new();
+    let release = package.latest.as_ref().zip(package.released.as_ref());
+    match release.filter(|_| package.answered) {
+        Some((version, on)) => {
+            let of = match package.by {
+                Some("file") => " (the day of its file)",
+                _ => "",
+            };
+            lines.push(Line::Good(line(format!("{version} on {on}{of}"))));
+        }
+        None if package.answered && package.not_found.is_none() => {
+            lines.push(Line::Good(line("it has no release".to_owned())));
+        }
+        None => {}
+    }
+    // Seen by a few answers, or for long enough to be sure.
+    let seen = |days: &[String], since: &Option<String>| match (since, days.len()) {
+        (Some(since), _) => format!("since {since}"),
+        (None, count) => format!(
+            "seen on {}: sure from the 3rd, 14 days after the first",
+            plural(count, "day")
+        ),
+    };
+    if !package.archived.is_empty() {
+        let seen = seen(&package.archived, &package.archived_since);
+        let text = format!("its repository is archived ({seen})");
+        lines.push(Line::Attention(line(text)));
+    }
+    if let Some(status) = package.not_found {
+        let seen = match not_written {
+            0 => format!(", {}", seen(&package.missing, &package.missing_since)),
+            _ => String::new(),
+        };
+        let text = format!("its repository is not found ({status}{seen})");
+        lines.push(Line::Attention(line(text)));
+    }
+    if let Some(moved) = &package.moved {
+        let to = moved.trim_start_matches("https://");
+        let text = format!("its repository answers as {to}: correct `repository` in its formula");
+        lines.push(Line::Attention(line(text)));
+    }
+    if let Some(why) = &package.unknown {
+        lines.push(Line::Unknown(line(why.clone())));
+    }
+    lines
+}
+
+fn what_was_written(look: &ProjectsLook) -> String {
+    let file = "formulas/projects.health";
+    let answered = format!(
+        "{} answered of {}",
+        plural(look.answered, "project"),
+        look.packages.len()
+    );
+    match (look.written, look.signed) {
+        (true, true) => {
+            format!("{answered}. {file} written: sign the registry again (`ferro tap sign`)")
+        }
+        (true, false) => format!("{answered}. {file} written"),
+        (false, _) if look.answered == 0 => format!("{answered}: nothing is written"),
+        (false, _) => format!("{answered}, nothing new: {file} stays as it is"),
+    }
+}
+
 /// `ferro verify --run`, once the files are verified: whether every command passed, and
 /// every program is made for this machine.
 pub fn verify_run(
@@ -321,4 +438,131 @@ pub fn verify_run(
         bad => format!("{what}: {} to look at.", plural(bad, "package")),
     }));
     Ok((packages, passed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn package(name: &str) -> ProjectLook {
+        ProjectLook {
+            name: name.to_owned(),
+            answered: true,
+            ..ProjectLook::default()
+        }
+    }
+
+    fn days(count: usize) -> Vec<String> {
+        vec!["2026-12-07".to_owned(); count]
+    }
+
+    #[test]
+    fn what_each_project_said_is_a_line() {
+        let released = |by| ProjectLook {
+            latest: Some("1.4.4".to_owned()),
+            released: Some("2022-04-26".to_owned()),
+            by: Some(by),
+            ..package("mkcert")
+        };
+        let good = |text: &str| vec![Line::Good(text.to_owned())];
+        let attention = |text: &str| vec![Line::Attention(text.to_owned())];
+        for (look, expected) in [
+            (
+                released("release"),
+                good("mkcert       1.4.4 on 2022-04-26"),
+            ),
+            (
+                released("file"),
+                good("mkcert       1.4.4 on 2022-04-26 (the day of its file)"),
+            ),
+            (package("tree"), good("tree         it has no release")),
+            (
+                ProjectLook {
+                    not_found: Some(404),
+                    missing: days(2),
+                    ..package("gone")
+                },
+                attention(
+                    "gone         its repository is not found (404, seen on 2 days: sure from the 3rd, 14 days after the first)",
+                ),
+            ),
+            (
+                ProjectLook {
+                    not_found: Some(410),
+                    missing: days(3),
+                    missing_since: Some("2026-12-07".to_owned()),
+                    ..package("gone")
+                },
+                attention("gone         its repository is not found (410, since 2026-12-07)"),
+            ),
+            (
+                ProjectLook {
+                    answered: false,
+                    unknown: Some("not known this time: x answered 429".to_owned()),
+                    ..released("release")
+                },
+                vec![Line::Unknown(
+                    "mkcert       not known this time: x answered 429".to_owned(),
+                )],
+            ),
+        ] {
+            assert_eq!(said_by(&look, 0), expected);
+        }
+        let several = ProjectLook {
+            archived: days(1),
+            moved: Some("https://github.com/x/vale".to_owned()),
+            ..package("vale")
+        };
+        let several = said_by(&several, 0);
+        assert_eq!(
+            several[1..],
+            [
+                Line::Attention(
+                    "vale         its repository is archived (seen on 1 day: sure from the 3rd, 14 days after the first)".to_owned()
+                ),
+                Line::Attention(
+                    "vale         its repository answers as github.com/x/vale: correct `repository` in its formula".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_end_says_what_was_written_and_what_was_not() {
+        let mut look = ProjectsLook {
+            checked: "2026-12-28".to_owned(),
+            written: true,
+            signed: true,
+            answered: 1,
+            packages: vec![package("a"), package("b")],
+            not_written: 0,
+            warnings: Vec::new(),
+        };
+        let start = "1 project answered of 2";
+        let end = |look: &ProjectsLook, end: &str| {
+            assert_eq!(what_was_written(look), format!("{start}{end}"));
+        };
+        end(
+            &look,
+            ". formulas/projects.health written: sign the registry again (`ferro tap sign`)",
+        );
+        look.signed = false;
+        end(&look, ". formulas/projects.health written");
+        look.written = false;
+        end(
+            &look,
+            ", nothing new: formulas/projects.health stays as it is",
+        );
+        look.not_written = 4;
+        look.packages[0].not_found = Some(404);
+        let lines = said_by_projects(&look);
+        assert_eq!(
+            lines[0],
+            Line::Attention("a            its repository is not found (404)".to_owned())
+        );
+        assert!(matches!(
+            lines.last(),
+            Some(Line::Attention(text)) if text.starts_with("4 repositories are not found together")
+        ));
+    }
 }
