@@ -896,6 +896,43 @@ fn a_catalog_that_cannot_be_had_is_said_and_not_asked_for_each_time() {
     });
 }
 
+#[test]
+fn a_catalog_that_stays_old_says_nothing_of_the_versions_of_now() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("jq", "1.7", &[]);
+    world.bottle("tool", "1.0", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    talk.done(Want::Install(theirs("tool")));
+    world.bottle("jq", "1.8", &[]);
+    let path = world.two_days_later();
+    world.server.release(&path);
+    world.server.refuse(&path, 404);
+
+    let old = |why: &String| why.contains("2 days old") && why.contains("404");
+    let lists = talk.lists();
+    assert!(lists.unknown.as_ref().is_some_and(old), "{lists:?}");
+    // What it does show is told all the same.
+    assert_eq!(row(&lists.installed, "jq").newer.as_deref(), Some("1.8"));
+    let (_, card) = talk.plan(Want::UpgradeAll);
+    assert_eq!(told(&card.changes), ["jq 1.7 → 1.8"]);
+    assert!(card.warnings.iter().any(old), "{card:?}");
+    assert_eq!(world.server.hits(&path), 1);
+
+    // A search that brings it tells the lists too.
+    world.server.hold(&path);
+    talk.session.ask(Ask::Retry);
+    assert!(talk.search(1, "jq").partial);
+    world.write();
+    world.server.release(&path);
+    talk.until(|told| match told {
+        Tell::Lists(lists) if lists.unknown.is_none() => Some(()),
+        _ => None,
+    });
+}
+
 /// Runs the test `name` of this program with these variables, which cannot be changed in it:
 /// other tests run at the same time.
 fn elsewhere(name: &str, variables: &[(&str, &Path)]) {
@@ -941,43 +978,6 @@ fn homebrew_is_there() {
     let there = Homebrew::There {
         prefix: place.clone(),
     };
-#[test]
-fn a_catalog_that_stays_old_says_nothing_of_the_versions_of_now() {
-    let Some(mut world) = World::homebrew() else {
-        return;
-    };
-    world.bottle("jq", "1.7", &[]);
-    world.bottle("tool", "1.0", &[]);
-    let mut talk = world.talk();
-    talk.done(Want::Install(theirs("jq")));
-    talk.done(Want::Install(theirs("tool")));
-    world.bottle("jq", "1.8", &[]);
-    let path = world.two_days_later();
-    world.server.release(&path);
-    world.server.refuse(&path, 404);
-
-    let old = |why: &String| why.contains("2 days old") && why.contains("404");
-    let lists = talk.lists();
-    assert!(lists.unknown.as_ref().is_some_and(old), "{lists:?}");
-    // What it does show is told all the same.
-    assert_eq!(row(&lists.installed, "jq").newer.as_deref(), Some("1.8"));
-    let (_, card) = talk.plan(Want::UpgradeAll);
-    assert_eq!(told(&card.changes), ["jq 1.7 → 1.8"]);
-    assert!(card.warnings.iter().any(old), "{card:?}");
-    assert_eq!(world.server.hits(&path), 1);
-
-    // A search that brings it tells the lists too.
-    world.server.hold(&path);
-    talk.session.ask(Ask::Retry);
-    assert!(talk.search(1, "jq").partial);
-    world.write();
-    world.server.release(&path);
-    talk.until(|told| match told {
-        Tell::Lists(lists) if lists.unknown.is_none() => Some(()),
-        _ => None,
-    });
-}
-
     let lists = talk.lists();
     assert_eq!((&lists.homebrew, &lists.installed[..]), (&there, &[][..]));
     assert!(row(&talk.search(1, "before").rows, "before").installed);
@@ -987,47 +987,22 @@ fn a_catalog_that_stays_old_says_nothing_of_the_versions_of_now() {
         Tell::Plan { .. } | Tell::Trouble(_) => panic!("{told:?}"),
         _ => None,
     });
-#[test]
-fn a_catalog_that_stays_old_says_nothing_of_the_versions_of_now() {
-    let Some(mut world) = World::homebrew() else {
-        return;
-    };
-    world.bottle("jq", "1.7", &[]);
-    world.bottle("tool", "1.0", &[]);
-    let mut talk = world.talk();
-    talk.done(Want::Install(theirs("jq")));
-    talk.done(Want::Install(theirs("tool")));
-    world.bottle("jq", "1.8", &[]);
-    let path = world.two_days_later();
-    world.server.release(&path);
-    world.server.refuse(&path, 404);
-
-    let old = |why: &String| why.contains("2 days old") && why.contains("404");
-    let lists = talk.lists();
-    assert!(lists.unknown.as_ref().is_some_and(old), "{lists:?}");
-    // What it does show is told all the same.
-    assert_eq!(row(&lists.installed, "jq").newer.as_deref(), Some("1.8"));
-    let (_, card) = talk.plan(Want::UpgradeAll);
-    assert_eq!(told(&card.changes), ["jq 1.7 → 1.8"]);
-    assert!(card.warnings.iter().any(old), "{card:?}");
-    assert_eq!(world.server.hits(&path), 1);
-
-    // A search that brings it tells the lists too.
-    world.server.hold(&path);
-    talk.session.ask(Ask::Retry);
-    assert!(talk.search(1, "jq").partial);
-    world.write();
-    world.server.release(&path);
-    talk.until(|told| match told {
-        Tell::Lists(lists) if lists.unknown.is_none() => Some(()),
-        _ => None,
-    });
-}
-
     assert_eq!(asked, place);
     // Not now: nothing of it is followed, and nothing was installed.
     assert_eq!(talk.lists(), lists);
     assert!(!world.ferro().brew_adopted().unwrap());
+
+    // Nor when what was asked for is stopped before its turn.
+    world.publish("mine", "1.0.0", &[]);
+    world.server.hold("/mine-1.0.0.tar.gz");
+    let (plan, _) = talk.plan(Want::Install(own("mine")));
+    talk.session.ask(Ask::Go { plan });
+    talk.session.ask(Ask::Follow);
+    talk.session.ask(Ask::Stop);
+    assert_eq!(told(&talk.end().left), ["mine 1.0.0"]);
+    assert!(talk.end().stopped);
+    assert!(!world.ferro().brew_adopted().unwrap());
+    world.server.release("/mine-1.0.0.tar.gz");
 
     talk.session.ask(Ask::Follow);
     talk.until(|told| matches!(told, Tell::Followed).then_some(()));
