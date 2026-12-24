@@ -10,7 +10,7 @@
 //! only a claim. Without anything here that shows it, the formula is one of a file, and the
 //! registry it was said to come from can still refuse it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use ferro_model::{Formula, PackageState, format_date};
@@ -140,14 +140,22 @@ impl Bundle {
             origin: origin.to_owned(),
             problem: e.message().to_owned(),
         })?;
+        let invalid = |problem: String| Error::Bundle {
+            origin: origin.to_owned(),
+            problem,
+        };
         if bundle.schema != BUNDLE_SCHEMA {
-            return Err(Error::Bundle {
-                origin: origin.to_owned(),
-                problem: format!(
-                    "schema {} is not known (this FERRO reads schema {BUNDLE_SCHEMA})",
-                    bundle.schema
-                ),
-            });
+            return Err(invalid(format!(
+                "schema {} is not known (this FERRO reads schema {BUNDLE_SCHEMA})",
+                bundle.schema
+            )));
+        }
+        // One entry would say that it is only needed, and another that it was asked for.
+        let mut names = HashSet::new();
+        let twice = bundle.packages.iter().find(|p| !names.insert(&p.name));
+        if let Some(package) = twice {
+            let name = ferro_security::printable(&package.name, 64);
+            return Err(invalid(format!("{name} is in it twice")));
         }
         Ok(bundle)
     }

@@ -1013,7 +1013,7 @@ the registry no longer has, refuses the import before anything is installed, so 
 bundle reproduces the same environment or nothing. Formulas installed from a file
 are embedded in the bundle. As every install, builds from source are shown and must
 be accepted (`--yes`), and the policies apply, that of the environment before any registry
-is added.
+is added. A bundle that names a package twice is refused.
 
 `diff` lists what is missing (`+`), at another version (`~`), not in the bundle
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those

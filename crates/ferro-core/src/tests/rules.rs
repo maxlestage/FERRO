@@ -194,6 +194,31 @@ fn a_bundle_does_not_get_round_the_list() {
     assert_eq!(names(&plan), [("lib9", false), ("app", true)]);
 }
 
+/// The last entry would say that it is only needed, and the first that it was asked for.
+#[test]
+fn a_bundle_names_a_package_once() {
+    let entry = |name: &str, explicit: bool| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nregistry = \"test\"\n\
+             explicit = {explicit}\nformula_sha256 = \"\"\n"
+        )
+    };
+    let read = |entries: &[String]| {
+        let text = format!("schema = 1\ncreated = \"2026-12-24\"\n{}", entries.concat());
+        Bundle::parse(&text, "test").map_err(|error| error.to_string())
+    };
+    let (asked, needed) = (entry("evil", true), entry("evil", false));
+    let app = entry("app", true);
+    assert!(read(&[app.clone(), asked.clone()]).is_ok());
+    for entries in [
+        [asked.clone(), app.clone(), needed.clone()],
+        [needed, app, asked],
+    ] {
+        let said = read(&entries).unwrap_err();
+        assert!(said.contains("evil is in it twice"), "{said}");
+    }
+}
+
 #[test]
 fn a_check_sees_all_that_is_here() {
     let world = World::new();
