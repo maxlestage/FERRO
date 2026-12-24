@@ -322,7 +322,16 @@ impl Ferro {
         older.sort_by_key(|(version, _)| Some(version) != advice.as_ref());
 
         let mut ways = Vec::new();
-        if let Some(kept) = kept {
+        // One after it, below the newest, which an upgrade does not go to.
+        let mut below = newer.iter().filter(|(v, _)| refusing(v).is_none()).take(5);
+        let below = below.find(|(_, version)| {
+            self.would_install(&format!("{registry}/{name}@{version}"), false, asking)
+        });
+        if let Some((_, version)) = below {
+            ways.push(format!(
+                "{unpin}`ferro install {registry}/{name}@{version}` puts {version} in its place"
+            ));
+        } else if let Some(kept) = kept {
             ways.push(kept);
         } else if let Some(version) = older.iter().take(5).map(|(_, v)| v).find(|version| {
             let command = format!("{registry}/{name}@{version}");

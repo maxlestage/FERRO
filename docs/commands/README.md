@@ -534,8 +534,9 @@ For those who use the registry, once `ferro update` has refreshed it:
 
 **What is installed keeps working**, versions kept beside included: FERRO never removes it,
 replaces it or stops it by itself. The command that is told was tried first, as `--dry-run`
-does: it goes up if something newer can be had, says which installed package keeps it out
-otherwise, and then goes to a good version kept beside, back to an earlier one, or removes the
+does: it goes up if something newer can be had, to a version below the newest if this one
+cannot be, and says which installed package keeps the newest out. Otherwise it goes to a good
+version kept beside, back to an earlier one, or removes the
 package with what needs it, versions kept beside included. When its registry has nothing left
 of it and another one has the name, the command that installs that one is given too.
 `doctor --fix` installs again the other broken packages, not a withdrawn one, not even from

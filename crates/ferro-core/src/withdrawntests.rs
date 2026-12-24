@@ -720,6 +720,42 @@ fn what_keeps_the_next_version_out_is_named() {
     assert_eq!(ran, ["ferro upgrade"]);
 }
 
+/// Something newer and good is not passed over because the newest cannot be had.
+#[test]
+fn a_good_version_below_the_newest_is_proposed() {
+    for pinned in [false, true] {
+        let prepare = || {
+            let world = World::new();
+            world.publish("acme", "tool", "2.0.0", &["nowhere"]);
+            installed(&world, &[]);
+            let mut ferro = world.ferro();
+            beside(&mut ferro, "tool@1.0.0").unwrap();
+            if pinned {
+                ferro.pin("tool").unwrap();
+            }
+            world.withdraw("tool@1.1.0");
+            world
+        };
+        let told = prepare().told();
+        let why = "2.0.0 cannot take its place (`ferro upgrade tool` says why): ";
+        assert!(told.remedy.starts_with(why), "{}", told.remedy);
+        assert_eq!(told.newer, None);
+        let ran = commands(&told.remedy).split_off(1);
+        let last = "ferro uninstall tool@1.0.0 tool";
+        let mut expected = vec!["ferro install acme/tool@1.1.1", last];
+        if pinned {
+            expected.insert(0, "ferro unpin tool");
+        }
+        assert_eq!(ran, expected);
+        let world = prepare();
+        let mut ferro = world.ferro();
+        for command in &expected[..expected.len() - 1] {
+            run(&mut ferro, command).unwrap();
+        }
+        assert_eq!(world.installed(), ["tool 1.1.1"]);
+    }
+}
+
 /// Leaves nothing in a formula for the processor of this machine.
 fn for_other_machines(file: &Path) {
     let text = std::fs::read_to_string(file).unwrap();
