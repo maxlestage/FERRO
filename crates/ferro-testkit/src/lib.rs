@@ -47,6 +47,21 @@ impl Drop for TempDir {
     }
 }
 
+/// What a program that the test has just written answers. Another test, in the same process,
+/// may be starting one of its own at that moment: for an instant it holds the files that were
+/// being written, and Linux refuses to run them ("Text file busy").
+pub fn output(program: &std::path::Path) -> std::process::Output {
+    for _ in 0..500 {
+        match std::process::Command::new(program).output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result.unwrap_or_else(|e| panic!("{}: {e}", program.display())),
+        }
+    }
+    panic!("{} is still being written", program.display())
+}
+
 /// The archive of a made-up tool: `<name>-<version>/bin/<name>`, a script that prints
 /// `<name> <version>`, and a README.
 pub fn tool_archive(name: &str, version: &str) -> Vec<u8> {
@@ -192,4 +207,34 @@ pub fn sign_by_hand(
     let signature = key.sign(&context, text.as_bytes());
     std::fs::write(manifest.with_extension("sig"), format!("{signature}\n"))
         .expect("the signature is written");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::unwrap_used)]
+    fn a_program_still_held_open_is_waited_for() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = TempDir::new("testkit-busy");
+        let program = dir.path().join("program");
+        let mut writing = std::fs::File::options();
+        let mut file = writing
+            .write(true)
+            .create(true)
+            .mode(0o755)
+            .open(&program)
+            .unwrap();
+        std::io::Write::write_all(&mut file, b"#!/bin/sh\necho ready\n").unwrap();
+        let busy = std::process::Command::new(&program).output().unwrap_err();
+        assert_eq!(busy.kind(), std::io::ErrorKind::ExecutableFileBusy);
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(file);
+        });
+        assert_eq!(output(&program).stdout, b"ready\n");
+        holder.join().unwrap();
+    }
 }

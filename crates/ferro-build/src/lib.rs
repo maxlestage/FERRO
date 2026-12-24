@@ -1554,7 +1554,7 @@ mod tests {
                 .unwrap()
                 .contains("# make: ")
         );
-        let output = Command::new(dir.path().join("hello")).output().unwrap();
+        let output = ferro_testkit::output(&dir.path().join("hello"));
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "made");
     }
 
@@ -1973,7 +1973,7 @@ mod tests {
                 &package,
             )
             .unwrap();
-            let output = Command::new(package.join("tool")).output().unwrap();
+            let output = ferro_testkit::output(&package.join("tool"));
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout).trim(),
                 "/source/vendor/place/src/lib.rs"
@@ -2215,7 +2215,7 @@ mod tests {
             let built = dir.path().join("package");
             let artifact = "target/release/hello".to_owned();
             collect(&source, &source, &[artifact], &built).unwrap();
-            let output = Command::new(built.join("hello")).output().unwrap();
+            let output = ferro_testkit::output(&built.join("hello"));
             let said = String::from_utf8_lossy(&output.stdout).into_owned();
             assert!(said.starts_with("hello from "), "{said}");
             let notes = hidden(Side {

@@ -474,13 +474,7 @@ mod tests {
                     let path = root.join("program");
                     fs::copy(source.join(label), &path).unwrap();
                     fs::write(&path, &done).unwrap();
-                    // Another test may be starting a program while this one is written.
-                    let output = loop {
-                        match Command::new(&path).output() {
-                            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
-                            output => break output.unwrap(),
-                        }
-                    };
+                    let output = ferro_testkit::output(&path);
                     assert_eq!(
                         String::from_utf8_lossy(&output.stdout),
                         "42",
