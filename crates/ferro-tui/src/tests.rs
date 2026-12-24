@@ -1014,3 +1014,29 @@ fn texts_are_cut_between_words() {
     assert_eq!(wrap("a\n\nb", 9), ["a", "", "b"]);
     assert_eq!(wrap("", 9), [""]);
 }
+
+/// In another program: this one's other tests panic, and its output is theirs too.
+#[test]
+fn a_panic_gives_the_terminal_back() {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "tests::panics", "--ignored", "--nocapture"]);
+    let output = command.output().unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{said}");
+    // Pasting is as it was, before anything is said of the panic.
+    let (_, after) = said.split_once("\x1b[?2004h").unwrap();
+    let (off, after) = after.split_once("panicked here").unwrap();
+    assert!(off.contains("\x1b[?2004l"), "{said:?}");
+    assert!(!after.contains('\x1b'), "{said:?}");
+}
+
+#[test]
+#[ignore = "run by a_panic_gives_the_terminal_back"]
+fn panics() {
+    std::panic::set_hook(Box::new(|_| println!("panicked here")));
+    let screen = Screen::take();
+    assert!(!screen.is_given_back());
+    let session = std::thread::spawn(|| panic!("of the test"));
+    assert!(session.join().is_err());
+    assert!(screen.is_given_back());
+}

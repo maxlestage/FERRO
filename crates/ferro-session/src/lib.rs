@@ -122,7 +122,7 @@ impl Session {
     }
 
     fn read(&self, read: Read) {
-        // Nobody answers once its thread has panicked: `check` tells it.
+        // Nobody answers once its thread has panicked: `end` tells it.
         let _ = self.read.as_ref().map(|to| to.send(read));
     }
 
@@ -142,13 +142,13 @@ impl Session {
         self.stops().drain(..).for_each(|stop| stop.ask());
     }
 
-    /// Panics if the session did: it would never answer again.
-    pub fn check(&mut self) {
-        if let Some(at) = self.threads.iter().position(JoinHandle::is_finished) {
-            self.close();
-            if let Err(panic) = self.threads.swap_remove(at).join() {
-                resume_unwind(panic);
-            }
+    /// Ends it, as dropping it does. Panics if one of its threads did: dropped, it would not
+    /// be known.
+    pub fn end(mut self) {
+        self.close();
+        let ended: Vec<_> = self.threads.drain(..).map(JoinHandle::join).collect();
+        for panicked in ended.into_iter().filter_map(Result::err) {
+            resume_unwind(panicked);
         }
     }
 
@@ -166,5 +166,29 @@ impl Drop for Session {
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_that_panicked_is_not_passed_over_in_silence() {
+        let session = Session {
+            read: None,
+            change: None,
+            stops: Mutex::default(),
+            reading: Stop::default(),
+            access: BrewAccess::default(),
+            threads: vec![
+                std::thread::spawn(|| {}),
+                std::thread::spawn(|| panic!("of the test")),
+            ],
+            _warnings: warnings(channel().0),
+        };
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| session.end()));
+        let why = *ended.unwrap_err().downcast_ref::<&str>().unwrap();
+        assert_eq!(why, "of the test");
     }
 }

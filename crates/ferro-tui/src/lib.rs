@@ -9,6 +9,8 @@ mod app;
 mod draw;
 mod texts;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -26,6 +28,43 @@ pub use texts::Said;
 const SOON: Duration = Duration::from_millis(40);
 const LATER: Duration = Duration::from_millis(500);
 
+/// What the interface asked of the terminal, until this is dropped.
+struct Screen {
+    given_back: Arc<AtomicBool>,
+}
+
+impl Screen {
+    /// Once `ratatui` was started: its hook gives the terminal back when something panics,
+    /// and does not know of what is asked here.
+    fn take() -> Screen {
+        // What is pasted is a text, and not as many keys.
+        let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+        let given_back = Arc::<AtomicBool>::default();
+        let (gone, hook) = (given_back.clone(), std::panic::take_hook());
+        std::panic::set_hook(Box::new(move |panic| {
+            gone.store(true, Ordering::SeqCst);
+            let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+            hook(panic);
+        }));
+        Screen { given_back }
+    }
+
+    /// Whether something panicked, in any thread: what is said of it is on the terminal, and
+    /// nothing is painted over it.
+    fn is_given_back(&self) -> bool {
+        self.given_back.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        if !self.is_given_back() {
+            let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+            ratatui::restore();
+        }
+    }
+}
+
 /// Runs the interface in the terminal until the user quits.
 pub fn run(paths: &Paths, theme: Theme) -> Result<(), Error> {
     let io = |source: std::io::Error| Error::Io {
@@ -34,13 +73,12 @@ pub fn run(paths: &Paths, theme: Theme) -> Result<(), Error> {
         source,
     };
     let (to, told) = channel();
-    let mut session = Session::start(paths, &to);
-    let mut app = App::new();
     let mut terminal = ratatui::init();
-    // What is pasted is a text, and not as many keys.
-    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    let screen = Screen::take();
+    let session = Session::start(paths, &to);
+    let mut app = App::new();
     let result = (|| -> Result<(), Error> {
-        while !app.quit {
+        while !app.quit && !screen.is_given_back() {
             for ask in app.asks.drain(..) {
                 session.ask(ask);
             }
@@ -58,8 +96,6 @@ pub fn run(paths: &Paths, theme: Theme) -> Result<(), Error> {
                     }
                 }
             }
-            // Before what it told is heard: all of it is, once it has panicked.
-            session.check();
             let read = app.dialog.is_some();
             for tell in told.try_iter() {
                 app.hear(tell);
@@ -71,10 +107,9 @@ pub fn run(paths: &Paths, theme: Theme) -> Result<(), Error> {
         }
         Ok(())
     })();
-    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
-    ratatui::restore();
+    drop(screen);
     // It ends what it is at, if something is still going on.
-    drop(session);
+    session.end();
     // Quitting was asked while something was being done: how it ended is said here.
     for line in &app.farewell {
         println!("{line}");
