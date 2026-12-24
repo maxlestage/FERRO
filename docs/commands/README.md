@@ -501,6 +501,11 @@ policy; `ferro audit` reports it. In the same way, a policy refuses that you sta
 and reports one that runs already: an upgrade or a `ferro switch` restarts it with its new
 version, then says which rule it breaks, and `ferro services stop <package>` stops it.
 
+Nor is it asked when a formula is tried and not kept: `ferro formula check --run` and `ferro
+formula bump --run`, with `--build` or not, install in a home of their own, which goes
+afterwards, and run the test commands [isolated](#is-a-registry-ready-to-be-published). They
+do so under any policy, and when it cannot be read.
+
 **What it asks of a service**: `allow = false` refuses to start any, those of Homebrew
 included. With `hardening = "full"`, a service starts with nothing less: it is refused, and not
 left running, where the [system cannot give it](#ferro-services). FERRO does not harden the
@@ -516,8 +521,9 @@ trusted](#where-a-formula-of-a-bundle-comes-from).
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
 FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
 back, building, switching to another version, adding a registry, starting a service. The
-refusal gives the file, the line and the reason. All the rest works: `list`, `exec`, `update`, `uninstall`, `ferro doctor`,
-which reports it, and first of all `policy apply` and `policy clear`, which put it right. A
+refusal gives the file, the line and the reason. All the rest works: `list`, `exec`, `update`,
+`uninstall`, `ferro doctor`, which reports it, and first of all `policy apply` and `policy
+clear`, which put it right. A
 file with nothing but comments is a policy without rules; an empty one is a mistake. `test
 --file` fails on a file that is missing or cannot be read: run it before you give the file to
 others.
