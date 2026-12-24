@@ -47,7 +47,7 @@ Installing ripgrep...
 > compilation là où les projets les publient, et audite ce qu'il a installé. Il installe
 > aussi les paquets de Homebrew et peut
 > [prendre la suite](docs/homebrew/README.md) d'un Homebrew déjà là. Tout le
-> cahier des charges est réalisé ; son catalogue officiel compte 123 paquets, tenus à jour par la CI, et il
+> cahier des charges est réalisé ; son catalogue officiel compte 124 paquets, tenus à jour par la CI, et il
 > prépare plusieurs paquets à la fois ([mesuré](docs/development/README.md#measurements) ;
 > voir la [feuille de route](docs/development/README.md#roadmap-from-015)).
 

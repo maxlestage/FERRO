@@ -10,6 +10,18 @@ cargo run -p ferro-cli -- install ripgrep     # the binary is named `ferro`
 FERRO_HOME=/tmp/ferro cargo run -p ferro-cli -- doctor
 ```
 
+FERRO itself is written in Rust. Around it there are two languages, and no other: Shell for what
+starts programs (`scripts/*.sh`), and [Rythme](https://maxlestage.github.io/Rythme/) for what
+reads, compares and asks the web (`scripts/*.ry`), always in its latest version:
+
+```sh
+ferro install rythme
+rythme fmt --check scripts && rythme check scripts/*.ry && rythme test scripts
+```
+
+The tests of a `.ry` file are in it. The CI checks them with the Rythme published that day, from
+its own installer. Nothing that FERRO does on a user's machine needs Rythme.
+
 The tests need no network: packages are made up, built in memory and served by a
 local HTTP server (`ferro-testkit`), malicious archives included.
 
@@ -198,7 +210,7 @@ that is archived, moved or not found:
 
 Everything works without the file: nothing is said of the projects then.
 
-[`scripts/projects-probe.sh`](../../scripts/projects-probe.sh) asks GitHub and GitLab the same and
+[`scripts/projects-probe.ry`](../../scripts/projects-probe.ry) asks GitHub and GitLab the same and
 only prints. [`projects.yml`](../../.github/workflows/projects.yml) runs it when it is started by
 hand, with a token that can only read.
 
@@ -344,6 +356,7 @@ starts the CI on Mondays when three weeks of them are left, if nothing else did.
 | ripgrep (`rg`) | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
 | rtk | 1.4.0 | Apache-2.0 | binary / binary | binary / binary |
 | ruff | 0.17.8 | MIT | binary / binary | binary / binary |
+| rythme | 4.0.2 | LicenseRef-Rythme | binary / binary | binary / binary |
 | sccache | 0.22.0 | Apache-2.0 | binary / binary | binary / binary |
 | sd | 1.1.0 | MIT | binary / binary | binary / binary |
 | shellcheck | 0.12.0 | GPL-3.0-or-later | binary / binary | binary / binary |

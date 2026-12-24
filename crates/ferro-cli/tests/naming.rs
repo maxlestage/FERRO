@@ -174,11 +174,30 @@ fn a_package_of_ferro_and_an_application_are_upgraded_together() {
     world.publish("2");
     let said = world.ferro("upgrade --dry-run mine font-one homebrew/cask/docker", 0);
     for line in [
-        "  mine 2 (test), replaces 1.0.0",
+        "  mine 2 (test), replaces 1",
         "  font-one 4 (homebrew cask), replaces 3",
         "  docker 4 (homebrew cask), replaces 3",
     ] {
         assert!(said.lines().any(|l| l == line), "{line}: {said}");
+    }
+}
+
+#[test]
+fn what_cannot_be_done_of_an_application_is_said_before_anything_is() {
+    let world = World::new();
+    world.catalog();
+    world.publish("2");
+    let all = world.there();
+    for command in ["upgrade", "install --force", "uninstall"] {
+        let said = world.ferro(&format!("{command} --yes mine homebrew/cask/nothere"), 1);
+        assert!(
+            said.contains("error:") && said.contains("nothere"),
+            "{said}"
+        );
+        assert_eq!(world.there(), all, "{command}: {said}");
+        let list = world.ferro("list --versions", 0);
+        let mine = list.lines().find(|line| line.starts_with("mine")).unwrap();
+        assert!(!mine.contains('2'), "{command}: {mine}: {said}");
     }
 }
 

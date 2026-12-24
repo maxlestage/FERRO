@@ -1,0 +1,48 @@
+schema = 1
+
+[package]
+name = "rythme"
+version = "4.0.2"
+description = "A simple programming language with help everywhere"
+homepage = "https://maxlestage.github.io/Rythme/"
+repository = "https://github.com/maxlestage/Rythme"
+license = "LicenseRef-Rythme"
+categories = ["language", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-macos-arm64.tar.gz"
+sha256 = "4bc42fa80d54b5df3b17f8b2fd21aed05678f893150b9e3f1c52672dcc72e159"
+strip_components = 0
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-macos-x86_64.tar.gz"
+sha256 = "b52117a9893246f3daab0784d91523e4c5c0b11341c2902b3911e54e63cc71fa"
+strip_components = 0
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-linux-x86_64.tar.gz"
+sha256 = "9806e185a4b5e9a9bb6867fe5ce649ae28c764c5d7121bc977f4760e498b1c3c"
+strip_components = 0
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-linux-arm64.tar.gz"
+sha256 = "06578cf8ae6b17b0d785c2d674307f5eb2df849ccf0df98dad41e26ba1be2f0d"
+strip_components = 0
+
+[install]
+bin = ["rythme"]
+
+[test]
+commands = ["rythme --version", "rythme help map"]

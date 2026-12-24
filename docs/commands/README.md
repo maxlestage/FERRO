@@ -496,7 +496,8 @@ them.
 **What it asks of a registry**: `ferro tap add` and `ferro bundle import` do not add one that
 `[registries]` refuses, nor one without a key under `require_signed_registry`. A bundle adds
 none of its registries when one of them is refused, or one of its packages for its name or its
-version.
+version, and none where the policy says [which registries are
+trusted](#where-a-formula-of-a-bundle-comes-from).
 
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
 FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
@@ -1004,7 +1005,8 @@ formula_sha256 = "…"
 ```
 
 `import` adds the registries that are missing (one of the same name must have the
-same source and key), then installs every package at its exact version, from its
+same source and key; [some rules](#where-a-formula-of-a-bundle-comes-from) leave that to
+you), then installs every package at its exact version, from its
 registry, dependencies keeping their role, pins applied. The formula found must be
 the one exported: another SHA-256 (the registry changed that version), or a version
 the registry no longer has, refuses the import before anything is installed, so a
@@ -1033,7 +1035,13 @@ a registry that is signed, with its keys. Otherwise:
 3. if neither refuses, it is installed, recorded as `file`, and FERRO says why (`notes` with
    `--json`).
 
-The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.50.0 and earlier
+A bundle does not bring its own registry past such a rule either. With a policy that has
+`require_signed_registry` or a list of allowed registries, or with
+`security.require_signatures`, a registry the bundle needs and that is not here is refused
+instead of added, in a dry run too: the file would choose its name and its key. Add it
+yourself, with the key its owner gave you: `ferro tap add <name> <source> --key <key>`.
+
+The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.49.0 and earlier
 believed what the bundle said. A package that is there already stays as it is.
 
 ### Portable bundles, without a network
@@ -2121,7 +2129,7 @@ from:
 | `s` | Start or stop the service (Services) |
 | `f` | Let FERRO take care of the packages of the Homebrew that is there |
 | `r` | Look again, and ask again for what could not be downloaded |
-| `w` | How the last change ended, and every warning |
+| `w` | How the last change ended, and every warning; the last one is no longer at the bottom once it was read |
 | `q`, `Esc`, `Ctrl-C` | Quit |
 | `Esc` while it works | Stop after this package |
 | `Ctrl-C` while it works | The same, then quit |
@@ -2134,15 +2142,17 @@ to. It then runs exactly as the command would: same verifications, transactions 
 policies.
 
 **While it works**, the package it is at and the bytes received are at the bottom, and the
-lists can still be read. When another FERRO changes the installation, it waits for it, or
-until `Esc`. It ends by what was done and what was not. The installation is opened to be
-read and for each change only: other commands can install while the interface is there, and
-what they changed is seen after the next change, or with `r`.
+lists can still be read. A download that fails and is tried again says so there, while it is.
+When another FERRO changes the installation, it waits for it, or until `Esc`. A removal is
+not stopped once it began. It ends by what was done and what was not, and why. The
+installation is opened to be read and for each change only: other commands can install while
+the interface is there, and what they changed is seen after the next change, or with `r`.
 
 **Without a network**, or with a slow one, what is installed and what FERRO's registries have
 is there at once. The catalog of Homebrew, when it is missing or more than a day old, is
 downloaded meanwhile, and its packages come once it is there. When it cannot be had, the
-interface says that their newer versions are not known, rather than that they are up to date.
+interface says that their newer versions are not known, and why, rather than that they are up
+to date. The newer versions that an old catalog has are shown all the same.
 
 **A Homebrew that is there already** is left alone until you say otherwise: the first time
 one of its packages is asked for, the interface asks whether FERRO may take care of all it

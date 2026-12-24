@@ -340,3 +340,87 @@ fn what_is_not_the_name_of_a_registry_is_not_told_as_it_is() {
     assert!(refused.contains("is not the name of a registry"));
     assert!(!refused.contains('\u{1b}'), "{refused:?}");
 }
+
+/// A file that brings a registry with its own key would choose what is trusted.
+#[test]
+fn a_file_adds_no_registry_where_rules_say_which_are_trusted() {
+    let world = World::new();
+    let company = Company::new(&world);
+    let mut bundle = claims("company", &mine(&world, "1.0.0"));
+    bundle.packages[0].formula = None;
+    bundle.taps = vec![BundleTap {
+        name: "company".to_owned(),
+        source: company.directory.to_str().unwrap().to_owned(),
+        key: Some(company.public.clone()),
+    }];
+    let mut ferro = world.ferro();
+    let refused = |ferro: &mut Ferro, rule: &str| {
+        for error in [
+            ferro.bundle_taps_missing(&bundle).unwrap_err(),
+            ferro.bundle_add_taps(&bundle).unwrap_err(),
+            ferro.bundle_sync(&bundle, false, &mut Silent).unwrap_err(),
+        ] {
+            let said = error.to_string();
+            let expected = format!("\"company\" is not here, and {rule}: a file cannot add one");
+            assert!(said.contains(&expected), "{said}");
+        }
+        assert!(
+            ferro
+                .taps()
+                .unwrap()
+                .iter()
+                .all(|t| t.tap.name != "company")
+        );
+    };
+    for (policy, why) in [
+        (
+            "[registries]\nallow = [\"official\", \"company\"]\n",
+            "the policy says which registries are allowed",
+        ),
+        (
+            "[security]\nrequire_signed_registry = true\n",
+            "the policy asks for signed registries",
+        ),
+    ] {
+        rule(&mut ferro, policy);
+        refused(&mut ferro, why);
+    }
+    ferro.policy_clear().unwrap();
+    ferro
+        .set_config("security.require_signatures", "true")
+        .unwrap();
+    refused(&mut ferro, "`security.require_signatures` is on");
+
+    // Added by the user, it is the one of the bundle.
+    rule(&mut ferro, "[security]\nrequire_signed_registry = true\n");
+    company.add(&mut ferro);
+    let synced = ferro.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    assert_eq!(synced.installed, ["tool 1.0.0"]);
+
+    // Without rules, a bundle brings its registries.
+    let mut other = elsewhere(&world);
+    let synced = other.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    assert_eq!(synced.taps_added, ["company"]);
+}
+
+/// Another registry that had the same name, with other keys, shows nothing.
+#[test]
+fn what_another_registry_of_the_same_name_signed_shows_nothing() {
+    let world = World::new();
+    let other = Company::new(&world);
+    let mut ferro = world.ferro();
+    other.add(&mut ferro);
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let bundle = claims("company", &mine(&world, "1.0.0"));
+    ferro.uninstall("tool", false).unwrap();
+    ferro.tap_remove("company", false).unwrap();
+
+    std::fs::remove_file(&other.secret).unwrap();
+    let company = Company::new(&world);
+    let old = company.publish(&world, "1.0.0");
+    std::fs::remove_file(old).unwrap();
+    company.publish(&world, "2.0.0");
+    company.add(&mut ferro);
+    rule(&mut ferro, "[security]\nrequire_signed_registry = true\n");
+    refused(&ferro, &bundle, "nothing here shows it");
+}

@@ -415,6 +415,27 @@ fn search_finds_packages_and_tells_which_are_installed() {
 }
 
 #[test]
+fn a_version_is_told_as_it_was_published() {
+    let world = World::new();
+    world.publish("tool", "1.0", &[]);
+    let mut ferro = world.ferro();
+    let install = |ferro: &Ferro| {
+        ferro
+            .plan_install(&targets(&["tool"]), InstallOptions::default())
+            .unwrap()
+    };
+    let plan = install(&ferro);
+    ferro.install(&plan, &mut Silent).unwrap();
+    // Not `1.0.0`, which is what it is compared as.
+    let there = ("tool".to_owned(), "1.0".to_owned());
+    assert_eq!(install(&ferro).already_installed, [there]);
+    world.publish("tool", "1.1", &[]);
+    let ferro = world.ferro();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    assert_eq!(plan.steps[0].replaces.as_deref(), Some("1.0"));
+}
+
+#[test]
 fn upgrades_replace_older_versions_and_respect_pins() {
     let world = World::new();
     world.publish("app", "1.0.0", &[]);

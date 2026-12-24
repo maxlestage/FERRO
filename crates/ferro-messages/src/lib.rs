@@ -103,6 +103,9 @@ pub enum Tell {
         received: u64,
         total: Option<u64>,
     },
+    /// A download failed, and is tried again: true for now only. If it fails for good, what
+    /// needed it says so.
+    Again(String),
     End(End),
     /// Something to know, about nothing in particular that was asked.
     Warning(String),

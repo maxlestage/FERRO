@@ -153,6 +153,22 @@ pub fn bundle(
     Ok(done)
 }
 
+/// What was agreed to, to install or upgrade casks.
+pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
+    let consent = asked.yes || out.can_ask();
+    CaskOptions {
+        adopt: asked.adopt,
+        greedy: asked.greedy,
+        places: asked
+            .appdir
+            .iter()
+            .map(|path| ("appdir".to_owned(), path.clone()))
+            .collect(),
+        administrator: consent,
+        vendor_programs: consent,
+    }
+}
+
 /// Installs or upgrades casks. Returns what is said with `--json`. `alone`: without any
 /// package, of which something was said before.
 pub fn install(
@@ -164,18 +180,7 @@ pub fn install(
     out: &mut Output,
 ) -> Result<Value, Error> {
     let (dry_run, yes) = (asked.dry_run, asked.yes);
-    let consent = yes || out.can_ask();
-    let options = CaskOptions {
-        adopt: asked.adopt,
-        greedy: asked.greedy,
-        places: asked
-            .appdir
-            .iter()
-            .map(|path| ("appdir".to_owned(), path.clone()))
-            .collect(),
-        administrator: consent,
-        vendor_programs: consent,
-    };
+    let options = options(asked, out);
     let plan = ferro.cask_plan(names, mode, &options)?;
     show_plan(ferro, &plan, dry_run, out)?;
     let mut done = Vec::new();
@@ -188,7 +193,7 @@ pub fn install(
             .stoppable(installs(&plan), |out| {
                 ferro.cask_install(&plan, &options, out)
             })
-            .map_err(|error| how(error, consent))?;
+            .map_err(|error| how(error, options.administrator))?;
         show_done(&done, "installed", out);
         if done.is_empty() && mode == Mode::Upgrade && plan.already.is_empty() {
             // What is over is told once, with the packages when they are upgraded too.

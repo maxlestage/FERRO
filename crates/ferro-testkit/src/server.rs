@@ -256,6 +256,18 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
             }
         }
     };
+    let held = || {
+        let state = state.lock().expect("state");
+        state.routes.get(&path).is_some_and(|r| r.hold.is_some())
+    };
+    let wait = || {
+        while held() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    if route.as_ref().is_some_and(|r| r.hold == Some(None)) {
+        wait();
+    }
     let Some(mut route) = route else {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -280,18 +292,6 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
                 .as_bytes(),
         );
         return;
-    }
-    let held = || {
-        let state = state.lock().expect("state");
-        state.routes.get(&path).is_some_and(|r| r.hold.is_some())
-    };
-    let wait = || {
-        while held() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    };
-    if route.hold == Some(None) {
-        wait();
     }
     let etag = route.headers.iter();
     let mut etag = etag.filter(|(name, _)| name.eq_ignore_ascii_case("etag"));

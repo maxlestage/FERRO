@@ -141,7 +141,10 @@ fn status(app: &App, area: Rect) -> Vec<String> {
     }
     if let Some(message) = &app.message {
         lines.extend(wrap(message, most));
-    } else if let (Some(warning), None) = (app.warnings.last(), &app.work) {
+    } else if let Some(warning) = app.warnings.last()
+        && app.unread
+        && app.work.is_none()
+    {
         let more = match app.warnings.len() {
             1 => "w reads it".to_owned(),
             all => format!("w reads all {all}"),

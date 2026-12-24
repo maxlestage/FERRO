@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.49 · ",
+        "Version 0.50 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.49: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.50: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1128,7 +1128,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.40",
-            "Tried on real Macs, Intel and Apple silicon, beside a real Homebrew that checked the result; after a power cut (tried on Linux), the old state or the new, whole; 123 packages, Node.js, CMake and kubectl among them, taken from their vendors.",
+            "Tried on real Macs, Intel and Apple silicon, beside a real Homebrew that checked the result; after a power cut (tried on Linux), the old state or the new, whole; 124 packages, Node.js, CMake and kubectl among them, taken from their vendors.",
         ),
         (
             "0.40.1",
@@ -1160,13 +1160,13 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.50",
-            "ferro ui starts with what can be updated, and has the packages and applications of Homebrew beside those of FERRO. Before any change it shows the plan: what is installed, replaced or removed, every warning, and the same command for the terminal; what was shown is what is done. Downloads are followed as they come, Esc stops between two packages, and the end says what was done and what was not. What needs the administrator is not done there: the command to type is given.",
+            "ferro ui starts with what can be updated, and has the packages and applications of Homebrew beside those of FERRO. Before any change it shows the plan: what is installed, replaced or removed, every warning, and the same command for the terminal; what was shown is what is done. Downloads are followed as they come, Esc stops between two packages, and the end says what was done and what was not. What needs the administrator is not done there: the command to type is given. A shared bundle no longer decides which registry its packages come from: FERRO checks it. ferro uninstall homebrew/cask/docker removes the application, not the package of the same name.",
         ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.49.",
+        lead: "Short answers, true to FERRO 0.50.",
     },
     faq_list: [
         (
@@ -1304,7 +1304,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.49 · ",
+        "Version 0.50 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -1752,6 +1752,10 @@ pub const FR: Texts = Texts {
         (
             "ruff",
             "Un analyseur de code et formateur Python extrêmement rapide",
+        ),
+        (
+            "rythme",
+            "Un langage de programmation simple, avec de l'aide partout",
         ),
         ("sccache", "Un cache de compilation partagé, comme ccache"),
         ("sd", "Une commande intuitive de recherche et remplacement"),
@@ -2215,7 +2219,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.49 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.50 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2550,7 +2554,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.40",
-            "Essayé sur de vrais Mac, Intel et Apple silicon, à côté d'un vrai Homebrew qui a contrôlé le résultat ; après une coupure de courant (essayée sous Linux), l'ancien état ou le nouveau, entier ; 123 paquets, dont Node.js, CMake et kubectl, pris chez leurs éditeurs.",
+            "Essayé sur de vrais Mac, Intel et Apple silicon, à côté d'un vrai Homebrew qui a contrôlé le résultat ; après une coupure de courant (essayée sous Linux), l'ancien état ou le nouveau, entier ; 124 paquets, dont Node.js, CMake et kubectl, pris chez leurs éditeurs.",
         ),
         (
             "0.40.1",
@@ -2582,13 +2586,13 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.50",
-            "ferro ui commence par ce qui peut être mis à jour, et montre les paquets et les applications de Homebrew à côté de ceux de FERRO. Avant tout changement, il montre ce qui va être installé, remplacé ou enlevé, chaque avertissement et la même commande pour le terminal ; ce qui a été montré est ce qui est fait. Les téléchargements se suivent pendant qu'ils arrivent, Échap arrête entre deux paquets, et la fin dit ce qui est fait et ce qui ne l'est pas. Ce qui demande l'administrateur n'y est pas fait : la commande à taper est donnée.",
+            "ferro ui commence par ce qui peut être mis à jour, et montre les paquets et les applications de Homebrew à côté de ceux de FERRO. Avant tout changement, il montre ce qui va être installé, remplacé ou enlevé, chaque avertissement et la même commande pour le terminal ; ce qui a été montré est ce qui est fait. Les téléchargements se suivent pendant qu'ils arrivent, Échap arrête entre deux paquets, et la fin dit ce qui est fait et ce qui ne l'est pas. Ce qui demande l'administrateur n'y est pas fait : la commande à taper est donnée. Un bundle partagé ne décide plus de quel registre viennent ses paquets : FERRO le vérifie. ferro uninstall homebrew/cask/docker retire l'application, et non le paquet du même nom.",
         ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.49.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.50.",
     },
     faq_list: [
         (
@@ -2734,7 +2738,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.49 · ",
+        "Versión 0.50 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3164,6 +3168,10 @@ pub const ES: Texts = Texts {
         (
             "ruff",
             "Un analizador de código (linter) y formateador de Python extremadamente rápido",
+        ),
+        (
+            "rythme",
+            "Un lenguaje de programación sencillo, con ayuda en todas partes",
         ),
         (
             "sccache",
@@ -3630,7 +3638,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.49: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.50: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -3962,7 +3970,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.40",
-            "Probado en Macs reales, Intel y Apple silicon, junto a un Homebrew real que comprobó el resultado; tras un corte de corriente (probado en Linux), el estado anterior o el nuevo, entero; 123 paquetes, entre ellos Node.js, CMake y kubectl, tomados de sus editores.",
+            "Probado en Macs reales, Intel y Apple silicon, junto a un Homebrew real que comprobó el resultado; tras un corte de corriente (probado en Linux), el estado anterior o el nuevo, entero; 124 paquetes, entre ellos Node.js, CMake y kubectl, tomados de sus editores.",
         ),
         (
             "0.40.1",
@@ -3994,13 +4002,13 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.50",
-            "ferro ui empieza por lo que se puede actualizar, y muestra los paquetes y las aplicaciones de Homebrew junto a los de FERRO. Antes de cualquier cambio muestra qué se instala, se sustituye o se quita, cada advertencia y la misma orden para la terminal; lo que se mostró es lo que se hace. Las descargas se siguen mientras llegan, Esc detiene entre dos paquetes, y el final dice qué se hizo y qué no. Lo que necesita al administrador no se hace ahí: se da la orden que hay que escribir.",
+            "ferro ui empieza por lo que se puede actualizar, y muestra los paquetes y las aplicaciones de Homebrew junto a los de FERRO. Antes de cualquier cambio muestra qué se instala, se sustituye o se quita, cada advertencia y la misma orden para la terminal; lo que se mostró es lo que se hace. Las descargas se siguen mientras llegan, Esc detiene entre dos paquetes, y el final dice qué se hizo y qué no. Lo que necesita al administrador no se hace ahí: se da la orden que hay que escribir. Un bundle compartido ya no decide de qué registro vienen sus paquetes: FERRO lo comprueba. ferro uninstall homebrew/cask/docker quita la aplicación, no el paquete del mismo nombre.",
         ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.49.",
+        lead: "Respuestas breves, fieles a FERRO 0.50.",
     },
     faq_list: [
         (
@@ -4156,5 +4164,23 @@ mod tests {
         assert_ne!(EN.hero_lead, FR.hero_lead);
         assert_ne!(EN.hero_lead, ES.hero_lead);
         assert_ne!(FR.hero_lead, ES.hero_lead);
+    }
+
+    /// The version the pages speak of is the one of this FERRO.
+    #[test]
+    fn the_version_is_the_one_of_ferro() {
+        let workspace = include_str!("../../Cargo.toml");
+        let version = workspace
+            .lines()
+            .find_map(|l| l.strip_prefix("version = \""));
+        let (version, _) = version.unwrap().rsplit_once('.').unwrap();
+        for lang in Lang::ALL {
+            let t = lang.texts();
+            for text in [t.status, t.ecosystem.lead, t.faq.lead] {
+                assert!(text.contains(version), "{lang:?}, not {version}: {text}");
+            }
+            let last = t.history_list.last().unwrap().0;
+            assert_eq!(last, version, "{lang:?}");
+        }
     }
 }

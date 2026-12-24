@@ -24,7 +24,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use ferro_config::Paths;
-use ferro_core::{BrewAccess, Stop};
+use ferro_core::{AGAIN, BrewAccess, Stop};
 use ferro_logging::Listening;
 pub use ferro_messages as messages;
 use ferro_messages::{Ask, Tell, Want};
@@ -69,7 +69,12 @@ pub struct Session {
 
 /// What the engine warns of is told, instead of written over the interface.
 fn warnings(to: Sender<Tell>) -> Listening {
-    ferro_logging::listen(move |text| drop(to.send(Tell::Warning(text))))
+    ferro_logging::listen(move |target, text| {
+        drop(to.send(match target {
+            AGAIN => Tell::Again(text),
+            _ => Tell::Warning(text),
+        }));
+    })
 }
 
 impl Session {

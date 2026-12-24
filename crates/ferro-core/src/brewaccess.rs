@@ -68,6 +68,23 @@ impl Ferro {
         Ok(!there && self.brew_access.problem().is_none())
     }
 
+    /// Why Homebrew's catalog, which is there, is not the one of today: it could not be
+    /// refreshed just now. It still serves, and does not know the newest versions.
+    pub fn brew_left_old(&self) -> Result<Option<String>, Error> {
+        let store = self.brew_store(&self.brew_tag()?);
+        if is_fresh(&store) {
+            return Ok(None);
+        }
+        let old = store.age().map(|age| {
+            let days = age.as_secs() / FRESH.as_secs();
+            let s = if days == 1 { "" } else { "s" };
+            format!("is {days} day{s} old, and ")
+        });
+        let old = old.unwrap_or_default();
+        let problem = self.brew_access.problem();
+        Ok(problem.map(|why| format!("Homebrew's catalog {old}could not be refreshed: {why}")))
+    }
+
     /// Waits for its turn to download the catalog.
     pub(crate) fn brew_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
         loop {

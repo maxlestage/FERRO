@@ -251,7 +251,7 @@ impl Talk {
     fn end(&mut self) -> End {
         self.until(|told| match told {
             Tell::End(end) => Some(end.clone()),
-            Tell::Trouble(_) | Tell::Plan { .. } => panic!("{told:?}"),
+            Tell::Trouble(_) | Tell::Plan { .. } | Tell::Followed => panic!("{told:?}"),
             _ => None,
         })
     }
@@ -478,6 +478,15 @@ fn what_changed_since_it_was_shown_is_shown_again() {
     assert_eq!(told(&card.changes), ["app 1.2.0"]);
     talk.session.ask(Ask::Go { plan });
     assert_eq!(told(&talk.end().done), ["app 1.2.0"]);
+
+    // Asked to stop, it ends: what changed is not a question any more.
+    world.publish("base", "1.1.0", &[]);
+    let (plan, _) = talk.plan(Want::Upgrade(own("base")));
+    world.publish("base", "1.2.0", &[]);
+    talk.session.ask(Ask::Go { plan });
+    talk.session.ask(Ask::Stop);
+    let end = talk.end();
+    assert!(end.stopped && end.done.is_empty(), "{end:?}");
 }
 
 /// Another FERRO that changes `world` until it is dropped, waiting for a download.
@@ -540,6 +549,55 @@ fn it_waits_for_another_one_and_can_give_up() {
     let waits = talk.heard.iter().filter(|t| waiting(t).is_some());
     assert_eq!(waits.count(), 2, "said once each time");
     assert_eq!(names(&talk.lists().installed), ["app", "slow"]);
+}
+
+/// Waits for longer than between two attempts, then has it stop: until then it only waits.
+fn gives_up(talk: &mut Talk, want: Want) {
+    let (plan, _) = talk.plan(want);
+    talk.session.ask(Ask::Go { plan });
+    talk.until(|told| matches!(told, Tell::Waiting).then_some(()));
+    std::thread::sleep(Duration::from_millis(2500));
+    // The journal is the one of the process: what the other tests warn of is heard here too.
+    let journal = |told: &Tell| matches!(told, Tell::Again(_) | Tell::Warning(_));
+    let said: Vec<Tell> = talk.told.try_iter().filter(|t| !journal(t)).collect();
+    // An attempt may be going on at this very moment: it says that it waits, too.
+    if said.last().is_some_and(|last| last != &Tell::Waiting) {
+        talk.until(|told| matches!(told, Tell::Waiting).then_some(()));
+    }
+    talk.session.ask(Ask::Stop);
+    let end = talk.end();
+    assert!(end.stopped && end.done.is_empty(), "{end:?}");
+}
+
+#[test]
+fn a_removal_that_waits_does_not_say_that_it_removes() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    install(&mut world.ferro(), "app");
+    let other = world.busy();
+    let mut talk = world.talk();
+    let removal = Want::Remove(own("app"));
+    gives_up(&mut talk, removal.clone());
+    let removes = |told: &Tell| matches!(told, Tell::Step { .. });
+    assert!(!talk.heard.iter().any(removes), "{:?}", talk.heard);
+    drop(other);
+    assert_eq!(names(&talk.lists().installed), ["app", "slow"]);
+    assert_eq!(told(&talk.done(removal).done), ["no app 1.0.0"]);
+    assert!(talk.heard.iter().any(removes));
+
+    // Homebrew itself is at work on it.
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("jq", "1.7", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    let locks = world.prefix().join("var/homebrew/locks");
+    let lock = std::fs::File::create(locks.join("jq.formula.lock")).unwrap();
+    lock.lock().unwrap();
+    gives_up(&mut talk, Want::Remove(theirs("jq")));
+    drop(lock);
+    assert_eq!(names(&talk.lists().installed), ["jq"]);
 }
 
 #[test]
@@ -887,6 +945,43 @@ fn a_catalog_that_cannot_be_had_is_said_and_not_asked_for_each_time() {
     });
 }
 
+#[test]
+fn a_catalog_that_stays_old_says_nothing_of_the_versions_of_now() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("jq", "1.7", &[]);
+    world.bottle("tool", "1.0", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    talk.done(Want::Install(theirs("tool")));
+    world.bottle("jq", "1.8", &[]);
+    let path = world.two_days_later();
+    world.server.release(&path);
+    world.server.refuse(&path, 404);
+
+    let old = |why: &String| why.contains("2 days old") && why.contains("404");
+    let lists = talk.lists();
+    assert!(lists.unknown.as_ref().is_some_and(old), "{lists:?}");
+    // What it does show is told all the same.
+    assert_eq!(row(&lists.installed, "jq").newer.as_deref(), Some("1.8"));
+    let (_, card) = talk.plan(Want::UpgradeAll);
+    assert_eq!(told(&card.changes), ["jq 1.7 → 1.8"]);
+    assert!(card.warnings.iter().any(old), "{card:?}");
+    assert_eq!(world.server.hits(&path), 1);
+
+    // A search that brings it tells the lists too.
+    world.server.hold(&path);
+    talk.session.ask(Ask::Retry);
+    assert!(talk.search(1, "jq").partial);
+    world.write();
+    world.server.release(&path);
+    talk.until(|told| match told {
+        Tell::Lists(lists) if lists.unknown.is_none() => Some(()),
+        _ => None,
+    });
+}
+
 /// Runs the test `name` of this program with these variables, which cannot be changed in it:
 /// other tests run at the same time.
 fn elsewhere(name: &str, variables: &[(&str, &Path)]) {
@@ -945,6 +1040,18 @@ fn homebrew_is_there() {
     // Not now: nothing of it is followed, and nothing was installed.
     assert_eq!(talk.lists(), lists);
     assert!(!world.ferro().brew_adopted().unwrap());
+
+    // Nor when what was asked for is stopped before its turn.
+    world.publish("mine", "1.0.0", &[]);
+    world.server.hold("/mine-1.0.0.tar.gz");
+    let (plan, _) = talk.plan(Want::Install(own("mine")));
+    talk.session.ask(Ask::Go { plan });
+    talk.session.ask(Ask::Follow);
+    talk.session.ask(Ask::Stop);
+    assert_eq!(told(&talk.end().left), ["mine 1.0.0"]);
+    assert!(talk.end().stopped);
+    assert!(!world.ferro().brew_adopted().unwrap());
+    world.server.release("/mine-1.0.0.tar.gz");
 
     talk.session.ask(Ask::Follow);
     talk.until(|told| matches!(told, Tell::Followed).then_some(()));
@@ -1131,8 +1238,10 @@ fn what_the_engine_warns_of_is_told() {
     assert!(talk.heard.iter().any(warned), "{:#?}", talk.heard);
     let (plan, _) = talk.plan(Want::Install(own("app")));
     talk.session.ask(Ask::Go { plan });
+    // That it is tried again is only true for now.
     talk.until(|told| match told {
-        Tell::Warning(text) => text.contains("download failed").then_some(()),
+        Tell::Again(text) => text.contains("download failed").then_some(()),
+        Tell::Warning(text) => panic!("{text}"),
         _ => None,
     });
     world.server.release("/app-1.0.0.tar.gz");

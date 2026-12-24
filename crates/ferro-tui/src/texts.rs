@@ -273,8 +273,8 @@ pub fn ended(end: &End) -> String {
 }
 
 /// What was done and what was not, and what there is to know; `true` when the sentence of
-/// [`ended`] does not say it all.
-pub fn report(end: &End) -> (Vec<Said>, bool) {
+/// [`ended`] does not say it all. What was warned of meanwhile comes after why it failed.
+pub fn report(end: &End, warnings: &[String]) -> (Vec<Said>, bool) {
     let mut said = Vec::new();
     for trouble in &end.troubles {
         said.push(Said::Warning(trouble.text.clone()));
@@ -283,10 +283,11 @@ pub fn report(end: &End) -> (Vec<Said>, bool) {
             said.extend(trouble.commands.iter().cloned().map(Said::Command));
         }
     }
+    said.extend(warnings.iter().cloned().map(Said::Warning));
     said.extend(end.notes.iter().cloned().map(plain));
     // Stopped before anything was done, there is only that to say.
     let nothing = end.stopped && end.done.is_empty();
-    let more = !said.is_empty() || (!end.left.is_empty() && !nothing);
+    let more = said.len() > warnings.len() || (!end.left.is_empty() && !nothing);
     if !end.left.is_empty() && !end.done.is_empty() || end.done.len() > 2 {
         said.push(plain(""));
     }
