@@ -108,14 +108,7 @@ impl World {
             server: TestServer::start(),
         };
         std::fs::create_dir_all(world.home()).unwrap();
-        let config = format!(
-            "[homebrew]\nprefix = \"{}\"\napi = \"{}\"\n[download]\nretries = 0\n\
-             [security]\nadvisories = \"{}\"\n",
-            world.prefix().display(),
-            world.server.url(""),
-            world.server.url("")
-        );
-        std::fs::write(world.home().join("config.toml"), config).unwrap();
+        world.taps_at("off");
         let store = Store::new(&world.home().join("homebrew"), &world.tag());
         let file = store.index_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -137,6 +130,25 @@ impl World {
         );
         world.cask("viewer", "acme/tools");
         world
+    }
+
+    /// Where the files of the taps are, or `off`.
+    fn taps_at(&self, taps: &str) {
+        let config = format!(
+            "[homebrew]\nprefix = \"{}\"\napi = \"{}\"\ntaps = \"{taps}\"\n\
+             [download]\nretries = 0\n[security]\nadvisories = \"{}\"\n",
+            self.prefix().display(),
+            self.server.url(""),
+            self.server.url("")
+        );
+        std::fs::write(self.home().join("config.toml"), config).unwrap();
+    }
+
+    /// Publishes a file of `acme/tools`; returns its path.
+    fn in_tap(&self, file: &str, content: &str) -> String {
+        let path = format!("/raw/acme/homebrew-tools/HEAD/{file}");
+        self.server.serve(&path, content);
+        path
     }
 
     fn home(&self) -> PathBuf {
@@ -502,6 +514,131 @@ fn what_is_not_compared_is_told() {
     assert_eq!(said, expected);
     let said = world.ferro("brew outdated --json=v2 small").json();
     assert_eq!(said, json!({ "formulae": [], "casks": [] }));
+}
+
+/// Where `app`, `only` and `viewer` are published: the last two have a newer version.
+fn published(world: &World) -> [String; 3] {
+    world.taps_at(&world.server.url("/raw"));
+    let formula = |class: &str, version: &str| {
+        format!("class {class} < Formula\n  version \"{version}\"\nend\n")
+    };
+    [
+        world.in_tap("Formula/app.rb", &formula("App", "1")),
+        world.in_tap("Formula/only.rb", &formula("Only", "2.2.2")),
+        world.in_tap(
+            "Casks/viewer.rb",
+            "cask \"viewer\" do\n  version \"2,5\"\nend\n",
+        ),
+    ]
+}
+
+#[test]
+fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
+    let world = World::new();
+    let [app, only, viewer] = published(&world);
+    // Only what is asked about.
+    let said = world.ferro("brew outdated acme/tools/app");
+    assert_eq!((said.code, said.out.as_str()), (Some(0), ""), "{said:?}");
+    assert_eq!(said.err, "Everything is up to date.\n");
+    assert_eq!(world.server.asked(), [app.as_str()]);
+    let said = world.ferro("brew outdated small");
+    assert_eq!(said.err, "Everything is up to date.\n");
+    assert_eq!(world.server.asked().len(), 1);
+
+    let rows = "only           1 → 2.2.2  (acme/tools)\nviewer         1 → 2,5  (acme/tools)\n";
+    let hint = "Only Homebrew can install what comes from these taps for now.\n";
+    let made = "Not compared: made (it was compiled from its development version).\n";
+    for (command, err) in [
+        ("outdated", format!("{made}{hint}")),
+        ("brew outdated", format!("{hint}{made}")),
+    ] {
+        let said = world.ferro(command);
+        assert_eq!(said.code, Some(0), "{said:?}");
+        assert_eq!((said.out.as_str(), said.err), (rows, err), "{command}");
+    }
+    let (package, application) = rows.split_at(rows.find("viewer").unwrap());
+    for (command, code, out) in [
+        ("brew outdated --formula", 0, package),
+        ("brew outdated --cask", 0, application),
+        ("brew outdated only", 1, package),
+        ("brew outdated acme/tools/viewer", 1, application),
+    ] {
+        let said = world.ferro(command);
+        assert_eq!(
+            (said.code, said.out.as_str()),
+            (Some(code), out),
+            "{command}"
+        );
+    }
+    let said = world.ferro("upgrade");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    let newer = "Newer: acme/tools/only 2.2.2, acme/tools/viewer 2,5. Only Homebrew can";
+    assert!(said.err.contains(newer), "{said:?}");
+    let said = world.ferro("brew upgrade only");
+    assert!(said.err.contains("only stays as it is"), "{said:?}");
+
+    let row = |name: &str, available: &str| {
+        json!({
+            "name": name, "installed": "1", "available": available, "pinned": false,
+            "source": "homebrew", "tap": "acme/tools", "compared": true,
+            "because": "only Homebrew can install it for now",
+        })
+    };
+    let mut cask = row("viewer", "2,5");
+    cask["kind"] = "cask".into();
+    let made = json!({
+        "name": "made", "installed": "1", "available": null, "pinned": false,
+        "source": "homebrew", "compared": false,
+        "because": "it was compiled from its development version",
+    });
+    let rows = json!([row("only", "2.2.2"), cask, made]);
+    assert_eq!(world.ferro("outdated --json").json(), rows);
+    assert_eq!(world.ferro("brew outdated --json").json(), rows);
+    // In Homebrew's own form, with the names it gives them.
+    assert_eq!(
+        world.ferro("brew outdated --json=v2").json(),
+        json!({
+            "formulae": [{
+                "name": "acme/tools/only", "installed_versions": ["1"],
+                "current_version": "2.2.2", "pinned": false, "pinned_version": null,
+            }],
+            "casks": [{
+                "name": "viewer", "installed_versions": ["1"], "current_version": "2,5",
+            }],
+            "not_compared": [made],
+        })
+    );
+    // One file each, once, and nothing is changed.
+    let mut asked = world.server.asked();
+    asked.sort();
+    assert_eq!(asked, [viewer, app, only]);
+    for (room, other) in [("Cellar/only", "2.2.2"), ("Caskroom/viewer", "2,5")] {
+        let room = world.prefix().join(room);
+        assert!(room.join("1").is_dir() && !room.join(other).exists());
+    }
+}
+
+#[test]
+fn a_tap_that_cannot_be_read_does_not_make_outdated_fail() {
+    let world = World::new();
+    let [app, only, _] = published(&world);
+    world.server.refuse(&app, 500);
+    // What it would do to a terminal is not shown.
+    let hostile = "class Only < Formula\n  version \"2\u{1b}[2J\"\nend\n";
+    world.server.serve(&only, hostile);
+    let said = world.ferro("outdated");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    assert_eq!(said.out, "viewer         1 → 2,5  (acme/tools)\n");
+    let expected = "Not compared: acme/tools/app (acme/tools could not be read: the server \
+                    answered 500); made (it was compiled from its development version); \
+                    acme/tools/only (its version is computed, line 2 of its file).\n";
+    assert!(said.err.contains(expected), "{said:?}");
+    let rows = world.ferro("outdated --json").json();
+    let app = &rows[1];
+    assert_eq!(
+        (&app["name"], &app["compared"]),
+        (&json!("app"), &json!(false))
+    );
 }
 
 #[test]

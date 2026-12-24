@@ -7,7 +7,7 @@ use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::version::{compare, split};
 use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Lookup, Receipt, Retired};
-use ferro_core::{BrewOutdated, CaskOutdated, Error, Ferro, NotCompared, today};
+use ferro_core::{BrewOutdated, CaskOutdated, Elsewhere, Error, Ferro, Kind, today};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
@@ -227,33 +227,63 @@ pub fn outdated(
     ferro: &Ferro,
     packages: &[BrewOutdated],
     casks: &[CaskOutdated],
-    rest: &[NotCompared],
+    elsewhere: &Elsewhere,
 ) -> Result<Value, Error> {
-    let mut formulae = Vec::new();
-    for old in packages {
-        let installed = ferro.brew_installed(&old.name)?;
+    let package = |name: &str, called: String, here: &str, available: &str, pinned: bool| {
+        let installed = ferro.brew_installed(name)?;
         let others = installed.iter().flat_map(|i| i.others.iter());
-        let mut versions: Vec<&String> = others.collect();
-        versions.push(&old.installed);
-        formulae.push(json!({
-            "name": old.name,
+        let mut versions: Vec<&str> = others.map(String::as_str).collect();
+        versions.push(here);
+        Ok::<_, Error>(json!({
+            "name": called,
             "installed_versions": versions,
-            "current_version": old.available,
-            "pinned": old.pinned,
+            "current_version": available,
+            "pinned": pinned,
             "pinned_version": installed.as_ref().and_then(|i| i.pinned.as_ref()),
-        }));
-    }
-    let casks = casks.iter().map(|old| {
+        }))
+    };
+    let cask = |name: &str, installed: &str, available: &str| {
         json!({
-            "name": old.name,
-            "installed_versions": [old.installed],
-            "current_version": old.available,
+            "name": name,
+            "installed_versions": [installed],
+            "current_version": available,
         })
-    });
-    let mut said = json!({ "formulae": formulae, "casks": casks.collect::<Vec<_>>() });
+    };
+    let mut formulae = Vec::new();
+    for o in packages {
+        let called = o.name.clone();
+        formulae.push(package(
+            &o.name,
+            called,
+            &o.installed,
+            &o.available,
+            o.pinned,
+        )?);
+    }
+    let casks = casks.iter();
+    let mut casks: Vec<Value> = casks
+        .map(|o| cask(&o.name, &o.installed, &o.available))
+        .collect();
+    for o in &elsewhere.newer {
+        match o.kind {
+            // Homebrew says the tap of a package, and not that of an application.
+            Kind::Package => {
+                let called = o.full_name();
+                formulae.push(package(
+                    &o.name,
+                    called,
+                    &o.installed,
+                    &o.available,
+                    o.pinned,
+                )?);
+            }
+            Kind::Cask => casks.push(cask(&o.name, &o.installed, &o.available)),
+        }
+    }
+    let mut said = json!({ "formulae": formulae, "casks": casks });
     // Homebrew does not have this one: its own command knows how to compare them.
-    if !rest.is_empty() {
-        said["not_compared"] = othertap::with_rows(Vec::new(), rest).into();
+    if !elsewhere.rest.is_empty() {
+        said["not_compared"] = othertap::with_rows(Vec::new(), &elsewhere.rest).into();
     }
     Ok(said)
 }

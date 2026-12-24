@@ -198,17 +198,48 @@ the name of one of Homebrew's catalog, which is another one. FERRO does not mix 
 - `ferro info app` describes the one that is installed, with what its receipt says.
   `ferro info homebrew/app` (`homebrew/cask/app` for an application) describes the one of
   Homebrew's catalog;
-- `ferro outdated` and `ferro upgrade` name it as not compared with a newer version, as
-  they do for what was installed from a file or compiled from its development version;
+- `ferro outdated` and `ferro upgrade` say [when its tap has a newer version](#newer-versions-in-another-tap),
+  or why that cannot be known, as they do for what was installed from a file or compiled
+  from its development version;
 - its service and what is done after its installation are not known to FERRO, which does
   not use those of the other one.
+
+### Newer versions in another tap
+
+```sh
+$ ferro outdated
+vault          1.0.0 → 2.2.2  (hashicorp/tap)
+Only Homebrew can install what comes from these taps for now.
+```
+
+For each package and each application installed from another tap, and for these alone,
+`ferro outdated`, `ferro brew outdated`, `ferro upgrade` and `ferro ui` read one file, its
+formula or its cask, in the public repository of the tap on GitHub.
+
+- **Only its version is read, as text.** The Ruby of the file is never run, and nothing is
+  installed. What a source, a test or the development version says is not taken for it. A
+  version that is computed, or that is not the same for every system, is said to be unknown:
+  FERRO does not guess.
+- **The repository** is the one Homebrew recorded for the tap, else the usual one:
+  `github.com/acme/homebrew-tools` for `acme/tools`. A private tap, or one of another host,
+  is said not to be readable: FERRO sends no password, no key and no cookie, and follows
+  no redirection.
+- **It does not make you wait.** All the files have 5 seconds together. What was read serves
+  for a day, or until `ferro update`; a tap that does not answer is told, is no failure, and
+  is left alone for 5 minutes. What was read of it before is still used, with its date.
+- **Who knows it:** GitHub is asked for the file of each of these packages, and so can tell
+  that they are probably installed; nothing else is sent. Nothing is asked when there are none.
+
+`ferro config set homebrew.taps off` turns it off: these packages are then named as not
+compared. An address there is that of a mirror of `https://raw.githubusercontent.com`.
 
 ## What it does not do
 
 - **Other sources of packages** (`brew tap someone/tools`): their packages are programs
   in Ruby, which only Homebrew runs. Those already installed, applications too, are
-  listed and [left alone](#what-comes-from-another-source), and never taken for the
-  package of the same name in Homebrew's own catalog.
+  listed, compared with [the version of their tap](#newer-versions-in-another-tap) and
+  [left alone](#what-comes-from-another-source), and never taken for the package of the
+  same name in Homebrew's own catalog.
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will

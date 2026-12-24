@@ -39,6 +39,8 @@ pub struct NotCompared {
     pub another: bool,
     /// `it comes from acme/tools, which only Homebrew follows`.
     pub why: String,
+    /// Whether FERRO would have looked at its tap: `why` then says what prevented it.
+    pub looked_for: bool,
 }
 
 impl NotCompared {
@@ -50,6 +52,27 @@ impl NotCompared {
         }
     }
 
+    /// Those of `all` that only Homebrew follows, then the others, each with its reason:
+    /// `acme/tools/app, acme/tools/more (acme/tools could not be reached)`.
+    pub fn told(all: &[NotCompared]) -> (Option<String>, Option<String>) {
+        let is_theirs = |one: &&NotCompared| one.tap.is_some() && !one.looked_for;
+        let (theirs, others): (Vec<_>, Vec<_>) = all.iter().partition(is_theirs);
+        let theirs: Vec<String> = theirs.into_iter().map(NotCompared::full_name).collect();
+        let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
+        for one in others {
+            let known = reasons.iter_mut().find(|(why, _)| *why == one.why);
+            match known {
+                Some((_, names)) => names.push(one.full_name()),
+                None => reasons.push((&one.why, vec![one.full_name()])),
+            }
+        }
+        let others = reasons.into_iter();
+        let others = others.map(|(why, names)| format!("{} ({why})", names.join(", ")));
+        let others: Vec<String> = others.collect();
+        let some = |text: String| (!text.is_empty()).then_some(text);
+        (some(theirs.join(", ")), some(others.join("; ")))
+    }
+
     pub(crate) fn package(package: Installed) -> NotCompared {
         NotCompared {
             tap: plan::other_tap(&package),
@@ -59,6 +82,7 @@ impl NotCompared {
             name: package.keg.name,
             version: Some(package.keg.version),
             kind: Kind::Package,
+            looked_for: false,
         }
     }
 
@@ -71,6 +95,7 @@ impl NotCompared {
             version: cask.version,
             kind: Kind::Cask,
             pinned: cask.pinned.is_some(),
+            looked_for: false,
         }
     }
 }

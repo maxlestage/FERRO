@@ -187,7 +187,7 @@ impl Ferro {
         Ok(passed_over)
     }
 
-    fn brew_directory(&self) -> PathBuf {
+    pub(crate) fn brew_directory(&self) -> PathBuf {
         self.paths.root.join("homebrew")
     }
 

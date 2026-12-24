@@ -78,17 +78,13 @@ impl Plan {
 /// another place than its catalog (a tap, a file, a development version) is not
 /// compared with it.
 pub fn is_outdated(installed: &Installed, formula: &BrewFormula) -> bool {
-    if !is_published(installed) {
-        return false;
-    }
-    match installed
-        .receipt
-        .version_scheme()
-        .cmp(&formula.version_scheme)
-    {
-        std::cmp::Ordering::Equal => {
-            version::compare(&installed.keg.version, &formula.version).is_lt()
-        }
+    is_published(installed) && is_behind(installed, &formula.version, formula.version_scheme)
+}
+
+/// Whether `version`, of the source it comes from, is newer than the one installed.
+pub fn is_behind(installed: &Installed, version: &str, scheme: u32) -> bool {
+    match installed.receipt.version_scheme().cmp(&scheme) {
+        std::cmp::Ordering::Equal => version::compare(&installed.keg.version, version).is_lt(),
         order => order.is_lt(),
     }
 }

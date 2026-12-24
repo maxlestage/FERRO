@@ -319,11 +319,15 @@ the reason and the command to run, even when there is no newer one it can go to:
 What is [on its way out](#when-a-package-is-on-its-way-out) of Homebrew comes last, with the
 reason and what needs it.
 
-The packages and the applications that Homebrew installed from another source than its own, from
-a file or from a development version are named as not compared. In JSON, each has a row whose
-`available` is `null`, with `compared` (`false`), `because` and, when it has one, `tap`; in
-`ferro brew outdated --json=v2`, these rows are apart, in `not_compared`, which is there only
-when there are some.
+The packages and the applications that Homebrew installed from another tap than its own are
+listed with that tap when [it has a newer version](../homebrew/README.md#newer-versions-in-another-tap),
+which only Homebrew can install for now. Those whose version cannot be known, and what was
+installed from a file or from a development version, are named as not compared, with the reason.
+In JSON, their rows have `compared`, `because` and, when there is one, `tap`: `compared` is
+`true` for a newer version, which `ferro upgrade` does not install; it is `false`, and
+`available` is `null`, for what is not compared. In `ferro brew outdated --json=v2`, a newer
+version is with the others, under the full name of the package (`acme/tools/app`), and what is
+not compared is apart, in `not_compared`, which is there only when there is some.
 
 ## `ferro upgrade [package]...`
 
@@ -1969,6 +1973,7 @@ ferro config path
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
 | `homebrew.bottles` | Homebrew's | Where its compiled packages are downloaded from |
+| `homebrew.taps` | `https://raw.githubusercontent.com` | Where [the version of what comes from other taps](../homebrew/README.md#newer-versions-in-another-tap) is read, HTTPS only; `off`: nowhere. Once it is changed, a FERRO that does not know it (0.50 and before) refuses `config.toml` |
 | `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
@@ -2283,7 +2288,8 @@ later are the same for all of them: going back as far as 0.34 loses nothing but 
 packages built from source were built with, for those installed again meanwhile (`ferro
 reproduce` then has no record to compare with). Before going back to a FERRO older than
 0.44, put `security.advisories` and `registry.official` back to their defaults if you
-changed them: it refuses settings it does not know.
+changed them, and `homebrew.taps` before going back to 0.50 or older: it refuses settings
+it does not know.
 
 ## `ferro completions <shell>`
 

@@ -1,11 +1,15 @@
 //! What is said of the packages and the applications that are not of Homebrew's own catalog,
-//! and that FERRO does not compare with a newer version.
+//! which FERRO cannot install: those that have a newer version in their tap, and those that
+//! nobody can compare.
 
-use ferro_core::{Error, Ferro, Kind, NotCompared};
+use ferro_core::{Elsewhere, Error, Ferro, Kind, Look, NotCompared};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
 use crate::output::{NOTHING_NEWER, Output};
+
+/// Whether one, by its kind and its name, is asked about.
+pub type Wanted<'a> = &'a dyn Fn(Kind, &str) -> bool;
 
 /// Those of `kind`.
 pub fn not_compared(ferro: &Ferro, kind: &BrewKind) -> Result<Vec<NotCompared>, Error> {
@@ -17,28 +21,74 @@ pub fn not_compared(ferro: &Ferro, kind: &BrewKind) -> Result<Vec<NotCompared>, 
     Ok(all)
 }
 
+/// The same, compared with what their taps have. Among `named`, or all.
+pub fn compared(
+    ferro: &Ferro,
+    kind: &BrewKind,
+    greedy: bool,
+    named: Option<Wanted<'_>>,
+) -> Result<Elsewhere, Error> {
+    ferro.brew_elsewhere(&Look {
+        wanted: &|of, name| {
+            let left_out = match of {
+                Kind::Package => kind.cask,
+                Kind::Cask => kind.formula,
+            };
+            !left_out && named.is_none_or(|named| named(of, name))
+        },
+        greedy,
+        ask: true,
+    })
+}
+
 /// What the lists of new versions say nothing of.
-pub fn say(all: &[NotCompared], out: &Output) {
-    let (taps, others): (Vec<_>, Vec<_>) = all.iter().partition(|one| one.tap.is_some());
-    if !taps.is_empty() {
-        let names: Vec<String> = taps.into_iter().map(NotCompared::full_name).collect();
+pub fn say(elsewhere: &Elsewhere, out: &Output) {
+    for note in &elsewhere.notes {
+        out.warning(note);
+    }
+    let (theirs, others) = NotCompared::told(&elsewhere.rest);
+    if let Some(names) = theirs {
         out.hint(&format!(
-            "Not compared: {}, from other sources than Homebrew's own. Only Homebrew follows them.",
-            names.join(", ")
+            "Not compared: {names}, from other sources than Homebrew's own. Only Homebrew \
+             follows them."
         ));
     }
-    if !others.is_empty() {
-        let others = others.into_iter();
-        let others = others.map(|one| format!("{} ({})", one.name, one.why));
-        let others: Vec<String> = others.collect();
-        out.hint(&format!("Not compared: {}.", others.join(", ")));
+    if let Some(others) = others {
+        out.hint(&format!("Not compared: {others}."));
     }
 }
 
-/// The same, for the commands about all that is installed.
+/// After an upgrade of all: what stays as it is.
 pub fn say_all(ferro: &Ferro, kind: &BrewKind, out: &Output) -> Result<(), Error> {
-    say(&not_compared(ferro, kind)?, out);
+    // Nobody would read it: the taps are not asked.
+    if out.quiet || out.json {
+        return Ok(());
+    }
+    let elsewhere = compared(ferro, kind, false, None)?;
+    if !elsewhere.newer.is_empty() {
+        let newer = elsewhere.newer.iter();
+        let newer = newer.map(|one| format!("{} {}", one.full_name(), one.available));
+        let newer: Vec<String> = newer.collect();
+        out.hint(&format!("Newer: {}. {ONLY}", newer.join(", ")));
+    }
+    say(&elsewhere, out);
     Ok(())
+}
+
+const ONLY: &str = "Only Homebrew can install what comes from these taps for now.";
+
+/// The lines of those that have a newer version.
+pub fn show_newer(elsewhere: &Elsewhere, out: &Output) {
+    for one in &elsewhere.newer {
+        let pinned = if one.pinned { "  (pinned)" } else { "" };
+        out.line(&format!(
+            "{:<14} {} → {}  ({}){pinned}",
+            one.name, one.installed, one.available, one.tap
+        ));
+    }
+    if !elsewhere.newer.is_empty() {
+        out.hint(ONLY);
+    }
 }
 
 /// That there is no newer version, without saying it of `rest`, which was not looked at.
@@ -56,8 +106,29 @@ pub fn up_to_date(ferro: &Ferro, named: &[String]) -> &'static str {
     nothing_newer(if named.is_empty() { &rest } else { &[] })
 }
 
-/// Adds their rows to those of `outdated --json`. `available` is `null`, as for all that has
-/// no newer version there; `compared` tells that nobody looked.
+/// Adds their rows to those of `outdated --json`: `compared` tells whether FERRO could look.
+/// When it could not, `available` is `null`, as for all that has no newer version.
+pub fn with_all_rows(mut rows: Vec<Value>, elsewhere: &Elsewhere) -> Vec<Value> {
+    rows.extend(elsewhere.newer.iter().map(|one| {
+        let mut row = json!({
+            "name": one.name,
+            "installed": one.installed,
+            "available": one.available,
+            "pinned": one.pinned,
+            "source": "homebrew",
+            "tap": one.tap,
+            "compared": true,
+            "because": "only Homebrew can install it for now",
+        });
+        if one.kind == Kind::Cask {
+            row["kind"] = "cask".into();
+        }
+        row
+    }));
+    with_rows(rows, &elsewhere.rest)
+}
+
+/// The same, of those that are not compared.
 pub fn with_rows(mut rows: Vec<Value>, rest: &[NotCompared]) -> Vec<Value> {
     let more = rest.iter().map(|one| {
         let mut row = json!({
@@ -123,7 +194,7 @@ pub fn source_rows(from: &str, theirs: Option<&str>, row: impl Fn(&str, &str)) {
         "Comes from",
         &match from {
             "file" => "a file: nobody tells FERRO more".to_owned(),
-            tap => format!("{tap}, which FERRO does not read: only Homebrew follows it"),
+            tap => format!("{tap}: only Homebrew installs it and upgrades it"),
         },
     );
     if let Some(theirs) = theirs {

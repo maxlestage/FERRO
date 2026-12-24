@@ -740,7 +740,7 @@ fn is_own(tap: &str) -> bool {
 }
 
 /// The address a tap was cloned from, read in `.git/config`.
-fn remote(tap: &Path) -> Option<String> {
+pub(crate) fn remote(tap: &Path) -> Option<String> {
     let text = fs::read_to_string(tap.join(".git/config")).ok()?;
     let mut in_origin = false;
     for line in text.lines().map(str::trim) {

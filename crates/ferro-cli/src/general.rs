@@ -266,10 +266,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let casks = ferro.cask_outdated(false)?;
             // Only told: without it, the rest is answered all the same.
             let leaving = ferro.on_their_way_out().unwrap_or_default();
-            let rest = ferro.brew_not_compared()?;
-            othertap::say(&rest, out);
-            let none = outdated.is_empty() && casks.is_empty();
-            if none && leaving.is_empty() && rest.is_empty() {
+            let elsewhere = othertap::compared(ferro, &BrewKind::default(), false, None)?;
+            othertap::say(&elsewhere, out);
+            let none = outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty();
+            if none && leaving.is_empty() && elsewhere.rest.is_empty() {
                 return Ok(None);
             }
             // That there is nothing newer is said by the part of FERRO's own packages.
@@ -280,15 +280,15 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let over = leaving.iter().any(|package| package.retired.is_over());
             out.split();
             let shown = match own {
-                true => withdrawn::own_outdated(ferro, over || !rest.is_empty(), out),
+                true => withdrawn::own_outdated(ferro, over || !elsewhere.is_empty(), out),
                 false => Ok(()),
             };
             if shown.is_ok() {
                 if out.json {
                     let rows = brew::outdated_json(&outdated, &casks, &leaving);
-                    out.json(&othertap::with_rows(rows, &rest));
+                    out.json(&othertap::with_all_rows(rows, &elsewhere));
                 } else if !none {
-                    brew::show_outdated(&outdated, &casks, &rest, out);
+                    brew::show_outdated(&outdated, &casks, &elsewhere, out);
                 }
                 if !leaving.is_empty() {
                     graph::on_their_way_out(&leaving, out);

@@ -295,7 +295,7 @@ fn decoded(text: &str) -> String {
 }
 
 /// A path for an address, each part of it protected.
-fn encoded(path: &str) -> String {
+pub(crate) fn encoded(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
@@ -527,6 +527,12 @@ impl Ferro {
             });
         }
         Ok(outdated)
+    }
+
+    /// Whether an application that updates itself is at `version` already, or after it.
+    pub(crate) fn cask_is_ahead(&self, here: &Cask, version: &str) -> Result<bool, Error> {
+        let ground = self.cask_ground(CaskOptions::default())?;
+        Ok(caskroom::ahead(&ground.context(), here, version).is_some())
     }
 
     /// What installing or upgrading `names` comes to. For an upgrade, no name means all

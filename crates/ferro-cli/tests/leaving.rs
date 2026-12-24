@@ -123,7 +123,7 @@ impl World {
         };
         std::fs::create_dir_all(world.home()).unwrap();
         let config = format!(
-            "[homebrew]\nprefix = \"{}\"\napi = \"{}\"\n[download]\nretries = 0\n",
+            "[homebrew]\nprefix = \"{}\"\napi = \"{}\"\ntaps = \"off\"\n[download]\nretries = 0\n",
             world.prefix().display(),
             world.server.url("")
         );

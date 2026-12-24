@@ -11,7 +11,7 @@ use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
-    CaskOutdated, CaskPlan, Error, Ferro, Kind, Leaving, NotCompared, RetiredState, Retirement,
+    CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, Leaving, RetiredState, Retirement,
     ServiceAction,
 };
 use serde_json::{Value, json};
@@ -292,28 +292,29 @@ pub fn run(
                 true => Vec::new(),
                 false => ferro.cask_outdated(*greedy)?,
             };
-            let mut rest = othertap::not_compared(ferro, kind)?;
-            if !packages.is_empty() {
-                let named = named.iter().map(|name| ferro.brew_name(name));
-                let named = named.collect::<Result<Vec<_>, _>>()?;
-                let is_cask = |token: &str| {
+            let named = named.iter().map(|name| ferro.brew_name(name));
+            let named = named.collect::<Result<Vec<_>, _>>()?;
+            let is_named = |kind: Kind, name: &str| match kind {
+                Kind::Package => named.iter().any(|named| named == name),
+                Kind::Cask => {
                     let mut names = named_casks.iter();
-                    names.any(|name| name.rsplit('/').next() == Some(token))
-                };
-                outdated.retain(|o| named.contains(&o.name));
-                casks.retain(|o| is_cask(&o.name));
-                rest.retain(|one| match one.kind {
-                    Kind::Package => named.contains(&one.name),
-                    Kind::Cask => is_cask(&one.name),
-                });
+                    names.any(|named| named.rsplit('/').next() == Some(name))
+                }
+            };
+            let of_these = (!packages.is_empty()).then_some(&is_named as othertap::Wanted<'_>);
+            let elsewhere = othertap::compared(ferro, kind, *greedy, of_these)?;
+            if !packages.is_empty() {
+                outdated.retain(|o| is_named(Kind::Package, &o.name));
+                casks.retain(|o| is_named(Kind::Cask, &o.name));
             }
             if out.json && (format.is_some() || as_brew()) {
-                out.json(&brewjson::outdated(ferro, &outdated, &casks, &rest)?);
+                out.json(&brewjson::outdated(ferro, &outdated, &casks, &elsewhere)?);
             } else {
-                show_outdated(&outdated, &casks, &rest, out);
-                othertap::say(&rest, out);
+                show_outdated(&outdated, &casks, &elsewhere, out);
+                othertap::say(&elsewhere, out);
             }
-            if !packages.is_empty() && !(outdated.is_empty() && casks.is_empty()) {
+            let none = outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty();
+            if !packages.is_empty() && !none {
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -1082,17 +1083,17 @@ fn each(
     result
 }
 
-/// `rest`: what is not compared.
+/// `elsewhere`: what is of other taps than Homebrew's own.
 pub fn show_outdated(
     outdated: &[BrewOutdated],
     casks: &[CaskOutdated],
-    rest: &[NotCompared],
+    elsewhere: &Elsewhere,
     out: &Output,
 ) {
     if out.json {
-        out.json(&othertap::with_rows(
+        out.json(&othertap::with_all_rows(
             outdated_json(outdated, casks, &[]),
-            rest,
+            elsewhere,
         ));
         return;
     }
@@ -1109,8 +1110,9 @@ pub fn show_outdated(
     for cask in casks {
         out.line(&cask::outdated_line(cask));
     }
-    if outdated.is_empty() && casks.is_empty() {
-        out.hint(othertap::nothing_newer(rest));
+    othertap::show_newer(elsewhere, out);
+    if outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty() {
+        out.hint(othertap::nothing_newer(&elsewhere.rest));
     }
 }
 
