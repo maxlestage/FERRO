@@ -253,11 +253,16 @@ impl Ferro {
     ) -> Check {
         let names: BTreeSet<&str> = installed.iter().map(|p| p.name.as_str()).collect();
         let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        // What only a version kept beside misses does not break the one in use.
+        let mut status = Status::Warning;
         for (at, package) in installed.iter().chain(kept).enumerate() {
             for dependency in &package.dependencies {
                 if !names.contains(dependency.as_str()) {
                     let needer = match at < installed.len() {
-                        true => package.name.clone(),
+                        true => {
+                            status = Status::Failure;
+                            package.name.clone()
+                        }
                         false => format!("{} (kept beside)", kept_id(package)),
                     };
                     missing.entry(dependency.clone()).or_default().push(needer);
@@ -272,12 +277,8 @@ impl Ferro {
             .map(|(dependency, needers)| format!("{dependency} (needed by {})", needers.join(", ")))
             .collect::<Vec<_>>()
             .join("; ");
-        Check::new(
-            "dependencies",
-            Status::Failure,
-            format!("missing: {detail}"),
-        )
-        .proposing(Fix::InstallMissing(missing.into_keys().collect()))
+        Check::new("dependencies", status, format!("missing: {detail}"))
+            .proposing(Fix::InstallMissing(missing.into_keys().collect()))
     }
 
     /// Commands built for another system or processor than this machine.
@@ -402,7 +403,7 @@ impl Ferro {
                         leftovers.push(version.path());
                     }
                 }
-                if versions.is_empty() {
+                if versions.is_empty() && !known.iter().any(|(known, _)| *known == name) {
                     leftovers.push(package.path());
                 }
             }
@@ -515,6 +516,18 @@ impl Ferro {
         })
     }
 
+    /// Whether `path` is the directory of a package that is installed or kept, or of its
+    /// version.
+    fn holds_package(&self, path: &Path) -> Result<bool, Error> {
+        let packages = self.db.all_installed()?.into_iter();
+        let mut packages = packages.chain(self.db.all_kept()?);
+        Ok(packages.any(|p| {
+            self.paths
+                .package_dir(&p.name, &p.version)
+                .starts_with(path)
+        }))
+    }
+
     /// Installs a package at its version, over the one there with `force`. Nobody asked for
     /// one that is not installed: it is a dependency.
     fn install_again(
@@ -607,7 +620,8 @@ impl Ferro {
                             let f = f.to_string_lossy();
                             f.starts_with("ferro-") || f.starts_with("ferro.")
                         });
-                    if !ours {
+                    // Installed since it was found.
+                    if !ours || self.holds_package(path)? {
                         continue;
                     }
                     let removed = if path.is_dir() {

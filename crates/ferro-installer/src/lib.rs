@@ -1052,7 +1052,7 @@ impl<'a> Installer<'a> {
         );
         if !new.iter().all(|(_, path)| kept_dir.join(path).is_file()) || !kept_dir.is_dir() {
             return Err(cannot(format!(
-                "its files are missing (`ferro uninstall {name}@{version}` removes it, `ferro install {name}@{version} --side-by-side` installs it again)"
+                "its files are missing: `ferro uninstall {name}@{version}`, then `ferro install {name}@{version} --side-by-side` if its registry still has it"
             )));
         }
         let beside = |command: &str, version: &str| format!("{command}@{version}");

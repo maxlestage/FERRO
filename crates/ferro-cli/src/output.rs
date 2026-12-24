@@ -239,9 +239,10 @@ impl Output {
         if !plan.missing_dependencies.is_empty() && !self.json {
             // Never silent: the packages will be installed without what they need.
             complain!(
-                "{} installed without these dependencies, which are missing: {}",
+                "{} installed without these dependencies, which are missing: {} (`ferro install {}`)",
                 self.paint(YELLOW, "warning:"),
-                plan.missing_dependencies.join(", ")
+                plan.missing_dependencies.join(", "),
+                plan.missing_dependencies.join(" ")
             );
         }
         if dry_run {

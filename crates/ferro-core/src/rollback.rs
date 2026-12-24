@@ -252,6 +252,7 @@ impl Ferro {
         let id = rollback.target.id;
         match &rollback.action {
             RollbackAction::Remove { name, .. } => {
+                self.once_only(name)?;
                 let downloader = self.downloader()?;
                 let installer = Installer::new(&self.paths, &downloader, None, self.platform);
                 installer.uninstall(&mut self.db, name, false, Some(id))?;

@@ -619,6 +619,7 @@ impl Ferro {
     /// Removes an installed package.
     pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
         self.lock()?;
+        self.once_only(name)?;
         // The kept versions would be left without the package they belong to.
         let kept = self.db.kept_versions(name)?;
         if !kept.is_empty() {

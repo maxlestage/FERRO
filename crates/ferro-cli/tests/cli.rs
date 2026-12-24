@@ -625,6 +625,49 @@ fn packages_no_longer_followed_are_told() {
     );
 }
 
+/// The commands of FERRO named in a text, as they are written.
+fn proposed(said: &str) -> Vec<Vec<&str>> {
+    let quoted = said.split('`').skip(1).step_by(2);
+    let commands = quoted.filter_map(|text| text.strip_prefix("ferro "));
+    commands.map(|text| text.split(' ').collect()).collect()
+}
+
+/// What a version put beside needs and cannot come with it is named, with what works.
+#[test]
+fn what_a_version_beside_misses_is_said_without_failing() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("old", "1.0.0", &["base >=2"]);
+    world.publish("tool", "1.0.0", &["old"]);
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["install", "tool", "base"]);
+    world.publish("base", "2.0.0", &[]);
+    let project = world.dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let output = world.ferro_in(&project, &["use", "tool@1.0.0"]);
+    let warned = text(&output.stderr);
+    assert!(
+        output.status.success() && warned.contains("which are missing: old"),
+        "{warned}"
+    );
+    let verified = world.ok(&["verify"]);
+    assert!(
+        verified.contains("needs old, which is not installed"),
+        "{verified}"
+    );
+    world.ok(&["doctor"]);
+    let old = vec!["install", "old"];
+    assert!(proposed(&warned).contains(&old));
+    assert!(proposed(&verified).contains(&old));
+    world.ok(&old);
+    assert!(!world.ok(&["verify"]).contains("which is not installed"));
+    // Or it comes with it.
+    world.ok(&["uninstall", "tool@1.0.0"]);
+    world.ok(&["uninstall", "old"]);
+    let used = world.ok_in(&project, &["use", "tool@1.0.0"]);
+    assert!(used.contains("old 1.0.0 (test), dependency"), "{used}");
+}
+
 /// The official registry is not always the one built into ferro.
 #[test]
 fn where_an_official_formula_comes_from_is_not_made_up() {

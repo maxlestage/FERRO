@@ -408,6 +408,38 @@ impl Ferro {
         Ok(plan)
     }
 
+    /// Plans what `formula` needs that is not installed, for a version put beside the active
+    /// one. `Err`: the names of what is left out, as installing it cannot be planned, or
+    /// would change what is installed.
+    pub(crate) fn plan_needed(&self, formula: &Formula) -> Result<Vec<PlanStep>, Vec<String>> {
+        let mut planner = self.planner();
+        let mut requests = Vec::new();
+        for text in &formula.dependencies.packages {
+            if let Ok(wanted) = Dependency::parse(text)
+                && let Ok(None) = self.db.installed(wanted.name.as_str())
+            {
+                let name = wanted.name.as_str().to_owned();
+                planner.requested.insert(name.clone());
+                requests.push(Request {
+                    name,
+                    req: wanted.req,
+                    mode: Mode::Install,
+                });
+            }
+        }
+        let mut plan = Plan::default();
+        let planned = resolve(&planner, &requests, true)
+            .map_err(|failed| failure(self, failed))
+            .and_then(|resolution| self.plan_from(&planner, &resolution, &mut plan, false));
+        if planned.is_err() || plan.steps.iter().any(|step| step.replaces.is_some()) {
+            return Err(requests.into_iter().map(|r| r.name).collect());
+        }
+        for step in &mut plan.steps {
+            step.explicit = false;
+        }
+        Ok(plan.steps)
+    }
+
     /// A plan where each package of `fixed` can only be the formula given (a bundle:
     /// exact versions, from exact registries), for the packages `requested`.
     pub(crate) fn plan_fixed(

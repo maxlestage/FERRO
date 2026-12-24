@@ -718,7 +718,9 @@ other versions beside it, each in its own directory, with its commands named
 from a verified registry, under the same policies as any installation: the
 precompiled binary of the version, or a build from source when it has none for this
 machine (shown and accepted like any build, `-y` to accept it without being asked).
-It touches neither the active version nor its commands. `ferro switch` exchanges them: the kept version
+It touches neither the active version nor its commands. What the version needs and is not
+installed comes first, as dependencies; when that would replace an installed package, or
+cannot be planned, it is left out and named, with `ferro install <package>`. `ferro switch` exchanges them: the kept version
 becomes active (its commands take the plain names, its record replaces the active
 one) and the version active until then is kept under versioned names; a pinned
 package is not switched, nor is one to a version whose files are gone. Each of these steps is in `ferro history`; `ferro rollback`
@@ -726,7 +728,8 @@ leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). 
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only. What a kept version needs counts as what the
 active one needs: `ferro why`, `graph`, `verify` and `doctor` name it `tool@1.0.0`, and
-`uninstall` refuses to remove it. A kept version that a rollback, a snapshot or a profile
+`uninstall` refuses to remove it. When it is missing, the active version is not at fault:
+`verify` says it in a note (`attention`) and `doctor` in a warning. A kept version that a rollback, a snapshot or a profile
 makes active again is no longer kept beside.
 
 ## Versions per directory
@@ -1141,7 +1144,7 @@ Action: review recommended
 ```
 
 Each package is `verified`, `modified` (exit code `1`) or `attention` (intact, but its
-trust or a quarantine deserves a look). `--json` gives every expected and actual
+trust, a quarantine or a version kept beside it deserves a look). `--json` gives every expected and actual
 digest.
 
 ## `ferro sbom [package]... [--format spdx|cyclonedx] [--output <file>]`
@@ -1395,7 +1398,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more (only when there are some) | advice |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
-| dependencies | installed packages, and versions kept beside them, whose dependencies are not installed | the missing ones installed |
+| dependencies | installed packages, and versions kept beside them, whose dependencies are not installed (a warning when only the kept ones miss them) | the missing ones installed |
 | architecture | commands built for another system or processor (ELF and Mach-O headers, universal binaries) | installed again |
 | permissions | files of FERRO writable by group or others, or set-user/set-group | write access and those bits taken away |
 | leftovers | directories of packages FERRO no longer has, service files of packages that are gone | removed |
