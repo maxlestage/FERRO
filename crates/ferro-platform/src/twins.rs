@@ -244,6 +244,9 @@ mod system {
             return Ok(None);
         }
         let flags = CloneFlags::NOFOLLOW | CloneFlags::NOOWNERCOPY;
+        // A clone does not take the place of a file, as opening one to write it does. What
+        // cannot be removed is refused below.
+        let _ = fs::remove_file(path);
         fclonefileat(twin, CWD, path, flags)?;
         let made = open(path);
         if !matches!(made, Ok(Some(_))) {

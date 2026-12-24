@@ -572,6 +572,7 @@ fn a_registry_set_aside_is_verified_once() {
 /// Files that are lost leave an empty directory: it is not a leftover to remove afterwards.
 #[test]
 fn the_doctor_does_not_remove_what_it_has_just_installed() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("lib", "1.0.0", &[]);
     world.publish("app", "1.0.0", &["lib"]);

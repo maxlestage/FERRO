@@ -6,6 +6,16 @@ use ferro_testkit::{TempDir, TestServer, publish_tool};
 
 use super::*;
 
+/// The definitions of services are in the real home of the user: a test that writes one is
+/// alone, and one that counts what is left over waits for it.
+static SERVICES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn no_service_written() -> std::sync::RwLockReadGuard<'static, ()> {
+    SERVICES
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A FERRO home with a local registry served by a test server.
 struct World {
     dir: TempDir,
@@ -302,6 +312,7 @@ fn settings_are_changed_and_persist() {
 
 #[test]
 fn the_doctor_finds_what_is_broken() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("tool", "1.0.0", &[]);
     let mut ferro = world.ferro();
@@ -803,6 +814,7 @@ fn cleanup_goes_on_after_what_it_cannot_remove() {
 
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("used", "1.0.0", &[]);
     world.publish("gone", "1.0.0", &[]);
@@ -2078,6 +2090,9 @@ fn a_bundle_holds_versions_and_refuses_changed_formulas() {
 
 #[test]
 fn a_package_service_is_described_started_and_stopped() {
+    let _alone = SERVICES
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let world = World::new();
     let formula = world.publish("daemon", "1.0.0", &[]);
     let text = std::fs::read_to_string(&formula).unwrap();
@@ -3165,6 +3180,7 @@ fn explain_gives_the_reason_of_every_step_and_changes_nothing() {
 
 #[test]
 fn doctor_finds_problems_around_ferro_and_fixes_them_when_asked() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("library", "1.0.0", &[]);
     world.publish("app", "1.0.0", &["library"]);
