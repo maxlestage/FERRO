@@ -1234,8 +1234,10 @@ fn what_the_engine_warns_of_is_told() {
     assert!(talk.heard.iter().any(warned), "{:#?}", talk.heard);
     let (plan, _) = talk.plan(Want::Install(own("app")));
     talk.session.ask(Ask::Go { plan });
+    // That it is tried again is only true for now.
     talk.until(|told| match told {
-        Tell::Warning(text) => text.contains("download failed").then_some(()),
+        Tell::Again(text) => text.contains("download failed").then_some(()),
+        Tell::Warning(text) => panic!("{text}"),
         _ => None,
     });
     world.server.release("/app-1.0.0.tar.gz");

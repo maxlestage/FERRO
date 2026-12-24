@@ -890,9 +890,8 @@ fn how_it_ends_is_said() {
     }));
     assert!(app.dialog.is_none());
     press(&mut app, KeyCode::Char('w'));
-    // Once there, and on the line that says `w`.
     let read = screen(&app, 80, 24);
-    assert_eq!(read.matches("slow server").count(), 2, "{read}");
+    assert_eq!(read.matches("slow server").count(), 1, "{read}");
     // A removal is not left in the middle.
     let mut app = super::App::new();
     let card = Card {
@@ -962,6 +961,71 @@ fn the_warnings_of_the_engine_are_in_the_interface() {
         (80, 24),
         &["! the registry test is not readable: very", "! another one"],
     );
+}
+
+#[test]
+fn a_warning_is_on_the_screen_until_it_was_read() {
+    let mut app = app();
+    let warn = |app: &mut App, text: &str| app.hear(Tell::Warning(text.to_owned()));
+    let bottom = |app: &App| screen(app, 80, 24).contains("(w reads ");
+    warn(&mut app, "no network");
+    assert!(bottom(&app));
+    press(&mut app, KeyCode::Char('w'));
+    press(&mut app, KeyCode::Enter);
+    assert!(!bottom(&app));
+    // Said again, it was read already; another one was not.
+    warn(&mut app, "no network");
+    assert!(!bottom(&app));
+    warn(&mut app, "another one");
+    shows(&app, (80, 24), &["! another one (w reads all 2)"]);
+    // What is still true when everything is looked at again is said again.
+    press(&mut app, KeyCode::Char('r'));
+    assert!(!bottom(&app));
+    warn(&mut app, "no network");
+    shows(&app, (80, 24), &["! no network (w reads all 2)"]);
+    press(&mut app, KeyCode::Char('w'));
+    shows(&app, (80, 24), &["! another one", "! no network"]);
+}
+
+#[test]
+fn a_download_that_is_tried_again_is_said_while_it_is() {
+    let again = || Tell::Again("download failed, trying again: it was cut".to_owned());
+    // Nothing is at work: what comes of it is said.
+    let mut idle = app();
+    idle.hear(again());
+    assert!(idle.warnings.is_empty());
+
+    let mut app = at_work(0);
+    let bytes = Tell::Bytes {
+        package: "ffmpeg".to_owned(),
+        received: 1 << 20,
+        total: None,
+    };
+    app.hear(bytes.clone());
+    app.hear(again());
+    let said = "download failed, trying again: it was cut";
+    shows(&app, (80, 24), &["Downloading · ffmpeg", said]);
+    app.hear(bytes);
+    assert!(!screen(&app, 80, 24).contains(said));
+    app.hear(again());
+    // Why it is not done is read first, then what was warned of.
+    (0..30).for_each(|n| app.hear(Tell::Warning(format!("warning {n}"))));
+    app.hear(Tell::End(End {
+        left: plan(0).changes,
+        troubles: vec![Trouble {
+            reason: Reason::Failed,
+            name: None,
+            text: "the server does not answer".to_owned(),
+            commands: Vec::new(),
+        }],
+        ..End::default()
+    }));
+    shows(
+        &app,
+        (60, 15),
+        &["! the server does not answer", "! warning 0"],
+    );
+    assert!(!screen(&app, 80, 24).contains("trying again"));
 }
 
 #[test]

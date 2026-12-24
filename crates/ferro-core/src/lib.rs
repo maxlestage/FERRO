@@ -95,7 +95,7 @@ pub use ferro_attest::Attestation;
 pub use ferro_brew as homebrew;
 pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
 pub use ferro_cache::Usage;
-pub use ferro_downloader::Stop;
+pub use ferro_downloader::{AGAIN, Stop};
 pub use ferro_installer::{Progress, Silent, Step};
 pub use ferro_model::{ReplacementState, RetiredState, Retirement};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.

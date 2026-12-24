@@ -38,7 +38,7 @@ impl Verbosity {
     }
 }
 
-type Listener = Box<dyn Fn(String) + Send>;
+type Listener = Box<dyn Fn(&str, String) + Send>;
 
 /// Those who are told the warnings.
 static LISTENERS: Mutex<Vec<(u64, Listener)>> = Mutex::new(Vec::new());
@@ -58,10 +58,11 @@ impl Drop for Listening {
     }
 }
 
-/// Tells the warnings and the errors to `listener`, each as one text. While someone listens,
+/// Tells the warnings and the errors to `listener`: the target of each (the part of FERRO it
+/// is from, unless it names another one), and its text. While someone listens,
 /// nothing is written to the terminal: it is theirs. The log file has all of it as before.
 /// `listener` must not log anything.
-pub fn listen(listener: impl Fn(String) + Send + 'static) -> Listening {
+pub fn listen(listener: impl Fn(&str, String) + Send + 'static) -> Listening {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     listeners().push((number, Box::new(listener)));
@@ -81,7 +82,7 @@ impl<S: Subscriber> Layer<S> for Told {
         event.record(&mut text);
         let text = text.message + &text.fields;
         for (_, listener) in listeners.iter() {
-            listener(text.clone());
+            listener(event.metadata().target(), text.clone());
         }
     }
 }
@@ -185,12 +186,21 @@ mod tests {
         let shown = || String::from_utf8(SHOWN.lock().unwrap().clone()).unwrap();
         tracing::warn!("before");
         let (to, told) = std::sync::mpsc::channel();
-        let listening = listen(move |text| to.send(text).unwrap());
+        let listening = listen(move |target, text| to.send((target.to_owned(), text)).unwrap());
         tracing::warn!(package = "jq", retries = 3, "slow {}", "server");
         tracing::info!("nothing to worry about");
+        tracing::warn!(target: "again", "slow");
+        let told_so_far: Vec<_> = told.try_iter().collect();
+        let texts = [
+            (
+                "ferro_logging::tests",
+                "slow server (package: jq) (retries: 3)",
+            ),
+            ("again", "slow"),
+        ];
         assert_eq!(
-            told.try_iter().collect::<Vec<_>>(),
-            ["slow server (package: jq) (retries: 3)"]
+            told_so_far,
+            texts.map(|(target, text)| (target.to_owned(), text.to_owned()))
         );
         drop(listening);
         tracing::warn!("after");

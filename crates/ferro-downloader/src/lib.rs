@@ -19,6 +19,9 @@ use reqwest::header::{
     ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE,
 };
 
+/// The target of what is logged when a download failed and is tried again: true for now only.
+pub const AGAIN: &str = "ferro_downloader::again";
+
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
     #[error(transparent)]
@@ -402,7 +405,7 @@ impl Downloader {
                 Err(Failure::Stopped) => return Err(DownloadError::Stopped),
                 Err(Failure::Retry(error)) => {
                     attempt += 1;
-                    tracing::warn!(%url, attempt, "download failed, trying again: {error}");
+                    tracing::warn!(target: AGAIN, %url, attempt, "download failed, trying again: {error}");
                     let pause = self.backoff * 2u32.pow(attempt - 1);
                     let waited = async { self.unless_stopped(tokio::time::sleep(pause)).await };
                     if self.runtime.block_on(waited).is_err() {

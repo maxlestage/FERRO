@@ -157,6 +157,8 @@ pub struct Work {
     coming: Vec<(String, u64, Option<u64>)>,
     last: Option<(String, Step)>,
     waiting: bool,
+    /// Why a download is being tried again.
+    again: Option<String>,
     stopping: bool,
     /// What the engine warned of meanwhile: what is left to do by hand, for one.
     warned: Vec<String>,
@@ -173,6 +175,7 @@ impl Work {
             coming: Vec::new(),
             last: None,
             waiting: false,
+            again: None,
             stopping: false,
             warned: Vec::new(),
         }
@@ -188,7 +191,7 @@ impl Work {
     }
 
     fn step(&mut self, package: String, step: Step) {
-        self.waiting = false;
+        (self.waiting, self.again) = (false, None);
         match step {
             Step::Install => {
                 self.coming.clear();
@@ -204,15 +207,11 @@ impl Work {
     }
 
     fn bytes(&mut self, package: String, received: u64, total: Option<u64>) {
+        self.again = None;
         match self.coming.iter_mut().find(|(name, ..)| *name == package) {
             Some(known) => (known.1, known.2) = (received, total),
             None => self.coming.push((package, received, total)),
         }
-    }
-
-    /// What was warned of, to be read at the end.
-    fn said(self) -> Vec<Said> {
-        self.warned.into_iter().map(Said::Warning).collect()
     }
 
     /// What it is at: a line, then one for each of the others that are coming.
@@ -253,6 +252,7 @@ impl Work {
             true => format!("Stopping after this package. {first}"),
             false => first,
         }];
+        lines.extend(self.again.clone());
         lines.extend(coming);
         lines
     }
@@ -283,6 +283,10 @@ pub struct App {
     pub message: Option<String>,
     /// What the engine warned of, each once.
     pub warnings: Vec<String>,
+    /// Those said since everything was looked at again (`r`).
+    said: BTreeSet<String>,
+    /// Whether one of them was not read yet.
+    pub(crate) unread: bool,
     /// How the last work ended.
     last: Option<(String, Vec<Said>)>,
     /// What to ask the session.
@@ -317,6 +321,8 @@ impl App {
             work: None,
             message: None,
             warnings: Vec::new(),
+            said: BTreeSet::new(),
+            unread: false,
             last: None,
             asks: Vec::new(),
             leaving: false,
@@ -502,7 +508,8 @@ impl App {
                 self.planning = None;
                 self.message = None;
                 let (title, mut body) = texts::trouble(&trouble);
-                body.extend(self.work.take().into_iter().flat_map(Work::said));
+                let warned = self.work.take().map(|work| work.warned);
+                body.extend(warned.into_iter().flatten().map(Said::Warning));
                 self.dialog = Some(Dialog::told(title, body));
                 self.out();
             }
@@ -533,6 +540,11 @@ impl App {
                     work.bytes(package, received, total);
                 }
             }
+            Tell::Again(text) => {
+                if let Some(work) = &mut self.work {
+                    work.again = Some(text);
+                }
+            }
             Tell::End(end) => self.ended(&end),
             Tell::Warning(text) => {
                 if let Some(work) = &mut self.work
@@ -540,8 +552,10 @@ impl App {
                 {
                     work.warned.push(text.clone());
                 }
-                if !self.warnings.contains(&text) {
+                if self.said.insert(text.clone()) {
+                    self.warnings.retain(|warning| *warning != text);
                     self.warnings.push(text);
+                    self.unread = true;
                 }
             }
         }
@@ -559,11 +573,11 @@ impl App {
     fn ended(&mut self, end: &End) {
         self.planning = None;
         let sentence = texts::ended(end);
-        let (mut body, more) = texts::report(end);
-        let mut warned = false;
-        if let Some(work) = self.work.take() {
-            warned = !work.warned.is_empty();
-            body.splice(..0, work.said());
+        let work = self.work.take();
+        let warnings = work.as_ref().map_or(&[][..], |work| &work.warned);
+        let warned = !warnings.is_empty();
+        let (body, more) = texts::report(end, warnings);
+        if work.is_some() {
             self.look();
             self.last = Some((sentence.clone(), body.clone()));
         }
@@ -636,6 +650,9 @@ impl App {
             KeyCode::End => self.select(isize::MAX),
             KeyCode::Char('/') => self.typing = true,
             KeyCode::Char('r') => {
+                // What is still true is said again.
+                self.said.clear();
+                self.unread = false;
                 self.asks.push(Ask::Retry);
                 self.look();
             }
@@ -889,6 +906,7 @@ impl App {
             self.message = Some("Nothing was done, and there is no warning.".to_owned());
             return;
         }
+        self.unread = false;
         self.dialog = Some(Dialog::told("What was done and said", body));
     }
 

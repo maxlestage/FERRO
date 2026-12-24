@@ -1994,7 +1994,7 @@ from:
 | `s` | Start or stop the service (Services) |
 | `f` | Let FERRO take care of the packages of the Homebrew that is there |
 | `r` | Look again, and ask again for what could not be downloaded |
-| `w` | How the last change ended, and every warning |
+| `w` | How the last change ended, and every warning; the last one is no longer at the bottom once it was read |
 | `q`, `Esc`, `Ctrl-C` | Quit |
 | `Esc` while it works | Stop after this package |
 | `Ctrl-C` while it works | The same, then quit |
@@ -2007,10 +2007,11 @@ to. It then runs exactly as the command would: same verifications, transactions 
 policies.
 
 **While it works**, the package it is at and the bytes received are at the bottom, and the
-lists can still be read. When another FERRO changes the installation, it waits for it, or
-until `Esc`. It ends by what was done and what was not. The installation is opened to be
-read and for each change only: other commands can install while the interface is there, and
-what they changed is seen after the next change, or with `r`.
+lists can still be read. A download that fails and is tried again says so there, while it is.
+When another FERRO changes the installation, it waits for it, or until `Esc`. A removal is
+not stopped once it began. It ends by what was done and what was not, and why. The
+installation is opened to be read and for each change only: other commands can install while
+the interface is there, and what they changed is seen after the next change, or with `r`.
 
 **Without a network**, or with a slow one, what is installed and what FERRO's registries have
 is there at once. The catalog of Homebrew, when it is missing or more than a day old, is
