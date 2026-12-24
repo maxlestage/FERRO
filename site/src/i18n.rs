@@ -2566,7 +2566,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.48",
-            "Le jour de ce qui est installé : ferro list --released range les paquets selon le jour où leur version a été publiée, du plus ancien au plus récent. Il dit quand, pas si un projet est suivi : un outil terminé n'a aucune raison de changer. Homebrew ne publie pas ce jour : ses paquets sont seulement comptés.",
+            "Le jour de ce qui est installé : ferro list --released range les paquets selon le jour où leur version a été publiée, du plus ancien au plus récent. Il dit quand, pas si un projet est suivi : un outil terminé n'a aucune raison de changer. Homebrew ne publie pas ce jour : ses paquets sont seulement comptés.",
         ),
     ],
     faq: Head {
