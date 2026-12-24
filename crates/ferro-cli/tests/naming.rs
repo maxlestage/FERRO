@@ -183,6 +183,25 @@ fn a_package_of_ferro_and_an_application_are_upgraded_together() {
 }
 
 #[test]
+fn what_cannot_be_done_of_an_application_is_said_before_anything_is() {
+    let world = World::new();
+    world.catalog();
+    world.publish("2");
+    let all = world.there();
+    for command in ["upgrade", "install --force", "uninstall"] {
+        let said = world.ferro(&format!("{command} --yes mine homebrew/cask/nothere"), 1);
+        assert!(
+            said.contains("error:") && said.contains("nothere"),
+            "{said}"
+        );
+        assert_eq!(world.there(), all, "{command}: {said}");
+        let list = world.ferro("list --versions", 0);
+        let mine = list.lines().find(|line| line.starts_with("mine")).unwrap();
+        assert!(!mine.contains('2'), "{command}: {mine}: {said}");
+    }
+}
+
+#[test]
 fn what_is_only_for_packages_says_so_of_an_application() {
     let world = World::new();
     for command in ["why", "pin", "unpin", "verify", "versions"] {
