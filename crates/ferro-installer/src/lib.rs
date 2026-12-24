@@ -21,6 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 
 use ferro_archive::{ArchiveError, Options as ExtractOptions, extract_beside};
 use ferro_cache::{ArtifactCache, CacheError};
@@ -138,11 +139,34 @@ pub trait Progress {
     fn prefetching(&mut self, _count: usize, _parallel: usize) {}
     /// The artifact of `package` was downloaded ahead and verified (`true`), or not.
     fn prefetched(&mut self, _package: &str, _verified: bool) {}
+    /// Of one of those downloaded ahead, several at a time: what
+    /// [`downloading`](Self::downloading) says of one that is alone.
+    fn receiving(&mut self, _package: &str, _received: u64, _total: Option<u64>) {}
 }
 
 /// A [`Progress`] that shows nothing.
 #[derive(Debug, Default)]
 pub struct Silent;
+
+/// What the threads that download ahead say of a package.
+enum Said {
+    Bytes(u64, Option<u64>),
+    /// Verified, or not.
+    Ended(bool),
+}
+
+/// Tells the bytes of one of them.
+struct Ahead<'a> {
+    name: &'a str,
+    sender: Sender<(&'a str, Said)>,
+}
+
+impl Progress for Ahead<'_> {
+    fn step(&mut self, _: &str, _: Step) {}
+    fn downloading(&mut self, _: &str, received: u64, total: Option<u64>) {
+        let _ = self.sender.send((self.name, Said::Bytes(received, total)));
+    }
+}
 
 impl Progress for Silent {
     fn step(&mut self, _: &str, _: Step) {}
@@ -731,7 +755,7 @@ impl<'a> Installer<'a> {
             progress.prefetching(missing, parallel);
         }
         let next = AtomicUsize::new(0);
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
         let mut fetched = 0;
         std::thread::scope(|scope| {
             for _ in 0..parallel {
@@ -748,10 +772,14 @@ impl<'a> Installer<'a> {
                         };
                         let name = formula.package.name.as_str();
                         let downloaded = cache.lookup(digest).is_none();
-                        match self.artifact(name, url, digest, &mut Silent) {
+                        let mut ahead = Ahead {
+                            name,
+                            sender: sender.clone(),
+                        };
+                        match self.artifact(name, url, digest, &mut ahead) {
                             Ok(artifact) => {
                                 if downloaded {
-                                    let _ = sender.send((name, true));
+                                    let _ = sender.send((name, Said::Ended(true)));
                                 }
                                 if *extract {
                                     self.prepare(formula, digest, artifact);
@@ -759,7 +787,7 @@ impl<'a> Installer<'a> {
                             }
                             Err(error) => {
                                 tracing::info!(package = name, "download ahead failed: {error}");
-                                let _ = sender.send((name, false));
+                                let _ = sender.send((name, Said::Ended(false)));
                             }
                         }
                     }
@@ -767,9 +795,14 @@ impl<'a> Installer<'a> {
             }
             drop(sender);
             // Reported here, as they end: `progress` stays on this thread.
-            for (name, verified) in receiver {
-                fetched += usize::from(verified);
-                progress.prefetched(name, verified);
+            for (name, said) in receiver {
+                match said {
+                    Said::Bytes(received, total) => progress.receiving(name, received, total),
+                    Said::Ended(verified) => {
+                        fetched += usize::from(verified);
+                        progress.prefetched(name, verified);
+                    }
+                }
             }
         });
         fetched

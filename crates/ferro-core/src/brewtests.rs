@@ -362,6 +362,37 @@ fn a_name_is_ours_first_then_homebrew_s() {
     assert!(!ferro.brew_adopted().unwrap());
 }
 
+#[test]
+fn packages_downloaded_together_all_say_what_they_received() {
+    if !ready() {
+        return;
+    }
+    #[derive(Default)]
+    struct Received(std::collections::BTreeMap<String, (u64, Option<u64>)>);
+    impl Progress for Received {
+        fn step(&mut self, _: &str, _: Step) {}
+        fn downloading(&mut self, package: &str, _: u64, _: Option<u64>) {
+            panic!("{package} is not alone");
+        }
+        fn receiving(&mut self, package: &str, received: u64, total: Option<u64>) {
+            self.0.insert(package.to_owned(), (received, total));
+        }
+    }
+    let mut world = World::new();
+    world.publish("one", "1.0", &[]);
+    world.publish("two", "1.0", &[]);
+    let mut ferro = world.ferro();
+    let names = ["one", "two"].map(str::to_owned);
+    let plan = ferro.brew_plan(&names, Mode::Install).unwrap();
+    let mut progress = Received::default();
+    ferro.brew_install(&plan, false, &mut progress).unwrap();
+    let names: Vec<&str> = progress.0.keys().map(String::as_str).collect();
+    assert_eq!(names, ["one", "two"]);
+    for (received, total) in progress.0.values() {
+        assert!(*received > 0 && Some(*received) == *total);
+    }
+}
+
 /// A font, as Homebrew publishes one: the same on every system.
 fn font(world: &mut World, version: &str, digest: bool) {
     let archive = tar_gz(&[Entry::file("fonts/Test.ttf", version)]);

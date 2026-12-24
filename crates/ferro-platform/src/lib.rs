@@ -15,6 +15,12 @@ pub use boot::{Boot, boot};
 pub use disk::{
     exchange, flush, flush_alone, flush_file, flush_since, flushing, watch, write_flushed,
 };
+/// The columns of the terminal that the standard output is, when it is one.
+pub fn columns() -> Option<usize> {
+    let size = rustix::termios::tcgetwinsize(std::io::stdout()).ok()?;
+    Some(usize::from(size.ws_col)).filter(|columns| *columns > 0)
+}
+
 pub use processes::{end_all, is_interrupted, output};
 pub use twins::{Draft, Twins};
 

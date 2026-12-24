@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
+use std::time::{Duration, Instant};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
@@ -34,6 +35,63 @@ pub fn say(text: &str) {
     }
 }
 
+/// A line on the terminal that is written again and again.
+#[derive(Default, Debug)]
+struct Line {
+    width: usize,
+    since: Option<Instant>,
+}
+
+impl Line {
+    /// Writes it over the last one, at most ten times a second.
+    fn write(&mut self, text: &str) {
+        let lately = Duration::from_millis(100);
+        if self.since.is_some_and(|since| since.elapsed() < lately) {
+            return;
+        }
+        let width = text.chars().count();
+        // Without escape codes: with NO_COLOR, there are none.
+        let rest = " ".repeat(self.width.saturating_sub(width));
+        say(&format!("\r{text}{rest}"));
+        self.width = width;
+        self.since = Some(Instant::now());
+    }
+
+    /// Leaves its place to another line.
+    fn erase(&mut self) {
+        if self.width > 0 {
+            say(&format!("\r{}\r", " ".repeat(self.width)));
+        }
+        *self = Line::default();
+    }
+}
+
+/// What several downloads have received, in at most `width` columns.
+fn received(downloads: &[(String, u64, Option<u64>)], width: usize) -> String {
+    let mut line = String::from(" ");
+    for (at, (name, received, total)) in downloads.iter().enumerate() {
+        let part = match total.filter(|total| *total > 0) {
+            Some(total) => format!(" {name} {}%", received.min(&total) * 100 / total),
+            None => format!(" {name} {:.1} MB", *received as f64 / 1_048_576.0),
+        };
+        let left = downloads.len() - at;
+        let more = format!(" and {left} more");
+        // Room is kept to say that there are others.
+        let after = if left > 1 { more.len() } else { 0 };
+        if line.chars().count() + part.chars().count() + 1 + after > width {
+            if line.len() + more.len() <= width {
+                line.push_str(&more);
+            }
+            return line;
+        }
+        line.push_str(&part);
+        if left > 1 {
+            line.push(',');
+        }
+    }
+    line
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub quiet: bool,
@@ -44,6 +102,10 @@ pub struct Output {
     /// Packages whose artifact was downloaded ahead: their installation does not say
     /// again that it comes from the cache.
     prefetched: Vec<String>,
+    /// What several downloads have received, and of how much, and the line that says it.
+    receiving: Vec<(String, u64, Option<u64>)>,
+    line: Line,
+    stop: Stop,
     /// The JSON of a command made of several parts, kept to be printed as one.
     parts: Option<RefCell<Vec<Value>>>,
     interrupt: Interrupt,
@@ -89,14 +151,18 @@ macro_rules! complain {
 
 impl Output {
     pub fn new(quiet: bool, json: bool) -> Self {
+        let interrupt = Interrupt::default();
         Output {
             quiet,
             json,
             color: colors_wanted(Color::Auto),
             downloading: None,
             prefetched: Vec::new(),
+            receiving: Vec::new(),
+            line: Line::default(),
+            stop: interrupt.stop(),
             parts: None,
-            interrupt: Interrupt::default(),
+            interrupt,
             done: Vec::new(),
             not_done: Vec::new(),
             next: Vec::new(),
@@ -105,7 +171,7 @@ impl Output {
 
     /// What asks the engine to stop: the first Ctrl+C of [`stoppable`](Self::stoppable).
     pub fn stop(&self) -> Stop {
-        self.interrupt.stop()
+        self.stop.clone()
     }
 
     /// Runs an installation that Ctrl+C asks to stop, of the packages `names`, in their
@@ -134,6 +200,18 @@ impl Output {
             Err(_) => {}
         }
         result
+    }
+
+    /// Says where the downloads are, on a terminal only.
+    fn show_receiving(&mut self) {
+        let silent = self.quiet || self.json || self.receiving.is_empty();
+        // Once asked to stop, the line is the one that says so.
+        if silent || self.stop.asked() || !std::io::stdout().is_terminal() {
+            return;
+        }
+        // One column less: some terminals go to the next line when the last is written.
+        let width = ferro_platform::columns().unwrap_or(80).min(80) - 1;
+        self.line.write(&received(&self.receiving, width));
     }
 
     /// What the command does after what it is about to do.
@@ -1638,6 +1716,8 @@ fn colors_wanted(setting: Color) -> bool {
 impl Progress for Output {
     fn step(&mut self, package: &str, step: Step) {
         self.downloading = None;
+        self.receiving.clear();
+        self.line.erase();
         let text = match step {
             Step::Download => format!("Downloading {package}..."),
             Step::Cached if self.prefetched.iter().any(|p| p == package) => return,
@@ -1658,11 +1738,26 @@ impl Progress for Output {
         );
     }
 
+    fn receiving(&mut self, package: &str, received: u64, total: Option<u64>) {
+        let known = self.receiving.iter_mut().find(|(name, ..)| name == package);
+        match known {
+            Some(known) => (known.1, known.2) = (received, total),
+            None => {
+                let new = (package.to_owned(), received, total);
+                self.receiving.push(new);
+            }
+        }
+        self.show_receiving();
+    }
+
     fn prefetched(&mut self, package: &str, verified: bool) {
+        self.line.erase();
+        self.receiving.retain(|(name, ..)| name != package);
         if verified {
             self.prefetched.push(package.to_owned());
             Output::step(self, &format!("Downloaded and verified {package}"));
         }
+        self.show_receiving();
     }
 
     fn downloading(&mut self, package: &str, received: u64, total: Option<u64>) {
@@ -1875,4 +1970,35 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
         "{}{signed}, {how}, from {}{attested}",
         provenance.registry, provenance.origin
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_says_what_several_downloads_received() {
+        let of = |name: &str, received, total| (name.to_owned(), received, total);
+        let mut all = vec![
+            of("openssl@3", 27, Some(100)),
+            of("sqlite", 1_258_291, None),
+            of("zlib", 9, Some(9)),
+        ];
+        assert_eq!(
+            received(&all, 79),
+            "  openssl@3 27%, sqlite 1.2 MB, zlib 100%"
+        );
+        // Those there is no room for are counted, whatever the width.
+        assert_eq!(received(&all, 36), "  openssl@3 27%, and 2 more");
+        assert_eq!(
+            received(&all, 42),
+            "  openssl@3 27%, sqlite 1.2 MB, zlib 100%"
+        );
+        all.extend((0..20).map(|n| of(&format!("a-long-name-{n}"), n, Some(20))));
+        for width in 0..120 {
+            let line = received(&all, width);
+            assert!(line.chars().count() <= width.max(1), "{width}: {line:?}");
+        }
+        assert_eq!(received(&[], 79), " ");
+    }
 }

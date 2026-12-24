@@ -779,6 +779,37 @@ fn a_failed_build_leaves_nothing_installed() {
 }
 
 #[test]
+fn those_downloaded_ahead_all_say_what_they_received() {
+    /// The name of each, and what it received of how much.
+    #[derive(Default)]
+    struct Received(Vec<(String, u64, Option<u64>)>);
+    impl Progress for Received {
+        fn step(&mut self, _: &str, _: Step) {}
+        fn downloading(&mut self, package: &str, _: u64, _: Option<u64>) {
+            panic!("{package} is not alone");
+        }
+        fn receiving(&mut self, package: &str, received: u64, total: Option<u64>) {
+            self.0.push((package.to_owned(), received, total));
+        }
+    }
+    let world = World::new();
+    let tools = ["one", "two"].map(|name| world.tool(name, "1.0.0"));
+    let packages: Vec<(&Formula, bool)> = tools.iter().map(|f| (f, false)).collect();
+    let mut progress = Received::default();
+    assert_eq!(world.installer().prefetch(&packages, 2, &mut progress), 2);
+    for name in ["one", "two"] {
+        let mut of_it = progress.0.iter().filter(|(of, ..)| of == name);
+        let received: Vec<u64> = of_it.clone().map(|(_, received, _)| *received).collect();
+        assert!(received.is_sorted(), "{:?}", progress.0);
+        let (_, received, total) = of_it.next_back().unwrap();
+        assert!(
+            *received > 0 && Some(*received) == *total,
+            "{name}: {received} {total:?}"
+        );
+    }
+}
+
+#[test]
 fn artifacts_are_downloaded_ahead_several_at_a_time() {
     #[derive(Default)]
     struct Recorder(Vec<Step>, Option<(usize, usize)>, Vec<String>);

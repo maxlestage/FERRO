@@ -1121,7 +1121,10 @@ impl Ferro {
                     Said::Bytes(i, received, total) if count == 1 => {
                         progress.downloading(name(i), received, total);
                     }
-                    Said::Step(..) | Said::Bytes(..) => {}
+                    Said::Bytes(i, received, total) => {
+                        progress.receiving(name(i), received, total);
+                    }
+                    Said::Step(..) => {}
                     Said::Ready(i, result) => {
                         if count > 1 {
                             progress.prefetched(name(i), result.is_ok());
