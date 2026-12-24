@@ -1128,7 +1128,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.40",
-            "Tried on real Macs, Intel and Apple silicon, beside a real Homebrew that checked the result; after a power cut (tried on Linux), the old state or the new, whole; 123 packages, Node.js, CMake and kubectl among them, taken from their vendors.",
+            "Tried on real Macs, Intel and Apple silicon, beside a real Homebrew that checked the result; after a power cut (tried on Linux), the old state or the new, whole; 124 packages, Node.js, CMake and kubectl among them, taken from their vendors.",
         ),
         (
             "0.40.1",
@@ -1752,6 +1752,10 @@ pub const FR: Texts = Texts {
         (
             "ruff",
             "Un analyseur de code et formateur Python extrêmement rapide",
+        ),
+        (
+            "rythme",
+            "Un langage de programmation simple, avec de l'aide partout",
         ),
         ("sccache", "Un cache de compilation partagé, comme ccache"),
         ("sd", "Une commande intuitive de recherche et remplacement"),
@@ -2550,7 +2554,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.40",
-            "Essayé sur de vrais Mac, Intel et Apple silicon, à côté d'un vrai Homebrew qui a contrôlé le résultat ; après une coupure de courant (essayée sous Linux), l'ancien état ou le nouveau, entier ; 123 paquets, dont Node.js, CMake et kubectl, pris chez leurs éditeurs.",
+            "Essayé sur de vrais Mac, Intel et Apple silicon, à côté d'un vrai Homebrew qui a contrôlé le résultat ; après une coupure de courant (essayée sous Linux), l'ancien état ou le nouveau, entier ; 124 paquets, dont Node.js, CMake et kubectl, pris chez leurs éditeurs.",
         ),
         (
             "0.40.1",
@@ -3164,6 +3168,10 @@ pub const ES: Texts = Texts {
         (
             "ruff",
             "Un analizador de código (linter) y formateador de Python extremadamente rápido",
+        ),
+        (
+            "rythme",
+            "Un lenguaje de programación sencillo, con ayuda en todas partes",
         ),
         (
             "sccache",
@@ -3962,7 +3970,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.40",
-            "Probado en Macs reales, Intel y Apple silicon, junto a un Homebrew real que comprobó el resultado; tras un corte de corriente (probado en Linux), el estado anterior o el nuevo, entero; 123 paquetes, entre ellos Node.js, CMake y kubectl, tomados de sus editores.",
+            "Probado en Macs reales, Intel y Apple silicon, junto a un Homebrew real que comprobó el resultado; tras un corte de corriente (probado en Linux), el estado anterior o el nuevo, entero; 124 paquetes, entre ellos Node.js, CMake y kubectl, tomados de sus editores.",
         ),
         (
             "0.40.1",

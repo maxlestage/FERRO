@@ -46,7 +46,7 @@ Installing ripgrep...
 > not, verifies build attestations where projects publish them, and audits what it
 > installed. It also installs the packages of Homebrew and can
 > [take over](docs/homebrew/README.md) from a Homebrew already there. The whole specification is implemented; its
-> official catalog has 123 packages, kept up to date by the CI, and it prepares several packages at a time
+> official catalog has 124 packages, kept up to date by the CI, and it prepares several packages at a time
 > ([measured](docs/development/README.md#measurements); see the
 > [roadmap](docs/development/README.md#roadmap-from-015)).
 
