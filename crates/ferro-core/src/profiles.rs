@@ -174,7 +174,7 @@ pub fn project_profile(directory: &Path) -> Result<PathBuf, Error> {
         .ok_or_else(|| Error::NoProjectProfile(start.display().to_string()))
 }
 
-fn write_atomically(path: &Path, text: &str) -> Result<(), Error> {
+pub(crate) fn write_atomically(path: &Path, text: &str) -> Result<(), Error> {
     let io = |source| Error::Io {
         action: "write",
         path: path.display().to_string(),

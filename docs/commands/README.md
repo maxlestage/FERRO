@@ -414,7 +414,18 @@ hardening = "full"               # services cannot start with less
 `test` checks a policy (this one, or `--file`) and lists the installed packages that
 break it (exit code `1`). `apply` checks the file and refuses it while installed
 packages break it, unless `--force` (they stay, and `ferro audit` reports them).
-`clear` goes back to the default rules. A refusal always says which rule refused.
+`clear` goes back to the default rules. A refusal always says which rule refused, and the
+file it is in. The file is kept as it was written, comments included: they are the place for
+the reason of a rule. Both commands leave a line in `ferro history`.
+
+**A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
+FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
+back, building, starting a service. The refusal gives the file, the line
+and the reason. All the rest works: `list`, `exec`, `update`, `uninstall`, `ferro doctor`,
+which reports it, and first of all `policy apply` and `policy clear`, which put it right. A
+file with nothing but comments is a policy without rules; an empty one is a mistake. `test
+--file` fails on a file that is missing or cannot be read: run it before you give the file to
+others.
 
 A bundle, a snapshot file or a profile does not decide which registry a package comes from:
 see [where a formula of a bundle comes from](#where-a-formula-of-a-bundle-comes-from).

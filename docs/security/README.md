@@ -149,6 +149,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   and their hardening. Every installation, upgrade, restoration and rollback is
   checked against it first; `ferro audit` and `ferro doctor` report what installed
   packages break it. A policy cannot weaken FERRO: the SHA-256 is always checked.
+  One that cannot be read allows nothing: what installs or starts something is refused, and
+  the rest works. It is written in one go, so that a power cut leaves the one before.
 - **Isolated profiles.** `ferro profile create` gives an environment its own
   packages, settings, registries, policy and services, in its own directory; only
   the cache of verified artifacts is shared.

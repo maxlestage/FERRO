@@ -3055,7 +3055,20 @@ fn required_attestations_refuse_artifacts_without_one() {
         .unwrap();
     let error = install(&mut ferro, &["tool"], InstallOptions::default()).unwrap_err();
     assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+    let setting = "and security.attestations is `required`";
+    assert!(error.to_string().ends_with(setting), "{error}");
     assert!(ferro.db.installed("tool").unwrap().is_none());
+    // A policy that asks for them is named, not the setting.
+    ferro.set_config("security.attestations", "off").unwrap();
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+    let error = install(&mut ferro, &["tool"], InstallOptions::default()).unwrap_err();
+    let policy = format!(
+        "and the policy {} requires one",
+        ferro.policy_file().display()
+    );
+    assert!(error.to_string().ends_with(&policy), "{error}");
+    ferro.policy_clear().unwrap();
     // Checked only where published (the default): installed, not attested.
     ferro.set_config("security.attestations", "check").unwrap();
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
@@ -3722,7 +3735,12 @@ fn a_policy_refuses_what_it_does_not_allow_and_tells_what_breaks_it() {
             Err(Error::Policy { reason, .. }) => reason,
             other => panic!("{name}: {other:?}"),
         };
-    assert!(refused(&mut ferro, "other").contains("denied by the policy (`other <2`)"));
+    // With the file it comes from.
+    let named = format!(
+        "denied by the policy {} (`other <2`)",
+        ferro.policy_file().display()
+    );
+    assert!(refused(&mut ferro, "other").contains(&named));
     assert!(refused(&mut ferro, "beta").contains("pre-release"));
     // The audit and doctor say what is installed against it.
     let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];

@@ -632,6 +632,7 @@ impl Ferro {
     /// when a package is unknown, does not support this machine, has no binary, or
     /// when the requirements cannot all hold.
     pub fn plan_install(&self, targets: &[Target], options: InstallOptions) -> Result<Plan, Error> {
+        self.policy_usable()?;
         self.install_plan(targets, options, Asking::REALLY)
     }
 
@@ -879,6 +880,7 @@ impl Ferro {
     /// What upgrading `names` means (every installed package when empty): the newest
     /// versions every requirement allows, and what they need. Pinned packages are held.
     pub fn plan_upgrade(&self, names: &[String]) -> Result<Plan, Error> {
+        self.policy_usable()?;
         self.upgrade_plan(names, Asking::REALLY)
     }
 

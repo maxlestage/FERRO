@@ -404,7 +404,9 @@ impl Ferro {
                 );
             }
         }
-        if let Some(formula) = package
+        if let Err(unusable) = self.policy_usable() {
+            warn(&mut audit, unusable.to_string());
+        } else if let Some(formula) = package
             .formula
             .as_deref()
             .and_then(|text| ferro_formula::parse(text, &package.name).ok())

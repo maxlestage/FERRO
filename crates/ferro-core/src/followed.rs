@@ -385,11 +385,12 @@ impl Ferro {
         }
         let rule = match () {
             () if self.config.security.require_signatures => {
-                Some("security.require_signatures is on")
+                Some("security.require_signatures is on".to_owned())
             }
-            () if self.policy.security.require_signed_registry => {
-                Some("the policy requires signed registries")
-            }
+            () if self.policy.security.require_signed_registry => Some(format!(
+                "{} requires signed registries",
+                self.policy.named()
+            )),
             () => None,
         };
         if let Some(rule) = rule

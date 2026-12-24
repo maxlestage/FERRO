@@ -522,6 +522,7 @@ impl Ferro {
     /// What installing or upgrading `names` comes to. For an upgrade, no name means
     /// all that is outdated and not pinned.
     pub fn brew_plan(&self, names: &[String], mode: Mode) -> Result<Plan, Error> {
+        self.policy_usable()?;
         let index = self.brew_index()?;
         let mut plan = self.brew_plan_with(&index, names, mode)?;
         if mode == Mode::Upgrade {

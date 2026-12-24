@@ -520,6 +520,7 @@ impl Ferro {
         mode: Mode,
         options: &CaskOptions,
     ) -> Result<CaskPlan, Error> {
+        self.policy_usable()?;
         let index = self.brew_index()?;
         let mut plan = self.cask_plan_with(&index, names, mode, options)?;
         if mode == Mode::Upgrade {

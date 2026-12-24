@@ -195,6 +195,8 @@ pub struct Ferro {
     open: Vec<i64>,
     /// The rules of the environment (`policy.toml`).
     policy: policy::Policy,
+    /// Why its file cannot be used, if it cannot.
+    policy_problem: Option<String>,
     /// Whether Homebrew's catalog could be refreshed: it is asked for once.
     brew_access: BrewAccess,
     /// Whether it is waited for when it is to be refreshed.
@@ -297,10 +299,13 @@ impl Ferro {
             );
         }
         let registries = load_registries(&paths, &config, &db)?;
-        let policy = policy::Policy::load(&paths.root.join("policy.toml"))?;
+        // One that cannot be read stops what installs, and not what would put it right.
+        let (policy, policy_problem) =
+            policy::Policy::of_environment(&paths.root.join("policy.toml"));
         Ok(Ferro {
             registries,
             policy,
+            policy_problem,
             ..Ferro::bare(paths, config, db, platform)
         })
     }
@@ -333,6 +338,7 @@ impl Ferro {
             recovered: 0,
             open: Vec::new(),
             policy: policy::Policy::default(),
+            policy_problem: None,
             brew_access: BrewAccess::default(),
             brew_waits: true,
             stop: Stop::default(),

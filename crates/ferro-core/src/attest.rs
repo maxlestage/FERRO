@@ -72,11 +72,7 @@ impl Ferro {
         (url, sha256, declared): &(String, String, Option<String>),
         downloader: &Downloader,
     ) -> Result<Option<String>, Error> {
-        let mode = if self.policy().security.require_attestation {
-            Attestations::Required
-        } else {
-            self.config.security.attestations
-        };
+        let (mode, required_by) = self.attestations();
         if mode == Attestations::Off {
             return Ok(None);
         }
@@ -86,6 +82,7 @@ impl Ferro {
                 Err(Error::NotAttested {
                     name: name.to_owned(),
                     reason,
+                    required_by: required_by.clone(),
                 })
             } else {
                 tracing::info!(package = name, "no build attestation: {reason}");

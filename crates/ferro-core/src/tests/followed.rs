@@ -458,7 +458,8 @@ fn a_rollback_keeps_the_keys_and_a_policy_asks_for_them() {
     let error = ferro.plan_install(&targets(&["tool@1.0.0"]), FORCE);
     let error = error.unwrap_err().to_string();
     assert!(
-        error.contains("no signature is recorded") && error.contains("the policy requires"),
+        error.contains("no signature is recorded")
+            && error.contains("policy.toml requires signed registries"),
         "{error}"
     );
 }

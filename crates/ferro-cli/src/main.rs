@@ -738,6 +738,7 @@ fn own(
         Command::Snapshot { command } => return snapshot(ferro, command, out),
         Command::Policy { command } => match command {
             PolicyCommand::Show => {
+                ferro.policy_usable()?;
                 let policy = ferro.policy().clone();
                 let file = ferro.policy_file();
                 if out.json {
@@ -777,13 +778,6 @@ fn own(
             }
             PolicyCommand::Apply { file, force } => {
                 let policy = ferro_core::Policy::load(file)?;
-                if !file.is_file() {
-                    return Err(ferro_core::Error::Io {
-                        action: "read",
-                        path: file.display().to_string(),
-                        source: std::io::Error::from(std::io::ErrorKind::NotFound),
-                    });
-                }
                 let violations = ferro.policy_violations(Some(&policy))?;
                 if !violations.is_empty() && !force {
                     for v in &violations {

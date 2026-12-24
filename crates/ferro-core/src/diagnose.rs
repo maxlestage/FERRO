@@ -93,7 +93,12 @@ impl Ferro {
             self.check_permissions(),
             self.check_leftovers(&installed, &kept),
         ];
-        if self.policy_file().is_file() {
+        if let Err(unusable) = self.policy_usable() {
+            checks.push(
+                Check::new("policy", Status::Failure, unusable.to_string())
+                    .advising("until then, nothing is installed and no service is started"),
+            );
+        } else if self.policy_file().is_file() {
             let violations = self.policy_violations(None).unwrap_or_default();
             checks.push(if violations.is_empty() {
                 Check::new(
