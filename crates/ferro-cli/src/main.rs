@@ -1,6 +1,7 @@
 //! `ferro`: the command line of FERRO. It reads the arguments, asks the engine
 //! (`ferro-core`) and shows the result; it decides nothing itself.
 
+mod administrator;
 mod args;
 mod brew;
 mod brewjson;
@@ -9,6 +10,7 @@ mod formula;
 mod general;
 mod graph;
 mod here;
+mod interrupt;
 mod output;
 mod reproduce;
 mod sbom;
@@ -45,13 +47,23 @@ fn main() -> ExitCode {
     }
     let cli = Cli::parse_from(brew::as_ferro(std::env::args_os()));
     let mut out = Output::new(cli.quiet, cli.json);
-    match run(&cli, &mut out) {
+    let code = match run(&cli, &mut out) {
         Ok(code) => code,
+        Err(ferro_core::Error::Stopped { .. }) => {
+            out.stopped();
+            // What shells make of the signal below, should it not end FERRO.
+            ExitCode::from(interrupt::BY_CTRL_C)
+        }
         Err(error) => {
             out.error(&error);
             ExitCode::FAILURE
         }
+    };
+    // Also when all was done: whoever presses Ctrl+C wants the script to stop too.
+    if out.stop().asked() {
+        interrupt::end();
     }
+    code
 }
 
 fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
@@ -227,7 +239,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         _ => Verbosity::Normal,
     };
     let _ = paths.ensure();
-    ferro_logging::init(Some(&paths.log_file()), verbosity);
+    ferro_logging::init(Some(&paths.log_file()), verbosity, || output::Warnings);
     if let Command::FerroSelf { command } = &cli.command {
         let ferro = Ferro::for_self_update(paths)?;
         out.configure(ferro.config());
@@ -236,6 +248,12 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     let mut ferro = Ferro::open(paths)?;
     // The operations of this command share a batch (`ferro rollback --all`).
     ferro.start_batch();
+    ferro.set_stop(out.stop());
+    ferro.set_runner(std::sync::Arc::new(administrator::Shown {
+        through: ferro_core::homebrew::caskroom::System,
+        json: cli.json,
+        to: administrator::on_standard_error,
+    }));
     out.configure(ferro.config());
     for warning in ferro.registries().warnings() {
         tracing::warn!("{}", warning.replace('\n', " "));
@@ -248,6 +266,17 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     } = &cli.command
     {
         return here::exec_with(ferro, packages, command, *yes, out);
+    }
+    if matches!(cli.command, Command::Ui) {
+        use std::io::IsTerminal;
+        if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+            return Err(ferro_core::Error::NoTerminal);
+        }
+        // The interface opens the installation each time it needs it.
+        let paths = ferro.paths().clone();
+        drop(ferro);
+        ferro_tui::run(&paths)?;
+        return Ok(ExitCode::SUCCESS);
     }
     if let Some(code) = general::run(&mut ferro, cli, out)? {
         return Ok(code);
@@ -270,6 +299,7 @@ fn own(
         | Command::Current
         | Command::Which { .. }
         | Command::Exec { .. }
+        | Command::Ui
         | Command::Unuse { .. } => unreachable!("handled above"),
         Command::Install {
             packages,
@@ -292,11 +322,16 @@ fn own(
         } => {
             out.banner();
             let mut kept = Vec::new();
-            for spec in packages {
+            for (at, spec) in packages.iter().enumerate() {
+                out.then(packages[at..].to_vec());
+                out.go_on()?;
                 let plan = ferro.plan_side_by_side(spec)?;
                 out.plan(&plan, false);
                 confirm_builds(ferro, &plan, *yes, out)?;
-                let package = ferro.install_side_by_side(&plan, out)?;
+                out.then(packages[at + 1..].to_vec());
+                let package = out.stoppable(output::names(&plan), |out| {
+                    ferro.install_side_by_side(&plan, out)
+                })?;
                 out.done(
                     &package.name,
                     &format!(
@@ -352,7 +387,7 @@ fn own(
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let installed = ferro.install(&plan, out)?;
+            let installed = out.stoppable(output::names(&plan), |out| ferro.install(&plan, out))?;
             if out.json {
                 out.json(&output::plan_json(&plan, &installed));
             } else {
@@ -476,7 +511,7 @@ fn own(
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let upgraded = ferro.install(&plan, out)?;
+            let upgraded = out.stoppable(output::names(&plan), |out| ferro.install(&plan, out))?;
             if out.json {
                 out.json(&output::plan_json(&plan, &upgraded));
             } else {
@@ -1158,13 +1193,6 @@ fn own(
             } else {
                 ExitCode::FAILURE
             });
-        }
-        Command::Ui => {
-            use std::io::IsTerminal;
-            if out.json || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
-                return Err(ferro_core::Error::NoTerminal);
-            }
-            ferro_tui::run(ferro)?;
         }
         Command::Services { command } => match command {
             ServicesCommand::List => {

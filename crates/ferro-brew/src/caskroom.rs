@@ -772,9 +772,10 @@ fn journaled<'a>(
     };
     if let Err(mut error) = result {
         if state.settled {
-            error = BrewError::Refused(format!(
-                "{error}. The files of the older version are gone already: install {token} again"
-            ));
+            error = BrewError::OlderGone {
+                name: token.to_owned(),
+                error: error.to_string(),
+            };
         }
         let problems = state.journal.undo();
         reopened();

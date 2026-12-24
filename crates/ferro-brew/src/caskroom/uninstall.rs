@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::artifact::{Artifact, Attempt, Script, executable, texts};
-use super::run::{Call, quoted};
+use super::run::Call;
 use super::{Context, Work, protected, record};
 use crate::fs::{failed, is_real_dir, present, remove_any};
 use crate::{BrewError, Prefix, glob};
@@ -600,7 +600,7 @@ impl Work<'_> {
                     "the older version of {} has files that only an administrator can remove",
                     self.token
                 ),
-                commands: commands.iter().map(|(call, _)| typed(call)).collect(),
+                commands: commands.iter().map(|(call, _)| call.typed()).collect(),
             });
         }
         self.authorize()?;
@@ -624,14 +624,14 @@ impl Work<'_> {
         let mut left = Vec::new();
         for (call, quiet) in std::mem::take(&mut self.later) {
             if !self.context.administrator {
-                left.push(typed(&call));
+                left.push(call.typed());
                 continue;
             }
             if let Err(error) = self.context.must(&call)
                 && !quiet
             {
                 self.notes.push(error.to_string());
-                left.push(typed(&call));
+                left.push(call.typed());
             }
         }
         self.throw_away();
@@ -650,19 +650,6 @@ impl Work<'_> {
             remove_empty(&path);
         }
     }
-}
-
-/// A command as the user types it, with the paths it is given to read.
-fn typed(call: &Call) -> String {
-    if call.input.is_empty() {
-        return call.shown();
-    }
-    let paths = call.input.split(|byte| *byte == 0);
-    let paths = paths.filter(|path| !path.is_empty());
-    let paths: Vec<String> = paths
-        .map(|path| quoted(&String::from_utf8_lossy(path)))
-        .collect();
-    format!("printf '%s\\0' {} | {}", paths.join(" "), call.shown())
 }
 
 fn remove(path: &Path) -> Call {

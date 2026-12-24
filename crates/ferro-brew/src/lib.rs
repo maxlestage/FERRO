@@ -108,6 +108,9 @@ pub enum BrewError {
         error: String,
         problems: Vec<String>,
     },
+    /// An application whose older version was removed for good before the new one failed.
+    #[error("{error}. The files of the older version are gone already: install {name} again")]
+    OlderGone { name: String, error: String },
     #[error("the packages of Homebrew cannot run on this system: {0}")]
     Runtime(String),
     #[error("{0}")]

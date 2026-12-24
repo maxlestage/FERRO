@@ -7,7 +7,7 @@ understood, tested and replaced on its own.
 
 | Crate | Responsibility |
 |---|---|
-| `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
+| `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes, Ctrl+C, the commands of the administrator shown. No decision of its own |
 | `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock; which installed packages are on their way out (`health`); what the projects of a registry say of themselves (`bumphealth`), and the day of what is installed (`released`) |
 | `ferro-brew` | The packages of Homebrew: its signed catalog, its prefix (receipts, links, versions kept), paths rewritten in programs (ELF, Mach-O), the steps after an installation, services, Brewfiles, a Homebrew found, put aside and put back; what its catalog deprecates or disables, and the state of what replaces it (`leaving`) |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records, why a package is on its way out (`retired`) |
@@ -18,10 +18,10 @@ understood, tested and replaced on its own.
 | `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read; the versions they withdrew; what the projects of their packages say (`PROJECTS.health`) |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
-| `ferro-tui` | `ferro ui`: the interactive interface (ratatui), its state apart from the terminal |
+| `ferro-tui` | `ferro ui`: the interactive interface (ratatui), its state apart from the terminal; the installation opened for each action, then left |
 | `ferro-services` | Services: systemd units and launchd agents of the user, start, stop, state |
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), the same conditions for every build, the record of its toolchain, logs, collecting the artifacts; two builds compared and their differences explained |
-| `ferro-downloader` | HTTPS downloads: time limits, retries, resume |
+| `ferro-downloader` | HTTPS downloads: time limits, retries, resume, stop on request |
 | `ferro-cache` | Verified artifacts, kept by SHA-256 |
 | `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip`; files already on the disk cloned |
 | `ferro-security` | SHA-256 digests, Ed25519 keys and signatures, the policy for addresses |
@@ -90,6 +90,19 @@ flowchart TD
 From the commit point on, each change registers how to undo it: the previous version
 stays until the new one is recorded, links remember their old target. A failure
 puts everything back, in reverse order.
+
+**Stopping on request.** Whoever calls the engine can give it a `Stop` (`Ferro::set_stop`),
+which another thread, or a signal, asks. It is looked at during the downloads, twenty
+times a second even when a server says nothing, and before each package; never while one
+is being put in place. The packages before are finished as they always are, and
+`Error::Stopped` says how many: they are the first ones of the plan. A `.part` file stays.
+`Ferro` holds the lock from its first change to its end: `ferro ui` opens one for each
+action.
+
+The command line asks at the first Ctrl+C, and gives the signal back what the system does
+with it for the second one. A terminal sends Ctrl+C to the programs FERRO runs as well: a
+build that dies of it is undone with its package, and a program that a package needs to be
+put in place is run again, once.
 
 A process killed or a power cut runs nothing of that. The history opens its line before
 anything changes, and closes it last: a line still open names what was interrupted. The

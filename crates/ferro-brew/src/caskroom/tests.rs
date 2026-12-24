@@ -1478,6 +1478,16 @@ fn programs_are_run_with_what_they_are_given() {
     // One that stays in the background is not waited for.
     let begun = std::time::Instant::now();
     assert!(System.run(&shell("sleep 5 & echo done")).unwrap().success);
+    // One that Ctrl+C ended is run again: the application is being put in place.
+    ferro_testkit::hear_ctrl_c();
+    let room = TempDir::new("cask-again");
+    let marker = room.path().join("begun");
+    let script = format!(
+        "[ -e '{0}' ] || {{ : > '{0}'; kill -INT $$; }}; echo again",
+        marker.display()
+    );
+    let answer = System.run(&shell(&script)).unwrap();
+    assert_eq!((answer.success, &*answer.stdout), (true, "again\n"));
     let slow = shell("exec sleep 5").within(Duration::from_millis(100));
     let error = System.run(&slow).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
@@ -1489,6 +1499,20 @@ fn programs_are_run_with_what_they_are_given() {
     assert_eq!(
         clean.root(true).shown(),
         "sudo /bin/sh -c echo\\ \\$HOME\\$A"
+    );
+    // What is told to the user before it runs says all that it is given.
+    let mut call = Call::new("/usr/bin/xargs").args(["-0", "/bin/rm"]);
+    assert_eq!(call.typed(), "/usr/bin/xargs -0 /bin/rm");
+    call = call.input("/a b\0/c\0").root(true);
+    assert_eq!(
+        call.typed(),
+        "printf '%s\\0' /a\\ b /c | sudo /usr/bin/xargs -0 /bin/rm"
+    );
+    call.input = b"yes\n".to_vec();
+    call.env.push(("A".to_owned(), "b c".to_owned()));
+    assert_eq!(
+        call.typed(),
+        "printf %s yes'\n' | sudo /usr/bin/env A\\=b\\ c /usr/bin/xargs -0 /bin/rm"
     );
 }
 

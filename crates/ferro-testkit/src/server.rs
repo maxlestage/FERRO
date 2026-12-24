@@ -13,6 +13,8 @@ struct Route {
     failures: usize,
     /// Cut the connection after that many bytes of the body, once.
     cut_after: Option<usize>,
+    /// Say nothing, or nothing more after that many bytes of the body, until released.
+    hold: Option<Option<usize>>,
     redirect: Option<String>,
     /// Answer this status, and nothing else.
     status: Option<u16>,
@@ -124,6 +126,22 @@ impl TestServer {
     /// The first answer for `path` stops after `bytes` bytes of the body.
     pub fn cut_once_after(&self, path: &str, bytes: usize) {
         self.route(path, |route| route.cut_after = Some(bytes));
+    }
+
+    /// The answers for `path` stop after `bytes` bytes of the body, the connection left
+    /// open, until [`release`](Self::release).
+    pub fn hold_after(&self, path: &str, bytes: usize) {
+        self.route(path, |route| route.hold = Some(Some(bytes)));
+    }
+
+    /// The requests for `path` get no answer at all until [`release`](Self::release).
+    pub fn hold(&self, path: &str) {
+        self.route(path, |route| route.hold = Some(None));
+    }
+
+    /// `path` answers again, what was held first.
+    pub fn release(&self, path: &str) {
+        self.route(path, |route| route.hold = None);
     }
 
     /// `path` redirects to `location`.
@@ -263,6 +281,18 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
         );
         return;
     }
+    let held = || {
+        let state = state.lock().expect("state");
+        state.routes.get(&path).is_some_and(|r| r.hold.is_some())
+    };
+    let wait = || {
+        while held() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    if route.hold == Some(None) {
+        wait();
+    }
     let etag = route.headers.iter();
     let mut etag = etag.filter(|(name, _)| name.eq_ignore_ascii_case("etag"));
     if known.is_some() && etag.next().map(|(_, value)| value) == known.as_ref() {
@@ -302,6 +332,12 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
     );
     let _ = stream.write_all(head.as_bytes());
     let sent = cut.map_or(body.len(), |cut| cut.min(body.len()));
-    let _ = stream.write_all(&body[..sent]);
+    let first = route.hold.flatten().map_or(sent, |bytes| bytes.min(sent));
+    let _ = stream.write_all(&body[..first]);
     let _ = stream.flush();
+    if first < sent {
+        wait();
+        let _ = stream.write_all(&body[first..sent]);
+        let _ = stream.flush();
+    }
 }

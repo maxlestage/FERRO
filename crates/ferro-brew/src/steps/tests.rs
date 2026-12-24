@@ -528,6 +528,19 @@ fn programs_run_with_a_clean_environment() {
     let missing = place.problem(json!({"type": "run", "command": {"base": "bin", "path": "no"}}));
     assert!(missing.contains("cannot run"), "{missing}");
 
+    // One that Ctrl+C ended is run again: the package is being put in place.
+    ferro_testkit::hear_ctrl_c();
+    let times = place.at("var/times").display().to_string();
+    let script = format!(
+        "echo x >> '{times}'; [ -e '{times}.1' ] || {{ : > '{times}.1'; kill -INT $$; }}; echo z"
+    );
+    place.done(json!([{"type": "run", "command": {"path": "/bin/sh"},
+        "args": ["-c", script], "stdout_path": {"base": "etc", "path": "printed"}}]));
+    assert_eq!(
+        (place.read("var/times"), place.read("etc/printed")),
+        ("x\nx\n".to_owned(), "z\n".to_owned())
+    );
+
     // What a script leaves behind does not keep the installation waiting.
     let start = std::time::Instant::now();
     place.done(

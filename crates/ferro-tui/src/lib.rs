@@ -5,10 +5,19 @@
 //! The state of the interface ([`App`]) knows nothing of the terminal: keys come in,
 //! actions to confirm and run come out. [`draw`] paints it; [`run`] ties both to a
 //! real terminal.
+//!
+//! The installation is opened to be read, and for each action, then left: while the
+//! interface is there, other commands can change it, and what they changed is seen.
 
-use ferro_core::{Ferro, InstallOptions, ServiceInfo, Silent, Target};
+use std::collections::BTreeMap;
+use std::panic::resume_unwind;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use ferro_config::Paths;
+use ferro_core::{Error, Ferro, InstallOptions, Progress, ServiceInfo, Step, Stop, Target};
 use ratatui::Frame;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -75,6 +84,18 @@ impl Action {
             Action::StopService(name) => format!("Stop the service of {name}?"),
         }
     }
+
+    /// Whether it looks at a [`Stop`].
+    fn can_stop(&self) -> bool {
+        matches!(self, Action::Install(_) | Action::Upgrade(_))
+    }
+}
+
+/// The action that is running.
+#[derive(Clone, Debug)]
+struct Work {
+    can_stop: bool,
+    stop: Stop,
 }
 
 /// The state of the interface.
@@ -94,6 +115,7 @@ pub struct App {
     pub confirm: Option<Action>,
     /// The result of the last action, or why it failed.
     pub message: Option<String>,
+    working: Option<Work>,
     pub quit: bool,
 }
 
@@ -109,19 +131,21 @@ impl App {
             filtering: false,
             confirm: None,
             message: None,
+            working: None,
             quit: false,
         }
     }
 
     /// What FERRO knows now.
-    pub fn load(ferro: &Ferro) -> Result<App, ferro_core::Error> {
+    pub fn load(paths: &Paths) -> Result<App, Error> {
         let mut app = App::new(Vec::new(), Vec::new(), Vec::new());
-        app.reload(ferro)?;
+        app.reload(paths)?;
         Ok(app)
     }
 
     /// Reads everything again (after an action), keeping the view and the filter.
-    pub fn reload(&mut self, ferro: &Ferro) -> Result<(), ferro_core::Error> {
+    pub fn reload(&mut self, paths: &Paths) -> Result<(), Error> {
+        let ferro = Ferro::open(paths.clone())?;
         let outdated = ferro.outdated().unwrap_or_default();
         let withdrawn = ferro.withdrawn().unwrap_or_default();
         self.installed = ferro
@@ -206,10 +230,47 @@ impl App {
         self.view = View::ALL[next as usize];
     }
 
+    /// An action begins: until [`ended`](Self::ended), keys only ask it to stop.
+    fn begin(&mut self, action: &Action) -> Stop {
+        let work = Work {
+            can_stop: action.can_stop(),
+            stop: Stop::default(),
+        };
+        let stop = work.stop.clone();
+        self.working = Some(work);
+        self.message = Some("Working…".to_owned());
+        stop
+    }
+
+    /// What the action is at, unless it was asked to stop: that stays shown.
+    fn at(&mut self, message: String) {
+        if self.working.as_ref().is_some_and(|w| !w.stop.asked()) {
+            self.message = Some(message);
+        }
+    }
+
+    fn ended(&mut self, message: String) {
+        self.working = None;
+        self.message = Some(message);
+    }
+
     /// Handles a key. Returns the action to run once it was confirmed.
     pub fn on_key(&mut self, key: KeyCode, modifiers: KeyModifiers) -> Option<Action> {
-        if modifiers.contains(KeyModifiers::CONTROL) && key == KeyCode::Char('c') {
-            self.quit = true;
+        let interrupt = modifiers.contains(KeyModifiers::CONTROL) && key == KeyCode::Char('c');
+        self.quit |= interrupt;
+        if let Some(work) = &self.working {
+            if interrupt || (work.can_stop && key == KeyCode::Esc) {
+                work.stop.ask();
+                self.message = Some(match (work.can_stop, interrupt) {
+                    (true, false) => "Stopping after this package…".to_owned(),
+                    (true, true) => "Stopping after this package, to quit…".to_owned(),
+                    (false, _) => "Quitting once this is done…".to_owned(),
+                });
+            }
+            return None;
+        }
+        if interrupt {
+            self.message = None;
             return None;
         }
         if let Some(action) = self.confirm.take() {
@@ -291,6 +352,12 @@ impl App {
 
     /// The keys of the current view.
     fn help(&self) -> &'static str {
+        if let Some(work) = &self.working {
+            return match work.can_stop {
+                true => "Esc stop after this package · Ctrl+C the same, then quit",
+                false => "Ctrl+C quit once this is done",
+            };
+        }
         if self.filtering {
             return "type to filter · Enter done · Esc done";
         }
@@ -311,9 +378,87 @@ fn service_item(service: ServiceInfo) -> Item {
     }
 }
 
-/// Runs a confirmed action; returns what to tell the user.
-pub fn perform(ferro: &mut Ferro, action: &Action) -> String {
-    let result = match action {
+/// Tells what an action is at.
+struct Telling {
+    to: Sender<String>,
+    /// What was received of each of the packages downloaded together, and their number.
+    received: BTreeMap<String, u64>,
+    together: usize,
+}
+
+impl Telling {
+    fn tell(&self, message: String) {
+        // Nobody listens any more: the action goes on.
+        let _ = self.to.send(message);
+    }
+}
+
+impl Progress for Telling {
+    fn step(&mut self, package: &str, step: Step) {
+        self.tell(match step {
+            Step::Download => format!("Downloading {package}…"),
+            Step::Verify => format!("Verifying {package}…"),
+            Step::Build => format!("Building {package}…"),
+            Step::Install => format!("Installing {package}…"),
+            Step::Cached | Step::Extract => return,
+        });
+    }
+
+    fn downloading(&mut self, package: &str, received: u64, total: Option<u64>) {
+        self.tell(match total.filter(|total| *total > 0) {
+            Some(total) => format!(
+                "Downloading {package}: {}%",
+                received.min(total) * 100 / total
+            ),
+            None => format!("Downloading {package}: {}", megabytes(received)),
+        });
+    }
+
+    fn prefetching(&mut self, count: usize, _: usize) {
+        self.together = count;
+        self.tell(format!("Downloading {count} packages…"));
+    }
+
+    fn receiving(&mut self, package: &str, received: u64, _: Option<u64>) {
+        self.received.insert(package.to_owned(), received);
+        let all = megabytes(self.received.values().sum());
+        self.tell(format!("Downloading {} packages: {all}", self.together));
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+}
+
+/// Runs a confirmed action, telling `to` what it is at; returns what to tell the user.
+/// The installation is opened for it alone: what was published or installed meanwhile is
+/// known, and nothing is held once it is done.
+pub fn perform(paths: &Paths, action: &Action, stop: Stop, to: Sender<String>) -> String {
+    let mut telling = Telling {
+        to,
+        received: BTreeMap::new(),
+        together: 0,
+    };
+    let done = Ferro::open(paths.clone()).and_then(|mut ferro| {
+        // One action is what `ferro rollback --all` undoes.
+        ferro.start_batch();
+        ferro.set_stop(stop);
+        run_action(&mut ferro, action, &mut telling)
+    });
+    done.unwrap_or_else(|error| match error {
+        Error::Stopped { done, of } => {
+            format!("Stopped, as asked: {done} of {of} package(s) done.")
+        }
+        error => format!("Not done: {error}"),
+    })
+}
+
+fn run_action(
+    ferro: &mut Ferro,
+    action: &Action,
+    progress: &mut dyn Progress,
+) -> Result<String, Error> {
+    match action {
         Action::Install(name) => Target::parse(name)
             .and_then(|target| ferro.plan_install(&[target], InstallOptions::default()))
             .and_then(|plan| {
@@ -322,7 +467,7 @@ pub fn perform(ferro: &mut Ferro, action: &Action) -> String {
                         "{name} is built from source: run `ferro install {name}`, which shows the build and asks for it."
                     ));
                 }
-                let installed = ferro.install(&plan, &mut Silent)?;
+                let installed = ferro.install(&plan, progress)?;
                 Ok(format!("{} package(s) installed.", installed.len()))
             }),
         Action::Uninstall(name) => ferro.uninstall(name, false).map(|p| format!("{} {} uninstalled.", p.name, p.version)),
@@ -330,13 +475,12 @@ pub fn perform(ferro: &mut Ferro, action: &Action) -> String {
             if plan.builds().next().is_some() {
                 return Ok(format!("The new version of {name} is built from source: run `ferro upgrade {name}`."));
             }
-            let upgraded = ferro.install(&plan, &mut Silent)?;
+            let upgraded = ferro.install(&plan, progress)?;
             Ok(format!("{} package(s) upgraded.", upgraded.len()))
         }),
         Action::StartService(name) => ferro.service_start(name).map(|s| format!("{name}: {}.", s.state)),
         Action::StopService(name) => ferro.service_stop(name).map(|_| format!("{name}: stopped.")),
-    };
-    result.unwrap_or_else(|error| format!("Not done: {error}"))
+    }
 }
 
 /// Paints the interface.
@@ -462,35 +606,98 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     }
 }
 
+/// Does an action, as [`perform`] does, while `turn` paints the interface and gives it the
+/// keys, again and again.
+fn work(
+    app: &mut App,
+    action: &Action,
+    perform: impl FnOnce(Stop, Sender<String>) -> String + Send,
+    mut turn: impl FnMut(&mut App) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let stop = app.begin(action);
+    let (to, told): (_, Receiver<String>) = channel();
+    let (message, painted) = std::thread::scope(|scope| {
+        let work = scope.spawn(|| perform(stop.clone(), to));
+        let mut painted = Ok(());
+        while !work.is_finished() && painted.is_ok() {
+            if let Some(last) = told.try_iter().last() {
+                app.at(last);
+            }
+            painted = turn(app);
+        }
+        if painted.is_err() {
+            stop.ask();
+        }
+        // A panic is told already, on a terminal that is no longer the interface's: it ends
+        // here too.
+        let message = work.join().unwrap_or_else(|panic| resume_unwind(panic));
+        (message, painted)
+    });
+    app.ended(message);
+    painted
+}
+
+/// Another blank everywhere, for the next frame to be painted whole: only what changed
+/// from one to the next is. Clearing the terminal asks it where its cursor is, and some do
+/// not answer.
+fn cover(frame: &mut Frame) {
+    for cell in &mut frame.buffer_mut().content {
+        cell.reset();
+        cell.set_symbol("\u{a0}");
+    }
+}
+
 /// Runs the interface in the terminal until the user quits.
-pub fn run(ferro: &mut Ferro) -> Result<(), ferro_core::Error> {
-    let mut app = App::load(ferro)?;
-    let io = |source: std::io::Error| ferro_core::Error::Io {
+pub fn run(paths: &Paths) -> Result<(), Error> {
+    let mut app = App::load(paths)?;
+    let io = |source: std::io::Error| Error::Io {
         action: "use",
         path: "the terminal".to_owned(),
         source,
     };
+    // The key pressed, if there is one before the end of `within`.
+    let pressed = |within: Duration| -> Result<Option<KeyEvent>, Error> {
+        if !event::poll(within).map_err(io)? {
+            return Ok(None);
+        }
+        let event = event::read().map_err(io)?;
+        Ok(event.as_key_press_event())
+    };
     let mut terminal = ratatui::init();
-    let result = (|| -> Result<(), ferro_core::Error> {
+    let result = (|| -> Result<(), Error> {
         while !app.quit {
             terminal.draw(|frame| draw(frame, &app)).map_err(io)?;
-            let Event::Key(key) = event::read().map_err(io)? else {
+            let Some(key) = pressed(Duration::from_secs(3600))? else {
                 continue;
             };
-            if key.kind != KeyEventKind::Press {
+            let Some(action) = app.on_key(key.code, key.modifiers) else {
                 continue;
+            };
+            let perform = |stop, to| perform(paths, &action, stop, to);
+            work(&mut app, &action, perform, |app| {
+                terminal.draw(|frame| draw(frame, app)).map_err(io)?;
+                if let Some(key) = pressed(Duration::from_millis(50))? {
+                    app.on_key(key.code, key.modifiers);
+                }
+                Ok(())
+            })?;
+            if app.quit {
+                break;
             }
-            if let Some(action) = app.on_key(key.code, key.modifiers) {
-                app.message = Some("Working…".to_owned());
-                terminal.draw(|frame| draw(frame, &app)).map_err(io)?;
-                let message = perform(ferro, &action);
-                app.reload(ferro)?;
-                app.message = Some(message);
+            if let Err(error) = app.reload(paths) {
+                let done = app.message.take().unwrap_or_default();
+                app.message = Some(format!("{done} The lists are as before: {error}"));
             }
+            // A warning may have been written over the interface.
+            terminal.draw(cover).map_err(io)?;
         }
         Ok(())
     })();
     ratatui::restore();
+    // Quitting was asked while an action was running: how it ended is said here.
+    if let Some(message) = app.message.filter(|_| app.quit) {
+        println!("{message}");
+    }
     result
 }
 
@@ -627,23 +834,171 @@ mod tests {
         small.draw(|frame| draw(frame, &app)).unwrap();
     }
 
+    /// An action, without a terminal: what it tells, and the end.
+    fn act(paths: &Paths, app: &mut App, action: Action) -> (Vec<String>, String) {
+        let mut told = Vec::new();
+        let perform = |stop, to| perform(paths, &action, stop, to);
+        work(app, &action, perform, |app| {
+            told.extend(app.message.clone());
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(())
+        })
+        .unwrap();
+        told.dedup();
+        app.reload(paths).unwrap();
+        (told, app.message.clone().unwrap())
+    }
+
+    struct World {
+        _dir: ferro_testkit::TempDir,
+        server: ferro_testkit::TestServer,
+        paths: Paths,
+    }
+
+    impl World {
+        fn new() -> World {
+            let dir = ferro_testkit::TempDir::new("tui");
+            World {
+                paths: Paths::at(dir.path().join("ferro")),
+                _dir: dir,
+                server: ferro_testkit::TestServer::start(),
+            }
+        }
+
+        fn publish(&self, name: &str, needs: &[&str]) {
+            let registries = self.paths.registries();
+            ferro_testkit::publish_tool(&self.server, &registries, "test", name, "1.0.0", needs);
+        }
+    }
+
+    #[test]
+    fn what_was_written_over_it_goes() {
+        let app = app();
+        let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let screen = terminal.backend().buffer().clone();
+        // Not through the terminal of the interface, which knows nothing of it.
+        let mut warning = ratatui::buffer::Cell::default();
+        warning.set_symbol("W");
+        let cells = (0..80).map(|x| (x, 7, &warning));
+        ratatui::backend::Backend::draw(terminal.backend_mut(), cells).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        assert_ne!(*terminal.backend().buffer(), screen);
+        terminal.draw(cover).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        assert_eq!(*terminal.backend().buffer(), screen);
+    }
+
     #[test]
     fn it_loads_and_acts_on_a_real_installation() {
-        let dir = ferro_testkit::TempDir::new("tui");
-        let server = ferro_testkit::TestServer::start();
-        let paths = ferro_config::Paths::at(dir.path().join("ferro"));
-        ferro_testkit::publish_tool(&server, &paths.registries(), "test", "tool", "1.0.0", &[]);
-        let mut ferro = Ferro::open(paths).unwrap();
-        let mut app = App::load(&ferro).unwrap();
+        let world = World::new();
+        let paths = &world.paths;
+        world.publish("tool", &[]);
+        let mut app = App::load(paths).unwrap();
         assert!(app.installed.is_empty());
         assert!(app.available.iter().any(|i| i.name == "tool"));
-        let message = perform(&mut ferro, &Action::Install("tool".to_owned()));
+        let (_, message) = act(paths, &mut app, Action::Install("tool".to_owned()));
         assert_eq!(message, "1 package(s) installed.");
-        app.reload(&ferro).unwrap();
         assert_eq!(app.installed[0].name, "tool");
         assert!(app.available.iter().any(|i| i.name == "tool" && i.flag));
-        let message = perform(&mut ferro, &Action::Uninstall("tool".to_owned()));
+        let (_, message) = act(paths, &mut app, Action::Uninstall("tool".to_owned()));
         assert!(message.contains("uninstalled"), "{message}");
-        assert!(perform(&mut ferro, &Action::Uninstall("tool".to_owned())).starts_with("Not done"));
+        let (_, message) = act(paths, &mut app, Action::Uninstall("tool".to_owned()));
+        assert!(message.starts_with("Not done"), "{message}");
+    }
+
+    #[test]
+    fn others_can_work_while_it_is_there_and_it_sees_what_they_did() {
+        let world = World::new();
+        let paths = &world.paths;
+        world.publish("tool", &[]);
+        let mut app = App::load(paths).unwrap();
+        act(paths, &mut app, Action::Install("tool".to_owned()));
+        // The interface is still there, and another command installs.
+        world.publish("other", &[]);
+        world.publish("third", &[]);
+        let mut ferro = Ferro::open(paths.clone()).unwrap();
+        let target = Target::parse("other").unwrap();
+        let plan = ferro.plan_install(&[target], InstallOptions::default());
+        ferro
+            .install(&plan.unwrap(), &mut ferro_core::Silent)
+            .unwrap();
+        drop(ferro);
+        // What was published since the beginning can be installed.
+        let (_, message) = act(paths, &mut app, Action::Install("third".to_owned()));
+        assert_eq!(message, "1 package(s) installed.");
+        let names: Vec<&str> = app.installed.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["other", "third", "tool"]);
+    }
+
+    #[test]
+    fn it_says_what_it_is_at_and_is_asked_to_stop() {
+        let world = World::new();
+        let paths = &world.paths;
+        world.publish("base", &[]);
+        world.publish("tool", &["base"]);
+        let path = "/tool-1.0.0.tar.gz";
+        world.server.hold_after(path, 100);
+        let mut app = App::load(paths).unwrap();
+        let action = Action::Install("tool".to_owned());
+        let mut told = Vec::new();
+        let begun = std::time::Instant::now();
+        let perform = |stop, to| perform(paths, &action, stop, to);
+        work(&mut app, &action, perform, |app| {
+            if begun.elapsed() > Duration::from_secs(30) {
+                world.server.release(path);
+            }
+            told.extend(app.message.clone());
+            assert!(app.help().starts_with("Esc stop"), "{}", app.help());
+            // Other keys wait.
+            app.on_key(KeyCode::Char('q'), KeyModifiers::NONE);
+            if world.server.hits(path) > 0 && told.iter().any(|m| m.ends_with("MB")) {
+                app.on_key(KeyCode::Esc, KeyModifiers::NONE);
+                let message = app.message.as_deref();
+                assert_eq!(message, Some("Stopping after this package…"));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(())
+        })
+        .unwrap();
+        assert!(!app.quit && app.working.is_none());
+        assert_eq!(
+            app.message.as_deref(),
+            Some("Stopped, as asked: 0 of 2 package(s) done.")
+        );
+        assert!(told.contains(&"Downloading 2 packages: 0.0 MB".to_owned()));
+        world.server.release(path);
+        let (_, message) = act(paths, &mut app, action);
+        assert_eq!(message, "2 package(s) installed.");
+        // Together: one action is undone at once.
+        let mut ferro = Ferro::open(paths.clone()).unwrap();
+        ferro
+            .rollback_batch(false, &mut ferro_core::Silent)
+            .unwrap();
+        assert!(ferro.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_panic_of_the_action_ends_the_interface() {
+        let mut app = app();
+        let action = Action::Install("bat".to_owned());
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            work(&mut app, &action, |_, _| panic!("trial"), |_| Ok(()))
+        }));
+        let panic = ended.unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"trial"));
+    }
+
+    #[test]
+    fn ctrl_c_quits_once_the_action_ended() {
+        let mut app = app();
+        let stop = app.begin(&Action::Uninstall("jq".to_owned()));
+        app.on_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!stop.asked() && !app.quit);
+        app.on_key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(stop.asked() && app.quit);
+        assert_eq!(app.message.as_deref(), Some("Quitting once this is done…"));
+        app.ended("jq 1.8.1 uninstalled.".to_owned());
+        assert_eq!(app.message.as_deref(), Some("jq 1.8.1 uninstalled."));
     }
 }

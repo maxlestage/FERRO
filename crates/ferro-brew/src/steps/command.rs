@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::{Attempt, Location, Runner, because};
@@ -97,6 +97,15 @@ impl Runner<'_> {
     }
 
     pub(super) fn call(&mut self, call: &Call) -> Attempt<Vec<u8>> {
+        match self.call_once(call)? {
+            // The step is a part of what is being put in place.
+            (status, _) if ferro_platform::is_interrupted(status) => self.call_once(call)?.1,
+            (_, answer) => answer,
+        }
+    }
+
+    /// How the program ended, and what it wrote or why it failed.
+    fn call_once(&mut self, call: &Call) -> Attempt<(ExitStatus, Attempt<Vec<u8>>)> {
         let home = match &self.home {
             Some(home) => home.0.clone(),
             None => self.home.insert(Home::new()?).0.clone(),
@@ -164,7 +173,7 @@ impl Runner<'_> {
             }
         })?;
         if status.success() {
-            return fs::read(&out).map_err(because("read", &out));
+            return Ok((status, fs::read(&out).map_err(because("read", &out))));
         }
         let mut problem = format!("{program} failed ({status})");
         let printed = [&err, &out]
@@ -175,7 +184,7 @@ impl Runner<'_> {
             problem.push_str(":\n");
             problem.push_str(&printed);
         }
-        Err(problem)
+        Ok((status, Err(problem)))
     }
 
     /// The programs of the prefix first: scripts look for those the package needs,

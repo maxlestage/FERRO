@@ -71,7 +71,9 @@ Options accepted by every command:
 | `--profile <name>` | Run in that isolated profile (`default`: the default environment), without switching to it |
 | `--explain` | `install`, `upgrade` and `uninstall` only: what would happen, step by step and why, and nothing is done (see [`--explain`](#--explain)) |
 
-Exit codes: `0` success, `1` failure, `2` wrong usage.
+Exit codes: `0` success, `1` failure, `2` wrong usage. An installation that
+[Ctrl+C stopped](#ctrlc-during-an-installation) ends by the signal, which shells show as
+`130`.
 
 ## `ferro install [package]...`
 
@@ -133,6 +135,47 @@ transactions then only move, link and record them, one after the other, in the o
 the plan. What fails while preparing is done again by the transaction of its package,
 which reports the error; what was prepared for a transaction that does not take place
 is removed. `ferro -v` shows the time of each step.
+
+On a terminal, one line says where the downloads that run together are (`openssl@3 27%,
+sqlite 90%`). Written to a file, the output has no such line.
+
+### Ctrl+C during an installation
+
+The first Ctrl+C asks `ferro install` and `ferro upgrade` to stop, for the packages of
+Homebrew and its applications too, as with `ferro brew install`, `upgrade`, `reinstall`
+and `bundle`:
+
+```console
+$ ferro install one two slow four
+Installing one...
+Installing two...
+Building slow from source...
+^C
+Stopping after this package. Press Ctrl+C again to stop at once.
+Stopped, as asked.
+  done:     one 1.0.0, two 1.0.0
+  not done: slow 1.0.0, four 1.0.0
+```
+
+- A download stops at once. What was received is kept, and the same command goes on from
+  there.
+- A package that is being put in place is finished; the next one is not begun. What is
+  in place stays. `ferro rollback --all` undoes it for the packages of FERRO's registries;
+  those of Homebrew are not in its history: `ferro switch <package> <version>` goes back to
+  the version before, and `ferro uninstall` removes them.
+- A build ends, since the terminal sends Ctrl+C to it too: its package is not installed.
+- FERRO then ends by the signal, as what Ctrl+C ends does: shells show `130`, and a
+  script does not go on with its next command. So it does when the package in hand was the
+  last one and everything is done. The first program of a container, which no signal ends,
+  exits with 130.
+- What a `Brewfile` wants done afterwards (its services, its `postinstall:` commands) is not
+  done either, and is told under `not done`. The next `ferro brew bundle` sees to the
+  services, but not to the commands of the packages that are there: they are left to you.
+- With `--json`, standard error has one object: `error`, `causes`, `done` and `not_done`.
+
+The second Ctrl+C ends FERRO at once, as any Ctrl+C does during its other commands, or
+while it asks a question. What was not finished is [put right](../architecture/README.md#an-installation)
+by the next command.
 
 ### Builds from source
 
@@ -278,7 +321,8 @@ newest versions every requirement allows: a package that another one needs in an
 older version stays there. New dependencies of the new versions are installed first,
 and dependencies they need newer are upgraded with them. A pinned package is left
 alone, and said so. Each upgrade is a transaction like an installation: if it fails,
-the previous version is put back. Unlike `install --force`, an upgrade never
+the previous version is put back. [Ctrl+C](#ctrlc-during-an-installation) stops it between
+two packages. Unlike `install --force`, an upgrade never
 replaces a file in `bin/` that FERRO does not know. `--dry-run` shows the plan.
 New versions built from source are shown and accepted as with `install` (`--yes`).
 When an installed version was [withdrawn](#withdrawn-versions) and there is none after it,
@@ -1939,9 +1983,14 @@ installed) and **Services** (`●` when running).
 | `d` | Uninstall it (Installed) |
 | `s` | Start or stop the service (Services) |
 | `q`, `Esc`, `Ctrl-C` | Quit |
+| `Esc` while it installs or upgrades | Stop after this package |
+| `Ctrl-C` while it works | The same, then quit |
 
 Every action is asked first (`y` to confirm, any other key to cancel) and runs
 exactly as the command would: same plan, verifications, transactions and policies.
+It says what it is at. The installation is opened to be read and for each action only:
+other commands can install while the interface is there, and what they changed is seen
+after the next action.
 A package that would be built from source is not built from the interface: it says
 which command shows the build and asks for it. `ferro ui` needs a terminal; the
 other commands do not.

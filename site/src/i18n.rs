@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 46],
+    pub history_list: [(&'static str, &'static str); 47],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.48 · ",
+        "Version 0.49 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.48: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.49: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1154,11 +1154,15 @@ pub const EN: Texts = Texts {
             "0.48",
             "The day of what is installed: ferro list --released puts the packages in the order of the day their version was published, the oldest first. It says when, not whether a project is looked after: a finished tool has no reason to change. Homebrew publishes no such day: its packages are only counted.",
         ),
+        (
+            "0.49",
+            "Ctrl+C stops an installation cleanly: the package being put in place is finished, the others are not begun, what was downloaded serves again, and FERRO says what is done and what is not. Downloads that run together each say where they are. ferro ui no longer keeps other commands from installing. For the applications of Homebrew, every command run as the administrator is shown first.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.48.",
+        lead: "Short answers, true to FERRO 0.49.",
     },
     faq_list: [
         (
@@ -1296,7 +1300,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.48 · ",
+        "Version 0.49 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2207,7 +2211,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.48 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.49 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2568,11 +2572,15 @@ pub const FR: Texts = Texts {
             "0.48",
             "Le jour de ce qui est installé : ferro list --released range les paquets selon le jour où leur version a été publiée, du plus ancien au plus récent. Il dit quand, pas si un projet est suivi : un outil terminé n'a aucune raison de changer. Homebrew ne publie pas ce jour : ses paquets sont seulement comptés.",
         ),
+        (
+            "0.49",
+            "Ctrl+C arrête proprement une installation : le paquet en cours de mise en place est terminé, les autres ne sont pas commencés, ce qui est téléchargé sert encore, et FERRO dit ce qui est fait et ce qui ne l'est pas. Les téléchargements menés ensemble disent chacun où ils en sont. ferro ui n'empêche plus les autres commandes d'installer. Pour les applications de Homebrew, chaque commande lancée en administrateur est d'abord montrée.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.48.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.49.",
     },
     faq_list: [
         (
@@ -2718,7 +2726,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.48 · ",
+        "Versión 0.49 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3614,7 +3622,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.48: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.49: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -3972,11 +3980,15 @@ pub const ES: Texts = Texts {
             "0.48",
             "El día de lo que está instalado: ferro list --released ordena los paquetes por el día en que se publicó su versión, del más antiguo al más reciente. Dice cuándo, no si un proyecto está atendido: una herramienta terminada no tiene por qué cambiar. Homebrew no publica ese día: sus paquetes solo se cuentan.",
         ),
+        (
+            "0.49",
+            "Ctrl+C detiene una instalación con limpieza: el paquete que se está colocando se termina, los demás no se empiezan, lo descargado vuelve a servir, y FERRO dice qué está hecho y qué no. Las descargas simultáneas dicen cada una por dónde van. ferro ui ya no impide que otras órdenes instalen. Para las aplicaciones de Homebrew, cada orden ejecutada como administrador se muestra antes.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.48.",
+        lead: "Respuestas breves, fieles a FERRO 0.49.",
     },
     faq_list: [
         (

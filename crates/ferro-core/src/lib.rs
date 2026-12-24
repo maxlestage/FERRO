@@ -40,6 +40,7 @@ mod sbom;
 mod selfupdate;
 mod services;
 mod snapshot;
+mod stopping;
 mod takeover;
 mod taps;
 mod tested;
@@ -92,6 +93,7 @@ pub use ferro_attest::Attestation;
 pub use ferro_brew as homebrew;
 pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
 pub use ferro_cache::Usage;
+pub use ferro_downloader::Stop;
 pub use ferro_installer::{Progress, Silent, Step};
 pub use ferro_model::{ReplacementState, RetiredState, Retirement};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
@@ -193,6 +195,10 @@ pub struct Ferro {
     policy: policy::Policy,
     /// Why Homebrew's catalog could not be refreshed: it is asked for once.
     brew_unreachable: std::cell::RefCell<Option<String>>,
+    /// What asks an installation to stop.
+    stop: Stop,
+    /// What runs the programs of applications.
+    runner: std::sync::Arc<dyn ferro_brew::caskroom::Runner + Send + Sync>,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
@@ -324,6 +330,8 @@ impl Ferro {
             open: Vec::new(),
             policy: policy::Policy::default(),
             brew_unreachable: std::cell::RefCell::default(),
+            stop: Stop::default(),
+            runner: std::sync::Arc::new(ferro_brew::caskroom::System),
         }
     }
 
@@ -432,13 +440,15 @@ impl Ferro {
         }
     }
 
-    /// Installs what a plan says, in its order. Stops at the first failure: what was
-    /// installed before it stays installed.
+    /// Installs what a plan says, in its order. Stops at the first failure, or when it is
+    /// asked to: what was installed before it stays installed.
     pub fn install(
         &mut self,
         plan: &Plan,
         progress: &mut dyn Progress,
     ) -> Result<Vec<InstalledPackage>, Error> {
+        let of = plan.steps.len();
+        self.go_on(0, of)?;
         self.lock()?;
         let downloader = self.downloader()?;
         let cache = self
@@ -477,14 +487,20 @@ impl Ferro {
             .map(|step| (&step.formula, step.build))
             .collect();
         installer.prefetch(&packages, self.config.download.parallel as usize, progress);
+        // It hides its failures, and each package would be downloaded again.
+        self.go_on(0, of)?;
         // The build attestations, all verified before anything changes.
         let attestations = plan
             .steps
             .iter()
             .map(|step| self.attest(&step.formula, step.build, &downloader))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| self.or_stopped(error, 0, of))?;
         let mut installed = Vec::new();
         for (step, attestation) in plan.steps.iter().zip(&attestations) {
+            // The last moment where nothing of this package is there yet.
+            let done = installed.len();
+            self.go_on(done, of)?;
             // Its provenance: the keys that signed its formula.
             let signed_by = self
                 .registries
@@ -512,18 +528,25 @@ impl Ferro {
                 !plan.force && !self.projects_holding(name, replaced, version).is_empty()
             });
             let package = if held {
-                if self.db.kept(name, version)?.is_none() {
-                    let beside = Request {
-                        force: false,
-                        upgrade: false,
-                        ..request
-                    };
-                    installer.install_side_by_side(&mut self.db, beside, progress)?;
-                }
-                installer.switch(&mut self.db, name, version, true)?.0
+                let beside = match self.db.kept(name, version)? {
+                    Some(_) => Ok(()),
+                    None => {
+                        let beside = Request {
+                            force: false,
+                            upgrade: false,
+                            ..request
+                        };
+                        let kept = installer.install_side_by_side(&mut self.db, beside, progress);
+                        kept.map(drop)
+                    }
+                };
+                let switched =
+                    beside.and_then(|()| installer.switch(&mut self.db, name, version, true));
+                switched.map(|(package, _)| package)
             } else {
-                installer.install(&mut self.db, request, progress)?
+                installer.install(&mut self.db, request, progress)
             };
+            let package = package.map_err(|error| self.or_stopped(error.into(), done, of))?;
             self.refresh_service_of(&package);
             installed.push(package);
         }
@@ -555,7 +578,8 @@ impl Ferro {
         Ok(Downloader::new(DownloadOptions {
             timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
             retries: self.config.download.retries,
-        })?)
+        })?
+        .with_stop(self.stop.clone()))
     }
 
     /// The SHA-256 of an artifact, for a formula (`ferro formula digest`): a file of

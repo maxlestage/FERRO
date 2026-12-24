@@ -107,6 +107,14 @@ fn how(error: Error, consent: bool) -> Error {
     }
 }
 
+/// What a plan installs: the packages, then the applications.
+fn installs(plan: &CaskPlan) -> Vec<String> {
+    let mut names = brew::step_names(&plan.packages);
+    let casks = plan.steps.iter().map(|step| &step.cask);
+    names.extend(casks.map(|cask| format!("{} {}", cask.token, cask.version)));
+    names
+}
+
 /// Installs the applications of a Brewfile.
 pub fn bundle(
     ferro: &mut Ferro,
@@ -121,13 +129,24 @@ pub fn bundle(
         ..CaskOptions::default()
     };
     let mut done = Vec::new();
-    for (plan, options) in ferro.brew_bundle_casks(needs, &options)? {
-        show_plan(ferro, &plan, false, out)?;
-        if !yes && !accepts(&plan, out) {
+    let plans = ferro.brew_bundle_casks(needs, &options)?;
+    for (at, (plan, options)) in plans.iter().enumerate() {
+        let after = |at: usize| {
+            plans[at..]
+                .iter()
+                .flat_map(|(plan, _)| installs(plan))
+                .collect()
+        };
+        out.then(after(at));
+        out.go_on()?;
+        out.then(after(at + 1));
+        show_plan(ferro, plan, false, out)?;
+        if !yes && !accepts(plan, out) {
             out.line("It was not installed.");
             continue;
         }
-        let installed = ferro.cask_install(&plan, &options, out)?;
+        let installed =
+            out.stoppable(installs(plan), |out| ferro.cask_install(plan, options, out))?;
         show_done(&installed, "installed", out);
         done.extend(installed);
     }
@@ -165,8 +184,10 @@ pub fn install(
             out.line("Nothing was changed.");
             return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
         }
-        done = ferro
-            .cask_install(&plan, &options, out)
+        done = out
+            .stoppable(installs(&plan), |out| {
+                ferro.cask_install(&plan, &options, out)
+            })
             .map_err(|error| how(error, consent))?;
         show_done(&done, "installed", out);
         if done.is_empty() && mode == Mode::Upgrade && plan.already.is_empty() {

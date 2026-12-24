@@ -965,10 +965,7 @@ impl Manager {
 }
 
 fn execute(program: &str, args: &[&str]) -> io::Result<Answer> {
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()?;
+    let output = ferro_platform::output(Command::new(program).args(args).stdin(Stdio::null()))?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     Ok(Answer {
         code: output.status.code(),

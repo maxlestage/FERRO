@@ -362,6 +362,37 @@ fn a_name_is_ours_first_then_homebrew_s() {
     assert!(!ferro.brew_adopted().unwrap());
 }
 
+#[test]
+fn packages_downloaded_together_all_say_what_they_received() {
+    if !ready() {
+        return;
+    }
+    #[derive(Default)]
+    struct Received(std::collections::BTreeMap<String, (u64, Option<u64>)>);
+    impl Progress for Received {
+        fn step(&mut self, _: &str, _: Step) {}
+        fn downloading(&mut self, package: &str, _: u64, _: Option<u64>) {
+            panic!("{package} is not alone");
+        }
+        fn receiving(&mut self, package: &str, received: u64, total: Option<u64>) {
+            self.0.insert(package.to_owned(), (received, total));
+        }
+    }
+    let mut world = World::new();
+    world.publish("one", "1.0", &[]);
+    world.publish("two", "1.0", &[]);
+    let mut ferro = world.ferro();
+    let names = ["one", "two"].map(str::to_owned);
+    let plan = ferro.brew_plan(&names, Mode::Install).unwrap();
+    let mut progress = Received::default();
+    ferro.brew_install(&plan, false, &mut progress).unwrap();
+    let names: Vec<&str> = progress.0.keys().map(String::as_str).collect();
+    assert_eq!(names, ["one", "two"]);
+    for (received, total) in progress.0.values() {
+        assert!(*received > 0 && Some(*received) == *total);
+    }
+}
+
 /// A font, as Homebrew publishes one: the same on every system.
 fn font(world: &mut World, version: &str, digest: bool) {
     let archive = tar_gz(&[Entry::file("fonts/Test.ttf", version)]);
@@ -386,6 +417,56 @@ fn cask(ferro: &mut Ferro, mode: Mode, options: &CaskOptions) -> Result<Vec<Cask
     };
     let plan = ferro.cask_plan(names, mode, options)?;
     ferro.cask_install(&plan, options, &mut Silent)
+}
+
+#[test]
+fn what_applications_run_goes_through_the_caller() {
+    use ferro_brew::caskroom::{Answer, Call, Runner};
+    /// Shows what it is given, and runs nothing.
+    #[derive(Default, Debug)]
+    struct Shown(std::sync::Mutex<Vec<(bool, String)>>);
+    impl Runner for Shown {
+        fn run(&self, call: &Call) -> std::io::Result<Answer> {
+            let mut shown = self.0.lock().unwrap();
+            shown.push((call.root, call.typed()));
+            Ok(Answer {
+                success: true,
+                ..Answer::default()
+            })
+        }
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let removal = serde_json::json!({ "uninstall": [
+        { "script": { "executable": "/usr/bin/true", "args": ["An app"], "sudo": true } },
+    ] });
+    world.catalog.casks[0].artifacts.push(removal);
+    let place = world.dir.path().join("fonts");
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        administrator: true,
+        vendor_programs: true,
+        ..CaskOptions::default()
+    };
+    let mut ferro = world.ferro();
+    let shown = std::sync::Arc::new(Shown::default());
+    ferro.set_runner(shown.clone());
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let names = ["font-test".to_owned()];
+    ferro
+        .cask_uninstall(&names, false, false, &options)
+        .unwrap();
+    let shown = shown.0.lock().unwrap();
+    let root: Vec<&String> = shown.iter().filter(|(r, _)| *r).map(|(_, c)| c).collect();
+    let [command] = root.as_slice() else {
+        panic!("{shown:?}");
+    };
+    // Whole: with what `sudo` is given for it to have.
+    assert!(
+        command.starts_with("sudo /usr/bin/env PATH\\=")
+            && command.ends_with(" /usr/bin/true An\\ app"),
+        "{command}"
+    );
 }
 
 #[test]
@@ -693,3 +774,5 @@ fn a_brewfile_is_followed() {
     let needs = ferro.brew_bundle_needs(&file, true).unwrap();
     assert_eq!((needs.packages.len(), needs.gaps.len()), (0, 1));
 }
+
+mod stopping;

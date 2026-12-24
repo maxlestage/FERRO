@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.48.0"
+version = "0.49.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -45,12 +45,13 @@ flate2 = "1.1"                                                        # .tar.gz 
 liblzma = "0.4"                                                       # .tar.xz archives (maintained successor of xz2)
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] } # HTTPS downloads
 regex = "1"                                                          # the rules of Homebrew's linking and of its installation steps
-rustix = { version = "1.1", default-features = false, features = ["std", "fs", "system", "process"] }  # flushing a disk (and knowing which system does), trading two directories, cloning a file of this user (already there for the terminal)
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "system", "process", "termios"] }  # flushing a disk (and knowing which system does), trading two directories, cloning a file of this user, the width of the terminal (already there for the terminal)
 ring = "0.17"                                                         # the signature of Homebrew's catalog (RSA-PSS; already there for TLS)
 rusqlite = { version = "0.43", features = ["bundled", "backup"] }     # the local state (SQLite)
 semver = "1"                                                          # versions
 serde = { version = "1", features = ["derive"] }                      # formulas, configuration, JSON output
 serde_json = "1"                                                      # --json
+signal-hook = { version = "0.3", default-features = false }           # the first Ctrl+C of an installation asks it to stop (already there for the terminal)
 sha2 = "0.11"                                                         # integrity of artifacts
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }  # signatures of registries
 base64 = "0.23"                                                       # attestations (Sigstore bundles)

@@ -16,3 +16,6 @@ workspace = true
 ferro-model.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+ferro-testkit.workspace = true

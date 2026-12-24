@@ -4,10 +4,11 @@
 //! its directory in the `Caskroom` says so, whoever installed it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferro_brew::cask::{self, CaskEntry, CaskSystem};
-use ferro_brew::caskroom::{self, Context, Done, Order, Places, System as Machine};
+use ferro_brew::caskroom::{self, Context, Done, Order, Places, Runner};
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
 use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, leaving, pour};
@@ -124,6 +125,7 @@ struct Ground {
     linux: bool,
     host: Option<String>,
     options: CaskOptions,
+    runner: Arc<dyn Runner + Send + Sync>,
 }
 
 impl Ground {
@@ -134,7 +136,7 @@ impl Ground {
             home: &self.home,
             user: &self.user,
             linux: self.linux,
-            runner: &Machine,
+            runner: &*self.runner,
             administrator: self.options.administrator,
             vendor_programs: self.options.vendor_programs,
             host: self.host.as_deref(),
@@ -333,7 +335,17 @@ impl Ferro {
             linux,
             host: std::env::var("__CFBundleIdentifier").ok(),
             options,
+            runner: self.runner.clone(),
         })
+    }
+
+    /// What runs the programs that applications need: the caller sees each before it runs,
+    /// those as the administrator among them ([`Call::root`]). Without one, they are run and
+    /// nothing is said.
+    ///
+    /// [`Call::root`]: ferro_brew::caskroom::Call::root
+    pub fn set_runner(&mut self, runner: Arc<dyn Runner + Send + Sync>) {
+        self.runner = runner;
     }
 
     /// Does `work` with what decides whether a cask can be installed here.
@@ -774,7 +786,8 @@ impl Ferro {
     }
 
     /// Installs what a plan says: the packages it needs, then each cask, downloaded and
-    /// checked before anything changes for any of them.
+    /// checked before anything changes for any of them. When it stops, as asked, the
+    /// packages are counted with the casks, before them.
     pub fn cask_install(
         &mut self,
         plan: &CaskPlan,
@@ -784,15 +797,25 @@ impl Ferro {
         if plan.is_empty() {
             return Ok(Vec::new());
         }
-        if !plan.packages.steps.is_empty() {
-            self.brew_install(&plan.packages, false, progress)?;
+        let first = plan.packages.steps.len();
+        let of = first + plan.steps.len();
+        self.go_on(0, of)?;
+        if first > 0 {
+            let installed = self.brew_install(&plan.packages, false, progress);
+            installed.map_err(|error| match error {
+                Error::Stopped { done, .. } => Error::Stopped { done, of },
+                error => error,
+            })?;
         }
         self.lock()?;
         let ground = self.cask_ground(options.clone())?;
         let mut fetched = Vec::new();
         for step in &plan.steps {
-            fetched.push(self.cask_fetch(&step.cask, progress)?);
+            self.go_on(first, of)?;
+            let file = self.cask_fetch(&step.cask, progress);
+            fetched.push(file.map_err(|error| self.or_stopped(error, first, of))?);
         }
+        self.go_on(first, of)?;
         // Some archives need a program that this system does not have.
         let mut tools: Vec<String> = Vec::new();
         for (step, file) in plan.steps.iter().zip(&fetched) {
@@ -806,7 +829,8 @@ impl Ferro {
         }
         if !tools.is_empty() {
             let tools = self.brew_plan_needed(&self.brew_index()?, &tools)?;
-            self.brew_install(&tools, false, progress)?;
+            self.brew_install(&tools, false, progress)
+                .map_err(|error| self.or_stopped(error, first, of))?;
         }
         let place = self.brew_place()?;
         place.prefix.prepare()?;
@@ -815,8 +839,14 @@ impl Ferro {
         let tokens: Vec<String> = plan.steps.iter().map(|s| s.cask.token.clone()).collect();
         let _locks = survey::casks_locked(&place.prefix, &tokens)?;
         let index = self.brew_known()?.ok_or(Error::NoHomebrew)?;
-        let mut done = Vec::new();
+        let mut done: Vec<CaskDone> = Vec::new();
+        let mut failure = None;
         for (step, file) in plan.steps.iter().zip(fetched) {
+            let before = first + done.len();
+            if let Err(stopped) = self.go_on(before, of) {
+                failure = Some(stopped);
+                break;
+            }
             let cask = &step.cask;
             let (action, title) = match step.replaces {
                 Some(_) => ("brew-upgrade", "upgraded"),
@@ -846,17 +876,34 @@ impl Ferro {
                     let detail = error.to_string();
                     let status = TransactionStatus::Failed;
                     self.db.finish(id, status, Some(&detail))?;
-                    return Err(error);
+                    failure = Some(self.or_stopped(error, before, of));
+                    break;
                 }
             }
         }
-        if !self.brew_adopted()? {
+        if !done.is_empty() && !self.brew_adopted()? {
             self.brew_adopt()?;
         }
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
         }
-        Ok(done)
+        let Some(error) = failure else {
+            return Ok(done);
+        };
+        // What is left to do by hand is not lost with those that did not come.
+        for cask in &done {
+            for note in &cask.notes {
+                tracing::warn!("{}: {note}", cask.name);
+            }
+            if !cask.remaining.is_empty() {
+                tracing::warn!(
+                    "{} is not finished. To type yourself, as the administrator:\n    {}",
+                    cask.name,
+                    cask.remaining.join("\n    ")
+                );
+            }
+        }
+        Err(error)
     }
 
     fn cask_put(
@@ -955,6 +1002,8 @@ impl Ferro {
         headers.extend(own.iter().map(|(name, value)| (*name, (*value).to_owned())));
         let ask = Ask {
             headers: &headers,
+            // An application is large: what came of it before serves.
+            resume: digest.is_some(),
             ..Ask::default()
         };
         let path = downloads.join(match &digest {

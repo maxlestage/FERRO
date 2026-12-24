@@ -4,16 +4,18 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
 use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::plan::{Mode, Plan};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
-    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOptions,
+    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
     CaskOutdated, CaskPlan, Error, Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
 };
 use serde_json::{Value, json};
 
+use crate::administrator;
 use crate::args::{BrewBundleCommand, BrewCommand, BrewKind, BrewServicesCommand, CaskArgs};
 use crate::brewjson;
 use crate::cask;
@@ -543,6 +545,8 @@ pub fn install(
     asked: &Asked,
     out: &mut Output,
 ) -> Result<(), Error> {
+    // The packages of FERRO's own registries may have been first.
+    out.go_on()?;
     let all = names.is_empty();
     let (packages, casks) = match mode {
         Mode::Upgrade => cask::split_installed(ferro, names, kind)?,
@@ -550,13 +554,23 @@ pub fn install(
     };
     let mut said = json!({});
     let any = !packages.is_empty() || (all && !kind.cask);
+    let all_casks = casks.is_empty();
+    let more = !all_casks || (all && !kind.formula && !ferro.cask_list()?.is_empty());
+    if more {
+        out.then(match all_casks {
+            true => vec!["the applications".to_owned()],
+            false => casks.clone(),
+        });
+    }
     if any {
         let plan = ferro.brew_plan(&packages, mode)?;
         show_plan(ferro, &plan, asked.dry_run, out)?;
         let done = if asked.dry_run {
             Vec::new()
         } else {
-            ferro.brew_install(&plan, asked.force, out)?
+            out.stoppable(step_names(&plan), |out| {
+                ferro.brew_install(&plan, asked.force, out)
+            })?
         };
         if !asked.dry_run && !out.json {
             let nothing = done.is_empty() && mode == Mode::Upgrade;
@@ -585,7 +599,8 @@ pub fn install(
         }
         said = plan_json(&plan, &done);
     }
-    if !casks.is_empty() || (all && !kind.formula && !ferro.cask_list()?.is_empty()) {
+    if more {
+        out.go_on()?;
         said["casks"] = cask::install(ferro, &casks, mode, asked, !any, out)?;
     }
     if out.json {
@@ -676,6 +691,14 @@ fn uninstalled(removed: &[Installed], out: &Output) {
         let done = format!("{} uninstalled", package.keg.version);
         out.done(&package.keg.name, &done);
     }
+}
+
+/// The packages of a plan, as they are said to be done or not.
+pub fn step_names(plan: &Plan) -> Vec<String> {
+    let packages = plan.steps.iter().map(|step| &step.formula);
+    packages
+        .map(|f| format!("{} {}", f.name, f.version))
+        .collect()
 }
 
 pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Result<(), Error> {
@@ -1390,7 +1413,9 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
             out.line("Nothing was changed. Run it yourself, then `ferro brew setup` again.");
             return Ok(ExitCode::FAILURE);
         }
-        if !shell(&line, out) {
+        let run = || shell(&line, out);
+        let said = administrator::line(&line, out.json);
+        if !shown(&said, administrator::on_standard_error, run)? {
             return Err(BrewError::Refused(format!("this command failed: {line}")).into());
         }
     }
@@ -1412,6 +1437,34 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
     );
     out.hint("`eval \"$(ferro brew shellenv)\"` in the file of your shell puts them on the PATH.");
     Ok(ExitCode::SUCCESS)
+}
+
+/// What a Brewfile has done once everything it lists is installed, for whoever stops before:
+/// its commands are not run by the next `ferro brew bundle`, for packages that are there.
+fn after_a_bundle(file: &Brewfile, needs: &BundleNeeds) -> Vec<String> {
+    let serves = |entry: &&FormulaEntry| {
+        let restarts = entry.restart_service;
+        entry.start_service == Some(true) || restarts.is_some_and(|r| r != Restart::No)
+    };
+    let services = file.formulas.iter().filter(serves);
+    let services = services.map(|entry| format!("the service of {}", entry.name));
+    let commands = needs.commands.iter();
+    let commands = commands.map(|(_, name, command)| format!("the command for {name}: {command}"));
+    services.chain(commands).collect()
+}
+
+/// Runs a command once `line`, that shows it, is written; what cannot be shown is not run.
+fn shown(
+    line: &str,
+    to: impl Fn(&str) -> std::io::Result<()>,
+    run: impl FnOnce() -> bool,
+) -> Result<bool, Error> {
+    to(line).map_err(|source| Error::Io {
+        action: "show",
+        path: "the command to run".to_owned(),
+        source,
+    })?;
+    Ok(run())
 }
 
 /// Runs a command the user accepted; whether it succeeded. With `--json`, standard
@@ -1532,11 +1585,18 @@ fn bundle(
     }
     let plan = ferro.brew_bundle_plan(&file, &needs)?;
     show_plan(ferro, &plan, false, out)?;
-    let done = ferro.brew_install(&plan, false, out)?;
+    out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
+    out.last(after_a_bundle(&file, &needs));
+    let done = out.stoppable(step_names(&plan), |out| {
+        ferro.brew_install(&plan, false, out)
+    })?;
     if !out.json {
         show_done(&done, Mode::Install, false, out);
     }
+    out.go_on()?;
     let casks = cask::bundle(ferro, &needs, options.yes, out)?;
+    out.go_on()?;
+    out.last(Vec::new());
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
     let said = ferro.brew_bundle_settle(path, &file, &changed)?;
     for line in &said {
@@ -1557,7 +1617,12 @@ fn bundle(
             });
             continue;
         }
-        if !shell(command, out) {
+        let run = || shell(command, out);
+        let went_well = match administrator::of_a_brewfile(command, out.json) {
+            Some(line) => shown(&line, administrator::on_standard_error, run)?,
+            None => run(),
+        };
+        if !went_well {
             left.push(BundleGap {
                 line: *line,
                 what: format!("{package}: this command failed: {command}"),
@@ -1591,10 +1656,53 @@ fn show_gaps(gaps: &[BundleGap], out: &Output) {
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::{BrewOutdated, CaskOutdated, Kind, Leaving, RetiredState, Retirement};
+    use std::io::ErrorKind;
+
+    use ferro_core::{
+        BrewOutdated, BundleNeeds, CaskOutdated, Kind, Leaving, RetiredState, Retirement,
+    };
     use serde_json::json;
 
-    use super::{as_ferro, outdated_json};
+    use super::{administrator, after_a_bundle, as_ferro, outdated_json, shown};
+
+    #[test]
+    fn what_needs_the_administrator_is_shown_before_it_runs_or_does_not_run() {
+        let done = std::cell::RefCell::new(Vec::new());
+        let note = |line: &str| {
+            done.borrow_mut().push(line.to_owned());
+            Ok(())
+        };
+        let run = || {
+            done.borrow_mut().push("runs".to_owned());
+            true
+        };
+        let command = "sudo install -d /opt/homebrew";
+        for json in [true, false] {
+            assert!(shown(&administrator::line(command, json), note, run).unwrap());
+        }
+        shown(command, |_| Err(ErrorKind::BrokenPipe.into()), run).unwrap_err();
+        assert_eq!(
+            done.take(),
+            [
+                r#"{"administrator":"sudo install -d /opt/homebrew"}"#,
+                "runs",
+                "Running as the administrator: sudo install -d /opt/homebrew",
+                "runs"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_a_brewfile_does_last_is_known_before() {
+        let text = "brew \"jq\", postinstall: \"make all\"\nbrew \"redis\", restart_service: true\nbrew \"bc\"\n";
+        let file = ferro_core::homebrew::brewfile::parse(text, true, false).unwrap();
+        let needs = BundleNeeds {
+            commands: vec![(1, "jq".into(), "make all".into())],
+            ..BundleNeeds::default()
+        };
+        let after = ["the service of redis", "the command for jq: make all"];
+        assert_eq!(after_a_bundle(&file, &needs), after);
+    }
 
     #[test]
     fn a_package_has_one_row_of_outdated() {

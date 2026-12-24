@@ -2,16 +2,20 @@
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, LastRelease, Left, Official,
+    Attestation, Autoremove, CacheEntry, Check, Cleanup, Error, Info, LastRelease, Left, Official,
     Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
-    SignatureStatus, Status, Step, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
+    SignatureStatus, Status, Step, Stop, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
     WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
+
+use crate::interrupt::{self, Interrupt};
 
 const ORANGE: &str = "\x1b[1;38;5;208m";
 const GREEN: &str = "\x1b[32m";
@@ -21,15 +25,110 @@ const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
 
-/// Writes on the standard output. Whoever reads it may stop before the end (`| head`,
-/// `| grep -q`): the work goes on, and that is not an error.
+/// Writes on the standard output, in the place of the line that is written again and again.
 pub fn say(text: &str) {
+    let mut line = line();
+    line.erase();
+    put(text);
+}
+
+/// Whoever reads the standard output may stop before the end (`| head`, `| grep -q`): the
+/// work goes on, and that is not an error.
+fn put(text: &str) {
     let mut out = std::io::stdout().lock();
     if let Err(error) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
         && error.kind() != std::io::ErrorKind::BrokenPipe
     {
         eprintln!("error: the result cannot be written: {error}");
     }
+}
+
+/// A line on the terminal that is written again and again.
+#[derive(Default, Debug)]
+struct Line {
+    width: usize,
+    since: Option<Instant>,
+}
+
+/// The one of the downloads. Warnings come from their threads: nothing is written on the
+/// terminal without it.
+static LINE: Mutex<Line> = Mutex::new(Line {
+    width: 0,
+    since: None,
+});
+
+fn line() -> MutexGuard<'static, Line> {
+    LINE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Standard error, where a warning takes the place of the line of the downloads.
+#[derive(Debug)]
+pub struct Warnings;
+
+impl Write for Warnings {
+    fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+        let mut line = line();
+        line.erase();
+        std::io::stderr().write(text)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stderr().flush()
+    }
+}
+
+impl Line {
+    /// Writes it over the last one, at most ten times a second.
+    fn write(&mut self, text: &str) {
+        let lately = Duration::from_millis(100);
+        if self.since.is_some_and(|since| since.elapsed() < lately) {
+            return;
+        }
+        self.show(text);
+        self.since = Some(Instant::now());
+    }
+
+    fn show(&mut self, text: &str) {
+        let width = text.chars().count();
+        // Without escape codes: with NO_COLOR, there are none.
+        let rest = " ".repeat(self.width.saturating_sub(width));
+        put(&format!("\r{text}{rest}"));
+        self.width = width;
+    }
+
+    /// Leaves its place to another line.
+    fn erase(&mut self) {
+        if self.width > 0 {
+            put(&format!("\r{}\r", " ".repeat(self.width)));
+        }
+        *self = Line::default();
+    }
+}
+
+/// What several downloads have received, in at most `width` columns.
+fn received(downloads: &[(String, u64, Option<u64>)], width: usize) -> String {
+    let mut line = String::from(" ");
+    for (at, (name, received, total)) in downloads.iter().enumerate() {
+        let part = match total.filter(|total| *total > 0) {
+            Some(total) => format!(" {name} {}%", received.min(&total) * 100 / total),
+            None => format!(" {name} {:.1} MB", *received as f64 / 1_048_576.0),
+        };
+        let left = downloads.len() - at;
+        let more = format!(" and {left} more");
+        // Room is kept to say that there are others.
+        let after = if left > 1 { more.len() } else { 0 };
+        if line.chars().count() + part.chars().count() + 1 + after > width {
+            if line.len() + more.len() <= width {
+                line.push_str(&more);
+            }
+            return line;
+        }
+        line.push_str(&part);
+        if left > 1 {
+            line.push(',');
+        }
+    }
+    line
 }
 
 #[derive(Debug)]
@@ -42,8 +141,18 @@ pub struct Output {
     /// Packages whose artifact was downloaded ahead: their installation does not say
     /// again that it comes from the cache.
     prefetched: Vec<String>,
+    /// What several downloads have received, and of how much.
+    receiving: Vec<(String, u64, Option<u64>)>,
+    stop: Stop,
     /// The JSON of a command made of several parts, kept to be printed as one.
     parts: Option<RefCell<Vec<Value>>>,
+    interrupt: Interrupt,
+    /// What was installed, what was not when it was asked to stop, and what comes after:
+    /// said when it did.
+    done: Vec<String>,
+    not_done: Vec<String>,
+    next: Vec<String>,
+    last: Vec<String>,
 }
 
 fn joined(own: Value, homebrew: Value) -> Value {
@@ -75,20 +184,117 @@ macro_rules! say {
 /// The same on standard error.
 macro_rules! complain {
     ($($text:tt)*) => {{
-        let _ = writeln!(std::io::stderr(), $($text)*);
+        let _ = Warnings.write_all((format!($($text)*) + "\n").as_bytes());
     }};
 }
 
 impl Output {
     pub fn new(quiet: bool, json: bool) -> Self {
+        let interrupt = Interrupt::default();
         Output {
             quiet,
             json,
             color: colors_wanted(Color::Auto),
             downloading: None,
             prefetched: Vec::new(),
+            receiving: Vec::new(),
+            stop: interrupt.stop(),
             parts: None,
+            interrupt,
+            done: Vec::new(),
+            not_done: Vec::new(),
+            next: Vec::new(),
+            last: Vec::new(),
         }
+    }
+
+    /// What asks the engine to stop: the first Ctrl+C of [`stoppable`](Self::stoppable).
+    pub fn stop(&self) -> Stop {
+        self.stop.clone()
+    }
+
+    /// Runs an installation that Ctrl+C asks to stop, of the packages `names`, in their
+    /// order.
+    pub fn stoppable<T>(
+        &mut self,
+        mut names: Vec<String>,
+        work: impl FnOnce(&mut Output) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut interrupt = std::mem::take(&mut self.interrupt);
+        let json = self.json;
+        let tell = || {
+            // Standard error only has the error, as JSON.
+            if !json {
+                interrupt::tell();
+            }
+        };
+        let result = interrupt.during(tell, || work(self));
+        self.interrupt = interrupt;
+        match &result {
+            Ok(_) => self.done.append(&mut names),
+            Err(Error::Stopped { done, .. }) => {
+                self.not_done = names.split_off((*done).min(names.len()));
+                self.done.append(&mut names);
+            }
+            Err(_) => {}
+        }
+        result
+    }
+
+    /// Says where the downloads are, on a terminal only.
+    fn show_receiving(&mut self) {
+        let silent = self.quiet || self.json || self.receiving.is_empty();
+        // Once asked to stop, the line is the one that says so.
+        if silent || self.stop.asked() || !std::io::stdout().is_terminal() {
+            return;
+        }
+        // One column less: some terminals go to the next line when the last is written.
+        let width = ferro_platform::columns().unwrap_or(80).min(80) - 1;
+        line().write(&received(&self.receiving, width));
+    }
+
+    /// What the command does after what it is about to do.
+    pub fn then(&mut self, next: Vec<String>) {
+        self.next = next;
+    }
+
+    /// What the command does once everything is installed.
+    pub fn last(&mut self, last: Vec<String>) {
+        self.last = last;
+    }
+
+    /// Goes on with what comes after, unless it was asked to stop.
+    pub fn go_on(&mut self) -> Result<(), Error> {
+        let of = self.next.len() + self.last.len();
+        if self.interrupt.is_asked() && of > 0 {
+            return Err(Error::Stopped { done: 0, of });
+        }
+        self.next.clear();
+        Ok(())
+    }
+
+    /// Says what was done, and what was not, by a command that was asked to stop.
+    pub fn stopped(&self) {
+        let left: Vec<&str> = self
+            .not_done
+            .iter()
+            .chain(&self.next)
+            .chain(&self.last)
+            .map(|name| &**name)
+            .collect();
+        if self.json {
+            let error = "stopped, as asked";
+            let said = json!({ "error": error, "causes": [], "done": self.done, "not_done": left });
+            complain!("{said}");
+            return;
+        }
+        let done = match self.done.as_slice() {
+            [] => "nothing".to_owned(),
+            done => done.join(", "),
+        };
+        complain!("{}", self.paint(BOLD, "Stopped, as asked."));
+        complain!("  done:     {done}");
+        complain!("  not done: {}", left.join(", "));
     }
 
     /// Keeps the JSON printed from now on, until [`Output::join`].
@@ -1555,6 +1761,8 @@ fn colors_wanted(setting: Color) -> bool {
 impl Progress for Output {
     fn step(&mut self, package: &str, step: Step) {
         self.downloading = None;
+        self.receiving.clear();
+        line().erase();
         let text = match step {
             Step::Download => format!("Downloading {package}..."),
             Step::Cached if self.prefetched.iter().any(|p| p == package) => return,
@@ -1575,11 +1783,26 @@ impl Progress for Output {
         );
     }
 
+    fn receiving(&mut self, package: &str, received: u64, total: Option<u64>) {
+        let known = self.receiving.iter_mut().find(|(name, ..)| name == package);
+        match known {
+            Some(known) => (known.1, known.2) = (received, total),
+            None => {
+                let new = (package.to_owned(), received, total);
+                self.receiving.push(new);
+            }
+        }
+        self.show_receiving();
+    }
+
     fn prefetched(&mut self, package: &str, verified: bool) {
+        line().erase();
+        self.receiving.retain(|(name, ..)| name != package);
         if verified {
             self.prefetched.push(package.to_owned());
             Output::step(self, &format!("Downloaded and verified {package}"));
         }
+        self.show_receiving();
     }
 
     fn downloading(&mut self, package: &str, received: u64, total: Option<u64>) {
@@ -1596,12 +1819,18 @@ impl Progress for Output {
             return;
         }
         self.downloading = Some((package.to_owned(), tenth));
-        say(&format!(
-            "\r  {:>5.1} / {:.1} MB{}",
+        let text = format!(
+            "  {:>5.1} / {:.1} MB",
             received as f64 / 1_048_576.0,
-            total as f64 / 1_048_576.0,
-            if received >= total { "\n" } else { "" }
-        ));
+            total as f64 / 1_048_576.0
+        );
+        let mut line = line();
+        line.show(&text);
+        if received >= total {
+            // It stays.
+            put("\n");
+            *line = Line::default();
+        }
     }
 }
 
@@ -1612,6 +1841,14 @@ pub fn size(bytes: u64) -> String {
         1_024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1_024.0),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
     }
+}
+
+/// The packages of a plan, as they are said to be done or not.
+pub fn names(plan: &Plan) -> Vec<String> {
+    let packages = plan.steps.iter().map(|step| &step.formula.package);
+    packages
+        .map(|p| format!("{} {}", p.name, p.version))
+        .collect()
 }
 
 /// The result of `ferro rollback`, for `--json`.
@@ -1784,4 +2021,48 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
         "{}{signed}, {how}, from {}{attested}",
         provenance.registry, provenance.origin
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asked_during_the_last_package_what_comes_last_is_not_done() {
+        let mut out = Output::new(true, false);
+        out.last(vec!["the command for bc: a".to_owned()]);
+        out.go_on().unwrap();
+        out.stop().ask();
+        let stopped = out.go_on().unwrap_err();
+        assert!(matches!(stopped, Error::Stopped { done: 0, of: 1 }));
+        // With nothing after it, all was done.
+        out.last(Vec::new());
+        out.go_on().unwrap();
+    }
+
+    #[test]
+    fn a_line_says_what_several_downloads_received() {
+        let of = |name: &str, received, total| (name.to_owned(), received, total);
+        let mut all = vec![
+            of("openssl@3", 27, Some(100)),
+            of("sqlite", 1_258_291, None),
+            of("zlib", 9, Some(9)),
+        ];
+        assert_eq!(
+            received(&all, 79),
+            "  openssl@3 27%, sqlite 1.2 MB, zlib 100%"
+        );
+        // Those there is no room for are counted, whatever the width.
+        assert_eq!(received(&all, 36), "  openssl@3 27%, and 2 more");
+        assert_eq!(
+            received(&all, 42),
+            "  openssl@3 27%, sqlite 1.2 MB, zlib 100%"
+        );
+        all.extend((0..20).map(|n| of(&format!("a-long-name-{n}"), n, Some(20))));
+        for width in 0..120 {
+            let line = received(&all, width);
+            assert!(line.chars().count() <= width.max(1), "{width}: {line:?}");
+        }
+        assert_eq!(received(&[], 79), " ");
+    }
 }

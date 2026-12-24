@@ -123,7 +123,8 @@ everything back.
 when something is missing), `dump` and `list`; `--file`, `--global`, `--no-upgrade`.
 FERRO reads the files that are lists, conditions on the system included. It refuses,
 with the line, a file that is a program. A command the file wants run (`postinstall:`)
-is shown first and run only if you accept it, or with `--yes`.
+is shown first and run only if you accept it, or with `--yes`; with `--json`, it is shown on
+standard error as `{"command": "…"}`.
 
 ### What FERRO never does
 
@@ -133,11 +134,17 @@ is shown first and run only if you accept it, or with `--yes`.
 - It does not upgrade a pinned package, nor touch one compiled here or that comes from
   another source.
 - It does not work as root in a prefix that belongs to another user, and never runs
-  `sudo` without showing the command.
+  `sudo` without showing the command. Each one is shown just before it runs, whole, with
+  the paths it is given, on standard error: also with `--quiet`, and as
+  `{"administrator": "sudo …"}` with `--json`. `sudo /usr/bin/true` only has the password
+  asked while everything can still be as it was.
 - It does not remove a package that others need, unless `ferro uninstall --force` or
   `ferro brew uninstall --ignore-dependencies` is given.
 
 ### If it is interrupted
+
+[Ctrl+C](../commands/README.md#ctrlc-during-an-installation) stops an installation
+between two packages, and FERRO says what is done and what is not.
 
 Every change is written in a journal before it is made. If FERRO is killed or the
 machine stops, the next command that changes something first undoes what was not

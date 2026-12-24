@@ -13,6 +13,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ferro-platform.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
