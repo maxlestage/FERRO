@@ -551,6 +551,51 @@ fn it_waits_for_another_one_and_can_give_up() {
     assert_eq!(names(&talk.lists().installed), ["app", "slow"]);
 }
 
+/// Waits for longer than between two attempts, then has it stop: until then it only waits.
+fn gives_up(talk: &mut Talk, want: Want) {
+    let (plan, _) = talk.plan(want);
+    talk.session.ask(Ask::Go { plan });
+    talk.until(|told| matches!(told, Tell::Waiting).then_some(()));
+    std::thread::sleep(Duration::from_millis(2500));
+    let said: Vec<Tell> = talk.told.try_iter().collect();
+    let last = said.last().unwrap_or(&Tell::Waiting);
+    assert_eq!(last, &Tell::Waiting, "{said:?}");
+    talk.session.ask(Ask::Stop);
+    let end = talk.end();
+    assert!(end.stopped && end.done.is_empty(), "{end:?}");
+}
+
+#[test]
+fn a_removal_that_waits_does_not_say_that_it_removes() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    install(&mut world.ferro(), "app");
+    let other = world.busy();
+    let mut talk = world.talk();
+    let removal = Want::Remove(own("app"));
+    gives_up(&mut talk, removal.clone());
+    let removes = |told: &Tell| matches!(told, Tell::Step { .. });
+    assert!(!talk.heard.iter().any(removes), "{:?}", talk.heard);
+    drop(other);
+    assert_eq!(names(&talk.lists().installed), ["app", "slow"]);
+    assert_eq!(told(&talk.done(removal).done), ["no app 1.0.0"]);
+    assert!(talk.heard.iter().any(removes));
+
+    // Homebrew itself is at work on it.
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("jq", "1.7", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    let locks = world.prefix().join("var/homebrew/locks");
+    let lock = std::fs::File::create(locks.join("jq.formula.lock")).unwrap();
+    lock.lock().unwrap();
+    gives_up(&mut talk, Want::Remove(theirs("jq")));
+    drop(lock);
+    assert_eq!(names(&talk.lists().installed), ["jq"]);
+}
+
 #[test]
 fn it_stops_between_two_packages_and_says_which_are_there() {
     let world = World::new();

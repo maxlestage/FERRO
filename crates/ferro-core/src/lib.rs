@@ -408,6 +408,12 @@ impl Ferro {
         }
     }
 
+    /// Makes this FERRO the only one changing the installation, until it is dropped. What
+    /// changes it does so by itself: this is to know that it will begin.
+    pub fn alone(&mut self) -> Result<(), Error> {
+        self.lock()
+    }
+
     /// Makes this FERRO the only one changing the installation, and nothing more.
     fn hold(&mut self) -> Result<(), Error> {
         if self.lock.is_some() {

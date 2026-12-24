@@ -118,14 +118,16 @@ asked (`Ask`) and tells (`Tell`), over a channel. It holds to a few rules:
   serves, and it is not asked for again for five minutes, unless someone asks for it;
 - the last search is the only one that counts, and lists are not read twice for two
   requests;
-- an engine that is busy is waited for, and that is told once;
+- an engine that is busy is waited for, and that is told once; nothing is said to have begun
+  while it still waits;
 - what was done is read from the installation, whatever the engine answered: a failure can
   come after some packages;
 - it never asks for the administrator nor runs a program of a maker: the engine refuses
   before anything is downloaded, and the command to type is told;
 - a Homebrew that FERRO does not follow is not followed because one of its packages was
   asked for: the session says so, and waits to be told to;
-- asked to stop, it stops all that was asked for, what is going on and what waits;
+- asked to stop, it stops all that was asked for, what is going on and what waits; a
+  removal and a service are not stopped in the middle;
 - dropped, it stops at the next moment where nothing is left half done.
 
 The command line asks at the first Ctrl+C, and gives the signal back what the system does

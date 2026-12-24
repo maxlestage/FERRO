@@ -679,13 +679,13 @@ impl App {
     }
 
     fn stop(&mut self) {
+        // Whatever is on the screen: the session knows whether it began.
+        self.asks.push(Ask::Stop);
         let Some(work) = &mut self.work else {
-            self.asks.push(Ask::Stop);
             return;
         };
         if work.can_stop() {
             work.stopping = true;
-            self.asks.push(Ask::Stop);
         } else if self.leaving {
             self.message = Some("Quitting once this is done…".to_owned());
         } else {

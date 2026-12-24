@@ -902,11 +902,17 @@ fn how_it_ends_is_said() {
     app.hear(Tell::Plan { number: 1, card });
     press(&mut app, KeyCode::Char('y'));
     app.asks.clear();
+    app.hear(Tell::Step {
+        package: "jq".to_owned(),
+        step: Step::Remove,
+    });
     press(&mut app, KeyCode::Esc);
     shows(&app, (80, 24), &["This is not stopped in the middle."]);
+    // The session is asked all the same: it may be waiting again by now.
+    assert_eq!(std::mem::take(&mut app.asks), [Ask::Stop]);
     interrupt(&mut app);
     shows(&app, (80, 24), &["Quitting once this is done"]);
-    assert!(app.asks.is_empty() && !app.quit);
+    assert!(app.asks == [Ask::Stop] && !app.quit);
     app.hear(Tell::End(End::default()));
     assert!(app.quit);
 }

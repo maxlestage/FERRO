@@ -217,6 +217,8 @@ impl Worker {
                 Err(error) if trouble::is_busy(&error) => {
                     // What it was reading is read again.
                     drop(ferro);
+                    // It said that it began, and it did not.
+                    waiting.told &= !std::mem::take(&mut telling.stepped);
                     if !waiting.go_on(self, stop) {
                         return Went::Stopped;
                     }
@@ -294,6 +296,7 @@ fn act(
             applications(done, &mut notes);
         }
         Act::Remove(id) => {
+            ferro.alone()?;
             telling.step_of(&id.name, Step::Remove);
             let names = std::slice::from_ref(&id.name);
             match (id.source, id.kind) {
@@ -334,6 +337,8 @@ struct Telling {
     others: BTreeSet<String>,
     /// Something of what was agreed to may be in place.
     began: bool,
+    /// A step was told, since the last wait.
+    stepped: bool,
 }
 
 impl Telling {
@@ -343,6 +348,7 @@ impl Telling {
             expected: planned.changes().map(|c| c.id.name.clone()).collect(),
             others: BTreeSet::new(),
             began: false,
+            stepped: false,
         }
     }
 
@@ -350,7 +356,8 @@ impl Telling {
         let _ = self.to.send(tell);
     }
 
-    fn step_of(&self, package: &str, step: Step) {
+    fn step_of(&mut self, package: &str, step: Step) {
+        self.stepped = true;
         let package = package.to_owned();
         self.tell(Tell::Step { package, step });
     }
