@@ -140,3 +140,53 @@ fn applications_are_counted_after_the_packages_they_need() {
         assert_eq!(casks(&ferro), fonts);
     }
 }
+
+#[test]
+fn an_application_that_is_gone_is_not_a_mere_stop() {
+    use ferro_brew::caskroom::{Answer, Call, Runner};
+    /// Ctrl+C while the program of the vendor runs, which ends with it.
+    #[derive(Debug)]
+    struct Ended(Stop);
+    impl Runner for Ended {
+        fn run(&self, call: &Call) -> std::io::Result<Answer> {
+            let installer = call.typed().contains("Test.ttf");
+            if installer {
+                self.0.ask();
+            }
+            Ok(Answer {
+                success: !installer,
+                ..Answer::default()
+            })
+        }
+    }
+    let mut world = World::new();
+    let place = world.dir.path().join("fonts");
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        administrator: true,
+        vendor_programs: true,
+        ..CaskOptions::default()
+    };
+    font(&mut world, "1.0", true);
+    // What the administrator does is done last, and has no way back.
+    let end = serde_json::json!({ "type": "terminate_process", "name": "test", "sudo": true });
+    let removal = serde_json::json!({ "uninstall_postflight_steps": [{ "steps": [end] }] });
+    world.catalog.casks[0].artifacts.push(removal);
+    let mut ferro = world.ferro();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    drop(ferro);
+
+    font(&mut world, "2.0", true);
+    let installer = serde_json::json!({ "installer": [
+        { "script": { "executable": "fonts/Test.ttf", "sudo": true } },
+    ] });
+    world.catalog.casks[0].artifacts.push(installer);
+    let mut ferro = world.ferro();
+    let stop = Stop::default();
+    ferro.set_stop(stop.clone());
+    ferro.set_runner(std::sync::Arc::new(Ended(stop.clone())));
+    let error = cask(&mut ferro, Mode::Upgrade, &options).unwrap_err();
+    assert!(stop.asked(), "{error:?}");
+    let gone = "The files of the older version are gone already: install font-test again";
+    assert!(error.to_string().ends_with(gone), "{error:?}");
+}

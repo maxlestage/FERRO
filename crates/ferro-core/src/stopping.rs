@@ -32,7 +32,10 @@ impl Ferro {
         // What could not be undone is not to be missed.
         let grave = |error: &Error| match error {
             Error::Install(InstallError::NotPutBack { .. }) => true,
-            Error::Homebrew(error) => matches!(**error, BrewError::NotUndone { .. }),
+            Error::Homebrew(error) => matches!(
+                **error,
+                BrewError::NotUndone { .. } | BrewError::OlderGone { .. }
+            ),
             _ => false,
         };
         if !self.stop.asked() || grave(&error) {
