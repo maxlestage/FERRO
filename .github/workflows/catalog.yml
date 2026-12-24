@@ -8,6 +8,11 @@
 # merging into master, then publishes the catalog that `ferro update` downloads, and new
 # binaries that embed it.
 #
+# Before that, the project of each formula is asked when its latest release was, and whether
+# it is archived, moved or gone (`ferro formula bump --health`). The answers go with the
+# commit in registry/official/formulas/projects.health, and what is to be looked at is a
+# warning of this job.
+#
 # When nothing changed, the CI is started all the same if the catalog published is about
 # to expire (scripts/catalog.sh): it is then published again, with a later date.
 
@@ -37,7 +42,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: dev
-          # Only the step that commits has the token: the others run what they downloaded.
+          # Only the steps that ask the projects and that commit have the token: another one
+          # runs what it downloaded.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -46,13 +52,28 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - run: cargo build --locked --release --bin ferro
+      # Nothing of others was run yet: the token gives more requests an hour, and FERRO sends
+      # it to api.github.com alone.
+      - name: What the projects say of themselves
+        shell: bash # with pipefail
+        # A service that does not answer does not keep the formulas from being brought up to
+        # date: the file is written at the end, or stays as it was.
+        timeout-minutes: 20
+        continue-on-error: true
+        env:
+          FERRO_HOMEBREW: "0"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          export FERRO_HOME="$RUNNER_TEMP/ferro"
+          ./target/release/ferro formula bump --health registry/official | tee "$RUNNER_TEMP/health.txt" ||
+            echo "::warning::What the projects say of themselves could not be written"
       - name: Latest releases
         id: bump
         shell: bash # with pipefail
         env:
           FERRO_HOMEBREW: "0"
         run: |
-          cargo build --locked --release --bin ferro
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           # A formula that cannot be read does not keep the others from being committed: the
           # last step says it.
@@ -77,15 +98,20 @@ jobs:
           git config user.name "Maxime Lestage"
           git config user.email "maxlestage@icloud.com"
           updated=$(grep -- ' → ' "$RUNNER_TEMP/bump.txt" | grep -v available | sed 's/^[^a-z0-9]*//' || true)
-          git commit -q -m "Catalogue : paquets mis à jour" -m "$updated"
+          title="Catalogue : paquets mis à jour"
+          if [ "$(git diff --cached --name-only)" = registry/official/formulas/projects.health ]; then
+            title="Catalogue : état des projets"
+          fi
+          git commit -q -m "$title" -m "$updated"
           gh auth setup-git
           git push origin HEAD:dev
           # A push made by a workflow starts no other workflow: the CI of dev, explicitly.
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref dev
-      - name: What was left as it was
+      - name: What was left as it was, and what is to be looked at
         if: always()
         env:
           INCOMPLETE: ${{ steps.bump.outputs.incomplete }}
         run: |
+          grep '^!' "$RUNNER_TEMP/health.txt" | sed 's/^/::warning::/' || true
           grep '^✗\|left as it is' "$RUNNER_TEMP/bump.txt" | sed 's/^/::warning::/' || true
           if [ "$INCOMPLETE" = true ]; then echo "::error::Some formulas could not be looked at"; exit 1; fi
