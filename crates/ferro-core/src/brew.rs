@@ -21,12 +21,12 @@ use ferro_brew::store::{Refreshed, Store};
 use ferro_brew::unfinished::{self, Task, Unfinished};
 use ferro_brew::{
     BrewError, BrewFormula, Fate, Hit, Index, Installed, Keg, Lookup, Need, Origin, Prefix, Tag,
-    survey,
+    leaving, survey,
 };
 use ferro_cache::ArtifactCache;
 use ferro_downloader::Downloader;
 use ferro_installer::{Progress, Step};
-use ferro_model::{Arch, Os, TransactionStatus};
+use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
@@ -102,6 +102,8 @@ pub struct BrewInfo {
     pub refusal: Option<String>,
     /// All that would be installed for it.
     pub closure: Vec<String>,
+    /// Why it is on its way out, if it is, and the day of the catalog that says it.
+    pub retired: Option<(Retirement, String)>,
 }
 
 /// What a thread that prepares packages says.
@@ -354,6 +356,15 @@ impl Ferro {
         Ok(self.brew_index()?.search(query, &today(), limit)?)
     }
 
+    /// Why nothing is found under the exact name `query`: Homebrew disabled the package, or
+    /// the application, that has it. A search finds the rest all the same when this cannot
+    /// be read.
+    pub fn brew_refused(&self, query: &str, packages: bool, applications: bool) -> Option<String> {
+        let kinds = (packages, applications);
+        let index = self.brew_index().ok()?;
+        index.refused(query, kinds, &today()).ok()?
+    }
+
     pub fn brew_info(&self, name: &str) -> Result<BrewInfo, Error> {
         let index = self.brew_index()?;
         let formula = match index.resolve(name)? {
@@ -377,7 +388,9 @@ impl Ferro {
         let today = today();
         let refusal = plan::refusal(&formula, &Self::brew_system(&place, &index, &today)?);
         let closure = index.closure(std::slice::from_ref(&formula.name))?;
+        let retired = leaving::formula(&index, &formula, &today)?;
         Ok(BrewInfo {
+            retired: retired.map(|retired| (retired, made_on(&index))),
             installed: place.prefix.installed(&formula.name),
             refusal: refusal.map(|r| r.to_string()),
             closure: closure
@@ -455,7 +468,11 @@ impl Ferro {
     }
 
     /// Those that have a newer version, whether it can still be installed or not.
-    fn brew_behind(&self, index: &Index, disabled: bool) -> Result<Vec<BrewOutdated>, Error> {
+    pub(crate) fn brew_behind(
+        &self,
+        index: &Index,
+        disabled: bool,
+    ) -> Result<Vec<BrewOutdated>, Error> {
         let prefix = self.brew_place()?.prefix;
         let today = today();
         let mut outdated = Vec::new();
@@ -483,7 +500,42 @@ impl Ferro {
     /// What installing or upgrading `names` comes to. For an upgrade, no name means
     /// all that is outdated and not pinned.
     pub fn brew_plan(&self, names: &[String], mode: Mode) -> Result<Plan, Error> {
-        self.brew_plan_with(&self.brew_index()?, names, mode)
+        let index = self.brew_index()?;
+        let mut plan = self.brew_plan_with(&index, names, mode)?;
+        if mode == Mode::Upgrade {
+            self.brew_over(&index, &mut plan)?;
+        }
+        Ok(plan)
+    }
+
+    /// Says of those Homebrew disabled at the version they have that they stay there, and
+    /// why, rather than that they are up to date.
+    fn brew_over(&self, index: &Index, plan: &mut Plan) -> Result<(), Error> {
+        let today = today();
+        let mut over = Vec::new();
+        for (name, _) in &plan.already {
+            let formula = index.get(name)?;
+            if formula.is_some_and(|f| f.is_disabled(&today)) {
+                over.push(name.clone());
+            }
+        }
+        if over.is_empty() {
+            return Ok(());
+        }
+        let place = self.brew_place()?;
+        // What comes from another source, or a file, is another package.
+        over.retain(|name| {
+            let here = place.prefix.installed(name);
+            here.is_some_and(|here| plan::is_published(&here))
+        });
+        let held = Self::brew_system(&place, index, &today)?.held;
+        for name in over {
+            if let Some(why) = held.get(&name) {
+                plan.warnings.push(format!("{name} stays as it is: {why}"));
+                plan.over.push(name);
+            }
+        }
+        Ok(())
     }
 
     /// The same with this catalog, without any network.
@@ -1724,6 +1776,11 @@ fn commands(keg: &Path) -> Vec<String> {
     commands.sort();
     commands.dedup();
     commands
+}
+
+/// The day Homebrew made this catalog.
+pub(crate) fn made_on(index: &Index) -> String {
+    ferro_model::format_date(index.generated_at())
 }
 
 /// Today, as in the catalog of Homebrew (`2026-12-23`).

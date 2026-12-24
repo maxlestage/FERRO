@@ -12,6 +12,7 @@ pub mod fs;
 mod glob;
 pub mod index;
 pub mod jws;
+pub mod leaving;
 pub mod link;
 pub mod plan;
 pub mod pour;

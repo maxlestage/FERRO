@@ -12,7 +12,9 @@ use serde_json::{Map, Value};
 
 use crate::api::{self, Retired, decode, text, texts};
 use crate::steps::decoded;
-use crate::{BrewError, CaskLookup, Index, Prefix, survey, tag, valid_name, valid_version};
+use crate::{
+    BrewError, CaskLookup, Index, Prefix, leaving, survey, tag, valid_name, valid_version,
+};
 
 /// How a cask is downloaded, beyond its address.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -726,14 +728,7 @@ fn supported(cask: &CaskEntry, system: &CaskSystem<'_>) -> Result<(), String> {
     if let Some(disabled) = &cask.disabled
         && cask.is_disabled(system.today)
     {
-        let instead = disabled.replacement.as_ref();
-        let instead = instead.map(|r| format!("; use {r} instead"));
-        return Err(format!(
-            "Homebrew disabled it on {} because it {}{}",
-            disabled.date,
-            disabled.because,
-            instead.unwrap_or_default()
-        ));
+        return Err(leaving::refused(disabled));
     }
     Ok(())
 }

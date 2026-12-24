@@ -3,10 +3,11 @@
 //! `FERRO_BREW_CATALOGS=<directory of packages.<tag>.jws.json> cargo test -p ferro-brew
 //! --test whole -- --ignored --nocapture`
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
-use ferro_brew::{Catalog, Index, Tag, jws, version};
-use ferro_model::{Arch, Os, Platform};
+use ferro_brew::{Catalog, Index, Tag, jws, leaving, version};
+use ferro_model::{Arch, Os, Platform, RetiredState, format_date};
 use ferro_testkit::TempDir;
 
 #[test]
@@ -70,5 +71,54 @@ fn the_whole_catalog_is_usable() {
         }
         println!("{tag}: {whole} installable with everything they need; the largest: {largest:?}");
         assert!(whole > 8000);
+
+        told(&index, &catalog, &format_date(catalog.generated_at));
     }
+}
+
+/// Every deprecated or disabled formula and cask is told in a sentence, in words rather than
+/// in the keywords of Homebrew, and a search marks those that still install.
+fn told(index: &Index, catalog: &Catalog, today: &str) {
+    let formulas = catalog.formulas.iter().map(|formula| {
+        let retired = leaving::formula(index, formula, today).expect("a readable index");
+        (&formula.name, retired, formula.is_deprecated(today))
+    });
+    let casks = catalog.casks.iter().map(|cask| {
+        let retired = leaving::cask(index, cask, today).expect("a readable index");
+        (&cask.token, retired, cask.is_deprecated(today))
+    });
+    let mut marked = [BTreeSet::new(), BTreeSet::new()];
+    for (name, retired, deprecated) in formulas.chain(casks) {
+        let state = retired.as_ref().map(|r| r.state);
+        assert_eq!(
+            state == Some(RetiredState::Deprecated),
+            deprecated,
+            "{name}"
+        );
+        let Some(retired) = retired else { continue };
+        // One word alone would be a keyword.
+        assert!(retired.because.contains(' '), "{name}: {retired}");
+        assert_ne!(retired.replacement.as_ref(), Some(name), "{retired}");
+    }
+    let all = usize::MAX;
+    let hits = [
+        index.search("", today, all).expect("a readable index"),
+        index
+            .search_casks("", today, all)
+            .expect("a readable index"),
+    ];
+    for (marked, hits) in marked.iter_mut().zip(hits) {
+        marked.extend(
+            hits.into_iter()
+                .filter(|h| h.retired.is_some())
+                .map(|h| h.name),
+        );
+    }
+    let formulas = catalog.formulas.iter();
+    let formulas = formulas.filter(|f| f.is_deprecated(today) && f.bottle.is_some());
+    let formulas = formulas.filter(|f| !f.incompatible).map(|f| f.name.clone());
+    let casks = catalog.casks.iter();
+    let casks = casks.filter(|c| c.is_deprecated(today) && !c.incompatible);
+    let casks = casks.map(|c| c.token.clone());
+    assert_eq!(marked, [formulas.collect(), casks.collect()]);
 }

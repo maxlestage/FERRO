@@ -5,10 +5,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
+use ferro_model::Retirement;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
+use serde::de::DeserializeOwned;
 
 use crate::api::{BrewFormula, Catalog};
-use crate::{BrewError, CaskEntry, Tag};
+use crate::{BrewError, CaskEntry, Tag, leaving};
 
 /// Changes with the tables below, or with what a formula or a cask holds.
 const FORMAT: i64 = 5;
@@ -48,6 +50,8 @@ pub struct Hit {
     pub name: String,
     pub version: String,
     pub description: String,
+    /// Why it is on its way out, if it is.
+    pub retired: Option<Retirement>,
 }
 
 #[derive(Debug)]
@@ -69,12 +73,29 @@ fn escaped(query: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn hit(row: &Row<'_>) -> rusqlite::Result<Hit> {
-    Ok(Hit {
+/// A formula or a cask found, and all that is known about it.
+fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
+    let hit = Hit {
         name: row.get(0)?,
         version: row.get(1)?,
         description: row.get(2)?,
-    })
+        retired: None,
+    };
+    Ok((hit, row.get(3)?))
+}
+
+/// What was found, each with what `retired` says of it. What cannot be read again is
+/// found all the same: it is only not said to be on its way out.
+fn marked<T: DeserializeOwned>(
+    found: Vec<(Hit, String)>,
+    retired: impl Fn(&T) -> Result<Option<Retirement>, BrewError>,
+) -> Vec<Hit> {
+    let marked = found.into_iter().map(|(mut hit, data)| {
+        let read = serde_json::from_str(&data).ok();
+        hit.retired = read.and_then(|read| retired(&read).ok().flatten());
+        hit
+    });
+    marked.collect()
 }
 
 impl Index {
@@ -248,9 +269,10 @@ impl Index {
     pub fn search(&self, query: &str, today: &str, limit: usize) -> Result<Vec<Hit>, BrewError> {
         let query = query.trim().to_lowercase();
         let escaped = escaped(&query);
-        self.db
+        let found = self
+            .db
             .prepare_cached(
-                "SELECT name, version, description FROM formula
+                "SELECT name, version, description, data FROM formula
                  WHERE (disabled_on IS NULL OR disabled_on > ?3) AND usable
                    AND (name LIKE ?1 ESCAPE '\\' OR lower(description) LIKE ?1 ESCAPE '\\'
                         OR name IN (SELECT target FROM other_name
@@ -277,7 +299,44 @@ impl Index {
                     )?
                     .collect()
             })
-            .map_err(|e| failed(&e))
+            .map_err(|e| failed(&e))?;
+        Ok(marked(found, |f| leaving::formula(self, f, today)))
+    }
+
+    /// Why the formula, or the cask, of exactly this name is not offered: Homebrew disabled
+    /// it, by what day and for what reason. Nothing when the name is also that of one that is.
+    pub fn refused(
+        &self,
+        name: &str,
+        (formulas, casks): (bool, bool),
+        today: &str,
+    ) -> Result<Option<String>, BrewError> {
+        let name = name.trim().to_lowercase();
+        let mut refused = None;
+        if formulas
+            && let Lookup::Formula(formula) | Lookup::Renamed { formula, .. } =
+                self.resolve(&name)?
+        {
+            match formula.disabled.as_ref() {
+                Some(disabled) if formula.is_disabled(today) => {
+                    refused = (formula.name == name).then(|| leaving::refused(disabled));
+                }
+                _ => return Ok(None),
+            }
+        }
+        if casks
+            && let CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } =
+                self.resolve_cask(&name)?
+        {
+            match cask.disabled.as_ref() {
+                Some(disabled) if cask.is_disabled(today) => {
+                    let why = || (cask.token == name).then(|| leaving::refused(disabled));
+                    refused = refused.or_else(why);
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(refused)
     }
 
     /// The cask of exactly this name.
@@ -332,13 +391,19 @@ impl Index {
     /// The casks matching `query` in their token, their names or their description:
     /// tokens first. Those that are not for this system or that Homebrew disabled are
     /// left out.
-    pub fn search_casks(&self, query: &str, limit: usize) -> Result<Vec<Hit>, BrewError> {
+    pub fn search_casks(
+        &self,
+        query: &str,
+        today: &str,
+        limit: usize,
+    ) -> Result<Vec<Hit>, BrewError> {
         let query = query.trim().to_lowercase();
         let escaped = escaped(&query);
-        self.db
+        let found = self
+            .db
             .prepare_cached(
-                "SELECT token, version, description FROM cask
-                 WHERE (disabled_on IS NULL OR disabled_on > date('now')) AND usable
+                "SELECT token, version, description, data FROM cask
+                 WHERE (disabled_on IS NULL OR disabled_on > ?5) AND usable
                    AND (token LIKE ?1 ESCAPE '\\' OR lower(names) LIKE ?1 ESCAPE '\\'
                         OR lower(description) LIKE ?1 ESCAPE '\\')
                  ORDER BY CASE
@@ -357,13 +422,15 @@ impl Index {
                             format!("%{escaped}%"),
                             query,
                             format!("{escaped}%"),
-                            i64::try_from(limit).unwrap_or(i64::MAX)
+                            i64::try_from(limit).unwrap_or(i64::MAX),
+                            today
                         ],
                         hit,
                     )?
                     .collect()
             })
-            .map_err(|e| failed(&e))
+            .map_err(|e| failed(&e))?;
+        Ok(marked(found, |c| leaving::cask(self, c, today)))
     }
 
     /// The formulas that provide `command`.
@@ -606,7 +673,7 @@ mod tests {
         assert_eq!(index.resolve_cask("jq").unwrap(), CaskLookup::Unknown);
 
         let tokens = |query: &str| -> Vec<String> {
-            let hits = index.search_casks(query, 10).unwrap();
+            let hits = index.search_casks(query, "2026-12-23", 10).unwrap();
             hits.into_iter().map(|h| h.name).collect()
         };
         assert_eq!(tokens("VS Code"), ["visual-studio-code"]);

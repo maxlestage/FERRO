@@ -10,14 +10,14 @@ use ferro_brew::cask::{self, CaskEntry, CaskSystem};
 use ferro_brew::caskroom::{self, Context, Done, Order, Places, System as Machine};
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
-use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, pour};
+use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, leaving, pour};
 use ferro_cache::ArtifactCache;
 use ferro_downloader::{Answer, Ask};
 use ferro_installer::{Progress, Step};
-use ferro_model::{Arch, Os, TransactionStatus};
+use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_security::Sha256Hex;
 
-use crate::brew::{Place, home, today};
+use crate::brew::{Place, home, made_on, today};
 use crate::{Error, Ferro};
 
 /// What the user accepts, and wants, for casks.
@@ -105,6 +105,8 @@ pub struct CaskInfo {
     pub installed: Option<Cask>,
     /// Why it cannot be installed here.
     pub refusal: Option<String>,
+    /// Why it is on its way out, if it is, and the day of the catalog that says it.
+    pub retired: Option<(Retirement, String)>,
 }
 
 /// Where casks are installed, and for whom.
@@ -411,7 +413,7 @@ impl Ferro {
     }
 
     pub fn cask_search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, Error> {
-        Ok(self.brew_index()?.search_casks(query, limit)?)
+        Ok(self.brew_index()?.search_casks(query, &today(), limit)?)
     }
 
     fn cask_entry(index: &Index, name: &str) -> Result<CaskEntry, Error> {
@@ -436,7 +438,9 @@ impl Ferro {
         let cask = Self::cask_entry(&index, name)?;
         let cask = cask.localised(&languages(place.tag.is_linux()))?;
         let refusal = self.cask_system(&place, true, |system| Ok(cask::refusal(&cask, system)))?;
+        let retired = leaving::cask(&index, &cask, &today())?;
         Ok(CaskInfo {
+            retired: retired.map(|retired| (retired, made_on(&index))),
             installed: self.cask_installed(&cask.token)?,
             refusal: refusal.map(|error| error.to_string()),
             cask,
@@ -663,12 +667,11 @@ impl Ferro {
                     }));
                 }
             }
-            if cask.is_deprecated(&today()) {
-                let why = cask.deprecated.as_ref().or(cask.disabled.as_ref());
-                let because = why.map(|w| w.because.as_str()).unwrap_or_default();
+            if let Some(retired) = leaving::cask(index, &cask, &today())? {
                 plan.warnings.push(format!(
-                    "{} is on its way out of Homebrew: it {because}",
-                    cask.token
+                    "{} is on its way out of Homebrew: {}",
+                    cask.token,
+                    retired.tail()
                 ));
             }
             if !has_digest(&cask) {

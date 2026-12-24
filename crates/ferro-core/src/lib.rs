@@ -23,6 +23,7 @@ mod error;
 mod explain;
 mod followed;
 mod graph;
+mod health;
 mod impact;
 mod maintain;
 mod offline;
@@ -89,6 +90,7 @@ pub use ferro_brew as homebrew;
 pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
+pub use ferro_model::{ReplacementState, RetiredState, Retirement};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
 pub use ferro_registry::withdrawn::Request as WithdrawalRequest;
@@ -96,9 +98,8 @@ pub use ferro_registry::{
     Severity as WithdrawalSeverity, Verified, Withdrawal, Withdrew, manifest::out_of_place,
 };
 pub use followed::{Lost, Unfollowed};
-pub use graph::{
-    Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
-};
+pub use graph::{Graph, GraphPackage, Kind, Link, Needed, Shared, Source, Summary};
+pub use health::Leaving;
 pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, User};
 pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};

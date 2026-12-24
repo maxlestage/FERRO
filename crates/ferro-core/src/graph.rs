@@ -3,17 +3,17 @@
 //! trees of `ferro why`, what is shared, missing, in a circle, on its way out.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use ferro_brew::api::Retired;
 use ferro_brew::cask::CaskEntry;
 use ferro_brew::survey::Cask;
 use ferro_brew::{CaskLookup, Index, Installed, Lookup, Prefix, caskroom, plan, valid_name};
-use ferro_model::{Dependency, InstalledPackage, parse_version};
+use ferro_model::{Dependency, InstalledPackage, RetiredState, Retirement, parse_version};
 use serde::Serialize;
 
-use crate::brew::today;
+use crate::brew::{made_on, today};
+use crate::health::{self, gone};
 use crate::{Error, Ferro, Lost, Tree};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
@@ -29,57 +29,6 @@ pub enum Kind {
     Package,
     /// An application, a font or a command of a vendor (Homebrew).
     Cask,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RetiredState {
-    /// It still installs, but will not for long.
-    Deprecated,
-    /// It no longer installs.
-    Disabled,
-    /// Where it came from does not have it any more.
-    Gone,
-    /// Its registry withdrew it, and says why.
-    Withdrawn,
-}
-
-/// Why a package is on its way out, as published: FERRO guesses nothing.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
-pub struct Retirement {
-    pub state: RetiredState,
-    /// Since when (`2026-12-23`), if it is said.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub since: Option<String>,
-    /// The day it will no longer install, when it is only deprecated.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub disabled_on: Option<String>,
-    /// What follows "it".
-    pub because: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub replacement: Option<String>,
-}
-
-impl fmt::Display for Retirement {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.state {
-            RetiredState::Deprecated => "deprecated",
-            RetiredState::Disabled => "disabled",
-            RetiredState::Gone => "no longer published",
-            RetiredState::Withdrawn => "withdrawn",
-        })?;
-        if let Some(since) = &self.since {
-            write!(f, " since {since}")?;
-        }
-        write!(f, ": it {}", self.because)?;
-        if let Some(day) = &self.disabled_on {
-            write!(f, "; it will no longer install from {day}")?;
-        }
-        match &self.replacement {
-            Some(other) => write!(f, "; {other} replaces it"),
-            None => Ok(()),
-        }
-    }
 }
 
 /// A package of the graph.
@@ -996,10 +945,7 @@ pub(crate) fn homebrew(
         };
         packages.push(GraphPackage {
             version: Some(package.keg.version.clone()),
-            registry: match package.receipt.from_file() {
-                true => Some("file".to_owned()),
-                false => package.receipt.tap(),
-            },
+            registry: health::source(package),
             installed: true,
             explicit: in_use.receipt.on_request(),
             pinned: package.pinned.is_some(),
@@ -1011,10 +957,7 @@ pub(crate) fn homebrew(
         let id = format!("homebrew/cask/{}", cask.token);
         packages.push(GraphPackage {
             version: cask.version.clone(),
-            registry: match cask.from_file {
-                true => Some("file".to_owned()),
-                false => cask.tap.clone(),
-            },
+            registry: health::cask_source(cask),
             installed: true,
             explicit: cask.on_request,
             pinned: cask.pinned.is_some(),
@@ -1066,93 +1009,6 @@ fn linked(needs: &[(String, Needs)]) -> Vec<Link> {
     links
 }
 
-/// What Homebrew says of a package on its way out, on `today`.
-fn leaving(
-    deprecated: Option<Retired>,
-    disabled: Option<Retired>,
-    today: &str,
-) -> Option<Retirement> {
-    let began = |retired: &Retired| retired.date.as_str() <= today;
-    let day = |date: &String| Some(date.clone()).filter(|d| !d.is_empty());
-    let (state, since, why, disabled_on) = match (deprecated, disabled) {
-        (_, Some(why)) if began(&why) => (RetiredState::Disabled, day(&why.date), why, None),
-        (Some(why), disabled) => {
-            if !began(&why) {
-                return None;
-            }
-            let last = disabled.and_then(|d| day(&d.date));
-            (RetiredState::Deprecated, day(&why.date), why, last)
-        }
-        (None, Some(why)) => (RetiredState::Deprecated, None, why.clone(), day(&why.date)),
-        (None, None) => return None,
-    };
-    Some(Retirement {
-        state,
-        since,
-        disabled_on,
-        because: why.because,
-        replacement: why.replacement,
-    })
-}
-
-fn gone(because: String, replacement: Option<String>) -> Option<Retirement> {
-    Some(Retirement {
-        state: RetiredState::Gone,
-        since: None,
-        disabled_on: None,
-        because,
-        replacement,
-    })
-}
-
-/// What Homebrew's catalog says of the future of a package.
-fn retirement(
-    package: &GraphPackage,
-    index: &Index,
-    today: &str,
-) -> Result<Option<Retirement>, Error> {
-    let registry = package.registry.as_deref();
-    let ours = match package.kind {
-        Kind::Package => "homebrew/core",
-        Kind::Cask => "homebrew/cask",
-    };
-    // What comes from another source, or a file, is another package. When nothing says
-    // where it comes from, it is taken for Homebrew's, as for an upgrade; but not to be in
-    // its catalog proves nothing then.
-    if registry.is_some_and(|registry| registry != ours) {
-        return Ok(None);
-    }
-    let gone = |because: &str, replacement: Option<String>| {
-        let gone = gone(because.to_owned(), replacement);
-        gone.filter(|_| registry.is_some())
-    };
-    let unknown = || gone("is not in Homebrew's catalog any more", None);
-    Ok(match package.kind {
-        Kind::Package => match index.resolve(&package.name)? {
-            // An alias leads to another package.
-            Lookup::Formula(f) if f.name != package.name => None,
-            Lookup::Formula(f) | Lookup::Renamed { formula: f, .. } => {
-                leaving(f.deprecated, f.disabled, today)
-            }
-            Lookup::Cask(token) => gone(
-                "is an application for Homebrew now",
-                Some(format!("homebrew/cask/{token}")),
-            ),
-            Lookup::Unknown => unknown(),
-        },
-        Kind::Cask => match index.resolve_cask(&package.name)? {
-            CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
-                leaving(cask.deprecated, cask.disabled, today)
-            }
-            CaskLookup::Formula(name) => gone(
-                "is a package for Homebrew now",
-                Some(format!("homebrew/{name}")),
-            ),
-            CaskLookup::Unknown => unknown(),
-        },
-    })
-}
-
 impl Ferro {
     /// All that is installed and what needs what, without any network. A Homebrew
     /// FERRO does not take care of is left out, unless a package of `named` is its.
@@ -1187,6 +1043,7 @@ impl Ferro {
                         package.registry
                     ),
                     replacement: instead.map(|version| format!("{}@{version}", package.name)),
+                    replacement_state: None,
                 });
             }
         }
@@ -1197,10 +1054,9 @@ impl Ferro {
                 && let Some(found) = graph.packages.iter_mut().find(|p| p.id == lost.name)
             {
                 let registry = &lost.registry;
-                found.retired = gone(
-                    format!("has no formula FERRO can use in the registry `{registry}` any more"),
-                    None,
-                );
+                let because =
+                    format!("has no formula FERRO can use in the registry `{registry}` any more");
+                found.retired = Some(gone(because, None));
             }
         }
         let theirs = |name: &String| graph.package(name).is_none_or(|p| !p.installed);
@@ -1239,11 +1095,12 @@ impl Ferro {
         if let Some(index) = &index {
             let today = today();
             for package in homebrew.packages.iter_mut().filter(|p| p.installed) {
-                package.retired = retirement(package, index, &today)?;
+                let (source, name) = (package.registry.as_deref(), &package.name);
+                package.retired = health::retirement(index, source, package.kind, name, &today)?;
             }
         }
         let mut graph = graph.and(homebrew).marked(&unneeded);
-        graph.catalog = index.map(|index| ferro_model::format_date(index.generated_at()));
+        graph.catalog = index.as_ref().map(made_on);
         graph.passed_over = passed_over;
         Ok(graph)
     }
