@@ -475,7 +475,7 @@ pub const GUIDE: [(&str, &[&str]); 24] = [
     (
         "publish",
         &[
-            "ferro formula new tool --output my-registry/formulas/tool/tool.toml",
+            "ferro formula new tool --version 1.1.0 --output my-registry/formulas/tool/tool-1.1.0.toml",
             "ferro formula check my-registry --run",
             "ferro formula bump my-registry --run",
             "ferro tap sign my-registry --key signing.key",

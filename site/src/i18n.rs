@@ -603,7 +603,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Publish a registry",
-                "ferro formula new writes a formula to fill in. ferro formula check my-registry --run says whether the registry can be published: it downloads what each formula gives for the four platforms, checks its SHA-256, its commands and its processor, then installs it aside and runs its test commands, without a network, with nothing of yours in view, 60 seconds at most. ferro formula bump brings the directory to the latest versions and keeps the older ones; with --run it writes only what passes its tests. ferro tap sign signs the whole; ferro tap withdraw withdraws a version, with the reason and the one to take instead. Installing a package runs none of its test commands.",
+                "ferro formula new writes a formula to fill in; with the version in the name of its file, the older ones stay beside the new. ferro formula check my-registry --run says whether the registry can be published: it downloads what each formula gives for the four platforms, checks its SHA-256, its commands and its processor, then installs it aside and runs its test commands, without a network, with nothing of yours in view, 60 seconds at most. ferro formula bump brings the directory to the latest versions and keeps the older ones; with --run it writes only what passes its tests. ferro tap sign signs the whole, again after each change; ferro tap withdraw withdraws a version, with the reason and the one to take instead. Installing a package runs none of its test commands.",
             ),
             (
                 "Services",
@@ -1988,7 +1988,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Publier un registre",
-                "ferro formula new écrit une formule à compléter. ferro formula check mon-registre --run dit si le registre peut être publié : il télécharge ce que chaque formule donne pour les quatre plateformes, vérifie son SHA-256, ses commandes et son processeur, puis l'installe à part et lance ses commandes de test, sans réseau, sans rien voir de vos fichiers, 60 secondes au plus. ferro formula bump amène le dossier aux dernières versions et garde les anciennes ; avec --run, il n'écrit que ce qui passe ses tests. ferro tap sign signe l'ensemble ; ferro tap withdraw retire une version, avec la raison et celle à prendre à la place. Installer un paquet ne lance aucune de ses commandes de test.",
+                "ferro formula new écrit une formule à compléter ; avec la version dans le nom du fichier, les anciennes restent à côté de la nouvelle. ferro formula check mon-registre --run dit si le registre peut être publié : il télécharge ce que chaque formule donne pour les quatre plateformes, vérifie son SHA-256, ses commandes et son processeur, puis l'installe à part et lance ses commandes de test, sans réseau, sans rien voir de vos fichiers, 60 secondes au plus. ferro formula bump amène le dossier aux dernières versions et garde les anciennes ; avec --run, il n'écrit que ce qui passe ses tests. ferro tap sign signe l'ensemble, de nouveau après chaque changement ; ferro tap withdraw retire une version, avec la raison et celle à prendre à la place. Installer un paquet ne lance aucune de ses commandes de test.",
             ),
             (
                 "Services",
@@ -3381,7 +3381,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Publicar un registro",
-                "ferro formula new escribe una fórmula para completar. ferro formula check mi-registro --run dice si el registro se puede publicar: descarga lo que cada fórmula ofrece para las cuatro plataformas, comprueba su SHA-256, sus comandos y su procesador, y después la instala aparte y ejecuta sus comandos de prueba, sin red, sin ver nada tuyo, 60 segundos como máximo. ferro formula bump lleva la carpeta a las últimas versiones y conserva las anteriores; con --run solo escribe lo que supera sus pruebas. ferro tap sign firma el conjunto; ferro tap withdraw retira una versión, con el motivo y la que conviene tomar en su lugar. Instalar un paquete no ejecuta ninguno de sus comandos de prueba.",
+                "ferro formula new escribe una fórmula para completar; con la versión en el nombre del archivo, las anteriores quedan junto a la nueva. ferro formula check mi-registro --run dice si el registro se puede publicar: descarga lo que cada fórmula ofrece para las cuatro plataformas, comprueba su SHA-256, sus comandos y su procesador, y después la instala aparte y ejecuta sus comandos de prueba, sin red, sin ver nada tuyo, 60 segundos como máximo. ferro formula bump lleva la carpeta a las últimas versiones y conserva las anteriores; con --run solo escribe lo que supera sus pruebas. ferro tap sign firma el conjunto, de nuevo tras cada cambio; ferro tap withdraw retira una versión, con el motivo y la que conviene tomar en su lugar. Instalar un paquete no ejecuta ninguno de sus comandos de prueba.",
             ),
             (
                 "Servicios",
