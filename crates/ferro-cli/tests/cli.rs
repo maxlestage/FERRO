@@ -2049,6 +2049,73 @@ fn versions_side_by_side_from_the_command_line() {
     assert!(world.ok(&["versions", "tool"]).contains("not installed"));
 }
 
+/// What was withdrawn is not installed again: it is not advised where its files changed.
+#[test]
+fn a_withdrawn_version_is_not_advised_to_be_installed_again() {
+    let world = World::new();
+    for name in ["bad", "good"] {
+        world.publish(name, "1.0.0", &[]);
+        world.ok(&["install", name]);
+    }
+    let registry = world.home().join("registries/test");
+    let registry = registry.to_str().unwrap();
+    world.ok(&["tap", "withdraw", registry, "bad", "--reason", "it fails"]);
+    let damage = |name: &str| {
+        let file = format!("packages/{name}/1.0.0/bin/{name}");
+        let file = world.home().join(file);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(file, "#!/bin/sh\n").unwrap();
+    };
+    let said = |args: &[&str]| {
+        let output = world.ferro(args);
+        format!("{}{}", text(&output.stdout), text(&output.stderr))
+    };
+    let (again, withdrew) = ("ferro install --force", "registry `test` withdrew it on ");
+    damage("bad");
+    let verify = said(&["verify"]);
+    assert!(
+        verify.contains("Action: review recommended (`ferro quarantine"),
+        "{verify}"
+    );
+    assert!(
+        verify.contains(withdrew) && !verify.contains(again),
+        "{verify}"
+    );
+    let row = world.ferro(&["verify", "bad", "--json"]).stdout;
+    let row: Value = serde_json::from_slice(&row).unwrap();
+    assert_eq!(row["packages"][0]["withdrawn"], true);
+    world.ok(&["quarantine", "bad"]);
+    let doctor = said(&["doctor"]);
+    assert!(
+        doctor.contains("quarantine restore") && !doctor.contains(again),
+        "{doctor}"
+    );
+    let restored = said(&["quarantine", "restore", "bad"]);
+    assert!(
+        restored.contains("still not what was installed"),
+        "{restored}"
+    );
+    assert_eq!(restored.matches(withdrew).count(), 1, "{restored}");
+    assert!(!restored.contains(again), "{restored}");
+    std::fs::remove_file(world.home().join("bin/bad")).unwrap();
+    let conflict = said(&["conflict", "bad"]);
+    assert!(
+        conflict.contains("`ferro uninstall bad`") && !conflict.contains(again),
+        "{conflict}"
+    );
+
+    // The others are, as before.
+    damage("good");
+    assert!(said(&["verify"]).contains(again));
+    world.ok(&["quarantine", "good"]);
+    assert!(said(&["doctor"]).contains(again));
+    let restored = said(&["quarantine", "restore", "good"]);
+    assert!(
+        restored.contains("`ferro install --force good` installs it again"),
+        "{restored}"
+    );
+}
+
 /// A withdrawn version kept beside answers for a directory only when no other does, and it
 /// is said each time. No directory is made to ask for it.
 #[test]

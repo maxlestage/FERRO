@@ -120,6 +120,10 @@ impl Ferro {
         if let Ok(quarantined) = self.db.quarantined()
             && !quarantined.is_empty()
         {
+            let again = quarantined.iter().any(|q| {
+                let package = self.db.installed(&q.name).ok().flatten();
+                package.is_none_or(|package| self.withdrawal_of(&package).is_none())
+            });
             checks.push(
                 Check::new(
                     "quarantine",
@@ -133,7 +137,11 @@ impl Ferro {
                             .join(", ")
                     ),
                 )
-                .advising("`ferro quarantine inspect <package>`, then `ferro install --force <package>` or `ferro quarantine restore <package>`"),
+                // One that was withdrawn is not installed again.
+                .advising(match again {
+                    true => "`ferro quarantine inspect <package>`, then `ferro install --force <package>` or `ferro quarantine restore <package>`",
+                    false => "`ferro quarantine inspect <package>`, then `ferro quarantine restore <package>`",
+                }),
             );
         }
         if let Some(check) = self.check_disk() {

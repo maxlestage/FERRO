@@ -276,8 +276,14 @@ impl Ferro {
             warn(
                 &mut audit,
                 format!(
-                    "installed by FERRO 0.7 or older, without the digests of its files: `ferro install --force {}` makes it auditable",
-                    package.name
+                    "installed by FERRO 0.7 or older, without the digests of its files{}",
+                    match &withdrawn {
+                        Some(_) => String::new(),
+                        None => format!(
+                            ": `ferro install --force {}` makes it auditable",
+                            package.name
+                        ),
+                    }
                 ),
             );
         } else {

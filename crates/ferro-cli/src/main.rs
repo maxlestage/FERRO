@@ -817,11 +817,24 @@ fn own(
                             restored.files
                         ),
                     );
+                    let installed = ferro.installed(&restored.name)?;
+                    let withdrawn = installed.map(|p| ferro.withdrawn_here(&p)).transpose()?;
+                    let withdrawn = withdrawn.flatten();
                     if !check.intact() {
                         out.line(&format!(
-                            "warning: its files are still not what was installed: `ferro install --force {}` installs it again",
-                            restored.name
+                            "warning: its files are still not what was installed{}",
+                            match &withdrawn {
+                                // What to do is said next.
+                                Some(_) => String::new(),
+                                None => format!(
+                                    ": `ferro install --force {}` installs it again",
+                                    restored.name
+                                ),
+                            }
                         ));
+                    }
+                    if let Some(withdrawn) = withdrawn {
+                        out.warning(&withdrawn.line());
                     }
                 }
             }

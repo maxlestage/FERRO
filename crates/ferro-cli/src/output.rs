@@ -1236,9 +1236,15 @@ impl Output {
         }
         if report.modified > 0 {
             self.line("");
+            let mut modified = report.packages.iter().filter(|p| p.verdict == "modified");
+            // One that was withdrawn is told what to do with in its notes.
+            let again = match modified.any(|package| !package.withdrawn) {
+                true => ", `ferro install --force <package>` installs it again",
+                false => "",
+            };
             self.line(&self.paint(
                 BOLD,
-                "Action: review recommended (`ferro quarantine <package>` keeps it from running, `ferro install --force <package>` installs it again).",
+                &format!("Action: review recommended (`ferro quarantine <package>` keeps it from running{again})."),
             ));
         }
     }

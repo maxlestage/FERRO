@@ -38,6 +38,8 @@ pub struct PackageCheck {
     /// What deserves attention: trust, provenance, quarantine.
     pub notes: Vec<String>,
     pub quarantined: bool,
+    /// Its registry withdrew this version: it is not installed again (a note says it).
+    pub withdrawn: bool,
     pub provenance: Provenance,
 }
 
@@ -252,6 +254,7 @@ impl Ferro {
                 issues,
                 notes,
                 quarantined: quarantine.is_some(),
+                withdrawn: self.withdrawal_of(package).is_some(),
                 provenance: audit.provenance,
             });
         }

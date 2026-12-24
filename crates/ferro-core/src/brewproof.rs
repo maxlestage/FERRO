@@ -339,6 +339,7 @@ impl Ferro {
             issues,
             notes,
             quarantined: false,
+            withdrawn: false,
             provenance: Provenance {
                 registry: "homebrew".to_owned(),
                 signed_by: Some("homebrew-1".to_owned()),

@@ -111,7 +111,10 @@ impl Ferro {
                                     bin.display()
                                 ),
                             },
-                            fix: Some(format!("`ferro install --force {}`", package.name)),
+                            fix: Some(match self.withdrawn_package(package, false)? {
+                                Some(withdrawn) => withdrawn.remedy,
+                                None => format!("`ferro install --force {}`", package.name),
+                            }),
                         });
                     }
                 }
