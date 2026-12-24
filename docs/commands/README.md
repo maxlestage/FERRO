@@ -200,7 +200,6 @@ name, the oldest first; `--dependencies` adds the others.
 ```
 2022-04-26    mkcert 1.4.4
 2026-12-08    go 1.27.5 (the day of its file)
-not known     jq 1.8.2  (homebrew)
 not known     tool 1.8.1
 ```
 
@@ -209,14 +208,15 @@ project](#what-the-projects-say-of-themselves), as in the row `Last release` of 
 asked. It is `not known`:
 
 - for another version than the latest of the project, or one that the registry no longer has;
-- when the registry does not say what the projects of its packages answered;
-- for the packages of Homebrew, which publishes no day of release.
+- when the registry does not say what the projects of its packages answered.
 
-Applications are left out, and counted: no day is published for them. A day says when, not whether
-a project is looked after: a finished tool has no reason to change. FERRO calls nothing old, and no
-other command uses that day.
+The packages and applications of Homebrew are left out, and counted: it publishes no day of
+release. The day that the files of its packages carry is not a safe one: it is that of the source,
+before the corrections added to it, and some tools write the same one in everything they pack. A
+day says when, not whether a project is looked after: a finished tool has no reason to change. FERRO
+calls nothing old, and no other command uses that day.
 
-With `--json`, each package has `name`, `version`, `source` (its registry, or `homebrew`),
+With `--json`, each package has `name`, `version`, `source` (its registry),
 `released` and `by` (`release`, or `file` when the day is that of its file); both are `null` when the
 day is not known.
 

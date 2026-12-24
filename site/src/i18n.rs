@@ -1152,7 +1152,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.48",
-            "The day of what is installed: ferro list --released puts the packages in the order of the day their version was published, the oldest first. It says when, not whether a project is looked after: a finished tool has no reason to change. What is not known is said.",
+            "The day of what is installed: ferro list --released puts the packages in the order of the day their version was published, the oldest first. It says when, not whether a project is looked after: a finished tool has no reason to change. Homebrew publishes no such day: its packages are only counted.",
         ),
     ],
     faq: Head {
@@ -2566,7 +2566,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.48",
-            "Le jour de ce qui est installé : ferro list --released range les paquets selon le jour où leur version a été publiée, du plus ancien au plus récent. Il dit quand, pas si un projet est suivi : un outil terminé n'a aucune raison de changer. Ce qui n'est pas connu est dit.",
+            "Le jour de ce qui est installé : ferro list --released range les paquets selon le jour où leur version a été publiée, du plus ancien au plus récent. Il dit quand, pas si un projet est suivi : un outil terminé n'a aucune raison de changer. Homebrew ne publie pas ce jour : ses paquets sont seulement comptés.",
         ),
     ],
     faq: Head {
@@ -3970,7 +3970,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.48",
-            "El día de lo que está instalado: ferro list --released ordena los paquetes por el día en que se publicó su versión, del más antiguo al más reciente. Dice cuándo, no si un proyecto está atendido: una herramienta terminada no tiene por qué cambiar. Lo que no se sabe se dice.",
+            "El día de lo que está instalado: ferro list --released ordena los paquetes por el día en que se publicó su versión, del más antiguo al más reciente. Dice cuándo, no si un proyecto está atendido: una herramienta terminada no tiene por qué cambiar. Homebrew no publica ese día: sus paquetes solo se cuentan.",
         ),
     ],
     faq: Head {

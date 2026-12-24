@@ -230,50 +230,44 @@ fn nothing_to_date() {
     let expected = (Some(0), String::new(), none.to_owned());
     assert_eq!(world.ferro("list --released"), expected);
     assert_eq!(world.json("list --released --json"), json!([]));
-    // Not the same thing: here there are some, that nobody asked for.
-    world.keg("part", "1", json!({ "installed_on_request": false }));
-    let (_, out, err) = world.ferro("list --released");
-    let others = "No package was asked for by name: `--dependencies` shows the others.\n";
-    assert_eq!((out.as_str(), err.as_str()), ("", others));
-    std::fs::remove_dir_all(world.prefix().join("Cellar")).unwrap();
     world.cask("font-test");
     let (_, out, err) = world.ferro("list --released");
-    let left = "1 application(s) left out: no day is published for them.\n";
+    let left = "1 package(s) of Homebrew left out: it publishes no day of release.\n";
     assert_eq!((out.as_str(), err.as_str()), ("", left));
 }
 
 #[test]
-fn the_packages_of_homebrew_are_in_the_same_list() {
+fn only_what_another_package_needs() {
+    let world = World::new();
+    world.publish("needed", "3.0.0", &[]);
+    world.publish("asked", "1.0.0", &["needed"]);
+    for args in ["install asked", "uninstall asked"] {
+        let (code, out, err) = world.ferro(args);
+        assert_eq!(code, Some(0), "{args}: {out}{err}");
+    }
+    let (_, out, err) = world.ferro("list --released");
+    let others = "No package was asked for by name: `--dependencies` shows the others.\n";
+    assert_eq!((out.as_str(), err.as_str()), ("", others));
+}
+
+#[test]
+fn the_packages_of_homebrew_are_only_counted() {
     let world = world();
+    let before = world.ferro("list --released").1;
     world.keg("jq", "1.7.1_2", json!({}));
     world.keg("oniguruma", "6.9", json!({ "installed_on_request": false }));
     world.cask("font-test");
     let (code, out, err) = world.ferro("list --released");
-    assert_eq!(code, Some(0));
-    assert!(out.starts_with("2019-07-13    old 1.0.0\n"), "{out}");
-    let last = "not known     behind 1.0.0\n\
-                not known     jq 1.7.1_2  (homebrew)\n\
-                not known     silent 1.0.0\n";
-    assert!(out.ends_with(last), "{out}");
-    let left = "1 application(s) left out: no day is published for them.\n";
+    assert_eq!((code, out), (Some(0), before));
+    let left = "3 package(s) of Homebrew left out: it publishes no day of release.\n";
     assert_eq!(err, format!("{KNOWN}{left}"));
     let rows = world.json("list --released --json");
-    let rows = rows.as_array().unwrap();
-    assert!(
-        rows.contains(&row("jq", "1.7.1_2", "homebrew", None)),
-        "{rows:?}"
-    );
-    assert_eq!(rows.len(), 6);
-    let all = world.json("list --released --dependencies --json");
-    assert_eq!(all.as_array().unwrap().len(), 8);
+    assert_eq!(rows.as_array().unwrap().len(), 5);
 
     // FERRO does not take care of Homebrew's packages.
-    let alone = world
-        .command("list --released")
-        .env("FERRO_HOMEBREW", "0")
-        .output();
-    let alone = String::from_utf8(alone.unwrap().stdout).unwrap();
-    assert!(!alone.contains("homebrew") && alone.contains("old"));
+    let mut alone = world.command("list --released");
+    let (_, _, err) = said(alone.env("FERRO_HOMEBREW", "0"));
+    assert_eq!(err, KNOWN);
 }
 
 /// A withdrawn version is to be left, whatever its day, which its registry does not know any

@@ -9,12 +9,12 @@ use serde::Serialize;
 use crate::bumphealth::same_version;
 use crate::{Error, Ferro};
 
-/// An installed package, and the day of its version.
+/// A package that FERRO installed from a registry, and the day of its version.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Released {
     pub name: String,
     pub version: String,
-    /// The registry it comes from, or `homebrew`.
+    /// The registry it comes from.
     pub source: String,
     /// `None` when it is not known.
     pub released: Option<String>,
@@ -28,8 +28,8 @@ pub struct ReleasedList {
     pub packages: Vec<Released>,
     /// How many are left out, that only others need.
     pub dependencies: usize,
-    /// How many applications of Homebrew there are: no day is published for them.
-    pub applications: usize,
+    /// How many packages and applications are of Homebrew, which publishes no day of release.
+    pub homebrew: usize,
 }
 
 impl Ferro {
@@ -53,21 +53,7 @@ impl Ferro {
         }
         if self.brew_adopted()? {
             let prefix = self.brew_place()?.prefix;
-            list.applications = Self::casks_in(&prefix).len();
-            for package in prefix.all() {
-                if !package.receipt.on_request() && !dependencies {
-                    list.dependencies += 1;
-                    continue;
-                }
-                // Homebrew publishes no day of release.
-                list.packages.push(Released {
-                    name: package.keg.name,
-                    version: package.keg.version,
-                    source: "homebrew".to_owned(),
-                    released: None,
-                    by: None,
-                });
-            }
+            list.homebrew = prefix.all().len() + Self::casks_in(&prefix).len();
         }
         list.packages.sort_by(|a, b| {
             let of = |p: &Released| (p.released.is_none(), p.released.clone());

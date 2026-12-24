@@ -949,14 +949,11 @@ impl Output {
             if package.by == Some("file") {
                 line.push_str(FILE_DAY);
             }
-            if package.source == "homebrew" {
-                line.push_str("  (homebrew)");
-            }
             self.line(&line);
         }
         if list.packages.is_empty() && list.dependencies > 0 {
             self.hint("No package was asked for by name: `--dependencies` shows the others.");
-        } else if list.packages.is_empty() && list.applications == 0 {
+        } else if list.packages.is_empty() && list.homebrew == 0 {
             self.hint(NONE_YET);
         }
         if list.packages.iter().any(|p| p.released.is_some()) {
@@ -964,10 +961,10 @@ impl Output {
                 "A day says when, not whether a project is looked after: a finished tool has no reason to change.",
             );
         }
-        if list.applications > 0 {
+        if list.homebrew > 0 {
             self.hint(&format!(
-                "{} application(s) left out: no day is published for them.",
-                list.applications
+                "{} package(s) of Homebrew left out: it publishes no day of release.",
+                list.homebrew
             ));
         }
     }
