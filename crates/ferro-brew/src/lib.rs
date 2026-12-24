@@ -28,6 +28,7 @@ pub mod steps;
 pub mod store;
 pub mod survey;
 pub mod tag;
+pub mod tapversion;
 pub mod unfinished;
 pub mod version;
 pub mod written;

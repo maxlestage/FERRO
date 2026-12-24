@@ -25,6 +25,9 @@ its own installer. Nothing that FERRO does on a user's machine needs Rythme.
 The tests need no network: packages are made up, built in memory and served by a
 local HTTP server (`ferro-testkit`), malicious archives included.
 
+What FERRO reads in a formula or a cask of another tap is shown, as JSON, by
+`cargo run -p ferro-brew --example tap-version -- FILE…`.
+
 The CI runs the tests on the four supported platforms (macOS Apple Silicon and
 Intel, Linux x86_64 and ARM64), then installs and runs the official packages with
 the freshly built binary, and audits the dependencies with cargo-deny

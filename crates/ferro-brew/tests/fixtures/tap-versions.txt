@@ -1,0 +1,386 @@
+Formulas and casks made up here, in the forms that those of the taps have, and in some that
+nobody has. Each begins after `===`, and after `---` comes what is read in it, in JSON:
+`unknown` when no version can be told without running the file.
+
+=== a version for every system, as goreleaser writes it
+# typed: false
+# This file was generated.
+class Tool < Formula
+  desc "Does \"what\" it does; version \"9.9\""
+  homepage "https://example.com/"
+  version "1.2.3"
+  license "MIT"
+
+  on_macos do
+    if Hardware::CPU.intel?
+      url "https://example.com/tool/v1.2.3/tool_Darwin_x86_64.tar.gz"
+      sha256 "00"
+
+      def install
+        bin.install "tool" if true
+        version = "4.4.4"
+      end
+    end
+    on_arm do
+      url "https://example.com/#{version}/tool_Darwin_arm64.tar.gz"
+      define_method(:install) do
+        bin.install "tool"
+      end
+    end
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/tool --version")
+  end
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== what is about something else: a source, the development version, the tests
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz"
+  version "1.2.4"
+  revision 2
+  version_scheme 1
+
+  livecheck do
+    url "https://example.com/tool-7.0.tar.gz"
+    regex(/href=.*?tool[._-]v?(\d+(?:\.\d+)+)["' >]/i)
+    version "7.0"
+  end
+
+  head do
+    url "https://example.com/tool.git", branch: "main"
+    version "8.0"
+  end
+
+  bottle do
+    rebuild 3
+    revision 4
+    sha256 cellar: :any, arm64_tahoe: "00"
+  end
+
+  resource "more" do
+    url "https://example.com/more-9.0.tar.gz"
+    version "9.0"
+    livecheck do
+      version "9.1"
+    end
+  end
+
+  patch :DATA
+
+  def install
+    if build.head?
+      version "10.0"
+    end
+    system "make", "install"
+  end
+
+  def caveats = <<~EOS
+    version "11.0"
+    end
+  EOS
+
+  service do
+    run [opt_bin/"tool"]
+    version "12.0"
+  end
+end
+
+__END__
+class Tool < Formula
+  version "13.0"
+--- {"kind":"formula","name":"Tool","version":"1.2.4","revision":2,"version_scheme":1,"auto_updates":false}
+
+=== every branch gives the same
+class Tool < Formula
+  if OS.mac?
+    version "1.2.3"
+    url "https://example.com/mac.tar.gz"
+  elsif OS.linux? && Hardware::CPU.arm?
+    version "1.2.3"
+    url "https://example.com/arm.tar.gz"
+  else
+    url "https://example.com/intel.tar.gz"
+    version("1.2.3")
+  end
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== two branches, two versions
+class Tool < Formula
+  on_arm do
+    version "1.2.3"
+    url "https://example.com/arm.tar.gz"
+  end
+  on_intel do
+    version "1.2.2"
+    url "https://example.com/intel.tar.gz"
+  end
+end
+--- {"unknown":"its version is not the same for every system"}
+
+=== one branch says it, the other lets Homebrew find it
+class Tool < Formula
+  on_arm do
+    version "1.2.3"
+    url "https://example.com/arm.tar.gz"
+  end
+  on_intel do
+    url "https://example.com/intel.tar.gz"
+  end
+end
+--- {"unknown":"its version is computed, line 7 of its file"}
+
+=== a version for one system only, after an address for all
+class Tool < Formula
+  url "https://github.com/acme/tool/releases/download/v1.2.3/tool"
+  version "1.2.4" if OS.mac?
+end
+--- {"unknown":"its version is not the same for every system"}
+
+=== a revision for one system only
+class Tool < Formula
+  version "1.2.3"
+  on_linux do
+    revision 1
+  end
+end
+--- {"unknown":"its version is not the same for every system"}
+
+=== a computed version
+class Tool < Formula
+  NUMBER = "1.2.3"
+  version NUMBER
+  url "https://example.com/#{NUMBER}.tar.gz"
+end
+--- {"unknown":"its version is computed, line 3 of its file"}
+
+=== a version with something computed in it
+class Tool < Formula
+  version "1.2.#{1 + 2}"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== a version that something is done to
+class Tool < Formula
+  version "v1.2.3"
+    .delete_prefix("v")
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== a version in a loop
+class Tool < Formula
+  { "1.2.3" => "arm" }.each do |number, arch|
+    version number
+  end
+end
+--- {"unknown":"its version is computed, line 3 of its file"}
+
+=== a block in braces, that nobody writes
+class Tool < Formula
+  version "1.2.3"
+  on_linux { version "1.2.4" }
+end
+--- {"unknown":"its version is computed, line 3 of its file"}
+
+=== the tag of a repository
+class Tool < Formula
+  url "https://github.com/acme/tool.git",
+      tag:      "v1.2.3",
+      revision: "0123456789012345678901234567890123456789"
+  revision 1
+  head "https://github.com/acme/tool.git"
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":1,"version_scheme":0,"auto_updates":false}
+
+=== a release of GitHub, the version in its tag
+class GitTool < Formula
+  stable do
+    url "https://github.com/acme/tool/releases/download/v1.2.3/tool-x86_64.tar.gz"
+  end
+end
+--- {"kind":"formula","name":"GitTool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the sources of a tag, and a file with its version
+class Tool < Formula
+  if OS.mac?
+    url "https://github.com/acme/tool/archive/refs/tags/v1.2.3.tar.gz"
+  else
+    url "https://example.com/macos-x86_64-1.2.3.tgz"
+  end
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== an address that can be read in several ways
+class Tool < Formula
+  url "https://example.com/tool-1.2-3.4.tar.gz"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== a tag that is not only a version
+class Tool < Formula
+  url "https://github.com/acme/tool/releases/download/v1.2.3-beta/tool-1.2.3.tar.gz", tag: "x"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== only a development version
+class Tool < Formula
+  head "https://github.com/acme/tool.git", branch: "main"
+end
+--- {"unknown":"it only has a development version"}
+
+=== nothing of a version
+class Tool < Formula
+  desc "Nothing"
+end
+--- {"unknown":"its file does not say its version"}
+
+=== a class before the formula, and Ruby of every kind in it
+require "json"
+
+=begin
+class Tool < Formula
+  version "0.1"
+=end
+
+module Acme
+  class Strategy < CurlDownloadStrategy
+    PATTERN = %r{version "0\.2"}i
+    def fetch(timeout: nil, **options)
+      x = if timeout then 1 else 2 end
+      y = x / 2; z = "#{x > 1 ? "a#{'}'}b" : 'c"'}"
+      while x < 3 do x += 1 end
+      until x.zero? do
+        x -= 1
+      end
+      %w[class end do].each { |word| puts word unless word.end_with?("d") }
+      case y
+      when 1 then "end"
+      end
+      begin
+        super
+      rescue ErrorDuringExecution => e
+        odie <<~ONE + <<-'TWO'
+          version "0.3" #{e}
+        ONE
+          end
+        TWO
+      ensure
+        puts [?", ?'], :end, :"a b", $!, @end, `true`
+      end
+    end
+    def version = "0.4"
+    def self.end; end
+    def name=(name)
+      @name = name.class
+    end
+  end
+end
+
+class Tool < Formula
+  version "1.2.3" # version "1.2.4"
+  # version "1.2.5"
+  depends_on "a" => :build if OS.mac?
+  depends_on "b",
+
+             # version "1.2.6"
+
+             if: true
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a class made from one of the tap
+require_relative "../lib/base"
+
+class Tool < Base
+  version "1.2.3"
+end
+--- {"unknown":"its file is neither a formula nor a cask in the usual form"}
+
+=== two formulas
+class Tool < Formula
+  version "1.2.3"
+end
+class Other < Formula
+  version "1.2.3"
+end
+--- {"unknown":"its file has several of them"}
+
+=== a block that never ends
+class Tool < Formula
+  version "1.2.3"
+  on_macos do
+    url "https://example.com/tool"
+end
+--- {"unknown":"line 5 of its file is not in the usual form"}
+
+=== a text that never ends
+class Tool < Formula
+  version "1.2.3"
+  desc "Nothing
+end
+--- {"unknown":"line 3 of its file is not in the usual form"}
+
+=== a version that would move the cursor
+class Tool < Formula
+  version "1.2.3[2J"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== an application
+cask "tool-app" do
+  arch arm: "arm64", intel: "x64"
+
+  version "1.2.3,456"
+  sha256 arm:   "00",
+         intel: "01"
+
+  url "https://example.com/#{version.csv.first}/Tool-#{arch}-#{version.csv.second}.dmg",
+      verified: "example.com/"
+  name "Tool"
+
+  livecheck do
+    url "https://example.com/latest"
+    strategy :header_match do |headers|
+      version "2.0"
+      headers["location"][%r{/v?(\d+)}i, 1]
+    end
+  end
+
+  auto_updates true
+  depends_on macos: ">= :ventura"
+
+  app "Tool.app"
+
+  postflight do
+    version "3.0"
+  end
+
+  zap trash: "~/Library/Tool"
+end
+--- {"kind":"cask","name":"tool-app","version":"1.2.3,456","revision":0,"version_scheme":0,"auto_updates":true}
+
+=== an application with a version by processor
+cask "tool-app" do
+  on_arm do
+    version "1.2.3"
+  end
+  on_intel do
+    version "1.2.0"
+  end
+  url "https://example.com/Tool-1.2.3.zip"
+end
+--- {"unknown":"its version is not the same for every system"}
+
+=== an application whose vendor gives no version
+cask "tool-app" do
+  version :latest
+  sha256 :no_check
+  url "https://example.com/Tool.dmg"
+end
+--- {"kind":"cask","name":"tool-app","version":"latest","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== neither
+puts "hello"
+--- {"unknown":"its file is neither a formula nor a cask in the usual form"}
