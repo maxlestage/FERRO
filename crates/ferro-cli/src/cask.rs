@@ -422,9 +422,13 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
 
 /// `command` is only for packages: says so when `name` is an application.
 pub fn only_packages(ferro: &Ferro, name: &str, command: &str) -> Result<(), Error> {
+    let (name, said) = match name.strip_prefix("homebrew/cask/") {
+        Some(name) => (name, true),
+        None => (name, false),
+    };
     if valid_name(name)
         && ferro.brew_adopted()?
-        && ferro.brew_installed(name)?.is_none()
+        && (said || ferro.brew_installed(name)?.is_none())
         && ferro.cask_installed(name)?.is_some()
     {
         return Err(BrewError::Refused(format!(

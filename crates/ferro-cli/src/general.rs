@@ -115,7 +115,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let own = (!nothing && (packages.is_empty() || !none)).then_some(own);
             // What cannot be done is said before anything is.
             if own.is_some() && !theirs.is_empty() {
-                ferro.brew_plan(&theirs, Mode::Upgrade)?;
+                let kind = BrewKind::default();
+                let (packages, _) = cask::split_installed(ferro, &theirs, &kind)?;
+                if !packages.is_empty() {
+                    ferro.brew_plan(&packages, Mode::Upgrade)?;
+                }
             }
             let dry_run = *dry_run || cli.explain;
             out.then(match theirs.is_empty() {
@@ -166,7 +170,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 yes,
             });
             if own.is_some() {
-                ferro.brew_removal(&theirs, *force)?;
+                let (packages, _) = cask::split_installed(ferro, &theirs, &BrewKind::default())?;
+                ferro.brew_removal(&packages, *force)?;
             }
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 let command = BrewCommand::Uninstall {
@@ -417,7 +422,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             Ok(Some(ExitCode::SUCCESS))
         }
         Command::Versions { package } => {
-            let Some(package) = installed(ferro, package)? else {
+            let package = match only(ferro, package, "versions")? {
+                Some(name) => ferro.brew_installed(&name)?,
+                None => None,
+            };
+            let Some(package) = package else {
                 return Ok(None);
             };
             if out.json {
@@ -505,22 +514,18 @@ fn owns(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
     {
         return Ok(None);
     }
+    // The application, even beside a package of the same name.
+    if text.starts_with("homebrew/cask/") {
+        return Ok(Some(text.to_owned()));
+    }
     if let Some(name) = ferro.brew_owns(text)? {
         return Ok(Some(name));
     }
     // An application of Homebrew, unless FERRO has a package of this name.
     let free = ferro.versions(text)?.0.is_none() && ferro.brew_adopted()?;
     let cask = text.strip_prefix("homebrew/").unwrap_or(text);
-    let cask = cask.strip_prefix("cask/").unwrap_or(cask);
     let there = free && valid_name(cask) && ferro.cask_installed(cask)?.is_some();
     Ok(there.then(|| cask.to_owned()))
-}
-
-fn installed(ferro: &Ferro, text: &str) -> Result<Option<Installed>, Error> {
-    match ferro.brew_owns(text)? {
-        Some(name) => ferro.brew_installed(&name),
-        None => Ok(None),
-    }
 }
 
 /// Like [`Ferro::brew_owns`], for a command that applications do not have.
