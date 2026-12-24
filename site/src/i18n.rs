@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 47],
+    pub history_list: [(&'static str, &'static str); 48],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -627,7 +627,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "In the terminal",
-                "ferro ui is an interactive interface: installed packages, available ones and services, with a filter, install, upgrade, uninstall and services in a few keys. ferro completions writes the completion script for bash, zsh, fish, elvish or PowerShell. Every command takes --json for scripts, -q to say less and -v to say what it does.",
+                "ferro ui is an interactive interface: what can be updated, what is installed, a search and the services, with the packages of Homebrew beside those of FERRO. A few keys install, update and uninstall; what will change is shown before, with the same command to type. ferro completions writes the completion script for bash, zsh, fish, elvish or PowerShell. Every command takes --json for scripts, -q to say less and -v to say what it does.",
             ),
             (
                 "Write a formula",
@@ -820,7 +820,7 @@ pub const EN: Texts = Texts {
         "Cargo, Make, CMake, Meson, isolated",
         "SHA-256, Ed25519, audit, trust policies",
         "Export, import, diff and sync an environment",
-        "ferro ui: packages, upgrades and services",
+        "ferro ui: updates, packages, search and services",
     ],
     roadmap_title: "The last phases",
     roadmap: [
@@ -1157,6 +1157,10 @@ pub const EN: Texts = Texts {
         (
             "0.49",
             "Ctrl+C stops an installation cleanly: the package being put in place is finished, the others are not begun, what was downloaded serves again, and FERRO says what is done and what is not. Downloads that run together each say where they are. ferro ui no longer keeps other commands from installing. For the applications of Homebrew, every command run as the administrator is shown first.",
+        ),
+        (
+            "0.50",
+            "ferro ui starts with what can be updated, and has the packages and applications of Homebrew beside those of FERRO. Before any change it shows the plan: what is installed, replaced or removed, every warning, and the same command for the terminal; what was shown is what is done. Downloads are followed as they come, Esc stops between two packages, and the end says what was done and what was not. What needs the administrator is not done there: the command to type is given.",
         ),
     ],
     faq: Head {
@@ -2033,7 +2037,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Dans le terminal",
-                "ferro ui est une interface interactive : paquets installés, disponibles et services, avec un filtre, installer, mettre à niveau, désinstaller et les services en quelques touches. ferro completions écrit le script de complétion pour bash, zsh, fish, elvish ou PowerShell. Chaque commande accepte --json pour les scripts, -q pour en dire moins et -v pour dire ce qu'elle fait.",
+                "ferro ui est une interface interactive : ce qui peut être mis à jour, ce qui est installé, une recherche et les services, avec les paquets de Homebrew à côté de ceux de FERRO. Quelques touches installent, mettent à jour et désinstallent ; ce qui va changer est montré avant, avec la même commande à taper. ferro completions écrit le script de complétion pour bash, zsh, fish, elvish ou PowerShell. Chaque commande accepte --json pour les scripts, -q pour en dire moins et -v pour dire ce qu'elle fait.",
             ),
             (
                 "Écrire une formule",
@@ -2229,7 +2233,7 @@ pub const FR: Texts = Texts {
         "Cargo, Make, CMake, Meson, isolés",
         "SHA-256, Ed25519, audit, politiques de confiance",
         "Exporter, importer, comparer et synchroniser un environnement",
-        "ferro ui : paquets, mises à niveau et services",
+        "ferro ui : mises à jour, paquets, recherche et services",
     ],
     roadmap_title: "Les dernières phases",
     roadmap: [
@@ -2575,6 +2579,10 @@ pub const FR: Texts = Texts {
         (
             "0.49",
             "Ctrl+C arrête proprement une installation : le paquet en cours de mise en place est terminé, les autres ne sont pas commencés, ce qui est téléchargé sert encore, et FERRO dit ce qui est fait et ce qui ne l'est pas. Les téléchargements menés ensemble disent chacun où ils en sont. ferro ui n'empêche plus les autres commandes d'installer. Pour les applications de Homebrew, chaque commande lancée en administrateur est d'abord montrée.",
+        ),
+        (
+            "0.50",
+            "ferro ui commence par ce qui peut être mis à jour, et montre les paquets et les applications de Homebrew à côté de ceux de FERRO. Avant tout changement, il montre ce qui va être installé, remplacé ou enlevé, chaque avertissement et la même commande pour le terminal ; ce qui a été montré est ce qui est fait. Les téléchargements se suivent pendant qu'ils arrivent, Échap arrête entre deux paquets, et la fin dit ce qui est fait et ce qui ne l'est pas. Ce qui demande l'administrateur n'y est pas fait : la commande à taper est donnée.",
         ),
     ],
     faq: Head {
@@ -3447,7 +3455,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "En la terminal",
-                "ferro ui es una interfaz interactiva: paquetes instalados, disponibles y servicios, con un filtro, instalar, actualizar, desinstalar y los servicios en pocas teclas. ferro completions escribe el autocompletado de bash, zsh, fish, elvish o PowerShell. Cada comando acepta --json para los scripts, -q para decir menos y -v para decir lo que hace.",
+                "ferro ui es una interfaz interactiva: lo que se puede actualizar, lo que está instalado, una búsqueda y los servicios, con los paquetes de Homebrew junto a los de FERRO. Unas pocas teclas instalan, actualizan y desinstalan; lo que va a cambiar se muestra antes, con la misma orden para escribir. ferro completions escribe el autocompletado de bash, zsh, fish, elvish o PowerShell. Cada comando acepta --json para los scripts, -q para decir menos y -v para decir lo que hace.",
             ),
             (
                 "Escribir una fórmula",
@@ -3640,7 +3648,7 @@ pub const ES: Texts = Texts {
         "Cargo, Make, CMake, Meson, aislados",
         "SHA-256, Ed25519, auditoría, políticas de confianza",
         "Exportar, importar, comparar y sincronizar un entorno",
-        "ferro ui: paquetes, actualizaciones y servicios",
+        "ferro ui: actualizaciones, paquetes, búsqueda y servicios",
     ],
     roadmap_title: "Las últimas fases",
     roadmap: [
@@ -3983,6 +3991,10 @@ pub const ES: Texts = Texts {
         (
             "0.49",
             "Ctrl+C detiene una instalación con limpieza: el paquete que se está colocando se termina, los demás no se empiezan, lo descargado vuelve a servir, y FERRO dice qué está hecho y qué no. Las descargas simultáneas dicen cada una por dónde van. ferro ui ya no impide que otras órdenes instalen. Para las aplicaciones de Homebrew, cada orden ejecutada como administrador se muestra antes.",
+        ),
+        (
+            "0.50",
+            "ferro ui empieza por lo que se puede actualizar, y muestra los paquetes y las aplicaciones de Homebrew junto a los de FERRO. Antes de cualquier cambio muestra qué se instala, se sustituye o se quita, cada advertencia y la misma orden para la terminal; lo que se mostró es lo que se hace. Las descargas se siguen mientras llegan, Esc detiene entre dos paquetes, y el final dice qué se hizo y qué no. Lo que necesita al administrador no se hace ahí: se da la orden que hay que escribir.",
         ),
     ],
     faq: Head {
