@@ -303,11 +303,11 @@ fn nothing(app: &App) -> &'static str {
         View::Find if app.is_searching() => "Looking…",
         View::Find => "No package matches.",
         _ if !app.filter.is_empty() => "Nothing matches.",
-        View::Updates if !lists.complete => "Looking for newer versions…",
-        View::Updates if lists.unknown.is_some() => "No other update is known.",
-        View::Updates => "Everything is up to date.",
-        View::Installed => "No package is installed: see Find.",
         View::Services => "No installed package has a service.",
+        _ if lists.installed.is_empty() => "No package is installed: see Find.",
+        _ if !lists.complete => "Looking for newer versions…",
+        _ if lists.unknown.is_some() => "No other update is known.",
+        _ => "Everything is up to date.",
     }
 }
 

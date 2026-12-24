@@ -158,6 +158,8 @@ pub struct Work {
     last: Option<(String, Step)>,
     waiting: bool,
     stopping: bool,
+    /// What the engine warned of meanwhile: what is left to do by hand, for one.
+    warned: Vec<String>,
 }
 
 impl Work {
@@ -172,6 +174,7 @@ impl Work {
             last: None,
             waiting: false,
             stopping: false,
+            warned: Vec::new(),
         }
     }
 
@@ -205,6 +208,11 @@ impl Work {
             Some(known) => (known.1, known.2) = (received, total),
             None => self.coming.push((package, received, total)),
         }
+    }
+
+    /// What was warned of, to be read at the end.
+    fn said(self) -> Vec<Said> {
+        self.warned.into_iter().map(Said::Warning).collect()
     }
 
     /// What it is at: a line, then one for each of the others that are coming.
@@ -487,9 +495,9 @@ impl App {
             }
             Tell::Trouble(trouble) => {
                 self.planning = None;
-                self.work = None;
                 self.message = None;
-                let (title, body) = texts::trouble(&trouble);
+                let (title, mut body) = texts::trouble(&trouble);
+                body.extend(self.work.take().into_iter().flat_map(Work::said));
                 self.dialog = Some(Dialog::told(title, body));
                 self.out();
             }
@@ -522,6 +530,11 @@ impl App {
             }
             Tell::End(end) => self.ended(&end),
             Tell::Warning(text) => {
+                if let Some(work) = &mut self.work
+                    && !work.warned.contains(&text)
+                {
+                    work.warned.push(text.clone());
+                }
                 if !self.warnings.contains(&text) {
                     self.warnings.push(text);
                 }
@@ -540,15 +553,18 @@ impl App {
 
     fn ended(&mut self, end: &End) {
         self.planning = None;
-        let worked = self.work.take().is_some();
         let sentence = texts::ended(end);
-        let (body, more) = texts::report(end);
-        if worked {
+        let (mut body, more) = texts::report(end);
+        let mut warned = false;
+        if let Some(work) = self.work.take() {
+            warned = !work.warned.is_empty();
+            body.splice(..0, work.said());
             self.look();
             self.last = Some((sentence.clone(), body.clone()));
         }
         self.message = Some(sentence.clone());
-        if more {
+        // `w` reads the warnings, but not once this is left.
+        if more || (warned && self.leaving) {
             self.dialog = Some(Dialog::told(sentence, body));
         }
         self.out();
@@ -858,7 +874,10 @@ impl App {
             body.push(Said::Strong(sentence.clone()));
             body.extend(more.iter().cloned());
         }
-        body.extend(self.warnings.iter().cloned().map(Said::Warning));
+        // Those of the last work are said already.
+        let warnings = self.warnings.iter().cloned().map(Said::Warning);
+        let others: Vec<Said> = warnings.filter(|said| !body.contains(said)).collect();
+        body.extend(others);
         if body.is_empty() {
             self.message = Some("Nothing was done, and there is no warning.".to_owned());
             return;
