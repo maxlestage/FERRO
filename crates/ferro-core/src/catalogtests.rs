@@ -205,6 +205,63 @@ fn a_catalog_published_by_the_ci_is_used_from_then_on() {
     assert!(ferro.update(None).unwrap().is_empty());
 }
 
+/// What the projects say travels with the catalog, and never keeps it from being used.
+#[test]
+fn a_catalog_says_when_the_projects_released_their_latest_version() {
+    let site = Site::new();
+    let mut ferro = site.ferro();
+    let formula = |text: &str| ferro_formula::parse(text, "official").unwrap();
+    let (_, text) = jq("1.90.0");
+    let repository = formula(&text).package.repository.unwrap();
+    let said = |text: String| {
+        let mut published = catalog(40_101, "1.90.0");
+        let file = ferro_registry::projects::PLACE.to_owned();
+        published.files.push((file, text));
+        published
+    };
+    let line = format!(
+        "{} = {{ repository = \"{repository}\", latest = \"1.91.0\", released = \"2026-12-20\" }}\n",
+        name()
+    );
+    let file = format!("schema = 1\nchecked = \"2026-12-28\"\n[packages]\n{line}");
+    site.publish("dl", &said(file));
+    let report = site.update(&mut ferro);
+    assert!(report.notes.is_empty(), "{report:?}");
+    let target = crate::Target::parse(&name()).unwrap();
+    let release = ferro.info(&target).unwrap().release.unwrap();
+    assert_eq!(
+        (release.version.as_str(), release.on.as_str()),
+        ("1.91.0", "2026-12-20")
+    );
+    assert_eq!(release.checked, "2026-12-28");
+    assert_eq!(release.registry_has.as_deref(), Some("1.90.0"));
+    let projects = |ferro: &Ferro| ferro.tap_info(OFFICIAL_REGISTRY).unwrap().projects;
+    let known = crate::TapProjects::Known {
+        checked: "2026-12-28".to_owned(),
+        packages: 1,
+    };
+    assert_eq!(projects(&ferro), Some(known));
+
+    // One of a later FERRO: every formula is there, and only `tap info` speaks of it.
+    let mut later = said("schema = 2\n".to_owned());
+    later.version = 40_201;
+    site.publish("dl", &later);
+    let report = site.update(&mut ferro);
+    assert!(report.notes.is_empty() && report.formulas == Some(1));
+    assert!(ferro.official().unreadable.is_empty());
+    assert_eq!(ferro.info(&target).unwrap().release, None);
+    assert!(ferro.registries().warnings().is_empty());
+    assert!(matches!(
+        projects(&ferro),
+        Some(crate::TapProjects::Unreadable { problem }) if problem.contains("schema 2")
+    ));
+
+    // A catalog without it says nothing.
+    site.publish("dl", &catalog(40_301, "1.90.0"));
+    site.update(&mut ferro);
+    assert_eq!(projects(&ferro), None);
+}
+
 /// A version of FERRO's own registry, embedded or not, withdrawn between two versions of
 /// FERRO.
 #[test]

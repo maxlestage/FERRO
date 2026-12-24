@@ -272,8 +272,7 @@ fn what_is_installed_keeps_working_and_is_told() {
     assert_eq!(plan.withdrawn, [world.told()]);
     ferro.cleanup(true, false).unwrap();
     ferro.autoremove().unwrap();
-    let command = std::process::Command::new(world.paths().bin().join("tool"));
-    let output = { command }.output().unwrap();
+    let output = ferro_testkit::output(&world.paths().bin().join("tool"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1.1.0"));
 }
 

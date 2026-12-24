@@ -226,7 +226,7 @@ fn delegation_context(name: &str) -> String {
 }
 
 /// The package of a `formulas/<package>/…` path.
-fn package_of(path: &str) -> &str {
+pub(crate) fn package_of(path: &str) -> &str {
     path.split('/').nth(1).unwrap_or("")
 }
 

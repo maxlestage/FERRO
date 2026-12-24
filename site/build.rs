@@ -5,19 +5,19 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+#[path = "formulas.rs"]
+mod formulas;
+
 fn main() {
     let formulas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../registry/official/formulas");
     println!("cargo:rerun-if-changed={}", formulas.display());
-    let mut files: Vec<_> = std::fs::read_dir(&formulas)
-        .map(|dir| dir.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    files.sort();
+    println!("cargo:rerun-if-changed=formulas.rs");
     let mut entries = Vec::new();
     // What the home page shows of a formula: that of Go, or, the day it is withdrawn, the
     // first one that does not name the site no page names (tests/site.rs).
     let mut example = formulas.join("go/go.toml");
     let mut withdrawn = Vec::new();
-    for package in files {
+    for package in formulas::packages_of(&formulas) {
         let mut tomls: Vec<_> = std::fs::read_dir(&package)
             .map(|dir| {
                 dir.flatten()

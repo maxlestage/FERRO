@@ -5,9 +5,10 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, Left, Official, Outdated, Plan,
-    Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo,
-    TapUpdate, Unfollowed, Verified, WithdrawnPackage,
+    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, LastRelease, Left, Official,
+    Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
+    SignatureStatus, Status, Step, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
+    WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -199,6 +200,16 @@ impl Output {
         self.note(&format!("{} {name:<12} {detail}", self.paint(GREEN, "✓")));
     }
 
+    /// `! what is to be looked at`, in a report.
+    pub fn attention(&self, text: &str) {
+        self.line(&format!("{} {text}", self.paint(YELLOW, "!")));
+    }
+
+    /// `· what is not known`, in a report.
+    pub fn unknown(&self, text: &str) {
+        self.line(&format!("{} {text}", self.paint(DIM, "·")));
+    }
+
     /// `✓ what holds`, in a report.
     pub fn passed(&self, text: &str) {
         self.line(&format!("{} {text}", self.paint(GREEN, "✓")));
@@ -322,6 +333,16 @@ impl Output {
             answer.trim().to_lowercase().as_str(),
             "y" | "yes" | "o" | "oui" | "s" | "si" | "sí"
         )
+    }
+
+    /// Whether a change is accepted: by `yes`, or by the answer to `question`. When it is not,
+    /// it is said on standard error, where a script that has nobody to ask finds why.
+    pub fn agreed(&self, yes: bool, question: &str) -> bool {
+        let agreed = yes || self.ask(question);
+        if !agreed {
+            complain!("Nothing was changed (`--yes` accepts).");
+        }
+        agreed
     }
 
     /// `over`: some of Homebrew's get nothing newer any more, which is told after.
@@ -666,6 +687,19 @@ impl Output {
                 format!("{} {}", withdrawal.name, crate::withdrawn::row(withdrawal)),
             );
         }
+        match &info.projects {
+            Some(TapProjects::Known { checked, packages }) => row(
+                "Projects:",
+                match packages {
+                    1 => format!("looked at on {checked} (1 package)"),
+                    _ => format!("looked at on {checked} ({packages} packages)"),
+                },
+            ),
+            Some(TapProjects::Unreadable { problem }) => {
+                row("Projects:", format!("cannot be read: {problem}"));
+            }
+            None => {}
+        }
         for warning in &info.warnings {
             row("Unusable:", warning.replace('\n', " "));
         }
@@ -913,7 +947,39 @@ impl Output {
             self.line(line.trim_end());
         }
         if packages.is_empty() {
-            self.hint("No package is installed yet: try `ferro install ripgrep`.");
+            self.hint(NONE_YET);
+        }
+    }
+
+    /// The day of each package: a line for each, then what a day says and does not say.
+    pub fn released(&self, list: &ReleasedList) {
+        for package in &list.packages {
+            let day = package.released.as_deref().unwrap_or("not known");
+            let mut line = format!("{day:<10}    {} {}", package.name, package.version);
+            if package.by == Some("file") {
+                line.push_str(FILE_DAY);
+            }
+            self.line(&line);
+        }
+        if list.packages.is_empty() && list.dependencies > 0 {
+            self.hint("No package was asked for by name: `--dependencies` shows the others.");
+        } else if list.packages.is_empty() && list.homebrew == 0 {
+            self.hint(NONE_YET);
+        }
+        if list.packages.iter().any(|p| p.released.is_some()) {
+            self.hint(
+                "A day says when, not whether a project is looked after: a finished tool has no reason to change.",
+            );
+        } else if !list.packages.is_empty() {
+            self.hint(
+                "No day is known: a registry has only that of the latest release of a project, once it asked for it.",
+            );
+        }
+        if list.homebrew > 0 {
+            self.hint(&format!(
+                "{} package(s) of Homebrew left out: it publishes no day of release.",
+                list.homebrew
+            ));
         }
     }
 
@@ -981,6 +1047,9 @@ impl Output {
                 None => "not installed".to_owned(),
             },
         );
+        if let Some(release) = &info.release {
+            row("Last release:", last_release(release));
+        }
         for withdrawal in &info.withdrawn {
             let installed = info.installed.as_ref();
             let here = installed.is_some_and(|package| {
@@ -1628,7 +1697,7 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
 
 /// The result of `ferro info`, for `--json`.
 pub fn info_json(info: &Info) -> serde_json::Value {
-    json!({
+    let mut value = json!({
         "formula": info.formula,
         "registry": info.registry,
         "platform": info.platform,
@@ -1636,8 +1705,35 @@ pub fn info_json(info: &Info) -> serde_json::Value {
         "installed": info.installed,
         "withdrawn": info.withdrawn,
         "unfollowed": info.unfollowed,
-    })
+    });
+    if let Some(release) = &info.release {
+        value["release"] = json!(release);
+    }
+    value
 }
+
+/// The latest release of a project: who says so, and when, as it may have another since.
+fn last_release(release: &LastRelease) -> String {
+    let mut text = format!("{} on {}", release.version, release.on);
+    if release.by == "file" {
+        text.push_str(FILE_DAY);
+    }
+    let which = release.which.map(|which| format!("{which} "));
+    let which = which.unwrap_or_default();
+    text.push_str(&format!(
+        ", the latest {which}of {} on {}",
+        release.from, release.checked
+    ));
+    if let Some(version) = &release.registry_has {
+        text.push_str(&format!("; the registry has {version}"));
+    }
+    text
+}
+
+/// After a day that is not that of a release.
+const FILE_DAY: &str = " (the day of its file)";
+
+const NONE_YET: &str = "No package is installed yet: try `ferro install ripgrep`.";
 
 /// When there is no newer version, and there will be none for some.
 pub const NOTHING_NEWER: &str = "Nothing to upgrade.";

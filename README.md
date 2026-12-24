@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.46.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.48.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
@@ -61,7 +61,7 @@ Installing ripgrep...
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Follows the directory** | `ferro use go@1.26` chooses the version of a package for a directory (written to its `ferro.toml`) and installs it if needed; with the shell hook (`ferro activate`, one line), the commands follow as you change directory, with nothing between the shell and the command; `ferro exec` runs a command with them anywhere |
 | **Switches** | `profile save` and `profile use`: environments saved under a name, or the `Ferrofile.toml` of a project, made current in one command; several versions of a package side by side (`install --side-by-side`, `switch`) |
-| **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version; `outdated` also names what is on its way out of Homebrew (deprecated, disabled or no longer published), why, until when and what replaces it, and `search`, `info` and `install` say so before you install it ([in detail](docs/commands/README.md#when-a-package-is-on-its-way-out)); `self update` for FERRO itself, signed by its CI |
+| **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version; `outdated` also names what is on its way out of Homebrew (deprecated, disabled or no longer published), why, until when and what replaces it, and `search`, `info` and `install` say so before you install it ([in detail](docs/commands/README.md#when-a-package-is-on-its-way-out)); [`list --released`](docs/commands/README.md#ferro-list) puts what is installed in the order of its day of release; `self update` for FERRO itself, signed by its CI |
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them, and the official catalog too, signed by the CI |
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files; a cache bounded in size (`cache.max_size_mb`) that keeps what reinstalling and rolling back need |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
@@ -82,7 +82,7 @@ Installing ripgrep...
 | **Speaks JSON** | `--json` on every command; `completions` for bash, zsh, fish, elvish and PowerShell |
 | **Has an interface** | `ui`: installed and available packages, upgrades and services, in the terminal |
 | **Runs services** | `services start`, `stop`, `list`: packages in the background, through systemd (Linux) or launchd (macOS), for the user |
-| **Helps write formulas** | `formula new`, `formula digest`; `formula check --run` says whether a registry can be published: files, SHA-256, commands and processor checked for the four platforms, test commands run isolated; `formula bump` brings a whole directory up to date; `tap withdraw` withdraws a broken or dangerous version, and tells those who have it what to run |
+| **Helps write formulas** | `formula new`, `formula digest`; `formula check --run` says whether a registry can be published: files, SHA-256, commands and processor checked for the four platforms, test commands run isolated; `formula bump` brings a whole directory up to date, and with `--health` asks each project for its latest release, and whether it is archived or gone; `tap withdraw` withdraws a broken or dangerous version, and tells those who have it what to run |
 
 Platforms: macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
 

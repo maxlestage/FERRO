@@ -14,6 +14,7 @@ use ferro_security::printable;
 
 pub mod catalog;
 pub mod manifest;
+pub mod projects;
 pub mod rules;
 pub mod withdrawn;
 
@@ -21,6 +22,7 @@ pub use catalog::{Catalog, CatalogError, Unreadable};
 pub use manifest::{
     DELEGATIONS, Delegation, KeySet, MANIFEST, SIGNATURE, TrustError, Verified, VerifiedDelegation,
 };
+pub use projects::{Project, Projects};
 pub use withdrawn::{Severity, Withdrawal, Withdrew};
 
 include!(concat!(env!("OUT_DIR"), "/official.rs"));
@@ -152,6 +154,9 @@ pub struct RegistrySet {
     /// What registries that are not there any more had withdrawn: it is about what came
     /// from them, and has nothing to do with the others.
     removed: Vec<(String, Withdrawal)>,
+    /// What each says of the projects of its packages: the text of the file, read when it is
+    /// asked for, or why there is none to read.
+    projects: Vec<(String, Result<String, String>)>,
 }
 
 impl RegistrySet {
@@ -183,6 +188,7 @@ impl RegistrySet {
             }],
             warnings,
             withdrawn: of_registry(OFFICIAL_REGISTRY, withdrawals),
+            projects: official_projects(None, OFFICIAL_PROJECTS),
             ..RegistrySet::default()
         }
     }
@@ -198,6 +204,7 @@ impl RegistrySet {
             published: Some(catalog.header.clone()),
             unreadable,
             withdrawn: of_registry(OFFICIAL_REGISTRY, withdrawals),
+            projects: official_projects(Some(catalog), OFFICIAL_PROJECTS),
             ..RegistrySet::default()
         }
     }
@@ -318,6 +325,9 @@ impl RegistrySet {
                 Some(registry) => registry.formulas.extend(read.formulas),
                 None => {
                     set.withdrawn.extend(of_registry(&name, read.withdrawals));
+                    let projects = projects::text_of(&path);
+                    set.projects
+                        .extend(projects.map(|text| (name.clone(), text)));
                     set.registries.push(Registry {
                         name,
                         formulas: read.formulas,
@@ -447,6 +457,13 @@ impl RegistrySet {
             told: by.1.told(by.0),
             others,
         }
+    }
+
+    /// What `registry` says of the projects of its packages, or why it cannot be read;
+    /// `None`: it says nothing, or is not used.
+    pub fn projects(&self, registry: &str) -> Option<Result<Projects, String>> {
+        let (_, text) = self.projects.iter().find(|(name, _)| name == registry)?;
+        Some(text.clone().and_then(|text| Projects::read(&text)))
     }
 
     /// Formulas that were left out, and why.
@@ -662,6 +679,20 @@ fn in_a_package(path: &str, extension: &str) -> bool {
 fn clean(warnings: impl IntoIterator<Item = String>) -> Vec<String> {
     let warnings = warnings.into_iter();
     warnings.map(|warning| printable(&warning, 2_000)).collect()
+}
+
+/// What the official registry says of the projects: that of the `catalog` in use, never
+/// completed with what is `embedded`, which may be older than what it leaves out.
+fn official_projects(
+    catalog: Option<&Catalog>,
+    embedded: &str,
+) -> Vec<(String, Result<String, String>)> {
+    let text = match catalog {
+        Some(catalog) => catalog.projects().map(projects::text_in),
+        None => (!embedded.is_empty()).then(|| Ok(embedded.to_owned())),
+    };
+    let named = text.map(|text| (OFFICIAL_REGISTRY.to_owned(), text));
+    named.into_iter().collect()
 }
 
 fn of_registry(name: &str, withdrawals: Vec<Withdrawal>) -> Vec<(String, Withdrawal)> {
@@ -993,6 +1024,95 @@ bin = ["{name}"]
         assert!(from(&official, &["evil"]).is_err());
         assert!(from("libtool", &["evil"]).is_err());
         assert!(from("libtool", &[]).is_err());
+    }
+
+    /// What a file says of a package of [`write_formula`], which has no repository.
+    fn with_projects(root: &Path, registry: &str, name: &str) {
+        let formulas = root.join(registry).join("formulas");
+        let file = formulas.join(format!("{name}/{name}-1.0.0.toml"));
+        let text = std::fs::read_to_string(&file).unwrap().replace(
+            "description",
+            &format!("repository = \"https://github.com/{registry}/{name}\"\ndescription"),
+        );
+        std::fs::write(&file, text).unwrap();
+        let text = format!(
+            "schema = 1\nchecked = \"2026-12-28\"\n[packages]\n{name} = {{ repository = \"https://github.com/{registry}/{name}\", latest = \"1.4.0\", released = \"2026-12-20\" }}\n"
+        );
+        std::fs::write(formulas.join("PROJECTS.health"), text).unwrap();
+    }
+
+    #[test]
+    fn each_registry_speaks_of_the_projects_of_its_own_packages() {
+        let dir = TempDir::new("projects");
+        for registry in ["acme", "other", "zeta"] {
+            write_formula(dir.path(), registry, "tool", "1.0.0");
+        }
+        with_projects(dir.path(), "acme", "tool");
+        let damaged = dir.path().join("other/formulas/PROJECTS.health");
+        std::fs::write(&damaged, "schema = 7\n").unwrap();
+        // One that adds to the official one says nothing of it.
+        write_formula(dir.path(), OFFICIAL_REGISTRY, "mine", "1.0.0");
+        with_projects(dir.path(), OFFICIAL_REGISTRY, "mine");
+        let set = RegistrySet::load(dir.path());
+        let of = |registry: &str| {
+            let mut formulas = set.formulas();
+            let (_, formula) = formulas.find(|(name, _)| *name == registry).unwrap();
+            let projects = set.projects("acme").unwrap().unwrap();
+            projects.of(formula).cloned()
+        };
+        assert_eq!(of("acme").unwrap().release.unwrap().version, "1.4.0");
+        assert_eq!(of("other"), None);
+        assert!(set.projects("zeta").is_none());
+        let official = set.projects(OFFICIAL_REGISTRY);
+        assert_eq!(official, RegistrySet::official().projects("official"));
+        // Unreadable, it keeps nobody from the formulas, and no command warns of it.
+        let problem = set.projects("other").unwrap().unwrap_err();
+        assert!(problem.contains("schema 7 needs a newer ferro"));
+        assert!(set.find(&spec("other/tool")).is_ok() && set.warnings().is_empty());
+
+        // A registry that is not used says nothing.
+        let trust = Trust {
+            require_signatures: true,
+            ..Trust::default()
+        };
+        let set = RegistrySet::load_trusted(dir.path(), &trust);
+        assert!(set.projects("acme").is_none());
+    }
+
+    #[test]
+    fn what_is_embedded_of_the_projects_is_never_mixed_with_a_catalog() {
+        let header = "kind = \"ferro-catalog\"\nschema = 1\nversion = 7\ncreated = \"2026-12-23\"\nexpires = \"2027-02-06\"\n";
+        let catalog = |projects: Option<&[u8]>| {
+            let mut files = vec![
+                ("catalog.toml".to_owned(), header.as_bytes().to_vec()),
+                ("formulas/a/a.toml".to_owned(), Vec::new()),
+            ];
+            files.extend(projects.map(|text| (projects::PLACE.to_owned(), text.to_vec())));
+            Catalog::read(files).unwrap()
+        };
+        let said = |catalog: Option<&Catalog>| {
+            let mut said = official_projects(catalog, "embedded").into_iter();
+            said.next().map(|(registry, text)| {
+                assert_eq!(registry, OFFICIAL_REGISTRY);
+                text
+            })
+        };
+        assert_eq!(said(None), Some(Ok("embedded".to_owned())));
+        assert_eq!(said(Some(&catalog(None))), None);
+        let theirs = said(Some(&catalog(Some(b"theirs"))));
+        assert_eq!(theirs, Some(Ok("theirs".to_owned())));
+        assert!(said(Some(&catalog(Some(&[0xff])))).unwrap().is_err());
+        assert!(official_projects(None, "").is_empty());
+    }
+
+    /// The CI writes it: it is there or not.
+    #[test]
+    fn what_the_official_registry_says_of_the_projects_is_embedded_and_can_be_read() {
+        let there = std::fs::read_to_string(official().join(projects::PLACE));
+        assert_eq!(OFFICIAL_PROJECTS, there.unwrap_or_default());
+        let read = RegistrySet::official().projects(OFFICIAL_REGISTRY);
+        assert_eq!(read.is_some(), !OFFICIAL_PROJECTS.is_empty());
+        assert!(read.is_none_or(|read| read.is_ok()));
     }
 
     /// Those who write a registry choose the names of its files too.

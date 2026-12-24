@@ -135,9 +135,7 @@ bin = [{}]
     }
 
     fn run(&self, command: &str) -> String {
-        let output = std::process::Command::new(self.paths.bin().join(command))
-            .output()
-            .unwrap_or_else(|e| panic!("{command}: {e}"));
+        let output = ferro_testkit::output(&self.paths.bin().join(command));
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 

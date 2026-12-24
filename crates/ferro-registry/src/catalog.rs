@@ -1,6 +1,6 @@
 //! The official catalog as it is published between two versions of FERRO: an archive
 //! signed by FERRO's CI, which holds `catalog.toml` and `formulas/<package>/*.toml`, with the
-//! versions [withdrawn](crate::withdrawn).
+//! versions [withdrawn](crate::withdrawn) and what the [projects](crate::projects) say.
 //! Whether it can be trusted is not decided here: this reads what a trusted one says.
 //!
 //! It may come from a later FERRO. Its header ignores what it does not know, and says
@@ -59,6 +59,8 @@ pub struct Catalog {
     packages: BTreeMap<String, Vec<(String, Vec<u8>)>>,
     /// The withdrawals: package, file, content.
     withdrawn: Vec<(String, String, Vec<u8>)>,
+    /// What it says of the [projects](crate::projects) of its packages.
+    projects: Option<Vec<u8>>,
 }
 
 /// A formula, or a withdrawal, of the published catalog that this FERRO cannot read.
@@ -77,11 +79,13 @@ impl Catalog {
         let mut header = None;
         let mut packages: BTreeMap<String, Vec<_>> = BTreeMap::new();
         let mut withdrawn = Vec::new();
+        let mut projects = None;
         for (name, content) in files {
             let name = name.strip_prefix("./").unwrap_or(&name);
             let parts: Vec<&str> = name.split('/').collect();
             match parts.as_slice() {
                 [HEADER] => header = Some(content),
+                _ if name == crate::projects::PLACE => projects = Some(content),
                 ["formulas", package, file] if file.ends_with(".toml") => {
                     let formulas = packages.entry((*package).to_owned()).or_default();
                     formulas.push(((*file).to_owned(), content));
@@ -123,7 +127,13 @@ impl Catalog {
             header,
             packages,
             withdrawn,
+            projects,
         })
+    }
+
+    /// The file about the projects of its packages, as it is.
+    pub(crate) fn projects(&self) -> Option<&[u8]> {
+        self.projects.as_deref()
     }
 
     /// Its formulas, what it withdraws, and what this FERRO cannot read. A package none of
@@ -303,6 +313,8 @@ mod tests {
             ("formulas/new/new.toml".to_owned(), b"schema = 3".to_vec()),
             ("formulas/jq/1.7.0.later".to_owned(), b"?".to_vec()),
             ("later/file".to_owned(), vec![0xff]),
+            // What is only to be known keeps nobody from the formulas.
+            ("formulas/PROJECTS.health".to_owned(), vec![0xff, 0xfe]),
         ];
         files.push(("./formulas/xh/xh.toml".to_owned(), vec![0xff]));
         let mut all = vec![header(&format!("{DATES}later = true\n"))];

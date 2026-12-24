@@ -8,14 +8,14 @@ understood, tested and replaced on its own.
 | Crate | Responsibility |
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes. No decision of its own |
-| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock; which installed packages are on their way out (`health`) |
+| `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock; which installed packages are on their way out (`health`); what the projects of a registry say of themselves (`bumphealth`), and the day of what is installed (`released`) |
 | `ferro-brew` | The packages of Homebrew: its signed catalog, its prefix (receipts, links, versions kept), paths rewritten in programs (ELF, Mach-O), the steps after an installation, services, Brewfiles, a Homebrew found, put aside and put back; what its catalog deprecates or disables, and the state of what replaces it (`leaving`) |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records, why a package is on its way out (`retired`) |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-project` | The versions a directory asks for: `ferro.toml` found from a directory upward, read and written; which installed version answers; the commands to put on the `PATH`; what the shell hook says. Files and links only: no database, no registry |
 | `ferro-db` | The local state in SQLite, with schema migrations |
 | `ferro-formula` | Reading and validating formulas (FFM) |
-| `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read; the versions they withdrew |
+| `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read; the versions they withdrew; what the projects of their packages say (`PROJECTS.health`) |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
 | `ferro-tui` | `ferro ui`: the interactive interface (ratatui), its state apart from the terminal |

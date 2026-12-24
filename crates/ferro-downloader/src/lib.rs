@@ -14,7 +14,7 @@ use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
 use reqwest::StatusCode;
 use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_TYPE,
-    ETAG, IF_NONE_MATCH, RANGE,
+    ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -65,7 +65,7 @@ pub struct Downloaded {
 }
 
 /// What to ask for, and how, when an address alone is not enough.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Ask<'a> {
     /// The kind of document wanted (`Accept`).
     pub accept: Option<&'a str>,
@@ -78,6 +78,23 @@ pub struct Ask<'a> {
     pub headers: &'a [(&'a str, String)],
     /// The most bytes the file may have: no more is written, and it is refused.
     pub limit: Option<usize>,
+    /// Who asks (`Authorization: Bearer`). It is for the host of this address: it does not
+    /// follow a redirection to another one, and is never logged.
+    pub token: Option<&'a str>,
+}
+
+impl std::fmt::Debug for Ask<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Without what is in the token: that there is one is enough.
+        f.debug_struct("Ask")
+            .field("accept", &self.accept)
+            .field("etag", &self.etag)
+            .field("gzip", &self.gzip)
+            .field("headers", &self.headers)
+            .field("limit", &self.limit)
+            .field("token", &self.token.map(|_| "…"))
+            .finish()
+    }
 }
 
 /// The answer to an [`Ask`].
@@ -177,6 +194,19 @@ impl Downloader {
     /// `releases/latest` leads to the page of the latest release). Nothing is
     /// downloaded: only the headers of the answer are read.
     pub fn resolve(&self, url: &str) -> Result<String, DownloadError> {
+        Ok(self.head(url)?.url().to_string())
+    }
+
+    /// When the file at `url` was changed last, as its server says it (`Last-Modified`).
+    /// Nothing is downloaded.
+    pub fn modified(&self, url: &str) -> Result<Option<String>, DownloadError> {
+        let answer = self.head(url)?;
+        let date = answer.headers().get(LAST_MODIFIED);
+        Ok(date.and_then(|date| Some(date.to_str().ok()?.to_owned())))
+    }
+
+    /// The headers of what `url` leads to.
+    fn head(&self, url: &str) -> Result<reqwest::Response, DownloadError> {
         check_url(url)?;
         self.runtime.block_on(async {
             let response = self.client.head(url).send().await.map_err(|e| {
@@ -201,7 +231,7 @@ impl Downloader {
                     status: response.status().as_u16(),
                 });
             }
-            Ok(response.url().to_string())
+            Ok(response)
         })
     }
 
@@ -358,6 +388,9 @@ impl Downloader {
         }
         for (name, value) in ask.headers {
             request = request.header(*name, value);
+        }
+        if let Some(token) = ask.token {
+            request = request.bearer_auth(token);
         }
         let mut response = request.send().await.map_err(network)?;
         let status = response.status();
@@ -751,6 +784,54 @@ mod tests {
             "{error}"
         );
         assert_eq!(server.hits("/downgrade"), 1, "not tried again");
+    }
+
+    #[test]
+    fn a_token_stays_with_the_host_it_is_for() {
+        let (server, dir) = (TestServer::start(), TempDir::new("token"));
+        let other = TestServer::start();
+        let to = other.serve("/away", "content");
+        server.redirect("/moved", &to);
+        let url = server.redirect("/latest", "/moved");
+        let ask = Ask {
+            token: Some("s3cret"),
+            ..Ask::default()
+        };
+        downloader(0)
+            .ask(&url, &ask, &dir.path().join("a"), &mut |_, _| {})
+            .unwrap();
+        for path in ["/latest", "/moved"] {
+            assert_eq!(
+                server.asked_with(path, "authorization"),
+                ["Bearer s3cret"],
+                "{path}"
+            );
+        }
+        assert_eq!(other.hits("/away"), 1);
+        assert_eq!(other.asked_with("/away", "authorization"), [""; 0]);
+        // It is not shown either, nor is one that cannot be sent.
+        assert!(!format!("{ask:?}").contains("s3cret"));
+        let ask = Ask {
+            token: Some("s3cret\nmore"),
+            ..ask
+        };
+        let error = downloader(0)
+            .ask(&url, &ask, &dir.path().join("a"), &mut |_, _| {})
+            .unwrap_err();
+        assert!(!format!("{error}{error:?}").contains("s3cret"), "{error}");
+    }
+
+    #[test]
+    fn a_server_says_when_a_file_was_changed() {
+        let server = TestServer::start();
+        let when = "Tue, 08 Dec 2026 16:47:09 GMT";
+        let file = server.serve("/file", body());
+        assert_eq!(downloader(0).modified(&file).unwrap(), None);
+        server.answer_with("/file", "Last-Modified", when);
+        let url = server.redirect("/latest", &file);
+        assert_eq!(downloader(0).modified(&url).unwrap().as_deref(), Some(when));
+        let error = downloader(0).modified(&server.url("/absent")).unwrap_err();
+        assert!(matches!(error, DownloadError::Status { status: 404, .. }));
     }
 
     #[test]

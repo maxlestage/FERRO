@@ -107,6 +107,15 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   These are plain downloads of public files, as those of any package: the servers see your
   address and the version of FERRO (`User-Agent`), and nothing of your packages, your
   machine or you is sent. `ferro config set registry.official embedded` turns it off.
+- **What the projects say of themselves.** Only `ferro formula bump --health` asks GitHub, GitLab
+  and the vendors about the projects of a registry you look after, and the CI, every Monday,
+  about those of the official one. Users ask nobody: `ferro info` reads the
+  [answers](../formulas/README.md#what-the-projects-say) that came with the registry, under its
+  signature, as whoever signs for the registry wrote them. They change nothing of what is
+  installed. The token of `GITHUB_TOKEN` goes to addresses that begin with
+  `https://api.github.com/` and to no other, one that GitHub redirects to included, and is not
+  in what FERRO prints, logs or writes. In the CI, the step that asks runs before any program of
+  others, and the steps that run them do not have it.
 - **Signed registries.** A registry added with `ferro tap add --key ed25519:…` is used
   only while its Ed25519 signature holds: its manifest lists every formula with its
   SHA-256, so the signature covers the formulas and, through their digests, the

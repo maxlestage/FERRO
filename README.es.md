@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.46.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.48.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
@@ -61,7 +61,7 @@ Installing ripgrep...
 | **Reproduce** | `bundle export` escribe el entorno en `Ferrofile.toml`; `bundle import`, `diff` y `sync` lo reproducen idéntico en otra parte |
 | **Sigue el directorio** | `ferro use go@1.26` elige la versión de un paquete para un directorio (escrita en su `ferro.toml`) y la instala si hace falta; con el hook del shell (`ferro activate`, una línea), los comandos siguen al cambiar de directorio, sin nada entre el shell y el comando; `ferro exec` ejecuta un comando con esas versiones, en cualquier parte |
 | **Cambia** | `profile save` y `profile use`: entornos guardados con un nombre, o el `Ferrofile.toml` de un proyecto, activados en un comando; varias versiones de un paquete a la vez (`install --side-by-side`, `switch`) |
-| **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión; `outdated` nombra también lo que va a desaparecer en Homebrew (declarado obsoleto, desactivado o ya no publicado), por qué, hasta cuándo y qué lo reemplaza, y `search`, `info` e `install` lo dicen antes de instalarlo ([en detalle](docs/commands/README.md#when-a-package-is-on-its-way-out)) |
+| **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión; `outdated` nombra también lo que va a desaparecer en Homebrew (declarado obsoleto, desactivado o ya no publicado), por qué, hasta cuándo y qué lo reemplaza, y `search`, `info` e `install` lo dicen antes de instalarlo ([en detalle](docs/commands/README.md#when-a-package-is-on-its-way-out)); [`list --released`](docs/commands/README.md#ferro-list) ordena lo instalado por su día de publicación |
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza, y también el catálogo oficial, firmado por la CI |
 | **Pone orden** | `autoremove` para las dependencias sin usar, `cleanup` y `cache` para los archivos; una caché de tamaño limitado (`cache.max_size_mb`) que guarda lo que reinstalar y deshacer necesitan |
 | **Verifica** | Solo HTTPS, SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché |
@@ -82,7 +82,7 @@ Installing ripgrep...
 | **Habla JSON** | `--json` en cada comando; `completions` para bash, zsh, fish, elvish y PowerShell |
 | **Tiene una interfaz** | `ui`: paquetes instalados y disponibles, actualizaciones y servicios, en la terminal |
 | **Ejecuta servicios** | `services start`, `stop`, `list`: paquetes en segundo plano, mediante systemd (Linux) o launchd (macOS), para el usuario |
-| **Ayuda a escribir fórmulas** | `formula new`, `formula digest`; `formula check --run` dice si un registro se puede publicar: archivos, SHA-256, comandos y procesador comprobados para las cuatro plataformas, comandos de prueba ejecutados aislados; `formula bump` actualiza una carpeta entera; `tap withdraw` retira una versión defectuosa o peligrosa, y dice a quienes la tienen qué comando ejecutar |
+| **Ayuda a escribir fórmulas** | `formula new`, `formula digest`; `formula check --run` dice si un registro se puede publicar: archivos, SHA-256, comandos y procesador comprobados para las cuatro plataformas, comandos de prueba ejecutados aislados; `formula bump` actualiza una carpeta entera y, con `--health`, pregunta a cada proyecto su última versión, y si está archivado o ya no se encuentra; `tap withdraw` retira una versión defectuosa o peligrosa, y dice a quienes la tienen qué comando ejecutar |
 
 Plataformas: macOS (Apple Silicon e Intel) y Linux (x86_64 y ARM64).
 

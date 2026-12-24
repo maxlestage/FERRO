@@ -401,8 +401,23 @@ fn own(
             }
         }
         Command::List {
+            released: true,
+            dependencies,
+            ..
+        } => {
+            let list = ferro.released(*dependencies)?;
+            let withdrawn = ferro.withdrawn()?;
+            if out.json {
+                out.json(&withdrawn::list_json(&list.packages, &withdrawn));
+            } else {
+                out.released(&list);
+                withdrawn::warn(out, &withdrawn);
+            }
+        }
+        Command::List {
             versions,
             dependencies,
+            released: false,
         } => {
             let packages = ferro.list()?;
             let withdrawn = ferro.withdrawn()?;
@@ -911,7 +926,7 @@ fn own(
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            if !(*yes || out.ask("Remove all of this?")) {
+            if !out.agreed(*yes, "Remove all of this?") {
                 return Ok(ExitCode::FAILURE);
             }
             let done = ferro.clean(&plan)?;
@@ -1248,7 +1263,7 @@ fn own(
                 for fix in &fixes {
                     out.line(&format!("  - {}", fix.describe()));
                 }
-                if !(*yes || out.ask("Apply these corrections?")) {
+                if !out.agreed(*yes, "Apply these corrections?") {
                     return Ok(ExitCode::FAILURE);
                 }
                 for fix in &fixes {
@@ -1659,7 +1674,7 @@ fn ferro_self(
         ));
         database(out);
     }
-    if !(*yes || out.ask("Replace it?")) {
+    if !out.agreed(*yes, "Replace it?") {
         return Ok(ExitCode::FAILURE);
     }
     let updated = ferro.self_update(published, &ferro_core::Signer::default(), &target)?;
@@ -1774,7 +1789,11 @@ fn formula(
             build,
             with,
             allow_no_isolation,
+            health,
         } => {
+            if *health {
+                return formula::health(ferro, files, out);
+            }
             let options = ferro_core::BumpOptions {
                 version: version.clone(),
                 check: *check,
@@ -2054,11 +2073,8 @@ fn profile(
             }
         }
         ProfileCommand::Delete { name, yes } => {
-            if !(*yes
-                || out.ask(&format!(
-                    "Delete the profile {name} and everything it installed?"
-                )))
-            {
+            let question = format!("Delete the profile {name} and everything it installed?");
+            if !out.agreed(*yes, &question) {
                 return Ok(ExitCode::FAILURE);
             }
             let root = ferro.environment_delete(name)?;

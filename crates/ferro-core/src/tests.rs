@@ -1519,9 +1519,7 @@ fn packages_without_a_binary_are_planned_and_built_from_source() {
     ferro.set_config("build.enabled", "true").unwrap();
     ferro.set_config("build.jobs", "2").unwrap();
     ferro.install(&plan, &mut Silent).unwrap();
-    let run = std::process::Command::new(ferro.paths().bin().join("maker"))
-        .output()
-        .unwrap();
+    let run = ferro_testkit::output(&ferro.paths().bin().join("maker"));
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
         "maker 1.0.0 built"
@@ -2936,9 +2934,7 @@ fn a_version_side_by_side_can_be_built_from_source() {
     assert!(kept.built);
     assert_eq!(kept.bins, ["maker@1.0.0"]);
     let run = |command: &str| {
-        let output = std::process::Command::new(world.paths().bin().join(command))
-            .output()
-            .unwrap();
+        let output = ferro_testkit::output(&world.paths().bin().join(command));
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     };
     assert_eq!(run("maker"), "maker 2.0.0 built");

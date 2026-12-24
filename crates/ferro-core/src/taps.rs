@@ -45,6 +45,9 @@ pub struct TapInfo {
     /// What it withdrew.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withdrawn: Vec<Withdrawal>,
+    /// What it says of the projects of its packages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projects: Option<TapProjects>,
     /// Installed packages that came from it.
     pub installed: Vec<String>,
     /// For a signed registry: whether its signature holds.
@@ -53,6 +56,14 @@ pub struct TapInfo {
     /// For the official registry: which catalog is in use.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub official: Option<crate::Official>,
+}
+
+/// When the projects of the packages of a registry were looked at.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(untagged)]
+pub enum TapProjects {
+    Known { checked: String, packages: usize },
+    Unreadable { problem: String },
 }
 
 /// The signature of a signed registry, as checked now.
@@ -119,6 +130,7 @@ impl Ferro {
             formulas: official_count,
             warnings: Vec::new(),
             withdrawn: self.withdrawn_from(OFFICIAL_REGISTRY),
+            projects: self.projects_of(OFFICIAL_REGISTRY),
             installed: self.db.installed_from(OFFICIAL_REGISTRY)?,
             signature: None,
             official: Some(official),
@@ -147,9 +159,22 @@ impl Ferro {
             formulas: if usable { read.formulas.len() } else { 0 },
             warnings: read.warnings,
             withdrawn: self.withdrawn_from(&tap.name),
+            projects: self.projects_of(&tap.name),
             signature,
             official: None,
             tap,
+        })
+    }
+
+    fn projects_of(&self, registry: &str) -> Option<TapProjects> {
+        Some(match self.registries.projects(registry)? {
+            Ok(projects) => TapProjects::Known {
+                packages: projects.packages.len(),
+                checked: projects.checked,
+            },
+            Err(problem) => TapProjects::Unreadable {
+                problem: ferro_security::printable(&problem, 500),
+            },
         })
     }
 

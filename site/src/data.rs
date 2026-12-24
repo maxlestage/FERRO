@@ -371,6 +371,7 @@ pub const GUIDE: [(&str, &[&str]); 24] = [
         &[
             "ferro update",
             "ferro outdated",
+            "ferro list --released",
             "ferro upgrade",
             "ferro upgrade ripgrep",
             "ferro pin deno",

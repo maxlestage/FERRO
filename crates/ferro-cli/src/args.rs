@@ -166,6 +166,10 @@ pub enum Command {
         /// Show what each package needs, and which were installed as dependencies
         #[arg(long)]
         dependencies: bool,
+        /// Show the day each version was published, the oldest first, of the packages asked
+        /// for by name (with --dependencies: of all)
+        #[arg(long)]
+        released: bool,
     },
     /// Show what is known about a package
     Info {
@@ -986,6 +990,11 @@ pub enum FormulaCommand {
         /// Accept that these programs run with your rights where FERRO cannot isolate them
         #[arg(long, requires = "run")]
         allow_no_isolation: bool,
+        /// Change no formula: ask the project of each package of a registry when its latest
+        /// release was, and whether it is archived, moved or gone, and write it in
+        /// formulas/PROJECTS.health
+        #[arg(long, conflicts_with_all = ["version", "check", "run", "build", "with", "allow_no_isolation"])]
+        health: bool,
     },
 }
 

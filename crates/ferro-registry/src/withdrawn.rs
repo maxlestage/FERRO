@@ -213,7 +213,7 @@ fn check_reason(reason: &str) -> Result<(), String> {
 }
 
 /// A version, written as it is shown: what is around it would be shown too.
-fn check_version(text: &str) -> Result<Version, String> {
+pub(crate) fn check_version(text: &str) -> Result<Version, String> {
     let shown = printable(text, 100);
     let version = parse_version(text).map_err(|e| printable(&e.to_string(), 200))?;
     match shown == text {
