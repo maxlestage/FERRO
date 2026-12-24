@@ -209,12 +209,12 @@ pub fn sign_by_hand(
         .expect("the signature is written");
 }
 
-#[cfg(test)]
+// Only Linux refuses to run a program that is still being written.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(target_os = "linux")]
     #[allow(clippy::unwrap_used)]
     fn a_program_still_held_open_is_waited_for() {
         use std::os::unix::fs::OpenOptionsExt;
