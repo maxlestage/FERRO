@@ -561,7 +561,13 @@ fn a_removed_registry_does_not_give_back_what_it_withdrew() {
             let mut acme = Published::new(Some("key"));
             install(&mut acme.ferro, "tool@1.1.0", InstallOptions::default()).unwrap();
             acme.withdraw("1.1.0");
+            // What it advised instead cannot be had any more.
+            let file = acme.source.join("formulas/tool/1.1.0.withdrawn");
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(file, text + "instead = \"1.1.1\"\n").unwrap();
             acme.update(Some("key"));
+            let there = acme.ferro.withdrawn().unwrap().remove(0);
+            assert_eq!(there.withdrawal.instead.as_deref(), Some("1.1.1"));
             acme.ferro.tap_remove("acme", true).unwrap();
             if other {
                 acme.world.publish("other", "tool", "9.0.0", &[]);
