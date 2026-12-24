@@ -2049,6 +2049,134 @@ fn versions_side_by_side_from_the_command_line() {
     assert!(world.ok(&["versions", "tool"]).contains("not installed"));
 }
 
+/// A withdrawn version kept beside answers for a directory only when no other does, and it
+/// is said each time. No directory is made to ask for it.
+#[test]
+fn a_directory_uses_a_withdrawn_version_last() {
+    let world = World::new();
+    for version in ["1.0.0", "1.1.0"] {
+        world.publish("tool", version, &[]);
+    }
+    let project = world.dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let file = project.join("ferro.toml");
+    let ask = |want: &str| std::fs::write(&file, format!("[tools]\ntool = \"{want}\"\n")).unwrap();
+    let both = |args: &[&str]| {
+        let output = world.ferro_in(&project, args);
+        (text(&output.stdout), text(&output.stderr))
+    };
+    ask("1");
+    world.ok(&["install", "tool@1.1.0"]);
+    world.ok(&["install", "--side-by-side", "tool@1.0.0"]);
+    let registry = world.home().join("registries/test");
+    let registry = registry.to_str().unwrap();
+    world.ok(&["tap", "withdraw", registry, "tool@1.1.0", "--reason", "bad"]);
+    let withdrew = "tool 1.1.0: registry `test` withdrew it on ";
+
+    // The way back that is proposed leaves the other one beside, which is said.
+    let switched = world.ferro(&["switch", "tool", "1.0.0"]);
+    let said = text(&switched.stderr);
+    assert!(
+        said.contains(withdrew) && said.contains("`ferro uninstall tool@1.1.0`"),
+        "{said}"
+    );
+    for want in ["1", "latest"] {
+        ask(want);
+        let (which, said) = both(&["which", "tool"]);
+        assert!(
+            which.contains("/tool/1.0.0/") && said.is_empty(),
+            "{which}{said}"
+        );
+        let (run, said) = both(&["exec", "--", "tool"]);
+        assert_eq!((run.as_str(), said.as_str()), ("tool 1.0.0\n", ""));
+        let asked = format!("tool@{want}").replace("@latest", "");
+        let (run, said) = both(&["exec", &asked, "--", "tool"]);
+        assert_eq!((run.as_str(), said.as_str()), ("tool 1.0.0\n", ""));
+        let (current, said) = both(&["current"]);
+        assert!(
+            current.contains("1.0.0") && said.is_empty(),
+            "{current}{said}"
+        );
+        assert_eq!(both(&["hook-env", "bash"]).1, "");
+        for args in [
+            &["install"][..],
+            &["install", "--dry-run"],
+            &["use", &asked],
+        ] {
+            let (done, said) = both(args);
+            assert!(
+                done.contains("1.0.0") && !said.contains("withdrew"),
+                "{done}{said}"
+            );
+        }
+        assert!(
+            world
+                .ok(&["use", "-g", &asked])
+                .contains("1.0.0 is the active version")
+        );
+    }
+
+    // Only that one answers: it is used, and said once by each.
+    ask("1.1");
+    let told = "No other installed version answers `tool = \"1.1\"`: `ferro outdated` says";
+    for args in [
+        &["which", "tool"][..],
+        &["current"],
+        &["exec", "--", "tool"],
+        &["hook-env", "bash"],
+    ] {
+        let (done, said) = both(args);
+        assert_eq!(said.matches(withdrew).count(), 1, "{args:?}: {done}{said}");
+        assert!(said.contains(told), "{said}");
+    }
+    let removes = "`ferro uninstall tool@1.1.0` removes it";
+    for args in [
+        &["install"][..],
+        &["install", "--dry-run"],
+        &["exec", "tool@1.1.0", "--", "tool"],
+    ] {
+        let (done, said) = both(args);
+        assert!(done.contains("1.1.0"), "{args:?}: {done}{said}");
+        assert_eq!(said.matches(withdrew).count(), 1, "{args:?}: {done}{said}");
+        assert!(said.contains(removes), "{said}");
+    }
+    let json = |args: &[&str]| -> Value {
+        let args: Vec<&str> = args.iter().copied().chain(["--json"]).collect();
+        serde_json::from_str(&both(&args).0).unwrap()
+    };
+    let said = |value: &Value| value.to_string().contains("withdrew it on");
+    assert!(said(&json(&["which", "tool"])["withdrawn"]));
+    assert!(said(&json(&["current"])["tools"][0]["withdrawn"]));
+    assert_eq!(
+        json(&["install"])["tools"][0]["withdrawn"]["version"],
+        "1.1.0"
+    );
+
+    // It is not written: another machine would not be given it.
+    ask("latest");
+    for asked in ["tool@1.1.0", "test/tool@1.1"] {
+        let output = world.ferro_in(&project, &["use", asked]);
+        let said = text(&output.stderr);
+        assert!(
+            !output.status.success() && said.contains("is not written in "),
+            "{said}"
+        );
+        assert!(
+            said.contains("registry `test` withdrew 1.1.0 on "),
+            "{said}"
+        );
+        assert!(std::fs::read_to_string(&file).unwrap().contains("latest"));
+    }
+    // Taken back: nothing more is said, by the hook either.
+    world.publish("tool", "1.1.0", &[]);
+    world.ok(&["tap", "withdraw", registry, "tool@1.1.0", "--undo"]);
+    world.ok(&["list"]);
+    assert_eq!(
+        both(&["exec", "--", "tool"]),
+        ("tool 1.1.0\n".to_owned(), String::new())
+    );
+}
+
 #[test]
 fn versions_follow_the_directory() {
     let world = World::new();

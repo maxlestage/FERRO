@@ -1069,8 +1069,9 @@ fn own(
         }
         Command::Switch { package, version } => {
             let (active, kept) = ferro.switch(package, version)?;
+            let withdrawn = ferro.withdrawn_here(&kept)?;
             if out.json {
-                out.json(&json!({ "active": active, "kept": kept }));
+                out.json(&json!({ "active": active, "kept": kept, "withdrawn": withdrawn }));
             } else {
                 out.done(
                     &active.name,
@@ -1081,6 +1082,9 @@ fn own(
                         kept.bins.join(", ")
                     ),
                 );
+                if let Some(withdrawn) = withdrawn {
+                    out.warning(&withdrawn.line());
+                }
             }
         }
         Command::Formula { command } => return formula(ferro, command, out),

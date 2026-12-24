@@ -232,6 +232,7 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
             tracing::warn!("{name}: the version seen could not be recorded: {error}");
         }
     }
+    withdrawn::note_here(paths, db, &registries);
     Ok(registries)
 }
 
@@ -495,6 +496,8 @@ impl Ferro {
             installed.push(package);
         }
         drop(installer);
+        // The same version can now be that of another registry.
+        withdrawn::note_here(&self.paths, &self.db, &self.registries);
         // The cache stays within its limit; a failure there fails no installation.
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");

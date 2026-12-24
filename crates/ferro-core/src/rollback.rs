@@ -301,7 +301,9 @@ impl Ferro {
                     signed_by: None,
                     attestation: None,
                 };
-                Ok(Some(installer.install(&mut self.db, request, progress)?))
+                let package = installer.install(&mut self.db, request, progress)?;
+                crate::withdrawn::note_here(&self.paths, &self.db, &self.registries);
+                Ok(Some(package))
             }
         }
     }

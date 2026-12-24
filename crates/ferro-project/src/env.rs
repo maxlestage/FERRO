@@ -10,6 +10,7 @@ use ferro_config::Paths;
 use ferro_model::parse_version;
 use ferro_security::Hasher;
 
+use crate::withdrawn::{WithdrawnVersion, withdrawn};
 use crate::{Tool, Want};
 
 /// One installed version of a package, as the links of `bin/` show it.
@@ -30,6 +31,8 @@ pub struct InstalledVersion {
 pub struct Installed {
     packages: BTreeMap<String, Vec<InstalledVersion>>,
     root: PathBuf,
+    /// Those that were withdrawn: chosen only when no other answers.
+    withdrawn: Vec<WithdrawnVersion>,
 }
 
 impl Installed {
@@ -79,7 +82,11 @@ impl Installed {
                 version.commands.sort();
             }
         }
-        Installed { packages, root }
+        Installed {
+            packages,
+            root,
+            withdrawn: withdrawn(paths),
+        }
     }
 
     /// The versions of a package, the oldest first.
@@ -87,11 +94,30 @@ impl Installed {
         self.packages.get(name).map_or(&[], Vec::as_slice)
     }
 
-    /// The newest version of `name` that answers `want`.
+    /// The newest version of `name` that answers `want`, those that were withdrawn last.
     pub fn best(&self, name: &str, want: &Want) -> Option<&InstalledVersion> {
         let versions = self.versions(name);
-        let best = want.best(versions.iter().map(|v| v.version.as_str()))?;
+        let best = self.choose(name, want, versions.iter().map(|v| v.version.as_str()))?;
         versions.iter().find(|v| v.version == best)
+    }
+
+    fn choose<'a>(
+        &self,
+        name: &str,
+        want: &Want,
+        versions: impl IntoIterator<Item = &'a str>,
+    ) -> Option<&'a str> {
+        let (bad, good): (Vec<_>, Vec<_>) = versions
+            .into_iter()
+            .partition(|version| self.withdrawn(name, version).is_some());
+        want.best(good).or_else(|| want.best(bad))
+    }
+
+    /// What its registry says of a version that it withdrew.
+    fn withdrawn(&self, name: &str, version: &str) -> Option<&str> {
+        let mut all = self.withdrawn.iter();
+        all.find(|w| w.name == name && w.version == version)
+            .map(|w| w.told.as_str())
     }
 
     /// A version that is installed without any command in `bin/` (a library, or a
@@ -103,7 +129,7 @@ impl Installed {
             .flatten()
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect();
-        want.best(versions.iter().map(String::as_str))
+        self.choose(name, want, versions.iter().map(String::as_str))
             .map(str::to_owned)
     }
 }
@@ -116,6 +142,19 @@ pub struct Resolved {
     pub version: Option<String>,
     /// The version is the active one: its commands are those of `bin/` already.
     pub active: bool,
+    /// The version was withdrawn, and no other answers: what its registry says of it.
+    pub withdrawn: Option<String>,
+}
+
+impl Resolved {
+    /// What is said where a version that was withdrawn is used.
+    pub fn warning(&self) -> Option<String> {
+        let (told, version) = (self.withdrawn.as_ref()?, self.version.as_ref()?);
+        let Tool { name, want, .. } = &self.tool;
+        Some(format!(
+            "{name} {version}: {told}. No other installed version answers `{name} = \"{want}\"`: `ferro outdated` says what to do"
+        ))
+    }
 }
 
 /// What a directory's `ferro.toml` files give.
@@ -143,14 +182,25 @@ impl Env {
                     Resolved {
                         version: Some(found.version.clone()),
                         active: found.active,
+                        withdrawn: None,
                         tool,
                     }
                 }
                 None => Resolved {
                     version: installed.without_commands(&tool.name, &tool.want),
                     active: true,
+                    withdrawn: None,
                     tool,
                 },
+            };
+            let told = resolved
+                .version
+                .as_deref()
+                .and_then(|version| installed.withdrawn(&resolved.tool.name, version))
+                .map(str::to_owned);
+            let resolved = Resolved {
+                withdrawn: told,
+                ..resolved
             };
             env.tools.push(resolved);
         }
@@ -160,6 +210,11 @@ impl Env {
     /// The packages asked for that no installed version answers.
     pub fn missing(&self) -> impl Iterator<Item = &Resolved> {
         self.tools.iter().filter(|tool| tool.version.is_none())
+    }
+
+    /// What to say of the versions used here that were withdrawn.
+    pub fn warnings(&self) -> impl Iterator<Item = String> {
+        self.tools.iter().filter_map(Resolved::warning)
     }
 
     /// The name of the directory that holds these commands: the same commands, the

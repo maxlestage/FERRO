@@ -648,6 +648,16 @@ impl Database {
         self.select_installed("ORDER BY name", [])
     }
 
+    /// The name, the version and the registry of all that is here, in use or kept beside.
+    pub fn versions_here(&self) -> Result<Vec<(String, String, String)>, DbError> {
+        let mut statement = self.connection.prepare(
+            "SELECT name, version, registry FROM installed
+             UNION SELECT name, version, record ->> 'registry' FROM kept_versions",
+        )?;
+        let all = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        Ok(all.collect::<Result<_, _>>()?)
+    }
+
     fn select_installed<P: rusqlite::Params>(
         &self,
         clause: &str,

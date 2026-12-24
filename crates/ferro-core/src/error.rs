@@ -201,6 +201,13 @@ pub enum Error {
         version: String,
         reason: String,
     },
+    #[error("`{name} = \"{want}\"` is not written in {file}: {reason}")]
+    NotWritten {
+        name: String,
+        want: String,
+        file: String,
+        reason: String,
+    },
     #[error("{name} cannot be installed: {reason}")]
     Policy { name: String, reason: String },
     #[error("`{0}` is not a host name (e.g. github.com)")]

@@ -6,9 +6,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use ferro_brew::index::Lookup;
+use ferro_config::Paths;
+use ferro_db::Database;
 use ferro_model::{InstalledPackage, PackageName, PackageSpec, Version, parse_version};
+use ferro_project::{Want, WithdrawnVersion, note_withdrawn};
 use ferro_registry::withdrawn::{Request, undo, withdraw};
-use ferro_registry::{Found, OFFICIAL_REGISTRY, RegistryError, Withdrawal, Withdrew};
+use ferro_registry::{Found, OFFICIAL_REGISTRY, RegistryError, RegistrySet, Withdrawal, Withdrew};
 use serde::Serialize;
 
 use crate::followed::from_another;
@@ -49,7 +52,75 @@ impl WithdrawnPackage {
     }
 }
 
+/// Notes the installed versions that were withdrawn, for what opens neither the database nor
+/// the registries (`ferro which`, the shell hook). Nothing depends on it: a place where
+/// nothing can be written keeps what was noted before.
+pub(crate) fn note_here(paths: &Paths, db: &Database, registries: &RegistrySet) {
+    let here = match registries.withdrawals().next() {
+        Some(_) => db.versions_here(),
+        None => Ok(Vec::new()),
+    };
+    let noted = here.map(|here| {
+        let withdrawn = here.into_iter().filter_map(|(name, version, registry)| {
+            let withdrawal = registries.withdrawn(&registry, &name, &version)?;
+            let told = withdrawal.told_of(&registry, "it");
+            Some(WithdrawnVersion {
+                name,
+                version,
+                told,
+            })
+        });
+        note_withdrawn(paths, withdrawn.collect())
+    });
+    match noted {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::debug!("the withdrawn versions could not be noted: {error}"),
+        Err(error) => tracing::debug!("the withdrawn versions could not be noted: {error}"),
+    }
+}
+
 impl Ferro {
+    /// Refuses that a directory asks for `want` when what answers it here was withdrawn, and
+    /// its registry has nothing else that does: another machine would not be given it.
+    pub fn refuse_to_ask_for(
+        &self,
+        package: &InstalledPackage,
+        want: &Want,
+        file: &Path,
+    ) -> Result<(), Error> {
+        if self.withdrawal_of(package).is_none() {
+            return Ok(());
+        }
+        let spec = PackageSpec {
+            registry: Some(package.registry.clone()),
+            name: PackageName::new(&package.name)?,
+            version: match want {
+                Want::Latest => None,
+                Want::Version(version) => Some(*version),
+            },
+        };
+        let Some((registry, withdrawal)) = self.registries.withdrawn_for(&spec).into_iter().next()
+        else {
+            return Ok(());
+        };
+        Err(Error::NotWritten {
+            name: package.name.clone(),
+            want: want.to_string(),
+            file: file.display().to_string(),
+            reason: withdrawal.told(registry),
+        })
+    }
+
+    /// An installed version, active or kept beside, when it was withdrawn.
+    pub fn withdrawn_here(
+        &self,
+        package: &InstalledPackage,
+    ) -> Result<Option<WithdrawnPackage>, Error> {
+        let active = self.db.installed(&package.name)?;
+        let kept = active.is_none_or(|active| active.version != package.version);
+        self.withdrawn_package(package, kept)
+    }
+
     /// Whether the registry of an installed package withdrew its version.
     pub fn withdrawal_of(&self, package: &InstalledPackage) -> Option<&Withdrawal> {
         self.registries

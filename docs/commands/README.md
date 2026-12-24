@@ -527,6 +527,7 @@ For those who use the registry, once `ferro update` has refreshed it:
 | `install`, with `--force` too, `install --side-by-side`, `rollback`, `reproduce`, `switch`, or as a dependency | Refused, with the registry, the date, the reason and the version to use instead |
 | `bundle import`, `snapshot restore`, a profile | Refused if it has to be installed; when it is there already, as the bundle has it, it stays, and is told |
 | `outdated`, `list`, `versions` | Told, with the command to run |
+| `use`, `exec`, `install` in a [project](#versions-per-directory), `which`, `current`, the shell hook | Chosen only when no other installed version answers, and told. `use` writes no request in a `ferro.toml` that only a withdrawn version answers |
 | `upgrade` | Goes to a later version if there is one; otherwise gives the command that goes back to an earlier one or removes the package, and changes nothing |
 | `audit`, `doctor` | Failure when it is dangerous, warning when it is broken |
 | `info`, `tap info`, `graph`, `update` | Told |
@@ -863,7 +864,8 @@ ripgrep = "latest"   # the newest installed
 
 A version is `latest`, or a version written as far as it matters: `1` is any 1.x.y,
 `1.26` any 1.26.x, `1.26.3` that one. The newest installed version that answers is
-used; `ferro use go` (without a version) writes `latest`. A `ferro.toml` holds for its
+used, a [withdrawn](#withdrawn-versions) one only when no other answers: FERRO then says it.
+`ferro use go` (without a version) writes `latest`. A `ferro.toml` holds for its
 directory and every directory under it; where several apply, the nearest one decides,
 package by package. The rest of the file is yours: `ferro use` changes one line.
 
@@ -901,8 +903,9 @@ the command: where a directory asks for versions that are not the active ones, F
 links their commands into a directory of their own (`~/.ferro/tools/<key>/`) and the
 hook puts it on the `PATH` ahead of `bin/`. A command starts exactly as fast as
 without FERRO. The hook itself runs before each prompt (in zsh and fish, as soon as
-the directory changes too); it reads the `ferro.toml` files and the links of `bin/`,
-never the database or a registry, and prints nothing when nothing changed: it costs
+the directory changes too); it reads the `ferro.toml` files, the links of `bin/` and the list
+of the installed versions that were withdrawn (`~/.ferro/state/withdrawn`, which the other
+commands keep up to date; no file when there is none), never the database or a registry, and prints nothing when nothing changed: it costs
 what starting a process costs, and under a millisecond more
 ([measured](../development/README.md#036-the-shell-hook)). A version that
 is not installed is said once, with the command that installs it.

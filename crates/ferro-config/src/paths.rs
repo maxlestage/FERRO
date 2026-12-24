@@ -193,6 +193,12 @@ impl Paths {
         self.state().join("projects")
     }
 
+    /// The installed versions that their registry withdrew, for the commands that open
+    /// neither the registries nor the database. Absent when there is none.
+    pub fn withdrawn_file(&self) -> PathBuf {
+        self.state().join("withdrawn")
+    }
+
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }
