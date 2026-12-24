@@ -674,7 +674,8 @@ impl Ferro {
             }
             error => format!("it cannot be installed: {error}"),
         };
-        let plan = match home.plan_fixed(fixed, std::slice::from_ref(&package.name)) {
+        let plan = match home.plan_fixed(fixed, HashMap::new(), std::slice::from_ref(&package.name))
+        {
             Ok(plan) => plan,
             Err(error) => {
                 return match self.not_here(formula, &error, trial) {

@@ -416,8 +416,14 @@ keys it tells is not recorded in `ferro history`.
   take (see Quarantine).
 - **Portable bundles.** A portable bundle is checked file by file (each artifact by
   the SHA-256 it is named by, then by the formula it travels with): it is as
-  trustworthy as whoever gave it to you, as a formula file is. Its formulas are not
-  those of a signed registry; attestations travel with it and are verified again.
+  trustworthy as whoever gave it to you, as a formula file is. It names a registry for each
+  formula, which [proves nothing](../commands/README.md#where-a-formula-of-a-bundle-comes-from):
+  one that this registry does not have here, and that was not installed here from it, is
+  refused if the registry withdrew it, and is otherwise a formula file, for the policy too.
+  Attestations travel with it and are verified again. FERRO 0.49.0 and earlier believed the
+  bundle: what they installed from one that lied is still recorded, and is in the history,
+  under the registry it named. `ferro install --force <registry>/<package>` puts the one of
+  the registry in its place.
 
 ## The programs you install
 

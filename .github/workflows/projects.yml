@@ -6,7 +6,7 @@ on:
   push:
     branches: [dev]
     paths:
-      - scripts/projects-probe.sh
+      - scripts/projects-probe.ry
       - .github/workflows/projects.yml
   workflow_dispatch:
 
@@ -22,6 +22,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: scripts/projects-probe.sh
+      # The latest one, checked against its SHA-256 by its installer. It has no token.
+      - name: Rythme
+        run: |
+          curl -fsSL --retry 3 https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh -o "$RUNNER_TEMP/rythme.sh"
+          sh "$RUNNER_TEMP/rythme.sh" --dir "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/rythme" --version
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: rythme scripts/projects-probe.ry
         env:
           GITHUB_TOKEN: ${{ github.token }}

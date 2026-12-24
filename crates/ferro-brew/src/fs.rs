@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use std::{fs, io};
 
@@ -17,6 +18,14 @@ pub(crate) fn failed(action: &'static str, path: &Path) -> impl FnOnce(io::Error
         path,
         source,
     }
+}
+
+/// What tells a file being written from those that others write at the same moment: another
+/// FERRO, or another thread of this one.
+pub(crate) fn alone() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{next}", std::process::id())
 }
 
 /// `.` and `..` taken away in the text alone, without looking at the disk.
@@ -79,7 +88,7 @@ pub fn relative(from: &Path, target: &Path) -> PathBuf {
 pub fn write_atomically(path: &Path, content: &[u8]) -> Result<(), BrewError> {
     use std::os::unix::fs::{MetadataExt, chown};
     let mut name = path.file_name().map(OsString::from).unwrap_or_default();
-    name.push(format!(".ferro-{}", std::process::id()));
+    name.push(format!(".ferro-{}", alone()));
     let aside = path.with_file_name(name);
     let write = || -> io::Result<()> {
         ferro_platform::write_flushed(&aside, content)?;

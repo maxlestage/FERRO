@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn the_catalog_is_the_official_registry_and_can_be_searched() {
-        assert!(CATALOG.len() + crate::data::WITHDRAWN.len() >= 123);
+        assert!(CATALOG.len() + crate::data::WITHDRAWN.len() >= 124);
         for name in ["ripgrep", "fzf", "go", "uv", "tree"] {
             assert!(is_known(name), "{name}");
         }

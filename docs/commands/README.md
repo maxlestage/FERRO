@@ -416,6 +416,9 @@ break it (exit code `1`). `apply` checks the file and refuses it while installed
 packages break it, unless `--force` (they stay, and `ferro audit` reports them).
 `clear` goes back to the default rules. A refusal always says which rule refused.
 
+A bundle, a snapshot file or a profile does not decide which registry a package comes from:
+see [where a formula of a bundle comes from](#where-a-formula-of-a-bundle-comes-from).
+
 ## `ferro snapshot`
 
 ```sh
@@ -910,7 +913,8 @@ formula_sha256 = "…"
 ```
 
 `import` adds the registries that are missing (one of the same name must have the
-same source and key), then installs every package at its exact version, from its
+same source and key; [some rules](#where-a-formula-of-a-bundle-comes-from) leave that to
+you), then installs every package at its exact version, from its
 registry, dependencies keeping their role, pins applied. The formula found must be
 the one exported: another SHA-256 (the registry changed that version), or a version
 the registry no longer has, refuses the import before anything is installed, so a
@@ -922,6 +926,30 @@ be accepted (`--yes`), and the policies of the registries apply.
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
 of the bundle (a newer installed version goes back to the exported one) and, with
 `--prune`, removes the packages the bundle does not have.
+
+### Where a formula of a bundle comes from
+
+A bundle is a file that anyone can write. When it holds a formula and says it is one of a
+registry, as portable bundles do, FERRO believes it only if this very formula (the same
+SHA-256) is in that registry here, or was installed here from it, as the history shows; for
+a registry that is signed, with its keys. Otherwise:
+
+1. the registry named is asked first: a version it [withdrew](#withdrawn-versions), or a
+   registry the [policy](#ferro-policy-show--test---file-f--apply-file---force--clear)
+   refuses, is refused;
+2. then it counts as a formula file. A policy that has `require_signed_registry`, or a list of
+   registries without `file`, refuses it, and so does `security.require_signatures`;
+3. if neither refuses, it is installed, recorded as `file`, and FERRO says why (`notes` with
+   `--json`).
+
+A bundle does not bring its own registry past such a rule either. With a policy that has
+`require_signed_registry` or a list of allowed registries, or with
+`security.require_signatures`, a registry the bundle needs and that is not here is refused
+instead of added, in a dry run too: the file would choose its name and its key. Add it
+yourself, with the key its owner gave you: `ferro tap add <name> <source> --key <key>`.
+
+The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.49.0 and earlier
+believed what the bundle said. A package that is there already stays as it is.
 
 ### Portable bundles, without a network
 
@@ -939,6 +967,14 @@ everything before anything is installed), attestations are verified again offlin
 and the installation downloads nothing. Its registries are not added: the formulas
 travel with it. Builds from source, policies and checks apply as to any
 installation; a package built from source needs its build tools on the machine.
+
+A machine that has the same catalog knows the packages for those of their registries. With
+another one, which is common as the official catalog keeps one version of each package, or
+without the registry, they are [recorded as `file`](#where-a-formula-of-a-bundle-comes-from):
+`ferro upgrade` still brings them the versions of the only registry that has a package of
+their name, but `ferro outdated` does not compare them. Under a policy that asks for signed
+registries, such a bundle is refused: run `ferro update` or `ferro tap add` first, or pack it
+on a machine that has the same catalog.
 
 The packages and applications of Homebrew are not in it: `pack` names those it leaves
 out (`left_out` with `--json`), and says so when nothing is left to install.
@@ -1915,7 +1951,7 @@ ferro config path
 | `build.jobs` | `0` | Parallel jobs of a build; `0` is the number of processors |
 | `build.sandbox` | `required` | Isolate builds: `required` (or do not build), `auto` (when the system can), `off` |
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
-| `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`) |
+| `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`), and refuse what a bundle holds that [no registry here vouches for](#where-a-formula-of-a-bundle-comes-from) |
 | `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
 | `security.advisories` | `https://api.osv.dev` | The service `ferro audit --vulnerabilities` asks, HTTPS only. Once it is changed, a FERRO that does not know it (before 0.44) refuses `config.toml` |
 | `homebrew.enabled` | `true` | Install the packages of [Homebrew](../homebrew/README.md) too |
@@ -1969,31 +2005,65 @@ elsewhere in your home directory runs with `ferro config set services.hardening 
 
 ## `ferro ui`
 
-The interactive interface, in the terminal: three tabs, **Installed** (a newer
-version is marked `↑`), **Available** (every package of the registries, `✓` when
-installed) and **Services** (`●` when running).
+The interactive interface, in the terminal, from 60 columns and 15 lines on. Four tabs,
+with the packages and the applications of Homebrew beside FERRO's, and where each comes
+from:
+
+- **Updates**: what has a newer version (`↑`), and what its registry withdrew;
+- **Installed**: everything. A word on the line says what is pinned, withdrawn, held or on
+  its way out, or can only be updated in a terminal; the whole of it is under the list, for
+  the line that is selected;
+- **Find**: the packages of the registries, then those of Homebrew as soon as something is
+  typed; `✓` when installed. The first hundred of each kind are shown, the one of that very
+  name first;
+- **Services**: `●` when running.
 
 | Key | Effect |
 |---|---|
-| `←` `→`, `Tab` | Change tab |
-| `↑` `↓`, `j` `k` | Move |
-| `/` | Filter by name or description (`Enter` or `Esc` to stop typing) |
-| `i` | Install the package (Available) |
-| `u` | Upgrade it (Installed, when a newer version exists) |
-| `d` | Uninstall it (Installed) |
+| `←` `→`, `Tab`, `h` `l` | Change tab |
+| `↑` `↓`, `j` `k`, `Page Up`, `Page Down`, `Home`, `End` | Move |
+| `/` | Filter by name or description; in Find, search (`Enter` or `Esc` to stop typing) |
+| `Enter` | What the tab is for: update, install, start or stop |
+| `u`, `U` | Update the package, update everything (Updates, Installed) |
+| `d` | Uninstall it (Updates, Installed) |
+| `i` | Install it (Find) |
 | `s` | Start or stop the service (Services) |
+| `f` | Let FERRO take care of the packages of the Homebrew that is there |
+| `r` | Look again, and ask again for what could not be downloaded |
+| `w` | How the last change ended, and every warning; the last one is no longer at the bottom once it was read |
 | `q`, `Esc`, `Ctrl-C` | Quit |
-| `Esc` while it installs or upgrades | Stop after this package |
+| `Esc` while it works | Stop after this package |
 | `Ctrl-C` while it works | The same, then quit |
 
-Every action is asked first (`y` to confirm, any other key to cancel) and runs
-exactly as the command would: same plan, verifications, transactions and policies.
-It says what it is at. The installation is opened to be read and for each action only:
-other commands can install while the interface is there, and what they changed is seen
-after the next action.
-A package that would be built from source is not built from the interface: it says
-which command shows the build and asks for it. `ferro ui` needs a terminal; the
-other commands do not.
+**Before any change, the plan is shown**: what is installed, replaced or removed, every
+warning, and the same command for the terminal. `Enter` refuses until the other answer is
+chosen (`→`), `y` agrees, `Esc` or `n` refuses. What was shown is what is done: if
+something changed meanwhile, the new plan is shown, and nothing is done before it is agreed
+to. It then runs exactly as the command would: same verifications, transactions and
+policies.
+
+**While it works**, the package it is at and the bytes received are at the bottom, and the
+lists can still be read. A download that fails and is tried again says so there, while it is.
+When another FERRO changes the installation, it waits for it, or until `Esc`. A removal is
+not stopped once it began. It ends by what was done and what was not, and why. The
+installation is opened to be read and for each change only: other commands can install while
+the interface is there, and what they changed is seen after the next change, or with `r`.
+
+**Without a network**, or with a slow one, what is installed and what FERRO's registries have
+is there at once. The catalog of Homebrew, when it is missing or more than a day old, is
+downloaded meanwhile, and its packages come once it is there. When it cannot be had, the
+interface says that their newer versions are not known, and why, rather than that they are up
+to date. The newer versions that an old catalog has are shown all the same.
+
+**A Homebrew that is there already** is left alone until you say otherwise: the first time
+one of its packages is asked for, the interface asks whether FERRO may take care of all it
+installed ([what that means](../homebrew/README.md)). "Not now" changes nothing.
+
+**What is not done here** is what needs the administrator, what a program of its maker
+installs, and what is built from source: it is said, with the command to type in a
+terminal. What the engine warns of is shown in the interface, never written over it. No
+color says anything that is not written too (`NO_COLOR`, `ui.color = never`). `ferro ui`
+needs a terminal; the other commands do not.
 
 ## `ferro formula`
 

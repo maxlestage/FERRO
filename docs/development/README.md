@@ -10,6 +10,18 @@ cargo run -p ferro-cli -- install ripgrep     # the binary is named `ferro`
 FERRO_HOME=/tmp/ferro cargo run -p ferro-cli -- doctor
 ```
 
+FERRO itself is written in Rust. Around it there are two languages, and no other: Shell for what
+starts programs (`scripts/*.sh`), and [Rythme](https://maxlestage.github.io/Rythme/) for what
+reads, compares and asks the web (`scripts/*.ry`), always in its latest version:
+
+```sh
+ferro install rythme
+rythme fmt --check scripts && rythme check scripts/*.ry && rythme test scripts
+```
+
+The tests of a `.ry` file are in it. The CI checks them with the Rythme published that day, from
+its own installer. Nothing that FERRO does on a user's machine needs Rythme.
+
 The tests need no network: packages are made up, built in memory and served by a
 local HTTP server (`ferro-testkit`), malicious archives included.
 
@@ -198,7 +210,7 @@ that is archived, moved or not found:
 
 Everything works without the file: nothing is said of the projects then.
 
-[`scripts/projects-probe.sh`](../../scripts/projects-probe.sh) asks GitHub and GitLab the same and
+[`scripts/projects-probe.ry`](../../scripts/projects-probe.ry) asks GitHub and GitLab the same and
 only prints. [`projects.yml`](../../.github/workflows/projects.yml) runs it when it is started by
 hand, with a token that can only read.
 
@@ -344,6 +356,7 @@ starts the CI on Mondays when three weeks of them are left, if nothing else did.
 | ripgrep (`rg`) | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
 | rtk | 1.4.0 | Apache-2.0 | binary / binary | binary / binary |
 | ruff | 0.17.8 | MIT | binary / binary | binary / binary |
+| rythme | 4.0.2 | LicenseRef-Rythme | binary / binary | binary / binary |
 | sccache | 0.22.0 | Apache-2.0 | binary / binary | binary / binary |
 | sd | 1.1.0 | MIT | binary / binary | binary / binary |
 | shellcheck | 0.12.0 | GPL-3.0-or-later | binary / binary | binary / binary |
@@ -490,8 +503,8 @@ order, and what is there already is built upon, not made again:
 | 39. SBOM (0.44) | What is installed, as SPDX and CycloneDX | The licence, version, source and SHA-256 of each package | **Done**: `ferro sbom` writes FERRO's packages, those of Homebrew and its applications, or those named with all they need, as SPDX 2.3 or CycloneDX 1.6: address downloaded and SHA-256 checked, licence declared, purl, the dependencies of `ferro graph`, and the sources and patches Homebrew compiled each from. What is not known, or not complete, is said to be; neither the login nor the name of the machine; the same state gives the same file (`SOURCE_DATE_EPOCH`). Accepted by the official schemas, the tools of both projects, syft and osv-scanner |
 | 40. Registry platform (0.45) | Several maintainers, publication and validation of formulas made automatic, history, replication | Signed registries, private or not, delegated keys, `ferro formula check` and `bump` | **Done** for one maintainer: `ferro update` also refreshes [the official catalog](../commands/README.md#the-official-catalog), signed by the CI, so that a formula no longer waits for a version of FERRO, and says what changed in every registry; a registry can [withdraw a version](../commands/README.md#withdrawn-versions), which is then refused and told to those who have it, with the command to run; an installed package [stays with its registry](../commands/README.md#a-package-stays-with-its-registry); [`ferro formula check`](../commands/README.md#is-a-registry-ready-to-be-published) says whether a whole registry can be published, artifacts and test commands included, `formula bump --run` writes only what passes them, and `verify --run` runs those of what is installed. To do: several maintainers for the official registry, with a number of them who must agree before anything is published; a published history of what each one changed; its replication on other servers. They wait for a second maintainer: with one, they would protect from nothing. The keys and their number (`--threshold`, `tap delegate`, `tap sign --add`) are there for any registry |
 | 41. Package health (0.46 to 0.48) | Packages without a release for long, deprecated, or whose source is gone | Homebrew's deprecations | First part done (0.46 to 0.48): what Homebrew deprecates, disables or no longer publishes is [told](../commands/README.md#when-a-package-is-on-its-way-out) before an installation (`info`, `search`, `install`) and after it (`outdated`, `upgrade`, `update`, `doctor`, `graph`), with its last day, what replaces it and the state of that one, from the signed catalog already there. Nothing is removed because of it, and no age makes a package suspect. The CI asks the project of each official package every Monday ([`formula bump --health`](../commands/README.md#what-the-projects-say-of-themselves)): `ferro info` gives its latest release and the day of it, and [`ferro list --released`](../commands/README.md#ferro-list) the day of what is installed, without calling anything old. Homebrew publishes no day of release, and that of the files of its packages proved wrong too often (readline, or what Python packs) to be shown. Then: telling users whose source is archived or gone, which only the maintainer is told so far |
-| 42. FERRO Desktop | A graphical application, in Rust like the rest | `ferro ui`, in the terminal | What it needs from the engine is begun (0.49), and serves the command line and `ferro ui` first: an installation [stopped](../commands/README.md#ctrlc-during-an-installation) between two packages, the bytes of each download, the commands of the administrator shown by the caller, `ferro ui` no longer keeping the lock. To do: the application itself; there is no window yet |
-| 43. Central policies | The same policy for many machines, from one place | `ferro policy`, signed registries | To do |
+| 42. FERRO Desktop | A graphical application, in Rust like the rest | `ferro ui`, in the terminal | What it needs from the engine serves the command line and [`ferro ui`](../commands/README.md#ferro-ui) first (0.49, 0.50): an installation [stopped](../commands/README.md#ctrlc-during-an-installation) between two packages, the bytes of each download, the commands of the administrator shown by the caller, then [a session](../architecture/README.md#an-installation) that answers messages, with `ferro ui` on it: updates first, the packages and applications of Homebrew beside FERRO's, the plan shown before any change, the progress and the end. To do: the application itself; there is no window yet |
+| 43. Central policies | The same policy for many machines, from one place | `ferro policy`, signed registries | Begun with the policy of one machine, so that it keeps what it promises: a bundle, a snapshot file or a profile no longer [says by itself](../commands/README.md#where-a-formula-of-a-bundle-comes-from) which registry a package comes from. To do: the other places where a rule is not asked, then one policy for many machines |
 
 ## Measurements
 

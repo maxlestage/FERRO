@@ -32,7 +32,7 @@ use crate::changes::between;
 use crate::{Changes, Error, Ferro};
 
 /// Names that cannot be given to a registry.
-const RESERVED: [&str; 2] = [OFFICIAL_REGISTRY, "file"];
+const RESERVED: [&str; 3] = [OFFICIAL_REGISTRY, "file", "homebrew"];
 
 /// A registry, with what it holds.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]

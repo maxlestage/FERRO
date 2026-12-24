@@ -1161,6 +1161,18 @@ impl Database {
             .optional()?)
     }
 
+    /// The versions of `name` that the finished operations installed or removed, the most
+    /// recent first, as each was then.
+    pub fn states_of(&self, name: &str) -> Result<Vec<PackageState>, DbError> {
+        let done = TransactionStatus::Committed.as_str();
+        let clause = "WHERE package = ?1 AND status = ?2 ORDER BY id DESC";
+        let mut states = Vec::new();
+        for record in self.select_transactions(clause, [name, done])? {
+            states.extend(self.snapshot(record.id)?.map(|snapshot| snapshot.package));
+        }
+        Ok(states)
+    }
+
     /// Records that `by` (a rollback) undid `id`, and what it undid.
     pub fn mark_reverted(&self, id: i64, by: i64) -> Result<(), DbError> {
         self.connection.execute(

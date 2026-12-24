@@ -1103,6 +1103,32 @@ impl Ferro {
         Ok(fetched)
     }
 
+    /// The casks that uninstalling `names` removes, unless others need them.
+    pub fn cask_removal(&self, names: &[String], force: bool) -> Result<Vec<Cask>, Error> {
+        let mut casks: Vec<Cask> = Vec::new();
+        for name in names {
+            let cask = self.cask_need(name)?;
+            if !casks.iter().any(|c| c.token == cask.token) {
+                casks.push(cask);
+            }
+        }
+        if !force && let Some(index) = self.brew_known()? {
+            let going = |token: &str| casks.iter().any(|c| c.token == token);
+            for other in self.cask_list()? {
+                let needs = index.cask(&other.token)?.map(|c| c.depends_on.casks);
+                let needs = needs.unwrap_or_default();
+                let needed = casks.iter().find(|cask| needs.contains(&cask.token));
+                if let Some(cask) = needed.filter(|_| !going(&other.token)) {
+                    return Err(Error::BrewNeeded {
+                        name: cask.token.clone(),
+                        needed_by: vec![other.token],
+                    });
+                }
+            }
+        }
+        Ok(casks)
+    }
+
     /// Removes installed casks. `zap`: what they wrote for the user goes to the trash
     /// too.
     pub fn cask_uninstall(
@@ -1116,27 +1142,8 @@ impl Ferro {
         let ground = self.cask_ground(options.clone())?;
         let _alone = pour::lock(&ground.prefix)?;
         self.brew_recover(&self.brew_place()?)?;
-        let mut casks: Vec<Cask> = Vec::new();
-        for name in names {
-            let cask = self.cask_need(name)?;
-            if !casks.iter().any(|c| c.token == cask.token) {
-                casks.push(cask);
-            }
-        }
+        let casks = self.cask_removal(names, force)?;
         let going: Vec<String> = casks.iter().map(|c| c.token.clone()).collect();
-        if !force && let Some(index) = self.brew_known()? {
-            for other in self.cask_list()? {
-                let needs = index.cask(&other.token)?.map(|c| c.depends_on.casks);
-                let needs = needs.unwrap_or_default();
-                let needed = going.iter().find(|token| needs.contains(token));
-                if let Some(name) = needed.filter(|_| !going.contains(&other.token)) {
-                    return Err(Error::BrewNeeded {
-                        name: name.clone(),
-                        needed_by: vec![other.token],
-                    });
-                }
-            }
-        }
         let _locks = survey::casks_locked(&ground.prefix, &going)?;
         let context = ground.context();
         let mut done = Vec::new();

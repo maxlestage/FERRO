@@ -18,7 +18,9 @@ understood, tested and replaced on its own.
 | `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read; the versions they withdrew; what the projects of their packages say (`PROJECTS.health`) |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
-| `ferro-tui` | `ferro ui`: the interactive interface (ratatui), its state apart from the terminal; the installation opened for each action, then left |
+| `ferro-tui` | `ferro ui`: the interactive interface (ratatui) on a session, its state apart from the terminal |
+| `ferro-session` | What an interface needs of the engine, without waiting for it: one thread reads, another changes, a third downloads the catalog of Homebrew; a plan shown, agreed to, made again and compared before it is done; waiting for another FERRO, stopping, what was done read from the installation |
+| `ferro-messages` | What a session is asked and tells: the lists, the plan, the progress, the end. Data only, without the engine |
 | `ferro-services` | Services: systemd units and launchd agents of the user, start, stop, state |
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), the same conditions for every build, the record of its toolchain, logs, collecting the artifacts; two builds compared and their differences explained |
 | `ferro-downloader` | HTTPS downloads: time limits, retries, resume, stop on request |
@@ -36,7 +38,9 @@ Bundles, audits and trust policies live in `ferro-core`.
 flowchart TD
     CLI["ferro-cli"] --> CORE["ferro-core"]
     CLI --> TUI["ferro-tui"]
-    TUI --> CORE
+    TUI --> SESSION["ferro-session"]
+    SESSION --> CORE
+    SESSION --> MESSAGES["ferro-messages"]
     CORE --> REG["ferro-registry"]
     CORE --> RES["ferro-resolver"]
     CORE --> INST["ferro-installer"]
@@ -96,8 +100,35 @@ which another thread, or a signal, asks. It is looked at during the downloads, t
 times a second even when a server says nothing, and before each package; never while one
 is being put in place. The packages before are finished as they always are, and
 `Error::Stopped` says how many: they are the first ones of the plan. A `.part` file stays.
-`Ferro` holds the lock from its first change to its end: `ferro ui` opens one for each
-action.
+`Ferro` holds the lock from its first change to its end: a session opens one for each
+change.
+
+**A session** (`ferro-session`) is the engine for an interface that must not freeze. It is
+asked (`Ask`) and tells (`Tell`), over a channel. It holds to a few rules:
+
+- it opens the installation for each request, then leaves it: the lists are those of now,
+  and another command can work meanwhile;
+- nothing is done that was not shown. An agreement names a plan; the plan is made again just
+  before, with what is there then, and if it is not the same one, the new one is shown
+  instead. Once something of it is in place, what is left may only be less than what was
+  agreed to;
+- what is read never waits for the network: the lists and the searches are told at once with
+  what is here, and again once the catalog of Homebrew is downloaded. One of the threads
+  downloads it, for all; when it cannot be had, that is told, also when an old one still
+  serves, and it is not asked for again for five minutes, unless someone asks for it;
+- the last search is the only one that counts, and lists are not read twice for two
+  requests;
+- an engine that is busy is waited for, and that is told once; nothing is said to have begun
+  while it still waits;
+- what was done is read from the installation, whatever the engine answered: a failure can
+  come after some packages;
+- it never asks for the administrator nor runs a program of a maker: the engine refuses
+  before anything is downloaded, and the command to type is told;
+- a Homebrew that FERRO does not follow is not followed because one of its packages was
+  asked for: the session says so, and waits to be told to;
+- asked to stop, it stops all that was asked for, what is going on and what waits; a
+  removal and a service are not stopped in the middle;
+- dropped, it stops at the next moment where nothing is left half done.
 
 The command line asks at the first Ctrl+C, and gives the signal back what the system does
 with it for the second one. A terminal sends Ctrl+C to the programs FERRO runs as well: a

@@ -64,25 +64,20 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             };
             let own = (!matches!(&own, Command::Install { packages, .. } if packages.is_empty()))
                 .then_some(own);
-            // What cannot be done is said before anything is.
-            if own.is_some() {
-                let (packages, _) = cask::split(ferro, &theirs, &BrewKind::default())?;
-                ferro.brew_plan(&packages, Mode::Install)?;
-            }
-            let dry_run = *dry_run || cli.explain;
+            let mode = if *force {
+                Mode::Reinstall
+            } else {
+                Mode::Install
+            };
+            let asked = Asked {
+                force: *force,
+                dry_run: *dry_run || cli.explain,
+                yes: *yes,
+                ..Asked::default()
+            };
+            check(ferro, own.is_some(), &theirs, mode, &asked, out)?;
             out.then(theirs.clone());
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
-                let mode = if *force {
-                    Mode::Reinstall
-                } else {
-                    Mode::Install
-                };
-                let asked = Asked {
-                    force: *force,
-                    dry_run,
-                    yes: *yes,
-                    ..Asked::default()
-                };
                 brew::install(ferro, &theirs, mode, &BrewKind::default(), &asked, out)
             })
         }
@@ -113,21 +108,17 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 false => false,
             };
             let own = (!nothing && (packages.is_empty() || !none)).then_some(own);
-            // What cannot be done is said before anything is.
-            if own.is_some() && !theirs.is_empty() {
-                ferro.brew_plan(&theirs, Mode::Upgrade)?;
-            }
-            let dry_run = *dry_run || cli.explain;
+            let asked = Asked {
+                dry_run: *dry_run || cli.explain,
+                yes: *yes,
+                ..Asked::default()
+            };
+            check(ferro, own.is_some(), &theirs, Mode::Upgrade, &asked, out)?;
             out.then(match theirs.is_empty() {
                 true => vec!["the packages of Homebrew".to_owned()],
                 false => theirs.clone(),
             });
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
-                let asked = Asked {
-                    dry_run,
-                    yes: *yes,
-                    ..Asked::default()
-                };
                 let kind = BrewKind::default();
                 brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)?;
                 // As JSON, it is the answer of `ferro graph --upgrade`.
@@ -166,7 +157,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 yes,
             });
             if own.is_some() {
-                ferro.brew_removal(&theirs, *force)?;
+                let kind = BrewKind::default();
+                let (packages, casks) = cask::split_installed(ferro, &theirs, &kind)?;
+                ferro.brew_removal(&packages, *force)?;
+                ferro.cask_removal(&casks, *force)?;
             }
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 let command = BrewCommand::Uninstall {
@@ -417,7 +411,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             Ok(Some(ExitCode::SUCCESS))
         }
         Command::Versions { package } => {
-            let Some(package) = installed(ferro, package)? else {
+            let package = match only(ferro, package, "versions")? {
+                Some(name) => ferro.brew_installed(&name)?,
+                None => None,
+            };
+            let Some(package) = package else {
                 return Ok(None);
             };
             if out.json {
@@ -505,22 +503,18 @@ fn owns(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
     {
         return Ok(None);
     }
+    // The application, even beside a package of the same name.
+    if text.starts_with("homebrew/cask/") {
+        return Ok(Some(text.to_owned()));
+    }
     if let Some(name) = ferro.brew_owns(text)? {
         return Ok(Some(name));
     }
     // An application of Homebrew, unless FERRO has a package of this name.
     let free = ferro.versions(text)?.0.is_none() && ferro.brew_adopted()?;
     let cask = text.strip_prefix("homebrew/").unwrap_or(text);
-    let cask = cask.strip_prefix("cask/").unwrap_or(cask);
     let there = free && valid_name(cask) && ferro.cask_installed(cask)?.is_some();
     Ok(there.then(|| cask.to_owned()))
-}
-
-fn installed(ferro: &Ferro, text: &str) -> Result<Option<Installed>, Error> {
-    match ferro.brew_owns(text)? {
-        Some(name) => ferro.brew_installed(&name),
-        None => Ok(None),
-    }
 }
 
 /// Like [`Ferro::brew_owns`], for a command that applications do not have.
@@ -554,6 +548,34 @@ fn run_brew(
     out: &mut Output,
 ) -> Result<Option<ExitCode>, Error> {
     brew::run(ferro, &command, &BrewKind::default(), out).map(Some)
+}
+
+/// Says what cannot be done of `theirs` before anything is, when there are several things to
+/// do: `own`, among FERRO's packages too.
+fn check(
+    ferro: &Ferro,
+    own: bool,
+    theirs: &[String],
+    mode: Mode,
+    asked: &Asked,
+    out: &Output,
+) -> Result<(), Error> {
+    if theirs.is_empty() || (!own && theirs.len() == 1) {
+        return Ok(());
+    }
+    let kind = BrewKind::default();
+    let (packages, casks) = match mode {
+        Mode::Upgrade => cask::split_installed(ferro, theirs, &kind)?,
+        _ => cask::split(ferro, theirs, &kind)?,
+    };
+    // Without any name, all of them would be planned.
+    if !packages.is_empty() {
+        ferro.brew_plan(&packages, mode)?;
+    }
+    if !casks.is_empty() {
+        ferro.cask_plan(&casks, mode, &cask::options(asked, out))?;
+    }
+    Ok(())
 }
 
 /// Runs the part about FERRO's own packages, if any, then the one about Homebrew's.

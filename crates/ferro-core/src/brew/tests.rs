@@ -228,7 +228,7 @@ fn a_missing_network_is_waited_for_once() {
     let Some(world) = World::new() else { return };
     let ferro = world.ferro();
     let first = ferro.brew_index().unwrap_err().to_string();
-    assert!(ferro.brew_unreachable.borrow().is_some());
+    assert!(ferro.brew_access.problem().is_some());
     assert_eq!(ferro.brew_index().unwrap_err().to_string(), first);
     // The catalog that is there still serves, however old.
     publish(&ferro, vec![world.formula("a", "1", &[])], &[]);

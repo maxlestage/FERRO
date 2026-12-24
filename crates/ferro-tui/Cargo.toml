@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 ferro-config.workspace = true
 ferro-core.workspace = true
+ferro-session.workspace = true
 ratatui.workspace = true
 
 [dev-dependencies]

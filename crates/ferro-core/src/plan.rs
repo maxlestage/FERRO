@@ -123,6 +123,9 @@ struct Planner<'a> {
     ferro: &'a Ferro,
     /// Names whose formulas are fixed: a formula file, or a registry the user named.
     fixed: HashMap<String, Vec<(String, Formula)>>,
+    /// The registries that fixed formulas are said to come from, when nothing here shows it:
+    /// they are planned as formula files (see [`Ferro::unproved_refusal`]).
+    claimed: HashMap<String, String>,
     requested: HashSet<String>,
     /// The version asked for, when there is one.
     wanted: HashMap<String, VersionReq>,
@@ -383,6 +386,13 @@ fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
 }
 
 impl Ferro {
+    /// `name`, when it is installed, and its version as it was published: `1.0`, which is
+    /// compared as `1.0.0`.
+    fn there(&self, name: &str) -> Result<Option<(String, String)>, Error> {
+        let installed = self.db.installed(name)?;
+        Ok(installed.map(|package| (package.name, package.version)))
+    }
+
     /// The installed version of `name`, when it was withdrawn.
     fn withdrawn_named(&self, name: &str) -> Result<Option<WithdrawnPackage>, Error> {
         match self.db.installed(name)? {
@@ -416,6 +426,7 @@ impl Ferro {
             asking,
             ferro: self,
             fixed: HashMap::new(),
+            claimed: HashMap::new(),
             requested: HashSet::new(),
             wanted: HashMap::new(),
             handed: RefCell::new(Vec::new()),
@@ -445,7 +456,11 @@ impl Ferro {
                     name: decision.name.clone(),
                 });
             }
-            if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
+            let refusal = match planner.claimed.get(&decision.name) {
+                Some(claimed) => self.unproved_refusal(claimed, &formula, build)?,
+                None => self.policy_refusal(&registry, &formula, build)?,
+            };
+            if let Some(reason) = refusal {
                 return Err(Error::Policy {
                     name: decision.name.clone(),
                     reason,
@@ -458,10 +473,9 @@ impl Ferro {
                 // All that is upgraded was not asked for: it stays what it is.
                 explicit: (decision.requested && !plan.upgrade)
                     || installed.as_ref().is_some_and(|p| p.explicit),
-                replaces: match &decision.action {
-                    Action::Replace { from } => Some(from.to_string()),
-                    _ => None,
-                },
+                replaces: installed
+                    .filter(|_| matches!(decision.action, Action::Replace { .. }))
+                    .map(|package| package.version),
             });
         }
         if planner.asking.told {
@@ -695,8 +709,7 @@ impl Ferro {
         for decision in resolution.decisions.iter().filter(|d| d.requested) {
             if decision.action == Action::Keep && asking.told {
                 plan.tell(self.withdrawn_named(&decision.name)?);
-                plan.already_installed
-                    .push((decision.name.clone(), decision.version.to_string()));
+                plan.already_installed.extend(self.there(&decision.name)?);
             }
             if self
                 .db
@@ -830,15 +843,18 @@ impl Ferro {
     }
 
     /// A plan where each package of `fixed` can only be the formula given (a bundle:
-    /// exact versions, from exact registries), for the packages `requested`.
+    /// exact versions, from exact registries), for the packages `requested`. `claimed`: the
+    /// registries some are said to come from, without anything here that shows it.
     pub(crate) fn plan_fixed(
         &self,
         fixed: HashMap<String, Vec<(String, Formula)>>,
+        claimed: HashMap<String, String>,
         requested: &[String],
     ) -> Result<Plan, Error> {
         let mut plan = Plan::default();
         let mut planner = self.planner(Asking::REALLY);
         planner.fixed = fixed;
+        planner.claimed = claimed;
         let mut requests = Vec::new();
         for name in requested {
             let req = planner.fixed.get(name).and_then(|formulas| {
@@ -857,8 +873,7 @@ impl Ferro {
         for decision in &resolution.decisions {
             if decision.requested && decision.action == Action::Keep {
                 plan.tell(self.withdrawn_named(&decision.name)?);
-                plan.already_installed
-                    .push((decision.name.clone(), decision.version.to_string()));
+                plan.already_installed.extend(self.there(&decision.name)?);
             }
         }
         self.plan_from(&planner, &resolution, &mut plan, false)?;

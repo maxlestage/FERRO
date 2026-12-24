@@ -10,6 +10,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::de::DeserializeOwned;
 
 use crate::api::{BrewFormula, Catalog};
+use crate::fs::alone;
 use crate::{BrewError, CaskEntry, Tag, leaving};
 
 /// Changes with the tables below, or with what a formula or a cask holds.
@@ -102,7 +103,7 @@ impl Index {
     /// Writes a catalog to `path`, in one step: a reader sees the old one or the new
     /// one.
     pub fn write(path: &Path, catalog: &Catalog, tag: &Tag) -> Result<(), BrewError> {
-        let aside = path.with_extension(format!("{}.tmp", std::process::id()));
+        let aside = path.with_extension(format!("{}.tmp", alone()));
         let _ = std::fs::remove_file(&aside);
         let io = |source| BrewError::Io {
             action: "write",
