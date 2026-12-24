@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
 use ferro_core::homebrew::index::{Hit, Index};
-use ferro_core::homebrew::plan::{Mode, Plan};
+use ferro_core::homebrew::plan::{Mode, Plan, is_another, other_tap};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
@@ -19,6 +19,7 @@ use crate::administrator;
 use crate::args::{BrewBundleCommand, BrewCommand, BrewKind, BrewServicesCommand, CaskArgs};
 use crate::brewjson;
 use crate::cask;
+use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
 
 /// The options of `brew` that are commands (`brew --prefix jq`), as commands of ours.
@@ -316,12 +317,14 @@ pub fn run(
             tree: true,
             ..
         } => {
-            let name = ferro.brew_info(package)?.formula.name;
+            // What it needs itself; the catalog says the rest.
+            let formula = ferro.brew_info(package)?.formula;
+            let index = ferro.brew_index()?;
             if out.json {
-                out.json(&tree_json(&ferro.brew_index()?, &name)?);
+                out.json(&tree_json(&index, &formula.name, &formula.dependencies)?);
             } else {
-                out.line(&name);
-                show_tree(&ferro.brew_index()?, &name, "", out)?;
+                out.line(&formula.name);
+                show_tree(&index, &formula.dependencies, "", out)?;
             }
         }
         BrewCommand::Deps {
@@ -343,6 +346,10 @@ pub fn run(
             let mut found = serde_json::Map::new();
             let index = ferro.brew_index()?;
             let all = ferro.brew_list()?;
+            // `acme/tools/app` is `app` here.
+            let called = |name: &String| Ok(ferro.brew_called(name)?.unwrap_or(name.clone()));
+            let packages = packages.iter().map(called);
+            let packages = packages.collect::<Result<Vec<_>, Error>>()?;
             for installed in &all {
                 let name = installed.keg.name.clone();
                 if !packages.is_empty() && !packages.contains(&name) {
@@ -447,7 +454,11 @@ pub fn run(
         }
         BrewCommand::Caskroom { applications } => {
             let caskroom = ferro.brew_place()?.prefix.root().join("Caskroom");
-            let of_some = applications.iter().map(|name| caskroom.join(name));
+            let token = |name: &String| match ferro_core::full_name(name) {
+                Some((_, token)) => caskroom.join(token),
+                None => caskroom.join(name),
+            };
+            let of_some = applications.iter().map(token);
             paths(&caskroom, of_some.collect(), out);
         }
         BrewCommand::Cache => path(&ferro.paths().cache(), out),
@@ -798,7 +809,7 @@ pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
 }
 
 pub fn package_json(package: &Installed) -> Value {
-    json!({
+    let said = json!({
         "name": package.keg.name,
         "version": package.keg.version,
         "path": package.keg.path,
@@ -808,7 +819,8 @@ pub fn package_json(package: &Installed) -> Value {
         "previous": package.others,
         "dependencies": package.receipt.dependencies(),
         "source": "homebrew",
-    })
+    });
+    othertap::with_tap(said, other_tap(package))
 }
 
 fn list(
@@ -945,26 +957,38 @@ fn say_of_each(
     };
     let mut said = Vec::new();
     for name in &packages {
-        let formula = ferro.brew_info(name)?.formula;
-        said.push((formula.name, text(formula.description, formula.homepage)));
+        let info = ferro.brew_info(name)?;
+        let formula = info.formula;
+        let text = text(formula.description, formula.homepage);
+        said.push((formula.name, text, info.from));
     }
     for name in &casks {
-        let cask = ferro.cask_info(name)?.cask;
-        said.push((cask.token, text(cask.description, cask.homepage)));
+        let info = ferro.cask_info(name)?;
+        let text = text(info.cask.description, info.cask.homepage);
+        said.push((info.cask.token, text, info.from));
     }
     let json = said
         .iter()
-        .map(|(name, text)| json!({ "name": name, key: text }));
+        .map(|(name, text, _)| json!({ "name": name, key: text }));
     out.json_only(&json.collect::<Vec<_>>());
-    for (name, text) in &said {
-        out.line(&format!("{name}: {text}"));
+    for (name, text, from) in &said {
+        out.line(&match from {
+            Some(from) => format!(
+                "{name}: not known, it comes from {}",
+                othertap::source(from)
+            ),
+            None => format!("{name}: {text}"),
+        });
     }
     Ok(())
 }
 
 /// All that an installed package needs; as its receipt says when Homebrew no longer
-/// publishes it.
+/// publishes it, or never did.
 fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
+    if is_another(installed) {
+        return Ok(installed.receipt.dependencies());
+    }
     let name = &installed.keg.name;
     match index.closure(std::slice::from_ref(name)) {
         Ok(all) => {
@@ -976,8 +1000,11 @@ fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
     }
 }
 
-fn show_tree(index: &Index, name: &str, before: &str, out: &Output) -> Result<(), Error> {
-    let needed = index.get(name)?.map(|f| f.dependencies).unwrap_or_default();
+fn dependencies(index: &Index, name: &str) -> Result<Vec<String>, Error> {
+    Ok(index.get(name)?.map(|f| f.dependencies).unwrap_or_default())
+}
+
+fn show_tree(index: &Index, needed: &[String], before: &str, out: &Output) -> Result<(), Error> {
     for (at, name) in needed.iter().enumerate() {
         let last = at + 1 == needed.len();
         out.line(&format!(
@@ -985,14 +1012,14 @@ fn show_tree(index: &Index, name: &str, before: &str, out: &Output) -> Result<()
             if last { "└──" } else { "├──" }
         ));
         let before = format!("{before}{}", if last { "    " } else { "│   " });
-        show_tree(index, name, &before, out)?;
+        show_tree(index, &dependencies(index, name)?, &before, out)?;
     }
     Ok(())
 }
 
-fn tree_json(index: &Index, name: &str) -> Result<Value, Error> {
-    let needed = index.get(name)?.map(|f| f.dependencies).unwrap_or_default();
-    let needed = needed.iter().map(|name| tree_json(index, name));
+fn tree_json(index: &Index, name: &str, needed: &[String]) -> Result<Value, Error> {
+    let needed = needed.iter();
+    let needed = needed.map(|name| tree_json(index, name, &dependencies(index, name)?));
     Ok(json!({ "name": name, "dependencies": needed.collect::<Result<Vec<_>, _>>()? }))
 }
 
@@ -1156,6 +1183,7 @@ pub fn info_json(info: &BrewInfo) -> Value {
         "refusal": info.refusal,
         "needs": info.closure,
     });
+    let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
     with_retired(said, info.retired.as_ref())
 }
 
@@ -1195,11 +1223,14 @@ pub fn state_row(
 pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Error> {
     let formula = &info.formula;
     out.line(&format!(
-        "{} {}  (homebrew)",
+        "{} {}  ({})",
         out.paint_bold(&formula.name),
-        formula.version
+        formula.version,
+        info.from.as_deref().map_or("homebrew", othertap::source)
     ));
-    out.line(&formula.description);
+    if info.from.is_none() {
+        out.line(&formula.description);
+    }
     let row = |name: &str, value: &str| {
         if !value.is_empty() {
             out.line(&format!("  {name:<13} {value}"));
@@ -1218,6 +1249,10 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
         formula.keg_only.as_deref().unwrap_or_default(),
     );
     match &info.installed {
+        Some(package) if info.elsewhere => {
+            let from = other_tap(package).unwrap_or_else(|| "file".to_owned());
+            row("Installed", &othertap::another(&package.keg.version, &from));
+        }
         Some(package) => {
             row("Installed", &package.keg.version);
             row("In", &package.keg.path.display().to_string());
@@ -1225,6 +1260,10 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
             row("Needed by", &ferro.brew_uses(&package.keg.name)?.join(", "));
         }
         None => row("Installed", "no"),
+    }
+    if let Some(from) = &info.from {
+        let theirs = info.namesake.then(|| format!("homebrew/{}", formula.name));
+        othertap::source_rows(from, theirs.as_deref(), row);
     }
     let refusal = info.refusal.as_deref();
     let state = state_row(

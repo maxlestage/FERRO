@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::args::BrewKind;
 use crate::brew::{self, Asked};
+use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
 
 /// The names of packages, and those of casks. A name both have is the package, as for
@@ -37,6 +38,10 @@ fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     if name.starts_with("homebrew/cask/") {
         return Ok(true);
     }
+    if ferro_core::full_name(name).is_some() {
+        // Only what is installed is known of another tap.
+        return installed(ferro, name);
+    }
     if !valid_name(name) || ferro.brew_installed(name)?.is_some() {
         return Ok(false);
     }
@@ -50,6 +55,13 @@ fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     })
 }
 
+/// Whether `name` is an installed application, and no installed package.
+fn installed(ferro: &Ferro, name: &str) -> Result<bool, Error> {
+    Ok((valid_name(name) || ferro_core::full_name(name).is_some())
+        && ferro.brew_installed(name)?.is_none()
+        && ferro.cask_installed(name)?.is_some())
+}
+
 /// Among names of installed things.
 pub fn split_installed(
     ferro: &Ferro,
@@ -60,10 +72,7 @@ pub fn split_installed(
     for name in names {
         let cask = kind.cask
             || name.starts_with("homebrew/cask/")
-            || (!kind.formula
-                && valid_name(name)
-                && ferro.brew_installed(name)?.is_none()
-                && ferro.cask_installed(name)?.is_some());
+            || (!kind.formula && installed(ferro, name)?);
         if cask { &mut casks } else { &mut packages }.push(name.clone());
     }
     Ok((packages, casks))
@@ -311,7 +320,7 @@ pub fn uninstall(
 }
 
 pub fn json(cask: &Cask) -> Value {
-    json!({
+    let said = json!({
         "name": cask.token,
         "version": cask.version,
         "on_request": cask.on_request,
@@ -319,7 +328,8 @@ pub fn json(cask: &Cask) -> Value {
         "dependencies": cask.dependencies,
         "source": "homebrew",
         "kind": "cask",
-    })
+    });
+    othertap::with_tap(said, cask.other_tap().map(str::to_owned))
 }
 
 pub fn list_line(cask: &Cask, versions: bool) -> String {
@@ -349,21 +359,26 @@ pub fn info_json(info: &CaskInfo) -> Value {
         "installed": info.installed.as_ref().map(json),
         "refusal": info.refusal,
     });
+    let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
     brew::with_retired(said, info.retired.as_ref())
 }
 
 pub fn show_info(info: &CaskInfo, out: &Output) {
     let cask = &info.cask;
     out.line(&format!(
-        "{} {}  (homebrew cask)",
+        "{} {}  ({} cask)",
         out.paint_bold(&cask.token),
-        cask.version
+        cask.version,
+        info.from.as_deref().map_or("homebrew", othertap::source)
     ));
-    out.line(&match (cask.names.first(), cask.description.as_str()) {
+    let about = match (cask.names.first(), cask.description.as_str()) {
         (Some(name), "") => name.clone(),
         (Some(name), description) => format!("{name}: {description}"),
         (None, description) => description.to_owned(),
-    });
+    };
+    if info.from.is_none() {
+        out.line(&about);
+    }
     let row = |name: &str, value: &str| {
         if !value.is_empty() {
             out.line(&format!("  {name:<13} {value}"));
@@ -371,11 +386,13 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
     };
     row("Homepage", &cask.homepage);
     row("From", cask.urls.first().map_or("", String::as_str));
+    let digest = cask.sha256.as_deref();
     row(
         "SHA-256",
-        cask.sha256
-            .as_deref()
-            .unwrap_or("none is published: only its address (HTTPS) protects it"),
+        match info.from {
+            Some(_) => "",
+            None => digest.unwrap_or("none is published: only its address (HTTPS) protects it"),
+        },
     );
     let needs = &cask.depends_on;
     let needs: Vec<&str> = needs
@@ -406,11 +423,20 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
             "itself (`ferro brew upgrade --greedy` does it too)",
         );
     }
-    let version = info
-        .installed
-        .as_ref()
-        .map(|i| i.version.as_deref().unwrap_or("?"));
-    row("Installed", version.unwrap_or("no"));
+    let version = info.installed.as_ref().map(|here| {
+        let version = here.version.as_deref().unwrap_or("?");
+        match info.elsewhere {
+            true => othertap::another(version, here.other_tap().unwrap_or("file")),
+            false => version.to_owned(),
+        }
+    });
+    row("Installed", version.as_deref().unwrap_or("no"));
+    if let Some(from) = &info.from {
+        let theirs = info
+            .namesake
+            .then(|| format!("homebrew/cask/{}", cask.token));
+        othertap::source_rows(from, theirs.as_deref(), row);
+    }
     let refusal = info.refusal.as_deref();
     let state = brew::state_row(&cask.token, info.retired.as_ref(), refusal, info.elsewhere);
     row("State", &state);
@@ -431,7 +457,7 @@ pub fn only_packages(ferro: &Ferro, name: &str, command: &str) -> Result<(), Err
         Some(name) => (name, true),
         None => (name, false),
     };
-    if valid_name(name)
+    if (valid_name(name) || ferro_core::full_name(name).is_some())
         && ferro.brew_adopted()?
         && (said || ferro.brew_installed(name)?.is_none())
         && ferro.cask_installed(name)?.is_some()

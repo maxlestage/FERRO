@@ -129,6 +129,11 @@ impl Ferro {
         if let Some(name) = forced(text) {
             return Ok(Some(name.to_owned()));
         }
+        if self.brew_enabled()
+            && let Some(name) = self.brew_called(text)?
+        {
+            return Ok(Some(name));
+        }
         if !self.brew_enabled() || text.contains('/') || text.ends_with(".toml") {
             return Ok(None);
         }
@@ -177,6 +182,12 @@ impl Ferro {
     /// The name of an installed package of Homebrew called `text`, when FERRO has none
     /// of its own.
     pub fn brew_owns(&self, text: &str) -> Result<Option<String>, Error> {
+        if self.brew_enabled()
+            && let Some(name) = self.brew_called(text)?
+        {
+            // Not an application.
+            return Ok(Some(name).filter(|name| !name.contains('/')));
+        }
         let (name, forced) = match forced(text) {
             Some(name) => (name, true),
             None => (text, false),

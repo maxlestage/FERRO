@@ -185,7 +185,7 @@ fn a_package_of_another_tap_is_what_the_new_one_uses() {
     let link = world.root().join("var/of-homebrew");
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink("/nowhere", &link).unwrap();
-    let names = ["app".to_owned(), "base".to_owned()];
+    let names = ["app".to_owned(), "someone/tools/base".to_owned()];
     assert_eq!(ferro.brew_uninstall(&names, false).unwrap().len(), 2);
     assert!(link.is_symlink() && !keg.exists());
 

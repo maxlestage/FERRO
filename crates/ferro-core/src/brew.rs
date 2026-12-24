@@ -34,6 +34,7 @@ use crate::brewaccess::{is_fresh, unusable};
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::Left;
+use crate::othertap::full_name;
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
@@ -109,6 +110,11 @@ pub struct BrewInfo {
     /// The one of this name that is installed comes from another source: it is another
     /// package, of which the catalog says nothing.
     pub elsewhere: bool,
+    /// Where the one that is described comes from (`acme/tools`, or `file`), when it is the
+    /// one that is installed and not one of Homebrew's catalog.
+    pub from: Option<String>,
+    /// The catalog has another one of the same name.
+    pub namesake: bool,
 }
 
 /// What a thread that prepares packages says.
@@ -383,7 +389,12 @@ impl Ferro {
         index.refused(query, kinds, &today()).ok()?
     }
 
+    /// What is known of the package `name`: the one that is installed, else the one of
+    /// Homebrew's catalog, which `homebrew/core/<name>` always is.
     pub fn brew_info(&self, name: &str) -> Result<BrewInfo, Error> {
+        if let Some(info) = self.brew_other_info(name)? {
+            return Ok(info);
+        }
         let index = self.brew_index()?;
         let formula = match index.resolve(name)? {
             Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => *formula,
@@ -409,6 +420,8 @@ impl Ferro {
         let retired = leaving::formula(&index, &formula, &today);
         let installed = place.prefix.installed(&formula.name);
         Ok(BrewInfo {
+            from: None,
+            namesake: false,
             retired: retired.map(|retired| (retired, made_on(&index))),
             elsewhere: installed.as_ref().is_some_and(|here| {
                 !health::is_homebrews(health::source(here).as_deref(), Kind::Package)
@@ -433,6 +446,10 @@ impl Ferro {
     /// An installed package, by its name or another name of it.
     pub fn brew_installed(&self, name: &str) -> Result<Option<Installed>, Error> {
         let prefix = self.brew_place()?.prefix;
+        if let Some((tap, name)) = full_name(name) {
+            let of_tap = |here: &Installed| plan::other_tap(here).as_ref() == Some(&tap);
+            return Ok(prefix.installed(name).filter(of_tap));
+        }
         if let Some(installed) = prefix.installed(name) {
             return Ok(Some(installed));
         }
@@ -569,6 +586,8 @@ impl Ferro {
         names: &[String],
         mode: Mode,
     ) -> Result<Plan, Error> {
+        let names = names.iter().map(|name| self.brew_short(name));
+        let names = &names.collect::<Result<Vec<_>, _>>()?;
         let place = self.brew_place()?;
         let today = today();
         let system = Self::brew_system(&place, index, &today)?;

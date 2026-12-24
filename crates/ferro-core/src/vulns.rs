@@ -370,6 +370,8 @@ impl Ferro {
     /// The vulnerabilities known of the installed packages: of all of them, or of those
     /// named and of what they need. Asks the service of `security.advisories`.
     pub fn vulnerabilities(&self, names: &[String]) -> Result<Vulnerabilities, Error> {
+        let names = names.iter().map(|name| self.brew_short(name));
+        let names = &names.collect::<Result<Vec<_>, _>>()?;
         let mut unknown: BTreeSet<&String> = names.iter().collect();
         let mut subjects = self.own_subjects(names, &mut unknown)?;
         let mut other_homebrews = Vec::new();

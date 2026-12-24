@@ -3,12 +3,144 @@
 //! catalog can have another one under the same name, which says nothing of this one.
 
 use ferro_brew::plan::{self, Mode};
-use ferro_brew::{BrewError, Index};
+use ferro_brew::survey::Cask;
+use ferro_brew::{
+    BrewError, BrewFormula, CaskEntry, Index, Installed, Lookup, brewfile, valid_name,
+};
 
-use crate::brewcask::CaskPlan;
+use crate::brew::BrewInfo;
+use crate::brewcask::{CaskInfo, CaskPlan};
+use crate::graph::Kind;
+use crate::health::{self, is_homebrews};
 use crate::{Error, Ferro};
 
+/// `user/repo/name`, as Homebrew and FERRO call what comes from another tap: the tap, in
+/// lower case, and the name.
+pub fn full_name(text: &str) -> Option<(String, &str)> {
+    // The path of a formula of FERRO's looks the same.
+    if text.ends_with(".toml") {
+        return None;
+    }
+    let (tap, name) = text.rsplit_once('/')?;
+    let tap = brewfile::tap_name(tap).filter(|_| valid_name(name))?;
+    (!matches!(tap.as_str(), "homebrew/core" | "homebrew/cask")).then_some((tap, name))
+}
+
 impl Ferro {
+    /// What the other commands call `text` when it is `user/repo/name`: `name`, or
+    /// `homebrew/cask/<name>` for an application. `None` when it is not of that form; an
+    /// error when this one is not installed, for FERRO cannot install it.
+    pub fn brew_called(&self, text: &str) -> Result<Option<String>, Error> {
+        let Some((tap, _)) = full_name(text) else {
+            return Ok(None);
+        };
+        if let Some(package) = self.brew_installed(text)? {
+            return Ok(Some(package.keg.name));
+        }
+        if let Some(cask) = self.cask_installed(text)? {
+            return Ok(Some(format!("homebrew/cask/{}", cask.token)));
+        }
+        Err(BrewError::Refused(format!(
+            "{text} is not installed, and FERRO does not install it: what {tap} has is written \
+             in Ruby, which only Homebrew runs"
+        ))
+        .into())
+    }
+
+    /// The name of a package among those of Homebrew, for what is only about packages.
+    pub(crate) fn brew_short(&self, name: &str) -> Result<String, Error> {
+        Ok(self.brew_called(name)?.unwrap_or_else(|| name.to_owned()))
+    }
+
+    /// What `ferro info` is asked about: `homebrew/jq` is the one of Homebrew's catalog, even
+    /// when another `jq` is installed. `name`: what the other commands take it for.
+    pub fn brew_meant(&self, text: &str, name: String) -> Result<String, Error> {
+        if full_name(text).is_some() {
+            return Ok(text.to_owned());
+        }
+        let theirs = text.starts_with("homebrew/") && valid_name(&name);
+        Ok(match theirs && self.brew_other(&name)?.is_some() {
+            true => format!("homebrew/core/{name}"),
+            false => name,
+        })
+    }
+
+    /// The package installed under `name`, when Homebrew's catalog is not about it.
+    fn brew_other(&self, name: &str) -> Result<Option<Installed>, Error> {
+        if name.starts_with("homebrew/") {
+            return Ok(None);
+        }
+        let here = self.brew_installed(name)?;
+        Ok(here.filter(|here| !is_homebrews(health::source(here).as_deref(), Kind::Package)))
+    }
+
+    /// What is known of a package that is not of Homebrew's catalog: what its receipt says.
+    pub(crate) fn brew_other_info(&self, name: &str) -> Result<Option<BrewInfo>, Error> {
+        let Some(here) = self.brew_other(name)? else {
+            // Not another one that would have the end of this name.
+            self.brew_called(name)?;
+            return Ok(None);
+        };
+        let needed = here.receipt.needed().unwrap_or_default().into_iter();
+        let direct = here.receipt.tells_direct();
+        let named = needed.filter(|(_, named)| *named || !direct);
+        let last = |name: String| name.rsplit('/').next().map(str::to_owned);
+        let named = named.filter_map(|(name, _)| last(name)).collect();
+        // Only told: without the catalog, the rest is.
+        let index = self.brew_known().ok().flatten();
+        let found = index.and_then(|index| index.resolve(&here.keg.name).ok());
+        Ok(Some(BrewInfo {
+            formula: BrewFormula {
+                name: here.keg.name.clone(),
+                version: here.keg.version.clone(),
+                dependencies: named,
+                ..BrewFormula::default()
+            },
+            refusal: None,
+            closure: here.receipt.dependencies(),
+            retired: None,
+            elsewhere: false,
+            from: health::source(&here),
+            namesake: matches!(found, Some(Lookup::Formula(f)) if f.name == here.keg.name),
+            installed: Some(here),
+        }))
+    }
+
+    fn cask_other(&self, name: &str) -> Result<Option<Cask>, Error> {
+        if name.starts_with("homebrew/cask/") {
+            return Ok(None);
+        }
+        Ok(self
+            .cask_installed(name)?
+            .filter(|here| !here.is_published()))
+    }
+
+    /// The same as [`Ferro::brew_other_info`] for an application.
+    pub(crate) fn cask_other_info(&self, name: &str) -> Result<Option<CaskInfo>, Error> {
+        let Some(here) = self.cask_other(name)? else {
+            self.brew_called(name)?;
+            return Ok(None);
+        };
+        let index = self.brew_known().ok().flatten();
+        let found = index.and_then(|index| index.cask(&here.token).ok()?);
+        let mut cask = CaskEntry {
+            token: here.token.clone(),
+            version: here.version.clone().unwrap_or_else(|| "?".to_owned()),
+            artifacts: here.artifacts.clone(),
+            ..CaskEntry::default()
+        };
+        cask.depends_on.formulas = here.dependencies.clone();
+        Ok(Some(CaskInfo {
+            cask,
+            refusal: None,
+            retired: None,
+            elsewhere: false,
+            from: health::cask_source(&here),
+            namesake: found.is_some(),
+            installed: Some(here),
+        }))
+    }
+
     /// Says of an application that is asked for, and is not of Homebrew's catalog, that it
     /// stays as it is: another one of this name does not take its place.
     pub(crate) fn cask_stays(
@@ -19,6 +151,8 @@ impl Ferro {
     ) -> Result<Option<CaskPlan>, Error> {
         let here = self.cask_installed(name)?;
         let Some(here) = here.filter(|here| !here.is_published()) else {
+            // One of another tap that is not there is not looked for in the catalog.
+            self.brew_called(name)?;
             return Ok(None);
         };
         let token = here.token.clone();

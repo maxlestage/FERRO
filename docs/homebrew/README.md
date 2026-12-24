@@ -189,15 +189,23 @@ the name of one of Homebrew's catalog, which is another one. FERRO does not mix 
 
 - `ferro install`, `upgrade` and `brew reinstall` leave the installed one as it is, say
   where it comes from, and plan nothing of what the other one needs;
+- its full name is a name for every command: `ferro uninstall acme/tools/app`,
+  `ferro pin acme/tools/app`. It is the one of this tap or none: FERRO does not install
+  `acme/tools/app` when it is not there, and says so;
+- `ferro info app` describes the one that is installed, with what its receipt says.
+  `ferro info homebrew/app` (`homebrew/cask/app` for an application) describes the one of
+  Homebrew's catalog;
+- `ferro outdated` and `ferro upgrade` name it, if it is a package, as not compared with a
+  newer version;
 - its service and what is done after its installation are not known to FERRO, which does
   not use those of the other one.
 
 ## What it does not do
 
 - **Other sources of packages** (`brew tap someone/tools`): their packages are programs
-  in Ruby, which only Homebrew runs. Those already installed are listed and left alone,
-  as is what was installed from a file; `ferro outdated` and `ferro upgrade` name those
-  of other sources, as not compared with a newer version.
+  in Ruby, which only Homebrew runs. Those already installed, applications too, are
+  listed and [left alone](#what-comes-from-another-source), and never taken for the
+  package of the same name in Homebrew's own catalog.
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will

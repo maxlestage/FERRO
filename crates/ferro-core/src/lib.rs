@@ -111,6 +111,7 @@ pub use health::Leaving;
 pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, User};
 pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};
+pub use othertap::full_name;
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use policy::{Policy, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};

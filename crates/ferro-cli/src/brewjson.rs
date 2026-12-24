@@ -3,6 +3,7 @@
 //! in its own way.
 
 use ferro_core::homebrew::cask::CaskEntry;
+use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::version::{compare, split};
 use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Lookup, Receipt, Retired};
@@ -10,7 +11,7 @@ use ferro_core::{BrewOutdated, CaskOutdated, Error, Ferro, today};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
-use crate::cask;
+use crate::{cask, othertap};
 
 /// `brew info --json=v1` (packages only) or `v2`. Without names, all that is installed.
 pub fn info(
@@ -35,10 +36,18 @@ pub fn info(
     let mut formulae = Vec::new();
     for name in &packages {
         let here = |name: &str| all.iter().find(|p| p.keg.name == name);
-        let (formula, installed) = match index.resolve(name)? {
+        let called = ferro.brew_called(name)?;
+        let name = called.as_ref().unwrap_or(name);
+        // The catalog has another one under this name.
+        let other = here(name).filter(|here| is_another(here));
+        let known = match other {
+            Some(_) => Lookup::Unknown,
+            None => index.resolve(name)?,
+        };
+        let (formula, installed) = match known {
             Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => {
                 let installed = here(name).or_else(|| here(&formula.name));
-                (*formula, installed)
+                (*formula, installed.filter(|here| !is_another(here)))
             }
             // Of another source, or no longer published: what its receipt says.
             Lookup::Cask(_) | Lookup::Unknown => {
@@ -49,6 +58,10 @@ pub fn info(
                 let formula = BrewFormula {
                     name: installed.keg.name.clone(),
                     version: installed.keg.version.clone(),
+                    dependencies: match other {
+                        Some(_) => ferro.brew_info(name)?.formula.dependencies,
+                        None => Vec::new(),
+                    },
                     ..BrewFormula::default()
                 };
                 (formula, Some(installed))
@@ -68,7 +81,13 @@ pub fn info(
     for name in &casks {
         let info = ferro.cask_info(name)?;
         let old = outdated.iter().any(|o| o.name == info.cask.token);
-        entries.push(application(&info.cask, info.installed.as_ref(), old));
+        let installed = info.installed.as_ref().filter(|_| !info.elsewhere);
+        let mut said = application(&info.cask, installed, old);
+        if let Some(tap) = othertap::tap(info.from.as_deref()) {
+            said["full_token"] = json!(format!("{tap}/{}", info.cask.token));
+            said["tap"] = json!(tap);
+        }
+        entries.push(said);
     }
     Ok(json!({ "formulae": formulae, "casks": entries }))
 }

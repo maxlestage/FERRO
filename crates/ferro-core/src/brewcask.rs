@@ -20,6 +20,7 @@ use ferro_security::Sha256Hex;
 
 use crate::brew::{Place, home, made_on, today};
 use crate::graph::Kind;
+use crate::othertap::full_name;
 use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
@@ -114,6 +115,11 @@ pub struct CaskInfo {
     /// The one of this name that is installed comes from another source: it is another
     /// application, of which the catalog says nothing.
     pub elsewhere: bool,
+    /// Where the one that is described comes from (`acme/tools`, or `file`), when it is the
+    /// one that is installed and not one of Homebrew's catalog.
+    pub from: Option<String>,
+    /// The catalog has another one of the same name.
+    pub namesake: bool,
 }
 
 /// Where casks are installed, and for whom.
@@ -397,6 +403,10 @@ impl Ferro {
         }
         let token = name.strip_prefix("homebrew/cask/").unwrap_or(name);
         let place = self.brew_place()?;
+        if let Some((tap, token)) = full_name(name) {
+            let of_tap = |here: &Cask| here.other_tap() == Some(tap.as_str());
+            return Ok(caskroom::installed(&place.prefix, token).filter(of_tap));
+        }
         let current = caskroom::current_name(&place.prefix, token);
         if let Some(cask) = caskroom::installed(&place.prefix, &current) {
             return Ok(Some(cask));
@@ -450,7 +460,12 @@ impl Ferro {
         }
     }
 
+    /// What is known of the application `name`: the one that is installed, else the one of
+    /// Homebrew's catalog, which `homebrew/cask/<name>` always is.
     pub fn cask_info(&self, name: &str) -> Result<CaskInfo, Error> {
+        if let Some(info) = self.cask_other_info(name)? {
+            return Ok(info);
+        }
         let place = self.brew_place()?;
         let index = self.brew_index()?;
         let cask = Self::cask_entry(&index, name)?;
@@ -459,6 +474,8 @@ impl Ferro {
         let retired = leaving::cask(&index, &cask, &today());
         let installed = self.cask_installed(&cask.token)?;
         Ok(CaskInfo {
+            from: None,
+            namesake: false,
             retired: retired.map(|retired| (retired, made_on(&index))),
             elsewhere: installed.as_ref().is_some_and(|here| {
                 !health::is_homebrews(health::cask_source(here).as_deref(), Kind::Cask)

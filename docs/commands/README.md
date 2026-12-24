@@ -292,6 +292,11 @@ and there is no such row when the registry does not know. In JSON, `release` hol
 `on`, `by` (`release`, or `file` when the day is that of its file), `from` and `checked`; it is
 left out when it is not known.
 
+Of a package that Homebrew installed from another tap, `info` says what its receipt does, and
+where it comes from (`tap` in JSON); `ferro info homebrew/<name>` describes the one that has
+the same name in Homebrew's own catalog
+([what comes from another source](../homebrew/README.md#what-comes-from-another-source)).
+
 ## `ferro search [query]`
 
 Searches every registry: the name first (exact, then starting with the query, then
@@ -1870,9 +1875,9 @@ What is not said, and why:
   its latest release. A version that a registry takes back is [withdrawn](#withdrawn-versions);
 - anything, among what is installed, of what comes from another tap or from a file, which
   this catalog does not have, nor of a Homebrew that FERRO [does not take care
-  of](../homebrew/README.md). `info` and `search` describe the package of Homebrew's catalog,
-  whatever is installed under its name: when that one comes from elsewhere, the row `State`
-  says `Homebrew's own <name>: …`;
+  of](../homebrew/README.md). `search` and `info homebrew/<name>` describe the package of
+  Homebrew's catalog, whatever is installed under its name: when that one comes from elsewhere,
+  the row `State` of `info` says `Homebrew's own <name>: …`;
 - that a package is no longer published when it was installed, or given another name, after
   the catalog was made, by Homebrew itself for instance: it may only be too new for it.
   `ferro graph` compares it all the same;

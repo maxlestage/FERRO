@@ -59,18 +59,22 @@ pub fn run(
 }
 
 fn subject(ferro: &Ferro, text: &str) -> Result<Subject, Error> {
+    let theirs = |name| {
+        Error::CannotReproduce {
+        name,
+        reason: "it is a package of Homebrew, compiled by Homebrew: FERRO builds the formulas of its own registries".to_owned(),
+    }
+    };
+    if let Some(name) = ferro.brew_called(text)? {
+        return Err(theirs(name));
+    }
     let target = Target::parse(text)?;
-    ferro.subject(&target).or_else(|error| {
-        match &target {
-            Target::Package(_) => match ferro.brew_owns(text)? {
-                Some(name) => Err(Error::CannotReproduce {
-                    name,
-                    reason: "it is a package of Homebrew, compiled by Homebrew: FERRO builds the formulas of its own registries".to_owned(),
-                }),
-                None => Err(error),
-            },
-            Target::File(_) => Err(error),
-        }
+    ferro.subject(&target).or_else(|error| match &target {
+        Target::Package(_) => match ferro.brew_owns(text)? {
+            Some(name) => Err(theirs(name)),
+            None => Err(error),
+        },
+        Target::File(_) => Err(error),
     })
 }
 

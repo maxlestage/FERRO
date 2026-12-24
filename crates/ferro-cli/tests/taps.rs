@@ -1,6 +1,6 @@
 //! The packages and the applications that Homebrew installed from another tap than its own,
 //! as the `ferro` binary tells them: never mixed up with those of the same name in Homebrew's
-//! own catalog.
+//! own catalog, and called by their full name.
 
 #![allow(clippy::unwrap_used)]
 
@@ -23,6 +23,20 @@ struct Said {
     code: Option<i32>,
     out: String,
     err: String,
+}
+
+impl Said {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.out).unwrap_or_else(|e| panic!("{e}: {self:?}"))
+    }
+
+    /// The row of a table.
+    fn row(&self, name: &str) -> String {
+        let mut lines = self.out.lines().map(str::trim);
+        let line = lines.find_map(|line| line.strip_prefix(name));
+        let line = line.unwrap_or_else(|| panic!("no {name}: {self:?}"));
+        line.trim().to_owned()
+    }
 }
 
 fn formula(name: &str, needs: &[&str]) -> BrewFormula {
@@ -191,6 +205,12 @@ impl World {
             err: text(&output.stderr),
         }
     }
+
+    /// Those that are installed.
+    fn there(&self) -> Vec<String> {
+        let list = self.ferro("brew list").out;
+        list.lines().map(str::to_owned).collect()
+    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -206,6 +226,7 @@ fn what_its_namesake_needs_is_not_planned() {
     let commands = ["install", "upgrade", "brew install", "brew upgrade"];
     for (name, why) in [
         ("app", NAMESAKE),
+        ("acme/tools/app", NAMESAKE),
         ("homebrew/app", NAMESAKE),
         (
             "only",
@@ -232,7 +253,7 @@ fn what_its_namesake_needs_is_not_planned() {
 
     // The same for an application, which would have been replaced.
     for command in commands {
-        let said = world.ferro(&format!("{command} homebrew/cask/viewer"));
+        let said = world.ferro(&format!("{command} acme/tools/viewer"));
         assert_eq!(said.code, Some(0), "{said:?}");
         let why = "viewer stays as it is: it comes from acme/tools";
         assert!(said.err.contains(why), "{said:?}");
@@ -242,6 +263,150 @@ fn what_its_namesake_needs_is_not_planned() {
     let room = world.prefix().join("Caskroom/viewer");
     assert!(room.join("1").is_dir() && !room.join("2").exists());
     assert_eq!(world.server.asked(), Vec::<String>::new());
+}
+
+#[test]
+fn info_describes_the_one_that_is_installed() {
+    let world = World::new();
+    for name in ["app", "acme/tools/app"] {
+        for command in ["info", "brew info"] {
+            let said = world.ferro(&format!("{command} {name}"));
+            assert_eq!(said.code, Some(0), "{said:?}");
+            assert!(said.out.starts_with("app 1  (acme/tools)\n"), "{said:?}");
+            assert_eq!(said.row("Needs"), "small");
+            assert_eq!(said.row("Installed"), "1");
+            assert!(said.row("Comes from").starts_with("acme/tools"));
+            assert!(
+                said.row("Not to mix up")
+                    .ends_with("`ferro info homebrew/app`")
+            );
+            assert!(!said.out.contains("of Homebrew\n"), "{said:?}");
+        }
+    }
+    let said = world.ferro("info --json app").json();
+    assert_eq!(said["tap"], "acme/tools");
+    assert_eq!(said["package"]["version"], "1");
+    assert_eq!(said["package"]["dependencies"], json!(["small"]));
+    assert_eq!(said["installed"]["tap"], "acme/tools");
+    // It has no namesake.
+    for name in ["only", "acme/tools/only"] {
+        let said = world.ferro(&format!("info {name}"));
+        assert!(said.out.starts_with("only 1  (acme/tools)\n"), "{said:?}");
+        assert!(!said.out.contains("Not to mix up"), "{said:?}");
+    }
+    // The one of Homebrew can still be looked at.
+    for command in ["info", "brew info"] {
+        let said = world.ferro(&format!("{command} homebrew/app"));
+        assert!(
+            said.out
+                .starts_with("app 2  (homebrew)\nThe app of Homebrew\n")
+        );
+        let here = "no: the one that is here, 1, comes from acme/tools";
+        assert_eq!(said.row("Installed"), here);
+    }
+    // Homebrew's own form.
+    let said = world.ferro("brew info --json=v2 app viewer").json();
+    let app = &said["formulae"][0];
+    assert_eq!(app["full_name"], "acme/tools/app");
+    assert_eq!(
+        (&app["versions"]["stable"], &app["desc"]),
+        (&json!("1"), &json!(""))
+    );
+    assert_eq!(app["dependencies"], json!(["small"]));
+    let viewer = &said["casks"][0];
+    assert_eq!(viewer["full_token"], "acme/tools/viewer");
+    assert_eq!(
+        (&viewer["tap"], &viewer["version"]),
+        (&json!("acme/tools"), &json!("1"))
+    );
+    let said = world.ferro("brew info --json=v2 homebrew/app").json();
+    let app = &said["formulae"][0];
+    assert_eq!(
+        (&app["tap"], &app["installed"]),
+        (&json!("homebrew/core"), &json!([]))
+    );
+
+    for name in ["viewer", "acme/tools/viewer"] {
+        let said = world.ferro(&format!("info {name}"));
+        assert!(
+            said.out.starts_with("viewer 1  (acme/tools cask)\n"),
+            "{said:?}"
+        );
+        assert!(
+            said.row("Not to mix up")
+                .ends_with("`ferro info homebrew/cask/viewer`")
+        );
+    }
+    let said = world.ferro("info homebrew/cask/viewer");
+    assert!(
+        said.out
+            .starts_with("viewer 2  (homebrew cask)\nThe viewer of Homebrew\n")
+    );
+    assert!(said.row("Installed").contains("1, comes from acme/tools"));
+
+    // What it needs is what its receipt says.
+    assert_eq!(world.ferro("brew deps app").out, "small\n");
+    assert_eq!(world.ferro("brew deps --tree app").out, "app\n└── small\n");
+    assert_eq!(world.ferro("brew missing").out, "");
+    let said = world.ferro("brew desc app");
+    assert_eq!(said.out, "app: not known, it comes from acme/tools\n");
+}
+
+#[test]
+fn a_full_name_is_a_name() {
+    let world = World::new();
+    let done = |args: &str, out: &str| {
+        let said = world.ferro(args);
+        assert_eq!(said.code, Some(0), "{args}: {said:?}");
+        assert!(said.out.contains(out), "{args}: {said:?}");
+    };
+    done("pin acme/tools/app", "app");
+    done("brew list --pinned", "app\n");
+    done("unpin acme/tools/app", "app");
+    done("brew pin acme/tools/app", "app");
+    done("brew unpin acme/tools/app", "app");
+    done("why acme/tools/app", "app 1");
+    done("versions acme/tools/app", "1");
+    done("verify acme/tools/app", "1 package checked");
+    done("graph acme/tools/app", "app 1");
+    // To install it again would be to have the other one.
+    assert!(
+        !world
+            .ferro("verify acme/tools/app")
+            .out
+            .contains("reinstall")
+    );
+    let said = world.ferro("reproduce acme/tools/app");
+    assert!(said.err.contains("compiled by Homebrew"), "{said:?}");
+    done("audit --vulnerabilities acme/tools/app", "app");
+    done("brew list acme/tools/app", "Cellar/app/1/bin/app");
+    done("brew prefix acme/tools/app", "opt/app\n");
+    done("brew cellar acme/tools/app", "Cellar/app\n");
+    done("brew caskroom acme/tools/viewer", "Caskroom/viewer\n");
+    done("brew uses acme/tools/app", "");
+    done("brew missing acme/tools/app", "");
+
+    // From this tap, not from another one, and not one that is not there.
+    for name in ["other/tools/app", "acme/tools/none"] {
+        for command in ["info", "install", "upgrade", "why", "uninstall"] {
+            let said = world.ferro(&format!("{command} {name}"));
+            assert_eq!(said.code, Some(1), "{said:?}");
+            assert!(
+                said.err.contains(&format!("{name} is not installed")),
+                "{said:?}"
+            );
+        }
+    }
+    assert!(world.there().contains(&"app".to_owned()));
+    done("brew uninstall acme/tools/app", "app");
+    done("uninstall acme/tools/only", "only");
+    done("uninstall acme/tools/viewer", "viewer");
+    assert_eq!(world.there(), ["made", "small"]);
+
+    let off = "[homebrew]\nenabled = false\n";
+    std::fs::write(world.home().join("config.toml"), off).unwrap();
+    let said = world.ferro("install acme/tools/app");
+    assert!(said.err.contains("homebrew.enabled"), "{said:?}");
 }
 
 #[test]

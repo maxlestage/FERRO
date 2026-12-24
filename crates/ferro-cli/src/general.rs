@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::{BrewError, Installed, valid_name};
-use ferro_core::{Autoremove, BrewWhy, Error, Ferro, SearchResult, VerifyReport};
+use ferro_core::{Autoremove, BrewWhy, Error, Ferro, SearchResult, VerifyReport, full_name};
 use serde_json::{Value, json};
 
 use crate::args::{BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand};
@@ -25,7 +25,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             Command::Info { package } => std::slice::from_ref(package),
             _ => &[],
         };
-        if named.iter().any(|name| name.starts_with("homebrew/")) {
+        let theirs = |name: &String| name.starts_with("homebrew/") || full_name(name).is_some();
+        if named.iter().any(theirs) {
             return Err(Error::HomebrewDisabled);
         }
         return Ok(None);
@@ -205,15 +206,14 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             })
         }
         Command::Info { package } => match takes(ferro, package, out)? {
-            Some(package) => run_brew(
-                ferro,
-                BrewCommand::Info {
-                    packages: vec![package],
+            Some(name) => {
+                let command = BrewCommand::Info {
+                    packages: vec![ferro.brew_meant(package, name)?],
                     installed: false,
                     format: None,
-                },
-                out,
-            ),
+                };
+                run_brew(ferro, command, out)
+            }
             None => Ok(None),
         },
         Command::Search {
@@ -480,6 +480,9 @@ fn split(
 /// Whether `text` is to be looked for at Homebrew. Without its catalog (no network),
 /// only FERRO's own registries answer, unless it was named.
 fn takes(ferro: &Ferro, text: &str, out: &Output) -> Result<Option<String>, Error> {
+    if let Some(name) = ferro.brew_called(text)? {
+        return Ok(Some(name));
+    }
     let taken = ferro.brew_takes(text).or_else(|error| {
         out.warning(&format!(
             "{text} is not looked for among Homebrew's packages: {error}"
@@ -497,6 +500,9 @@ fn takes(ferro: &Ferro, text: &str, out: &Output) -> Result<Option<String>, Erro
 
 /// Like [`Ferro::brew_owns`], but `go@1.26` kept beside FERRO's own `go` is that one.
 fn owns(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
+    if let Some(name) = ferro.brew_called(text)? {
+        return Ok(Some(name));
+    }
     if let Some((name, version)) = text.split_once('@')
         && let (active, kept) = ferro.versions(name)?
         && active.iter().chain(&kept).any(|p| p.version == version)
