@@ -8,6 +8,8 @@ use ratatui::widgets::{
     Block, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row, Table, TableState,
 };
 
+use ferro_session::messages::What;
+
 use crate::app::{App, Dialog, View};
 use crate::texts::{self, Said};
 
@@ -297,6 +299,10 @@ fn notes(app: &App) -> Vec<String> {
     }
 }
 
+fn is_unfollowed(row: &ferro_session::messages::Row) -> bool {
+    row.notes.iter().any(|note| note.what == What::Unfollowed)
+}
+
 /// Why a list is empty.
 fn nothing(app: &App) -> &'static str {
     let Some(lists) = &app.lists else {
@@ -310,6 +316,9 @@ fn nothing(app: &App) -> &'static str {
         _ if lists.installed.is_empty() => "No package is installed: see Find.",
         _ if !lists.complete => "Looking for newer versions…",
         _ if lists.unknown.is_some() => "No other update is known.",
+        _ if lists.installed.iter().any(is_unfollowed) => {
+            "Nothing to upgrade. Some are not followed: see Installed."
+        }
         _ => "Everything is up to date.",
     }
 }

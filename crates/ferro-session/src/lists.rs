@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, Sender};
 
 use ferro_config::Paths;
+use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::service::State;
 use ferro_core::homebrew::{Fate, Hit};
 use ferro_core::{BrewAccess, CaskOptions, Error, Ferro, Stop, Target};
@@ -282,6 +283,14 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
         let text = package.retired.to_string();
         add(kind, package.name, note(What::Leaving, text));
     }
+    for other in ferro.brew_not_compared()? {
+        let kind = match other.kind {
+            ferro_core::Kind::Cask => Kind::Application,
+            _ => Kind::Package,
+        };
+        let text = format!("not compared with a newer version: {}", other.why);
+        add(kind, other.name, note(What::Unfollowed, text));
+    }
     for formula in ferro.brew_status()?.survey.formulas {
         if let Fate::Held { reason } = formula.fate {
             let name = formula.name.clone();
@@ -303,6 +312,7 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
     let index = ferro.brew_known()?;
     let mut rows = Vec::new();
     for package in packages {
+        let another = is_another(&package);
         let name = package.keg.name;
         let mut notes = notes
             .remove(&(Kind::Package, name.clone()))
@@ -310,7 +320,9 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
         if let Some(version) = &package.pinned {
             notes.push(pinned(&name, version));
         }
-        let known = index.as_ref().and_then(|index| index.get(&name).ok()?);
+        // What the catalog has under the same name can be another package.
+        let index = index.as_ref().filter(|_| !another);
+        let known = index.and_then(|index| index.get(&name).ok()?);
         rows.push(Row {
             about: known.map(|formula| formula.description).unwrap_or_default(),
             needed_by: users.get(&name).copied().unwrap_or_default(),
@@ -330,9 +342,8 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
             let text = format!("pinned at {version} with Homebrew: left alone");
             notes.push(note(What::Pinned, text));
         }
-        let known = index
-            .as_ref()
-            .and_then(|index| index.cask(&cask.token).ok()?);
+        let index = index.as_ref().filter(|_| cask.is_published());
+        let known = index.and_then(|index| index.cask(&cask.token).ok()?);
         rows.push(Row {
             about: known.map(|cask| cask.description).unwrap_or_default(),
             id: id(cask.token, Source::Homebrew, Kind::Application),
@@ -452,17 +463,28 @@ fn search_homebrew(ferro: &Ferro, text: &str, found: &mut Found) -> Result<(), E
     let prefix = ferro.brew_place()?.prefix;
     let packages: BTreeSet<String> = prefix.names().into_iter().collect();
     let casks: BTreeSet<String> = ferro.cask_list()?.into_iter().map(|c| c.token).collect();
+    let others = ferro.brew_not_compared()?;
     let mut add = |hits: Vec<Hit>, kind, installed: &BTreeSet<String>| {
         found.more |= hits.len() == MOST;
         found.rows.extend(hits.into_iter().map(|hit| {
             let retired = hit.retired.map(|r| note(What::Leaving, r.to_string()));
+            // Another one has its name here.
+            let mut others = others.iter();
+            let other = others.find(|other| {
+                let cask = other.kind == ferro_core::Kind::Cask;
+                other.another && other.name == hit.name && cask == (kind == Kind::Application)
+            });
+            let other = other.map(|other| {
+                let text = format!("the {} that is installed is not this one: ", other.name);
+                note(What::Unfollowed, text + &other.why)
+            });
             Row {
-                installed: installed.contains(&hit.name),
+                installed: installed.contains(&hit.name) && other.is_none(),
                 id: id(hit.name, Source::Homebrew, kind),
                 registry: None,
                 version: hit.version,
                 newer: None,
-                notes: retired.into_iter().collect(),
+                notes: retired.into_iter().chain(other).collect(),
                 about: hit.description,
                 needed_by: 0,
             }

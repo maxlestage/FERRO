@@ -1154,3 +1154,24 @@ fn panics() {
     assert!(session.join().is_err());
     assert!(screen.is_given_back());
 }
+
+#[test]
+fn what_nobody_compares_is_not_said_to_be_up_to_date() {
+    let mut app = App::new();
+    let told = "not compared with a newer version: it comes from acme/tools";
+    app.hear(Tell::Lists(Lists {
+        installed: vec![noted(
+            row("jq", Source::Homebrew, "1.7", None),
+            What::Unfollowed,
+            told,
+        )],
+        ..lists()
+    }));
+    app.asks.clear();
+    let wide = (100, 24);
+    shows(&app, wide, &["Nothing to upgrade. Some are not followed"]);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Char('u'));
+    assert!(app.asks.is_empty(), "{:?}", app.asks);
+    assert_eq!(app.message.as_deref(), Some(told));
+}
