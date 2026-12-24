@@ -422,7 +422,7 @@ impl Ferro {
     }
 
     /// The registry `name`, when it is signed and verified.
-    fn verified(&self, name: &str) -> Option<&Verified> {
+    pub(crate) fn verified(&self, name: &str) -> Option<&Verified> {
         let mut registries = self.registries.verified().iter();
         registries.find(|(n, _)| n == name).map(|(_, v)| v)
     }

@@ -1899,6 +1899,68 @@ fn a_portable_bundle_says_what_it_leaves_out() {
     assert_eq!(packed["left_out"], serde_json::json!(["brewed"]));
 }
 
+/// A bundle, a snapshot file and a saved profile name a registry: nobody has to believe them.
+#[test]
+fn a_file_that_names_a_registry_is_not_believed() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    // The formula of nobody, said to be one of the official registry.
+    let exported = world.ok(&["bundle", "export", "-"]);
+    let mut bundle = ferro_core::Bundle::parse(&exported, "test").unwrap();
+    let kept = world
+        .home()
+        .join("registries/test/formulas/tool/tool-1.0.0.toml");
+    bundle.packages[0].registry = "official".to_owned();
+    bundle.packages[0].formula = Some(std::fs::read_to_string(&kept).unwrap());
+    let forged = bundle.to_toml();
+    world.ok(&["uninstall", "tool"]);
+    let file = world.dir.path().join("forged.toml");
+    std::fs::write(&file, &forged).unwrap();
+    std::fs::create_dir_all(world.home().join("profiles")).unwrap();
+    std::fs::write(world.home().join("profiles/forged.toml"), &forged).unwrap();
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[registries]\nallow = [\"official\"]\n").unwrap();
+    world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+
+    let file = file.to_str().unwrap();
+    let commands: [&[&str]; 4] = [
+        &["bundle", "import", file],
+        &["bundle", "sync", file],
+        &["snapshot", "restore", "--file", file],
+        &["profile", "use", "forged"],
+    ];
+    for command in commands {
+        for dry_run in [&["--dry-run"][..], &[]] {
+            let refused = world.fails(&[command, dry_run].concat());
+            assert!(
+                refused
+                    .contains("said to come from registry `official`, and nothing here shows it")
+                    && refused.contains("its registry `file` is not allowed by the policy"),
+                "{command:?}: {refused}"
+            );
+        }
+        assert_eq!(world.json(&["list"]), serde_json::json!([]));
+    }
+
+    // Without a rule against it, it is installed, and called what it is.
+    world.ok(&["policy", "clear"]);
+    for command in commands {
+        for dry_run in [&["--dry-run"][..], &[]] {
+            let said = world.ferro(&[command, dry_run].concat());
+            assert!(said.status.success(), "{}", text(&said.stderr));
+            let warned = text(&said.stderr);
+            let told = "warning: nothing here shows that tool comes from registry `official`";
+            assert!(warned.contains(told), "{command:?}: {warned}");
+        }
+        assert_eq!(world.json(&["list"])[0]["registry"], "file");
+        world.ok(&["uninstall", "tool"]);
+    }
+    let said = world.json(&["bundle", "import", file]);
+    let note = said["notes"][0].as_str().unwrap();
+    assert!(note.contains("installed as from a formula file"), "{said}");
+}
+
 #[test]
 fn a_bundle_is_exported_compared_and_imported_elsewhere() {
     let world = World::new();

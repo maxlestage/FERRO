@@ -1853,7 +1853,10 @@ fn would_be_refused(
 ) -> Result<(), ferro_core::Error> {
     let missing = ferro.bundle_taps_missing(bundle)?;
     if missing.is_empty() {
-        return ferro.plan_bundle(bundle).map(drop);
+        for note in ferro.plan_bundle(bundle)?.notes {
+            out.warning(&note);
+        }
+        return Ok(());
     }
     out.warning(&format!(
         "whether its packages can be had is not known yet: {} would be added first",
