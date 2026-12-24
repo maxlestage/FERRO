@@ -384,6 +384,7 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
             "ferro install tokei --build-from-source",
             "ferro install tokei --build-from-source --yes",
             "ferro config get build.sandbox",
+            "ferro reproduce tokei",
         ],
     ),
     (
@@ -486,7 +487,9 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
             "ferro doctor",
             "ferro audit",
             "ferro audit --deep",
+            "ferro audit --vulnerabilities",
             "ferro info ripgrep",
+            "ferro sbom --output machine.spdx.json",
         ],
     ),
     (
@@ -505,6 +508,9 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
         &[
             "ferro why bat",
             "ferro why --tree bat",
+            "ferro graph",
+            "ferro graph --format dot",
+            "ferro graph --upgrade",
             "ferro install ripgrep --explain",
             "ferro uninstall fd --explain",
             "ferro doctor --fix",

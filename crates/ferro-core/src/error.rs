@@ -10,6 +10,11 @@ pub enum Error {
         "the packages of Homebrew are turned off, by FERRO_HOMEBREW=0 or by the settings (`ferro config set homebrew.enabled true` turns them on)"
     )]
     HomebrewDisabled,
+    #[error("{name} is not installed, unless it is in the Homebrew of {}, which this user cannot read", path.display())]
+    OtherHomebrew {
+        name: String,
+        path: std::path::PathBuf,
+    },
     #[error("{name} is needed by {}: remove them too, or use `ferro brew uninstall --ignore-dependencies`", needed_by.join(", "))]
     BrewNeeded {
         name: String,
@@ -38,6 +43,17 @@ pub enum Error {
     Install(#[from] ferro_installer::InstallError),
     #[error(transparent)]
     Download(#[from] ferro_downloader::DownloadError),
+    #[error("nothing can be said about vulnerabilities: {service} could not be asked{last}")]
+    NoAdvisories {
+        service: String,
+        last: String,
+        #[source]
+        source: ferro_downloader::DownloadError,
+    },
+    #[error(
+        "nothing can be said about vulnerabilities: the answer of {service} cannot be read: {what}"
+    )]
+    AdvisoriesUnreadable { service: String, what: String },
     #[error(transparent)]
     Cache(#[from] ferro_cache::CacheError),
     #[error(
@@ -102,6 +118,8 @@ pub enum Error {
         "building from source is turned off (`ferro config set build.enabled true` turns it on): {name} has no precompiled binary for this machine"
     )]
     BuildsDisabled { name: String },
+    #[error("{name} cannot be built again: {reason}")]
+    CannotReproduce { name: String, reason: String },
     #[error(
         "nothing was built: builds are isolated, and cannot be here: {reason}. To build without isolation, with your rights: `ferro config set build.sandbox auto`"
     )]
@@ -110,8 +128,12 @@ pub enum Error {
         "{name} has no build attestation FERRO can verify ({reason}), and security.attestations is `required`"
     )]
     NotAttested { name: String, reason: String },
+    #[error("the date `{0}` of SOURCE_DATE_EPOCH is not a number of seconds since 1970")]
+    SourceDate(String),
     #[error("portable bundle: {0}")]
     Pack(String),
+    #[error("the official catalog downloaded cannot be trusted: {0}")]
+    Catalog(String),
     #[error("ferro self update: {0}")]
     SelfUpdate(String),
     #[error("nothing was installed: the build attestation of {name} is refused: {problem}")]
@@ -194,6 +216,29 @@ pub enum Error {
         if packages.len() == 1 { "it" } else { "them" }
     )]
     TapInUse { name: String, packages: Vec<String> },
+    #[error("{0}")]
+    NoLongerOffered(Box<crate::Unfollowed>),
+    /// A `ferro.toml`, `ferro use`, `--side-by-side`: the version is in another registry.
+    #[error(
+        "`{name}` was installed from the registry `{registry}`, which has no version `{version}`; `{other}` has one: `{command} {other}/{name}@{version}`"
+    )]
+    Elsewhere {
+        name: String,
+        registry: String,
+        version: String,
+        other: String,
+        /// The one that takes it from there.
+        command: &'static str,
+    },
+    /// `ferro doctor --fix`: each package is put back on its own.
+    #[error("{}not put back: {}", match done.as_slice() {
+        [] => String::new(),
+        done => format!("installed: {}; ", done.join(", ")),
+    }, left.join("; "))]
+    NotAllPutBack {
+        done: Vec<String>,
+        left: Vec<String>,
+    },
     #[error("cannot fetch {origin}: {message}")]
     Git { origin: String, message: String },
     #[error(transparent)]

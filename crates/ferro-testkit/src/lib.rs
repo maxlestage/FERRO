@@ -4,9 +4,11 @@
 
 mod archives;
 mod server;
+mod sigstore;
 
-pub use archives::{Entry, tar_gz, tar_xz, zip};
+pub use archives::{Entry, tar_gz, tar_gz_dated, tar_xz, zip};
 pub use server::TestServer;
+pub use sigstore::{Sigstore, Workflow};
 
 /// The SHA-256 digest of bytes, as hexadecimal.
 pub fn sha256(bytes: &[u8]) -> String {
@@ -123,16 +125,42 @@ pub fn publish_source_tool(
     let makefile = format!(
         "all:\n\tmkdir -p out\n\tprintf '#!/bin/sh\\necho {name} {version} built\\n' > out/{name}\n\tchmod +x out/{name}\n"
     );
-    let archive = tar_gz(&[
-        Entry::Dir(format!("{name}-{version}/")),
-        Entry::file(&format!("{name}-{version}/Makefile"), &makefile),
-    ]);
+    publish_source(
+        server,
+        &registries.join(registry),
+        (name, version),
+        &[(Entry::file("Makefile", &makefile), 0)],
+        "system = \"make\"",
+        &[&format!("out/{name}")],
+    )
+}
+
+/// Publishes the version of a package built from `files` (each with its date) in the
+/// directory of a registry: its source archive, and its formula, with this `[build]`
+/// and these artifacts, the first of which is its command. Returns the formula file.
+pub fn publish_source(
+    server: &TestServer,
+    registry: &std::path::Path,
+    (name, version): (&str, &str),
+    files: &[(Entry, u64)],
+    build: &str,
+    artifacts: &[&str],
+) -> std::path::PathBuf {
+    let mut entries = vec![(Entry::Dir(format!("{name}-{version}/")), 0)];
+    for (entry, date) in files {
+        let mut entry = entry.clone();
+        if let Entry::File { path, .. } = &mut entry {
+            *path = format!("{name}-{version}/{path}");
+        }
+        entries.push((entry, *date));
+    }
+    let archive = tar_gz_dated(&entries);
     let url = server.serve(&format!("/{name}-{version}-src.tar.gz"), archive.clone());
     let text = format!(
-        "schema = 1\n\n[package]\nname = \"{name}\"\nversion = \"{version}\"\ndescription = \"The {name} tool, built from source\"\nlicense = \"MIT\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n\n[source]\ntype = \"archive\"\nurl = \"{url}\"\nsha256 = \"{}\"\n\n[build]\nsystem = \"make\"\n\n[install]\nartifacts = [\"out/{name}\"]\nbin = [\"{name}\"]\n",
+        "schema = 1\n\n[package]\nname = \"{name}\"\nversion = \"{version}\"\ndescription = \"The {name} tool, built from source\"\nlicense = \"MIT\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n\n[source]\ntype = \"archive\"\nurl = \"{url}\"\nsha256 = \"{}\"\n\n[build]\n{build}\n\n[install]\nartifacts = {artifacts:?}\nbin = [\"{name}\"]\n",
         sha256(&archive)
     );
-    let directory = registries.join(registry).join("formulas").join(name);
+    let directory = registry.join("formulas").join(name);
     std::fs::create_dir_all(&directory).expect("a registry directory");
     let file = directory.join(format!("{name}-{version}.toml"));
     std::fs::write(&file, text).expect("a formula file");

@@ -119,7 +119,7 @@ fn a_package_of_homebrew_lives_and_goes() {
     assert_eq!(run(&root, "app"), format!("app 2.0 {}\n", root.display()));
     assert!(ferro.brew_adopted().unwrap());
     assert_eq!(ferro.brew_uses("base").unwrap(), ["app"]);
-    assert_eq!(ferro.brew_chains("base").unwrap(), [["app", "base"]]);
+    assert_eq!(ferro.brew_why("base").unwrap().chains, [["app", "base"]]);
 
     // Needed: it stays, and nothing changes.
     let refused = ferro.brew_uninstall(&["base".to_owned()], false);
@@ -367,6 +367,18 @@ fn a_font_comes_is_upgraded_and_goes() {
     );
     assert_eq!(read().unwrap(), "1.0");
     assert!(ferro.brew_adopted().unwrap());
+    // What it was downloaded from is remembered: Homebrew's record does not say.
+    let digest = |ferro: &Ferro| {
+        let sbom = ferro.sbom(&[], crate::SbomFormat::Spdx, Some(0)).unwrap();
+        let sbom: serde_json::Value = serde_json::from_str(&sbom.text).unwrap();
+        let fonts = sbom["packages"].as_array().unwrap().iter();
+        let mut fonts = fonts.filter(|p| p["name"] == "font-test");
+        fonts.next().map(|font| font["checksums"][0].clone())
+    };
+    assert_eq!(
+        digest(&ferro).unwrap()["checksumValue"],
+        world.catalog.casks[0].sha256.clone().unwrap()
+    );
     let again = ferro.cask_plan(&["font-test".to_owned()], Mode::Install, &options);
     assert_eq!(again.unwrap().already.len(), 1);
 

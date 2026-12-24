@@ -2,9 +2,11 @@
 //! of each step: why a package is there, which version and why, where it comes from,
 //! how it is verified, what it changes. Nothing is done.
 
+use std::collections::BTreeSet;
+
 use serde::Serialize;
 
-use crate::{Error, Ferro, Plan};
+use crate::{Change, Error, Ferro, Plan, UpgradeImpact};
 
 /// An operation, explained.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -31,6 +33,11 @@ impl Ferro {
     /// The plan of an installation or an upgrade, explained.
     pub fn explain_plan(&self, plan: &Plan) -> Explanation {
         let installed = self.db.all_installed().unwrap_or_default();
+        // What an upgrade changes for the packages that use what it replaces.
+        let impact = match plan.upgrade {
+            true => self.own_impact(plan).unwrap_or_default(),
+            false => UpgradeImpact::default(),
+        };
         let mut steps = Vec::new();
         for step in &plan.steps {
             let formula = &step.formula;
@@ -38,7 +45,7 @@ impl Ferro {
             let version = formula.package.version.as_str();
 
             // Why it is there: asked for, or needed by other packages.
-            let needed_by: Vec<String> = plan
+            let mut needed_by: Vec<String> = plan
                 .steps
                 .iter()
                 .filter(|other| {
@@ -55,7 +62,24 @@ impl Ferro {
                         .map(|p| p.name.clone()),
                 )
                 .collect();
-            let why = match (step.explicit, needed_by.is_empty()) {
+            let mut met = BTreeSet::new();
+            needed_by.retain(|by| met.insert(by.clone()));
+            let change = impact.changes.iter().find(|c| c.package == name);
+            // Asked for once, but not now.
+            let brought = change.filter(|c| !c.needed_by.is_empty());
+            // An upgrade is asked for what is installed, dependencies too.
+            let asked = match plan.upgrade {
+                true => {
+                    step.replaces.is_some()
+                        && (plan.asked.is_empty() || plan.asked.iter().any(|n| n == name))
+                }
+                false => step.explicit,
+            };
+            let why = match (asked, needed_by.is_empty()) {
+                _ if brought.is_some() => {
+                    let by = brought.map(|c| c.needed_by.join(", ")).unwrap_or_default();
+                    format!("needed by {by} (upgrade)")
+                }
                 (true, _) if plan.upgrade => "asked for (upgrade)".to_owned(),
                 (true, _) => "asked for".to_owned(),
                 (false, true) => "a dependency".to_owned(),
@@ -65,7 +89,13 @@ impl Ferro {
             let mut actions = Vec::new();
             // The version, and why that one.
             let pinned = self.db.pinned(name).ok().flatten();
+            let mut offered = self.registries.formulas();
+            let from_kept = step.registry != "file"
+                && !offered.any(|(r, f)| r == step.registry && f == formula);
             actions.push(match (&step.replaces, pinned) {
+                (Some(previous), _) if from_kept && previous == version => {
+                    format!("{version} installed again")
+                }
                 (Some(previous), _) => format!(
                     "{version} replaces the installed {previous}: the newest version of `{}` that every requirement allows",
                     step.registry
@@ -77,12 +107,24 @@ impl Ferro {
                 ),
             });
 
+            // What it changes for the others.
+            actions.extend(change.into_iter().flat_map(Change::effects));
+
             // Who vouches for the formula.
             let signer = self.registries.signer_of(&step.registry, formula);
             actions.push(match (step.registry.as_str(), signer) {
-                ("official", _) => {
-                    "its formula comes from the official registry, built into ferro".to_owned()
-                }
+                (registry, _) if from_kept => format!(
+                    "its formula is the one kept when it was installed: `{registry}` does not have it now"
+                ),
+                ("official", _) => match self.registries.official_catalog() {
+                    Some(catalog) => format!(
+                        "its formula comes from the official registry, whose catalog {} is signed by FERRO's CI",
+                        catalog.version
+                    ),
+                    None => {
+                        "its formula comes from the official registry, built into ferro".to_owned()
+                    }
+                },
                 ("file", _) => {
                     "its formula is a file you gave: nobody vouches for it but you".to_owned()
                 }
@@ -162,11 +204,19 @@ impl Ferro {
         }
 
         let mut notes = Vec::new();
+        for name in &plan.now_asked {
+            notes.push(format!(
+                "{name} is there as a dependency: it will count as asked for"
+            ));
+        }
         for (name, version) in &plan.already_installed {
             notes.push(format!(
                 "{name} {version} is already installed: left as it is"
             ));
         }
+        let aside = impact.held.iter().filter(|held| !held.pinned);
+        notes.extend(aside.map(ToString::to_string));
+        notes.extend(crate::Unfollowed::lines(&plan.unfollowed));
         for (name, version) in &plan.held {
             notes.push(format!("{name} is pinned at {version}: left as it is"));
         }

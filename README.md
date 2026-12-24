@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.40.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.44.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
@@ -55,17 +55,17 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installs and removes** | `install`, `uninstall`, `list`, `info`, with dependencies installed first and packages downloaded and extracted several at a time (`download.parallel`) |
-| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, always isolated (bubblewrap, sandbox-exec: no network, no writes outside, reads only the system and its toolchains: nothing of your home directory or of the rest of the machine); commands shown and accepted first (`--yes`) |
+| **Builds from source** | Cargo, Make, CMake, Meson or a command, in parallel, always isolated (bubblewrap, sandbox-exec: no network, no writes outside, reads only the system and its toolchains: nothing of your home directory or of the rest of the machine); commands shown and accepted first (`--yes`); `reproduce` builds a package twice, compares the results file by file, then with the installed one |
 | **Takes over from Homebrew** | `ferro install wget` installs any compiled package of Homebrew with all it needs, without Homebrew nor Ruby: signed catalog, verified, digests checked; `ferro brew install --cask zed`, its applications and fonts. On a machine that has Homebrew, FERRO takes its packages where they are, nothing installed again; `ferro brew retire` puts Homebrew aside (`brew` then calls FERRO) and `ferro brew restore` puts it back; a `Brewfile` is read ([in detail](docs/homebrew/README.md)) |
 | **Resolves** | Version requirements (`openssl >= 3`), installed and pinned packages respected, conflicts explained |
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Follows the directory** | `ferro use go@1.26` chooses the version of a package for a directory (written to its `ferro.toml`) and installs it if needed; with the shell hook (`ferro activate`, one line), the commands follow as you change directory, with nothing between the shell and the command; `ferro exec` runs a command with them anywhere |
 | **Switches** | `profile save` and `profile use`: environments saved under a name, or the `Ferrofile.toml` of a project, made current in one command; several versions of a package side by side (`install --side-by-side`, `switch`) |
 | **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version; `self update` for FERRO itself, signed by its CI |
-| **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them |
+| **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them, and the official catalog too, signed by the CI |
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files; a cache bounded in size (`cache.max_size_mb`) that keeps what reinstalling and rolling back need |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |
-| **Audits** | `audit` compares every installed file with its recorded SHA-256 and tells where each package comes from |
+| **Audits** | `audit` compares every installed file with its recorded SHA-256 and tells where each package comes from; `audit --vulnerabilities` lists the known vulnerabilities of what is installed, Homebrew's packages included; `sbom` writes what is installed as SPDX or CycloneDX, for a customer, an auditor or a scanner |
 | **Watches** | `watch` reports, as it happens, an installed file changed, gone or added, a command that leads elsewhere (`--quarantine` acts at once); `conflict` finds and explains conflicts between commands, dependencies, pins and registries, before an installation too |
 | **Explains its environment** | `env` shows the variables FERRO gives a shell and why, writes them for sh, fish, a `.env` file or JSON, and compares them with the shell or another directory |
 | **Works offline** | `bundle pack` writes a portable bundle (formulas, artifacts, attestations); `bundle import` installs it without a network |
@@ -77,7 +77,7 @@ Installing ripgrep...
 | **Isolates and governs** | `profile create` and `profile switch` give separate environments, each with its own packages, settings, registries and services; `policy apply` writes the rules of an environment or a team (registries, packages, versions, attestations, platforms, builds, services), checked before every operation |
 | **Proves** | `verify` says, for every package, what was expected and what was found: each file against its SHA-256, commands, dependencies, trust, and with `--deep` the registry and the attestation verified again; `quarantine` keeps a package that changed from running until it is looked at |
 | **Recovers** | `snapshot` writes the whole environment down (packages, registries, pins, running services, machine) and `snapshot restore` brings it back, here or on another machine; `rollback <package>` and `rollback --all` undo a package or a whole command; `clean` counts what can go before anything goes |
-| **Explains** | `why` tells why a package is installed, what needs it and what its removal breaks (`--tree`, `--reverse`); `--explain` describes an installation, an upgrade or a removal step by step, with the reason of each step, before anything is done |
+| **Explains** | `why` tells why a package is installed, what needs it and what its removal breaks (`--tree`, `--reverse`); `graph` draws all that is installed, exports it (Graphviz, Mermaid, JSON) and tells what an upgrade changes for the others; `--explain` describes an installation, an upgrade or a removal step by step, with the reason of each step, before anything is done |
 | **Needs no root** | Everything lives in `~/.ferro` |
 | **Speaks JSON** | `--json` on every command; `completions` for bash, zsh, fish, elvish and PowerShell |
 | **Has an interface** | `ui`: installed and available packages, upgrades and services, in the terminal |
@@ -137,7 +137,7 @@ Every command and option: [docs/commands](docs/commands/README.md). Writing a fo
 | Folder | Content |
 |---|---|
 | [`crates/`](crates) | The package manager: 22 crates, one per responsibility ([architecture](docs/architecture/README.md)) |
-| [`registry/official/`](registry/official) | The official formulas, embedded in the binary |
+| [`registry/official/`](registry/official) | The official formulas, embedded in the binary and published between two versions |
 | [`docs/`](docs/README.md) | Commands, formulas, architecture, security, development |
 | [`site/`](site) | The website, written in Rust only with [Paquets](https://github.com/maxlestage/Paquets), and its interactive demo ([egui](https://github.com/emilk/egui)) |
 

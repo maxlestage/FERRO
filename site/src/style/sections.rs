@@ -237,7 +237,7 @@ pub const CSS: &str = r###"
 @keyframes packet{0%{left:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{left:100%;opacity:0}}
 .transfer__file{position:absolute;left:50%;top:50%;display:grid;place-items:center;width:34px;height:34px;translate:-50% -50%;border:1px solid rgba(255,178,63,.5);border-radius:10px;background:var(--panel-2);color:var(--amber);animation:float 3s ease-in-out infinite}
 .transfer__file .icon{width:18px;height:18px}
-.step{display:grid;justify-items:start;gap:4px}
+.step{display:grid;align-content:start;justify-items:start;gap:4px}
 .step__icon{display:grid;place-items:center;width:42px;height:42px;margin-bottom:8px;border-radius:12px;background:rgba(255,178,63,.1);color:var(--amber)}
 .step__cmd{margin-top:12px;padding:7px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--bg);color:var(--gold);font-size:12.5px;overflow-wrap:anywhere}
 
@@ -332,7 +332,7 @@ pub const CSS: &str = r###"
 .roadmap{display:grid;gap:14px;margin:8px 0 28px;min-width:0}
 .roadmap h3{font-size:1.2rem}
 .roadmap__list{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:0;padding:0;list-style:none}
-.roadmap__item{display:grid;gap:6px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);color:var(--muted);font-size:.95rem;min-width:0}
+.roadmap__item{display:grid;align-content:start;gap:6px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);color:var(--muted);font-size:.95rem;min-width:0}
 .roadmap__head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .roadmap__phase{color:var(--text);font-weight:800}
 .roadmap__state{padding:2px 10px;border:1px solid var(--line-2);border-radius:999px;font-family:var(--mono);font-size:12px}
@@ -344,7 +344,7 @@ pub const CSS: &str = r###"
 
 /* ----- History ----- */
 .timeline{display:grid;gap:0;margin:0;padding:0 0 0 18px;list-style:none;border-left:2px solid var(--line-2);min-width:0}
-.timeline__item{position:relative;display:grid;gap:2px;padding:10px 0 14px 16px;color:var(--muted);font-size:.95rem;min-width:0}
+.timeline__item{position:relative;display:grid;gap:2px;align-content:start;padding:10px 0 14px 16px;color:var(--muted);font-size:.95rem;min-width:0}
 .timeline__item::before{content:"";position:absolute;left:-25px;top:16px;width:12px;height:12px;border-radius:50%;background:var(--grad);box-shadow:0 0 0 4px var(--bg)}
 .timeline__version{color:var(--amber);font-family:var(--mono);font-weight:700}
 @media (min-width:900px){.timeline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px}}
@@ -362,7 +362,7 @@ pub const CSS: &str = r###"
 .copycmd{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 8px 8px 14px;border:1px solid rgba(255,178,63,.35);border-radius:var(--r-sm);background:var(--bg-2);font-family:var(--mono);font-size:12.5px;line-height:1.5}
 .copycmd__prompt{flex:none;color:var(--amber)}
 .copycmd__code{flex:1;min-width:0;color:var(--gold);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
-.copycmd__code .w{white-space:nowrap}
+.w{white-space:nowrap}
 .copycmd__btn{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:8px 12px;border:1px solid var(--line-2);border-radius:999px;color:var(--text);font-family:var(--sans,inherit);font-size:13px;font-weight:700;background:rgba(255,232,208,.05);transition:background .25s,border-color .25s,color .25s}
 .copycmd__btn .icon{width:15px;height:15px}
 .copycmd__btn.is-copied{background:var(--grad);border-color:transparent;color:#1a0c04}

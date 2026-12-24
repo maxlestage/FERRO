@@ -22,20 +22,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ferro_archive::{ArchiveError, Options as ExtractOptions, extract};
+use ferro_archive::{ArchiveError, Options as ExtractOptions, extract_beside};
 use ferro_cache::{ArtifactCache, CacheError};
 use ferro_config::Paths;
-use ferro_db::{Database, DbError, now};
+use ferro_db::{Cloned, Database, DbError, now};
 use ferro_downloader::{DownloadError, Downloader};
 use ferro_formula::command_name;
 use ferro_model::{
     ArchiveFormat, Formula, InstalledPackage, PackageState, Platform, Snapshot, TransactionStatus,
 };
+use ferro_platform::Twins;
 use ferro_security::{SecurityError, Sha256Hex, verify_file};
 
 mod recover;
+mod source;
+
 pub use recover::{Recovered, is_displaced, is_mark, recover};
 use recover::{Room, Settled, commands_of, point, settle};
+pub use source::{Trial, Tried};
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
@@ -71,7 +75,11 @@ pub enum InstallError {
         "{name} cannot be installed: {path} exists and was not put there by FERRO (use --force to replace it)"
     )]
     UnmanagedFile { name: String, path: String },
-    #[error("{name} is needed by {}: uninstall {} first, or use --force", by.join(", "), if by.len() == 1 { "it" } else { "them" })]
+    #[error(
+        "{name} is needed by {}: uninstall {} first, or use --force",
+        by.iter().map(|by| needing(by)).collect::<Vec<_>>().join(", "),
+        if by.len() == 1 { "it" } else { "them" }
+    )]
     Needed { name: String, by: Vec<String> },
     #[error(
         "the archive of {name} does not contain `{bin}`, which its formula declares in install.bin"
@@ -205,6 +213,8 @@ pub struct Installer<'a> {
     readable: Vec<PathBuf>,
     /// Packages extracted ahead (see [`Installer::prefetch`]), by name.
     prepared: Mutex<HashMap<String, Prepared>>,
+    /// Where files may already be, to be cloned.
+    twins: fn(Vec<PathBuf>, &str) -> Twins,
 }
 
 /// The files of a precompiled package, extracted and digested ahead of its
@@ -216,6 +226,7 @@ struct Prepared {
     digest: Sha256Hex,
     directory: PathBuf,
     files: Vec<ferro_model::InstalledFile>,
+    cloned: Cloned,
 }
 
 impl Drop for Installer<'_> {
@@ -248,6 +259,7 @@ impl<'a> Installer<'a> {
             isolation: None,
             readable: Vec::new(),
             prepared: Mutex::new(HashMap::new()),
+            twins: Twins::among,
         }
     }
 
@@ -429,14 +441,19 @@ impl<'a> Installer<'a> {
         // a precompiled artifact extracted, or a build from source.
         let started = std::time::Instant::now();
         let mut digested = None;
+        let mut made_with = None;
+        let mut cloned = Cloned::default();
         let (bin_paths, source_url, digest) = if request.build {
-            self.build(request, &room, progress)?
+            let built = self.build(db, formula, &room, progress)?;
+            made_with = serde_json::to_string(&built.record).ok();
+            (built.bins, built.url, built.digest)
         } else if let Some(prepared) = self.take_prepared(formula) {
             // Extracted ahead: its directory becomes the staging one.
             fs::remove_dir(&staging).map_err(|e| io_error("replace", &staging, e))?;
             fs::rename(&prepared.directory, &staging)
                 .map_err(|e| io_error("move", &prepared.directory, e))?;
             digested = Some(prepared.files);
+            cloned = prepared.cloned;
             let binary =
                 formula
                     .binary_for(self.platform)
@@ -450,24 +467,14 @@ impl<'a> Installer<'a> {
                 prepared.digest,
             )
         } else {
-            self.unpack(formula, &staging, progress)?
+            let mut twins = (self.twins)(copies(self.paths, name), version);
+            let unpacked = self.unpack(formula, &staging, &mut twins, progress)?;
+            cloned = counted(&twins);
+            unpacked
         };
 
         // 3. Validated: every declared command is there, inside the package.
-        let root = staging
-            .canonicalize()
-            .map_err(|e| io_error("open", &staging, e))?;
-        for bin in &bin_paths {
-            let missing = || InstallError::MissingCommand {
-                name: name.to_owned(),
-                bin: bin.clone(),
-            };
-            let path = staging.join(bin).canonicalize().map_err(|_| missing())?;
-            if !path.starts_with(&root) || !path.is_file() {
-                return Err(missing());
-            }
-            ferro_platform::make_executable(&path).map_err(|e| io_error("mark", &path, e))?;
-        }
+        check_commands(name, &bin_paths, &staging)?;
 
         // What each file holds, for `ferro audit`: taken before the package moves into
         // place, once nothing changes it any more.
@@ -531,6 +538,7 @@ impl<'a> Installer<'a> {
             built: request.build,
             signed_by: request.signed_by.map(str::to_owned),
             attestation: request.attestation.map(str::to_owned),
+            made_with,
             files,
             bins: {
                 let mut bins = commands.to_vec();
@@ -558,11 +566,15 @@ impl<'a> Installer<'a> {
             started.elapsed()
         );
         let started = std::time::Instant::now();
+        let was_beside = !side_by_side && db.kept(name, version)?.is_some();
         db.together(|db| {
+            db.record_cloned(transaction, (name, version), cloned)?;
             if side_by_side {
                 return db.record_kept(&package);
             }
             db.record_installed(&package)?;
+            // No longer beside, when it was.
+            db.forget_kept(name, version)?;
             // Its files replaced by those just verified: a quarantine ends.
             if db.quarantine_remove(name)? {
                 tracing::info!(package = name, "installed again: out of quarantine");
@@ -581,18 +593,27 @@ impl<'a> Installer<'a> {
             }
         })?;
         undo.commit();
-        let _ = fs::remove_file(room.mark(&destination));
+        room.unmark(&destination);
         tracing::debug!(package = name, "recorded in {:?}", started.elapsed());
 
         // What is left of the previous version goes, with the commands the new one no
-        // longer has.
+        // longer has, and those it had beside the other.
+        let beside: Vec<String> = match was_beside {
+            true => commands.iter().map(|c| format!("{c}@{version}")).collect(),
+            false => Vec::new(),
+        };
         if let Some(previous) = previous {
             let gone = previous.bins.iter().filter(|c| !commands.contains(c));
-            let same = previous.version == version;
-            let old = (!same).then(|| self.paths.package_dir(name, &previous.version));
+            let gone = gone.chain(&beside);
+            // An older FERRO left it recorded as kept too: it stays.
+            let stays = previous.version == version
+                || !matches!(db.kept(name, &previous.version), Ok(None));
+            let old = (!stays).then(|| self.paths.package_dir(name, &previous.version));
             if let Err(error) = self.take_away(name, gone, old.as_deref(), &room) {
                 tracing::warn!("something of {name} {} is left: {error}", previous.version);
             }
+        } else if was_beside && let Err(error) = self.take_away(name, &beside, None, &room) {
+            tracing::warn!("a command of {name} {version} is left beside: {error}");
         }
         Ok(package)
     }
@@ -612,8 +633,9 @@ impl<'a> Installer<'a> {
         ));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;
+        // Nothing of it comes from the package it is compared with.
         let files = self
-            .unpack(formula, &staging, progress)
+            .unpack(formula, &staging, &mut Twins::none(), progress)
             .and_then(|_| installed_files(&staging));
         let _ = fs::remove_dir_all(&staging);
         files
@@ -625,6 +647,7 @@ impl<'a> Installer<'a> {
         &self,
         formula: &Formula,
         staging: &Path,
+        twins: &mut Twins,
         progress: &mut dyn Progress,
     ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
         let name = formula.package.name.as_str();
@@ -648,90 +671,10 @@ impl<'a> Installer<'a> {
         let artifact = self.artifact(name, &binary.url, &digest, progress)?;
         tracing::debug!(package = name, "artifact ready in {:?}", started.elapsed());
         progress.step(name, Step::Extract);
-        let placed = place_artifact(formula, binary, format, &artifact.path, staging);
+        let placed = place_artifact(formula, binary, format, &artifact.path, staging, twins);
         artifact.discard();
         placed?;
         Ok((formula.install.bin.clone(), binary.url.clone(), digest))
-    }
-
-    /// The package built from its sources: the source archive verified and extracted,
-    /// the build run, its artifacts copied into its staging directory under their file names.
-    fn build(
-        &self,
-        request: Request<'_>,
-        room: &Room,
-        progress: &mut dyn Progress,
-    ) -> Result<(Vec<String>, String, Sha256Hex), InstallError> {
-        let formula = request.formula;
-        let name = formula.package.name.as_str();
-        let version = formula.package.version.as_str();
-        let formula_problem = |problem: &str| InstallError::Formula {
-            name: name.to_owned(),
-            problem: problem.to_owned(),
-        };
-        let build = formula
-            .build
-            .as_ref()
-            .ok_or_else(|| formula_problem("it has no [build]"))?;
-        let source = formula
-            .source
-            .as_ref()
-            .ok_or_else(|| formula_problem("it has no [source]"))?;
-        let url = source
-            .url
-            .as_deref()
-            .ok_or_else(|| formula_problem("source.url is missing"))?;
-        let digest = Sha256Hex::parse(source.sha256.as_deref().unwrap_or(""))
-            .map_err(|e| formula_problem(&e.to_string()))?;
-        let format = ArchiveFormat::from_url(url)
-            .ok_or_else(|| formula_problem("the format of its source archive is unknown"))?;
-        ferro_build::tool_available(build)?;
-        let steps = ferro_build::steps(build, self.jobs)?;
-
-        // The sources: verified like any artifact, extracted safely.
-        let archive = self.artifact(name, url, &digest, progress)?;
-        progress.step(name, Step::Extract);
-        let sources = room.sources.clone();
-        let _ = fs::remove_dir_all(&sources);
-        extract(&archive.path, format, &sources, &ExtractOptions::default())?;
-        archive.discard();
-        let root = single_directory(&sources);
-
-        progress.step(name, Step::Build);
-        let options = ferro_build::Options {
-            jobs: self.jobs,
-            log: self
-                .paths
-                .logs()
-                .join(format!("build-{name}-{version}.log")),
-            label: format!("{name} {version}"),
-            temp: room.build.clone(),
-            // FERRO's own Cargo cache: dependencies fetched once, reused offline.
-            cargo_home: Some(self.paths.root.join("build-cache").join("cargo")),
-            isolation: self.isolation.clone(),
-            // Tools installed by FERRO, which a build may use.
-            readable: [self.paths.packages(), self.paths.bin()]
-                .into_iter()
-                .chain(self.readable.iter().cloned())
-                .collect(),
-        };
-        tracing::info!(
-            package = name,
-            version,
-            isolated = self.isolation.is_some(),
-            "building from source"
-        );
-        ferro_build::run(build, &root, &steps, &options)?;
-        ferro_build::collect(&root, &formula.install.artifacts, &room.staging)?;
-        let _ = fs::remove_dir_all(&sources);
-        // A built package holds its artifacts by file name.
-        let bins = formula
-            .install
-            .bin
-            .iter()
-            .filter_map(|bin| command_name(bin).map(str::to_owned))
-            .collect();
-        Ok((bins, url.to_owned(), digest))
     }
 
     /// The verified artifact of a package.
@@ -849,17 +792,26 @@ impl<'a> Installer<'a> {
                 name: name.to_owned(),
                 problem: "the format of its artifact is unknown".to_owned(),
             })?;
-            place_artifact(formula, binary, format, &artifact.path, &directory)?;
-            installed_files(&directory)
+            let mut twins = (self.twins)(copies(self.paths, name), version);
+            place_artifact(
+                formula,
+                binary,
+                format,
+                &artifact.path,
+                &directory,
+                &mut twins,
+            )?;
+            Ok::<_, InstallError>((installed_files(&directory)?, counted(&twins)))
         })();
         artifact.discard();
         match result {
-            Ok(files) => {
+            Ok((files, cloned)) => {
                 let prepared = Prepared {
                     version: version.to_owned(),
                     digest: digest.clone(),
                     directory,
                     files,
+                    cloned,
                 };
                 if let Ok(mut all) = self.prepared.lock()
                     && let Some(replaced) = all.insert(name.to_owned(), prepared)
@@ -1036,11 +988,13 @@ impl<'a> Installer<'a> {
                 version: version.to_owned(),
             })?;
         let transaction = db.begin("remove-kept", name, version)?;
-        let directory = self.paths.package_dir(name, version);
+        // An older FERRO left the version in use recorded as kept too: its files stay.
+        let in_use = db.installed(name)?.is_some_and(|p| p.version == version);
+        let directory = (!in_use).then(|| self.paths.package_dir(name, version));
         // Forgotten first: at no moment is it said to be there while it is not.
         db.together(|db| db.forget_kept(name, version))?;
         let room = self.room(transaction);
-        let result = self.take_away(name, &kept.bins, Some(&directory), &room);
+        let result = self.take_away(name, &kept.bins, directory.as_deref(), &room);
         if result.is_err() {
             db.together(|db| db.record_kept(&kept))?;
         }
@@ -1096,6 +1050,11 @@ impl<'a> Installer<'a> {
             self.paths.package_dir(name, &active.version),
             self.paths.package_dir(name, version),
         );
+        if !new.iter().all(|(_, path)| kept_dir.join(path).is_file()) || !kept_dir.is_dir() {
+            return Err(cannot(format!(
+                "its files are missing: `ferro uninstall {name}@{version}`, then `ferro install {name}@{version} --side-by-side` if its registry still has it"
+            )));
+        }
         let beside = |command: &str, version: &str| format!("{command}@{version}");
         // The links that go, and those that come or lead elsewhere.
         let come: Vec<(String, PathBuf)> =
@@ -1262,6 +1221,14 @@ fn relink(link: &Path, target: Option<&Path>, undo: &mut Undo) -> Result<(), Ins
     Ok(())
 }
 
+/// How one that needs a package is called in a sentence.
+fn needing(by: &str) -> String {
+    match by.contains('@') {
+        true => format!("{by} (kept beside)"),
+        false => by.to_owned(),
+    }
+}
+
 /// Where an installation puts a package.
 #[derive(Clone, Copy)]
 enum Placement<'a> {
@@ -1273,19 +1240,24 @@ enum Placement<'a> {
     Beside,
 }
 
-/// The only directory inside `directory`, if that is all it holds (source archives
-/// usually wrap everything in one); `directory` otherwise.
-fn single_directory(directory: &Path) -> PathBuf {
-    let entries: Vec<PathBuf> = fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    match entries.as_slice() {
-        [only] if only.is_dir() => only.clone(),
-        _ => directory.to_path_buf(),
+/// Checks that every declared command is there, inside the package, and makes it
+/// executable.
+fn check_commands(name: &str, bins: &[String], package: &Path) -> Result<(), InstallError> {
+    let root = package
+        .canonicalize()
+        .map_err(|e| io_error("open", package, e))?;
+    for bin in bins {
+        let missing = || InstallError::MissingCommand {
+            name: name.to_owned(),
+            bin: bin.clone(),
+        };
+        let path = package.join(bin).canonicalize().map_err(|_| missing())?;
+        if !path.starts_with(&root) || !path.is_file() {
+            return Err(missing());
+        }
+        ferro_platform::make_executable(&path).map_err(|e| io_error("mark", &path, e))?;
     }
+    Ok(())
 }
 
 /// What a package was installed from, for the history.
@@ -1295,17 +1267,20 @@ fn state(package: &InstalledPackage) -> PackageState {
         formula: package.formula.clone(),
         registry: package.registry.clone(),
         explicit: package.explicit,
+        signed_by: package.signed_by.clone(),
     }
 }
 
 /// The files of a precompiled package from its verified artifact, into
-/// `directory`: an archive extracted, or a bare executable copied under its command.
+/// `directory`: an archive extracted, or a bare executable copied under its command (the
+/// system clones it by itself, where it can). `twins`: where the same files may already be.
 pub fn place_artifact(
     formula: &Formula,
     binary: &ferro_model::Binary,
     format: ArchiveFormat,
     artifact: &Path,
     directory: &Path,
+    twins: &mut Twins,
 ) -> Result<(), InstallError> {
     if format == ArchiveFormat::Binary {
         let target = directory.join(&formula.install.bin[0]);
@@ -1320,9 +1295,27 @@ pub fn place_artifact(
             hard_links: true,
             ..ExtractOptions::default()
         };
-        ferro_platform::flushing(directory, || extract(artifact, format, directory, &options))?;
+        ferro_platform::flushing(directory, || {
+            extract_beside(artifact, format, directory, &options, twins)
+        })?;
     }
     Ok(())
+}
+
+/// Where the files of a package may already be: installed in this environment or in
+/// another one. What they hold is not trusted: each is compared with that of the artifact.
+fn copies(paths: &Paths, name: &str) -> Vec<PathBuf> {
+    let environments = paths.environments().into_iter();
+    environments
+        .map(|environment| environment.packages().join(name))
+        .collect()
+}
+
+fn counted(twins: &Twins) -> Cloned {
+    Cloned {
+        files: twins.files,
+        bytes: twins.bytes,
+    }
 }
 
 /// What each file of a package holds, for `ferro audit`.

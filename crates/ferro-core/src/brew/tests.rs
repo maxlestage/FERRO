@@ -11,7 +11,9 @@ use super::*;
 use crate::ServiceAction;
 
 mod finishing;
+mod graph;
 mod locks;
+mod vulnerabilities;
 
 struct World {
     dir: TempDir,

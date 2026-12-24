@@ -14,7 +14,11 @@ workspace = true
 
 [dependencies]
 ferro-model.workspace = true
+ferro-platform.workspace = true
+ferro-security.workspace = true        # the crates shared between builds
+serde.workspace = true                 # the record of a build, kept with the package
 thiserror.workspace = true
+toml.workspace = true                  # the settings of Cargo, Cargo.lock
 
 [dev-dependencies]
 ferro-testkit.workspace = true

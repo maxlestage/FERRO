@@ -149,10 +149,9 @@ Then, with `N` parallel jobs (`build.jobs`, or the number of processors):
 | `custom` | `sh -c "<build.command>"` |
 
 The tool must be installed (`ferro doctor` lists the ones it finds). The build runs
-with an environment cleared down to `PATH`, `HOME`, the locale, the temporary
-directory, the compilers and toolchains (`CC`, `CXX`, `RUSTUP_HOME`, …), plus
-`MAKEFLAGS=-jN`, `FERRO_BUILD=1`, a `TMPDIR` of its own and, for Cargo, FERRO's own
-Cargo cache as `CARGO_HOME` (`~/.ferro/build-cache/cargo`). Its whole output goes to
+with an environment cleared down to `PATH`, the compilers and toolchains (`CC`,
+`CXX`, `RUSTUP_HOME`, …), plus `MAKEFLAGS=-jN`, `FERRO_BUILD=1`, a `TMPDIR`, a `HOME`
+and a `CARGO_HOME` of its own, empty at the start and thrown away at the end, in [the same conditions everywhere](#the-same-conditions-for-every-build). Its whole output goes to
 `~/.ferro/logs/build-<name>-<version>.log`, and the end of it is shown when it fails.
 The files of `install.artifacts` are then copied into the package by file name: a
 built package holds `tool`, not `target/release/tool`. Only `archive` sources can be
@@ -169,6 +168,91 @@ is built unless the user accepts builds with their own rights (see
 [`build.sandbox`](../commands/README.md#builds-from-source)). A build that needs the
 network for anything else than Cargo dependencies fails when isolated: vendor them in
 the source archive.
+
+#### Cargo
+
+**Fetching.** `cargo fetch` is the only step with the network, and nothing the source
+chooses runs then: it is run from a directory of FERRO, where Cargo and `rustup` do not
+see the `.cargo/config.toml` and the `rust-toolchain.toml` of the source. FERRO takes
+from them only what says where the dependencies are, and which versions:
+
+| | |
+|---|---|
+| Taken from the source to fetch | `[source]` (vendored or mirrored dependencies), `index` and `protocol` of `[registries]`, `[patch]`, `paths`, `net.offline`, `net.retry`, `resolver.incompatible-rust-versions`, of `[unstable]` what a manifest or `build-std` needs; the toolchain of `rust-toolchain.toml`, by the name of one that is installed |
+| Not used to fetch | all the rest: `build.rustc` and its wrappers, flags, `[target]`, `[env]`, `[alias]`, `[http]`, `include`, credential providers, `net.git-fetch-with-cli`, a toolchain given by its `path` or that would have to be downloaded |
+
+The build itself, without the network, runs in the source and follows all of its
+settings. The log lists what was used and what was not; when `cargo fetch` fails, the
+error names what the source set and did not get.
+
+**What builds share.** Nothing a build wrote. FERRO keeps the crates that were downloaded
+(`~/.ferro/build-cache/crates/`), and copies those of the `Cargo.lock` of the source into
+the new Cargo cache of each build. It copies new ones back itself, once they are fetched
+and before any code of the package is compiled, and only those whose SHA-256 is the one
+`Cargo.lock` gives; it checks them again before each use, which Cargo does not do for
+what it finds in its cache. The unpacked sources, the index of the registries and the
+Git dependencies are never shared: each build gets the last two again, so it needs the
+network even when all its crates are there. A source without a `Cargo.lock` downloads
+its crates each time.
+
+**Your settings of Cargo** (`~/.cargo/config.toml`, and `$CARGO_HOME/config.toml` when it
+is set) reach the build as a copy it can only read:
+
+| | |
+|---|---|
+| Given | mirrors (`[source]`), private registries (`[registries]`: `index`, `protocol`), `[target]` (linker, flags, runner), `[http]`, `[net]`, `[env]`, `[profile]`, `[patch]`, `paths`, `build.rustc`, `build.rustflags`, `build.incremental` |
+| Never given | credentials: `credentials.toml`, tokens and credential providers, an address with a name or a password in it, with `https://` in front or not, the variables of `[env]` whose name says they are a secret (`…TOKEN…`, `…PASSWORD…`, `…SECRET…`, or a word such as `KEY`, `AUTH`, `PASS`, `PAT`, `PIN`). A proxy with a password is given only to `cargo fetch` |
+| Left out | where Cargo puts its files (`build.target-dir`, `build.target`), which the formula says; `build.rustc-wrapper`, a cache that would give a build what another one made; aliases and the rest |
+
+The log of the build lists the three, by name. The files these settings name (a vendored
+source, a linker) must be readable by the build: `build.readable` if they are in your
+home directory. Settings FERRO cannot read are not given at all: a Cargo package is not
+built then, and another one is without them. A private registry that asks for a
+credential, or a mirror whose address holds a password, cannot be used, and the error
+says so: the source archive can hold the dependencies (`cargo vendor`). Without
+isolation (`build.sandbox off`), Cargo also reads by itself the `.cargo/config.toml` of
+the directories above the build, your home directory among them, as it is written.
+
+#### Tools of your home directory
+
+A build does not have your home directory, and some tools look for their own files there.
+FERRO tells them where these are when the build can read them:
+
+| Tool | What to add to `build.readable` |
+|---|---|
+| `rustup`, a compiler or a single program in a directory of the `PATH` | nothing |
+| `pip install --user` (`meson`) | `~/.local/lib`; for the Python of macOS `~/Library/Python/3.x/lib` |
+| `pipx` | the environment of the tool, `~/.local/share/pipx/venvs/<tool>` |
+| `mise` | `~/.local/share/mise` and `~/.config/mise` |
+| `asdf` | `~/.asdf`; the versions of `~/.tool-versions` are given |
+| `pyenv`, `nvm` | `~/.pyenv`, `~/.nvm` |
+
+When the tool of the build system (`meson`, `cmake`, `make`, `cargo`) does not run for that
+reason, nothing is built and the error gives the command that shows its files. Everything
+in these directories is then readable by every build: not for a directory that holds
+secrets. The modules Go keeps in `~/go` are not found: vendor them in the source archive.
+
+#### The same conditions for every build
+
+A build should give the same files on another day, in another directory, for another
+user. FERRO removes what would differ and is not the business of the package:
+
+| | Every build has |
+|---|---|
+| Date | `SOURCE_DATE_EPOCH`, the date of the newest file of the source archive, from 1980 to 2107 as in a `.zip` (1 January 1980 when it has none): what GCC, Clang, CMake and many others write instead of the time |
+| Dates of the files | those of the source archive: `make` does not generate again a file the archive has already. One before 1980 becomes 1 January 1980, one in the future the moment of the extraction |
+| Paths | isolated with bubblewrap: `/ferro/build`, `/ferro/tmp`, `/ferro/cargo` and `/ferro/home`, wherever they are on the disk; the real ones elsewhere. Everywhere, `rustc` is told to write them as `/source`, `/build-tmp`, `/cargo` and `/build-home` (`--remap-path-prefix`, through `CARGO_BUILD_RUSTFLAGS`: added to `build.rustflags`; when the package or your settings have flags for the target, Cargo takes those alone). `env!("CARGO_MANIFEST_DIR")` keeps the path as the build sees it |
+| Language, time zone | `C.UTF-8` (`en_US.UTF-8` on macOS), `TZ=UTC` |
+| User, machine | `USER=ferro`, an empty `HOME` of its own; with bubblewrap the machine is called `ferro` too |
+| Permissions | new files with `umask 022`; in the package, `0755` for what is executable, `0644` for the rest |
+| Archives, on macOS | `ZERO_AR_DATE=1`: no dates in static libraries |
+
+A program in C that writes its own path (`__FILE__`, debugging information) holds
+`/ferro/build` when it is isolated by bubblewrap, and its real path on macOS or without
+isolation: FERRO does not change the flags of a C compiler, which belong to the package.
+
+[`ferro reproduce`](../commands/README.md#ferro-reproduce-package) tells whether a
+formula gives the same package twice: worth running before publishing one.
 
 ### Services
 
@@ -321,7 +405,13 @@ Rotations are numbered from 1 without a gap and applied in order; see
 [`registry/official/`](../../registry/official) is embedded in the `ferro` binary:
 a fresh FERRO knows these packages without a network. Every formula there is checked
 by the tests, has a binary for the four platforms, and the CI installs and runs each
-of them on each platform. The other registries are refreshed with `ferro update`.
+of them on each platform. The same catalog is then published on its own: `ferro update`
+takes [the newest one](../commands/README.md#the-official-catalog), without a new `ferro`.
+
+A FERRO already installed reads the catalogs to come. A formula with a field or a `schema`
+it does not know is left out, that one alone, and another version of the package takes its
+place if there is one: the change must be understood by a released FERRO before the formulas
+of packages people already have use it.
 
 ## Provenance
 

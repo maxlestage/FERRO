@@ -1,10 +1,12 @@
 //! Keeping an installation in shape: searching the registries, finding and applying
 //! upgrades, pins, removing what is no longer needed, and cleaning up files.
 
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 use ferro_cache::{ArtifactCache, Usage};
+use ferro_db::{Cloned, Database};
 use ferro_installer::InstallError;
 use ferro_model::{
     InstalledPackage, PackageName, PackageSpec, TransactionStatus, Version, parse_version,
@@ -56,12 +58,61 @@ pub struct Cleanup {
     pub bytes: u64,
 }
 
+/// What `ferro autoremove` removes (or would remove), and what it leaves.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct Autoremove {
+    pub removed: Vec<InstalledPackage>,
+    pub left: Vec<Left>,
+}
+
+/// A dependency nothing needs any more, that stays.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct Left {
+    pub name: String,
+    pub version: String,
+    pub reason: String,
+    /// It was to be removed, and could not be.
+    pub failed: bool,
+}
+
+impl Left {
+    fn new(package: &InstalledPackage, reason: String) -> Left {
+        Left {
+            name: package.name.clone(),
+            version: package.version.clone(),
+            reason,
+            failed: false,
+        }
+    }
+}
+
+pub(crate) fn kept_versions(name: &str, versions: Vec<String>) -> Error {
+    Error::KeptVersions {
+        name: name.to_owned(),
+        versions,
+    }
+}
+
 /// An artifact of the cache, and the installed package it belongs to.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct CacheEntry {
     pub sha256: String,
     pub bytes: u64,
     pub package: Option<String>,
+}
+
+/// The artifacts the cache keeps, each with the package that needs it.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    digests: Vec<(Sha256Hex, String)>,
+    /// What an environment needs is not known: everything stays.
+    unread: bool,
+}
+
+impl Kept {
+    pub(crate) fn lets_go(&self, digest: &Sha256Hex) -> bool {
+        !self.unread && !self.digests.iter().any(|(kept, _)| kept == digest)
+    }
 }
 
 impl Ferro {
@@ -84,19 +135,22 @@ impl Ferro {
 
     // ----- Upgrades ----------------------------------------------------------------------
 
-    /// The newest formula of an installed package, from the registry it came from
-    /// (any registry, when that one is gone); `None` for a formula file.
-    fn newest(&self, package: &InstalledPackage) -> Result<Option<(Found, Version)>, Error> {
+    /// The newest formula of an installed package, from the registry it came from; `None`
+    /// when that one is gone or offers it no more, and for a formula file.
+    pub(crate) fn newest(
+        &self,
+        package: &InstalledPackage,
+    ) -> Result<Option<(Found, Version)>, Error> {
         let known = self
             .registries
             .registries()
             .iter()
             .any(|(name, _)| *name == package.registry);
-        if package.registry == "file" {
+        if !known || package.registry == "file" {
             return Ok(None);
         }
         let spec = PackageSpec {
-            registry: known.then(|| package.registry.clone()),
+            registry: Some(package.registry.clone()),
             name: PackageName::new(&package.name)?,
             version: None,
         };
@@ -177,59 +231,97 @@ impl Ferro {
     // ----- Removing what is not needed ---------------------------------------------------
 
     /// The packages installed as dependencies that nothing needs any more, in an order
-    /// that can be removed (what needed another comes before it). Pinned ones stay.
-    pub fn plan_autoremove(&self) -> Result<Vec<InstalledPackage>, Error> {
+    /// that can be removed (what needed another comes before it), and those that stay all
+    /// the same: pinned, or with versions kept side by side.
+    pub fn plan_autoremove(&self) -> Result<Autoremove, Error> {
         let mut remaining = self.db.all_installed()?;
-        let mut removed = Vec::new();
+        let mut kept: BTreeMap<String, Vec<InstalledPackage>> = BTreeMap::new();
+        for package in self.db.all_kept()? {
+            kept.entry(package.name.clone()).or_default().push(package);
+        }
+        // What a version kept side by side needs is needed.
+        let beside: Vec<String> = kept
+            .values()
+            .flatten()
+            .flat_map(|p| p.dependencies.iter().cloned())
+            .collect();
+        let mut plan = Autoremove::default();
         loop {
-            let needed: std::collections::HashSet<String> = remaining
+            let needed: HashSet<String> = remaining
                 .iter()
-                .flat_map(|p| p.dependencies.iter().cloned())
+                .flat_map(|p| p.dependencies.iter())
+                .chain(&beside)
+                .cloned()
                 .collect();
             let mut unused = Vec::new();
+            plan.left.clear();
             for package in &remaining {
-                if !package.explicit
-                    && !needed.contains(&package.name)
-                    && self.db.pinned(&package.name)?.is_none()
-                {
-                    unused.push(package.name.clone());
+                let name = &package.name;
+                if package.explicit || needed.contains(name) {
+                    continue;
                 }
+                let reason = match (self.db.pinned(name)?, kept.get(name)) {
+                    (Some(_), _) => format!("it is pinned: `ferro unpin {name}` first"),
+                    (None, Some(kept)) => {
+                        let versions = kept.iter().map(|p| p.version.clone()).collect();
+                        kept_versions(name, versions).to_string()
+                    }
+                    (None, None) => {
+                        unused.push(name.clone());
+                        continue;
+                    }
+                };
+                plan.left.push(Left::new(package, reason));
             }
             if unused.is_empty() {
-                return Ok(removed);
+                return Ok(plan);
             }
-            let (gone, kept): (Vec<_>, Vec<_>) = remaining
+            let (gone, stay): (Vec<_>, Vec<_>) = remaining
                 .into_iter()
                 .partition(|p| unused.contains(&p.name));
-            removed.extend(gone);
-            remaining = kept;
+            plan.removed.extend(gone);
+            remaining = stay;
         }
     }
 
-    /// Removes what [`plan_autoremove`](Self::plan_autoremove) finds.
-    pub fn autoremove(&mut self) -> Result<Vec<InstalledPackage>, Error> {
+    /// Removes what [`plan_autoremove`](Self::plan_autoremove) finds. One that cannot be
+    /// removed stays, with the reason, and the others go all the same.
+    pub fn autoremove(&mut self) -> Result<Autoremove, Error> {
         let plan = self.plan_autoremove()?;
-        let mut removed = Vec::new();
-        for package in plan {
-            removed.push(self.uninstall(&package.name, false)?);
+        if plan.removed.is_empty() {
+            return Ok(plan);
         }
-        Ok(removed)
+        self.lock()?;
+        // Again: another command may have ended just before.
+        let mut plan = self.plan_autoremove()?;
+        for package in std::mem::take(&mut plan.removed) {
+            match self.uninstall(&package.name, false) {
+                Ok(package) => plan.removed.push(package),
+                Err(error) => plan.left.push(Left {
+                    failed: true,
+                    ..Left::new(&package, error.to_string())
+                }),
+            }
+        }
+        Ok(plan)
     }
 
     // ----- Files -------------------------------------------------------------------------
 
     /// Removes what is left of interrupted operations (staging directories, partial
     /// downloads), closes them in the history, and the cached artifacts no installed
-    /// package uses (`all`: every cached artifact). Nothing changes with `dry_run`.
+    /// package uses (`all`: every cached artifact). Nothing changes with `dry_run`. What
+    /// cannot be removed is an error, given at the end: the rest is removed all the same.
     pub fn cleanup(&mut self, all: bool, dry_run: bool) -> Result<Cleanup, Error> {
         // Holding the lock, no other FERRO has an operation running: whatever is in
         // tmp/ belongs to an operation that died.
         if dry_run {
-            self.hold()?;
+            self.hold_to_look()?;
         } else {
-            self.lock()?;
+            self.lock_to_clean()?;
         }
         let mut report = Cleanup::default();
+        let mut failed = None;
         for (dir, counter) in [
             (self.paths.tmp(), &mut report.leftovers),
             (self.paths.downloads(), &mut report.partial_downloads),
@@ -244,17 +336,22 @@ impl Ferro {
                 {
                     continue;
                 }
-                report.bytes += size_of(&path);
-                *counter += 1;
+                let bytes = size_of(&path);
                 if !dry_run {
-                    remove(&path)?;
+                    ferro_platform::make_removable(&path);
+                    if let Err(error) = remove(&path) {
+                        failed.get_or_insert(error);
+                        continue;
+                    }
                 }
+                report.bytes += bytes;
+                *counter += 1;
             }
         }
         let cache = ArtifactCache::new(self.paths.cache());
         let kept = self.kept_digests()?;
         for (digest, _, bytes) in cache.entries() {
-            if all || !kept.iter().any(|(d, _)| *d == digest) {
+            if all || kept.lets_go(&digest) {
                 report.cache_files += 1;
                 report.bytes += bytes;
                 if !dry_run {
@@ -267,35 +364,65 @@ impl Ferro {
             report.interrupted = self.db.interrupted()?.len() as u64;
             return Ok(report);
         }
+        self.db.catch_up();
         report.interrupted = std::mem::take(&mut self.recovered);
         match self.db.close_interrupted(&self.open) {
             Ok(closed) => report.interrupted += closed as u64,
             Err(error) => tracing::warn!("the history could not be written: {error}"),
         }
         report.waiting = self.db.interrupted()?.len() as u64;
-        Ok(report)
+        failed.map_or(Ok(report), Err)
     }
 
-    /// The artifacts the cache keeps whatever its size: those of the installed
-    /// packages (Homebrew's too), and those `ferro rollback` would install again to undo one of the
-    /// last operations (the version an installation replaced, a removed package).
-    pub(crate) fn kept_digests(&self) -> Result<Vec<(Sha256Hex, String)>, Error> {
-        let mut kept: Vec<(Sha256Hex, String)> = self
-            .db
+    /// The artifacts the cache, which every environment shares, keeps whatever its size:
+    /// what [`needed_digests`](Self::needed_digests) finds in each of them.
+    pub(crate) fn kept_digests(&self) -> Result<Kept, Error> {
+        let mut digests = self.needed_digests(&self.db)?;
+        digests.extend(self.brew_archives(&self.paths.root));
+        let mut unread = false;
+        for other in self.paths.environments() {
+            let file = other.db_file();
+            if other.root == self.paths.root || !file.exists() {
+                continue;
+            }
+            let needed = Database::open(&file).map_err(Error::from);
+            match needed.and_then(|db| self.needed_digests(&db)) {
+                Ok(needed) => {
+                    let name = other.profile.as_deref().unwrap_or("default");
+                    let of = |(digest, label)| (digest, format!("{label}, in {name}"));
+                    let theirs = self.brew_archives(&other.root);
+                    digests.extend(needed.into_iter().chain(theirs).map(of));
+                }
+                Err(error) => {
+                    unread = true;
+                    tracing::warn!(
+                        "the cache keeps everything, as what the environment in {} needs could not be read: {error}",
+                        other.root.display()
+                    );
+                }
+            }
+        }
+        Ok(Kept { digests, unread })
+    }
+
+    /// The artifacts of the packages of an environment, and those `ferro rollback` would
+    /// install again to undo one of its last operations (the version an installation
+    /// replaced, a removed package).
+    fn needed_digests(&self, db: &Database) -> Result<Vec<(Sha256Hex, String)>, Error> {
+        let mut kept: Vec<(Sha256Hex, String)> = db
             .all_installed()?
             .into_iter()
-            .chain(self.db.all_kept()?)
+            .chain(db.all_kept()?)
             .filter_map(|p| {
                 let label = format!("{} {}", p.name, p.version);
                 Some((Sha256Hex::parse(&p.sha256).ok()?, label))
             })
-            .chain(self.brew_archives())
             .collect();
-        for record in self.db.history(ROLLBACK_DEPTH)? {
+        for record in db.history(ROLLBACK_DEPTH)? {
             if record.status != TransactionStatus::Committed || record.reverted_by.is_some() {
                 continue;
             }
-            let Some(snapshot) = self.db.snapshot(record.id)? else {
+            let Some(snapshot) = db.snapshot(record.id)? else {
                 continue;
             };
             let state = if record.action == "uninstall" {
@@ -333,7 +460,11 @@ impl Ferro {
         if limit == 0 || !self.config.cache.enabled {
             return Ok(Usage::default());
         }
-        let keep: Vec<Sha256Hex> = self.kept_digests()?.into_iter().map(|(d, _)| d).collect();
+        let kept = self.kept_digests()?;
+        if kept.unread {
+            return Ok(Usage::default());
+        }
+        let keep: Vec<Sha256Hex> = kept.digests.into_iter().map(|(d, _)| d).collect();
         let removed = ArtifactCache::new(self.paths.cache()).trim(limit * 1024 * 1024, &keep)?;
         if removed.files > 0 {
             tracing::info!(
@@ -354,6 +485,7 @@ impl Ferro {
             .into_iter()
             .map(|(digest, _, bytes)| CacheEntry {
                 package: kept
+                    .digests
                     .iter()
                     .find(|(d, _)| *d == digest)
                     .map(|(_, label)| label.clone()),
@@ -367,9 +499,16 @@ impl Ferro {
         ArtifactCache::new(self.paths.cache()).usage()
     }
 
+    /// What was cloned from files already on the disk, instead of written, when the
+    /// packages of FERRO installed here were. Whether the disk still has it only once is
+    /// not known: the other copy may be gone, or changed since.
+    pub fn cloned(&self) -> Result<Cloned, Error> {
+        Ok(self.db.cloned()?)
+    }
+
     /// Empties the cache; returns what was freed.
     pub fn cache_clear(&mut self) -> Result<Usage, Error> {
-        self.lock()?;
+        self.lock_to_clean()?;
         Ok(ArtifactCache::new(self.paths.cache()).clear()?)
     }
 }

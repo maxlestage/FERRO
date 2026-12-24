@@ -5,12 +5,13 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::{BrewError, Installed, valid_name};
-use ferro_core::{Error, Ferro, VerifyReport};
+use ferro_core::{Autoremove, BrewWhy, Error, Ferro, VerifyReport};
 use serde_json::{Value, json};
 
 use crate::args::{BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand};
 use crate::brew::{self, Asked};
 use crate::cask;
+use crate::graph;
 use crate::output::Output;
 
 /// Answers the commands that packages of Homebrew have a part in; `None` leaves the
@@ -104,7 +105,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let nothing = match packages.is_empty() && !out.json && !cli.explain {
                 true => {
                     let plan = ferro.plan_upgrade(&[])?;
-                    plan.steps.is_empty() && plan.held.is_empty()
+                    plan.steps.is_empty() && plan.held.is_empty() && plan.unfollowed.is_empty()
                 }
                 false => false,
             };
@@ -122,6 +123,16 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 };
                 let kind = BrewKind::default();
                 brew::install(ferro, &theirs, Mode::Upgrade, &kind, &asked, out)?;
+                // As JSON, it is the answer of `ferro graph --upgrade`.
+                if cli.explain && !out.json {
+                    let options = graph::options(*yes || out.can_ask());
+                    let mut impact = ferro.brew_upgrade_impact(&theirs, &options)?;
+                    // Said with the plan already.
+                    impact.notes.clear();
+                    if !impact.changes.is_empty() {
+                        graph::show_impact(&impact, out);
+                    }
+                }
                 match theirs.is_empty() {
                     true => brew::say_not_followed(ferro, out),
                     false => Ok(()),
@@ -238,8 +249,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             if outdated.is_empty() && casks.is_empty() {
                 return Ok(None);
             }
-            let own = (!ferro.outdated()?.is_empty()).then_some(&cli.command);
-            both(ferro, cli, own, out, |_, out| {
+            let own = !ferro.outdated()?.is_empty() || !ferro.unfollowed()?.is_empty();
+            both(ferro, cli, own.then_some(&cli.command), out, |_, out| {
                 brew::show_outdated(&outdated, &casks, out);
                 Ok(())
             })
@@ -294,12 +305,21 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 return Ok(None);
             }
             // With `--json`, the answer has the same form whoever has orphans.
-            let own = out.json || !ferro.plan_autoremove()?.is_empty();
+            let own = out.json || ferro.plan_autoremove()? != Autoremove::default();
             let own = own.then_some(&cli.command);
             let command = BrewCommand::Autoremove { dry_run: *dry_run };
-            both(ferro, cli, own, out, |ferro, out| {
-                brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
-            })
+            let mut theirs = ExitCode::SUCCESS;
+            let ours = both(ferro, cli, own, out, |ferro, out| {
+                theirs = brew::run(ferro, &command, &BrewKind::default(), out)?;
+                Ok(())
+            })?;
+            Ok(ours.map(|code| {
+                if code == ExitCode::SUCCESS {
+                    theirs
+                } else {
+                    code
+                }
+            }))
         }
         // The versions kept to go back to are not leftovers: only `--all` takes them.
         Command::Cleanup { all: true, dry_run } if ferro.brew_adopted()? => {
@@ -484,7 +504,8 @@ fn both(
     };
     out.split();
     let result = crate::own(ferro, cli, own, out).and_then(|code| {
-        if code == ExitCode::SUCCESS {
+        // A dependency that stays does not stop the others.
+        if code == ExitCode::SUCCESS || matches!(own, Command::Autoremove { .. }) {
             theirs(ferro, out)?;
         }
         Ok(code)
@@ -518,8 +539,7 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
         .ok_or_else(|| BrewError::NotInstalled {
             name: name.to_owned(),
         })?;
-    let needed_by = ferro.brew_uses(name)?;
-    let chains = ferro.brew_chains(name)?;
+    let BrewWhy { needed_by, chains } = ferro.brew_why(name)?;
     let asked = package.receipt.on_request();
     if out.json {
         out.json(&json!({
@@ -556,6 +576,9 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
     }
     if chains.len() > 8 {
         row("", format!("and {} more", chains.len() - 8));
+    }
+    if !asked && chains.is_empty() {
+        row("Asked for:", "nothing that needs it".to_owned());
     }
     row("Needs:", package.receipt.dependencies().join(", "));
     row("In:", package.keg.path.display().to_string());

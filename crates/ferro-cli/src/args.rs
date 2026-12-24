@@ -233,7 +233,7 @@ pub enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
-    /// Refresh the registries added with `ferro tap add`
+    /// Refresh the official catalog and the registries added with `ferro tap add`
     Update {
         /// One registry; none refreshes them all
         tap: Option<String>,
@@ -306,6 +306,18 @@ pub enum Command {
         /// attestation verified again (downloads what is not cached)
         #[arg(long)]
         deep: bool,
+    },
+    /// Build a package twice from its source and compare, file by file: does this
+    /// source always give the same package, and is the installed one it?
+    #[command(arg_required_else_help = true)]
+    Reproduce {
+        /// The packages, or formula files, to build; an installed one, built from
+        /// source, is taken in its version and compared too
+        #[arg(required = true)]
+        packages: Vec<String>,
+        /// Accept the builds without asking
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Keep a package that is no longer what was installed from running, until it
     /// is looked at: `ferro quarantine <package>`, `inspect`, `restore`, `list`
@@ -382,6 +394,9 @@ pub enum Command {
         #[arg(long)]
         reverse: bool,
     },
+    /// What needs what among all that is installed, and what stands out: dependencies
+    /// shared, missing, in a circle, on their way out
+    Graph(GraphArgs),
     /// Check that installed packages are what was installed, and where they come from
     Audit {
         /// The packages to audit; none audits them all
@@ -390,6 +405,25 @@ pub enum Command {
         /// the cache, or downloaded): finds a change hidden in FERRO's database too
         #[arg(long)]
         deep: bool,
+        /// Instead, list the known vulnerabilities of what is installed, dependencies
+        /// and packages of Homebrew included. Asks OSV (https://osv.dev) about the public
+        /// projects of the packages: it is told their names, not the versions installed,
+        /// and nothing about packages of your own registries, taps or files. Exits with 3
+        /// when there are some
+        #[arg(long, conflicts_with = "deep")]
+        vulnerabilities: bool,
+    },
+    /// Write what is installed as a bill of materials (SBOM) that others read: every
+    /// package, version, licence, address, SHA-256 and dependency
+    Sbom {
+        /// The packages to write, with all they need; none writes everything
+        packages: Vec<String>,
+        /// The standard to follow
+        #[arg(long, value_enum, default_value = "spdx")]
+        format: crate::sbom::Format,
+        /// The file to write (`x.spdx.json`, `x.cdx.json`), instead of showing it
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<std::path::PathBuf>,
     },
     /// Watch the installed packages: report, as it happens, a file changed, gone or
     /// added, a command that leads elsewhere, a package installed, upgraded or
@@ -441,6 +475,31 @@ pub enum Command {
         /// The shell
         shell: clap_complete::Shell,
     },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct GraphArgs {
+    /// Only these packages and what they need
+    pub packages: Vec<String>,
+    /// What needs them, rather than what they need
+    #[arg(long, requires = "packages")]
+    pub reverse: bool,
+    /// Draw the whole graph, however long it is
+    #[arg(long)]
+    pub tree: bool,
+    /// Write it for Graphviz (dot) or Mermaid, or as JSON
+    #[arg(long, value_enum, conflicts_with = "tree")]
+    pub format: Option<GraphFormat>,
+    /// What upgrading them (all that is outdated, without any) changes for the others
+    #[arg(long, conflicts_with_all = ["reverse", "tree", "format"])]
+    pub upgrade: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum GraphFormat {
+    Dot,
+    Mermaid,
+    Json,
 }
 
 #[derive(Debug, Subcommand)]

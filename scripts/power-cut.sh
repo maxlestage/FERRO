@@ -17,7 +17,8 @@
 # what may happen between the cut and the next command: a configuration that the user
 # edits (`edited`), the version before removed as `brew cleanup` does (`cleaned`), a disk
 # copied to another with `cp -a` (`copied`). Or a file of the user that `--force` takes
-# the place of (`forced`).
+# the place of (`forced`), or the same package in another profile, whose files are cloned
+# on a disk that can (`cloned`: FS=btrfs, FS=xfs).
 #
 # Linux only, as root, with strace; nothing outside a temporary directory is touched.
 # The packages of Homebrew are downloaded once, for real: `ONLY=own` does without.
@@ -26,6 +27,7 @@
 #                                      in a row may be all that a defect needs)
 #   ONLY="own-upgrade brew-remove" VERBOSE=9 scripts/power-cut.sh 3
 #   OLDER=/usr/local/bin/ferro-0.39 scripts/power-cut.sh
+#   FS=xfs ONLY=own scripts/power-cut.sh
 set -euo pipefail
 step=${1:-1}
 only=${ONLY:-own brew}
@@ -103,7 +105,7 @@ picture() {
             done
     done | sort
 }
-own_picture() { picture "$disk/home/packages" "$disk/home/bin"; }
+own_picture() { picture "$disk/home/packages" "$disk/home/bin" "$disk/home/envs"/*/{packages,bin}; }
 brew_picture() {
     picture "$brew/Cellar" "$brew/opt" "$brew/bin" "$brew/lib" "$brew/include" \
         "$brew/share" "$brew/etc" "$brew/var/homebrew/linked" |
@@ -133,7 +135,8 @@ for package in found if isinstance(found, list) else found["packages"]:
 
 # ----- The packages ----------------------------------------------------------------------
 
-# `tool`, with a command and sixty files; the second version has one command more.
+# `tool`, with a command and sixty files; the second version has one command more. Of two
+# files large enough to be cloned, one is the same in both versions.
 make_tool() {
     local version=$1 bins=$2 dir=$work/make/tool-$1 digest i
     mkdir -p "$dir/bin" "$dir/share"
@@ -144,6 +147,9 @@ make_tool() {
     for i in $(seq 60); do
         head -c $((i * 200)) /dev/urandom >"$dir/share/file-$i"
     done
+    head -c 100000 /dev/urandom >"$dir/share/large"
+    [ -f "$work/make/steady" ] || head -c 100000 /dev/urandom >"$work/make/steady"
+    cp "$work/make/steady" "$dir/share/"
     tar -C "$work/make" -czf "$work/tool-$version.tar.gz" "tool-$version"
     digest=$(sha256sum "$work/tool-$version.tar.gz" | cut -d' ' -f1)
     # In the cache: nothing is downloaded.
@@ -515,7 +521,8 @@ try() {
 
 # ----- FERRO's own packages --------------------------------------------------------------
 
-truncate -s 256M "$work/own.img"
+# XFS wants 300 MB.
+truncate -s 320M "$work/own.img"
 "mkfs.$fs" -q "$work/own.img"
 plug "$work/own.img"
 make_tool 1.0.0 "tool"
@@ -548,6 +555,13 @@ own_touched() {
 }
 own_touched_second() { own_touched && offer 2.0.0 && "$ferro" update; }
 own_forced() { mkdir -p "$disk/home/bin" && echo "# of the user" >"$disk/home/bin/tool"; }
+own_elsewhere() {
+    "$ferro" profile create other
+    "$ferro" --profile other config set homebrew.enabled false
+    "$ferro" --profile other tap add offer "$disk/home/offer"
+    "$ferro" --profile other install offer/tool
+}
+own_twice() { own_elsewhere && own_first; }
 own_beside() { f install --side-by-side offer/tool@2.0.0; }
 own_switch() { f switch tool 2.0.0; }
 try own-install nothing own_install
@@ -561,6 +575,9 @@ try own-touched-again own_touched own_again
 try own-touched-remove own_touched own_remove
 try own-touched-full-remove own_touched own_remove
 try own-forced-install own_forced own_again
+try own-cloned-install own_elsewhere own_install
+try own-cloned-again own_twice own_again
+try own-cloned-remove own_twice own_remove
 try own-copied-install nothing own_install
 try own-copied-upgrade own_second own_upgrade
 try own-copied-again own_first own_again

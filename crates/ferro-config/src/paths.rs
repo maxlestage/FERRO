@@ -81,6 +81,21 @@ impl Paths {
         self.base.join("envs")
     }
 
+    /// Every environment there is: this one, the default one, and the isolated profiles.
+    pub fn environments(&self) -> Vec<Paths> {
+        let mut all = vec![self.clone(), Paths::at(&self.base)];
+        let envs = std::fs::read_dir(self.envs());
+        all.extend(
+            envs.into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| Some(Paths::profile(&self.base, entry.file_name().to_str()?))),
+        );
+        all.sort_by(|a, b| a.root.cmp(&b.root));
+        all.dedup_by(|a, b| a.root == b.root);
+        all
+    }
+
     /// Records the profile in use, for the next commands, and points `active` at it
     /// (`~/.ferro/active/bin` on the PATH follows the profile in use).
     pub fn use_profile(&self, name: Option<&str>) -> io::Result<()> {
@@ -134,6 +149,12 @@ impl Paths {
     /// Local registries: `registries/<name>/formulas/<package>/<file>.toml`.
     pub fn registries(&self) -> PathBuf {
         self.root.join("registries")
+    }
+
+    /// The official catalog as last downloaded (`ferro update`). Made when it is needed;
+    /// removing it brings back the one embedded in FERRO.
+    pub fn catalog(&self) -> PathBuf {
+        self.root.join("catalog")
     }
 
     /// The installed packages: `packages/<name>/<version>/`.

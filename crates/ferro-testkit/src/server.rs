@@ -2,7 +2,7 @@
 //! downloads hard (errors, redirections, connections cut in the middle, ranges).
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
@@ -16,13 +16,16 @@ struct Route {
     redirect: Option<String>,
     /// More headers to answer with, by name.
     headers: Vec<(String, String)>,
+    /// What to answer to the requests whose body contains a text, instead of `body`.
+    answers: Vec<(String, Vec<u8>)>,
 }
 
-/// One request: its path, without the query string, and its headers.
+/// One request: its path, without the query string, its headers and what it sent.
 #[derive(Clone, Debug)]
 struct Request {
     path: String,
     headers: Vec<(String, String)>,
+    body: Vec<u8>,
 }
 
 #[derive(Debug, Default)]
@@ -94,6 +97,23 @@ impl TestServer {
         self.url(prefix)
     }
 
+    /// Requests for `path` (`POST`) whose body contains `sent` are answered `body`. The
+    /// first that fits answers, then [`serve`](Self::serve).
+    pub fn answer_to(&self, path: &str, sent: &str, body: impl Into<Vec<u8>>) -> String {
+        let answer = (sent.to_owned(), body.into());
+        self.route(path, |route| route.answers.push(answer));
+        self.url(path)
+    }
+
+    /// What the requests for `path` sent.
+    pub fn sent(&self, path: &str) -> Vec<String> {
+        let state = self.state.lock().expect("state");
+        let requests = state.requests.iter().filter(|r| r.path == path);
+        requests
+            .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+            .collect()
+    }
+
     /// The first `count` requests for `path` get a `500`.
     pub fn fail_first(&self, path: &str, count: usize) {
         self.route(path, |route| route.failures = count);
@@ -121,6 +141,12 @@ impl TestServer {
     pub fn hits(&self, path: &str) -> usize {
         let state = self.state.lock().expect("state");
         state.requests.iter().filter(|r| r.path == path).count()
+    }
+
+    /// The path of every request, in order.
+    pub fn asked(&self) -> Vec<String> {
+        let state = self.state.lock().expect("state");
+        state.requests.iter().map(|r| r.path.clone()).collect()
     }
 
     /// The `Range` headers `path` was asked with.
@@ -165,6 +191,15 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
             headers.push((name.trim().to_owned(), value.trim().to_owned()));
         }
     }
+    let length = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.parse().ok())
+        .unwrap_or(0);
+    let mut sent = Vec::new();
+    if reader.by_ref().take(length).read_to_end(&mut sent).is_err() {
+        return;
+    }
     let range = headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("range"))
@@ -176,6 +211,7 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
         state.requests.push(Request {
             path: path.clone(),
             headers,
+            body: sent.clone(),
         });
         match state.routes.get_mut(&path) {
             None => (None, false, None),
@@ -189,7 +225,7 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
             }
         }
     };
-    let Some(route) = route else {
+    let Some(mut route) = route else {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
@@ -206,6 +242,10 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
                 .as_bytes(),
         );
         return;
+    }
+    let sent = String::from_utf8_lossy(&sent);
+    if let Some(at) = route.answers.iter().position(|(t, _)| sent.contains(t)) {
+        route.body = route.answers.swap_remove(at).1;
     }
     // `Range: bytes=N-` resumes a download.
     let start = range

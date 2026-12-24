@@ -6,9 +6,13 @@ mod brew;
 mod brewjson;
 mod cask;
 mod general;
+mod graph;
 mod here;
 mod output;
+mod reproduce;
+mod sbom;
 mod shell;
+mod vulns;
 
 use std::process::ExitCode;
 
@@ -63,7 +67,7 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     if let Command::Version = cli.command {
         let platform = ferro_platform_description();
         if out.json {
-            out.json(&json!({ "version": ferro_core::VERSION, "platform": platform }));
+            out.json(&json!({ "version": ferro_core::VERSION, "platform": platform, "schema": ferro_core::SCHEMA }));
         } else {
             out.line(&format!("ferro {}", *args::VERSION));
         }
@@ -204,9 +208,14 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     };
     let _ = paths.ensure();
     ferro_logging::init(Some(&paths.log_file()), verbosity);
+    if let Command::FerroSelf { command } = &cli.command {
+        let ferro = Ferro::for_self_update(paths)?;
+        out.configure(ferro.config());
+        return ferro_self(&ferro, command, out);
+    }
     let mut ferro = Ferro::open(paths)?;
     // The operations of this command share a batch (`ferro rollback --all`).
-    ferro.start_batch()?;
+    ferro.start_batch();
     out.configure(ferro.config());
     for warning in ferro.registries().warnings() {
         tracing::warn!("{}", warning.replace('\n', " "));
@@ -403,7 +412,7 @@ fn own(
             if out.json {
                 out.json(&outdated);
             } else {
-                out.outdated(&outdated);
+                out.outdated(&outdated, &ferro.unfollowed()?);
             }
         }
         Command::Upgrade {
@@ -426,6 +435,7 @@ fn own(
             }
             out.plan(&plan, *dry_run);
             note_held(ferro, &plan, out);
+            out.unfollowed(&plan.unfollowed);
             confirm_builds(ferro, &plan, *yes || *dry_run, out)?;
             if *dry_run {
                 if out.json {
@@ -472,15 +482,20 @@ fn own(
             }
         }
         Command::Autoremove { dry_run } => {
-            let removed = if *dry_run {
+            let done = if *dry_run {
                 ferro.plan_autoremove()?
             } else {
                 ferro.autoremove()?
             };
             if out.json {
-                out.json(&json!({ "removed": removed, "dry_run": dry_run }));
+                out.json(
+                    &json!({ "removed": done.removed, "left": done.left, "dry_run": dry_run }),
+                );
             } else {
-                out.autoremoved(&removed, *dry_run);
+                out.autoremoved(&done, *dry_run);
+            }
+            if done.left.iter().any(|package| package.failed) {
+                return Ok(ExitCode::FAILURE);
             }
         }
         Command::Cleanup { all, dry_run } => {
@@ -495,8 +510,15 @@ fn own(
             CacheCommand::Info => {
                 let usage = ferro.cache_usage();
                 let path = ferro.paths().cache();
+                let cloned = ferro.cloned()?;
                 if out.json {
-                    out.json(&json!({ "files": usage.files, "bytes": usage.bytes, "path": path, "enabled": ferro.config().cache.enabled }));
+                    out.json(&json!({
+                        "files": usage.files,
+                        "bytes": usage.bytes,
+                        "path": path,
+                        "enabled": ferro.config().cache.enabled,
+                        "cloned": { "files": cloned.files, "bytes": cloned.bytes },
+                    }));
                 } else {
                     out.cache_info(
                         usage.files,
@@ -504,6 +526,7 @@ fn own(
                         &path,
                         ferro.config().cache.enabled,
                     );
+                    out.cloned(cloned.files, cloned.bytes);
                 }
             }
             CacheCommand::List => {
@@ -736,6 +759,9 @@ fn own(
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Reproduce { packages, yes } => {
+            return reproduce::run(ferro, packages, *yes, out);
+        }
         Command::Quarantine {
             command,
             package,
@@ -840,11 +866,16 @@ fn own(
             if !(*yes || out.ask("Remove all of this?")) {
                 return Ok(ExitCode::FAILURE);
             }
-            let freed = ferro.clean(&plan)?;
+            let done = ferro.clean(&plan)?;
+            let failed: Vec<_> = done.left.iter().filter(|p| p.failed).cloned().collect();
             if out.json {
-                out.json(&json!({ "plan": plan, "freed": freed }));
+                out.json(&json!({ "plan": plan, "freed": done.freed, "left": done.left }));
             } else {
-                out.done("clean", &format!("{} freed", output::size(freed)));
+                out.left(&failed);
+                out.done("clean", &format!("{} freed", output::size(done.freed)));
+            }
+            if !failed.is_empty() {
+                return Ok(ExitCode::FAILURE);
             }
         }
         Command::Update { tap } => update(ferro, tap.as_deref(), out)?,
@@ -888,6 +919,17 @@ fn own(
                 }
             }
             TapCommand::Update { name } => update(ferro, name.as_deref(), out)?,
+            TapCommand::Verify { name } if name == "official" => {
+                let (official, attestation) = ferro.official_verify()?;
+                if out.json {
+                    out.json(&serde_json::json!({
+                        "official": official,
+                        "attestation": attestation,
+                    }));
+                } else {
+                    out.official_verified(&official, attestation.as_ref());
+                }
+            }
             TapCommand::Verify { name } => {
                 let verified = ferro.tap_verify(name)?;
                 if out.json {
@@ -1001,7 +1043,7 @@ fn own(
             }
         }
         Command::Formula { command } => return formula(ferro, command, out),
-        Command::FerroSelf { command } => return ferro_self(ferro, command, out),
+        Command::FerroSelf { .. } => unreachable!("handled above"),
         Command::Watch {
             packages,
             interval,
@@ -1089,7 +1131,12 @@ fn own(
                 out.history(&history);
             }
         }
-        Command::Audit { packages, deep } => {
+        Command::Audit {
+            packages,
+            vulnerabilities: true,
+            ..
+        } => return vulns::run(ferro, packages, out),
+        Command::Audit { packages, deep, .. } => {
             let audits = if *deep {
                 ferro.audit_deep(packages, out)?
             } else {
@@ -1165,6 +1212,11 @@ fn own(
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Sbom {
+            packages,
+            format,
+            output,
+        } => sbom::run(ferro, packages, *format, output.as_deref(), out)?,
         Command::Why {
             package,
             tree,
@@ -1186,6 +1238,7 @@ fn own(
                 }
             }
         }
+        Command::Graph(asked) => graph::run(ferro, asked, out)?,
         Command::Config { command } => match command {
             ConfigCommand::List => {
                 let settings = ferro.config().list();
@@ -1490,6 +1543,23 @@ fn ferro_self(
         .map(|c| format!(", commit {}", &c[..c.len().min(12)]))
         .unwrap_or_default();
     let newer = found.comparison == "newer";
+    let database = |out: &Output| {
+        if found.refuses_database {
+            out.line(&format!(
+                "ferro {} would refuse the database here, written by a newer FERRO: every command \
+                 that opens it would fail. To come back then, put `ferro.previous` in its place, \
+                 or run `ferro.previous self update` once a newer FERRO is published. Nothing \
+                 would be lost.",
+                published.version
+            ));
+        } else if found.no_way_back {
+            out.line(&format!(
+                "The first command of ferro {} changes the database: ferro {} will refuse it from \
+                 then on.",
+                published.version, found.current
+            ));
+        }
+    };
     if *check || (!newer && !*force) {
         if out.json {
             out.json(&found);
@@ -1503,6 +1573,7 @@ fn ferro_self(
                 "same" => "FERRO is up to date.",
                 _ => "The published FERRO is older than this one: nothing to do (--force installs it).",
             });
+            database(out);
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -1521,12 +1592,16 @@ fn ferro_self(
             published.source,
             target.display()
         ));
+        database(out);
     }
     if !(*yes || out.ask("Replace it?")) {
         return Ok(ExitCode::FAILURE);
     }
     let updated = ferro.self_update(published, &ferro_core::Signer::default(), &target)?;
     if out.json {
+        let mut updated = json!(updated);
+        updated["refuses_database"] = found.refuses_database.into();
+        updated["no_way_back"] = found.no_way_back.into();
         out.json(&updated);
     } else {
         out.done(

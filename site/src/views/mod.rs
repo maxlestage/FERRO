@@ -93,6 +93,26 @@ pub fn section(id: &'static str, class: &'static str) -> Element {
         .attr("data-live", "")
 }
 
+/// A text in `root`, the options it names (`--deep`) each kept on one line: a browser
+/// breaks a line after a `-`.
+pub fn prose(mut root: Element, text: &str) -> Element {
+    let mut before = String::new();
+    for (n, word) in text.split(' ').enumerate() {
+        if n > 0 {
+            before.push(' ');
+        }
+        let option = word.split_once("--").map(|(_, name)| name);
+        if option.is_some_and(|name| name.starts_with(|c: char| c.is_ascii_alphabetic())) {
+            root = root
+                .text(std::mem::take(&mut before))
+                .child(span().class("w").text(word.to_owned()));
+        } else {
+            before.push_str(word);
+        }
+    }
+    root.text(before)
+}
+
 /// A list of points, each ticked in turn.
 pub fn checklist(items: &[&'static str], class: &'static str) -> Element {
     ul().class("checks")
@@ -101,7 +121,7 @@ pub fn checklist(items: &[&'static str], class: &'static str) -> Element {
             reveal(
                 li().style(format!("--i:{i}"))
                     .child(span().class("checks__box").child(icon("check")))
-                    .child(span().text(*item)),
+                    .child(prose(span(), item)),
                 "left",
                 0,
             )
@@ -167,7 +187,7 @@ pub fn command_list(commands: &[&'static str]) -> Element {
         .children(commands.iter().enumerate().map(|(i, command)| {
             reveal(
                 li().child(span().class("cli__prompt").text("$"))
-                    .child(code().text(*command)),
+                    .child(prose(code(), command)),
                 "up",
                 i * 70,
             )

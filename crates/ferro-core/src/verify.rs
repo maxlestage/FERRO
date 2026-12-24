@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::graph::kept_id;
 use crate::{Error, Ferro, Provenance, Status};
 
 /// Something that is not what was installed.
@@ -223,9 +224,22 @@ impl Ferro {
                     ),
                 );
             }
+            // What the versions kept beside it need: it is not this one that misses it.
+            let mut incomplete = false;
+            for kept in self.db.kept_versions(&package.name)? {
+                for dependency in &kept.dependencies {
+                    if !names_installed.contains(&dependency.as_str()) {
+                        incomplete = true;
+                        notes.push(format!(
+                            "{}, kept beside it, needs {dependency}, which is not installed: `ferro install {dependency}`",
+                            kept_id(&kept)
+                        ));
+                    }
+                }
+            }
             let verdict = if !issues.is_empty() {
                 "modified"
-            } else if audit.status != Status::Ok || quarantine.is_some() {
+            } else if audit.status != Status::Ok || quarantine.is_some() || incomplete {
                 "attention"
             } else {
                 "verified"

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::plan::{Mode, Plan};
+use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOptions,
@@ -168,16 +169,18 @@ pub fn run(
         BrewCommand::Update => {
             let refreshed = ferro.brew_update()?;
             let count = ferro.brew_index()?.len()?;
-            let new = refreshed == ferro_core::homebrew::store::Refreshed::New;
+            let (new, state) = match refreshed {
+                Refreshed::New => (true, ""),
+                Refreshed::Same => (false, ", nothing new since the last time"),
+                Refreshed::Older => (
+                    false,
+                    ", the ones here: the catalog served now is older, and is not taken",
+                ),
+            };
             if out.json {
                 out.json(&json!({ "name": "homebrew", "packages": count, "changed": new }));
-            } else if new {
-                out.done("homebrew", &format!("{count} packages"));
             } else {
-                out.done(
-                    "homebrew",
-                    &format!("{count} packages, nothing new since the last time"),
-                );
+                out.done("homebrew", &format!("{count} packages{state}"));
             }
         }
         BrewCommand::List { pinned: true, .. } => {
@@ -358,9 +361,15 @@ pub fn run(
                     out.hint("No unused dependency.");
                 }
             } else {
-                let removed = uninstall(ferro, &orphans, false, out)?;
+                let (removed, left) = ferro.brew_autoremove()?;
+                uninstalled(&removed, out);
+                out.left(&left);
                 if out.json {
-                    out.json(&json!({ "uninstalled": removed }));
+                    let removed: Vec<Value> = removed.iter().map(package_json).collect();
+                    out.json(&json!({ "uninstalled": removed, "left": left }));
+                }
+                if !left.is_empty() {
+                    return Ok(ExitCode::FAILURE);
                 }
             }
         }
@@ -619,13 +628,15 @@ pub fn uninstall(
     out: &Output,
 ) -> Result<Vec<Value>, Error> {
     let removed = ferro.brew_uninstall(packages, force)?;
-    for package in &removed {
-        out.done(
-            &package.keg.name,
-            &format!("{} uninstalled", package.keg.version),
-        );
-    }
+    uninstalled(&removed, out);
     Ok(removed.iter().map(package_json).collect())
+}
+
+fn uninstalled(removed: &[Installed], out: &Output) {
+    for package in removed {
+        let done = format!("{} uninstalled", package.keg.version);
+        out.done(&package.keg.name, &done);
+    }
 }
 
 pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Result<(), Error> {

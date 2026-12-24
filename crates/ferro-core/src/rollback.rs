@@ -29,6 +29,8 @@ pub enum RollbackAction {
         formula: Box<Formula>,
         registry: String,
         explicit: bool,
+        /// The keys that signed the formula, as they were recorded.
+        signed_by: Option<String>,
         /// The version installed now, which it replaces.
         replaces: Option<String>,
     },
@@ -133,6 +135,7 @@ impl Ferro {
                             formula: Box::new(formula),
                             registry: previous.registry,
                             explicit: previous.explicit,
+                            signed_by: previous.signed_by,
                             replaces: Some(target.version.clone()),
                         }
                     }
@@ -151,6 +154,7 @@ impl Ferro {
                     formula: Box::new(ferro_formula::parse(&text, &format!("operation #{id}"))?),
                     registry: snapshot.package.registry,
                     explicit: snapshot.package.explicit,
+                    signed_by: snapshot.package.signed_by,
                     replaces: None,
                 }
             }
@@ -252,6 +256,7 @@ impl Ferro {
         let id = rollback.target.id;
         match &rollback.action {
             RollbackAction::Remove { name, .. } => {
+                self.once_only(name)?;
                 let downloader = self.downloader()?;
                 let installer = Installer::new(&self.paths, &downloader, None, self.platform);
                 installer.uninstall(&mut self.db, name, false, Some(id))?;
@@ -262,6 +267,7 @@ impl Ferro {
                 formula,
                 registry,
                 explicit,
+                signed_by,
                 ..
             } => {
                 if rollback.build && !self.config.build.enabled {
@@ -298,7 +304,7 @@ impl Ferro {
                     upgrade: true,
                     reverts: Some(id),
                     build: rollback.build,
-                    signed_by: None,
+                    signed_by: signed_by.as_deref(),
                     attestation: None,
                 };
                 Ok(Some(installer.install(&mut self.db, request, progress)?))

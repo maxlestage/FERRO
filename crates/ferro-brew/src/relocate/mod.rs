@@ -15,12 +15,13 @@ pub mod elf;
 pub mod macho;
 mod strings;
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use ferro_platform::Twins;
 use regex::bytes::{Captures, Regex};
 
 use crate::fs::{failed, relative};
@@ -214,8 +215,9 @@ impl Recipe {
     }
 }
 
-/// Changes every path of the package at `keg` (still aside, nobody uses it).
-pub fn relocate(keg: &Path, recipe: &Recipe) -> Result<Relocation, BrewError> {
+/// Changes every path of the package at `keg` (still aside, nobody uses it). `twins`:
+/// where the same files, changed in the same way, may already be.
+pub fn relocate(keg: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<Relocation, BrewError> {
     let mut relocation = Relocation::default();
     let mut waiting = vec![keg.to_path_buf()];
     while let Some(directory) = waiting.pop() {
@@ -229,7 +231,8 @@ pub fn relocate(keg: &Path, recipe: &Recipe) -> Result<Relocation, BrewError> {
             } else if kind.is_symlink() {
                 link(keg, &path, recipe)?
             } else if kind.is_file() {
-                file(&path, recipe)?
+                let name = path.strip_prefix(keg).unwrap_or(&path);
+                file(&path, name, recipe, twins)?
             } else {
                 false
             };
@@ -243,7 +246,7 @@ pub fn relocate(keg: &Path, recipe: &Recipe) -> Result<Relocation, BrewError> {
     Ok(relocation)
 }
 
-fn file(path: &Path, recipe: &Recipe) -> Result<bool, BrewError> {
+fn file(path: &Path, name: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<bool, BrewError> {
     let old = fs::read(path).map_err(failed("read", path))?;
     let refused = |problem: String| BrewError::Relocation {
         name: recipe.name.clone(),
@@ -284,7 +287,7 @@ fn file(path: &Path, recipe: &Recipe) -> Result<bool, BrewError> {
     let Some(new) = new.filter(|new| *new != old) else {
         return Ok(false);
     };
-    replace(path, &new)?;
+    replace(path, &new, (name, twins))?;
     if codesign {
         // An Intel Mac refuses the signatures made here for larger files. It is signed
         // in place: most libraries cannot be written, even by their owner.
@@ -322,14 +325,19 @@ fn is_padded(bytes: &[u8]) -> bool {
 
 /// Another file with the same mode and date: macOS remembers the signature of the
 /// one that was there.
-fn replace(path: &Path, content: &[u8]) -> Result<(), BrewError> {
+fn replace(
+    path: &Path,
+    content: &[u8],
+    (name, twins): (&Path, &mut Twins),
+) -> Result<(), BrewError> {
     let meta = fs::metadata(path).map_err(failed("inspect", path))?;
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".ferro-new");
-    let new = path.with_file_name(name);
+    let mut aside = path.file_name().unwrap_or_default().to_os_string();
+    aside.push(".ferro-new");
+    let new = path.with_file_name(aside);
     let written = (|| {
-        let mut file = File::create(&new)?;
+        let mut file = twins.create(name, &new, content.len() as u64)?;
         file.write_all(content)?;
+        let file = twins.finish(file)?;
         file.set_permissions(fs::Permissions::from_mode(meta.permissions().mode()))?;
         file.set_modified(meta.modified()?)?;
         drop(file);
@@ -453,10 +461,12 @@ pub(crate) mod tests {
         fs::create_dir_all(&keg).unwrap();
         let recipe = recipe("/p", "/opt/homebrew", false);
         fs::write(keg.join("tool"), b"\x01\0/opt/homebrew/.brew/lib\0").unwrap();
-        assert!(relocate(&keg, &recipe).is_ok());
+        assert!(relocate(&keg, &recipe, &mut Twins::none()).is_ok());
         let padded = b"\x01\0/opt/homebrew/.brew-padded-arm64_______/lib\0";
         fs::write(keg.join("tool"), padded).unwrap();
-        let error = relocate(&keg, &recipe).unwrap_err().to_string();
+        let error = relocate(&keg, &recipe, &mut Twins::none())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("update FERRO"), "{error}");
         assert_eq!(fs::read(keg.join("tool")).unwrap(), padded);
     }
@@ -471,11 +481,16 @@ pub(crate) mod tests {
         fs::write(keg.join("README"), "plain").unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o555)).unwrap();
         let date = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-        File::open(&script).unwrap().set_modified(date).unwrap();
+        fs::File::open(&script).unwrap().set_modified(date).unwrap();
         std::os::unix::fs::symlink("/opt/homebrew/opt/x/bin/x", keg.join("bin/x")).unwrap();
         std::os::unix::fs::symlink("/bin/dash", keg.join("bin/sh")).unwrap();
 
-        let done = relocate(&keg, &recipe("/p", "/opt/homebrew", false)).unwrap();
+        let done = relocate(
+            &keg,
+            &recipe("/p", "/opt/homebrew", false),
+            &mut Twins::none(),
+        )
+        .unwrap();
         assert_eq!(
             done.files,
             [PathBuf::from("bin/tool"), PathBuf::from("bin/x")]

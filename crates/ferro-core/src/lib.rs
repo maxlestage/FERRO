@@ -10,6 +10,7 @@ mod brewcask;
 mod brewproof;
 mod bump;
 mod bundle;
+mod catalog;
 mod clean;
 mod conflict;
 mod diagnose;
@@ -18,6 +19,9 @@ mod environ;
 mod envs;
 mod error;
 mod explain;
+mod followed;
+mod graph;
+mod impact;
 mod maintain;
 mod offline;
 mod plan;
@@ -25,7 +29,9 @@ mod policy;
 mod profiles;
 mod quarantine;
 mod report;
+mod reproduce;
 mod rollback;
+mod sbom;
 mod selfupdate;
 mod services;
 mod snapshot;
@@ -34,6 +40,7 @@ mod taps;
 mod tools;
 mod verify;
 mod versions;
+mod vulns;
 mod watch;
 mod why;
 
@@ -57,7 +64,8 @@ pub use bundle::{
     BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
 };
-pub use clean::{CleanItem, CleanPlan};
+pub use catalog::Official;
+pub use clean::{CleanItem, CleanPlan, Cleaned};
 pub use conflict::Conflict;
 pub use diagnose::Fix;
 pub use doctor::{Check, Status};
@@ -67,34 +75,49 @@ pub use environ::{
 pub use envs::EnvironmentInfo;
 pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
+pub use ferro_attest::Attestation;
 /// The packages of Homebrew.
 pub use ferro_brew as homebrew;
-pub use ferro_build::Isolation;
+pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
 pub use ferro_cache::Usage;
 pub use ferro_installer::{Progress, Silent, Step};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
 pub use ferro_registry::{Verified, manifest::out_of_place};
-pub use maintain::{CacheEntry, Cleanup, Outdated, SearchResult};
+pub use followed::{Lost, Unfollowed};
+pub use graph::{
+    Graph, GraphPackage, Kind, Link, Needed, RetiredState, Retirement, Shared, Source, Summary,
+};
+pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, User};
+pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use policy::{Policy, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use report::TITLE as REPORT_TITLE;
+pub use reproduce::{Condition, InstalledCheck, Reproduction, Subject};
 pub use rollback::{Rollback, RollbackAction};
+pub use sbom::{Sbom, SbomFormat, is_sbom};
 pub use selfupdate::{PUBLISHED_AT, Published, SelfCheck, SelfUpdated, Signer};
 pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
-pub use takeover::{BrewService, BrewStatus, ServiceAction, Setup};
+pub use takeover::{BrewService, BrewStatus, BrewWhy, ServiceAction, Setup};
 pub use taps::{
     SignatureStatus, TapInfo, TapUpdate, cosign_delegation, cosign_registry, cosign_rotation,
     delegate_registry, generate_key, public_key, rotate_registry, sign_delegation, sign_registry,
 };
 pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};
+pub use vulns::{
+    Because, Checked, Finding, HomebrewLooked, NotChecked, Notice, OtherHomebrew, Owner, Reason,
+    Severity, Sides, Unknown, Vulnerabilities, VulnerabilityStatus,
+};
 pub use watch::{Watch, WatchEvent};
 pub use why::{Tree, Why};
+
+/// The schema of the database this FERRO knows.
+pub use ferro_db::SCHEMA;
 
 /// The version of FERRO.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -150,7 +173,9 @@ pub struct Ferro {
 /// Reads the registries, checking the signed ones with the keys recorded for them,
 /// and notes the manifest versions seen (an older one is refused later: a rollback).
 fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<RegistrySet, Error> {
+    let (catalog, problem) = catalog::load(paths, config);
     let mut trust = Trust {
+        catalog,
         require_signatures: config.security.require_signatures,
         now: ferro_db::now(),
         ..Trust::default()
@@ -163,15 +188,35 @@ fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<Regi
             trust.keys.insert(tap.name, (keys, tap.signed_version));
         }
     }
-    let registries = RegistrySet::load_trusted(&paths.registries(), &trust);
+    let mut registries = RegistrySet::load_trusted(&paths.registries(), &trust);
+    registries.warn(problem);
     for (name, verified) in registries.verified() {
-        db.saw_tap_version(name, verified.version)?;
-        // The keys announced by the registry's rotations, from now on.
-        if db.tap(name)?.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
-            db.set_tap_key(name, Some(&verified.trusted))?;
-        }
-        for delegation in &verified.delegations {
-            db.saw_delegation_version(name, &delegation.name, delegation.version)?;
+        // Only what is new is written: commands that only read work where nothing can be
+        // written, and what they read was verified all the same.
+        let noted = || -> Result<(), ferro_db::DbError> {
+            let known = db.tap(name)?;
+            let seen = known.as_ref().map_or(0, |tap| tap.signed_version);
+            if verified.version > seen {
+                db.saw_tap_version(name, verified.version)?;
+            }
+            // The keys announced by the registry's rotations, from now on.
+            if known.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
+                db.set_tap_key(name, Some(&verified.trusted))?;
+            }
+            let seen = db.delegation_versions(name)?;
+            for delegation in &verified.delegations {
+                let version = delegation.version;
+                if seen
+                    .get(&delegation.name)
+                    .is_none_or(|seen| version > *seen)
+                {
+                    db.saw_delegation_version(name, &delegation.name, version)?;
+                }
+            }
+            Ok(())
+        };
+        if let Err(error) = noted() {
+            tracing::warn!("{name}: the version seen could not be recorded: {error}");
         }
     }
     Ok(registries)
@@ -188,20 +233,52 @@ impl Ferro {
         })?;
         let config = Config::load(&paths.config_file())?;
         let db = Database::open(&paths.db_file())?;
+        if let Some(why) = db.behind() {
+            tracing::warn!(
+                "the database is of an older FERRO and could not be brought up to date ({why}): \
+                 it is read, and nothing can be recorded; on a full disk, `ferro cleanup` makes \
+                 room"
+            );
+        }
         let registries = load_registries(&paths, &config, &db)?;
         let policy = policy::Policy::load(&paths.root.join("policy.toml"))?;
         Ok(Ferro {
+            registries,
+            policy,
+            ..Ferro::bare(paths, config, db, platform)
+        })
+    }
+
+    /// For `ferro self update` alone: the installation is not opened, so that a FERRO
+    /// older than what is there can always go forward again.
+    pub fn for_self_update(paths: Paths) -> Result<Ferro, Error> {
+        let platform = ferro_platform::current_platform()?;
+        let tmp = paths.tmp();
+        std::fs::create_dir_all(&tmp).map_err(|source| Error::Io {
+            action: "create",
+            path: tmp.display().to_string(),
+            source,
+        })?;
+        let config = Config::load(&paths.config_file()).unwrap_or_else(|error| {
+            tracing::warn!("the default settings are used: {error}");
+            Config::default()
+        });
+        Ok(Ferro::bare(paths, config, Database::in_memory()?, platform))
+    }
+
+    fn bare(paths: Paths, config: Config, db: Database, platform: Platform) -> Ferro {
+        Ferro {
             paths,
             config,
             db,
-            registries,
+            registries: RegistrySet::default(),
             platform,
             lock: None,
             recovered: 0,
             open: Vec::new(),
-            policy,
+            policy: policy::Policy::default(),
             brew_unreachable: std::cell::RefCell::default(),
-        })
+        }
     }
 
     pub fn paths(&self) -> &Paths {
@@ -219,6 +296,14 @@ impl Ferro {
     /// Makes this FERRO the only one changing the installation, until it is dropped, and
     /// puts back in order what an interruption left.
     fn lock(&mut self) -> Result<(), Error> {
+        if let Some(why) = self.db.behind() {
+            return Err(ferro_db::DbError::Behind(why.to_owned()).into());
+        }
+        self.lock_to_clean()
+    }
+
+    /// The same, for what makes room: nothing needs to be recorded for that.
+    fn lock_to_clean(&mut self) -> Result<(), Error> {
         if self.lock.is_some() {
             return Ok(());
         }
@@ -253,6 +338,15 @@ impl Ferro {
             }
         }
         Ok(())
+    }
+
+    /// For a dry run: no other FERRO is changing the installation. Where nothing can be
+    /// written, none does.
+    fn hold_to_look(&mut self) -> Result<(), Error> {
+        match self.hold() {
+            Err(Error::Io { .. }) => Ok(()),
+            held => held,
+        }
     }
 
     /// Makes this FERRO the only one changing the installation, and nothing more.
@@ -349,7 +443,8 @@ impl Ferro {
             let signed_by = self
                 .registries
                 .signer_of(&step.registry, &step.formula)
-                .map(|signer| signer.to_string());
+                .map(|signer| signer.to_string())
+                .or_else(|| self.signed_before(&step.registry, &step.formula));
             let request = Request {
                 formula: &step.formula,
                 registry: &step.registry,
@@ -387,6 +482,9 @@ impl Ferro {
             installed.push(package);
         }
         drop(installer);
+        for name in &plan.now_asked {
+            self.db.ask_for(name)?;
+        }
         // The cache stays within its limit; a failure there fails no installation.
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
@@ -396,8 +494,8 @@ impl Ferro {
 
     /// Starts a batch: the operations until [`end_batch`](Self::end_batch) belong
     /// to one command, and `ferro rollback --all` undoes them together.
-    pub fn start_batch(&self) -> Result<i64, Error> {
-        Ok(self.db.start_batch()?)
+    pub fn start_batch(&self) {
+        self.db.start_batch();
     }
 
     pub fn end_batch(&self) {
@@ -524,13 +622,12 @@ impl Ferro {
     /// Removes an installed package.
     pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
         self.lock()?;
+        self.once_only(name)?;
         // The kept versions would be left without the package they belong to.
         let kept = self.db.kept_versions(name)?;
         if !kept.is_empty() {
-            return Err(Error::KeptVersions {
-                name: name.to_owned(),
-                versions: kept.into_iter().map(|p| p.version).collect(),
-            });
+            let versions = kept.into_iter().map(|p| p.version).collect();
+            return Err(maintain::kept_versions(name, versions));
         }
         // A service FERRO started does not outlive its package.
         if self.db.installed(name)?.is_some() {
@@ -604,5 +701,7 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
 
 #[cfg(test)]
 mod brewtests;
+#[cfg(test)]
+mod reproducetests;
 #[cfg(test)]
 mod tests;

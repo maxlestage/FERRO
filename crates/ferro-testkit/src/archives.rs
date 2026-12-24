@@ -62,16 +62,14 @@ fn tar_header(path: &str, size: u64, mode: u32, kind: tar::EntryType, link: &str
     }
     header.set_size(size);
     header.set_mode(mode);
-    header.set_mtime(0);
     header.set_entry_type(kind);
-    header.set_cksum();
     header
 }
 
-fn tar_bytes(entries: &[Entry]) -> Vec<u8> {
+fn tar_bytes<'a>(entries: impl IntoIterator<Item = (&'a Entry, u64)>) -> Vec<u8> {
     let mut builder = tar::Builder::new(Vec::new());
-    for entry in entries {
-        let (header, data): (tar::Header, &[u8]) = match entry {
+    for (entry, date) in entries {
+        let (mut header, data): (tar::Header, &[u8]) = match entry {
             Entry::File { path, data, mode } => (
                 tar_header(path, data.len() as u64, *mode, tar::EntryType::Regular, ""),
                 data,
@@ -90,22 +88,39 @@ fn tar_bytes(entries: &[Entry]) -> Vec<u8> {
             ),
             Entry::Fifo(path) => (tar_header(path, 0, 0o644, tar::EntryType::Fifo, ""), &[]),
         };
+        header.set_mtime(date);
+        header.set_cksum();
         builder.append(&header, data).expect("a tar entry");
     }
     builder.into_inner().expect("a tar archive")
 }
 
+fn undated(entries: &[Entry]) -> impl Iterator<Item = (&Entry, u64)> {
+    entries.iter().map(|entry| (entry, 0))
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(data).expect("gzip");
+    encoder.finish().expect("gzip")
+}
+
 /// A `.tar.gz` archive of `entries`.
 pub fn tar_gz(entries: &[Entry]) -> Vec<u8> {
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder.write_all(&tar_bytes(entries)).expect("gzip");
-    encoder.finish().expect("gzip")
+    gzip(&tar_bytes(undated(entries)))
+}
+
+/// A `.tar.gz` archive of `entries`, each with its date (seconds since the Unix epoch).
+pub fn tar_gz_dated(entries: &[(Entry, u64)]) -> Vec<u8> {
+    gzip(&tar_bytes(
+        entries.iter().map(|(entry, date)| (entry, *date)),
+    ))
 }
 
 /// A `.tar.xz` archive of `entries`.
 pub fn tar_xz(entries: &[Entry]) -> Vec<u8> {
     let mut encoder = liblzma::write::XzEncoder::new(Vec::new(), 1);
-    encoder.write_all(&tar_bytes(entries)).expect("xz");
+    encoder.write_all(&tar_bytes(undated(entries))).expect("xz");
     encoder.finish().expect("xz")
 }
 

@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use ferro_testkit::{TempDir, TestServer, publish_tool};
 use serde_json::Value;
@@ -573,6 +573,310 @@ fn search_outdated_upgrade_and_pins() {
     );
 }
 
+/// A package whose registry was removed is not said to be up to date.
+#[test]
+fn packages_no_longer_followed_are_told() {
+    let world = World::new();
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "mine", "tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("base", "1.0.0", &[]);
+    let mine = root.join("mine");
+    world.ok(&["tap", "add", "mine", mine.to_str().unwrap()]);
+    world.ok(&["install", "mine/tool", "base"]);
+    world.ok(&["tap", "remove", "mine", "--force"]);
+    let line = "tool: no longer upgraded, its registry `mine` was removed. \
+                `ferro install --force test/tool` would put that of `test` in its place";
+    for command in ["outdated", "upgrade"] {
+        let output = world.ferro(&[command]);
+        let (said, warned) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success() && warned.contains(line), "{warned}");
+        let all = said + &warned;
+        assert!(!all.contains("up to date"), "{command}: {all}");
+        assert!(all.contains("Nothing to upgrade."), "{command}: {all}");
+    }
+    let upgrade = world.json(&["upgrade", "--dry-run"]);
+    let left = &upgrade["unfollowed"][0];
+    assert_eq!(
+        (&left["name"], &left["why"]),
+        (&"tool".into(), &"removed".into())
+    );
+    assert_eq!(left["others"][0], "test");
+    assert!(world.ok(&["doctor"]).contains(line));
+    assert!(
+        world
+            .ok(&["upgrade", "base"])
+            .contains("Everything is up to date.")
+    );
+
+    // What a version kept beside needs is drawn too, under the name commands take.
+    world.ok(&["install", "--force", "test/tool"]);
+    world.publish("tool", "1.5.0", &["base"]);
+    world.ok(&["install", "tool@1.5.0", "--side-by-side"]);
+    let graph = world.ok(&["graph"]);
+    assert!(graph.contains("2 packages: 2 asked for"), "{graph}");
+    assert!(graph.contains("1 version kept beside"), "{graph}");
+    assert!(graph.contains("(kept beside)"), "{graph}");
+    let kept = world.json(&["graph", "tool@1.5.0"]);
+    let kept = kept["packages"].as_array().unwrap();
+    assert!(
+        kept.iter()
+            .any(|p| p["id"] == "tool@1.5.0" && p["beside"] == true)
+    );
+}
+
+/// The commands of FERRO named in a text, as they are written.
+fn proposed(said: &str) -> Vec<Vec<&str>> {
+    let quoted = said.split('`').skip(1).step_by(2);
+    let commands = quoted.filter_map(|text| text.strip_prefix("ferro "));
+    commands.map(|text| text.split(' ').collect()).collect()
+}
+
+/// A package there as a dependency, then asked for, stays.
+#[test]
+fn a_dependency_asked_for_counts_as_such() {
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    world.publish("lib", "2.0.0", &[]);
+    world.publish("app", "1.0.0", &["lib"]);
+    let project = world.dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let explicit = || {
+        let list = world.json(&["list"]);
+        let list = list.as_array().unwrap();
+        let lib = list.iter().find(|p| p["name"] == "lib").unwrap();
+        (
+            lib["explicit"] == true,
+            lib["version"].as_str().unwrap().to_owned(),
+        )
+    };
+    let will = "lib is there as a dependency: it will count as asked for";
+    let said = "lib was there as a dependency: it now counts as asked for";
+    let again = || {
+        for package in ["app", "lib@1.0.0", "lib@2.0.0", "lib"] {
+            world.ferro(&["uninstall", package]);
+        }
+        world.ok(&["install", "app"]);
+        assert!(!explicit().0);
+    };
+    again();
+    // Not for a dry run, an upgrade, a repair, nor the file of a project.
+    assert!(world.ok(&["install", "lib", "--dry-run"]).contains(will));
+    world.ok(&["install", "lib", "--explain"]);
+    world.ok(&["upgrade", "lib"]);
+    std::fs::remove_dir_all(world.home().join("packages/lib/2.0.0")).unwrap();
+    world.ok(&["doctor", "--fix", "--yes"]);
+    std::fs::write(project.join("ferro.toml"), "[tools]\nlib = \"2\"\n").unwrap();
+    world.ok_in(&project, &["install"]);
+    assert!(!explicit().0);
+    let output = world.json(&["install", "lib"]);
+    assert_eq!(output["now_asked"][0], "lib");
+    assert!(explicit().0);
+    assert!(!world.ok(&["install", "lib"]).contains(will));
+    world.ok(&["uninstall", "app"]);
+    world.ok(&["autoremove"]);
+    assert!(explicit().0);
+
+    // Another version, while a project holds the one in use, then one that is beside.
+    again();
+    world.ok_in(&project, &["use", "lib@2.0.0"]);
+    assert!(world.ok(&["install", "lib@1.0.0"]).contains(will));
+    assert_eq!(explicit(), (true, "1.0.0".to_owned()));
+    // `use --global`, of one that is there, installed now, or beside.
+    for version in ["2.0.0", "1.0.0"] {
+        for beside in [false, true] {
+            again();
+            if beside && version == "1.0.0" {
+                world.ok(&["install", "lib@1.0.0", "--side-by-side"]);
+            }
+            let used = world.ok(&["use", "--global", &format!("lib@{version}")]);
+            assert!(used.contains(said), "{used}");
+            assert_eq!(explicit(), (true, version.to_owned()));
+        }
+    }
+}
+
+/// What a version put beside needs and cannot come with it is named, with what works.
+#[test]
+fn what_a_version_beside_misses_is_said_without_failing() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("old", "1.0.0", &["base >=2"]);
+    world.publish("tool", "1.0.0", &["old"]);
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["install", "tool", "base"]);
+    world.publish("base", "2.0.0", &[]);
+    let project = world.dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let output = world.ferro_in(&project, &["use", "tool@1.0.0"]);
+    let warned = text(&output.stderr);
+    assert!(
+        output.status.success() && warned.contains("which are missing: old"),
+        "{warned}"
+    );
+    let verified = world.ok(&["verify"]);
+    assert!(
+        verified.contains("needs old, which is not installed"),
+        "{verified}"
+    );
+    world.ok(&["doctor"]);
+    let old = vec!["install", "old"];
+    assert!(proposed(&warned).contains(&old));
+    assert!(proposed(&verified).contains(&old));
+    world.ok(&old);
+    assert!(!world.ok(&["verify"]).contains("which is not installed"));
+    // Or it comes with it.
+    world.ok(&["uninstall", "tool@1.0.0"]);
+    world.ok(&["uninstall", "old"]);
+    let used = world.ok_in(&project, &["use", "tool@1.0.0"]);
+    assert!(used.contains("old 1.0.0 (test), dependency"), "{used}");
+}
+
+/// A `ferro.toml` cannot name a registry: the version another one has is pointed at.
+#[test]
+fn a_version_only_another_registry_has_is_pointed_at() {
+    let world = World::new();
+    let root = world.dir.path();
+    let project = root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    world.publish("lib", "1.0.0", &[]);
+    world.ok(&["install", "lib"]);
+    publish_tool(&world.server, root, "oth", "lib", "2.0.0", &[]);
+    let oth = root.join("oth");
+    world.ok(&["tap", "add", "oth", oth.to_str().unwrap()]);
+    world.ok_in(&project, &["use", "oth/lib@2"]);
+    for (asked, command) in [
+        (&["install"][..], "use oth/lib@2"),
+        (&["exec", "--", "lib"], "use oth/lib@2"),
+        (&["use", "lib@2"], "use oth/lib@2"),
+        (&["use", "--global", "lib@2"], "use --global oth/lib@2"),
+        (
+            &["install", "lib@2", "--side-by-side"],
+            "install --side-by-side oth/lib@2",
+        ),
+    ] {
+        world.ferro(&["switch", "lib", "1.0.0"]);
+        world.ok(&["uninstall", "lib@2.0.0"]);
+        let output = world.ferro_in(&project, asked);
+        let error = text(&output.stderr);
+        assert!(!output.status.success(), "{asked:?}");
+        assert!(
+            error.contains("which has no version `2`; `oth` has one"),
+            "{error}"
+        );
+        assert_eq!(proposed(&error).concat().join(" "), command);
+        world.ok_in(&project, &proposed(&error)[0]);
+        if !asked.contains(&"--side-by-side") {
+            world.ok_in(&project, &["install"]);
+            assert_eq!(world.ok_in(&project, &["exec", "--", "lib"]), "lib 2.0.0\n");
+        }
+    }
+}
+
+/// Each command that is proposed does what is said of it.
+#[test]
+fn what_is_proposed_works_as_it_is_written() {
+    // A pinned package whose registry is gone.
+    let world = World::new();
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "mine", "lib", "1.0.0", &[]);
+    world.ok(&["tap", "add", "mine", root.join("mine").to_str().unwrap()]);
+    world.ok(&["install", "lib"]);
+    world.ok(&["pin", "lib"]);
+    world.ok(&["tap", "remove", "mine", "--force"]);
+    world.publish("lib", "2.0.0", &[]);
+    let refused = world.fails(&["install", "--force", "test/lib"]);
+    assert_eq!(proposed(&refused), [["unpin", "lib"]], "{refused}");
+    let warned = text(&world.ferro(&["outdated"]).stderr);
+    let commands = proposed(&warned);
+    assert_eq!(commands.len(), 2, "{warned}");
+    for command in commands {
+        world.ok(&command);
+    }
+    assert!(world.ok(&["list", "--versions"]).contains("2.0.0"));
+
+    // The version installed, when the newest cannot be.
+    let world = World::new();
+    world.publish("lib", "1.0.0", &[]);
+    let app = world.publish("app", "1.0.0", &["lib"]);
+    world.ok(&["install", "app"]);
+    world.ok(&["pin", "lib"]);
+    std::fs::remove_file(app).unwrap();
+    world.publish("app", "2.0.0", &["lib >=2"]);
+    let files = world.home().join("packages/app/1.0.0");
+    for command in ["doctor", "audit"] {
+        std::fs::remove_dir_all(&files).unwrap();
+        let output = world.ferro(&[command]);
+        let said = text(&output.stdout);
+        let force = vec!["install", "--force", "app@1.0.0"];
+        assert!(proposed(&said).contains(&force), "{said}");
+        world.ok(&force);
+        assert!(files.is_dir());
+    }
+    // An older FERRO did not keep its formula: only another version is left.
+    world.ok(&["unpin", "lib"]);
+    world.publish("lib", "2.0.0", &[]);
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    let forget = "UPDATE installed SET formula = NULL WHERE name = 'app'";
+    assert_eq!(database.execute(forget, []).unwrap(), 1);
+    drop(database);
+    std::fs::remove_dir_all(&files).unwrap();
+    let said = text(&world.ferro(&["audit"]).stdout);
+    assert!(said.contains("nothing has 1.0.0 any more"), "{said}");
+    let force = vec!["install", "--force", "app"];
+    assert!(proposed(&said).contains(&force), "{said}");
+    world.ok(&force);
+    assert!(world.home().join("packages/app/2.0.0").is_dir());
+
+    // A formula that cannot be used, then a name that several registries have.
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "mine", "odd", "1.0.0", &[]);
+    world.ok(&["tap", "add", "mine", root.join("mine").to_str().unwrap()]);
+    world.ok(&["install", "odd"]);
+    let odd = root.join("mine/formulas/odd/odd-1.0.0.toml");
+    let text_of_odd = std::fs::read_to_string(&odd).unwrap();
+    std::fs::write(&odd, "nonsense").unwrap();
+    let warned = text(&world.ferro(&["outdated"]).stderr);
+    let info = vec!["tap", "info", "mine"];
+    assert!(proposed(&warned).contains(&info), "{warned}");
+    assert!(world.ok(&info).contains("odd-1.0.0.toml"));
+    std::fs::write(&odd, text_of_odd).unwrap();
+    world.publish("odd", "3.0.0", &[]);
+    let conflict = text(&world.ferro(&["conflict", "odd"]).stdout);
+    let force = vec!["install", "--force", "test/odd"];
+    assert!(proposed(&conflict).contains(&force), "{conflict}");
+    world.ok(&force);
+    assert!(world.ok(&["list", "--versions"]).contains("3.0.0"));
+
+    // A version beside whose files are gone.
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    world.ok(&["install", "tool@1.0.0", "--side-by-side"]);
+    std::fs::remove_dir_all(world.home().join("packages/tool/1.0.0")).unwrap();
+    let refused = world.fails(&["switch", "tool", "1.0.0"]);
+    assert_eq!(proposed(&refused).len(), 2, "{refused}");
+    for command in proposed(&refused) {
+        world.ok(&command);
+    }
+    world.ok(&["switch", "tool", "1.0.0"]);
+}
+
+/// The official registry is not always the one built into ferro.
+#[test]
+fn where_an_official_formula_comes_from_is_not_made_up() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    let official = "UPDATE installed SET registry = 'official'";
+    database.execute(official, []).unwrap();
+    drop(database);
+    let info = world.ok(&["audit", "tool"]);
+    assert!(info.contains("official, precompiled, from"), "{info}");
+    assert!(!info.contains("built into"), "{info}");
+}
+
 #[test]
 fn autoremove_cleanup_and_cache() {
     let world = World::new();
@@ -626,6 +930,53 @@ fn autoremove_cleanup_and_cache() {
             .ok(&["cache", "clear"])
             .contains("2 artifact(s) removed")
     );
+}
+
+/// The catalog published must be signed by the CI of FERRO: here, only what happens
+/// without one can be tried (`scripts/catalog-check.sh` does the rest, in the CI).
+#[test]
+fn the_official_catalog_is_asked_for_only_as_the_settings_say() {
+    let world = World::new();
+    let update = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .arg("update")
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("FERRO_DOWNLOAD_URL", world.server.url("/dl"))
+            .output()
+            .expect("ferro runs");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let announced = "/dl/ferro-catalog.tar.gz.json";
+    // Not built by the CI: it does not know how old its own is.
+    update();
+    world.ok(&["config", "set", "registry.official", "embedded"]);
+    update();
+    assert_eq!(world.server.asked(), Vec::<String>::new());
+
+    world.ok(&["config", "set", "registry.official", "published"]);
+    let none = update();
+    assert!(!none.contains("not refreshed"), "{none}");
+    assert_eq!(world.server.hits(announced), 1);
+    // No name, no identifier: what any download says.
+    let sent = world.server.asked_with(announced, "user-agent");
+    assert_eq!(sent, [format!("ferro/{}", env!("CARGO_PKG_VERSION"))]);
+    assert!(world.server.asked_with(announced, "cookie").is_empty());
+
+    // What cannot be used never makes the command fail.
+    let digest = "0".repeat(64);
+    let json = format!("{{\"version\": 7, \"sha256\": \"{digest}\"}}");
+    world.server.serve(announced, json);
+    let refused = update();
+    assert!(
+        refused.contains("not refreshed, the one here stays"),
+        "{refused}"
+    );
+    let info = world.ok(&["tap", "info", "official"]);
+    assert!(info.contains("part of the ferro binary"), "{info}");
+    let verified = world.ok(&["tap", "verify", "official"]);
+    assert!(verified.contains("embedded in ferro is used"), "{verified}");
 }
 
 #[test]
@@ -802,6 +1153,106 @@ fn version_requirements_and_conflicts() {
     world.ok(&["install", "old"]);
     let error = world.fails(&["install", "new"]);
     assert!(error.contains("old 1.0.0 (installed) needs <2"), "{error}");
+}
+
+#[test]
+fn a_package_is_built_twice_and_compared() {
+    let world = World::new();
+    let registry = world.home().join("registries/test");
+    let publish = |name: &str, script: &str| {
+        let script = format!("echo '#!/bin/sh' > {name}\n{script}\n");
+        ferro_testkit::publish_source(
+            &world.server,
+            &registry,
+            (name, "1.0.0"),
+            &[(ferro_testkit::Entry::file("build.sh", &script), 0)],
+            "system = \"custom\"\ncommand = \"sh build.sh\"",
+            &[name, "data"],
+        );
+    };
+    publish("steady", "echo same > data");
+    publish("dated", "date +%H:%M:%S > data");
+    publish("broken", "exit 3");
+    publish(
+        "jobs",
+        "case $MAKEFLAGS in *j1) echo one;; *) echo more;; esac > data",
+    );
+    world.ok(&["config", "set", "build.sandbox", "auto"]);
+    let output = world.ferro(&["reproduce", "--yes"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("<PACKAGES>"));
+
+    // Shown and accepted first, like any build.
+    let refused = world.fails(&["reproduce", "steady"]);
+    assert!(refused.contains("$ sh build.sh"), "{refused}");
+    assert!(refused.contains("--yes"), "{refused}");
+
+    let same = world.ok(&["reproduce", "steady", "--yes"]);
+    assert!(same.contains("steady 1.0.0 is reproducible"), "{same}");
+    assert!(!same.contains("built with:"), "{same}");
+    assert_eq!(world.ok(&["list"]), "");
+    world.ok(&["install", "steady", "--yes"]);
+    let same = world.ok(&["reproduce", "steady", "--yes"]);
+    assert!(
+        same.contains("the installed steady 1.0.0 is what this source gives"),
+        "{same}"
+    );
+
+    // In quarantine: that is said, and not that its source gives something else.
+    world.ok(&["quarantine", "steady", "--reason", "a trial"]);
+    let output = world.ferro(&["reproduce", "steady", "--yes"]);
+    assert_eq!(output.status.code(), Some(1));
+    let shown = text(&output.stdout);
+    assert!(
+        shown.contains("the installed steady 1.0.0 is in quarantine")
+            && shown.contains("its content is what this source gives")
+            && !shown.contains("not what this source gives"),
+        "{shown}"
+    );
+    world.ok(&["quarantine", "restore", "steady"]);
+
+    let output = world.ferro(&["reproduce", "dated", "--yes"]);
+    assert_eq!(output.status.code(), Some(1));
+    let shown = text(&output.stdout);
+    assert!(
+        shown.contains("dated 1.0.0 is not reproducible")
+            && shown.contains("because of the time of its build: nothing else differs")
+            && shown.contains("built with:"),
+        "{shown}"
+    );
+    let output = world.ferro(&["reproduce", "steady", "dated", "--yes", "--json"]);
+    let reports: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reports[0]["reproducible"], true);
+    assert_eq!(reports[0]["installed"]["verdict"], "same");
+    assert_eq!(reports[0]["installed"]["quarantined"], false);
+    assert_eq!(reports[1]["differences"][0]["kind"], "content");
+    assert_eq!(reports[1]["differences"][0]["causes"][0], "time");
+    assert!(reports[1]["made_with"]["system"].is_string());
+
+    // A build that fails does not take away what was proved before it.
+    let output = world.ferro(&["reproduce", "steady", "broken", "--yes", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let reports: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reports.as_array().unwrap().len(), 1);
+    assert_eq!(reports[0]["name"], "steady");
+    assert!(text(&output.stderr).contains("the build failed"));
+
+    // The number of jobs is said to have changed. Then its content is, by hand, for what a
+    // new build gives: not its permissions.
+    world.ok(&["config", "set", "build.jobs", "1"]);
+    world.ok(&["install", "jobs", "--yes"]);
+    world.ok(&["config", "set", "build.jobs", "4"]);
+    let shown = text(&world.ferro(&["reproduce", "jobs", "--yes"]).stdout);
+    assert!(shown.contains("parallel jobs: 1 → 4"), "{shown}");
+    assert!(!shown.contains("of both builds is the same"), "{shown}");
+    let data = world.home().join("packages/jobs/1.0.0/data");
+    std::fs::write(data, "more\n").unwrap();
+    let shown = text(&world.ferro(&["reproduce", "jobs", "--yes"]).stdout);
+    assert!(
+        shown.contains("its content was changed after it was installed"),
+        "{shown}"
+    );
+    assert!(!shown.contains("only permissions"), "{shown}");
 }
 
 #[test]
@@ -1951,6 +2402,9 @@ fn a_command_about_homebrew_has_one_answer_in_json() {
         "list",
         "pins",
         "why library",
+        "graph",
+        "graph library --reverse",
+        "graph --upgrade",
         "uninstall other",
         "cleanup --all",
     ] {
@@ -1990,6 +2444,15 @@ fn a_homebrew_not_taken_over_is_left_alone() {
     };
     let status = run(&["brew", "status"]);
     assert!(status.contains("3 packages"), "{status}");
+    // The graph and the bill of materials say that they do not show it.
+    let graph: Value = serde_json::from_str(&run(&["graph", "--json"])).unwrap();
+    assert_eq!(graph["packages"], serde_json::json!([]));
+    let left_out = &graph["homebrew_left_out"];
+    assert_eq!(left_out[0]["path"], prefix.to_str().unwrap());
+    let bill = world.dir.path().join("all.spdx.json");
+    let bill = run(&["sbom", "--json", "--output", bill.to_str().unwrap()]);
+    let bill: Value = serde_json::from_str(&bill).unwrap();
+    assert_eq!(&bill["homebrew_left_out"], left_out);
     run(&["install", "tool"]);
     assert_eq!(world.run_installed("tool"), "tool 3.0.0");
     assert_eq!(run(&["list"]), "tool\n");
@@ -2059,6 +2522,1027 @@ fn homebrew_turned_off_is_said() {
     for args in [["install", "homebrew/tool"], ["info", "homebrew/tool"]] {
         let error = world.fails(&args);
         assert!(error.contains("are turned off"), "{error}");
+    }
+}
+
+// ----- The graph --------------------------------------------------------------------------
+
+#[test]
+fn the_graph_is_drawn_exported_and_summed_up() {
+    let world = World::new();
+    let ok = |args: &[&str]| {
+        let output = world.ferro(args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    assert_eq!(ok(&["graph"]), "Nothing is installed.\n");
+    assert!(ok(&["graph", "--format", "dot"]).starts_with("digraph"));
+    let upgrade = ok(&["graph", "--upgrade"]);
+    assert!(upgrade.contains("Nothing to upgrade"), "{upgrade}");
+
+    world.publish("base", "1.0.0", &[]);
+    world.publish("left", "1.0.0", &["base <2"]);
+    world.publish("right", "1.0.0", &["base"]);
+    world.publish("app", "1.0.0", &["left", "right"]);
+    ok(&["install", "app"]);
+    let drawn = ok(&["graph"]);
+    for expected in [
+        "4 packages: 1 asked for, 4 links",
+        "app 1.0.0\n├── left 1.0.0\n│   └── base 1.0.0\n└── right 1.0.0\n    └── base 1.0.0\n",
+        "Shared\n  base  needed by 3, 2 of them directly",
+    ] {
+        assert!(drawn.contains(expected), "{expected}\n{drawn}");
+    }
+    let reverse = ok(&["graph", "base", "--reverse"]);
+    assert!(
+        reverse.contains("base 1.0.0  (dependency)\n├── left"),
+        "{reverse}"
+    );
+    let dot = ok(&["graph", "left", "--format", "dot"]);
+    assert!(dot.contains("\"left\" -> \"base\" [label="), "{dot}");
+    assert!(!dot.contains("right"), "{dot}");
+    assert!(ok(&["graph", "--format", "mermaid"]).starts_with("flowchart LR\n"));
+    let json = ok(&["graph", "--format", "json"]);
+    assert_eq!(json, ok(&["graph", "--json"]));
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["packages"].as_array().unwrap().len(), 4);
+    assert_eq!(json["summary"]["shared"][0]["package"], "base");
+
+    world.publish("base", "2.0.0", &[]);
+    world.publish("right", "1.1.0", &["base"]);
+    let upgrade = ok(&["graph", "--upgrade"]);
+    assert!(
+        upgrade.contains("base 2.0.0 is left aside: left needs"),
+        "{upgrade}"
+    );
+    assert!(upgrade.contains("right 1.0.0 → 1.1.0"), "{upgrade}");
+    let explained = ok(&["upgrade", "right", "--explain"]);
+    assert!(
+        explained.contains("right 1.1.0 — asked for (upgrade)"),
+        "{explained}"
+    );
+    // Of a part, what needs it is all said.
+    ok(&["uninstall", "base", "--force"]);
+    let missing = ok(&["graph", "base"]);
+    assert!(missing.contains("base  needed by left, right"), "{missing}");
+    let missing = ok(&["graph", "left", "--json"]);
+    let json: Value = serde_json::from_str(&missing).unwrap();
+    let needed_by = &json["summary"]["missing"][0]["needed_by"];
+    assert_eq!(*needed_by, serde_json::json!(["left", "right"]));
+    let unknown = world.ferro(&["graph", "nope"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(text(&unknown.stderr).contains("nope is not installed"));
+}
+
+#[test]
+fn the_graph_tells_homebrew_apart() {
+    let world = World::new();
+    let run = |args: &[&str]| {
+        let output = with_homebrew(&world, args).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let hint = with_homebrew(&world, &["graph"]).output().unwrap();
+    let hint = text(&hint.stderr);
+    assert!(hint.contains("ferro update homebrew"), "{hint}");
+    let drawn = run(&["graph"]);
+    assert!(
+        drawn.contains("tool 1.0  (homebrew)\n└── library 1.0\n"),
+        "{drawn}"
+    );
+    let reverse = run(&["graph", "library", "--reverse"]);
+    assert!(reverse.contains("└── tool 1.0"), "{reverse}");
+    let json: Value = serde_json::from_str(&run(&["graph", "tool", "--json"])).unwrap();
+    assert_eq!(json["links"][0]["to"], "homebrew/library");
+    // Homebrew set aside, nothing of it is read.
+    let without = with_homebrew(&world, &["graph"])
+        .env("FERRO_HOMEBREW", "0")
+        .output()
+        .unwrap();
+    assert_eq!(text(&without.stdout), "Nothing is installed.\n");
+}
+
+#[test]
+fn the_graph_does_not_promise_what_the_other_commands_do_not_do() {
+    let world = World::new();
+    // A Homebrew FERRO was never told to take care of, with a dependency left alone.
+    with_homebrew(&world, &[]);
+    std::fs::remove_file(world.home().join("config.toml")).unwrap();
+    let prefix = world.dir.path().join("prefix");
+    std::fs::create_dir_all(prefix.join("Library/Homebrew")).unwrap();
+    std::fs::remove_dir_all(prefix.join("Cellar/tool")).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = with_environment(&world, args);
+        let output = command.env("HOMEBREW_PREFIX", &prefix).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let graph = run(&["graph", "library"]);
+    assert!(graph.contains("library 1.0  (homebrew)"), "{graph}");
+    assert!(!graph.contains("autoremove"), "{graph}");
+    assert!(run(&["autoremove", "--dry-run"]).contains("No unused dependency."));
+
+    // Without the catalog, nothing is known of what is newer.
+    let upgrade = run(&["graph", "homebrew/library", "--upgrade"]);
+    assert!(
+        upgrade.starts_with("note: Homebrew's catalog is not there"),
+        "{upgrade}"
+    );
+    let upgrade = run(&["graph", "homebrew/library", "--upgrade", "--json"]);
+    let json: Value = serde_json::from_str(&upgrade).unwrap();
+    assert_eq!(json["without_catalog"], true);
+
+    // Taken care of, both say the same.
+    let config = format!("[homebrew]\nprefix = \"{}\"\n", prefix.display());
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+    let graph = run(&["graph"]);
+    assert!(
+        graph.contains("`ferro autoremove` removes them)\n  library"),
+        "{graph}"
+    );
+    assert!(run(&["autoremove", "--dry-run"]).contains("library"));
+}
+
+/// A FERRO put back in the place of a newer one, whose database it refuses.
+#[test]
+fn a_ferro_older_than_the_database_can_still_be_updated() {
+    let world = World::new();
+    world.ok(&["list"]);
+    let database = world.home().join("db/ferro.sqlite");
+    let set = |version: u32| {
+        let database = rusqlite::Connection::open(&database).unwrap();
+        database
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+    };
+    let schema = world.json(&["version"])["schema"].as_u64().unwrap() as u32;
+    let archive = format!(
+        "ferro-{}-{}.tar.gz",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let publish = |version: &str| {
+        let text = format!(r#"{{"version":"{version}","sha256":"00"}}"#);
+        world.server.serve(&format!("/dl/{archive}.json"), text);
+    };
+    let update = |args: &[&str]| {
+        let mut command = with_environment(&world, &["self", "update"]);
+        command.env("FERRO_DOWNLOAD_URL", world.server.url("/dl"));
+        command.args(args).output().unwrap()
+    };
+    set(schema + 1);
+    let error = world.fails(&["list"]);
+    assert!(error.contains("`ferro self update`"), "{error}");
+    world.ok(&["version"]);
+    world.ok(&["help"]);
+    publish("999.0.0");
+    let output = update(&["--check"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("A newer FERRO is published"));
+    // Said before anything is replaced.
+    publish("0.0.1");
+    for args in [&["--check"][..], &["--force", "--yes"]] {
+        let printed = text(&update(args).stdout);
+        assert!(printed.contains("would refuse the database"), "{printed}");
+        assert!(printed.contains("ferro.previous"), "{printed}");
+    }
+    set(schema);
+    publish("0.40.0");
+    let printed = text(&update(&["--check"]).stdout);
+    assert!(!printed.contains("refuse"), "{printed}");
+}
+
+/// Where nothing can be written, with the database of an older FERRO.
+#[test]
+fn what_only_reads_works_where_nothing_can_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &["library"]);
+    world.ok(&["install", "tool"]);
+    // As 0.33 left it.
+    let database = world.home().join("db/ferro.sqlite");
+    let older = rusqlite::Connection::open(&database).unwrap();
+    older
+        .execute_batch("DROP TABLE quarantine; PRAGMA user_version = 12")
+        .unwrap();
+    drop(older);
+    let before = std::fs::read(&database).unwrap();
+    let mode = |mode: u32, directory: u32| {
+        std::fs::set_permissions(&database, std::fs::Permissions::from_mode(mode)).unwrap();
+        for path in [world.home(), world.home().join("db")] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(directory)).unwrap();
+        }
+    };
+    mode(0o444, 0o555);
+    // Root writes everywhere: nothing to see here.
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(&database)
+        .is_err()
+    {
+        for args in [
+            &["list"][..],
+            &["graph"],
+            &["why", "library"],
+            &["sbom"],
+            &["audit"],
+            &["info", "tool"],
+            &["history"],
+            &["outdated"],
+            &["clean", "--dry-run"],
+            &["cleanup", "--dry-run"],
+        ] {
+            world.ok(args);
+        }
+        let error = world.fails(&["pin", "tool"]);
+        assert!(error.contains("could not be brought up to date"), "{error}");
+        assert_eq!(std::fs::read(&database).unwrap(), before);
+    }
+    mode(0o644, 0o755);
+    world.ok(&["pin", "tool"]);
+    assert_ne!(std::fs::read(&database).unwrap(), before);
+}
+
+#[test]
+fn what_nothing_needs_and_stays_is_said_with_the_reason() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("library", "2.0.0", &[]);
+    world.publish("middle", "1.0.0", &["library"]);
+    world.publish("app", "1.0.0", &["middle"]);
+    world.ok(&["install", "app"]);
+    world.ok(&["install", "--side-by-side", "library@1.0.0"]);
+    world.ok(&["uninstall", "app"]);
+    let why = world.ok(&["why", "library"]);
+    assert!(why.contains("middle → library"), "{why}");
+    assert!(
+        why.contains("nothing that needs it any more; it stays"),
+        "{why}"
+    );
+    let why = world.ok(&["why", "middle"]);
+    assert!(
+        why.contains("any more: `ferro autoremove` removes it"),
+        "{why}"
+    );
+    let stays = "library has versions kept side by side (1.0.0)";
+    let graph = world.ok(&["graph"]);
+    assert!(graph.contains("removes them)\n  middle\n"), "{graph}");
+    assert!(
+        graph.contains("but they stay") && graph.contains(stays),
+        "{graph}"
+    );
+    for args in [
+        &["autoremove", "--dry-run"][..],
+        &["clean", "--dry-run"],
+        &["autoremove"],
+        &["autoremove"],
+        &["clean", "--yes"],
+    ] {
+        let printed = world.ok(args);
+        assert!(printed.contains(stays), "{args:?}: {printed}");
+    }
+    assert_eq!(world.ok(&["list"]).trim(), "library");
+    let left = &world.json(&["autoremove"])["left"][0];
+    assert_eq!(
+        (&left["name"], &left["failed"]),
+        (&"library".into(), &false.into())
+    );
+}
+
+#[test]
+fn what_is_installed_is_written_for_others() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &["library"]);
+    world.publish("other", "3.0.0", &[]);
+    world.ok(&["install", "tool", "other"]);
+    let sbom = |args: &[&str]| -> Value {
+        let mut all = vec!["sbom"];
+        all.extend(args);
+        serde_json::from_str(&world.ok(&all)).unwrap()
+    };
+    let names = |list: &Value| -> Vec<String> {
+        let list = list.as_array().unwrap().iter();
+        list.map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let spdx = sbom(&[]);
+    assert_eq!(spdx["spdxVersion"], "SPDX-2.3");
+    assert_eq!(names(&spdx["packages"]), ["library", "other", "tool"]);
+    let tool = &spdx["packages"][2];
+    assert_eq!(tool["versionInfo"], "2.0.0");
+    assert_eq!(
+        tool["checksums"][0]["checksumValue"]
+            .as_str()
+            .unwrap()
+            .len(),
+        64
+    );
+    // The server of these tests is this machine: nobody else needs to know it, nor the
+    // name the user gave to their registry, nor where FERRO is.
+    assert_eq!(tool["downloadLocation"], "NOASSERTION");
+    let relations = spdx["relationships"].as_array().unwrap();
+    assert!(relations.contains(&serde_json::json!({
+        "spdxElementId": "SPDXRef-ferro-tool-2.0.0",
+        "relationshipType": "DEPENDS_ON",
+        "relatedSpdxElement": "SPDXRef-ferro-library-1.0.0",
+    })));
+    let cyclonedx = sbom(&["--format", "cyclonedx", "tool"]);
+    assert_eq!(cyclonedx["specVersion"], "1.6");
+    assert_eq!(names(&cyclonedx["components"]), ["library", "tool"]);
+    for text in [spdx.to_string(), cyclonedx.to_string()] {
+        let home = world.dir.path().to_str().unwrap();
+        assert!(
+            !text.contains("127.0.0.1") && !text.contains(home),
+            "{text}"
+        );
+        assert!(!text.contains("test"), "{text}");
+    }
+    let output = world.ferro(&["sbom"]);
+    assert!(text(&output.stderr).contains("were left out: library, other, tool"));
+    assert!(world.fails(&["sbom", "nope"]).contains("not installed"));
+
+    // The same state and date give the same file.
+    let dated = |date: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(["sbom", "--format", "cyclonedx"])
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("SOURCE_DATE_EPOCH", date)
+            .output()
+            .unwrap();
+        (output.status.success(), text(&output.stdout))
+    };
+    let (done, first) = dated("1700000000");
+    assert!(done && first.contains("2023-11-14T22:13:20Z"), "{first}");
+    assert_eq!(dated("1700000000"), (true, first));
+    assert!(!dated("yesterday").0 && !dated("-1").0);
+
+    // A file: over a former one, over nothing else.
+    let file = world.dir.path().join("x.spdx.json");
+    let path = file.to_str().unwrap();
+    let written = world.json(&["sbom", "--output", path]);
+    assert_eq!(written["packages"], 3);
+    let said = world.ok(&["sbom", "tool", "--output", path]);
+    assert!(said.contains("written (SPDX 2.3, 2 packages)"), "{said}");
+    std::fs::write(&file, "{}").unwrap();
+    assert!(
+        world
+            .fails(&["sbom", "--output", path])
+            .contains("no SBOM of FERRO")
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+}
+
+#[test]
+fn a_bill_of_materials_is_written_where_it_is_asked_for() {
+    use std::os::unix::ffi::OsStrExt;
+    let world = World::new();
+    world.publish("tool", "2.0.0", &[]);
+    world.ok(&["install", "tool"]);
+    let sbom = |file: &std::ffi::OsStr| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["sbom", "--output"])
+            .arg(file)
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0");
+        command
+    };
+    let whole = |text: &[u8]| serde_json::from_slice::<Value>(text).is_ok();
+
+    // A name that is not UTF-8. macOS refuses it.
+    if cfg!(target_os = "linux") {
+        let name = std::ffi::OsStr::from_bytes(b"x\xff.json");
+        let file = world.dir.path().join(name);
+        let output = sbom(file.as_os_str()).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(whole(&std::fs::read(&file).unwrap()));
+    }
+
+    // Straight into a pipe, which is not read first.
+    let output = sbom("/dev/stdout".as_ref()).output().unwrap();
+    assert!(output.status.success() && whole(&output.stdout));
+    let pipe = world.dir.path().join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let mut writer = sbom(pipe.as_os_str())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(whole(&std::fs::read(&pipe).unwrap()));
+    assert!(writer.wait().unwrap().success());
+    assert!(
+        !sbom(world.dir.path().as_os_str())
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // The file a link leads to, not the link.
+    let (real, link) = (world.dir.path().join("real"), world.dir.path().join("link"));
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let output = sbom(link.as_os_str()).output().unwrap();
+    assert!(!output.status.success() && !real.exists());
+    assert!(text(&output.stderr).contains("a link to a file that is gone"));
+    let former = world.ok(&["sbom", "--format", "cyclonedx"]);
+    std::fs::write(&real, former).unwrap();
+    assert!(sbom(link.as_os_str()).output().unwrap().status.success());
+    assert!(link.is_symlink());
+    assert!(std::fs::read_to_string(&real).unwrap().contains("SPDX-2.3"));
+
+    // Cut short, it is no success.
+    if let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") {
+        let output = sbom("-".as_ref()).stdout(full).output().unwrap();
+        assert!(!output.status.success());
+        assert!(text(&output.stderr).contains("cannot write the result"));
+    }
+}
+
+#[test]
+fn the_packages_of_homebrew_are_written_too() {
+    let world = World::new();
+    let output = with_homebrew(&world, &["sbom", "tool"]).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let sbom: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let packages = sbom["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 2);
+    for (package, name) in packages.iter().zip(["library", "tool"]) {
+        assert_eq!(package["name"], name);
+        // Its receipt says nothing of where it comes from.
+        for key in ["downloadLocation", "licenseDeclared", "supplier"] {
+            assert_eq!(package[key], "NOASSERTION");
+        }
+        assert_eq!(package.get("externalRefs"), None);
+    }
+    // Without them, there is nothing, and the document tells why.
+    let nothing: Value = serde_json::from_str(&world.ok(&["sbom"])).unwrap();
+    assert_eq!(nothing["packages"], serde_json::json!([]));
+    let comment = nothing["comment"].as_str().unwrap();
+    assert!(comment.contains("set not to look at the packages of Homebrew"));
+
+    // A Homebrew that is not in it is said to be there: by the document, on the error
+    // output, and in JSON.
+    let place = world.dir.path().join("prefix").canonicalize().unwrap();
+    let place = place.display().to_string();
+    std::fs::remove_file(world.home().join("config.toml")).unwrap();
+    let output = with_environment(&world, &["sbom"])
+        .env("HOMEBREW_PREFIX", &place)
+        .output()
+        .unwrap();
+    let sbom: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(sbom["packages"], serde_json::json!([]));
+    let comment = sbom["comment"].as_str().unwrap();
+    assert!(comment.contains("has a Homebrew whose packages are not in this list"));
+    assert!(!comment.contains(&place));
+    let said = text(&output.stderr);
+    assert!(
+        said.contains(&format!("{place} are not in it: FERRO does not")),
+        "{said}"
+    );
+    let reason = || -> String {
+        let file = world.dir.path().join("left.json");
+        let args = ["sbom", "--json", "--output", file.to_str().unwrap()];
+        let output = with_environment(&world, &args)
+            .env("HOMEBREW_PREFIX", &place)
+            .output()
+            .unwrap();
+        let said: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let mut all = said["homebrew_left_out"].as_array().unwrap().iter();
+        let ours = all.find(|one| one["path"] == place.as_str());
+        ours.unwrap()["reason"].as_str().unwrap().to_owned()
+    };
+    assert!(reason().contains("homebrew.prefix"));
+    // Even once FERRO has packages of Homebrew of its own.
+    let keg = world.home().join("Cellar/own/1.0");
+    std::fs::create_dir_all(&keg).unwrap();
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), "{}").unwrap();
+    assert!(reason().contains("packages of its own"));
+}
+
+/// `ferro audit --vulnerabilities` for `library` 5.6.0, of homebrew/core, which `tool`
+/// needs, and whose sources are those of xz; `tool` and `other` are of nobody known.
+///
+/// The machine of these tests may have a Homebrew, which is read too: when it matters,
+/// the packages are named.
+fn vulnerabilities(world: &World, args: &[&str]) -> Output {
+    vulnerabilities_with(world, args, |_| ())
+}
+
+fn vulnerabilities_with(world: &World, args: &[&str], more: impl Fn(&mut Command)) -> Output {
+    use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
+    let prefix = world.dir.path().join("prefix");
+    let mut command = with_homebrew(world, &["audit", "--vulnerabilities"]);
+    let library = prefix.join("Cellar/library");
+    let receipt = r#"{"installed_on_request":false,"source":{"tap":"homebrew/core"}}"#;
+    std::fs::remove_dir_all(library.join("1.0")).unwrap();
+    std::fs::create_dir_all(library.join("5.6.0")).unwrap();
+    std::fs::write(library.join("5.6.0/INSTALL_RECEIPT.json"), receipt).unwrap();
+    let config = format!(
+        "[homebrew]\nprefix = \"{}\"\napi = \"http://127.0.0.1:9\"\n\
+         [security]\nadvisories = \"{}\"\n[download]\nretries = 0\n",
+        prefix.display(),
+        world.server.url("")
+    );
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+    let formula = |version: &str| BrewFormula {
+        name: "library".into(),
+        version: version.into(),
+        source: "https://github.com/tukaani-project/xz/releases/download/v5.8.1/x.tgz".into(),
+        bottle: Some(Bottle {
+            sha256: "0".repeat(64),
+            cellar: ":any".into(),
+            tag: None,
+        }),
+        ..BrewFormula::default()
+    };
+    let catalog = Catalog {
+        formulas: vec![formula("5.8.1")],
+        ..Catalog::default()
+    };
+    let platform = ferro_core::Ferro::open(ferro_config::Paths::at(world.home()));
+    let version = Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map(|output| text(&output.stdout).trim().to_owned());
+    let tag = Tag::of(platform.unwrap().platform(), version.ok().as_deref()).unwrap();
+    let file = Store::new(&world.home().join("homebrew"), &tag).index_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    Index::write(&file, &catalog, &tag).unwrap();
+    std::fs::write(file.with_extension("etag"), "").unwrap();
+    more(&mut command);
+    command.args(args).output().unwrap()
+}
+
+/// All the packages of [`vulnerabilities`].
+const ALL: [&str; 3] = ["library", "other", "tool"];
+
+#[test]
+fn audit_lists_the_known_vulnerabilities() {
+    let world = World::new();
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2024-3094"}]}]}"#;
+    world.server.serve("/v1/querybatch", batch);
+    let answer = include_str!("../../ferro-core/src/vulns/fixtures/xz.json");
+    world.server.serve("/v1/query", answer);
+
+    let output = vulnerabilities(&world, &ALL);
+    let printed = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    for expected in [
+        "library 5.6.0 (Homebrew), there because tool → library",
+        "CVE-2024-3094       critical",
+        // "Up to 5.6.1" does not say that 5.8.1 corrects it.
+        "in the versions up to 5.6.0 at least; whether ",
+        " 5.8.1 has it is not known",
+        "corrected in 5.8.1; ",
+        " 5.8.1 does not have it",
+        "Not checked: nothing can be said about these",
+        "its name is told to nobody: other, tool",
+        "1 package(s) checked: 2 vulnerabilities known, in 1 of them. 2 not checked.",
+    ] {
+        assert!(printed.contains(expected), "{expected}\n{printed}");
+    }
+    let hint = text(&output.stderr);
+
+    let output = vulnerabilities(&world, &["library", "--json"]);
+    assert_eq!(output.status.code(), Some(3));
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    assert_eq!(report["vulnerable"], 1);
+    let library = &report["packages"][0];
+    assert_eq!(library["status"], "vulnerable");
+    assert_eq!(library["needed_by"], serde_json::json!(["tool"]));
+    let first = &library["vulnerabilities"][0];
+    assert_eq!(first["severity"], "critical");
+    assert_eq!(first["corrected_by_upgrade"], Value::Null);
+    assert_eq!(library["vulnerabilities"][1]["corrected_by_upgrade"], true);
+    assert_eq!(first["because"], "listed");
+    // The system of this test may be too old for the packages of Homebrew.
+    let held = &library["held"];
+    let advised = hint.contains("ferro upgrade library");
+    assert_eq!(advised, held.is_null(), "{held} {hint}");
+    // Pinned, it does not move: the command that would fail is not advised.
+    let pinned = world.dir.path().join("prefix/var/homebrew/pinned");
+    std::fs::create_dir_all(&pinned).unwrap();
+    std::os::unix::fs::symlink("../../../Cellar/library/5.6.0", pinned.join("library")).unwrap();
+    let output = vulnerabilities(&world, &["library"]);
+    let printed = text(&output.stdout);
+    assert!(
+        printed.contains("it stays at this version: it is pinned: `ferro unpin library` first"),
+        "{printed}"
+    );
+    assert!(printed.contains("version 5.8.1 does not have it"));
+    assert!(!text(&output.stderr).contains("ferro upgrade"));
+
+    // What nobody can be asked about is not said to be safe, and is not a failure.
+    let output = vulnerabilities(&world, &["other"]);
+    assert!(output.status.success());
+    assert!(text(&output.stdout).contains("No package could be checked."));
+    // The audit of the files is another command, and asks nothing.
+    let asked = world.server.hits("/v1/querybatch");
+    world.ok(&["audit"]);
+    assert_eq!(world.server.hits("/v1/querybatch"), asked);
+    let output = world.ferro(&["audit", "--deep", "--vulnerabilities"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn what_is_known_of_vulnerabilities_only_in_part_is_said() {
+    let world = World::new();
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2026-1"}]}]}"#;
+    world.server.serve("/v1/querybatch", batch);
+    // Two that this version comes after, by a correction and by the last version known to
+    // have it; one that names no version, and one that is not an entry.
+    let entry = |id: &str, from: &str, end: &str, to: &str| {
+        serde_json::json!({ "id": id, "affected": [{ "ranges": [{
+            "type": "GIT", "repo": "https://github.com/tukaani-project/xz",
+            "database_specific": { "extracted_events": [{ "source": "AFFECTED_FIELD",
+                "range": [{ "introduced": from }, { end: to }] }] },
+        }]}],
+            // Published by the project.
+            "references": [{ "url": "https://github.com/tukaani-project/xz/security/advisories/GHSA-6cc8-p5mm-29w2" }],
+            "database_specific": { "cna_assigner": "GitHub_M" } })
+    };
+    let entries = [
+        entry("CVE-2026-1", "1.0", "fixed", "5.2"),
+        entry("CVE-2026-2", "1.0", "last_affected", "1.1"),
+        entry("CVE-2026-3", "0", "last_affected", "0"),
+        7.into(),
+    ];
+    let answer = serde_json::json!({ "vulns": entries });
+    world.server.serve("/v1/query", answer.to_string());
+
+    let output = vulnerabilities(&world, &ALL);
+    let printed = text(&output.stdout);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    for expected in [
+        "Checked in part: how many of the vulnerabilities of their project, at any version, \
+         they may have or not (`--json` tells which, and why)\n",
+        "library 5.6.0 (Homebrew): 2 of 3, mostly only the commits that correct them are given; \
+         1 entries that could not be read\n",
+        "1 package(s) checked: none found in what could be compared. 1 checked in part: 3 \
+         vulnerabilities they may have or not. 2 not checked.",
+    ] {
+        assert!(printed.contains(expected), "{expected}\n{printed}");
+    }
+    assert!(!printed.contains("no vulnerability known"), "{printed}");
+    let output = vulnerabilities(&world, &["library", "other", "tool", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    assert_eq!(report["homebrew"], "looked_at");
+    let total = |name: &str| report[name].as_u64().unwrap();
+    assert_eq!(total("checked_in_part"), 1);
+    assert_eq!(total("with_entries_not_compared"), 1);
+    // Each package is counted once.
+    let parts = total("vulnerable") + total("checked_in_part") + total("nothing_known");
+    assert_eq!(parts, total("checked"));
+    let packages = report["packages"].as_array().unwrap();
+    assert_eq!(parts + total("not_checked"), packages.len() as u64);
+    let library = packages.iter().find(|p| p["name"] == "library").unwrap();
+    assert_eq!(library["status"], "checked_in_part");
+    assert_eq!(
+        (&library["not_compared"], &library["unreadable"]),
+        (&2.into(), &1.into())
+    );
+    // Each answer has its reason.
+    assert_eq!(
+        library["clear"],
+        serde_json::json!([{ "id": "CVE-2026-1", "because": { "corrected_in": "5.2" } }])
+    );
+    assert_eq!(
+        library["undecided"][0],
+        serde_json::json!({ "id": "CVE-2026-2", "because": { "not": "no_correction" } })
+    );
+}
+
+#[test]
+fn the_vulnerabilities_the_sources_disagree_on_are_named_when_they_are_few() {
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2026-1"}]}]}"#;
+    // The NIST gives the correction of the newest branch only, and Bitnami those of all.
+    let entry = |id: String, aliases: &[String], ranges: Value| {
+        serde_json::json!({ "id": id, "aliases": aliases, "affected": [{ "ranges": [{
+            "type": "GIT", "repo": "https://github.com/tukaani-project/xz",
+            "database_specific": { "extracted_events": ranges },
+        }]}] })
+    };
+    let range = |from: &str, to: &str| {
+        serde_json::json!({ "source": "CPE_RANGE",
+            "range": [{ "introduced": from }, { "fixed": to }] })
+    };
+    // With another one that it has, or not.
+    let audit = |count: usize, has_another: bool| {
+        let world = World::new();
+        world.server.serve("/v1/querybatch", batch);
+        let entries = (1..=count).flat_map(|n| {
+            let cve = format!("CVE-2026-{n}");
+            let all = serde_json::json!([range("0", "5.4.7"), range("5.5.0", "5.6.0")]);
+            [
+                entry(format!("BIT-xz-2026-{n}"), std::slice::from_ref(&cve), all),
+                entry(cve, &[], serde_json::json!([range("0", "5.8.1")])),
+            ]
+        });
+        let found = entry(
+            "CVE-2026-9".into(),
+            &[],
+            serde_json::json!([range("5.6.0", "5.6.2")]),
+        );
+        let vulns: Vec<Value> = entries.chain(has_another.then_some(found)).collect();
+        let answer = serde_json::json!({ "vulns": vulns });
+        world.server.serve("/v1/query", answer.to_string());
+        let printed = text(&vulnerabilities(&world, &["library"]).stdout);
+        let output = vulnerabilities(&world, &["library", "--json"]);
+        let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+        (printed, report["packages"][0]["undecided"].clone())
+    };
+    let (printed, undecided) = audit(3, true);
+    let expected =
+        "    not known: 3 of 4; their sources disagree on CVE-2026-1, CVE-2026-2, CVE-2026-3\n";
+    assert!(printed.contains(expected), "{printed}");
+    assert_eq!(
+        undecided[0],
+        serde_json::json!({
+            "id": "CVE-2026-1",
+            "because": { "not": "disagreement" },
+            "sides": {
+                "about": "5.6.0",
+                "affected": [{ "entry": "CVE-2026-1", "by": "nist",
+                    "range": { "from": "beginning", "until": { "fixed": "5.8.1" } } }],
+                "not_affected": [{ "entry": "BIT-xz-2026-1", "by": "bitnami",
+                    "range": { "from": { "at": "5.5.0" }, "until": { "fixed": "5.6.0" } } }],
+            },
+        })
+    );
+    let (printed, undecided) = audit(4, true);
+    let expected = "    not known: 4 of 5; their sources disagree on 4 of them\n";
+    assert!(printed.contains(expected), "{printed}");
+    assert_eq!(undecided.as_array().unwrap().len(), 4);
+    // A package of which nothing else is known is not checked, and it is told all the same.
+    for (count, which) in [(2, "CVE-2026-1, CVE-2026-2"), (4, "4 of the 4 known")] {
+        let (printed, _) = audit(count, false);
+        let start = "    among them, their sources disagree: library 5.6.0 (Homebrew) on";
+        assert!(printed.contains(&format!("{start} {which}\n")), "{printed}");
+    }
+}
+
+/// `ferro audit --vulnerabilities` for a user whose packages are in FERRO's directory,
+/// next to a Homebrew FERRO does not use: what the machine of this test has is another
+/// one, so the packages are named.
+fn beside_a_homebrew(world: &World, args: &[&str]) -> Output {
+    let mut command = with_environment(world, &["audit", "--vulnerabilities"]);
+    let homebrew = world.dir.path().join("homebrew");
+    command.env("HOMEBREW_PREFIX", &homebrew);
+    command.args(args).output().unwrap()
+}
+
+#[test]
+fn a_homebrew_that_is_passed_over_is_looked_at_or_said_not_to_be() {
+    let world = World::new();
+    let homebrew = world.dir.path().join("homebrew");
+    std::fs::create_dir_all(homebrew.join("Library/Homebrew")).unwrap();
+    std::fs::create_dir_all(homebrew.join("bin")).unwrap();
+    std::fs::write(homebrew.join("bin/brew"), "").unwrap();
+    // Of a tap: nobody is asked about these.
+    let receipt = r#"{"installed_on_request":true,"source":{"tap":"someone/tap"}}"#;
+    for keg in [
+        homebrew.join("Cellar/theirs/1.0"),
+        world.home().join("Cellar/mine/1.0"),
+    ] {
+        std::fs::create_dir_all(&keg).unwrap();
+        std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt).unwrap();
+    }
+    let config = format!("[security]\nadvisories = \"{}\"\n", world.server.url(""));
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+
+    let output = beside_a_homebrew(&world, &["mine", "theirs"]);
+    let printed = text(&output.stdout);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let path = homebrew.display();
+    assert!(printed.contains("mine, theirs"), "{printed}");
+    let expected = format!("The packages of {path} were read too; FERRO does not use it: ");
+    assert!(printed.contains(&expected), "{printed}");
+    let output = beside_a_homebrew(&world, &["theirs", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let is_ours = |other: &&Value| other["path"] == homebrew.to_str().unwrap();
+    let others = report["other_homebrews"].as_array().unwrap();
+    let other = others.iter().find(is_ours).unwrap();
+    assert_eq!(other["read"], true);
+    let theirs = &report["packages"][0]["other_homebrew"];
+    assert_eq!(theirs, homebrew.to_str().unwrap());
+
+    // What needs what there is known too, its applications included.
+    let needing = |name: &str| format!(r#"[{{"full_name":"{name}","declared_directly":true}}]"#);
+    let shared = homebrew.join("Cellar/shared@2/1.0");
+    std::fs::create_dir_all(&shared).unwrap();
+    let dependency = receipt.replace("true", "false");
+    std::fs::write(shared.join("INSTALL_RECEIPT.json"), dependency).unwrap();
+    std::fs::create_dir_all(homebrew.join("opt")).unwrap();
+    std::os::unix::fs::symlink(&shared, homebrew.join("opt/shared")).unwrap();
+    let whole = receipt.replacen(
+        '{',
+        &format!(r#"{{"runtime_dependencies":{},"#, needing("shared")),
+        1,
+    );
+    std::fs::write(
+        homebrew.join("Cellar/theirs/1.0/INSTALL_RECEIPT.json"),
+        whole,
+    )
+    .unwrap();
+    let metadata = homebrew.join("Caskroom/look/.metadata");
+    let saved = metadata.join("1.0/20260101000000.000/Casks");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(saved.join("look.json"), "{}").unwrap();
+    let whole = format!(
+        r#"{{"runtime_dependencies":{{"formula":{}}}}}"#,
+        needing("shared@2")
+    );
+    std::fs::write(metadata.join("INSTALL_RECEIPT.json"), whole).unwrap();
+    let output = beside_a_homebrew(&world, &["look", "theirs", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let packages = report["packages"].as_array().unwrap();
+    let names: Vec<_> = packages.iter().map(|p| &p["name"]).collect();
+    assert_eq!(names, ["look", "shared@2", "theirs"]);
+    assert!(
+        packages
+            .iter()
+            .all(|p| p["other_homebrew"] == homebrew.to_str().unwrap())
+    );
+    assert_eq!(
+        packages[1]["needed_by"],
+        serde_json::json!(["look (application)", "theirs"])
+    );
+    assert_eq!(packages[1]["because"].as_array().unwrap().len(), 2);
+
+    // One that cannot be read: nothing is said of what it has, not even its absence.
+    std::fs::remove_dir_all(homebrew.join("Cellar")).unwrap();
+    std::fs::write(homebrew.join("Cellar"), "").unwrap();
+    let output = beside_a_homebrew(&world, &["mine"]);
+    let printed = text(&output.stdout);
+    let expected = format!("The packages of {path} were NOT looked at");
+    assert!(printed.contains(&expected), "{printed}");
+    let output = beside_a_homebrew(&world, &["theirs"]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = text(&output.stderr);
+    assert!(error.contains("unless it is in the Homebrew of"), "{error}");
+    assert!(world.server.sent("/v1/querybatch").is_empty());
+}
+
+#[test]
+fn every_homebrew_of_the_machine_is_read() {
+    // One that could be used comes after the one of the settings: `/usr/local`, that a
+    // Mac kept when it got `/opt/homebrew`.
+    let world = World::new();
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2024-3094"}]}]}"#;
+    world.server.serve("/v1/querybatch", batch);
+    let answer = include_str!("../../ferro-core/src/vulns/fixtures/xz.json");
+    world.server.serve("/v1/query", answer);
+    let homebrew = world.dir.path().join("homebrew");
+    std::fs::create_dir_all(homebrew.join("Library/Homebrew")).unwrap();
+    std::fs::create_dir_all(homebrew.join("bin")).unwrap();
+    std::fs::write(homebrew.join("bin/brew"), "").unwrap();
+    let keg = homebrew.join("Cellar/library/5.6.1");
+    std::fs::create_dir_all(&keg).unwrap();
+    let receipt = r#"{"installed_on_request":true,"source":{"tap":"homebrew/core"}}"#;
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt).unwrap();
+    let audit = |args: &[&str]| {
+        vulnerabilities_with(&world, args, |command| {
+            command.env("HOMEBREW_PREFIX", &homebrew);
+        })
+    };
+
+    let output = audit(&["library", "--json"]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let packages = report["packages"].as_array().unwrap();
+    let found: Vec<_> = packages
+        .iter()
+        .map(|p| (&p["version"], &p["other_homebrew"], &p["status"]))
+        .collect();
+    let there = Value::from(homebrew.to_str().unwrap());
+    let vulnerable = Value::from("vulnerable");
+    assert_eq!(
+        found,
+        [
+            (&"5.6.0".into(), &Value::Null, &vulnerable),
+            (&"5.6.1".into(), &there, &vulnerable),
+        ]
+    );
+    let others = report["other_homebrews"].as_array().unwrap();
+    assert!(others.iter().any(|other| other["path"] == there));
+    let printed = text(&audit(&["library"]).stdout);
+    let expected = format!("The packages of {} were read too", homebrew.display());
+    assert!(printed.contains(&expected), "{printed}");
+}
+
+#[test]
+fn an_old_version_kept_beside_is_not_corrected_by_an_upgrade() {
+    let world = World::new();
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2024-3094"}]}]}"#;
+    world.server.serve("/v1/querybatch", batch);
+    let answer = include_str!("../../ferro-core/src/vulns/fixtures/xz.json");
+    world.server.serve("/v1/query", answer);
+    let kept = world.dir.path().join("prefix/Cellar/library/5.8.1");
+    std::fs::create_dir_all(&kept).unwrap();
+    let receipt = r#"{"installed_on_request":false,"source":{"tap":"homebrew/core"}}"#;
+    std::fs::write(kept.join("INSTALL_RECEIPT.json"), receipt).unwrap();
+
+    let output = vulnerabilities(&world, &["library"]);
+    let printed = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    for expected in [
+        "library 5.6.0 (Homebrew), an old version kept beside the one in use",
+        "        corrected in 5.8.1\n",
+        "    it is kept beside the one in use: `ferro brew cleanup` removes it\n",
+    ] {
+        assert!(printed.contains(expected), "{expected}\n{printed}");
+    }
+    assert!(!printed.contains("the upgrade to"), "{printed}");
+    assert!(!text(&output.stderr).contains("ferro upgrade"));
+    let output = vulnerabilities(&world, &["library", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let packages = report["packages"].as_array().unwrap();
+    let old = packages.iter().find(|p| p["version"] == "5.6.0").unwrap();
+    assert_eq!(old["available"], Value::Null);
+    assert!(old["held"].as_str().unwrap().contains("ferro brew cleanup"));
+    let corrected = &old["vulnerabilities"][1]["corrected_by_upgrade"];
+    assert_eq!(corrected, &Value::Null);
+}
+
+#[test]
+fn the_advice_names_the_package_of_homebrew_when_ferro_has_one_of_that_name() {
+    let world = World::new();
+    let batch = r#"{"results":[{"vulns":[{"id":"CVE-2024-3094"}]}]}"#;
+    world.server.serve("/v1/querybatch", batch);
+    let answer = include_str!("../../ferro-core/src/vulns/fixtures/xz.json");
+    world.server.serve("/v1/query", answer);
+    world.publish("library", "1.0.0", &[]);
+    world.ok(&["install", "library"]);
+
+    let output = vulnerabilities(&world, &["library", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let packages = report["packages"].as_array().unwrap();
+    let of = |source: &str| packages.iter().find(|p| p["source"] == source).unwrap();
+    assert_eq!(of("homebrew")["called"], "homebrew/library");
+    assert_eq!(of("ferro")["called"], "library");
+    let output = vulnerabilities(&world, &["library"]);
+    let hint = text(&output.stderr);
+    // The system of this test may be too old for the packages of Homebrew.
+    if of("homebrew")["held"].is_null() {
+        assert!(hint.contains("`ferro upgrade homebrew/library`"), "{hint}");
+    }
+    assert!(!hint.contains("`ferro upgrade library`"), "{hint}");
+}
+
+#[test]
+fn a_notice_is_not_a_vulnerability() {
+    let world = World::new();
+    let batch = r#"{"results":[{"vulns":[{"id":"RUSTSEC-2025-0174"}]}]}"#;
+    world.server.serve("/v1/querybatch", batch);
+    let answer = serde_json::json!({ "vulns": [{
+        "id": "RUSTSEC-2025-0174",
+        "summary": "library is unmaintained",
+        "affected": [{
+            "ranges": [{ "type": "GIT", "repo": "https://github.com/tukaani-project/xz" }],
+            "versions": ["v5.6.0"],
+            "database_specific": { "informational": "unmaintained" },
+        }],
+    }]});
+    world.server.serve("/v1/query", answer.to_string());
+
+    let output = vulnerabilities(&world, &["library"]);
+    let printed = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{printed}");
+    let expected = "Notices, which are not vulnerabilities\n    \
+                    library 5.6.0 (Homebrew): unmaintained (RUSTSEC-2025-0174)\n";
+    assert!(printed.contains(expected), "{printed}");
+    let output = vulnerabilities(&world, &["library", "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    assert_eq!(report["with_notices"], 1);
+    assert_eq!(report["vulnerable"], 0);
+    let library = &report["packages"][0];
+    assert_eq!(library["vulnerabilities"], serde_json::json!([]));
+    assert_eq!(library["notices"][0]["kind"], "unmaintained");
+}
+
+#[test]
+fn packages_of_homebrew_that_are_not_looked_at_are_said() {
+    let world = World::new();
+    let output = world.ferro(&["audit", "--vulnerabilities"]);
+    let printed = text(&output.stdout);
+    assert!(output.status.success());
+    assert!(printed.contains("Homebrew were not looked at"), "{printed}");
+    assert!(!printed.contains("No package is installed"), "{printed}");
+}
+
+#[test]
+fn no_answer_about_vulnerabilities_is_an_error() {
+    let world = World::new();
+    world.server.serve("/v1/querybatch", "{}");
+    world.server.fail_first("/v1/querybatch", 1);
+    for _ in 0..2 {
+        let output = vulnerabilities(&world, &[]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(text(&output.stderr).contains("nothing can be said about vulnerabilities"));
+        assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
     }
 }
 
@@ -2191,4 +3675,302 @@ fn a_dry_run_changes_nothing() {
     ok(&["cleanup", "--all"]);
     assert!(!operation.exists());
     assert_ne!(every_file(world.dir.path()), before);
+}
+
+/// Cargo dependencies come from the mirror and the private registry the user has set,
+/// are downloaded once for all the builds, and no build gets a credential.
+#[test]
+fn a_cargo_build_uses_the_settings_of_the_user_and_none_of_their_credentials() {
+    use ferro_testkit::{Entry, publish_source, sha256, tar_gz};
+    if Command::new("cargo").arg("--version").output().is_err() {
+        eprintln!("cargo is not installed: test skipped");
+        return;
+    }
+    let world = World::new();
+    let server = &world.server;
+    // A registry with one crate, `place`.
+    let krate = tar_gz(&[
+        Entry::file(
+            "place-1.0.0/Cargo.toml",
+            "[package]\nname = \"place\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+        ),
+        Entry::file(
+            "place-1.0.0/src/lib.rs",
+            "pub fn said() -> &'static str { \"from the mirror\" }\n",
+        ),
+    ]);
+    let digest = sha256(&krate);
+    let krate_path = "/crates/place-1.0.0.crate";
+    server.serve(krate_path, krate);
+    let entry = format!(
+        "{{\"name\":\"place\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"{digest}\",\"features\":{{}},\"yanked\":false}}\n"
+    );
+    let index = |name: &str, auth: bool| {
+        let dl = server.url("/crates/{crate}-{version}.crate");
+        let config = format!("{{\"dl\":\"{dl}\",\"auth-required\":{auth}}}");
+        server.serve(&format!("/{name}/config.json"), config);
+        server.serve(&format!("/{name}/pl/ac/place"), entry.clone());
+        format!("sparse+{}/", server.url(&format!("/{name}")))
+    };
+    let (mirror, corp) = (index("mirror", false), index("corp", true));
+    let user = world.dir.path().join("user");
+    std::fs::create_dir_all(user.join(".cargo")).unwrap();
+    std::fs::write(
+        user.join(".cargo/config.toml"),
+        format!(
+            "[source.crates-io]\nreplace-with = \"mirror\"\n[source.mirror]\nregistry = \"{mirror}\"\n[registries.corp]\nindex = \"{corp}\"\ntoken = \"s3cret\"\n"
+        ),
+    )
+    .unwrap();
+    let registry = world.home().join("registries/test");
+    let publish = |name: &str, dependency: &str, lock: &str| {
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[dependencies]\nplace = {dependency}\n\n[workspace]\n"
+        );
+        let mut files = vec![
+            (Entry::file("Cargo.toml", &manifest), 0),
+            (
+                Entry::file(
+                    "src/main.rs",
+                    "fn main() { println!(\"{}\", place::said()); }\n",
+                ),
+                0,
+            ),
+        ];
+        if !lock.is_empty() {
+            files.push((Entry::file("Cargo.lock", lock), 0));
+        }
+        let artifact = format!("target/release/{name}");
+        publish_source(
+            server,
+            &registry,
+            (name, "1.0.0"),
+            &files,
+            "system = \"cargo\"",
+            &[&artifact],
+        );
+    };
+    let lock = format!(
+        "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\ndependencies = [\n \"place\",\n]\n\n[[package]]\nname = \"place\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{digest}\"\n"
+    );
+    publish("app", "\"1.0.0\"", &lock);
+    publish(
+        "private",
+        "{ version = \"1.0.0\", registry = \"corp\" }",
+        "",
+    );
+    // The toolchains of `rustup` stay where they are.
+    let rustup = std::env::var_os("RUSTUP_HOME").map_or_else(
+        || Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".rustup"),
+        Into::into,
+    );
+    let ferro = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(args)
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1")
+            .env("HOME", &user)
+            .env_remove("CARGO_HOME")
+            .env("NO_PROXY", "127.0.0.1,localhost")
+            .env("no_proxy", "127.0.0.1,localhost");
+        if rustup.is_dir() {
+            command.env("RUSTUP_HOME", &rustup);
+        }
+        let output = command.output().unwrap();
+        let shown = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        (output.status.success(), shown)
+    };
+    let log = |name: &str| {
+        let path = world.home().join(format!("logs/build-{name}-1.0.0.log"));
+        std::fs::read_to_string(path).unwrap_or_default()
+    };
+    assert!(ferro(&["config", "set", "build.sandbox", "auto"]).0);
+    let (ok, shown) = ferro(&["install", "app", "--yes"]);
+    assert!(ok, "{shown}\n{}", log("app"));
+    let app = world.home().join("bin/app");
+    let output = Command::new(app).output().unwrap();
+    assert_eq!(text(&output.stdout), "from the mirror\n");
+    let (ok, shown) = ferro(&["reproduce", "app", "--yes", "--json"]);
+    assert!(ok, "{shown}");
+    let json = &shown[shown.find('[').unwrap()..=shown.rfind(']').unwrap()];
+    let reports: Value = serde_json::from_str(json).unwrap();
+    let given = &reports[0]["made_with"]["settings"];
+    assert!(
+        given["source.crates-io.replace-with"].is_string(),
+        "{shown}"
+    );
+    // Three builds, one download: the crate is shared, and nothing else.
+    assert_eq!(server.hits(krate_path), 1);
+    let kept = world.home().join("build-cache");
+    let mut left = vec![kept.clone()];
+    let mut files = Vec::new();
+    while let Some(directory) = left.pop() {
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            match entry.path().is_dir() {
+                true => left.push(entry.path()),
+                false => files.push(entry.file_name().into_string().unwrap()),
+            }
+        }
+    }
+    assert_eq!(files, [format!("{digest}.crate")]);
+
+    // A registry that wants a credential: it is said, and the build does not get it.
+    let (ok, shown) = ferro(&["install", "private", "--yes"]);
+    assert!(!ok);
+    assert!(
+        shown.contains("the registry corp wants a credential"),
+        "{shown}\n{}",
+        log("private")
+    );
+    assert!(log("private").contains("# credentials not given: registries.corp.token"));
+    assert!(!log("private").contains("s3cret") && !shown.contains("s3cret"));
+
+    // A mirror whose address holds a password: Cargo is not given it, and the user is told.
+    let hidden = mirror.replace("http://", "http://me:s3cret@");
+    let config = format!(
+        "[source.crates-io]\nreplace-with = \"mirror\"\n[source.mirror]\nregistry = \"{hidden}\"\n"
+    );
+    std::fs::write(user.join(".cargo/config.toml"), config).unwrap();
+    let (ok, shown) = ferro(&["install", "app", "--force", "--build-from-source", "--yes"]);
+    assert!(!ok);
+    assert!(
+        shown.contains("the mirror mirror, whose address holds one,"),
+        "{shown}\n{}",
+        log("app")
+    );
+    assert!(!log("app").contains("s3cret") && !shown.contains("s3cret"));
+}
+
+/// A tool installed in the home, like `meson` by `pip install --user`: its modules are
+/// not next to it. Told how to show them, then they are found.
+#[test]
+fn a_tool_in_the_home_of_the_user_finds_its_files_when_they_are_shown() {
+    use ferro_testkit::{Entry, publish_source};
+    let world = World::new();
+    let user = world.dir.path().join("user");
+    let bin = user.join(".local/bin");
+    let modules = user.join(".local/lib/python3/site-packages");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::write(user.join("private"), "s3cret").unwrap();
+    std::fs::write(modules.join("main.sh"), include_str!("meson.sh")).unwrap();
+    let meson = "#!/bin/sh\nmain=${PYTHONUSERBASE:-$HOME/.local}/lib/python3/site-packages/main.sh\n[ -f \"$main\" ] || { echo no module mesonbuild >&2; exit 1; }\n. \"$main\"\n";
+    std::fs::write(bin.join("meson"), meson).unwrap();
+    std::fs::set_permissions(
+        bin.join("meson"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    publish_source(
+        &world.server,
+        &world.home().join("registries/test"),
+        ("thing", "1.0.0"),
+        &[(Entry::file("thing.sh", "#!/bin/sh\necho thing\n"), 0)],
+        "system = \"meson\"",
+        &["build/thing"],
+    );
+    // On macOS a build reads the temporary directory of the user, where this home would be.
+    let temp = world.dir.path().join("private/T");
+    std::fs::create_dir_all(&temp).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    let ferro = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(args)
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1")
+            .env("HOME", &user)
+            .env("TMPDIR", &temp)
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env_remove("PYTHONUSERBASE")
+            .env("NO_PROXY", "127.0.0.1,localhost")
+            .env("no_proxy", "127.0.0.1,localhost")
+            .output()
+            .unwrap();
+        let shown = format!("{}{}", text(&output.stdout), text(&output.stderr));
+        (output.status.success(), shown)
+    };
+    assert!(ferro(&["config", "set", "build.sandbox", "required"]).0);
+    let (ok, shown) = ferro(&["install", "thing", "--yes"]);
+    if shown.contains("builds are isolated, and cannot be here") {
+        eprintln!("builds cannot be isolated here: test skipped");
+        return;
+    }
+    assert!(!ok);
+    let lib = user.join(".local/lib").canonicalize().unwrap();
+    let lib = lib.display().to_string();
+    let command = "ferro config set build.readable ";
+    assert!(shown.contains("no module mesonbuild"), "{shown}");
+    let (_, rest) = shown.split_once(command).expect(&shown);
+    let readable = rest.split('`').next().unwrap();
+    assert_eq!(
+        Path::new(readable)
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string(),
+        lib
+    );
+    assert!(ferro(&["config", "set", "build.readable", readable]).0);
+    let (ok, shown) = ferro(&["install", "thing", "--yes"]);
+    let log = std::fs::read_to_string(world.home().join("logs/build-thing-1.0.0.log"));
+    let log = log.unwrap_or_default();
+    assert!(ok, "{shown}\n{log}");
+    // The rest of the home is not there.
+    assert!(log.contains("home: hidden"), "{log}");
+}
+
+/// The disk of the machine may clone or not: each profile has its package whole in both
+/// cases, and what is said is what was done.
+#[test]
+fn a_package_in_two_profiles_is_whole_in_both() {
+    use ferro_testkit::{Entry, sha256, tar_gz};
+    let world = World::new();
+    let archive = tar_gz(&[
+        Entry::bin("tool-1.0.0/bin/tool", "#!/bin/sh\necho tool 1.0.0\n"),
+        Entry::file("tool-1.0.0/share/data", &"0123456789".repeat(10_000)),
+    ]);
+    let url = world.server.serve("/tool.tar.gz", archive.clone());
+    let formula = ferro_testkit::tool_formula("tool", "1.0.0", &url, &sha256(&archive), &[]);
+    let offer = world.dir.path().join("offer");
+    std::fs::create_dir_all(offer.join("formulas/tool")).unwrap();
+    std::fs::write(offer.join("formulas/tool/tool.toml"), formula).unwrap();
+    let registry = "schema = 1\nname = \"offer\"\ndescription = \"Tools\"\n";
+    std::fs::write(offer.join("registry.toml"), registry).unwrap();
+
+    world.ok(&["profile", "create", "work"]);
+    for profile in ["default", "work"] {
+        let offer = offer.to_str().unwrap();
+        world.ok(&["--profile", profile, "tap", "add", "offer", offer]);
+        world.ok(&["--profile", profile, "install", "offer/tool"]);
+    }
+    // Written the first time: there was nothing to clone.
+    let first = world.json(&["cache", "info"])["cloned"].clone();
+    assert_eq!(first, serde_json::json!({ "files": 0, "bytes": 0 }));
+    assert!(!world.ok(&["cache", "info"]).contains("cloned"));
+    let work = world.json(&["--profile", "work", "cache", "info"])["cloned"].clone();
+    let said = world.ok(&["--profile", "work", "cache", "info"]);
+    if work["files"] == 0 {
+        eprintln!("the disk of this machine has no clones");
+        assert!(!said.contains("cloned"), "{said}");
+    } else {
+        assert_eq!(work, serde_json::json!({ "files": 1, "bytes": 100_000 }));
+        assert!(
+            said.contains("1 file(s) of the installed packages"),
+            "{said}"
+        );
+    }
+    // Changed here, it is not there.
+    let data = world.home().join("packages/tool/1.0.0/share/data");
+    std::fs::write(&data, "changed").unwrap();
+    world.fails(&["verify"]);
+    world.ok(&["--profile", "work", "verify"]);
+    // Installed again from a copy that is whole, over one that is not.
+    world.ok(&["install", "--force", "offer/tool"]);
+    world.ok(&["verify"]);
+    // Removed here, it stays there.
+    world.ok(&["uninstall", "tool"]);
+    world.ok(&["--profile", "work", "verify"]);
 }

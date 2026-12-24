@@ -1,5 +1,5 @@
-//! Where formulas are found: the official registry, embedded in the binary, and the
-//! local registries of the user (`~/.ferro/registries/<name>/formulas/<package>/`).
+//! Where formulas are found: the official registry, embedded in the binary and published
+//! between two versions of it ([`catalog`]), and the local registries of the user (`~/.ferro/registries/<name>/formulas/<package>/`).
 //!
 //! When several registries have a package of the same name, FERRO does not choose
 //! silently: the user names the registry (`community/git`).
@@ -10,8 +10,10 @@ use std::path::Path;
 
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
 
+pub mod catalog;
 pub mod manifest;
 
+pub use catalog::{Catalog, CatalogError, Unreadable};
 pub use manifest::{
     DELEGATIONS, Delegation, KeySet, MANIFEST, SIGNATURE, TrustError, Verified, VerifiedDelegation,
 };
@@ -97,6 +99,8 @@ pub struct Trust {
     pub keys: HashMap<String, (KeySet, u64)>,
     /// The highest version seen of each delegated manifest, by registry.
     pub delegations: HashMap<String, std::collections::BTreeMap<String, u64>>,
+    /// The official catalog downloaded, once verified, in place of the one embedded.
+    pub catalog: Option<Catalog>,
     /// Leave out the registries that are not signed.
     pub require_signatures: bool,
     /// Now, in seconds since the Unix epoch: for expiry dates.
@@ -104,11 +108,14 @@ pub struct Trust {
 }
 
 /// Every registry FERRO knows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct RegistrySet {
     registries: Vec<Registry>,
     warnings: Vec<String>,
     verified: Vec<(String, Verified)>,
+    /// What the official catalog in use says of itself, unless it is the one embedded.
+    published: Option<catalog::Header>,
+    unreadable: Vec<Unreadable>,
 }
 
 impl RegistrySet {
@@ -130,6 +137,23 @@ impl RegistrySet {
             }],
             warnings,
             verified: Vec::new(),
+            published: None,
+            unreadable: Vec::new(),
+        }
+    }
+
+    /// The official registry alone, as a catalog says it is.
+    fn published(catalog: &Catalog) -> Self {
+        let (formulas, unreadable) = catalog.formulas();
+        RegistrySet {
+            registries: vec![Registry {
+                name: OFFICIAL_REGISTRY.to_owned(),
+                formulas,
+            }],
+            warnings: Vec::new(),
+            verified: Vec::new(),
+            published: Some(catalog.header.clone()),
+            unreadable,
         }
     }
 
@@ -142,7 +166,10 @@ impl RegistrySet {
     /// Like [`load`](Self::load), checking the signed registries: one that does not
     /// verify is left out entirely, and the reason given in the warnings.
     pub fn load_trusted(directory: &Path, trust: &Trust) -> Self {
-        let mut set = RegistrySet::official();
+        let mut set = match &trust.catalog {
+            Some(catalog) => RegistrySet::published(catalog),
+            None => RegistrySet::official(),
+        };
         let mut names: Vec<_> = std::fs::read_dir(directory)
             .into_iter()
             .flatten()
@@ -213,6 +240,21 @@ impl RegistrySet {
     /// Formulas that were left out, and why.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// Adds what else is wrong with the registries.
+    pub fn warn(&mut self, warnings: impl IntoIterator<Item = String>) {
+        self.warnings.extend(warnings);
+    }
+
+    /// What the official catalog in use says of itself; `None`: it is the one embedded.
+    pub fn official_catalog(&self) -> Option<&catalog::Header> {
+        self.published.as_ref()
+    }
+
+    /// The formulas of the official catalog that need a newer FERRO.
+    pub fn unreadable(&self) -> &[Unreadable] {
+        &self.unreadable
     }
 
     /// Each registry with its number of formulas.
@@ -854,6 +896,47 @@ bin = ["{name}"]
             "jq",
             "a category matches"
         );
+    }
+
+    #[test]
+    fn a_published_catalog_takes_the_place_of_the_embedded_one_as_a_whole() {
+        let (_, jq) = OFFICIAL
+            .iter()
+            .find(|(file, _)| *file == "jq.toml")
+            .unwrap();
+        let header = "kind = \"ferro-catalog\"\nschema = 1\nversion = 7\n\
+                      created = \"2026-12-23\"\nexpires = \"2027-02-06\"\n";
+        let jq = jq.replace("1.8.2", "1.9.0").into_bytes();
+        let catalog = Catalog::read(vec![
+            ("catalog.toml".to_owned(), header.as_bytes().to_vec()),
+            ("formulas/jq/jq.toml".to_owned(), jq),
+            ("formulas/new/new.toml".to_owned(), b"schema = 2".to_vec()),
+        ]);
+        let trust = Trust {
+            catalog: Some(catalog.unwrap()),
+            ..Trust::default()
+        };
+        let dir = TempDir::new("published");
+        write_formula(dir.path(), "community", "tool", "1.0.0");
+        let set = RegistrySet::load_trusted(dir.path(), &trust);
+        assert_eq!(set.registries(), [("official", 1), ("community", 1)]);
+        assert_eq!(set.official_catalog().unwrap().version, 7);
+        let found = set.find(&spec("jq")).unwrap();
+        assert_eq!(
+            (
+                found.registry.as_str(),
+                found.formula.package.version.as_str()
+            ),
+            ("official", "1.9.0")
+        );
+        assert!(
+            set.find(&spec("ripgrep")).is_err(),
+            "it is no longer in the catalog"
+        );
+        // Not a warning at each command: it is told by those that are about the catalog.
+        assert!(set.warnings().is_empty());
+        assert_eq!(set.unreadable()[0].package, "new");
+        assert!(RegistrySet::load(dir.path()).official_catalog().is_none());
     }
 
     #[test]

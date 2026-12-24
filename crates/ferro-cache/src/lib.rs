@@ -162,12 +162,17 @@ impl ArtifactCache {
         Ok(usage)
     }
 
+    /// The files of the artifacts, each in the directory of the start of its digest. What
+    /// other parts of FERRO keep here is not counted: it could not be removed to make room.
     fn files(&self) -> Vec<PathBuf> {
         let mut files = Vec::new();
         let Ok(buckets) = fs::read_dir(&self.root) else {
             return files;
         };
-        for bucket in buckets.flatten() {
+        let is_bucket = |name: &std::ffi::OsStr| {
+            name.len() == 2 && name.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
+        };
+        for bucket in buckets.flatten().filter(|b| is_bucket(&b.file_name())) {
             if let Ok(entries) = fs::read_dir(bucket.path()) {
                 files.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_file()));
             }
@@ -231,6 +236,17 @@ mod tests {
         }
         // Something that is not an artifact is not listed.
         fs::write(cache.root.join("stray"), "x").unwrap();
+        // Nor counted, as nothing makes room of it; but `clear` removes it.
+        let answers = cache.root.join("advisories");
+        fs::create_dir_all(&answers).unwrap();
+        fs::write(answers.join("answer.json"), "a long answer").unwrap();
+        assert_eq!(
+            cache.usage(),
+            Usage {
+                files: 2,
+                bytes: 11
+            }
+        );
         let entries = cache.entries();
         assert_eq!(entries.len(), 2);
         assert!(
@@ -241,6 +257,8 @@ mod tests {
         assert_eq!(cache.remove(&digests[0]).unwrap(), 5);
         assert_eq!(cache.remove(&digests[0]).unwrap(), 0);
         assert_eq!(cache.entries().len(), 1);
+        cache.clear().unwrap();
+        assert!(!answers.exists());
     }
 
     #[test]

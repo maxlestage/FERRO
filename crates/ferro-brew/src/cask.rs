@@ -1272,11 +1272,10 @@ fn is_installed(cask: &CaskEntry, prefix: &Prefix) -> bool {
 /// application's own version, the digest of what was downloaded) has to be looked at before
 /// anything is replaced: an application can be newer than what Homebrew has.
 ///
-/// What comes from another tap is not compared. What Homebrew disabled is never upgraded
-/// either, which depends on the day: see [`CaskEntry::is_disabled`].
+/// What comes from another tap, or a file, is not compared. What Homebrew disabled is
+/// never upgraded either, which depends on the day: see [`CaskEntry::is_disabled`].
 pub fn is_outdated(installed: &survey::Cask, entry: &CaskEntry, greedy: bool) -> bool {
-    let elsewhere = installed.tap.as_ref();
-    if elsewhere.is_some_and(|tap| tap != "homebrew/cask") || entry.version.is_empty() {
+    if !installed.is_published() || entry.version.is_empty() {
         return false;
     }
     let Some(version) = &installed.version else {

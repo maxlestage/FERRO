@@ -1,7 +1,7 @@
 //! Taking over from Homebrew: what a machine has, the services of its packages, the
 //! prefix FERRO can prepare when there is none, and Homebrew itself put aside.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use ferro_brew::plan::Mode;
@@ -11,6 +11,7 @@ use ferro_brew::{BrewError, Installed, Lookup, Prefix, Survey, shellenv, survey}
 use ferro_registry::OFFICIAL_REGISTRY;
 
 use crate::brew::{home, today};
+use crate::graph::GraphPackage;
 use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
 
 /// The packages of FERRO's own registry that Homebrew has under another name: FERRO's,
@@ -69,6 +70,13 @@ pub struct Setup {
 fn forced(text: &str) -> Option<&str> {
     let name = text.strip_prefix("homebrew/")?;
     Some(name.strip_prefix("core/").unwrap_or(name))
+}
+
+/// Why a package of Homebrew is there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BrewWhy {
+    pub needed_by: Vec<String>,
+    pub chains: Vec<Vec<String>>,
 }
 
 impl Ferro {
@@ -441,77 +449,24 @@ impl Ferro {
 
     /// The tree of what a package needs, or of what needs it.
     pub fn brew_tree(&self, name: &str, reverse: bool) -> Result<Tree, Error> {
-        fn grow(
-            name: &str,
-            versions: &HashMap<&str, &str>,
-            links: &HashMap<&str, Vec<&str>>,
-            seen: &mut HashSet<String>,
-        ) -> Tree {
-            let repeated = !seen.insert(name.to_owned());
-            let below = links.get(name).filter(|_| !repeated);
-            Tree {
-                name: name.to_owned(),
-                version: versions.get(name).map(|v| (*v).to_owned()),
-                children: below
-                    .into_iter()
-                    .flatten()
-                    .map(|next| grow(next, versions, links, seen))
-                    .collect(),
-                repeated: repeated && links.get(name).is_some_and(|l| !l.is_empty()),
-            }
-        }
-        let prefix = self.brew_place()?.prefix;
-        let all = prefix.all();
-        let needs: Vec<(&str, Vec<String>)> = all
-            .iter()
-            .map(|p| (p.keg.name.as_str(), prefix.direct_dependencies(p)))
-            .collect();
-        let versions = all
-            .iter()
-            .map(|p| (p.keg.name.as_str(), p.keg.version.as_str()))
-            .collect();
-        let mut links: HashMap<&str, Vec<&str>> = HashMap::new();
-        for (package, needs) in &needs {
-            for need in needs {
-                let (from, to) = if reverse {
-                    (need.as_str(), *package)
-                } else {
-                    (*package, need.as_str())
-                };
-                links.entry(from).or_default().push(to);
-            }
-        }
-        Ok(grow(name, &versions, &links, &mut HashSet::new()))
+        let id = format!("homebrew/{name}");
+        Ok(self.brew_graph()?.tree(&id, reverse, false))
     }
 
-    /// The shortest way from each package asked for down to this one.
-    pub fn brew_chains(&self, name: &str) -> Result<Vec<Vec<String>>, Error> {
-        let prefix = self.brew_place()?.prefix;
-        let all: Vec<(Installed, Vec<String>)> = prefix
-            .all()
-            .into_iter()
-            .map(|p| {
-                let needs = prefix.direct_dependencies(&p);
-                (p, needs)
-            })
-            .collect();
-        let mut chains = Vec::new();
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut waiting = VecDeque::from([vec![name.to_owned()]]);
-        while let Some(chain) = waiting.pop_front() {
-            let Some(head) = chain.first() else { continue };
-            for (package, needs) in &all {
-                if needs.contains(head) && seen.insert(&package.keg.name) {
-                    let mut longer = vec![package.keg.name.clone()];
-                    longer.extend(chain.iter().cloned());
-                    if package.receipt.on_request() {
-                        chains.push(longer.clone());
-                    }
-                    waiting.push_back(longer);
-                }
-            }
-        }
-        Ok(chains)
+    /// What needs this package directly, applications included, and the shortest way from
+    /// each one asked for down to it.
+    pub fn brew_why(&self, name: &str) -> Result<BrewWhy, Error> {
+        let graph = self.brew_graph()?;
+        let up = graph.ways(true);
+        let id = format!("homebrew/{name}");
+        let called = |ids: &Vec<&str>| -> Vec<String> {
+            let packages = ids.iter().filter_map(|id| graph.package(id));
+            packages.map(GraphPackage::called).collect()
+        };
+        Ok(BrewWhy {
+            needed_by: up.get(id.as_str()).map(called).unwrap_or_default(),
+            chains: graph.chains(&id, &up).iter().map(called).collect(),
+        })
     }
 
     /// The installed packages that need `name`.

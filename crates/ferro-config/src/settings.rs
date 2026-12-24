@@ -187,7 +187,7 @@ impl Attestations {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecuritySettings {
     /// Use only signed registries (`ferro tap add --key`); the official one is part
@@ -195,6 +195,63 @@ pub struct SecuritySettings {
     pub require_signatures: bool,
     /// Build attestations of artifacts (GitHub, npm, PyPI; Sigstore).
     pub attestations: Attestations,
+    /// The service that knows the vulnerabilities (`ferro audit --vulnerabilities`):
+    /// OSV, or a mirror of it. Asked by that command alone. Written only once changed: the
+    /// FERRO of before refuses what it does not know.
+    #[serde(skip_serializing_if = "is_osv")]
+    pub advisories: String,
+}
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        SecuritySettings {
+            require_signatures: false,
+            attestations: Attestations::default(),
+            advisories: OSV.to_owned(),
+        }
+    }
+}
+
+const OSV: &str = "https://api.osv.dev";
+
+fn is_osv(address: &str) -> bool {
+    address == OSV
+}
+
+/// Which official catalog is used.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OfficialCatalog {
+    /// The newer of the one embedded in FERRO and the one published. A FERRO that its CI
+    /// did not build cannot tell which is newer: it uses the one embedded.
+    #[default]
+    Auto,
+    /// The one published, that FERRO included.
+    Published,
+    /// The one embedded: nothing is asked for.
+    Embedded,
+}
+
+impl OfficialCatalog {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OfficialCatalog::Auto => "auto",
+            OfficialCatalog::Published => "published",
+            OfficialCatalog::Embedded => "embedded",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegistrySettings {
+    pub official: OfficialCatalog,
+}
+
+impl RegistrySettings {
+    fn is_default(&self) -> bool {
+        *self == RegistrySettings::default()
+    }
 }
 
 /// The packages of Homebrew.
@@ -231,6 +288,9 @@ pub struct Config {
     pub cache: Cache,
     pub build: BuildSettings,
     pub security: SecuritySettings,
+    /// Written only once changed: the FERRO of before refuses what it does not know.
+    #[serde(skip_serializing_if = "RegistrySettings::is_default")]
+    pub registry: RegistrySettings,
     pub services: ServicesSettings,
     pub snapshots: SnapshotsSettings,
     pub homebrew: HomebrewSettings,
@@ -245,6 +305,7 @@ impl Default for Config {
             cache: Cache::default(),
             build: BuildSettings::default(),
             security: SecuritySettings::default(),
+            registry: RegistrySettings::default(),
             services: ServicesSettings::default(),
             snapshots: SnapshotsSettings::default(),
             homebrew: HomebrewSettings::default(),
@@ -255,7 +316,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 18] = [
+    pub const KEYS: [(&'static str, &'static str); 20] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -299,6 +360,14 @@ impl Config {
         (
             "security.attestations",
             "build attestations of artifacts: check (where published), required or off",
+        ),
+        (
+            "security.advisories",
+            "the service asked by `ferro audit --vulnerabilities`, and by it alone (an https address)",
+        ),
+        (
+            "registry.official",
+            "the official catalog: auto (the newer of the one embedded in ferro and the one `ferro update` downloads), published or embedded (nothing is asked for)",
         ),
         (
             "services.hardening",
@@ -394,6 +463,8 @@ impl Config {
             "build.readable" => self.build.readable.join(":"),
             "security.require_signatures" => self.security.require_signatures.to_string(),
             "security.attestations" => self.security.attestations.as_str().to_owned(),
+            "security.advisories" => self.security.advisories.clone(),
+            "registry.official" => self.registry.official.as_str().to_owned(),
             "services.hardening" => match self.services.hardening {
                 ServiceHardening::Full => "full",
                 ServiceHardening::Basic => "basic",
@@ -530,7 +601,7 @@ impl Config {
                 }
                 self.homebrew.prefix = path.to_owned();
             }
-            "homebrew.api" | "homebrew.bottles" => {
+            "homebrew.api" | "homebrew.bottles" | "security.advisories" => {
                 let address = value.trim_end_matches('/');
                 // On this machine, a mirror may do without https (the downloader has
                 // the same rule).
@@ -540,11 +611,20 @@ impl Config {
                 if !accepted || address.contains(char::is_whitespace) {
                     return Err(invalid("an https address"));
                 }
-                if key == "homebrew.api" {
-                    self.homebrew.api = address.to_owned();
-                } else {
-                    self.homebrew.bottles = address.to_owned();
-                }
+                let setting = match key {
+                    "homebrew.api" => &mut self.homebrew.api,
+                    "homebrew.bottles" => &mut self.homebrew.bottles,
+                    _ => &mut self.security.advisories,
+                };
+                *setting = address.to_owned();
+            }
+            "registry.official" => {
+                self.registry.official = match value {
+                    "auto" => OfficialCatalog::Auto,
+                    "published" => OfficialCatalog::Published,
+                    "embedded" => OfficialCatalog::Embedded,
+                    _ => return Err(invalid("auto, published or embedded")),
+                };
             }
             "ui.color" => {
                 self.ui.color = match value {
@@ -586,6 +666,12 @@ mod tests {
         config.set("ui.color", "never").unwrap();
         config.set("cache.enabled", "false").unwrap();
         config.save(&path).unwrap();
+        // The FERRO of before must be able to read it.
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("[registry]"), "{text}");
+        assert!(!text.contains("advisories"), "{text}");
+        config.set("registry.official", "embedded").unwrap();
+        config.save(&path).unwrap();
         let read = Config::load(&path).unwrap();
         assert_eq!(read, config);
         assert_eq!(read.get("download.retries").unwrap(), "5");
@@ -621,6 +707,8 @@ mod tests {
             ("homebrew.prefix", "/a/../b"),
             ("homebrew.api", "http://example.com"),
             ("homebrew.bottles", ""),
+            ("security.advisories", "http://example.com"),
+            ("registry.official", "none"),
             ("ui.color", "blue"),
         ] {
             assert!(

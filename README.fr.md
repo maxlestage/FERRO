@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.40.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.44.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
@@ -56,17 +56,17 @@ Installing ripgrep...
 | | |
 |---|---|
 | **Installe et supprime** | `install`, `uninstall`, `list`, `info`, les dépendances étant installées d'abord et les paquets téléchargés et extraits plusieurs à la fois (`download.parallel`) |
-| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, toujours isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, lecture du système et des chaînes d'outils seulement : rien du dossier personnel ni du reste de la machine) ; commandes affichées et acceptées d'abord (`--yes`) |
+| **Compile depuis les sources** | Cargo, Make, CMake, Meson ou une commande, en parallèle, toujours isolé (bubblewrap, sandbox-exec : ni réseau, ni écriture ailleurs, lecture du système et des chaînes d'outils seulement : rien du dossier personnel ni du reste de la machine) ; commandes affichées et acceptées d'abord (`--yes`) ; `reproduce` compile un paquet deux fois, compare les résultats fichier par fichier, puis avec celui qui est installé |
 | **Prend la suite de Homebrew** | `ferro install wget` installe n'importe quel paquet compilé de Homebrew avec tout ce qu'il lui faut, sans Homebrew ni Ruby : catalogue signé et vérifié, empreintes contrôlées ; `ferro brew install --cask zed`, ses applications et ses polices. Sur une machine qui a déjà Homebrew, FERRO reprend ses paquets là où ils sont, sans rien réinstaller ; `ferro brew retire` met Homebrew de côté (`brew` appelle alors FERRO) et `ferro brew restore` le remet ; les `Brewfile` sont lus ([en détail](docs/homebrew/README.md)) |
 | **Résout** | Contraintes de version (`openssl >= 3`), paquets installés et épinglés respectés, conflits expliqués |
 | **Reproduit** | `bundle export` écrit l'environnement dans `Ferrofile.toml` ; `bundle import`, `diff` et `sync` le reproduisent à l'identique ailleurs |
 | **Suit le dossier** | `ferro use go@1.26` choisit la version d'un paquet pour un dossier (écrite dans son `ferro.toml`) et l'installe au besoin ; avec le hook du shell (`ferro activate`, une ligne), les commandes suivent quand on change de dossier, sans rien entre le shell et la commande ; `ferro exec` lance une commande avec ces versions, partout |
 | **Bascule** | `profile save` et `profile use` : des environnements enregistrés sous un nom, ou le `Ferrofile.toml` d'un projet, rendus courants en une commande ; plusieurs versions d'un paquet côte à côte (`install --side-by-side`, `switch`) |
 | **Tient à jour** | `search`, `outdated`, `upgrade`, et `pin` pour bloquer une version |
-| **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise |
+| **S'ouvre** | `tap` ajoute des registres (Git, archive ou dossier), `update` les actualise, et le catalogue officiel aussi, signé par la CI |
 | **Fait le ménage** | `autoremove` pour les dépendances inutiles, `cleanup` et `cache` pour les fichiers ; un cache de taille bornée (`cache.max_size_mb`) qui garde ce que réinstaller et annuler demandent |
 | **Vérifie** | HTTPS uniquement, SHA-256 de chaque artefact, recontrôlé à la sortie du cache |
-| **Audite** | `audit` compare chaque fichier installé à son SHA-256 enregistré et dit d'où vient chaque paquet |
+| **Audite** | `audit` compare chaque fichier installé à son SHA-256 enregistré et dit d'où vient chaque paquet ; `audit --vulnerabilities` liste les vulnérabilités connues de ce qui est installé, paquets de Homebrew compris ; `sbom` écrit ce qui est installé en SPDX ou CycloneDX, pour un client, un auditeur ou un scanner |
 | **Surveille** | `watch` signale sur le moment un fichier installé modifié, disparu ou ajouté, une commande qui mène ailleurs (`--quarantine` agit aussitôt) ; `conflict` trouve et explique les conflits entre commandes, dépendances, épinglages et registres, aussi avant une installation |
 | **Explique son environnement** | `env` montre les variables que FERRO donne à un shell et pourquoi, les écrit pour sh, fish, un fichier `.env` ou en JSON, et les compare avec le shell ou un autre dossier |
 | **Marche hors ligne** | `bundle pack` écrit un bundle portable (formules, artefacts, attestations) ; `bundle import` l'installe sans réseau |
@@ -78,7 +78,7 @@ Installing ripgrep...
 | **Isole et encadre** | `profile create` et `profile switch` donnent des environnements séparés, chacun avec ses paquets, réglages, registres et services ; `policy apply` écrit les règles d'un environnement ou d'une équipe (registres, paquets, versions, attestations, plateformes, compilations, services), vérifiées avant chaque opération |
 | **Prouve** | `verify` dit, pour chaque paquet, ce qui était attendu et ce qui a été trouvé : chaque fichier face à son SHA-256, commandes, dépendances, confiance, et avec `--deep` le registre et l'attestation revérifiés ; `quarantine` empêche un paquet modifié de s'exécuter jusqu'à ce qu'on l'examine |
 | **Récupère** | `snapshot` note tout l'environnement (paquets, registres, épinglages, services actifs, machine) et `snapshot restore` le rétablit, ici ou sur une autre machine ; `rollback <paquet>` et `rollback --all` annulent un paquet ou une commande entière ; `clean` compte ce qui peut partir avant que rien ne parte |
-| **Explique** | `why` dit pourquoi un paquet est installé, ce qui en a besoin et ce que sa suppression casserait (`--tree`, `--reverse`) ; `--explain` décrit une installation, une mise à niveau ou une suppression étape par étape, avec la raison de chacune, avant que rien ne soit fait |
+| **Explique** | `why` dit pourquoi un paquet est installé, ce qui en a besoin et ce que sa suppression casserait (`--tree`, `--reverse`) ; `graph` dessine tout ce qui est installé, l'exporte (Graphviz, Mermaid, JSON) et dit ce qu'une mise à niveau change pour les autres ; `--explain` décrit une installation, une mise à niveau ou une suppression étape par étape, avec la raison de chacune, avant que rien ne soit fait |
 | **Sans root** | Tout vit dans `~/.ferro` |
 | **Parle JSON** | `--json` sur chaque commande ; `completions` pour bash, zsh, fish, elvish et PowerShell |
 | **A une interface** | `ui` : paquets installés et disponibles, mises à niveau et services, dans le terminal |
@@ -139,7 +139,7 @@ formule : [docs/formulas](docs/formulas/README.md).
 | Dossier | Contenu |
 |---|---|
 | [`crates/`](crates) | Le gestionnaire de paquets : 22 crates, une par responsabilité ([architecture](docs/architecture/README.md)) |
-| [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire |
+| [`registry/official/`](registry/official) | Les formules officielles, embarquées dans le binaire et publiées entre deux versions |
 | [`docs/`](docs/README.md) | Commandes, formules, architecture, sécurité, développement |
 | [`site/`](site) | Le site, écrit uniquement en Rust avec [Paquets](https://github.com/maxlestage/Paquets), et sa démo interactive ([egui](https://github.com/emilk/egui)) |
 

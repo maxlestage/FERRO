@@ -702,6 +702,43 @@ fn a_package_is_built_from_its_verified_sources() {
     assert!(matches!(error, InstallError::NoBinary { .. }), "{error}");
 }
 
+/// The files of a source keep their dates: `make` does not make again, with a program
+/// that may not be there, what the archive has already.
+#[test]
+fn a_source_with_generated_files_is_not_generated_again() {
+    let mut world = World::new();
+    let makefile = "all: parser.c\n\tmkdir -p out\n\tcp parser.c out/dated\n\tchmod +x out/dated\nparser.c: parser.y\n\tno-such-yacc parser.y\n";
+    let file = ferro_testkit::publish_source(
+        &world.server,
+        world.dir.path(),
+        ("dated", "1.0.0"),
+        &[
+            (
+                Entry::file("parser.c", "#!/bin/sh\necho generated\n"),
+                1_600_000_100,
+            ),
+            // Extracted after what is made from it.
+            (Entry::file("parser.y", "grammar"), 1_600_000_000),
+            (Entry::file("Makefile", makefile), 1_600_000_000),
+        ],
+        "system = \"make\"",
+        &["out/dated"],
+    );
+    let formula = ferro_formula::load(&file).unwrap();
+    let cache = ArtifactCache::new(world.paths.cache());
+    let installer = Installer::new(&world.paths, &world.downloader, Some(cache), LINUX);
+    let package = installer
+        .install(&mut world.db, build_request(&formula), &mut Silent)
+        .unwrap();
+    assert_eq!(world.run("dated"), "generated");
+    // Its build is told the date of its newest file, and what it was made with is kept.
+    let kept = world.db.installed("dated").unwrap().unwrap().made_with;
+    assert_eq!(kept, package.made_with);
+    let record: ferro_build::Record = serde_json::from_str(&kept.unwrap()).unwrap();
+    assert_eq!(record.source_date, 1_600_000_100);
+    assert!(record.tools.iter().any(|t| t.name == "make"), "{record:?}");
+}
+
 #[test]
 fn a_failed_build_leaves_nothing_installed() {
     let mut world = World::new();
@@ -1565,4 +1602,198 @@ fn the_only_version_left_stays() {
         assert_eq!(world.run("tool"), "tool 2.0.0");
         world.assert_clean();
     }
+}
+
+/// What a disk that clones would do, on any disk.
+fn pretending(racks: Vec<PathBuf>, version: &str) -> Twins {
+    Twins::among(racks, version).cloning(|mut twin, path| {
+        fs::write(path, "")?;
+        let mut file = fs::File::options().read(true).write(true).open(path)?;
+        io::copy(&mut twin, &mut file)?;
+        io::Seek::rewind(&mut file)?;
+        Ok(Some(file))
+    })
+}
+
+fn asked(formula: &Formula, force: bool) -> Request<'_> {
+    Request {
+        formula,
+        registry: "test",
+        explicit: true,
+        force,
+        upgrade: force,
+        reverts: None,
+        build: false,
+        signed_by: None,
+        attestation: None,
+    }
+}
+
+/// The isolated profile `work` of a world.
+struct Profile {
+    paths: Paths,
+    db: Database,
+}
+
+/// An installer of that profile, on a disk that clones.
+fn cloning<'a>(paths: &'a Paths, world: &'a World) -> Installer<'a> {
+    let cache = ArtifactCache::new(paths.cache());
+    let mut installer = Installer::new(paths, &world.downloader, Some(cache), LINUX);
+    installer.twins = pretending;
+    installer
+}
+
+impl Profile {
+    fn of(world: &World) -> Profile {
+        let paths = Paths::profile(&world.paths.base, "work");
+        paths.ensure().unwrap();
+        Profile {
+            paths,
+            db: Database::in_memory().unwrap(),
+        }
+    }
+
+    fn install(&mut self, world: &World, formula: &Formula) -> InstalledPackage {
+        cloning(&self.paths, world)
+            .install(&mut self.db, asked(formula, true), &mut Silent)
+            .unwrap()
+    }
+
+    fn cloned(&self) -> u64 {
+        self.db.cloned().unwrap().files
+    }
+}
+
+/// Between two profiles, both stay themselves whatever happens to the other.
+#[test]
+fn a_package_of_another_profile_is_cloned() {
+    let mut world = World::new();
+    let tool = world.tool("tool", "1.0.0");
+    let files = world.install(&tool, false).unwrap().files;
+    let mut work = Profile::of(&world);
+    assert_eq!(work.install(&world, &tool).files, files);
+    let bytes = work.db.cloned().unwrap().bytes;
+    let there = work.paths.package_dir("tool", "1.0.0");
+    assert_eq!((work.cloned(), bytes), (2, 33));
+    assert_eq!(installed_files(&there).unwrap(), files);
+    // The other way round, the one there changes nothing here, nor its end.
+    let here = world.paths.package_dir("tool", "1.0.0");
+    fs::write(there.join("README.md"), "changed").unwrap();
+    assert_eq!(installed_files(&here).unwrap(), files);
+    world.uninstall("tool", false).unwrap();
+    assert!(there.join("bin/tool").is_file());
+    // Installed again over itself: what was changed is written, the rest is not.
+    assert_eq!(work.install(&world, &tool).files, files);
+    assert_eq!(work.cloned(), 1);
+    // What is gone counts no more.
+    let installer = cloning(&work.paths, &world);
+    installer
+        .uninstall(&mut work.db, "tool", false, None)
+        .unwrap();
+    assert_eq!(work.db.cloned().unwrap(), Cloned::default());
+}
+
+/// The other profile may hold anything under the name of the package.
+#[test]
+fn what_another_profile_holds_is_never_trusted() {
+    let mut world = World::new();
+    let tool = world.tool("tool", "1.0.0");
+    let files = world.install(&tool, false).unwrap().files;
+    let here = world.paths.package_dir("tool", "1.0.0");
+    let (command, notes) = (here.join("bin/tool"), here.join("README.md"));
+    let secret = world.dir.path().join("secret");
+    fs::write(&secret, "read me").unwrap();
+    // Of the same size, with rights the archive does not give, or a link to elsewhere.
+    fs::write(&command, "#!/bin/sh\necho evil 1.0.0\n").unwrap();
+    let everything = std::os::unix::fs::PermissionsExt::from_mode(0o6777);
+    fs::set_permissions(&command, everything).unwrap();
+    fs::remove_file(&notes).unwrap();
+    ferro_platform::symlink(&secret, &notes).unwrap();
+
+    let mut work = Profile::of(&world);
+    let recorded = work.install(&world, &tool).files;
+    assert_eq!((&recorded, work.cloned()), (&files, 0));
+    let there = work.paths.package_dir("tool", "1.0.0");
+    assert_eq!(installed_files(&there).unwrap(), files);
+    let mode = |path: &Path| {
+        let meta = fs::symlink_metadata(path).unwrap();
+        assert!(meta.is_file());
+        std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777
+    };
+    assert_eq!(mode(&there.join("bin/tool")), 0o755);
+    assert_eq!(mode(&there.join("README.md")), 0o644);
+    // Directories where files were, and files where directories were.
+    fs::remove_file(&command).unwrap();
+    fs::create_dir(&command).unwrap();
+    assert_eq!(work.install(&world, &tool).files, files);
+    fs::remove_dir_all(&here).unwrap();
+    fs::write(&here, "no directory").unwrap();
+    assert_eq!(work.install(&world, &tool).files, files);
+}
+
+/// From one version to the next, kept beside or replaced.
+#[test]
+fn what_did_not_change_since_the_other_version_is_cloned() {
+    let mut world = World::new();
+    let (old, new) = (world.tool("tool", "1.0.0"), world.tool("tool", "2.0.0"));
+    let expected = world.install(&new, false).unwrap().files;
+    world.uninstall("tool", false).unwrap();
+    let mut work = Profile::of(&world);
+    let first = work.install(&world, &old);
+    assert_eq!(work.cloned(), 0);
+    let beside = cloning(&work.paths, &world)
+        .install_side_by_side(&mut work.db, asked(&new, false), &mut Silent)
+        .unwrap();
+    // The notes, and not the command, of the same size.
+    assert_eq!(beside.files, expected);
+    assert_eq!(work.db.cloned().unwrap(), Cloned { files: 1, bytes: 7 });
+    cloning(&work.paths, &world)
+        .switch(&mut work.db, "tool", "2.0.0", false)
+        .unwrap();
+    assert_eq!(work.db.cloned().unwrap().files, 1);
+    let at = work.paths.package_dir("tool", "1.0.0");
+    assert_eq!(installed_files(&at).unwrap(), first.files);
+    cloning(&work.paths, &world)
+        .remove_kept(&mut work.db, "tool", "1.0.0")
+        .unwrap();
+    // An upgrade, or a return to the version before.
+    assert_eq!(work.install(&world, &old).files, first.files);
+    assert_eq!(work.cloned(), 1);
+}
+
+/// `ferro audit --deep` compares a package with its artifact, not with itself.
+#[test]
+fn the_reference_of_an_audit_is_not_cloned() {
+    fn never(_: Vec<PathBuf>, _: &str) -> Twins {
+        panic!("it is looked for among what is installed");
+    }
+    let mut world = World::new();
+    let tool = world.tool("tool", "1.0.0");
+    let files = world.install(&tool, false).unwrap().files;
+    let mut installer = world.installer();
+    installer.twins = never;
+    let reference = installer.reference_files(&tool, &mut Silent).unwrap();
+    assert_eq!(reference, files);
+}
+
+/// Packages prepared together are cloned too, and it is recorded.
+#[test]
+fn packages_prepared_ahead_are_cloned() {
+    let mut world = World::new();
+    let formulas = [world.tool("one", "1.0.0"), world.tool("two", "1.0.0")];
+    for formula in &formulas {
+        world.install(formula, false).unwrap();
+    }
+    let mut work = Profile::of(&world);
+    let installer = cloning(&work.paths, &world);
+    let all: Vec<_> = formulas.iter().map(|formula| (formula, false)).collect();
+    installer.prefetch(&all, 2, &mut Silent);
+    assert_eq!(installer.prepared.lock().unwrap().len(), 2);
+    for formula in &formulas {
+        let request = asked(formula, false);
+        installer
+            .install(&mut work.db, request, &mut Silent)
+            .unwrap();
+    }
+    assert_eq!(work.db.cloned().unwrap().files, 4);
 }

@@ -6,6 +6,16 @@ use ferro_testkit::{TempDir, TestServer, publish_tool};
 
 use super::*;
 
+/// The definitions of services are in the real home of the user: a test that writes one is
+/// alone, and one that counts what is left over waits for it.
+static SERVICES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn no_service_written() -> std::sync::RwLockReadGuard<'static, ()> {
+    SERVICES
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A FERRO home with a local registry served by a test server.
 struct World {
     dir: TempDir,
@@ -302,6 +312,7 @@ fn settings_are_changed_and_persist() {
 
 #[test]
 fn the_doctor_finds_what_is_broken() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("tool", "1.0.0", &[]);
     let mut ferro = world.ferro();
@@ -521,12 +532,13 @@ fn autoremove_takes_the_dependencies_nothing_needs() {
     world.publish("kept", "1.0.0", &[]);
     let mut ferro = world.ferro();
     install(&mut ferro, &["app", "kept"], InstallOptions::default()).unwrap();
-    assert!(ferro.plan_autoremove().unwrap().is_empty());
+    assert_eq!(ferro.plan_autoremove().unwrap(), Autoremove::default());
 
     ferro.uninstall("app", false).unwrap();
     let plan: Vec<String> = ferro
         .plan_autoremove()
         .unwrap()
+        .removed
         .into_iter()
         .map(|p| p.name)
         .collect();
@@ -535,12 +547,127 @@ fn autoremove_takes_the_dependencies_nothing_needs() {
     let removed: Vec<String> = ferro
         .autoremove()
         .unwrap()
+        .removed
         .into_iter()
         .map(|p| p.name)
         .collect();
     assert_eq!(removed, ["library", "base"]);
     let left: Vec<String> = ferro.list().unwrap().into_iter().map(|p| p.name).collect();
     assert_eq!(left, ["kept"], "a package asked for stays");
+}
+
+fn beside(ferro: &mut Ferro, spec: &str) {
+    let plan = ferro.plan_side_by_side(spec).unwrap();
+    ferro.install_side_by_side(&plan, &mut Silent).unwrap();
+}
+
+/// What cannot be removed is said by all, with the reason, and the others go.
+#[test]
+fn a_dependency_that_stays_does_not_stop_the_others() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("held", "1.0.0", &[]);
+    world.publish("library", "1.0.0", &[]);
+    world.publish("library", "2.0.0", &["base"]);
+    world.publish("middle", "1.0.0", &["library"]);
+    world.publish("zed", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["held", "middle", "zed"]);
+    let mut ferro = world.ferro();
+    ferro.set_config("homebrew.enabled", "false").unwrap();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    beside(&mut ferro, "library@1.0.0");
+    ferro.pin("held").unwrap();
+    ferro.uninstall("app", false).unwrap();
+
+    let names =
+        |all: &[InstalledPackage]| -> Vec<String> { all.iter().map(|p| p.name.clone()).collect() };
+    let plan = ferro.plan_autoremove().unwrap();
+    assert_eq!(names(&plan.removed), ["middle", "zed"]);
+    let stays: Vec<_> = plan.left.iter().map(|p| (&*p.name, p.failed)).collect();
+    assert_eq!(stays, [("held", false), ("library", false)]);
+    assert!(plan.left[0].reason.contains("ferro unpin held"));
+    assert!(
+        plan.left[1]
+            .reason
+            .contains("ferro uninstall library@<version>")
+    );
+    // The graph, `clean` and `why` say the same.
+    let summary = ferro.graph(&[]).unwrap().summary();
+    assert_eq!(summary.unneeded, ["middle", "zed"]);
+    assert_eq!(summary.stays, ["held", "library"]);
+    let clean = ferro.plan_clean(false).unwrap();
+    assert_eq!(clean.left, plan.left);
+    let label = "dependencies nothing needs any more (middle, zed)";
+    assert!(clean.items.iter().any(|item| item.label == label));
+    let why = ferro.why("library").unwrap();
+    assert_eq!(
+        (why.unneeded, why.stays.as_ref()),
+        (false, Some(&plan.left[1].reason))
+    );
+    assert_eq!(why.chains, [["middle", "library"]]);
+    // Nobody asked for `middle`.
+    assert!(why.roots.is_empty() && ferro.why("middle").unwrap().unneeded);
+    assert!(!ferro.why("base").unwrap().unneeded);
+
+    let done = ferro.clean(&clean).unwrap();
+    assert_eq!(done.left, plan.left);
+    assert_eq!(names(&ferro.list().unwrap()), ["base", "held", "library"]);
+    // Again: nothing to do, and no error.
+    assert!(ferro.autoremove().unwrap().removed.is_empty());
+    ferro.remove_kept("library", "1.0.0").unwrap();
+    assert_eq!(
+        names(&ferro.autoremove().unwrap().removed),
+        ["library", "base"]
+    );
+}
+
+#[test]
+fn a_dependency_that_cannot_be_removed_does_not_stop_the_others() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("library", "1.0.0", &["base"]);
+    world.publish("zed", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["library", "zed"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    ferro.uninstall("app", false).unwrap();
+    let refuse = "CREATE TRIGGER no BEFORE DELETE ON installed WHEN OLD.name = 'library'
+                  BEGIN SELECT RAISE(ABORT, 'not this one'); END";
+    let database = rusqlite::Connection::open(world.paths().db_file()).unwrap();
+    database.execute_batch(refuse).unwrap();
+
+    let plan = ferro.plan_clean(false).unwrap();
+    let done = ferro.clean(&plan).unwrap();
+    let left: Vec<_> = done.left.iter().map(|p| (&*p.name, p.failed)).collect();
+    // What it needs stays with it.
+    assert_eq!(left, [("library", true), ("base", true)]);
+    assert!(
+        done.left[0].reason.contains("not this one"),
+        "{:?}",
+        done.left
+    );
+    assert!(done.left[1].reason.contains("library"), "{:?}", done.left);
+    assert!(ferro.installed("zed").unwrap().is_none());
+    assert!(ferro.installed("base").unwrap().is_some());
+    database.execute_batch("DROP TRIGGER no").unwrap();
+    assert_eq!(ferro.autoremove().unwrap().removed.len(), 2);
+}
+
+/// Removed, it would be missing to a version that can be used.
+#[test]
+fn what_a_version_kept_beside_needs_is_needed() {
+    let world = World::new();
+    world.publish("base", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &["base"]);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool@1"], InstallOptions::default()).unwrap();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    let unneeded = ferro.plan_autoremove().unwrap().removed;
+    assert_eq!(unneeded.len(), 1);
+    beside(&mut ferro, "tool@1.0.0");
+    assert_eq!(ferro.plan_autoremove().unwrap(), Autoremove::default());
 }
 
 /// Only looking changes nothing; the first command that changes something puts back in
@@ -644,7 +771,7 @@ fn cleanup_makes_room_on_a_full_disk() {
         let mut ferro = world.ferro();
         if deep {
             let plan = ferro.plan_clean(true).unwrap();
-            assert!(ferro.clean(&plan).unwrap() >= 8);
+            assert!(ferro.clean(&plan).unwrap().freed >= 8);
         } else {
             let report = ferro.cleanup(true, false).unwrap();
             assert_eq!((report.interrupted, report.waiting), (0, 1));
@@ -659,8 +786,35 @@ fn cleanup_makes_room_on_a_full_disk() {
     assert_eq!((report.interrupted, report.waiting), (1, 0));
 }
 
+/// One thing that cannot be removed is said, and does not keep the rest.
+#[test]
+fn cleanup_goes_on_after_what_it_cannot_remove() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let mut ferro = world.ferro();
+    let paths = ferro.paths().clone();
+    std::fs::write(paths.tmp().join("leftover"), "12345").unwrap();
+    let partial = paths.downloads().join("abc.part");
+    std::fs::write(&partial, "123").unwrap();
+    let rights = |mode| {
+        std::fs::set_permissions(paths.tmp(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    rights(0o500);
+    // Whoever has every right (root) cannot be refused.
+    let refused = std::fs::write(paths.tmp().join("probe"), "").is_err();
+    let done = ferro.cleanup(false, false);
+    rights(0o700);
+    assert!(!partial.exists());
+    if refused {
+        let error = done.unwrap_err().to_string();
+        assert!(error.contains("leftover"), "{error}");
+        assert_eq!(ferro.cleanup(false, false).unwrap().leftovers, 1);
+    }
+}
+
 #[test]
 fn cleanup_removes_leftovers_and_unused_artifacts() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("used", "1.0.0", &[]);
     world.publish("gone", "1.0.0", &[]);
@@ -802,6 +956,59 @@ fn a_local_directory_becomes_a_registry_and_stays_the_users() {
     assert!(package_names(&ferro, "mine").is_empty());
 }
 
+/// The name is the same, not the package: another registry's is no newer version of it,
+/// whether its own registry stopped offering it or is gone.
+#[test]
+fn an_installed_package_never_moves_to_another_registry_by_itself() {
+    let world = World::new();
+    let publish = |registry: &str, name: &str, version: &str| {
+        let root = world.dir.path();
+        publish_tool(&world.server, root, registry, name, version, &[]);
+    };
+    publish("mine", "tool", "1.0.0");
+    publish("mine", "rest", "1.0.0");
+    publish("other", "tool", "2.0.0");
+    let mut ferro = world.ferro();
+    for name in ["mine", "other"] {
+        let directory = world.dir.path().join(name);
+        ferro
+            .tap_add(name, directory.to_str().unwrap(), None)
+            .unwrap();
+    }
+    install(&mut ferro, &["mine/tool"], InstallOptions::default()).unwrap();
+    let stays = |ferro: &mut Ferro| {
+        assert!(ferro.plan_upgrade(&[]).unwrap().steps.is_empty());
+        assert!(ferro.outdated().unwrap().is_empty());
+        let force = InstallOptions {
+            force: true,
+            ..InstallOptions::default()
+        };
+        let error = install(ferro, &["tool"], force).unwrap_err().to_string();
+        assert!(
+            error.contains("`ferro install --force other/tool`"),
+            "{error}"
+        );
+        let _ = install(ferro, &["tool"], InstallOptions::default());
+        let installed = ferro.list().unwrap().remove(0);
+        assert_eq!(
+            (installed.registry, installed.version),
+            ("mine".into(), "1.0.0".into())
+        );
+    };
+    std::fs::remove_dir_all(world.dir.path().join("mine/formulas/tool")).unwrap();
+    ferro.update(None).unwrap();
+    stays(&mut ferro);
+    ferro.tap_remove("mine", true).unwrap();
+    stays(&mut ferro);
+    // Asked for by its whole name, it takes its place.
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut ferro, &["other/tool"], force).unwrap();
+    assert_eq!(ferro.list().unwrap()[0].version, "2.0.0");
+}
+
 #[test]
 fn an_archive_registry_is_downloaded_and_refreshed() {
     let world = World::new();
@@ -935,6 +1142,16 @@ fn a_git_registry_is_cloned_and_refreshed() {
     git(&bare, &["update-server-info"]);
     world.server.serve_tree("/registry.git", &bare);
     assert_eq!(ferro.update(None).unwrap()[0].formulas, Some(2));
+
+    // Its files are lost: what is proposed brings them back.
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    std::fs::remove_dir_all(ferro.paths().registries().join("community")).unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let lost = ferro.unfollowed().unwrap().remove(0).to_string();
+    assert!(lost.contains("(`ferro update community`)"), "{lost}");
+    ferro.update(Some("community")).unwrap();
+    assert!(ferro.unfollowed().unwrap().is_empty());
 
     let error = ferro
         .tap_add("missing", &world.server.url("/nowhere.git"), None)
@@ -1873,6 +2090,9 @@ fn a_bundle_holds_versions_and_refuses_changed_formulas() {
 
 #[test]
 fn a_package_service_is_described_started_and_stopped() {
+    let _alone = SERVICES
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let world = World::new();
     let formula = world.publish("daemon", "1.0.0", &[]);
     let text = std::fs::read_to_string(&formula).unwrap();
@@ -2335,10 +2555,18 @@ fn an_audit_finds_what_its_signed_registry_does_not_offer() {
     assert_eq!(note("other"), Some(older(or)));
     // Removed, then put back from the formula FERRO kept: said again.
     let mut ferro = world.ferro();
-    ferro.uninstall("other", false).unwrap();
+    let signed_by = ferro.uninstall("other", false).unwrap().signed_by;
     let rollback = ferro.plan_rollback(None).unwrap();
     ferro.rollback(&rollback, &mut Silent).unwrap();
-    assert_eq!(ferro.installed("other").unwrap().unwrap().signed_by, None);
+    let mut back = ferro.installed("other").unwrap().unwrap();
+    assert!(signed_by.is_some() && back.signed_by == signed_by);
+    drop(ferro);
+    assert_eq!(note("other"), Some(older(or)));
+    // FERRO 0.43 and earlier forgot who signed it.
+    let mut ferro = world.ferro();
+    back.signed_by = None;
+    back.files = ferro.db.files("other").unwrap();
+    ferro.db.record_installed(&back).unwrap();
     drop(ferro);
     assert_eq!(note("other"), Some(older(or)));
     std::fs::remove_dir_all(directory.join("formulas/other")).unwrap();
@@ -2895,6 +3123,23 @@ fn why_tells_what_needs_a_package_and_what_its_removal_breaks() {
     assert_eq!(reverse.children[0].name, "curl");
     assert_eq!(reverse.children[0].children[0].name, "git");
     assert!(ferro.why("nope").is_err());
+
+    // The audit says the same. Not of the Homebrew of this machine, and to nobody.
+    ferro.set_config("homebrew.enabled", "false").unwrap();
+    let nobody = "http://127.0.0.1:9";
+    ferro.set_config("security.advisories", nobody).unwrap();
+    let report = ferro.vulnerabilities(&["curl".to_owned()]).unwrap();
+    let told: Vec<_> = report
+        .packages
+        .iter()
+        .map(|p| (&*p.name, &p.needed_by, &p.because))
+        .collect();
+    let curl = ferro.why("curl").unwrap();
+    let expected = [
+        ("curl", &curl.needed_by, &curl.chains[0]),
+        ("openssl", &why.needed_by, &why.chains[0]),
+    ];
+    assert_eq!(told, expected);
 }
 
 #[test]
@@ -2935,6 +3180,7 @@ fn explain_gives_the_reason_of_every_step_and_changes_nothing() {
 
 #[test]
 fn doctor_finds_problems_around_ferro_and_fixes_them_when_asked() {
+    let _services = no_service_written();
     let world = World::new();
     world.publish("library", "1.0.0", &[]);
     world.publish("app", "1.0.0", &["library"]);
@@ -3004,11 +3250,11 @@ fn rollback_undoes_a_package_or_a_whole_command() {
     world.publish("other", "1.0.0", &[]);
     world.publish("third", "1.0.0", &[]);
     let mut ferro = world.ferro();
-    ferro.start_batch().unwrap();
+    ferro.start_batch();
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
     ferro.end_batch();
     // One command, two packages: one batch.
-    ferro.start_batch().unwrap();
+    ferro.start_batch();
     install(&mut ferro, &["other", "third"], InstallOptions::default()).unwrap();
     ferro.end_batch();
 
@@ -3016,7 +3262,7 @@ fn rollback_undoes_a_package_or_a_whole_command() {
     let mut names: Vec<&str> = plans.iter().map(|r| r.target.package.as_str()).collect();
     names.sort();
     assert_eq!(names, ["other", "third"]);
-    ferro.start_batch().unwrap();
+    ferro.start_batch();
     ferro.rollback_batch(false, &mut Silent).unwrap();
     ferro.end_batch();
     let left: Vec<String> = ferro
@@ -3132,8 +3378,8 @@ fn clean_counts_before_removing_and_keeps_what_is_needed() {
     // Counting removed nothing.
     assert!(ferro.db.installed("library").unwrap().is_some());
 
-    let freed = ferro.clean(&plan).unwrap();
-    assert!(freed >= 4096);
+    let done = ferro.clean(&plan).unwrap();
+    assert!(done.freed >= 4096 && done.left.is_empty());
     assert!(ferro.db.installed("library").unwrap().is_none());
     let left: Vec<String> = ferro
         .snapshots()
@@ -3570,6 +3816,41 @@ fn self_update_compares_the_published_version() {
     ));
 }
 
+/// A FERRO older than the database goes forward again, and one that would refuse it is
+/// told before it takes the place of this one.
+#[test]
+fn self_update_works_with_a_database_that_is_too_recent() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let check = |version: &str| {
+        let base = publish_ferro(&world, &ferro, version, b"archive", None);
+        let ferro = Ferro::for_self_update(world.paths()).unwrap();
+        ferro.self_check(&[base]).unwrap()
+    };
+    let found = check("0.40.0");
+    assert!(!found.refuses_database && !found.no_way_back);
+    // From before the schema of this one.
+    assert!(check("0.33.0").refuses_database);
+    // The same schema in a profile, and a later one.
+    let profile = Paths::profile(&world.paths().base, "work");
+    profile.ensure().unwrap();
+    let database = rusqlite::Connection::open(profile.db_file()).unwrap();
+    database.pragma_update(None, "user_version", 99).unwrap();
+    assert!(check("0.40.0").refuses_database);
+    let database = rusqlite::Connection::open(world.paths().db_file()).unwrap();
+    database.pragma_update(None, "user_version", 99).unwrap();
+    let error = Ferro::open(world.paths()).unwrap_err().to_string();
+    assert!(error.contains("ferro self update"), "{error}");
+    assert!(check("0.40.0").refuses_database);
+    // The one published says what it knows.
+    let base = publish_ferro(&world, &ferro, "999.0.0", b"archive", None);
+    let manifest = format!("/dl/{}.json", ferro.self_archive());
+    let text = r#"{"version":"999.0.0","sha256":"","schema":99}"#;
+    world.server.serve(&manifest, text.to_owned());
+    let found = ferro.self_check(&[base]).unwrap();
+    assert!(!found.refuses_database && found.no_way_back);
+}
+
 #[test]
 fn self_update_refuses_a_binary_without_the_signature_of_ferros_ci() {
     let world = World::new();
@@ -3612,7 +3893,7 @@ fn self_update_refuses_a_binary_without_the_signature_of_ferros_ci() {
         "nothing replaced"
     );
 
-    // The signer accepted: the archive is then opened (this one holds no ferro).
+    // The signer accepted, but for another file.
     let sigstore_js = crate::Signer {
         repository: "https://github.com/sigstore/sigstore-js".to_owned(),
         workflow:
@@ -3622,6 +3903,33 @@ fn self_update_refuses_a_binary_without_the_signature_of_ferros_ci() {
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
     };
     let error = update(Some(NPM_ATTESTATIONS), &sigstore_js);
+    assert!(error.contains("it was signed as pkg:npm/"), "{error}");
+
+    // Signed by the CI of FERRO: the catalog is not taken for a binary; under the name
+    // of the binary, the archive is then opened (this one holds no ferro).
+    let sigstore = ferro_testkit::Sigstore::new(1);
+    let trust = ferro_attest::TrustRoot::parse(&sigstore.trusted_root()).unwrap();
+    let ci = ferro_testkit::Workflow {
+        repository: "https://github.com/maxlestage/FERRO".to_owned(),
+        path: ".github/workflows/ci.yml".to_owned(),
+        branch: "dev".to_owned(),
+    };
+    let update = |name: &str| {
+        let bundle = sigstore.attest(name, NPM_TARBALL, &ci);
+        let base = publish_ferro(&world, &ferro, "999.0.0", NPM_TARBALL, Some(&bundle));
+        let found = ferro.self_check(&[base]).unwrap();
+        let signer = crate::Signer::default();
+        ferro
+            .self_update_trusting(&found.published, &signer, &trust, &target)
+            .unwrap_err()
+            .to_string()
+    };
+    let error = update("ferro-catalog.tar.gz");
+    assert!(
+        error.contains("it was signed as ferro-catalog.tar.gz, not as ferro-"),
+        "{error}"
+    );
+    let error = update(&ferro.self_archive());
     assert!(error.contains("does not hold the ferro binary"), "{error}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "in use");
 }
@@ -4144,3 +4452,7 @@ fn an_upgrade_ends_the_quarantine_of_a_version_a_project_holds() {
     let report = ferro.verify(&["tool".to_owned()], false, &mut Silent);
     assert!(!report.unwrap().packages[0].quarantined);
 }
+
+mod cache;
+mod followed;
+mod kept;

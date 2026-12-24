@@ -5,8 +5,9 @@ use std::io::{IsTerminal, Write};
 
 use ferro_config::{Color, Config};
 use ferro_core::{
-    CacheEntry, Check, Cleanup, Info, Outdated, Plan, Progress, Rollback, RollbackAction,
-    SearchResult, SignatureStatus, Status, Step, TapInfo, TapUpdate, Verified,
+    Attestation, Autoremove, CacheEntry, Check, Cleanup, Info, Left, Official, Outdated, Plan,
+    Progress, Rollback, RollbackAction, SearchResult, SignatureStatus, Status, Step, TapInfo,
+    TapUpdate, Unfollowed, Verified,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -198,6 +199,11 @@ impl Output {
         self.note(&format!("{} {name:<12} {detail}", self.paint(GREEN, "✓")));
     }
 
+    /// `✓ what holds`, in a report.
+    pub fn passed(&self, text: &str) {
+        self.line(&format!("{} {text}", self.paint(GREEN, "✓")));
+    }
+
     /// `✗ what went wrong`, on the standard output (a report, not an error of FERRO).
     pub fn failed(&self, text: &str) {
         self.line(&format!("{} {text}", self.paint(RED, "✗")));
@@ -208,10 +214,22 @@ impl Output {
         self.note(&self.paint(BOLD, &format!("{count} {noun} {verb}.")));
     }
 
+    /// A dependency the user asks for: it stays, whatever needs it.
+    pub fn now_asked(&self, name: &str) {
+        self.note(&format!(
+            "  {name} was there as a dependency: it now counts as asked for"
+        ));
+    }
+
     /// What an installation will do.
     pub fn plan(&self, plan: &Plan, dry_run: bool) {
         for (name, version) in &plan.already_installed {
             self.note(&format!("  {name} {version} is already installed"));
+        }
+        for name in &plan.now_asked {
+            self.note(&format!(
+                "  {name} is there as a dependency: it will count as asked for"
+            ));
         }
         for (name, version) in &plan.held {
             self.note(&format!("  {name} is pinned at {version}: left alone"));
@@ -233,9 +251,10 @@ impl Output {
         if !plan.missing_dependencies.is_empty() && !self.json {
             // Never silent: the packages will be installed without what they need.
             complain!(
-                "{} installed without these dependencies, which are missing: {}",
+                "{} installed without these dependencies, which are missing: {} (`ferro install {}`)",
                 self.paint(YELLOW, "warning:"),
-                plan.missing_dependencies.join(", ")
+                plan.missing_dependencies.join(", "),
+                plan.missing_dependencies.join(" ")
             );
         }
         if dry_run {
@@ -314,7 +333,7 @@ impl Output {
             self.done(&package.name, &detail);
         }
         if upgraded.is_empty() {
-            self.note("Everything is up to date.");
+            self.note(up_to_date(&plan.unfollowed));
         } else {
             self.summary(upgraded.len(), "upgraded");
         }
@@ -343,7 +362,14 @@ impl Output {
         }
     }
 
-    pub fn outdated(&self, outdated: &[Outdated]) {
+    /// The packages that get no newer version any more.
+    pub fn unfollowed(&self, unfollowed: &[Unfollowed]) {
+        for line in Unfollowed::lines(unfollowed) {
+            self.warning(&line);
+        }
+    }
+
+    pub fn outdated(&self, outdated: &[Outdated], unfollowed: &[Unfollowed]) {
         for package in outdated {
             let mut line = format!(
                 "{:<14} {} → {}",
@@ -358,8 +384,9 @@ impl Output {
             self.line(&line);
         }
         if outdated.is_empty() {
-            self.hint("Everything is up to date.");
+            self.hint(up_to_date(unfollowed));
         }
+        self.unfollowed(unfollowed);
     }
 
     pub fn pins(&self, pins: &[(String, String, i64)]) {
@@ -374,7 +401,8 @@ impl Output {
         }
     }
 
-    pub fn autoremoved(&self, removed: &[InstalledPackage], dry_run: bool) {
+    pub fn autoremoved(&self, done: &Autoremove, dry_run: bool) {
+        let removed = &done.removed;
         for package in removed {
             if dry_run {
                 self.line(&format!("  {} {}", package.name, package.version));
@@ -382,12 +410,22 @@ impl Output {
                 self.done(&package.name, &format!("{} removed", package.version));
             }
         }
+        self.left(&done.left);
         match (removed.len(), dry_run) {
+            (0, _) if !done.left.is_empty() => self.note("No package can be removed."),
             (0, _) => self.note("No unused dependency."),
             (n, true) => self.note(&format!(
                 "Dry run: {n} package(s) would be removed, nothing was changed."
             )),
             (n, false) => self.summary(n, "removed"),
+        }
+    }
+
+    /// The dependencies nothing needs any more that stay.
+    pub fn left(&self, left: &[Left]) {
+        for package in left {
+            let Left { name, version, .. } = package;
+            self.line(&format!("  {name} {version} stays: {}", package.reason));
         }
     }
 
@@ -439,6 +477,16 @@ impl Output {
         self.line(&format!("in {}", path.display()));
         if !enabled {
             self.line("The cache is disabled (`ferro config set cache.enabled true`).");
+        }
+    }
+
+    pub fn cloned(&self, files: u64, bytes: u64) {
+        if files > 0 {
+            self.line(&format!(
+                "{files} file(s) of the installed packages, {}, were cloned when they were \
+                 installed: already on the disk, they took no more room.",
+                size(bytes)
+            ));
         }
     }
 
@@ -505,6 +553,28 @@ impl Output {
         row("Kind:", tap.kind.as_str().to_owned());
         row("Source:", tap.source.clone());
         row("Formulas:", info.formulas.to_string());
+        if let Some(official) = &info.official {
+            if let (Some(created), Some(expires)) = (&official.created, &official.expires) {
+                row(
+                    "Published:",
+                    format!("{created} (for new downloads until {expires})"),
+                );
+            }
+            let refreshed = match official.refreshed {
+                true => "by `ferro update`",
+                false => {
+                    "with ferro itself (`ferro config set registry.official published`: by `ferro update`)"
+                }
+            };
+            row("Refreshed:", refreshed.to_owned());
+            for formula in &official.unreadable {
+                let used = match &formula.used {
+                    Some(version) => format!("{version} is used"),
+                    None => "not available".to_owned(),
+                };
+                row("Needs newer:", format!("{} ({used})", formula.package));
+            }
+        }
         if tap.kind != ferro_model::TapKind::Embedded {
             row(
                 "Policy:",
@@ -558,7 +628,17 @@ impl Output {
             None if tap.kind != ferro_model::TapKind::Embedded => {
                 row("Signature:", "none (added without --key)".to_owned())
             }
-            None => row("Signature:", "part of the ferro binary".to_owned()),
+            None => {
+                let published = info.official.as_ref().is_some_and(|o| o.published);
+                row(
+                    "Signature:",
+                    match published {
+                        true => "by FERRO's CI, checked when it was downloaded (`ferro tap verify official`: now)",
+                        false => "part of the ferro binary",
+                    }
+                    .to_owned(),
+                );
+            }
         }
         if tap.added_at > 0 {
             row("Added:", format_timestamp(tap.added_at));
@@ -747,16 +827,39 @@ impl Output {
         }
     }
 
+    pub fn official_verified(&self, official: &Official, attestation: Option<&Attestation>) {
+        match (attestation, official.version, &official.created) {
+            (Some(attestation), Some(version), Some(created)) => self.done(
+                "official",
+                &format!("catalog {version} of {created}, built and signed by {attestation}"),
+            ),
+            _ => self.done(
+                "official",
+                "the catalog embedded in ferro is used: it is part of the binary, and signed with it",
+            ),
+        }
+    }
+
     pub fn updated(&self, report: &[TapUpdate]) {
         for tap in report {
             match (&tap.formulas, &tap.error) {
-                (Some(count), _) => self.done(&tap.name, &format!("{count} formula(s)")),
+                (Some(count), _) => {
+                    let of = tap
+                        .created
+                        .as_ref()
+                        .map(|day| format!(", published on {day}"));
+                    let of = of.unwrap_or_default();
+                    self.done(&tap.name, &format!("{count} formula(s){of}"));
+                }
                 (None, Some(error)) => self.line(&format!(
                     "{} {:<12} {error}",
                     self.paint(RED, "✗"),
                     tap.name
                 )),
                 (None, None) => {}
+            }
+            for note in &tap.notes {
+                self.note(&format!("  {note}"));
             }
         }
         if report.is_empty() {
@@ -1123,10 +1226,26 @@ impl Output {
         self.paint(BOLD, text)
     }
 
+    /// How severe a vulnerability is, in a column.
+    pub fn severity(&self, severity: Option<ferro_core::Severity>) -> String {
+        use ferro_core::Severity;
+        let word = severity.map_or("not rated", Severity::as_str);
+        let style = match severity {
+            Some(Severity::Critical | Severity::High) => RED,
+            Some(Severity::Medium) => YELLOW,
+            _ => DIM,
+        };
+        self.paint(style, &format!("{word:<9}"))
+    }
+
     /// What `ferro clean` would remove.
     pub fn clean_plan(&self, plan: &ferro_core::CleanPlan) {
         if plan.is_empty() {
-            self.line("Nothing to clean: FERRO holds nothing it does not need.");
+            self.line(match plan.left.is_empty() {
+                true => "Nothing to clean: FERRO holds nothing it does not need.",
+                false => "Nothing can be cleaned.",
+            });
+            self.left(&plan.left);
             return;
         }
         self.line(&self.paint(BOLD, "FERRO clean"));
@@ -1139,6 +1258,7 @@ impl Output {
             ));
         }
         self.line(&self.paint(BOLD, &format!("  {:>10}  can be freed", size(plan.total()))));
+        self.left(&plan.left);
     }
 
     /// `ferro why`.
@@ -1176,6 +1296,14 @@ impl Output {
         }
         if !why.roots.is_empty() {
             row("Asked for:", why.roots.join(", "));
+        } else if !why.explicit {
+            let mut text = "nothing that needs it".to_owned();
+            if why.unneeded {
+                text.push_str(" any more: `ferro autoremove` removes it");
+            } else if let Some(reason) = &why.stays {
+                text.push_str(&format!(" any more; it stays: {reason}"));
+            }
+            row("Asked for:", text);
         }
         row(
             "Needs:",
@@ -1201,43 +1329,64 @@ impl Output {
 
     /// `ferro why --tree` and `--reverse`.
     pub fn tree(&self, tree: &ferro_core::Tree) {
-        fn walk(output: &Output, tree: &ferro_core::Tree, prefix: &str, last: bool, root: bool) {
+        for line in self.lines(tree, "", "") {
+            self.line(&line);
+        }
+        if tree.children.is_empty() {
+            self.line(&self.paint(DIM, "(nothing)"));
+        }
+    }
+
+    /// The lines of a tree; `note`: what is said beside its root.
+    pub fn drawn(&self, tree: &ferro_core::Tree, note: &str) -> Vec<String> {
+        self.lines(tree, note, " (not installed)")
+    }
+
+    fn lines(&self, tree: &ferro_core::Tree, note: &str, missing: &str) -> Vec<String> {
+        fn walk(
+            lines: &mut Vec<String>,
+            tree: &ferro_core::Tree,
+            missing: &str,
+            prefix: &str,
+            last: bool,
+            root: Option<&dyn Fn(&str) -> String>,
+        ) {
             let label = format!(
                 "{}{}{}",
                 tree.name,
                 tree.version
                     .as_deref()
-                    .map(|v| format!(" {v}"))
-                    .unwrap_or_default(),
+                    .map_or_else(|| missing.to_owned(), |v| format!(" {v}")),
                 if tree.repeated { " (shown above)" } else { "" }
             );
-            if root {
-                output.line(&output.paint(BOLD, &label));
+            if let Some(root) = root {
+                lines.push(root(&label));
             } else {
-                output.line(&format!(
+                lines.push(format!(
                     "{prefix}{}{label}",
                     if last { "└── " } else { "├── " }
                 ));
             }
-            let child_prefix = if root {
+            let child_prefix = if root.is_some() {
                 String::new()
             } else {
                 format!("{prefix}{}", if last { "    " } else { "│   " })
             };
             for (i, child) in tree.children.iter().enumerate() {
                 walk(
-                    output,
+                    lines,
                     child,
+                    missing,
                     &child_prefix,
                     i + 1 == tree.children.len(),
-                    false,
+                    None,
                 );
             }
         }
-        walk(self, tree, "", true, true);
-        if tree.children.is_empty() {
-            self.line(&self.paint(DIM, "(nothing)"));
-        }
+        let root = |label: &str| format!("{}{note}", self.paint(BOLD, label));
+        let mut lines = Vec::new();
+        walk(&mut lines, tree, missing, "", true, Some(&root));
+        lines
     }
 
     /// `--explain`.
@@ -1422,12 +1571,14 @@ pub fn plan_json(plan: &Plan, installed: &[InstalledPackage]) -> serde_json::Val
             "name": name,
             "version": version,
         })).collect::<Vec<_>>(),
+        "now_asked": plan.now_asked,
         "missing_dependencies": plan.missing_dependencies,
         "held": plan.held.iter().map(|(name, version)| json!({
             "name": name,
             "version": version,
         })).collect::<Vec<_>>(),
         "up_to_date": plan.up_to_date,
+        "unfollowed": plan.unfollowed,
         "installed": installed,
     })
 }
@@ -1443,12 +1594,20 @@ pub fn info_json(info: &Info) -> serde_json::Value {
     })
 }
 
+fn up_to_date(unfollowed: &[Unfollowed]) -> &'static str {
+    match unfollowed {
+        [] => "Everything is up to date.",
+        _ => "Nothing to upgrade.",
+    }
+}
+
 /// Where a package comes from, on one line.
 fn provenance(provenance: &ferro_core::Provenance) -> String {
     let signed = match &provenance.signed_by {
-        Some(key) => format!("signed by {}…", &key[..key.len().min(24)]),
-        None if provenance.registry == "official" => "built into ferro".to_owned(),
-        None => "unsigned".to_owned(),
+        Some(key) => format!(" (signed by {}…)", &key[..key.len().min(24)]),
+        // Built into ferro, or in a catalog that ferro verified.
+        None if provenance.registry == "official" => String::new(),
+        None => " (unsigned)".to_owned(),
     };
     let how = if provenance.built {
         "built from source"
@@ -1460,7 +1619,7 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
         None => String::new(),
     };
     format!(
-        "{} ({signed}), {how}, from {}{attested}",
+        "{}{signed}, {how}, from {}{attested}",
         provenance.registry, provenance.origin
     )
 }

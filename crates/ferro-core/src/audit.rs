@@ -139,10 +139,10 @@ impl Ferro {
             audit.notes.insert(0, note);
         };
         if package.built {
-            audit.notes.push(
-                "built from source: there is no artifact of its registry to compare it with (builds are not reproduced)"
-                    .to_owned(),
-            );
+            audit.notes.push(format!(
+                "built from source: there is no artifact of its registry to compare it with (`ferro reproduce {}` builds it again and compares)",
+                package.name
+            ));
             return Ok(());
         }
         // The formula of its registry for this version, or the one FERRO kept.
@@ -288,10 +288,13 @@ impl Ferro {
             audit.added = unknown(&present, &recorded);
             if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
                 audit.status = Status::Failure;
-                audit.notes.push(format!(
-                    "its files are not those FERRO installed: `ferro install --force {}` puts them back",
-                    package.name
-                ));
+                let remedy = match self.put_back(package) {
+                    Ok(what) => format!("`ferro install --force {what}` puts them back"),
+                    Err(why) => why,
+                };
+                audit
+                    .notes
+                    .push(format!("its files are not those FERRO installed: {remedy}"));
             }
         }
 

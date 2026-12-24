@@ -27,8 +27,11 @@ use ferro_cache::ArtifactCache;
 use ferro_downloader::Downloader;
 use ferro_installer::{Progress, Step};
 use ferro_model::{Arch, Os, TransactionStatus};
+use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
+use crate::graph::Names;
+use crate::maintain::Left;
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
@@ -126,6 +129,49 @@ impl Ferro {
             .arg("-productVersion")
             .output();
         String::from_utf8(output.ok()?.stdout).ok()
+    }
+
+    /// Every other Homebrew of this machine that has packages, and why FERRO leaves it.
+    pub(crate) fn brew_aside(&self, place: &Place) -> Vec<(PathBuf, String)> {
+        // One that cannot be read may have some.
+        let has_some = |path: PathBuf| match std::fs::read_dir(path) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        };
+        let mut aside = Vec::new();
+        for homebrew in discover::discover(&place.tag, &Env::current(&place.tag)) {
+            let root = homebrew.prefix.root();
+            let cellar = homebrew.prefix.cellar().to_path_buf();
+            if root == place.prefix.root() || !(has_some(cellar) || has_some(homebrew.caskroom)) {
+                continue;
+            }
+            let known = place.passed_over.iter().find(|(path, _)| path == root);
+            let why = known.map_or_else(
+                || format!("FERRO uses {}", place.prefix.root().display()),
+                |(_, why)| why.clone(),
+            );
+            aside.push((root.to_path_buf(), why));
+        }
+        aside
+    }
+
+    /// The Homebrews of this machine whose packages are not shown, and why: the others, and
+    /// the one of `place` as long as FERRO does not take care of it.
+    pub(crate) fn brew_passed_over(
+        &self,
+        place: &Place,
+        taken: bool,
+    ) -> Result<Vec<(PathBuf, String)>, Error> {
+        let mut passed_over = self.brew_aside(place);
+        if !taken && !(place.prefix.names().is_empty() && self.cask_list()?.is_empty()) {
+            let root = place.prefix.root();
+            let why = format!(
+                "FERRO does not take care of it (`ferro config set homebrew.prefix {}`)",
+                root.display()
+            );
+            passed_over.insert(0, (root.to_path_buf(), why));
+        }
+        Ok(passed_over)
     }
 
     fn brew_directory(&self) -> PathBuf {
@@ -401,20 +447,19 @@ impl Ferro {
 
     /// Those Homebrew disabled apart: they can no longer be upgraded.
     pub fn brew_outdated(&self) -> Result<Vec<BrewOutdated>, Error> {
-        self.brew_behind(false)
+        // Nothing installed: its catalog is not even asked for.
+        match self.brew_place()?.prefix.names().is_empty() {
+            true => Ok(Vec::new()),
+            false => self.brew_behind(&self.brew_index()?, false),
+        }
     }
 
     /// Those that have a newer version, whether it can still be installed or not.
-    fn brew_behind(&self, disabled: bool) -> Result<Vec<BrewOutdated>, Error> {
+    fn brew_behind(&self, index: &Index, disabled: bool) -> Result<Vec<BrewOutdated>, Error> {
         let prefix = self.brew_place()?.prefix;
-        let installed = prefix.all();
-        if installed.is_empty() {
-            return Ok(Vec::new());
-        }
-        let index = self.brew_index()?;
         let today = today();
         let mut outdated = Vec::new();
-        for package in installed {
+        for package in prefix.all() {
             let formula = match index.resolve(&package.keg.name)? {
                 Lookup::Formula(formula) if formula.name == package.keg.name => formula,
                 // It goes on under its new name, unless both are here.
@@ -438,14 +483,23 @@ impl Ferro {
     /// What installing or upgrading `names` comes to. For an upgrade, no name means
     /// all that is outdated and not pinned.
     pub fn brew_plan(&self, names: &[String], mode: Mode) -> Result<Plan, Error> {
+        self.brew_plan_with(&self.brew_index()?, names, mode)
+    }
+
+    /// The same with this catalog, without any network.
+    pub(crate) fn brew_plan_with(
+        &self,
+        index: &Index,
+        names: &[String],
+        mode: Mode,
+    ) -> Result<Plan, Error> {
         let place = self.brew_place()?;
-        let index = self.brew_index()?;
         let today = today();
-        let system = Self::brew_system(&place, &index, &today)?;
+        let system = Self::brew_system(&place, index, &today)?;
         if names.is_empty() && mode == Mode::Upgrade {
-            return self.brew_plan_all(&index, &system);
+            return self.brew_plan_all(index, &system);
         }
-        let mut plan = self.brew_allowed(Planner::new(&index, &system)?.plan(names, mode)?)?;
+        let mut plan = self.brew_allowed(Planner::new(index, &system)?.plan(names, mode)?)?;
         if mode == Mode::Install {
             let new = |step: &&plan::Step| step.on_request && step.replaces.is_none();
             let new: Vec<_> = plan.steps.iter().filter(new).collect();
@@ -457,7 +511,7 @@ impl Ferro {
     }
 
     /// A plan, unless the policy refuses a package of it.
-    fn brew_allowed(&self, plan: Plan) -> Result<Plan, Error> {
+    pub(crate) fn brew_allowed(&self, plan: Plan) -> Result<Plan, Error> {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
             if let Some(reason) = self.brew_refusal(name, version) {
@@ -481,7 +535,7 @@ impl Ferro {
     fn brew_plan_all(&self, index: &Index, system: &System<'_>) -> Result<Plan, Error> {
         let mut names = Vec::new();
         let mut left = Vec::new();
-        for package in self.brew_behind(true)? {
+        for package in self.brew_behind(index, true)? {
             let name = package.name;
             if package.pinned {
                 let version = package.installed;
@@ -954,6 +1008,9 @@ impl Ferro {
             cache: cache.as_ref(),
             downloads: &downloads,
             bottles: &self.config.homebrew.bottles,
+            environments: (self.paths.environments().into_iter())
+                .map(|environment| environment.root)
+                .collect(),
         };
         let next = AtomicUsize::new(0);
         let stop = AtomicBool::new(false);
@@ -1314,9 +1371,17 @@ impl Ferro {
         }
         let index = self.brew_known()?;
         let survey = survey::survey(&place.as_homebrew(), None, &today())?;
-        waiting.extend(survey.casks.into_iter().flat_map(|c| c.dependencies));
-        // What each needs today, if its receipt is incomplete; and the names they still
-        // have here, by those of the catalog.
+        let names = Names::new(&place.prefix, index.as_ref(), &all, &survey.casks)?;
+        for cask in &survey.casks {
+            waiting.extend(cask.dependencies.iter().cloned());
+            // Its receipt does not say: what Homebrew says of it.
+            if cask.needed.is_none() {
+                let needs = names.cask_published(cask)?.into_iter();
+                waiting.extend(needs.map(|(id, _)| id));
+            }
+        }
+        // What each needs today, if its receipt is incomplete.
+        // And the names they still have here, by those of the catalog.
         let mut today: HashMap<&str, Vec<String>> = HashMap::new();
         let mut former: HashMap<String, String> = HashMap::new();
         if let Some(index) = &index {
@@ -1335,7 +1400,9 @@ impl Ferro {
             }
         }
         while let Some(name) = waiting.pop() {
-            let name = place.prefix.current_name(name);
+            // By the name it has here, whatever it is called there.
+            let id = names.package(&name)?;
+            let name = id.trim_start_matches("homebrew/").to_owned();
             if !needed.insert(name.clone()) {
                 continue;
             }
@@ -1351,12 +1418,63 @@ impl Ferro {
             .collect())
     }
 
+    /// Removes them. One that cannot be removed stays, with what it needs, and the others
+    /// go all the same.
+    pub fn brew_autoremove(&mut self) -> Result<(Vec<Installed>, Vec<Left>), Error> {
+        let (mut removed, mut left) = (Vec::new(), Vec::new());
+        if self.brew_orphans()?.is_empty() {
+            return Ok((removed, left));
+        }
+        self.lock()?;
+        let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let mut waiting = self.brew_orphans()?;
+        let names: Vec<String> = waiting.iter().map(|p| p.keg.name.clone()).collect();
+        let _locks = survey::locked(&place.prefix, &names)?;
+        let index = self.brew_known()?;
+        let needs: HashMap<String, Vec<String>> = waiting
+            .iter()
+            .map(|p| (p.keg.name.clone(), place.prefix.dependencies(p)))
+            .collect();
+        let needs = |one: &str, other: &str| {
+            one != other
+                && needs
+                    .get(one)
+                    .is_some_and(|all| all.iter().any(|n| n == other))
+        };
+        while !waiting.is_empty() {
+            // What needs the others goes before them.
+            let free = |name: &str| !waiting.iter().any(|p| needs(&p.keg.name, name));
+            let next = waiting.iter().position(|p| free(&p.keg.name));
+            let package = waiting.remove(next.unwrap_or_default());
+            let name = &package.keg.name;
+            let by = left.iter().find(|stays: &&Left| needs(&stays.name, name));
+            let reason = match by {
+                Some(by) => format!("{} needs it, and stays", by.name),
+                None => match self.brew_remove(&place, &package.keg, index.as_ref()) {
+                    Ok(()) => {
+                        removed.push(package);
+                        continue;
+                    }
+                    Err(error) => error.to_string(),
+                },
+            };
+            left.push(Left {
+                name: name.clone(),
+                version: package.keg.version.clone(),
+                reason,
+                failed: true,
+            });
+        }
+        Ok((removed, left))
+    }
+
     /// Removes the versions kept to go back to; returns what they were.
     pub fn brew_cleanup(&mut self, dry_run: bool) -> Result<Vec<(String, String)>, Error> {
         if dry_run {
-            self.hold()?;
+            self.hold_to_look()?;
         } else {
-            self.lock()?;
+            self.lock_to_clean()?;
         }
         let place = self.brew_place()?;
         // No package at all: the prefix may not even be possible to write in.
@@ -1516,6 +1634,8 @@ struct Workshop<'a> {
     cache: Option<&'a ArtifactCache>,
     downloads: &'a Path,
     bottles: &'a str,
+    /// Where each environment of FERRO is.
+    environments: Vec<PathBuf>,
 }
 
 /// A package to prepare, and what its receipt will say.
@@ -1567,7 +1687,19 @@ impl Workshop<'_> {
         };
         tell(Step::Extract);
         let place = self.place;
-        let staged = pour::stage(&place.prefix, &place.tag, formula, &archive, &job.origin)?;
+        // In this prefix, and in those FERRO made for its other environments.
+        let racks = [place.prefix.rack(&formula.name)]
+            .into_iter()
+            .chain((self.environments.iter()).map(|root| Prefix::new(root).rack(&formula.name)));
+        let twins = Twins::among(racks, &formula.version);
+        let staged = pour::stage(
+            &place.prefix,
+            &place.tag,
+            formula,
+            &archive,
+            &job.origin,
+            twins,
+        )?;
         if downloaded {
             if let Some(cache) = self.cache
                 && let Err(error) = cache.store(&archive, &digest)

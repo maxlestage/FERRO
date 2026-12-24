@@ -1,6 +1,7 @@
 //! Embeds the official registry (`registry/official/formulas/`) in the binary: until
 //! registries are synchronized over the network, a fresh FERRO already knows these
-//! packages.
+//! packages. With it, the number of this catalog, when the CI builds FERRO
+//! (`FERRO_CATALOG_VERSION`): it tells which one is newer, this one or one downloaded.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -35,6 +36,17 @@ fn main() {
         );
     }
     code.push_str("];\n");
+    println!("cargo::rerun-if-env-changed=FERRO_CATALOG_VERSION");
+    let version = std::env::var("FERRO_CATALOG_VERSION").unwrap_or_default();
+    let version: u64 = match version.as_str() {
+        "" => 0,
+        version => version.parse().expect("FERRO_CATALOG_VERSION is a number"),
+    };
+    let _ = writeln!(
+        code,
+        "/// The number of the catalog embedded here; 0: not known, FERRO was not built by its CI.\n\
+         pub const EMBEDDED_VERSION: u64 = {version};"
+    );
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     std::fs::write(Path::new(&out).join("official.rs"), code).expect("write official.rs");
 }

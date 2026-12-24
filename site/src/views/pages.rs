@@ -4,7 +4,7 @@
 use paquets::prelude::*;
 
 use super::layout::{layout, layout_app};
-use super::{Ctx, copy_command, get_commands, reveal};
+use super::{Ctx, copy_command, get_commands, prose, reveal};
 use crate::brand::{icon, mark};
 use crate::data::LEGAL_IDS;
 use crate::i18n::Lang;
@@ -49,7 +49,7 @@ pub fn legal(ctx: &Ctx) -> Page {
                                 .id(id)
                                 .child(span().class("doc__num").text(format!("{:02}", n + 1)))
                                 .child(h2().text(part.title))
-                                .child(p().text(part.text)),
+                                .child(prose(p(), part.text)),
                             "up",
                             n * 60,
                         )
@@ -89,7 +89,7 @@ pub fn install(ctx: &Ctx) -> Page {
                         .class("card getstep")
                         .child(span().class("getstep__num").text(format!("{}", n + 1)))
                         .child(h2().text(*title))
-                        .child(p().text(*text))
+                        .child(prose(p(), text))
                         .children(
                             commands
                                 .iter()
@@ -161,7 +161,7 @@ pub fn install(ctx: &Ctx) -> Page {
                 article()
                     .class("card doc__part")
                     .child(h2().text(g.platforms_title))
-                    .child(p().text(g.platforms_lead))
+                    .child(prose(p(), g.platforms_lead))
                     .child(ul().class("getdl").children(downloads)),
                 "up",
                 0,
@@ -170,10 +170,10 @@ pub fn install(ctx: &Ctx) -> Page {
                 article()
                     .class("card doc__part")
                     .child(h2().text(g.update_title))
-                    .child(p().text(g.update))
+                    .child(prose(p(), g.update))
                     .child(h2().text(g.uninstall_title))
-                    .child(p().text(g.uninstall))
-                    .child(p().text(g.elsewhere))
+                    .child(prose(p(), g.uninstall))
+                    .child(prose(p(), g.elsewhere))
                     .child(copy_command(&elsewhere, g.copy, g.copied)),
                 "up",
                 0,
@@ -211,7 +211,7 @@ pub fn guide(ctx: &Ctx) -> Page {
                     .id(id)
                     .child(span().class("doc__num").text(format!("{:02}", n + 1)))
                     .child(h2().text(*title))
-                    .child(p().text(*text))
+                    .child(prose(p(), text))
                     .children(
                         commands
                             .iter()

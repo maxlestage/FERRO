@@ -36,6 +36,10 @@ pub struct InstalledPackage {
     /// built it, where, from which commit). `None` when none was verified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation: Option<String>,
+    /// What it was built with, when it was built from source: the system, the tools and
+    /// their versions, the variables that count (JSON). `None` for one built by an older FERRO.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_with: Option<String>,
     /// What each of its files held when it was installed (`ferro audit`); empty for
     /// packages installed by FERRO 0.7 or older. Read with `Database::files`.
     #[serde(skip)]
@@ -110,6 +114,9 @@ pub struct PackageState {
     pub formula: Option<String>,
     pub registry: String,
     pub explicit: bool,
+    /// The keys that signed the formula, as they were recorded with the package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_by: Option<String>,
 }
 
 /// What an operation changed, kept so that it can be undone: the package it

@@ -35,12 +35,23 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   signature included (refused).
 - **Isolated builds.** A build from source is isolated: with bubblewrap on Linux
   (namespaces: no network, no other processes, a private `/tmp`), with `sandbox-exec`
-  on macOS (a Seatbelt profile). It can write only in its build directory, its
-  temporary directory and FERRO's Cargo cache (on macOS, also the private temporary
-  directories of the user under `/var/folders`, where the developer tools keep their
-  caches). Only `cargo fetch` gets the network. Where builds cannot be isolated
+  on macOS (a Seatbelt profile). It can write only in directories of its own, thrown
+  away with it: its sources, its temporary files, its Cargo cache and its home (on
+  macOS, also the private temporary directories of the user under `/var/folders`, where
+  the developer tools keep their caches). Only `cargo fetch` gets the network, and the
+  proxy variables. It runs outside of the source, with nothing the source chooses: no
+  program, toolchain or credential provider of its `.cargo/config.toml` or
+  `rust-toolchain.toml` runs then ([what is taken from
+  them](../formulas/README.md#cargo)). No code of the package has the network, on
+  condition that builds are isolated. FERRO 0.40.1 and older ran `cargo fetch` in the
+  source: a package could have a program of its own run at that moment. Where builds cannot be isolated
   (Linux without bubblewrap), nothing is built: `build.sandbox` is `required` unless
   you choose `auto` or `off`.
+- **A build cannot change what another one compiles.** The only thing builds share is
+  the crates they downloaded, which FERRO copies itself and checks against the SHA-256
+  of `Cargo.lock` before each use; never the sources Cargo unpacked, nor an index, nor
+  anything a build wrote. Older versions had one Cargo cache that every build
+  could write: it is removed at the first build.
 - **Builds read only what they need.** An isolated build sees neither your home
   directory (SSH and signing keys, FERRO's included, cloud and registry credentials,
   browser profiles, documents) nor the rest of the machine (other users, `/var`,
@@ -51,16 +62,42 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   its toolchains (`~/.cargo` and `~/.rustup`, the directories of your `PATH`, the
   certificate files named by `SSL_CERT_FILE`, `SSL_CERT_DIR` or `CARGO_HTTP_CAINFO`);
   FERRO's packages and commands; and what you add with `build.readable`. Even there,
-  Cargo's `credentials` and `credentials.toml` are hidden. On Linux the build starts
+  the `credentials` and `config.toml` files of every Cargo home are hidden (the build
+  gets [a copy without any credential](../formulas/README.md#cargo)), and so is your home
+  directory when it is inside one of the system (`/opt/ci`, `/usr/local/ci`), but for its
+  toolchains; when it is `/opt` or `/usr/local` itself, what a dot hides in it
+  (`.ssh`, `.netrc`). When FERRO cannot read the settings of Cargo, everything of its
+  home but the programs and the downloads is hidden. On Linux the build starts
   from an empty root into which these are mounted read-only; on macOS the profile
   denies every read but these (and the metadata, not the content, of the directories
   on the way to them, which resolving a path needs, of the build log the tools write
-  to, and `~/.CFUserTextEncoding`). The build log lists what was readable.
+  to, and `~/.CFUserTextEncoding`). The build log lists what was readable, and what was
+  hidden in it.
 - **Registries over HTTPS only.** Git registries are cloned and archive registries
   downloaded over HTTPS, into a staging directory, then checked before they replace
   the previous version; an archive goes through the same safe extraction as packages.
   Git never asks for a password (`GIT_TERMINAL_PROMPT=0`). A local registry is linked:
   FERRO never deletes your directory.
+- **The official catalog.** `ferro update` takes a newer catalog than the one embedded in
+  `ferro` only if all of this holds; otherwise the one in use stays:
+  - the archive has the SHA-256 published with it, and a genuine Sigstore attestation that
+    FERRO's CI (`.github/workflows/ci.yml` of its repository, on `dev` or `master`) made
+    this very file under the name `ferro-catalog.tar.gz`: a binary of FERRO, signed by the
+    same CI, is not taken for a catalog, nor a catalog for a binary by `ferro self update`;
+  - it says itself that it is a catalog, with the number it was published under, higher
+    than that of the embedded one and than any already taken; it has not expired;
+  - this FERRO can read formulas in it.
+
+  It is never extracted. Its SHA-256 is compared each time FERRO starts: changed or gone,
+  the embedded one is used, and FERRO says so. Its formulas give their artifacts the same
+  SHA-256 checks as any other.
+
+  To know whether there is one, `ferro update`, and no other command, reads a file of a few
+  lines at the two addresses of `ferro self update` (GitHub Pages and the copy on Cloudflare
+  R2, or `FERRO_DOWNLOAD_URL` alone), then the archive and its signature if it is newer.
+  These are plain downloads of public files, as those of any package: the servers see your
+  address and the version of FERRO (`User-Agent`), and nothing of your packages, your
+  machine or you is sent. `ferro config set registry.official embedded` turns it off.
 - **Signed registries.** A registry added with `ferro tap add --key ed25519:…` is used
   only while its Ed25519 signature holds: its manifest lists every formula with its
   SHA-256, so the signature covers the formulas and, through their digests, the
@@ -102,6 +139,16 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   not) and the SHA-256 of each of its files. `ferro audit` finds a file changed,
   removed or added since, packages whose registry is no longer trusted, and those that
   a signed registry no longer offers.
+- **Known vulnerabilities.** `ferro audit --vulnerabilities` lists those known of the
+  installed packages, FERRO's and Homebrew's, with the version that corrects them. It
+  asks [OSV](https://osv.dev), and only when it is run: the service is told the names of
+  the public projects of the packages, not the versions installed, and nothing of what
+  comes from your own registries, taps or files. A version is said not to have a
+  vulnerability only when the project itself gives the correction on the branch of that
+  version, and no source is against it; what cannot be told is counted and said, with the
+  reason, as is what cannot be looked up; and a failure of the network is an error, never
+  a good answer. See [the
+  command](../commands/README.md#ferro-audit---vulnerabilities-package).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
   package registry the project publishes to, or from elsewhere (`formula check`,
@@ -124,6 +171,12 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   published, the default), `required` (no artifact without one) or `off`. What was
   verified (repository, workflow, commit, runner) is recorded with the package and
   shown by `ferro audit`.
+- **A bill of materials that claims no more than FERRO knows.** `ferro sbom` writes what
+  is installed as SPDX or CycloneDX: the SHA-256 are those FERRO checked, or are said to
+  be Homebrew's own word; licences are declared ones, never guessed; what is not known, or
+  known not to be complete, is marked so. It does not say who you are, and leaves out the
+  addresses it can recognise as not public, which is not all of them (see
+  [`ferro sbom`](../commands/README.md#ferro-sbom-package---format-spdxcyclonedx---output-file)).
 - **Dependencies audited.** The CI checks the Rust dependencies of FERRO and of its
   website with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every
   push: known vulnerabilities (RustSec), unmaintained and yanked crates, licences
@@ -205,8 +258,18 @@ what it still offers is not a warning.
 
 ## What is not there yet
 
+- **The official catalog, held back.** Whoever controls the network or the server can keep
+  a newer catalog from being seen: `ferro update` then says that it could not refresh, or
+  takes one that is already old, for 45 days after it was made at most. A catalog already
+  here never stops being used because of its age (`ferro doctor` says when it expired).
+  What is checked at each start is that the file is the one `state.json` names; the
+  signature is checked when it is downloaded, and by `ferro tap verify official`: a program
+  that runs as you can write both, as it can replace `ferro` itself. What the server sends
+  is refused beyond 16 MB for the catalog, 1 MB for its signature and 64 kB for the file that
+  announces it.
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
-  the `ferro` binary, so they are as trustworthy as the binary. Registries added
+  the `ferro` binary, or in a catalog signed as the binary is, so they are as trustworthy
+  as the binary. Registries added
   without `--key` and formula files are trusted as you trust their author and the
   HTTPS server they come from. If enough keys of a registry are stolen together
   (as many as its threshold), the thief can sign a rotation to keys of their own:
@@ -248,7 +311,24 @@ what it still offers is not a warning.
   again, so a change hidden in the database is found too. Someone who controls your
   user account can still change the `ferro` binary itself, or what it is shown: no
   audit run from a compromised account can be trusted. A package built from source
-  is compared with the database only: builds are not reproduced bit for bit.
+  is compared with the database only; `ferro reproduce` builds it again and compares it
+  with what its source gives, which says something only for a source that gives the
+  same files twice, with the tools it was built with.
+- **Vulnerabilities.** `ferro audit --vulnerabilities` knows what OSV does: two in three
+  of the most installed packages cannot be checked, and about 9 in 10 of the
+  vulnerabilities known of their projects are neither proved nor ruled out, because
+  nothing the project wrote is enough to tell.
+  It compares versions: it does not know whether you use what is vulnerable, does not see
+  libraries copied into a package, and may list an old branch that was corrected too. An
+  entry that is wrong gives a wrong answer. The answers are not signed: they are
+  trusted as the HTTPS server they come from, are limited in size (32 MB each, 1 GB
+  received and 256 MB kept in memory for a run), and their control and invisible
+  characters are removed before they are shown. A redirection of the service is refused:
+  the question is never sent to another address.
+- **What programs are made of.** `ferro sbom` lists the packages, not the libraries
+  compiled into them: a vulnerable library inside a static program does not show there.
+  The file is not signed, and tells the state of the moment, not that files are still
+  intact: that is `ferro verify`.
 
 - **The first installation.** `install.sh` checks the SHA-256 of the binary it
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.
