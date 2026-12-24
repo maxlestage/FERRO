@@ -3104,6 +3104,28 @@ fn what_only_reads_works_where_nothing_can_be_written() {
     assert_ne!(std::fs::read(&database).unwrap(), before);
 }
 
+/// Nobody to answer: nothing is done, and it is said why.
+#[test]
+fn a_question_nobody_can_answer_changes_nothing_and_says_so() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["library"]);
+    world.ok(&["install", "app"]);
+    world.ok(&["uninstall", "app"]);
+    world.ok(&["profile", "create", "spare"]);
+    for args in [&["clean"][..], &["profile", "delete", "spare"]] {
+        for more in [&[][..], &["--quiet"], &["--json"]] {
+            let error = world.fails(&[args, more].concat());
+            let said = "Nothing was changed (`--yes` accepts).";
+            assert!(error.contains(said), "{args:?} {more:?}: {error}");
+        }
+    }
+    assert_eq!(world.ok(&["list"]).trim(), "library");
+    assert!(world.ok(&["profile", "list"]).contains("spare"));
+    world.ok(&["profile", "delete", "spare", "--yes"]);
+    assert!(!world.ok(&["profile", "list"]).contains("spare"));
+}
+
 #[test]
 fn what_nothing_needs_and_stays_is_said_with_the_reason() {
     let world = World::new();

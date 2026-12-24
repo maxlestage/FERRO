@@ -335,6 +335,16 @@ impl Output {
         )
     }
 
+    /// Whether a change is accepted: by `yes`, or by the answer to `question`. When it is not,
+    /// it is said on standard error, where a script that has nobody to ask finds why.
+    pub fn agreed(&self, yes: bool, question: &str) -> bool {
+        let agreed = yes || self.ask(question);
+        if !agreed {
+            complain!("Nothing was changed (`--yes` accepts).");
+        }
+        agreed
+    }
+
     /// `over`: some of Homebrew's get nothing newer any more, which is told after.
     pub fn upgraded(&self, upgraded: &[InstalledPackage], plan: &Plan, over: bool) {
         for package in upgraded {

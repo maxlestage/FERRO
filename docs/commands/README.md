@@ -2131,6 +2131,9 @@ ferro self update --check     # ferro 0.36.0 here; 0.37.0 published at …
 ferro self update             # shows what it replaces, then asks
 ```
 
+Without a terminal to ask on, nothing is changed and the command fails, saying so: `--yes`
+accepts beforehand. It is the same for `clean`, `doctor --fix` and `profile delete`.
+
 Nothing is replaced unless the archive has the SHA-256 published next to it, its
 signature (a build attestation made with Sigstore, `<archive>.sigstore.json`) is
 genuine, is about this very archive and was made by FERRO's CI

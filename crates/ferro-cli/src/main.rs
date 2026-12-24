@@ -926,7 +926,7 @@ fn own(
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            if !(*yes || out.ask("Remove all of this?")) {
+            if !out.agreed(*yes, "Remove all of this?") {
                 return Ok(ExitCode::FAILURE);
             }
             let done = ferro.clean(&plan)?;
@@ -1263,7 +1263,7 @@ fn own(
                 for fix in &fixes {
                     out.line(&format!("  - {}", fix.describe()));
                 }
-                if !(*yes || out.ask("Apply these corrections?")) {
+                if !out.agreed(*yes, "Apply these corrections?") {
                     return Ok(ExitCode::FAILURE);
                 }
                 for fix in &fixes {
@@ -1674,7 +1674,7 @@ fn ferro_self(
         ));
         database(out);
     }
-    if !(*yes || out.ask("Replace it?")) {
+    if !out.agreed(*yes, "Replace it?") {
         return Ok(ExitCode::FAILURE);
     }
     let updated = ferro.self_update(published, &ferro_core::Signer::default(), &target)?;
@@ -2073,11 +2073,8 @@ fn profile(
             }
         }
         ProfileCommand::Delete { name, yes } => {
-            if !(*yes
-                || out.ask(&format!(
-                    "Delete the profile {name} and everything it installed?"
-                )))
-            {
+            let question = format!("Delete the profile {name} and everything it installed?");
+            if !out.agreed(*yes, &question) {
                 return Ok(ExitCode::FAILURE);
             }
             let root = ferro.environment_delete(name)?;
