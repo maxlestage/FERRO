@@ -1713,8 +1713,8 @@ On their way out
 ```
 
 What is **no longer published** is what came from Homebrew's catalog and is not in it any
-more, or is there as an application instead of a package. What replaces a package is
-looked at too: `but is deprecated too`, `but is disabled` or `but is not in Homebrew's
+more, or is there as an application instead of a package (or the opposite). What replaces a
+package is looked at too: `but is deprecated too`, `but is disabled` or `but is not in Homebrew's
 catalog` is added when it is so. One of the other kind is named as the commands take it
 (`homebrew/cask/<name>` for an application).
 
@@ -1724,7 +1724,7 @@ catalog` is added when it is so. One of the other kind is named as the commands 
 | `search` | `deprecated` beside the package. A disabled one that has exactly the name looked for: that it is not offered, why, and what to use instead |
 | `install`, `--dry-run`, `--explain` | A warning, with the last day and what replaces it. A disabled one is refused, as before |
 | `outdated` | The list, each with its reason, its days, what replaces it and what needs it |
-| `upgrade` | In one line, those that get nothing newer any more: disabled, or no longer published. Nothing about those only deprecated |
+| `upgrade` | In one line, those that get nothing newer any more: disabled, or no longer published. Nothing about those only deprecated. A disabled one that is named stays as it is, and the reason is given |
 | `update` | How many there are |
 | `doctor` | Their names (`leaving`), always as a warning; `--fix` has nothing to do |
 | `graph` | The same list as `outdated`, with [what comes from the registries](#ferro-graph-package---reverse---tree---format-dotmermaidjson) |
@@ -1739,20 +1739,26 @@ What is not said, and why:
   change, and only what is published counts;
 - the state of the projects of FERRO's own packages: it is not known yet. A version that
   a registry takes back is [withdrawn](#withdrawn-versions);
-- anything of what comes from another tap or from a file, which this catalog does not have,
-  nor of a Homebrew that FERRO [does not take care of](../homebrew/README.md);
-- that a package is no longer published when it was installed after the catalog was made, by
-  Homebrew itself for instance: it may only be too new for it. `ferro graph` compares it all
-  the same.
+- anything, among what is installed, of what comes from another tap or from a file, which
+  this catalog does not have, nor of a Homebrew that FERRO [does not take care
+  of](../homebrew/README.md). `info` and `search` describe the package of Homebrew's catalog,
+  whatever is installed under its name: when that one comes from elsewhere, the row `State`
+  says `Homebrew's own <name>: …`;
+- that a package is no longer published when it was installed, or given another name, after
+  the catalog was made, by Homebrew itself for instance: it may only be too new for it.
+  `ferro graph` compares it all the same;
+- that a package is no longer published when the catalog has it, but holds something of it
+  that this version of FERRO cannot read.
 
 In JSON, `retired` holds `state` (`deprecated`, `disabled` or `gone`), `since`, `disabled_on`
 (the day it will no longer install), `because`, `replacement` and, when it is not a good one,
 `replacement_state` (`deprecated`, `disabled` or `missing`); what is not known is left out.
 It is there in `info` (with `catalog`, the day of the catalog), `search`, `outdated` and
-`graph`, only for the packages concerned. In `outdated`, those that are disabled or no longer
-published have a row whose `available` is `null`; those only deprecated have none, as there is
-nothing to upgrade. `ferro brew outdated` and `ferro brew info --json=v2` answer as Homebrew
-does, and do not have it.
+`graph`, only for the packages concerned; in `graph`, `state` can also be `withdrawn`, for a
+version that a registry of FERRO [took back](#withdrawn-versions). In `outdated`, those that
+are disabled or no longer published have a row whose `available` is `null`; those only
+deprecated have none, as there is nothing to upgrade. `ferro brew outdated` and `ferro brew
+info --json=v2` answer as Homebrew does, and do not have it.
 
 ## `--explain`
 
