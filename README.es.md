@@ -80,7 +80,7 @@ Installing ripgrep...
 | **Explica** | `why` dice por qué está instalado un paquete, qué lo necesita y qué rompería quitarlo (`--tree`, `--reverse`); `graph` dibuja todo lo instalado, lo exporta (Graphviz, Mermaid, JSON) y dice qué cambia una actualización para los demás; `--explain` describe una instalación, una actualización o una eliminación paso a paso, con la razón de cada paso, antes de hacer nada |
 | **Sin root** | Todo vive en `~/.ferro` |
 | **Habla JSON** | `--json` en cada comando; `completions` para bash, zsh, fish, elvish y PowerShell |
-| **Tiene una interfaz** | `ui`: paquetes instalados y disponibles, actualizaciones y servicios, en la terminal |
+| **Tiene una interfaz** | `ui`: actualizaciones, paquetes instalados, búsqueda y servicios, los de FERRO y los de Homebrew, en la terminal; lo que va a cambiar se muestra antes |
 | **Ejecuta servicios** | `services start`, `stop`, `list`: paquetes en segundo plano, mediante systemd (Linux) o launchd (macOS), para el usuario |
 | **Ayuda a escribir fórmulas** | `formula new`, `formula digest`; `formula check --run` dice si un registro se puede publicar: archivos, SHA-256, comandos y procesador comprobados para las cuatro plataformas, comandos de prueba ejecutados aislados; `formula bump` actualiza una carpeta entera y, con `--health`, pregunta a cada proyecto su última versión, y si está archivado o ya no se encuentra; `tap withdraw` retira una versión defectuosa o peligrosa, y dice a quienes la tienen qué comando ejecutar |
 
@@ -137,7 +137,7 @@ fórmula: [docs/formulas](docs/formulas/README.md).
 
 | Carpeta | Contenido |
 |---|---|
-| [`crates/`](crates) | El gestor de paquetes: 22 crates, una por responsabilidad ([arquitectura](docs/architecture/README.md)) |
+| [`crates/`](crates) | El gestor de paquetes: 24 crates, una por responsabilidad ([arquitectura](docs/architecture/README.md)) |
 | [`registry/official/`](registry/official) | Las fórmulas oficiales, incluidas en el binario y publicadas entre dos versiones |
 | [`docs/`](docs/README.md) | Comandos, fórmulas, arquitectura, seguridad, desarrollo |
 | [`site/`](site) | El sitio, escrito solo en Rust con [Paquets](https://github.com/maxlestage/Paquets), y su demo interactiva ([egui](https://github.com/emilk/egui)) |

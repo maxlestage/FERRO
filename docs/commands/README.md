@@ -1969,31 +1969,58 @@ elsewhere in your home directory runs with `ferro config set services.hardening 
 
 ## `ferro ui`
 
-The interactive interface, in the terminal: three tabs, **Installed** (a newer
-version is marked `↑`), **Available** (every package of the registries, `✓` when
-installed) and **Services** (`●` when running).
+The interactive interface, in the terminal, from 60 columns and 15 lines on. Four tabs,
+with the packages and the applications of Homebrew beside FERRO's, and where each comes
+from:
+
+- **Updates**: what has a newer version (`↑`), and what its registry withdrew;
+- **Installed**: everything. A word on the line says what is pinned, withdrawn, held or on
+  its way out, or can only be updated in a terminal; the whole of it is under the list, for
+  the line that is selected;
+- **Find**: the packages of the registries, then those of Homebrew as soon as something is
+  typed; `✓` when installed. The first hundred of each kind are shown, the one of that very
+  name first;
+- **Services**: `●` when running.
 
 | Key | Effect |
 |---|---|
-| `←` `→`, `Tab` | Change tab |
-| `↑` `↓`, `j` `k` | Move |
-| `/` | Filter by name or description (`Enter` or `Esc` to stop typing) |
-| `i` | Install the package (Available) |
-| `u` | Upgrade it (Installed, when a newer version exists) |
-| `d` | Uninstall it (Installed) |
+| `←` `→`, `Tab`, `h` `l` | Change tab |
+| `↑` `↓`, `j` `k`, `Page Up`, `Page Down`, `Home`, `End` | Move |
+| `/` | Filter by name or description; in Find, search (`Enter` or `Esc` to stop typing) |
+| `Enter` | What the tab is for: update, install, start or stop |
+| `u`, `U` | Update the package, update everything (Updates, Installed) |
+| `d` | Uninstall it (Updates, Installed) |
+| `i` | Install it (Find) |
 | `s` | Start or stop the service (Services) |
+| `f` | Let FERRO take care of the packages of the Homebrew that is there |
+| `r` | Look again |
+| `w` | How the last change ended, and every warning |
 | `q`, `Esc`, `Ctrl-C` | Quit |
-| `Esc` while it installs or upgrades | Stop after this package |
+| `Esc` while it works | Stop after this package |
 | `Ctrl-C` while it works | The same, then quit |
 
-Every action is asked first (`y` to confirm, any other key to cancel) and runs
-exactly as the command would: same plan, verifications, transactions and policies.
-It says what it is at. The installation is opened to be read and for each action only:
-other commands can install while the interface is there, and what they changed is seen
-after the next action.
-A package that would be built from source is not built from the interface: it says
-which command shows the build and asks for it. `ferro ui` needs a terminal; the
-other commands do not.
+**Before any change, the plan is shown**: what is installed, replaced or removed, every
+warning, and the same command for the terminal. `Enter` refuses until the other answer is
+chosen (`→`), `y` agrees, `Esc` or `n` refuses. What was shown is what is done: if
+something changed meanwhile, the new plan is shown, and nothing is done before it is agreed
+to. It then runs exactly as the command would: same verifications, transactions and
+policies.
+
+**While it works**, the package it is at and the bytes received are at the bottom, and the
+lists can still be read. When another FERRO changes the installation, it waits for it, or
+until `Esc`. It ends by what was done and what was not. The installation is opened to be
+read and for each change only: other commands can install while the interface is there, and
+what they changed is seen after the next change, or with `r`.
+
+**A Homebrew that is there already** is left alone until you say otherwise: the first time
+one of its packages is asked for, the interface asks whether FERRO may take care of all it
+installed ([what that means](../homebrew/README.md)). "Not now" changes nothing.
+
+**What is not done here** is what needs the administrator, what a program of its maker
+installs, and what is built from source: it is said, with the command to type in a
+terminal. What the engine warns of is shown in the interface, never written over it. No
+color says anything that is not written too (`NO_COLOR`, `ui.color = never`). `ferro ui`
+needs a terminal; the other commands do not.
 
 ## `ferro formula`
 
