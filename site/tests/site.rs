@@ -413,6 +413,22 @@ async fn installing_ferro_is_obvious_and_uses_the_site_itself() {
     }
 }
 
+/// In French a space comes before `;`, `:`, `!` and `?`: a no-break one, or the sign goes
+/// alone to the next line.
+#[test]
+fn french_punctuation_stays_with_its_word() {
+    let source = include_str!("../src/i18n.rs");
+    let french = source.split("pub const FR: Texts").nth(1).unwrap();
+    let french = french.split("pub const ES: Texts").next().unwrap();
+    for line in french.lines().filter(|l| l.trim_start().starts_with('"')) {
+        for sign in [
+            " ; ", " : ", " ! ", " ? ", " !\"", " ?\"", " :\"", " »", "« ",
+        ] {
+            assert!(!line.contains(sign), "{sign:?}: {line}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_guide_covers_every_task_with_its_commands() {
     let client = client().await;
