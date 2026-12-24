@@ -1281,9 +1281,11 @@ Rolling back again goes further back in time: a rollback is never picked by
 number.
 
 A rollback is an ordinary transaction: the artifact comes from the cache, or is
-downloaded again from its address, and is verified as always, with its build attestation:
-when a policy or `security.attestations` requires them, those of everything `--all` would
-install again are verified before anything is undone. It is refused, with the reason, when the package changed since the operation (undo the later operations
+downloaded again from its address, and is verified as always. When a policy or
+`security.attestations` requires build attestations, those of everything `--all` would
+install again are verified before anything is undone; otherwise, only those that were fetched
+before are, so that a rollback works without a network. It is refused, with the reason, when
+the package changed since the operation (undo the later operations
 first), when the package is pinned at another version, when another package needs
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.

@@ -49,6 +49,12 @@ impl Ferro {
             .join(format!("{}.json", sha256.to_ascii_lowercase()))
     }
 
+    /// Whether the attestations of the artifact `formula` installs were fetched before.
+    pub(crate) fn has_attestation(&self, formula: &Formula, build: bool) -> bool {
+        artifact_of(self, formula, build)
+            .is_some_and(|(_, sha256, _)| self.attestation_file(&sha256).is_file())
+    }
+
     /// The verified attestation of the artifact `formula` installs (built from
     /// source or not), as recorded with the package (JSON). `None` when there is
     /// none to verify and the configuration does not require one.

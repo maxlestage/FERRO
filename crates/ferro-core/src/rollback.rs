@@ -14,6 +14,7 @@
 //! otherwise, and are verified as always. Only what FERRO manages is restored.
 
 use ferro_cache::ArtifactCache;
+use ferro_config::Attestations;
 use ferro_installer::{Installer, Request};
 use ferro_model::{Formula, InstalledPackage, TransactionRecord, TransactionStatus};
 
@@ -249,14 +250,17 @@ impl Ferro {
     }
 
     /// The verified build attestation of what a rollback installs, if it installs something:
-    /// refused without one when they are required.
+    /// refused without one when they are required. Otherwise only one that was fetched before is
+    /// verified: a rollback works without a network, from the cache, and does not wait for one.
     fn attest_again(&self, rollback: &Rollback) -> Result<Option<String>, Error> {
-        match &rollback.action {
-            RollbackAction::Restore { formula, .. } => {
-                self.attest(formula, rollback.build, &self.downloader()?)
-            }
-            RollbackAction::Remove { .. } => Ok(None),
+        let RollbackAction::Restore { formula, .. } = &rollback.action else {
+            return Ok(None);
+        };
+        let required = self.attestations().0 == Attestations::Required;
+        if !required && !self.has_attestation(formula, rollback.build) {
+            return Ok(None);
         }
+        self.attest(formula, rollback.build, &self.downloader()?)
     }
 
     /// Undoes an operation as [`plan_rollback`](Self::plan_rollback) decided.

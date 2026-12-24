@@ -3182,6 +3182,53 @@ fn a_rollback_records_the_attestation_it_verified() {
     );
 }
 
+/// What it puts back is in the cache: it works without a network, and does not wait for one.
+#[test]
+fn a_rollback_asks_nobody_for_attestations_that_are_not_required() {
+    let world = World::new();
+    let place = world.server.refuse("/attestation.json", 404);
+    let publish = |name: &str, version: &str| {
+        let file = world.publish(name, version, &[]);
+        let formula = std::fs::read_to_string(&file).unwrap();
+        let strip = "strip_components = 1\n";
+        let formula = formula.replace(strip, &format!("{strip}attestation = \"{place}\"\n"));
+        std::fs::write(&file, formula).unwrap();
+    };
+    publish("one", "1.0.0");
+    publish("two", "1.0.0");
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["one", "two"], InstallOptions::default()).unwrap();
+    publish("one", "2.0.0");
+    publish("two", "2.0.0");
+    drop(ferro);
+    let mut ferro = world.ferro();
+    ferro.start_batch();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    ferro.end_batch();
+    assert_eq!(world.server.hits("/attestation.json"), 4);
+    let undone = ferro.rollback_batch(false, &mut Silent).unwrap();
+    let versions: Vec<_> = undone.into_iter().flatten().map(|p| p.version).collect();
+    assert_eq!(versions, ["1.0.0", "1.0.0"]);
+    assert_eq!(world.server.hits("/attestation.json"), 4);
+
+    // One that was fetched once is verified again, and recorded.
+    publish_attested(
+        &world,
+        "https://github.com/sigstore/sigstore-js",
+        NPM_ATTESTATIONS,
+    );
+    drop(ferro);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap();
+    ferro.uninstall("sigstore", false).unwrap();
+    let removal = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&removal, &mut Silent).unwrap();
+    let back = ferro.db.installed("sigstore").unwrap().unwrap();
+    assert!(back.attestation.is_some());
+    assert_eq!(world.server.hits("/sigstore-5.0.1.attestations.json"), 1);
+}
+
 #[test]
 fn a_deep_audit_finds_a_change_hidden_in_the_database_too() {
     let world = World::new();
