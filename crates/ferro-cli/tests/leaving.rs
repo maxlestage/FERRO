@@ -514,7 +514,15 @@ fn info_says_it_before_an_installation_and_after() {
 #[test]
 fn a_search_marks_them_and_says_why_one_is_not_there() {
     let world = World::new();
-    world.publish(&catalog());
+    // The official registry is searched too, descriptions included: no description will ever
+    // have this name.
+    let mut catalog = catalog();
+    let over = catalog.formulas.iter().find(|f| f.name == "over").cloned();
+    catalog.formulas.push(BrewFormula {
+        name: "zzover".into(),
+        ..over.unwrap()
+    });
+    world.publish(&catalog);
     let found = world.ferro("search aging");
     let row =
         |name: &str, about: &str, from: &str| format!("{name:<20} {:<12} {about}  ({from})", "1");
@@ -535,7 +543,10 @@ fn a_search_marks_them_and_says_why_one_is_not_there() {
     let healthy = world.ferro("search healthy");
     assert!(healthy.out.contains("(homebrew)\n"), "{healthy:?}");
     let rows = world.ferro("search healthy --json").json();
-    assert!(rows[0].get("retired").is_none(), "{rows}");
+    let rows = rows.as_array().unwrap().iter();
+    let ours: Vec<&Value> = rows.filter(|r| r["source"] == "homebrew").collect();
+    assert_eq!(ours.len(), 1, "{ours:?}");
+    assert!(ours[0].get("retired").is_none(), "{ours:?}");
 
     let because = |name: &str, why: &str| Said {
         code: Some(0),
@@ -544,14 +555,14 @@ fn a_search_marks_them_and_says_why_one_is_not_there() {
             "warning: {name} is not offered: Homebrew disabled it on 2026-01-05 because it {why}\n"
         ),
     };
-    let over = because("over", "is no longer maintained; use healthy instead");
-    assert_eq!(world.ferro("search over"), over);
-    assert_eq!(world.ferro("brew search over"), over);
+    let over = because("zzover", "is no longer maintained; use healthy instead");
+    assert_eq!(world.ferro("search zzover"), over);
+    assert_eq!(world.ferro("brew search zzover"), over);
     let font = because("font-over", "is discontinued; use font-good instead");
     assert_eq!(world.ferro("search font-over"), font);
-    assert_eq!(world.ferro("search over --json").out, "[]\n");
+    assert_eq!(world.ferro("search zzover --json").out, "[]\n");
     // What is nowhere, or what is only a part of a name.
-    for name in ["nowhere", "ove"] {
+    for name in ["zznowhere", "zzove"] {
         let told = world.ferro(&format!("search {name}"));
         let expected = ("", "No package matches.\n");
         assert_eq!((told.out.as_str(), told.err.as_str()), expected, "{name}");
