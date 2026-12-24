@@ -1413,7 +1413,8 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
             return Ok(ExitCode::FAILURE);
         }
         let run = || shell(&line, out);
-        if !shown(&line, out.json, administrator::on_standard_error, run)? {
+        let said = administrator::line(&line, out.json);
+        if !shown(&said, administrator::on_standard_error, run)? {
             return Err(BrewError::Refused(format!("this command failed: {line}")).into());
         }
     }
@@ -1437,16 +1438,15 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
     Ok(ExitCode::SUCCESS)
 }
 
-/// Runs what needs the administrator once it is shown; what cannot be shown is not run.
+/// Runs a command once `line`, that shows it, is written; what cannot be shown is not run.
 fn shown(
     line: &str,
-    json: bool,
     to: impl Fn(&str) -> std::io::Result<()>,
     run: impl FnOnce() -> bool,
 ) -> Result<bool, Error> {
-    to(&administrator::line(line, json)).map_err(|source| Error::Io {
+    to(line).map_err(|source| Error::Io {
         action: "show",
-        path: "the command of the administrator".to_owned(),
+        path: "the command to run".to_owned(),
         source,
     })?;
     Ok(run())
@@ -1600,9 +1600,9 @@ fn bundle(
             continue;
         }
         let run = || shell(command, out);
-        let went_well = match administrator::is_for(command) {
-            true => shown(command, out.json, administrator::on_standard_error, run)?,
-            false => run(),
+        let went_well = match administrator::of_a_brewfile(command, out.json) {
+            Some(line) => shown(&line, administrator::on_standard_error, run)?,
+            None => run(),
         };
         if !went_well {
             left.push(BundleGap {
@@ -1643,7 +1643,7 @@ mod tests {
     use ferro_core::{BrewOutdated, CaskOutdated, Kind, Leaving, RetiredState, Retirement};
     use serde_json::json;
 
-    use super::{as_ferro, outdated_json, shown};
+    use super::{administrator, as_ferro, outdated_json, shown};
 
     #[test]
     fn what_needs_the_administrator_is_shown_before_it_runs_or_does_not_run() {
@@ -1657,9 +1657,10 @@ mod tests {
             true
         };
         let command = "sudo install -d /opt/homebrew";
-        assert!(shown(command, true, note, run).unwrap());
-        assert!(shown(command, false, note, run).unwrap());
-        shown(command, true, |_| Err(ErrorKind::BrokenPipe.into()), run).unwrap_err();
+        for json in [true, false] {
+            assert!(shown(&administrator::line(command, json), note, run).unwrap());
+        }
+        shown(command, |_| Err(ErrorKind::BrokenPipe.into()), run).unwrap_err();
         assert_eq!(
             done.take(),
             [

@@ -123,7 +123,8 @@ everything back.
 when something is missing), `dump` and `list`; `--file`, `--global`, `--no-upgrade`.
 FERRO reads the files that are lists, conditions on the system included. It refuses,
 with the line, a file that is a program. A command the file wants run (`postinstall:`)
-is shown first and run only if you accept it, or with `--yes`.
+is shown first and run only if you accept it, or with `--yes`; with `--json`, it is shown on
+standard error as `{"command": "…"}`.
 
 ### What FERRO never does
 

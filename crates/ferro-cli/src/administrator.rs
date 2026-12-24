@@ -36,6 +36,16 @@ pub fn line(command: &str, json: bool) -> String {
     }
 }
 
+/// How a command of a Brewfile is shown just before it runs, unless it was already said that
+/// it would: that is for a person, and `--json` leaves it out.
+pub fn of_a_brewfile(command: &str, json: bool) -> Option<String> {
+    match (is_for(command), json) {
+        (true, _) => Some(line(command, json)),
+        (false, true) => Some(json!({ "command": plain(command) }).to_string()),
+        (false, false) => None,
+    }
+}
+
 impl<R: Runner> Runner for Shown<R> {
     fn run(&self, call: &Call) -> io::Result<Answer> {
         if call.root {
@@ -98,6 +108,17 @@ mod tests {
         for command in ["a", "a pseudo", "visudo -c", "rm sudo.log", "./no-sudo"] {
             assert!(!is_for(command), "{command}");
         }
+    }
+
+    #[test]
+    fn no_command_of_a_brewfile_runs_unseen() {
+        let of = |command: &str, json: bool| of_a_brewfile(command, json);
+        assert_eq!(of("make all", true).unwrap(), r#"{"command":"make all"}"#);
+        assert_eq!(of("make all", false), None);
+        let shown = r#"{"administrator":"sudo a"}"#;
+        assert_eq!(of("sudo a", true).unwrap(), shown);
+        let shown = "Running as the administrator: sudo a";
+        assert_eq!(of("sudo a", false).unwrap(), shown);
     }
 
     thread_local! {
