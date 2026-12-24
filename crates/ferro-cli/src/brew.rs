@@ -11,7 +11,8 @@ use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
-    CaskOutdated, CaskPlan, Error, Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
+    CaskOutdated, CaskPlan, Error, Ferro, Kind, Leaving, NotCompared, RetiredState, Retirement,
+    ServiceAction,
 };
 use serde_json::{Value, json};
 
@@ -136,8 +137,8 @@ pub fn run(
                 ..Asked::of(casks)
             };
             install(ferro, packages, Mode::Upgrade, kind, &options, out)?;
-            if packages.is_empty() && !kind.cask {
-                say_not_followed(ferro, out)?;
+            if packages.is_empty() {
+                othertap::say_all(ferro, kind, out)?;
             }
         }
         BrewCommand::Uninstall {
@@ -291,22 +292,26 @@ pub fn run(
                 true => Vec::new(),
                 false => ferro.cask_outdated(*greedy)?,
             };
+            let mut rest = othertap::not_compared(ferro, kind)?;
             if !packages.is_empty() {
                 let named = named.iter().map(|name| ferro.brew_name(name));
                 let named = named.collect::<Result<Vec<_>, _>>()?;
-                outdated.retain(|o| named.contains(&o.name));
-                casks.retain(|o| {
+                let is_cask = |token: &str| {
                     let mut names = named_casks.iter();
-                    names.any(|name| name.rsplit('/').next() == Some(&o.name))
+                    names.any(|name| name.rsplit('/').next() == Some(token))
+                };
+                outdated.retain(|o| named.contains(&o.name));
+                casks.retain(|o| is_cask(&o.name));
+                rest.retain(|one| match one.kind {
+                    Kind::Package => named.contains(&one.name),
+                    Kind::Cask => is_cask(&one.name),
                 });
             }
             if out.json && (format.is_some() || as_brew()) {
-                out.json(&brewjson::outdated(ferro, &outdated, &casks)?);
+                out.json(&brewjson::outdated(ferro, &outdated, &casks, &rest)?);
             } else {
-                show_outdated(&outdated, &casks, out);
-            }
-            if packages.is_empty() && !kind.cask {
-                say_not_followed(ferro, out)?;
+                show_outdated(&outdated, &casks, &rest, out);
+                othertap::say(&rest, out);
             }
             if !packages.is_empty() && !(outdated.is_empty() && casks.is_empty()) {
                 return Ok(ExitCode::FAILURE);
@@ -604,7 +609,11 @@ pub fn install(
                     false => !plan.over.is_empty() || !next.over.is_empty(),
                 };
             if next.steps.is_empty() {
-                show_done(&done, mode, over, out);
+                let nothing = match over {
+                    true => NOTHING_NEWER,
+                    false => othertap::up_to_date(ferro, &packages),
+                };
+                show_done(&done, mode, nothing, out);
             }
             show_path(ferro, &done, out)?;
         }
@@ -738,8 +747,8 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Res
     Ok(())
 }
 
-/// `over`: some get nothing newer any more.
-fn show_done(done: &[BrewDone], mode: Mode, over: bool, out: &Output) {
+/// `nothing`: what is said when there is nothing newer.
+fn show_done(done: &[BrewDone], mode: Mode, nothing: &str, out: &Output) {
     for package in done {
         let mut detail = match &package.replaces {
             Some(old) => format!("{old} → {}", package.version),
@@ -762,24 +771,11 @@ fn show_done(done: &[BrewDone], mode: Mode, over: bool, out: &Output) {
         }
     }
     match (done.len(), mode) {
-        (0, Mode::Upgrade) if over => out.note(NOTHING_NEWER),
-        (0, Mode::Upgrade) => out.note("Everything is up to date."),
+        (0, Mode::Upgrade) => out.note(nothing),
         (0, _) => {}
         (n, Mode::Upgrade) => out.summary(n, "upgraded or installed"),
         (n, _) => out.summary(n, "installed"),
     }
-}
-
-/// What the lists of new versions say nothing of.
-pub fn say_not_followed(ferro: &Ferro, out: &Output) -> Result<(), Error> {
-    let names = ferro.brew_not_followed()?;
-    if !names.is_empty() {
-        out.hint(&format!(
-            "Not compared: {}, from other sources than Homebrew's own. Only Homebrew follows them.",
-            names.join(", ")
-        ));
-    }
-    Ok(())
 }
 
 pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
@@ -1086,9 +1082,18 @@ fn each(
     result
 }
 
-pub fn show_outdated(outdated: &[BrewOutdated], casks: &[CaskOutdated], out: &Output) {
+/// `rest`: what is not compared.
+pub fn show_outdated(
+    outdated: &[BrewOutdated],
+    casks: &[CaskOutdated],
+    rest: &[NotCompared],
+    out: &Output,
+) {
     if out.json {
-        out.json(&outdated_json(outdated, casks, &[]));
+        out.json(&othertap::with_rows(
+            outdated_json(outdated, casks, &[]),
+            rest,
+        ));
         return;
     }
     for package in outdated {
@@ -1105,7 +1110,7 @@ pub fn show_outdated(outdated: &[BrewOutdated], casks: &[CaskOutdated], out: &Ou
         out.line(&cask::outdated_line(cask));
     }
     if outdated.is_empty() && casks.is_empty() {
-        out.hint("Everything is up to date.");
+        out.hint(othertap::nothing_newer(rest));
     }
 }
 
@@ -1461,7 +1466,7 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
         out.json(&json!({ "prefix": setup.prefix, "changed": true, "installed": done }));
         return Ok(ExitCode::SUCCESS);
     }
-    show_done(&done, Mode::Install, false, out);
+    show_done(&done, Mode::Install, NOTHING_NEWER, out);
     out.done(
         "homebrew",
         &format!("the packages go to {}", setup.prefix.display()),
@@ -1622,7 +1627,7 @@ fn bundle(
         ferro.brew_install(&plan, false, out)
     })?;
     if !out.json {
-        show_done(&done, Mode::Install, false, out);
+        show_done(&done, Mode::Install, NOTHING_NEWER, out);
     }
     out.go_on()?;
     let casks = cask::bundle(ferro, &needs, options.yes, out)?;

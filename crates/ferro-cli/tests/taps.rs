@@ -1,6 +1,6 @@
 //! The packages and the applications that Homebrew installed from another tap than its own,
 //! as the `ferro` binary tells them: never mixed up with those of the same name in Homebrew's
-//! own catalog, and called by their full name.
+//! own catalog, called by their full name, and never passed over in silence.
 
 #![allow(clippy::unwrap_used)]
 
@@ -433,4 +433,73 @@ fn what_its_namesake_does_is_not_done_for_it() {
     world.cask("base", "homebrew/cask");
     let said = world.ferro("uninstall homebrew/cask/base");
     assert_eq!(said.code, Some(0), "{said:?}");
+}
+
+#[test]
+fn what_is_not_compared_is_told() {
+    let world = World::new();
+    let end = "from other sources than Homebrew's own. Only Homebrew follows them.\n";
+    let made = "Not compared: made (it was compiled from its development version).\n";
+    let packages = "acme/tools/app, acme/tools/only";
+    let none = "Nothing to upgrade.\n";
+    let all = format!("Not compared: {packages}, acme/tools/viewer, {end}{made}");
+    for (command, expected) in [
+        ("outdated", format!("{all}{none}")),
+        ("brew outdated", format!("{none}{all}")),
+        (
+            "brew outdated --formula",
+            format!("{none}Not compared: {packages}, {end}{made}"),
+        ),
+        (
+            "brew outdated --cask",
+            format!("{none}Not compared: acme/tools/viewer, {end}"),
+        ),
+        (
+            "brew outdated only",
+            format!("{none}Not compared: acme/tools/only, {end}"),
+        ),
+        (
+            "brew outdated acme/tools/viewer",
+            format!("{none}Not compared: acme/tools/viewer, {end}"),
+        ),
+        (
+            "brew outdated small",
+            "Everything is up to date.\n".to_owned(),
+        ),
+    ] {
+        let said = world.ferro(command);
+        assert_eq!(
+            (said.code, said.err.as_str()),
+            (Some(0), expected.as_str()),
+            "{command}"
+        );
+    }
+    let said = world.ferro("upgrade");
+    assert!(said.err.contains("acme/tools/viewer") && !said.err.contains("Everything is"));
+
+    let theirs = "it comes from acme/tools, which only Homebrew follows";
+    let row = |name: &str, why: &str| {
+        json!({
+            "name": name, "installed": "1", "available": null, "pinned": false,
+            "source": "homebrew", "compared": false, "because": why,
+        })
+    };
+    let of_tap = |name: &str| {
+        let mut row = row(name, theirs);
+        row["tap"] = "acme/tools".into();
+        row
+    };
+    let mut viewer = of_tap("viewer");
+    viewer["kind"] = "cask".into();
+    let made = row("made", "it was compiled from its development version");
+    let rows = json!([of_tap("app"), made, of_tap("only"), viewer]);
+    assert_eq!(world.ferro("outdated --json").json(), rows);
+    assert_eq!(world.ferro("brew outdated --json").json(), rows);
+    let said = world.ferro("brew outdated --json --cask").json();
+    assert_eq!(said, json!([rows[3]]));
+    let said = world.ferro("brew outdated --json=v2").json();
+    let expected = json!({ "formulae": [], "casks": [], "not_compared": rows });
+    assert_eq!(said, expected);
+    let said = world.ferro("brew outdated --json=v2 small").json();
+    assert_eq!(said, json!({ "formulae": [], "casks": [] }));
 }

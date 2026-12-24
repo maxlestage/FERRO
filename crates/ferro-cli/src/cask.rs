@@ -209,7 +209,17 @@ pub fn install(
             let over = ferro.on_their_way_out().unwrap_or_default();
             let mut over = over.iter().filter(|p| p.kind == Kind::Cask);
             match (over.any(|p| p.retired.is_over()), alone) {
-                (false, _) => out.note("The applications are up to date."),
+                (false, _) => {
+                    let kind = BrewKind {
+                        cask: true,
+                        ..BrewKind::default()
+                    };
+                    let rest = othertap::not_compared(ferro, &kind).unwrap_or_default();
+                    out.note(match rest.is_empty() {
+                        true => "The applications are up to date.",
+                        false => NOTHING_NEWER,
+                    });
+                }
                 (true, true) => out.note(NOTHING_NEWER),
                 (true, false) => {}
             }

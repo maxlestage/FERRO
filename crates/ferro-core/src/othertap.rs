@@ -26,6 +26,55 @@ pub fn full_name(text: &str) -> Option<(String, &str)> {
     (!matches!(tap.as_str(), "homebrew/core" | "homebrew/cask")).then_some((tap, name))
 }
 
+/// Something installed that the lists of new versions say nothing of.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NotCompared {
+    pub name: String,
+    /// Its source, unless it was a file or is of the development version.
+    pub tap: Option<String>,
+    pub version: Option<String>,
+    pub kind: Kind,
+    pub pinned: bool,
+    /// Whether Homebrew's catalog, under its name, has another one.
+    pub another: bool,
+    /// `it comes from acme/tools, which only Homebrew follows`.
+    pub why: String,
+}
+
+impl NotCompared {
+    /// Its name, with its source: `acme/tools/app`.
+    pub fn full_name(&self) -> String {
+        match &self.tap {
+            Some(tap) => format!("{tap}/{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    pub(crate) fn package(package: Installed) -> NotCompared {
+        NotCompared {
+            tap: plan::other_tap(&package),
+            another: plan::is_another(&package),
+            why: plan::why_other(&package),
+            pinned: package.pinned.is_some(),
+            name: package.keg.name,
+            version: Some(package.keg.version),
+            kind: Kind::Package,
+        }
+    }
+
+    pub(crate) fn cask(cask: Cask) -> NotCompared {
+        NotCompared {
+            another: true,
+            why: cask.why_other(),
+            tap: cask.other_tap().map(str::to_owned),
+            name: cask.token,
+            version: cask.version,
+            kind: Kind::Cask,
+            pinned: cask.pinned.is_some(),
+        }
+    }
+}
+
 impl Ferro {
     /// What the other commands call `text` when it is `user/repo/name`: `name`, or
     /// `homebrew/cask/<name>` for an application. `None` when it is not of that form; an
@@ -173,5 +222,18 @@ impl Ferro {
             already: vec![(token, here.version.unwrap_or_default())],
             ..CaskPlan::default()
         }))
+    }
+
+    /// What is installed from Homebrew, or by it, and is not compared with a newer version:
+    /// the packages, then the applications.
+    pub fn brew_not_compared(&self) -> Result<Vec<NotCompared>, Error> {
+        let packages = self.brew_place()?.prefix.all().into_iter();
+        let packages = packages.filter(|package| !plan::is_published(package));
+        let casks = self.cask_list()?.into_iter();
+        let casks = casks.filter(|cask| !cask.is_published());
+        Ok(packages
+            .map(NotCompared::package)
+            .chain(casks.map(NotCompared::cask))
+            .collect())
     }
 }

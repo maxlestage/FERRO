@@ -7,7 +7,7 @@ use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::version::{compare, split};
 use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Lookup, Receipt, Retired};
-use ferro_core::{BrewOutdated, CaskOutdated, Error, Ferro, today};
+use ferro_core::{BrewOutdated, CaskOutdated, Error, Ferro, NotCompared, today};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
@@ -227,6 +227,7 @@ pub fn outdated(
     ferro: &Ferro,
     packages: &[BrewOutdated],
     casks: &[CaskOutdated],
+    rest: &[NotCompared],
 ) -> Result<Value, Error> {
     let mut formulae = Vec::new();
     for old in packages {
@@ -249,7 +250,12 @@ pub fn outdated(
             "current_version": old.available,
         })
     });
-    Ok(json!({ "formulae": formulae, "casks": casks.collect::<Vec<_>>() }))
+    let mut said = json!({ "formulae": formulae, "casks": casks.collect::<Vec<_>>() });
+    // Homebrew does not have this one: its own command knows how to compare them.
+    if !rest.is_empty() {
+        said["not_compared"] = othertap::with_rows(Vec::new(), rest).into();
+    }
+    Ok(said)
 }
 
 #[cfg(test)]

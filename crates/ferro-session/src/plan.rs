@@ -2,7 +2,9 @@
 
 use ferro_core::homebrew::plan::{Mode, Plan as BrewPlan};
 use ferro_core::homebrew::service::State;
-use ferro_core::{CaskOptions, CaskPlan, Error, Ferro, InstallOptions, Plan, Target, Unfollowed};
+use ferro_core::{
+    CaskOptions, CaskPlan, Error, Ferro, InstallOptions, NotCompared, Plan, Target, Unfollowed,
+};
 use ferro_messages::{Card, Change, How, Id, Kind, Reason, Source, Trouble, Want};
 
 use crate::lists::id;
@@ -438,12 +440,18 @@ fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
         if !ferro.cask_list()?.is_empty() {
             applications_outdated(ferro, planned)?;
         }
-        let others = ferro.brew_not_followed()?;
-        if !others.is_empty() {
+        let others = ferro.brew_not_compared()?;
+        let (taps, others): (Vec<_>, Vec<_>) = others.iter().partition(|o| o.tap.is_some());
+        if !taps.is_empty() {
+            let names: Vec<String> = taps.into_iter().map(NotCompared::full_name).collect();
             planned.warnings.push(format!(
                 "not compared: {}, from other sources than Homebrew's own",
-                others.join(", ")
+                names.join(", ")
             ));
+        }
+        for other in others {
+            let text = format!("not compared: {} ({})", other.name, other.why);
+            planned.warnings.push(text);
         }
     }
     planned

@@ -313,13 +313,20 @@ fn outdated_says_what_is_on_its_way_out() {
     };
     let mut application = row("font-over", font);
     application["kind"] = "cask".into();
+    // Neither does it say nothing of the one that nobody compared.
+    let private = json!({
+        "name": "private", "installed": "1", "available": null, "pinned": false,
+        "source": "homebrew", "tap": "someone/tap", "compared": false,
+        "because": "it comes from someone/tap, which only Homebrew follows",
+    });
     assert_eq!(
         world.ferro("outdated --json").json(),
         json!([
             row("behind", why),
             application,
             row("over", over),
-            row("vanished", gone)
+            row("vanished", gone),
+            private
         ])
     );
 }
@@ -766,13 +773,7 @@ fn nothing_is_said_when_there_is_nothing_to_say() {
     // Neither does the graph, which has its own rule for the last one.
     for args in READING.iter().filter(|a| !a.starts_with("graph")) {
         let told = world.ferro(args);
-        for word in [
-            "way out",
-            "\"retired\"",
-            "leaving",
-            "nothing newer",
-            "Nothing to",
-        ] {
+        for word in ["way out", "\"retired\"", "leaving", "nothing newer"] {
             assert!(
                 !told.out.contains(word) && !told.err.contains(word),
                 "{args}: {told:?}"

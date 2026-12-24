@@ -195,8 +195,8 @@ the name of one of Homebrew's catalog, which is another one. FERRO does not mix 
 - `ferro info app` describes the one that is installed, with what its receipt says.
   `ferro info homebrew/app` (`homebrew/cask/app` for an application) describes the one of
   Homebrew's catalog;
-- `ferro outdated` and `ferro upgrade` name it, if it is a package, as not compared with a
-  newer version;
+- `ferro outdated` and `ferro upgrade` name it as not compared with a newer version, as
+  they do for what was installed from a file or compiled from its development version;
 - its service and what is done after its installation are not known to FERRO, which does
   not use those of the other one.
 

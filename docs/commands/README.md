@@ -319,6 +319,12 @@ the reason and the command to run, even when there is no newer one it can go to:
 What is [on its way out](#when-a-package-is-on-its-way-out) of Homebrew comes last, with the
 reason and what needs it.
 
+The packages and the applications that Homebrew installed from another source than its own, from
+a file or from a development version are named as not compared. In JSON, each has a row whose
+`available` is `null`, with `compared` (`false`), `because` and, when it has one, `tap`; in
+`ferro brew outdated --json=v2`, these rows are apart, in `not_compared`, which is there only
+when there are some.
+
 ## `ferro upgrade [package]...`
 
 Upgrades the packages named, or every installed package (also `--all`), to the

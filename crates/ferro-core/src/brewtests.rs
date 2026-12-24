@@ -577,13 +577,15 @@ fn a_font_comes_is_upgraded_and_goes() {
     assert!(leaves(&ferro).is_empty());
     std::fs::write(&receipt, written).unwrap();
     // From another source: named, as FERRO cannot tell whether it is outdated.
-    assert!(ferro.brew_not_followed().unwrap().is_empty());
+    assert!(ferro.brew_not_compared().unwrap().is_empty());
     std::fs::write(
         keg.join("INSTALL_RECEIPT.json"),
         r#"{"source": {"tap": "someone/tools"}}"#,
     )
     .unwrap();
-    assert_eq!(ferro.brew_not_followed().unwrap(), ["someone/tools/base"]);
+    let others = ferro.brew_not_compared().unwrap();
+    assert_eq!(others.len(), 1);
+    assert_eq!(others[0].full_name(), "someone/tools/base");
     std::fs::remove_dir_all(keg.parent().unwrap()).unwrap();
 
     drop(ferro);
