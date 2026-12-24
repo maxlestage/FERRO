@@ -1,15 +1,19 @@
 //! Logs and diagnostics: what FERRO does is written to a log file, and to the
-//! terminal when asked (`--verbose`).
+//! terminal when asked (`--verbose`). An interface that has the whole terminal is told the
+//! warnings instead ([`listen`]).
 
+use std::fmt::{self, Write as _};
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tracing::Level;
+use tracing::field::{Field, Visit};
+use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// How much is written to the terminal.
@@ -34,6 +38,90 @@ impl Verbosity {
     }
 }
 
+type Listener = Box<dyn Fn(String) + Send>;
+
+/// Those who are told the warnings.
+static LISTENERS: Mutex<Vec<(u64, Listener)>> = Mutex::new(Vec::new());
+
+fn listeners() -> MutexGuard<'static, Vec<(u64, Listener)>> {
+    LISTENERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Someone is told the warnings, until this is dropped.
+#[derive(Debug)]
+#[must_use = "the warnings are told while it is there"]
+pub struct Listening(u64);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        listeners().retain(|(number, _)| *number != self.0);
+    }
+}
+
+/// Tells the warnings and the errors to `listener`, each as one text. While someone listens,
+/// nothing is written to the terminal: it is theirs. The log file has all of it as before.
+/// `listener` must not log anything.
+pub fn listen(listener: impl Fn(String) + Send + 'static) -> Listening {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    listeners().push((number, Box::new(listener)));
+    Listening(number)
+}
+
+/// The layer that tells the listeners.
+struct Told;
+
+impl<S: Subscriber> Layer<S> for Told {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let listeners = listeners();
+        if listeners.is_empty() {
+            return;
+        }
+        let mut text = Text::default();
+        event.record(&mut text);
+        let text = text.message + &text.fields;
+        for (_, listener) in listeners.iter() {
+            listener(text.clone());
+        }
+    }
+}
+
+/// An event as a text: its message, then its fields.
+#[derive(Default)]
+struct Text {
+    message: String,
+    fields: String,
+}
+
+impl Visit for Text {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        let _ = match field.name() {
+            "message" => write!(self.message, "{value:?}"),
+            name => write!(self.fields, " ({name}: {value:?})"),
+        };
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.record_debug(field, &format_args!("{value}"));
+    }
+}
+
+/// The terminal, or nothing while someone listens.
+struct Unless<W>(Option<W>);
+
+impl<W: Write> Write for Unless<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match &mut self.0 {
+            Some(terminal) => terminal.write(bytes),
+            None => Ok(bytes.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.as_mut().map_or(Ok(()), Write::flush)
+    }
+}
+
 /// Starts the logs: the terminal, as `terminal` writes to it, at `verbosity`, and `log_file`
 /// with every detail when it can be opened. Does nothing the second time.
 pub fn init<W: Write + 'static>(
@@ -42,7 +130,7 @@ pub fn init<W: Write + 'static>(
     terminal: fn() -> W,
 ) {
     let terminal = tracing_subscriber::fmt::layer()
-        .with_writer(terminal)
+        .with_writer(move || Unless(listeners().is_empty().then(terminal)))
         .with_target(false)
         .without_time()
         .with_filter(LevelFilter::from_level(verbosity.level()));
@@ -57,6 +145,7 @@ pub fn init<W: Write + 'static>(
     let _ = tracing_subscriber::registry()
         .with(terminal)
         .with(file)
+        .with(Told.with_filter(LevelFilter::WARN))
         .try_init();
 }
 
@@ -64,11 +153,26 @@ pub fn init<W: Write + 'static>(
 mod tests {
     use super::*;
 
+    static SHOWN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+    /// The terminal of the test.
+    struct Shown;
+
+    impl Write for Shown {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            SHOWN.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
     #[test]
-    fn logs_reach_the_file() {
+    fn logs_reach_the_file_and_warnings_whoever_listens() {
         let path = std::env::temp_dir().join(format!("ferro-logging-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        init(Some(&path), Verbosity::Quiet, std::io::stderr);
+        init(Some(&path), Verbosity::Normal, || Shown);
         tracing::info!(package = "ripgrep", "installed");
         // A second call keeps the first configuration.
         init(None, Verbosity::Verbose, std::io::stderr);
@@ -77,6 +181,27 @@ mod tests {
             log.contains("installed") && log.contains("ripgrep"),
             "{log}"
         );
+
+        let shown = || String::from_utf8(SHOWN.lock().unwrap().clone()).unwrap();
+        tracing::warn!("before");
+        let (to, told) = std::sync::mpsc::channel();
+        let listening = listen(move |text| to.send(text).unwrap());
+        tracing::warn!(package = "jq", retries = 3, "slow {}", "server");
+        tracing::info!("nothing to worry about");
+        assert_eq!(
+            told.try_iter().collect::<Vec<_>>(),
+            ["slow server (package: jq) (retries: 3)"]
+        );
+        drop(listening);
+        tracing::warn!("after");
+        assert!(told.try_recv().is_err());
+        assert!(
+            shown().contains("before") && shown().contains("after") && !shown().contains("slow"),
+            "{}",
+            shown()
+        );
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert!(log.contains("slow server"), "{log}");
         std::fs::remove_file(&path).unwrap();
     }
 }
