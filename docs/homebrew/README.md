@@ -182,6 +182,16 @@ back to it, `ferro brew cleanup` removes it.
 
 `homebrew.enabled = false` (or `FERRO_HOMEBREW=0`) turns all of this off.
 
+## What comes from another source
+
+A package or an application that Homebrew installed from another tap than its own can have
+the name of one of Homebrew's catalog, which is another one. FERRO does not mix them up:
+
+- `ferro install`, `upgrade` and `brew reinstall` leave the installed one as it is, say
+  where it comes from, and plan nothing of what the other one needs;
+- its service and what is done after its installation are not known to FERRO, which does
+  not use those of the other one.
+
 ## What it does not do
 
 - **Other sources of packages** (`brew tap someone/tools`): their packages are programs

@@ -248,6 +248,16 @@ impl Index {
     /// Those named and everything they need to run, dependencies first: the order
     /// they are installed in.
     pub fn closure(&self, names: &[String]) -> Result<Vec<BrewFormula>, BrewError> {
+        self.closure_but(names, |_| false)
+    }
+
+    /// The same, without what is needed by those of which `other` says that another package
+    /// is there under their name.
+    pub fn closure_but(
+        &self,
+        names: &[String],
+        other: impl Fn(&BrewFormula) -> bool,
+    ) -> Result<Vec<BrewFormula>, BrewError> {
         enum Visit {
             Enter(String, Option<String>),
             Leave(Box<BrewFormula>),
@@ -271,7 +281,10 @@ impl Index {
                         name: name.clone(),
                         needed_by,
                     })?;
-                    let dependencies = formula.dependencies.clone();
+                    let dependencies = match other(&formula) {
+                        true => Vec::new(),
+                        false => formula.dependencies.clone(),
+                    };
                     stack.push(Visit::Leave(Box::new(formula)));
                     for dependency in dependencies.into_iter().rev() {
                         stack.push(Visit::Enter(dependency, Some(name.clone())));

@@ -147,6 +147,57 @@ fn a_package_of_homebrew_lives_and_goes() {
 }
 
 #[test]
+fn a_package_of_another_tap_is_what_the_new_one_uses() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("deep", "2.0", &[]);
+    world.publish("base", "2.0", &["deep"]);
+    world.publish("app", "2.0", &["base"]);
+    // The base of Homebrew takes this away with it.
+    let base = world.catalog.formulas.iter_mut();
+    let base = { base }.find(|f| f.name == "base").unwrap();
+    base.steps = vec![serde_json::json!({
+        "type": "symlink",
+        "source": { "path": "/nowhere", "base": "absolute" },
+        "target": { "path": "of-homebrew", "base": "var" },
+        "uninstall": true,
+    })];
+    let mut ferro = world.ferro();
+    let keg = world.root().join("Cellar/base/1.0");
+    std::fs::create_dir_all(&keg).unwrap();
+    let receipt = r#"{"source": {"tap": "someone/tools"}}"#;
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt).unwrap();
+
+    assert_eq!(
+        install(&mut ferro, &["app"], Mode::Install).unwrap(),
+        ["app"]
+    );
+    let app = ferro.brew_installed("app").unwrap().unwrap();
+    let needs = &app.receipt.as_value()["runtime_dependencies"];
+    assert_eq!(needs.as_array().map(Vec::len), Some(1), "{needs}");
+    assert_eq!(
+        (&needs[0]["full_name"], &needs[0]["version"]),
+        (&"base".into(), &"1.0".into())
+    );
+
+    let link = world.root().join("var/of-homebrew");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/nowhere", &link).unwrap();
+    let names = ["app".to_owned(), "base".to_owned()];
+    assert_eq!(ferro.brew_uninstall(&names, false).unwrap().len(), 2);
+    assert!(link.is_symlink() && !keg.exists());
+
+    // Even at the same version, what the one of Homebrew does once in place is not for it.
+    let keg = world.root().join("Cellar/deep/2.0");
+    std::fs::create_dir_all(&keg).unwrap();
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt).unwrap();
+    let error = ferro.brew_postinstall("deep").unwrap_err().to_string();
+    assert!(error.contains("comes from someone/tools"), "{error}");
+}
+
+#[test]
 fn an_upgrade_keeps_the_version_before() {
     if !ready() {
         return;

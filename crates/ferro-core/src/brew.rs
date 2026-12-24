@@ -691,7 +691,8 @@ impl Ferro {
         // What they need is locked too, as Homebrew does: its cleaning up, at the same
         // moment, would find that nothing uses it and remove it.
         let index = self.brew_known()?.ok_or(Error::NoHomebrew)?;
-        let needed = index.closure(&names)?.into_iter().map(|f| f.name);
+        let needed = index.closure_but(&names, |f| stays(prefix, f))?;
+        let needed = needed.into_iter().map(|f| f.name);
         let needed: Vec<String> = needed.filter(|n| !names.contains(n)).collect();
         names.extend(plan.steps.iter().flat_map(|s| s.unlink.iter().cloned()));
         names.extend(plan.to_keep.iter().cloned());
@@ -1049,7 +1050,12 @@ impl Ferro {
     }
 
     /// What each package of a plan is prepared with.
-    fn brew_jobs<'a>(&self, plan: &'a Plan, index: &'a Index) -> Result<Vec<Job<'a>>, Error> {
+    fn brew_jobs<'a>(
+        &self,
+        prefix: &Prefix,
+        plan: &'a Plan,
+        index: &'a Index,
+    ) -> Result<Vec<Job<'a>>, Error> {
         let arch = match self.platform.arch {
             Arch::Aarch64 => "arm64",
             Arch::X86_64 => "x86_64",
@@ -1058,8 +1064,20 @@ impl Ferro {
         let mut jobs = Vec::new();
         for step in &plan.steps {
             let formula = &step.formula;
-            let needs = index.closure(std::slice::from_ref(&formula.name))?;
+            let named = std::slice::from_ref(&formula.name);
+            // Not what the namesake of one that is there would need.
+            let needs = index.closure_but(named, |f| f.name != formula.name && stays(prefix, f))?;
             let needs = needs.into_iter().filter(|d| d.name != formula.name);
+            // It is with the one that is there that this one goes.
+            let needs = needs.map(|d| match prefix.installed(&d.name) {
+                Some(here) if !plan::is_published(&here) => BrewFormula {
+                    compatibility: here.receipt.compatibility(),
+                    version: here.keg.version,
+                    rebuild: 0,
+                    ..d
+                },
+                _ => d,
+            });
             jobs.push(Job {
                 formula,
                 origin: Origin {
@@ -1099,7 +1117,7 @@ impl Ferro {
             progress.prefetching(count, parallel);
         }
         let index = self.brew_known()?.ok_or(Error::NoHomebrew)?;
-        let jobs = self.brew_jobs(plan, &index)?;
+        let jobs = self.brew_jobs(&place.prefix, plan, &index)?;
         let downloads = self.paths.downloads();
         let workshop = Workshop {
             place,
@@ -1341,11 +1359,16 @@ impl Ferro {
         let _locks = survey::locked(&place.prefix, names)?;
         let formula = index
             .get(&installed.keg.name)?
-            .filter(|f| f.version == installed.keg.version)
+            .filter(|f| f.version == installed.keg.version && !plan::is_another(&installed))
             .ok_or_else(|| {
                 Error::from(BrewError::Unavailable {
                     name: installed.keg.name.clone(),
-                    reason: "it is not the version of Homebrew's catalog: upgrade it".to_owned(),
+                    reason: match plan::is_another(&installed) {
+                        true => plan::why_other(&installed),
+                        false => {
+                            "it is not the version of Homebrew's catalog: upgrade it".to_owned()
+                        }
+                    },
                 })
             })?;
         let context = Context::new(&place.prefix, &installed.keg, place.tag.is_linux());
@@ -1439,8 +1462,9 @@ impl Ferro {
         // A service does not outlive its package.
         Manager::for_system(&place.prefix, &home()).stop(&keg.name)?;
         let formula = match index {
-            Some(index) => index.get(&keg.name)?,
-            None => None,
+            // What the catalog undoes is what another package did.
+            Some(index) if !is_other(&place.prefix, &keg.name) => index.get(&keg.name)?,
+            _ => None,
         };
         if let Some(formula) = formula {
             let context = Context::new(&place.prefix, keg, place.tag.is_linux());
@@ -1682,6 +1706,18 @@ fn possible(
             (good, refused)
         }
     }
+}
+
+/// Whether what is installed under the name of `formula` is not the published one, and stays.
+fn stays(prefix: &Prefix, formula: &BrewFormula) -> bool {
+    let here = prefix.installed(&formula.name);
+    here.is_some_and(|here| !plan::is_published(&here))
+}
+
+/// Whether what is installed under `name` is another package than Homebrew's own.
+pub(crate) fn is_other(prefix: &Prefix, name: &str) -> bool {
+    let here = prefix.installed(name);
+    here.is_some_and(|here| plan::is_another(&here))
 }
 
 /// `error`, with what was done before it.

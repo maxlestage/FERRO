@@ -604,6 +604,7 @@ impl Ferro {
         };
         for (_, part) in parts {
             plan.already.extend(part.already);
+            plan.over.extend(part.over);
             for step in part.steps {
                 match plan
                     .steps
@@ -663,6 +664,9 @@ impl Ferro {
         name: &str,
         mode: Mode,
     ) -> Result<CaskPlan, Error> {
+        if let Some(plan) = self.cask_stays(index, name, mode)? {
+            return Ok(plan);
+        }
         let mut plan = CaskPlan::default();
         let token = Self::cask_entry(index, name)?.token;
         let present = self.cask_installed(&token)?;
@@ -1115,6 +1119,10 @@ impl Ferro {
         if !force && let Some(index) = self.brew_known()? {
             let going = |token: &str| casks.iter().any(|c| c.token == token);
             for other in self.cask_list()? {
+                // The catalog says nothing of what another one of this name needs.
+                if !other.is_published() {
+                    continue;
+                }
                 let needs = index.cask(&other.token)?.map(|c| c.depends_on.casks);
                 let needs = needs.unwrap_or_default();
                 let needed = casks.iter().find(|cask| needs.contains(&cask.token));

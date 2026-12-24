@@ -4,13 +4,13 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use ferro_brew::plan::Mode;
+use ferro_brew::plan::{self, Mode};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
 use ferro_brew::{BrewError, Installed, Lookup, Prefix, Survey, shellenv, survey};
 use ferro_registry::OFFICIAL_REGISTRY;
 
-use crate::brew::{home, today};
+use crate::brew::{home, is_other, today};
 use crate::graph::GraphPackage;
 use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
 
@@ -211,6 +211,10 @@ impl Ferro {
     // ----- Services ----------------------------------------------------------------------
 
     fn brew_service_of(&self, place: &Place, name: &str) -> Result<Option<Service>, Error> {
+        // The catalog has the service of another package.
+        if is_other(&place.prefix, name) {
+            return Ok(None);
+        }
         let Some(formula) = self
             .brew_known()?
             .map(|index| index.get(name))
@@ -272,12 +276,17 @@ impl Ferro {
             manager.stop(&keg.name)?;
             return Ok(Vec::new());
         }
-        let service =
-            self.brew_service_of(&place, &keg.name)?
-                .ok_or_else(|| BrewError::Unavailable {
-                    name: keg.name.clone(),
-                    reason: "it does not run in the background".to_owned(),
-                })?;
+        let service = self.brew_service_of(&place, &keg.name)?;
+        let service = service.ok_or_else(|| BrewError::Unavailable {
+            name: keg.name.clone(),
+            reason: match plan::is_another(&installed) {
+                true => format!(
+                    "{}: FERRO does not know its service",
+                    plan::why_other(&installed)
+                ),
+                false => "it does not run in the background".to_owned(),
+            },
+        })?;
         Ok(match action {
             ServiceAction::Start => manager.start(&service, keg)?,
             _ => manager.restart(&service, keg)?,

@@ -29,6 +29,7 @@ mod health;
 mod impact;
 mod maintain;
 mod offline;
+mod othertap;
 mod plan;
 mod policy;
 mod profiles;
