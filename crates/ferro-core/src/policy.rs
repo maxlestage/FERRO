@@ -13,7 +13,7 @@
 //! allow = ["official", "company"]  # empty: any
 //!
 //! [packages]
-//! allow = ["git", "ripgrep", "lib*"]
+//! allow = ["git", "ripgrep", "lib*", "company/*"]
 //! deny = ["example-malicious-package"]
 //!
 //! [versions]
@@ -35,11 +35,18 @@
 use std::path::{Path, PathBuf};
 
 use ferro_config::Attestations;
-use ferro_model::{Dependency, InstalledPackage, TransactionStatus, parse_version};
+use ferro_model::{InstalledPackage, TransactionStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::profiles::write_atomically;
 use crate::{Error, Ferro};
+
+mod versions;
+
+use versions::{Covers, VersionRule};
+
+/// The registry of Homebrew's packages and applications, for a policy.
+const HOMEBREW: &str = "homebrew";
 
 /// What is in a list, or in a value, that means nothing to FERRO. Checked while the file is
 /// read, so that the refusal has the line.
@@ -56,8 +63,12 @@ fn checked<'de, D: serde::Deserializer<'de>>(
 
 fn version_rules<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
     checked(list, |rule| {
-        let known = Dependency::parse(&rule.replacen('@', " ", 1)).is_ok();
-        (!known).then(|| format!("versions.deny: `{rule}` is not `name <requirement>`"))
+        let known = VersionRule::parse(rule).is_some();
+        (!known).then(|| {
+            format!(
+                "versions.deny: `{rule}` is not a package and the versions refused (`node@21`, `openssl <3`, `xz >=5.6.0, <5.6.2`)"
+            )
+        })
     })
 }
 
@@ -100,7 +111,7 @@ fn always<'de, D: serde::Deserializer<'de>>(value: D) -> Result<bool, D::Error> 
 pub struct Policy {
     pub security: SecurityRules,
     pub registries: Names,
-    pub packages: Names,
+    pub packages: PackageRules,
     pub versions: VersionRules,
     pub platforms: PlatformRules,
     pub builds: BuildRules,
@@ -142,19 +153,19 @@ pub struct Names {
     pub deny: Vec<String>,
 }
 
-impl Names {
-    fn matches(pattern: &str, name: &str) -> bool {
-        match pattern.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => pattern == name,
-        }
+fn matches(pattern: &str, name: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => pattern == name,
     }
+}
 
+impl Names {
     /// Why `name` is refused, if it is.
     fn refusal(&self, name: &str) -> Option<&'static str> {
-        if self.deny.iter().any(|p| Names::matches(p, name)) {
+        if self.deny.iter().any(|p| matches(p, name)) {
             Some("denied")
-        } else if !self.allow.is_empty() && !self.allow.iter().any(|p| Names::matches(p, name)) {
+        } else if !self.allow.is_empty() && !self.allow.iter().any(|p| matches(p, name)) {
             Some("not allowed")
         } else {
             None
@@ -162,11 +173,46 @@ impl Names {
     }
 }
 
+/// Packages allowed and denied, by their names as for [`Names`], or by their registry too:
+/// `homebrew/ffmpeg`, `company/*`.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackageRules {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+}
+
+impl PackageRules {
+    /// Whether a pattern is about a package of `registry`, with the name it is given.
+    fn about(pattern: &str, registry: &str, named: impl Fn(&str) -> bool) -> bool {
+        match pattern.split_once('/') {
+            // An application is also called `homebrew/cask/zed`.
+            Some((from, pattern)) => {
+                matches(from, registry) && named(pattern.strip_prefix("cask/").unwrap_or(pattern))
+            }
+            None => named(pattern),
+        }
+    }
+
+    fn allows(&self, registry: &str, name: &str) -> bool {
+        let mut allowed = self.allow.iter();
+        self.allow.is_empty()
+            || allowed.any(|p| PackageRules::about(p, registry, |p| matches(p, name)))
+    }
+
+    /// The pattern that denies a package: that of `node` denies the `node@22` of Homebrew.
+    fn denies(&self, registry: &str, name: &str) -> Option<&String> {
+        let named = |p: &str| matches(p, name) || versions::is_named(p, name);
+        let mut denied = self.deny.iter();
+        denied.find(|p| PackageRules::about(p, registry, named))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VersionRules {
     pub allow_prerelease: bool,
-    /// Versions refused: `name <requirement>` (or `name@requirement`).
+    /// Versions refused: `node@21`, `openssl <3`, `xz >=5.6.0, <5.6.2`.
     #[serde(deserialize_with = "version_rules")]
     pub deny: Vec<String>,
 }
@@ -436,7 +482,7 @@ impl Ferro {
                 self.policy.named()
             ));
         }
-        self.refusal_by_name(&self.policy, "homebrew", name, version)
+        self.refusal_by_name(&self.policy, HOMEBREW, name, version)
     }
 
     fn refusal_by_name(
@@ -464,23 +510,32 @@ impl Ferro {
         if let Some(how) = policy.registries.refusal(registry) {
             return Some(format!("its registry `{registry}` is {how} by {named}"));
         }
-        if let Some(how) = policy.packages.refusal(name) {
-            return Some(format!("{name} is {how} by {named}"));
+        let packages = &policy.packages;
+        if let Some(pattern) = packages.denies(registry, name) {
+            return Some(format!("{name} is denied by {named} (`{pattern}`)"));
         }
-        if let Ok(parsed) = parse_version(version)
-            && !parsed.pre.is_empty()
-            && !policy.versions.allow_prerelease
-        {
+        if !packages.allows(registry, name) {
+            return Some(format!("{name} is not in `packages.allow` of {named}"));
+        }
+        if !policy.versions.allow_prerelease && versions::is_prerelease(version) {
             return Some(format!(
                 "{version} is a pre-release, which {named} does not allow"
             ));
         }
         for rule in &policy.versions.deny {
-            if let Ok(dependency) = Dependency::parse(&rule.replacen('@', " ", 1))
-                && dependency.name.as_str() == name
-                && parse_version(version).is_ok_and(|v| dependency.accepts(&v))
-            {
-                return Some(format!("{name} {version} is denied by {named} (`{rule}`)"));
+            let covers = VersionRule::parse(rule).map_or(Covers::No, |r| {
+                r.covers(name, version, registry == HOMEBREW)
+            });
+            match covers {
+                Covers::No => {}
+                Covers::Yes => {
+                    return Some(format!("{name} {version} is denied by {named} (`{rule}`)"));
+                }
+                Covers::Unknown => {
+                    return Some(format!(
+                        "`{version}` does not tell which version of {name} it is, and {named} denies some (`{rule}`)"
+                    ));
+                }
             }
         }
         None
