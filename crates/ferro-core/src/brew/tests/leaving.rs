@@ -335,6 +335,7 @@ fn a_name_given_since_the_catalog_is_not_said_to_be_gone() {
             },
         ],
         casks: vec![font("font-before", "1", &[], &[])],
+        aliases: [("tool".to_owned(), "before".to_owned())].into(),
         ..Catalog::default()
     };
     publish_all(&ferro, catalog);
@@ -344,6 +345,8 @@ fn a_name_given_since_the_catalog_is_not_said_to_be_gone() {
         ("before", "after"),
         ("aging", "aged"),
         ("never", "vanished"),
+        // Its former name is now an alias of another package.
+        ("tool", "tool@1"),
     ] {
         world.keg(name, "1", &[], json!({ "time": 1_000 }));
         symlink(name, cellar.join(former)).unwrap();
@@ -363,6 +366,7 @@ fn a_name_given_since_the_catalog_is_not_said_to_be_gone() {
     let expected = [
         ("aged", RetiredState::Deprecated),
         ("font-vanished", RetiredState::Gone),
+        ("tool@1", RetiredState::Gone),
         ("vanished", RetiredState::Gone),
     ];
     let expected = expected.map(|(name, state)| (name.to_owned(), state, Vec::new()));

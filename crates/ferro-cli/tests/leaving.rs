@@ -409,6 +409,9 @@ fn an_upgrade_says_once_what_gets_nothing_newer() {
     assert_eq!(named.code, Some(0), "{named:?}");
     assert!(named.err.contains(expected), "{named:?}");
     assert!(!named.out.contains("already installed"), "{named:?}");
+    let named = world.ferro("upgrade homebrew/healthy homebrew/cask/font-over");
+    assert!(named.out.contains("Nothing to upgrade."), "{named:?}");
+    assert!(!named.out.contains("up to date"), "{named:?}");
     assert!(
         world
             .ferro("upgrade homebrew/healthy")
@@ -449,6 +452,21 @@ fn an_upgrade_has_the_words_of_outdated() {
     let told = world.ferro("upgrade");
     let expected = "Nothing to upgrade.\nThe applications are up to date.\n";
     assert_eq!(told.out, expected);
+    // An application has a newer version (that is not served here).
+    let mut catalog = catalog();
+    let newer = font("font-newer", "2");
+    let urls = vec![world.server.url("/font.zip")];
+    catalog.casks.push(CaskEntry { urls, ..newer });
+    world.publish(&catalog);
+    world.cask("font-newer", "1");
+    for args in ["upgrade", "upgrade homebrew/over homebrew/cask/font-newer"] {
+        let told = world.ferro(args);
+        assert!(told.out.contains("font-newer 2"), "{args}: {told:?}");
+        assert!(
+            !told.out.contains("Nothing to upgrade."),
+            "{args}: {told:?}"
+        );
+    }
 }
 
 #[test]

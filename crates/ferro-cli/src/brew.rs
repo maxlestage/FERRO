@@ -9,8 +9,8 @@ use ferro_core::homebrew::plan::{Mode, Plan};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
-    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOutdated, Error,
-    Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
+    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOptions,
+    CaskOutdated, CaskPlan, Error, Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
 };
 use serde_json::{Value, json};
 
@@ -559,14 +559,28 @@ pub fn install(
             ferro.brew_install(&plan, asked.force, out)?
         };
         if !asked.dry_run && !out.json {
+            let nothing = done.is_empty() && mode == Mode::Upgrade;
+            // The applications come after: what is said of all must be true of them too.
+            let next = match nothing && (!casks.is_empty() || (all && !kind.formula)) {
+                true => {
+                    let options = CaskOptions {
+                        greedy: asked.greedy,
+                        ..CaskOptions::default()
+                    };
+                    // An error is told when they are upgraded.
+                    ferro.cask_plan(&casks, mode, &options).unwrap_or_default()
+                }
+                false => CaskPlan::default(),
+            };
             // The same words as `ferro outdated`.
-            let over = done.is_empty()
-                && mode == Mode::Upgrade
+            let over = nothing
                 && match all {
                     true => gets_nothing_newer(ferro),
-                    false => !plan.over.is_empty(),
+                    false => !plan.over.is_empty() || !next.over.is_empty(),
                 };
-            show_done(&done, mode, over, out);
+            if next.steps.is_empty() {
+                show_done(&done, mode, over, out);
+            }
             show_path(ferro, &done, out)?;
         }
         said = plan_json(&plan, &done);

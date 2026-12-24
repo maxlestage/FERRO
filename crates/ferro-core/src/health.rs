@@ -139,6 +139,11 @@ pub(crate) fn retirement(
     }
 }
 
+/// Whether `name` only leads to a package that has another one.
+fn is_alias(index: &Index, name: &str) -> bool {
+    matches!(index.resolve(name), Ok(Lookup::Formula(f)) if f.name != name)
+}
+
 impl Ferro {
     /// The installed packages and applications of Homebrew that are on their way out,
     /// according to the catalog that is there, by name. Nothing of a Homebrew FERRO does not
@@ -174,6 +179,8 @@ impl Ferro {
             // catalog has only that one.
             let mut names = former[usize::from(kind == Kind::Cask)].iter();
             let known = names.find_map(|(former, now)| match now == name {
+                // Now an alias of another package, it says nothing of this one.
+                true if kind == Kind::Package && is_alias(index, former) => None,
                 true => told(former)
                     .filter(|r| r.as_ref().is_none_or(|r| r.state != RetiredState::Gone)),
                 false => None,
