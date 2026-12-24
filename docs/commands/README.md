@@ -466,7 +466,8 @@ write what comes before it, `font-3270@3.0.1`. The whole is refused when the fil
 it would be two versions at once.
 
 A pre-release is a version that says so (`alpha`, `beta`, `rc`, `pre`, `dev`, `nightly`,
-`canary`, `snapshot`); a `-` alone does not make one.
+`canary`, `snapshot`), and, for the packages of FERRO's registries, any version with something
+after a `-` (`2.0.0-next.1`), but for a date. For Homebrew, a `-` alone does not make one.
 
 **The digests**: `require_checksum` is about FERRO's own artifacts, which are always checked,
 and changes nothing. Some vendors give no digest for the application that Homebrew describes;
@@ -478,7 +479,8 @@ for the last point here:
 - `versions.deny` now covers the versions of Homebrew that are not made of three numbers,
   pre-releases, and `node@22` where the rule says `node`; `packages.deny` covers `node@22` too;
 - `allow_prerelease = false` now refuses the packages of Homebrew that say they are
-  pre-releases without a `-` (`1.4rc5`), and no longer those with a mere `-` (`2026-12-03`);
+  pre-releases without a `-` (`1.4rc5`), and no longer those with a mere `-` (`1.6.0-641`);
+  of FERRO's, a date (`2026-12-03`) is no longer one;
 - `test`, `apply` and `doctor` now report what they did not see: run `ferro policy test`
   before an automatic job depends on its exit code;
 - one rule covers less: `tool@1.0.0` was read as "1.0.0 and all that follows, before 2", and is

@@ -619,7 +619,9 @@ impl Ferro {
                 "{name} is not in `packages.allow` of {named}{hint}"
             ));
         }
-        if !policy.versions.allow_prerelease && versions::is_prerelease(version) {
+        if !policy.versions.allow_prerelease
+            && versions::is_prerelease(version, registry == HOMEBREW)
+        {
             return Some(format!(
                 "{version} is a pre-release, which {named} does not allow"
             ));

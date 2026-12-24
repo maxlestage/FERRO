@@ -70,6 +70,10 @@ fn versions_are_refused_as_they_are_written() {
     rule(&mut ferro, "[versions]\nallow_prerelease = false\n");
     assert_eq!(planned(&ferro, "dated"), ["dated 2026-12-03"]);
     assert!(refused(&ferro, "beta").contains("2.0.0-rc.1 is a pre-release"));
+    world.publish("next", "2.0.0-next.1", &[]);
+    drop(ferro);
+    let ferro = alone(&world);
+    assert!(refused(&ferro, "next").contains("2.0.0-next.1 is a pre-release"));
 }
 
 #[test]

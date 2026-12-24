@@ -227,8 +227,14 @@ fn is_in(version: &str, of: &str, homebrew: bool) -> bool {
     begins || version::compare(version, of).is_eq()
 }
 
-/// Whether a version says that it comes before a release. A `-` does not: 2026-12-03 is one.
-pub(super) fn is_prerelease(version: &str) -> bool {
+/// Whether a version says that it comes before a release. A `-` does not say it for Homebrew,
+/// whose 1.6.0-641 follows 1.6.0; it does for FERRO's packages, but in a date (2026-12-03).
+pub(super) fn is_prerelease(version: &str, homebrew: bool) -> bool {
+    let digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    let date = version.split('-').count() == 3 && version.split('-').all(digits);
+    if !homebrew && !date && parse_version(version).is_ok_and(|v| !v.pre.is_empty()) {
+        return true;
+    }
     const WORDS: [&str; 6] = ["alpha", "beta", "rc", "nightly", "canary", "snapshot"];
     let version = version.to_ascii_lowercase();
     let mut words = version.split(|c: char| !c.is_ascii_alphabetic());
@@ -543,7 +549,9 @@ mod tests {
             "8.12.50-23.BETA",
             "1.0.8,rc.1",
         ] {
-            assert!(is_prerelease(version), "{version}");
+            for homebrew in [false, true] {
+                assert!(is_prerelease(version, homebrew), "{version}");
+            }
         }
         for version in [
             "2026-12-03",
@@ -558,7 +566,30 @@ mod tests {
             "0.16.2-gitlab.72",
             "1.8.2_1",
         ] {
-            assert!(!is_prerelease(version), "{version}");
+            assert!(!is_prerelease(version, true), "{version}");
+        }
+        // A package of FERRO's registries that has something after its numbers comes before
+        // them, whatever it says. A date does not.
+        for version in [
+            "2.0.0-next.1",
+            "1.0.0-M2",
+            "1.0-M2",
+            "1.0.0-a1",
+            "1.0.0-unstable.3",
+            "1.6.0-641",
+            "3-1",
+        ] {
+            assert!(is_prerelease(version, false), "{version}");
+        }
+        for version in [
+            "2026-12-03",
+            "2026.12.3",
+            "3.8a",
+            "1.0.0",
+            "1.0.0+1",
+            "latest",
+        ] {
+            assert!(!is_prerelease(version, false), "{version}");
         }
     }
 }
