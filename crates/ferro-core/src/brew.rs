@@ -30,13 +30,14 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
+use crate::brewaccess::{is_fresh, unusable};
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::Left;
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
-const FRESH: Duration = Duration::from_secs(24 * 3600);
+pub(crate) const FRESH: Duration = Duration::from_secs(24 * 3600);
 
 /// Where the packages of Homebrew are on this machine.
 #[derive(Clone, Debug)]
@@ -120,7 +121,7 @@ enum Said {
 impl Ferro {
     // ----- Where they are ----------------------------------------------------------------
 
-    fn brew_tag(&self) -> Result<Tag, Error> {
+    pub(crate) fn brew_tag(&self) -> Result<Tag, Error> {
         if !self.brew_enabled() {
             return Err(Error::HomebrewDisabled);
         }
@@ -305,7 +306,7 @@ impl Ferro {
 
     // ----- The catalog -------------------------------------------------------------------
 
-    fn brew_store(&self, tag: &Tag) -> Store {
+    pub(crate) fn brew_store(&self, tag: &Tag) -> Store {
         Store::new(&self.brew_directory(), tag)
     }
 
@@ -319,27 +320,40 @@ impl Ferro {
     /// a network, the one there is.
     pub fn brew_index(&self) -> Result<Index, Error> {
         let store = self.brew_store(&self.brew_tag()?);
-        let current = store.open()?;
-        if current.is_some() && store.age().is_some_and(|age| age < FRESH) {
-            return current.ok_or(Error::NoHomebrew);
-        }
-        // Without a network, one command does not wait for it several times.
-        if let Some(problem) = &*self.brew_unreachable.borrow() {
-            let problem = || BrewError::Catalog(problem.clone()).into();
-            return current.ok_or_else(problem);
-        }
-        match store.refresh(&self.downloader()?, &self.config.homebrew.api) {
-            Ok(_) => store.open()?.ok_or(Error::NoHomebrew),
-            Err(error) => {
-                self.brew_unreachable.replace(Some(match &error {
-                    BrewError::Catalog(problem) => problem.clone(),
-                    other => other.to_string(),
-                }));
-                if current.is_some() {
-                    tracing::warn!("Homebrew's catalog could not be refreshed: {error}");
-                }
-                current.ok_or_else(|| error.into())
+        let mut turn = None;
+        loop {
+            let current = store.open()?;
+            if current.is_some() && is_fresh(&store) {
+                return current.ok_or(Error::NoHomebrew);
             }
+            // Without a network, one command does not wait for it several times.
+            if let Some(problem) = self.brew_access.problem() {
+                return current.ok_or_else(|| unusable(problem));
+            }
+            if !self.brew_waits {
+                return current.ok_or_else(|| unusable("it is not downloaded yet"));
+            }
+            if turn.is_none() {
+                // Another one may bring it meanwhile.
+                turn = Some(self.brew_turn()?);
+                continue;
+            }
+            return match store.refresh(&self.downloader()?, &self.config.homebrew.api) {
+                Ok(_) => store.open()?.ok_or(Error::NoHomebrew),
+                Err(error) => {
+                    // That this one was stopped says nothing of the network.
+                    if !self.stop.asked() {
+                        self.brew_access.note(match &error {
+                            BrewError::Catalog(problem) => problem.clone(),
+                            other => other.to_string(),
+                        });
+                        if current.is_some() {
+                            tracing::warn!("Homebrew's catalog could not be refreshed: {error}");
+                        }
+                    }
+                    current.ok_or_else(|| error.into())
+                }
+            };
         }
     }
 

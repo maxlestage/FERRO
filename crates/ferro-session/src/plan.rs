@@ -412,7 +412,7 @@ fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
             }
             Err(error) => {
                 let text = trouble::text(&error);
-                let text = format!("Homebrew's packages are left out: {text}");
+                let text = format!("the packages of Homebrew: {text}");
                 planned.elsewhere.push(trouble::failed(None, text));
             }
         }
@@ -448,7 +448,7 @@ fn applications_outdated(ferro: &Ferro, planned: &mut Planned) -> Result<(), Ref
         Ok(outdated) => outdated,
         Err(error) => {
             let text = trouble::text(&error);
-            let text = format!("the applications are left out: {text}");
+            let text = format!("the applications of Homebrew: {text}");
             planned.elsewhere.push(trouble::failed(None, text));
             return Ok(());
         }

@@ -111,6 +111,7 @@ fn lists() -> Lists {
             prefix: "/opt/homebrew".to_owned(),
         },
         complete: true,
+        unknown: None,
     }
 }
 
@@ -309,7 +310,10 @@ fn each_key_asks_for_its_action() {
     assert_eq!(asked(&mut app), Some(Want::Start(redis)));
 
     press(&mut app, KeyCode::Char('r'));
-    assert!(matches!(app.asks[..], [Ask::Lists, Ask::Search { .. }]));
+    assert!(matches!(
+        app.asks[..],
+        [Ask::Retry, Ask::Lists, Ask::Search { .. }]
+    ));
     press(&mut app, KeyCode::Char('q'));
     assert!(app.quit);
 }
@@ -356,6 +360,7 @@ fn the_filter_and_the_search() {
             rows,
             more: true,
             notes: vec!["Homebrew's list was not read: no network".to_owned()],
+            partial: false,
         })
     };
     // Of a text that is no longer there.
@@ -403,6 +408,104 @@ fn the_filter_and_the_search() {
     press(&mut app, KeyCode::Char('/'));
     app.paste("a\nqb");
     assert_eq!(app.search, "aqb");
+}
+
+#[test]
+fn what_is_here_is_found_before_what_is_downloaded() {
+    let mut app = app();
+    app.view = View::Find;
+    let offered = |name: &str, source| Row {
+        installed: false,
+        ..row(name, source, "1.0", None)
+    };
+    let own = ["jql", "jqx"].map(|name| offered(name, Source::Ferro));
+    let all = [&[offered("jq", Source::Homebrew)][..], &own[..]].concat();
+    let found = |app: &App, rows: &[Row], partial| {
+        Tell::Found(Found {
+            number: app.searches,
+            rows: rows.to_vec(),
+            partial,
+            ..Found::default()
+        })
+    };
+    text(&mut app, "/jq");
+    press(&mut app, KeyCode::Enter);
+    let first = found(&app, &own, true);
+    app.hear(first.clone());
+    assert!(app.expects());
+    shows(
+        &app,
+        (80, 24),
+        &[
+            "search: jq ",
+            "catalog is being downloaded",
+            ">  jql",
+            "jqx",
+        ],
+    );
+    // It can be installed: the network is not needed for it.
+    press(&mut app, KeyCode::Down);
+    app.asks.clear();
+    // Those that come after it do not take its place under the cursor.
+    let last = found(&app, &all, false);
+    app.hear(last.clone());
+    shows(&app, (80, 24), &["   jq ", ">  jqx"]);
+    assert!(!app.expects() && !screen(&app, 80, 24).contains("downloaded"));
+    press(&mut app, KeyCode::Char('i'));
+    let jqx = id("jqx", Source::Ferro, Kind::Package);
+    assert_eq!(app.asks, [Ask::Plan(Want::Install(jqx))]);
+
+    // Asked for before anything was found: the first one of them all is meant, not the first
+    // one that comes.
+    app.hear(Tell::End(End::default()));
+    app.press(KeyCode::Char('r'), KeyModifiers::NONE);
+    press(&mut app, KeyCode::Home);
+    press(&mut app, KeyCode::Char('i'));
+    app.asks.clear();
+    let first = found(&app, &own, true);
+    app.hear(first);
+    assert!(app.asks.is_empty());
+    let last = found(&app, &all, false);
+    app.hear(last);
+    let jq = id("jq", Source::Homebrew, Kind::Package);
+    assert_eq!(app.asks, [Ask::Plan(Want::Install(jq))]);
+}
+
+#[test]
+fn the_lists_are_those_of_now_whatever_is_not_known() {
+    let mut app = app();
+    app.view = View::Installed;
+    press(&mut app, KeyCode::Down);
+    // One was removed, and a catalog is awaited.
+    let mut less = lists();
+    less.installed.remove(0);
+    less.complete = false;
+    app.hear(Tell::Lists(less.clone()));
+    let wide = (80, 24);
+    shows(&app, wide, &[" Updates [Installed 6]", ">  oldssl"]);
+    assert!(!screen(&app, 80, 24).contains("ripgrep"));
+
+    // It could not be had: that they are up to date is not said.
+    (less.complete, less.unknown) = (true, Some("no network".to_owned()));
+    less.installed
+        .iter_mut()
+        .for_each(|row| (row.newer, row.notes) = (None, Vec::new()));
+    app.hear(Tell::Lists(less));
+    let unknown = "The newer versions of Homebrew's are not known: r tries again.";
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char('u'));
+    shows(&app, wide, &[">  node", unknown]);
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Char('u'));
+    shows(&app, wide, &["oldssl is up to date."]);
+    app.view = View::Updates;
+    app.message = None;
+    let screen = screen(&app, 80, 24);
+    assert!(
+        screen.contains("[Updates]") && screen.contains(&format!("! {unknown} no network")),
+        "{screen}"
+    );
+    assert!(!screen.contains("up to date"), "{screen}");
 }
 
 #[test]

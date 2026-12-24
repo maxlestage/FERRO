@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use ferro_config::Paths;
-use ferro_core::{Error, Ferro, Progress, ServiceAction, Stop};
+use ferro_core::{BrewAccess, Error, Ferro, Progress, ServiceAction, Stop};
 use ferro_messages::{End, How, Id, Kind, Reason, Source, Step, Tell, Trouble, Want};
 
 use crate::Change;
@@ -19,6 +19,7 @@ const LOOK: Duration = Duration::from_millis(50);
 /// The thread that changes things.
 pub(crate) struct Worker {
     paths: Paths,
+    access: BrewAccess,
     to: Sender<Tell>,
     /// The last plan that was shown, and its number.
     shown: Option<(u64, Planned)>,
@@ -39,9 +40,10 @@ enum Went {
 }
 
 impl Worker {
-    pub(crate) fn new(paths: Paths, to: Sender<Tell>) -> Worker {
+    pub(crate) fn new(paths: Paths, access: BrewAccess, to: Sender<Tell>) -> Worker {
         Worker {
             paths,
+            access,
             to,
             shown: None,
             number: 0,
@@ -80,6 +82,7 @@ impl Worker {
     fn open(&self, stop: &Stop) -> Result<Ferro, Error> {
         let mut ferro = Ferro::open(self.paths.clone())?;
         ferro.set_stop(stop.clone());
+        ferro.share_brew(self.access.clone());
         Ok(ferro)
     }
 

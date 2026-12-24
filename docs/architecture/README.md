@@ -19,7 +19,7 @@ understood, tested and replaced on its own.
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
 | `ferro-tui` | `ferro ui`: the interactive interface (ratatui) on a session, its state apart from the terminal |
-| `ferro-session` | What an interface needs of the engine, without waiting for it: one thread reads, another changes; a plan shown, agreed to, made again and compared before it is done; waiting for another FERRO, stopping, what was done read from the installation |
+| `ferro-session` | What an interface needs of the engine, without waiting for it: one thread reads, another changes, a third downloads the catalog of Homebrew; a plan shown, agreed to, made again and compared before it is done; waiting for another FERRO, stopping, what was done read from the installation |
 | `ferro-messages` | What a session is asked and tells: the lists, the plan, the progress, the end. Data only, without the engine |
 | `ferro-services` | Services: systemd units and launchd agents of the user, start, stop, state |
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), the same conditions for every build, the record of its toolchain, logs, collecting the artifacts; two builds compared and their differences explained |
@@ -112,6 +112,10 @@ asked (`Ask`) and tells (`Tell`), over a channel. It holds to a few rules:
   before, with what is there then, and if it is not the same one, the new one is shown
   instead. Once something of it is in place, what is left may only be less than what was
   agreed to;
+- what is read never waits for the network: the lists and the searches are told at once with
+  what is here, and again once the catalog of Homebrew is downloaded. One of the threads
+  downloads it, for all; when it cannot be had, that is told, and it is not asked for again
+  for five minutes, unless someone asks for it;
 - the last search is the only one that counts, and lists are not read twice for two
   requests;
 - an engine that is busy is waited for, and that is told once;

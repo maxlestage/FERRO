@@ -1993,7 +1993,7 @@ from:
 | `i` | Install it (Find) |
 | `s` | Start or stop the service (Services) |
 | `f` | Let FERRO take care of the packages of the Homebrew that is there |
-| `r` | Look again |
+| `r` | Look again, and ask again for what could not be downloaded |
 | `w` | How the last change ended, and every warning |
 | `q`, `Esc`, `Ctrl-C` | Quit |
 | `Esc` while it works | Stop after this package |
@@ -2011,6 +2011,11 @@ lists can still be read. When another FERRO changes the installation, it waits f
 until `Esc`. It ends by what was done and what was not. The installation is opened to be
 read and for each change only: other commands can install while the interface is there, and
 what they changed is seen after the next change, or with `r`.
+
+**Without a network**, or with a slow one, what is installed and what FERRO's registries have
+is there at once. The catalog of Homebrew, when it is missing or more than a day old, is
+downloaded meanwhile, and its packages come once it is there. When it cannot be had, the
+interface says that their newer versions are not known, rather than that they are up to date.
 
 **A Homebrew that is there already** is left alone until you say otherwise: the first time
 one of its packages is asked for, the interface asks whether FERRO may take care of all it

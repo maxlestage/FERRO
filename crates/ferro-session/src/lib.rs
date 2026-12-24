@@ -5,6 +5,8 @@
 //!   while the session is there, and what they changed is seen.
 //! - One thread reads it, another changes it: the lists and the searches answer while
 //!   packages are installed.
+//! - Neither the lists nor the searches wait for the network. What is here is told at once,
+//!   and again when the catalog of Homebrew, which a third thread downloads, is there.
 //! - What was shown is what is done. An agreement is about one plan: it is made again just
 //!   before, and when it is not the same, the new one is shown instead.
 //! - What another FERRO holds is waited for, until it is asked to stop.
@@ -22,7 +24,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use ferro_config::Paths;
-use ferro_core::Stop;
+use ferro_core::{BrewAccess, Stop};
 use ferro_logging::Listening;
 pub use ferro_messages as messages;
 use ferro_messages::{Ask, Tell, Want};
@@ -32,7 +34,14 @@ use crate::act::Worker;
 /// What the thread that reads is asked.
 enum Read {
     Lists,
-    Search { number: u64, text: String },
+    Search {
+        number: u64,
+        text: String,
+    },
+    /// The catalog of Homebrew was asked for: it is there, or it is known why not.
+    Fetched,
+    /// Nothing more: the thread that fetches could still answer.
+    End,
 }
 
 /// What the thread that changes things is asked.
@@ -52,6 +61,7 @@ pub struct Session {
     stop: Mutex<Stop>,
     /// Of the reading: a catalog may be coming.
     reading: Stop,
+    access: BrewAccess,
     threads: Vec<JoinHandle<()>>,
     _warnings: Listening,
 }
@@ -66,21 +76,33 @@ impl Session {
     pub fn start(paths: &Paths, to: &Sender<Tell>) -> Session {
         let (read, asked) = channel();
         let (change, wanted) = channel();
-        let reading = Stop::default();
+        let (fetch, needed) = channel();
+        let (reading, access) = (Stop::default(), BrewAccess::default());
+        let fetcher = lists::Fetcher {
+            paths: paths.clone(),
+            stop: reading.clone(),
+            access: access.clone(),
+            to: read.clone(),
+        };
         let reader = lists::Reader {
             paths: paths.clone(),
             stop: reading.clone(),
+            access: access.clone(),
             to: to.clone(),
+            fetch,
+            again: lists::Again::default(),
         };
-        let worker = Worker::new(paths.clone(), to.clone());
+        let worker = Worker::new(paths.clone(), access.clone(), to.clone());
         Session {
             read: Some(read),
             change: Some(change),
             stop: Mutex::default(),
             reading,
+            access,
             threads: vec![
                 std::thread::spawn(move || reader.run(&asked)),
                 std::thread::spawn(move || worker.run(&wanted)),
+                std::thread::spawn(move || fetcher.run(&needed)),
             ],
             _warnings: warnings(to.clone()),
         }
@@ -90,6 +112,7 @@ impl Session {
         match ask {
             Ask::Lists => self.read(Read::Lists),
             Ask::Search { number, text } => self.read(Read::Search { number, text }),
+            Ask::Retry => self.access.retry(),
             Ask::Plan(want) => self.change(Change::Plan(want)),
             Ask::Go { plan } => self.change(Change::Go(plan)),
             Ask::Follow => self.change(Change::Follow),
@@ -126,6 +149,7 @@ impl Session {
     fn close(&mut self) {
         self.reading.ask();
         self.stop().ask();
+        self.read(Read::End);
         (self.read, self.change) = (None, None);
     }
 }

@@ -39,6 +39,9 @@ pub enum Ask {
     Lists,
     /// The packages `text` finds: [`Tell::Found`], with the same number.
     Search { number: u64, text: String },
+    /// What just could not be reached is tried again by what is asked next. Otherwise it is
+    /// left alone for some minutes.
+    Retry,
     /// What this would do: [`Tell::Plan`], [`Tell::Homebrew`] or [`Tell::Trouble`].
     /// Nothing changes.
     Plan(Want),
@@ -111,9 +114,12 @@ pub struct Lists {
     pub installed: Vec<Row>,
     pub services: Vec<Service>,
     pub homebrew: Homebrew,
-    /// Whether Homebrew was asked for newer versions. Before that, what is installed is told
-    /// already, as its catalog may have to be downloaded.
+    /// Whether these are the newer versions of now. Otherwise the catalog of Homebrew is being
+    /// downloaded, and the lists are told again once it is there.
     pub complete: bool,
+    /// Why the newer versions of Homebrew's packages are not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -187,6 +193,10 @@ pub struct Found {
     pub rows: Vec<Row>,
     /// There are others: a longer text finds them.
     pub more: bool,
+    /// The catalog of Homebrew is being downloaded: the same search is told again, with the
+    /// same number, once it is there.
+    #[serde(default)]
+    pub partial: bool,
     /// Why what was looked for may not be there.
     pub notes: Vec<String>,
 }

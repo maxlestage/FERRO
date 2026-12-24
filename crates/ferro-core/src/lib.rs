@@ -5,6 +5,7 @@
 mod attest;
 mod audit;
 mod brew;
+mod brewaccess;
 mod brewbundle;
 mod brewcask;
 mod brewproof;
@@ -65,6 +66,7 @@ use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
 pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
+pub use brewaccess::BrewAccess;
 pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
 pub use bump::{Bump, BumpOptions, tag_version};
@@ -193,8 +195,10 @@ pub struct Ferro {
     open: Vec<i64>,
     /// The rules of the environment (`policy.toml`).
     policy: policy::Policy,
-    /// Why Homebrew's catalog could not be refreshed: it is asked for once.
-    brew_unreachable: std::cell::RefCell<Option<String>>,
+    /// Whether Homebrew's catalog could be refreshed: it is asked for once.
+    brew_access: BrewAccess,
+    /// Whether it is waited for when it is to be refreshed.
+    brew_waits: bool,
     /// What asks an installation to stop.
     stop: Stop,
     /// What runs the programs of applications.
@@ -329,7 +333,8 @@ impl Ferro {
             recovered: 0,
             open: Vec::new(),
             policy: policy::Policy::default(),
-            brew_unreachable: std::cell::RefCell::default(),
+            brew_access: BrewAccess::default(),
+            brew_waits: true,
             stop: Stop::default(),
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),
         }

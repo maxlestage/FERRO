@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ferro_config::Paths;
-use ferro_core::homebrew::api::{Catalog, Retired};
+use ferro_core::homebrew::api::{Catalog, Retired, catalog_url};
 use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::store::Store;
-use ferro_core::homebrew::{Bottle, BrewFormula, Index, runtime::missing_runtime};
+use ferro_core::homebrew::{Bottle, BrewFormula, Index, Tag, runtime::missing_runtime};
 use ferro_core::{Ferro, InstallOptions, Silent, Target};
 use ferro_session::Session;
 use ferro_session::messages::{
@@ -137,11 +137,33 @@ impl World {
 
     /// The catalog, just compared with the published one.
     fn write(&self) {
+        let (file, tag) = self.index();
+        std::fs::create_dir_all(self.paths.root.join("homebrew")).unwrap();
+        Index::write(&file, &self.catalog, &tag).unwrap();
+        std::fs::write(file.with_extension("etag"), "x").unwrap();
+    }
+
+    /// Where the catalog is, and of which system.
+    fn index(&self) -> (PathBuf, Tag) {
         let tag = self.ferro().brew_place().unwrap().tag;
         let store = Store::new(&self.paths.root.join("homebrew"), &tag);
-        std::fs::create_dir_all(self.paths.root.join("homebrew")).unwrap();
-        Index::write(&store.index_file(), &self.catalog, &tag).unwrap();
-        std::fs::write(store.index_file().with_extension("etag"), "x").unwrap();
+        (store.index_file(), tag)
+    }
+
+    /// Two days later: it is to be compared again. The published one is the same, and its
+    /// server says so once it is released. Returns its path there.
+    fn two_days_later(&self) -> String {
+        let (file, tag) = self.index();
+        let etag = std::fs::File::options()
+            .write(true)
+            .open(file.with_extension("etag"));
+        let old = SystemTime::now() - Duration::from_secs(2 * 24 * 3600);
+        etag.unwrap().set_modified(old).unwrap();
+        let path = catalog_url("/api", &tag);
+        self.server.serve(&path, "");
+        self.server.answer_with(&path, "etag", "x");
+        self.server.hold(&path);
+        path
     }
 
     fn talk(&self) -> Talk {
@@ -181,6 +203,15 @@ impl Talk {
         self.session.ask(Ask::Lists);
         self.until(|told| match told {
             Tell::Lists(lists) if lists.complete => Some(lists.clone()),
+            _ => None,
+        })
+    }
+
+    /// Those that are told first, whether a catalog is to come or not.
+    fn first_lists(&mut self) -> Lists {
+        self.session.ask(Ask::Lists);
+        self.until(|told| match told {
+            Tell::Lists(lists) => Some(lists.clone()),
             _ => None,
         })
     }
@@ -695,6 +726,118 @@ fn a_search_finds_both_and_only_the_last_one_counts() {
     talk.search(50, "json");
     let found = talk.heard.iter().filter(|t| matches!(t, Tell::Found(_)));
     assert!(found.count() < 40);
+}
+
+#[test]
+fn what_is_here_does_not_wait_for_the_catalog_of_homebrew() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.publish("mine", "1.0.0", &[]);
+    world.publish("zebra", "1.0.0", &[]);
+    world.bottle("jq", "1.7", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    talk.done(Want::Install(own("mine")));
+    world.bottle("jq", "1.8", &[]);
+    let path = world.two_days_later();
+
+    // All of it, with the versions of the last catalog.
+    let lists = talk.first_lists();
+    assert!(!lists.complete && lists.unknown.is_none());
+    assert_eq!(names(&lists.installed), ["mine", "jq"]);
+    assert_eq!(row(&lists.installed, "jq").newer.as_deref(), Some("1.8"));
+    let found = talk.search(1, "zebra");
+    assert!(found.partial && found.notes.is_empty(), "{found:?}");
+    assert_eq!(names(&found.rows), ["zebra"]);
+    let jq = |found: &Found| found.rows.iter().any(|row| row.id == theirs("jq"));
+    assert!(jq(&talk.search(2, "jq")));
+    // What is changed meanwhile is seen at once.
+    talk.done(Want::Remove(own("mine")));
+    assert_eq!(names(&talk.first_lists().installed), ["jq"]);
+    let begun = Instant::now();
+    while world.server.hits(&path) == 0 {
+        assert!(begun.elapsed() < LONG);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // A plan waits for it, until it is asked to stop.
+    talk.session.ask(Ask::Plan(Want::UpgradeAll));
+    talk.session.ask(Ask::Stop);
+    assert!(talk.end().stopped);
+
+    // Once it is there, the lists and the last search are told again, and the plan is made
+    // with what the others brought.
+    talk.session.ask(Ask::Plan(Want::UpgradeAll));
+    world.server.release(&path);
+    let (mut lists, mut found, mut plan) = (None, None, None);
+    talk.until(|told| {
+        match told {
+            Tell::Lists(told) if told.complete => lists = Some(told.clone()),
+            Tell::Found(told) if !told.partial => found = Some(told.clone()),
+            Tell::Plan { card, .. } => plan = Some(card.clone()),
+            _ => {}
+        }
+        (lists.is_some() && found.is_some() && plan.is_some()).then_some(())
+    });
+    assert_eq!(names(&lists.unwrap().installed), ["jq"]);
+    let found = found.unwrap();
+    assert!(found.number == 2 && jq(&found), "{found:?}");
+    let plan = plan.unwrap();
+    assert_eq!(told(&plan.changes), ["jq 1.7 → 1.8"]);
+    assert_eq!(
+        (&plan.elsewhere[..], world.server.hits(&path)),
+        (&[][..], 1)
+    );
+}
+
+#[test]
+fn a_catalog_that_cannot_be_had_is_said_and_not_asked_for_each_time() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.publish("mine", "1.0.0", &[]);
+    world.bottle("jq", "1.7", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    let path = world.two_days_later();
+    world.server.release(&path);
+    world.server.refuse(&path, 404);
+    std::fs::remove_file(world.index().0).unwrap();
+
+    let lists = talk.lists();
+    let why = lists.unknown.as_deref().unwrap();
+    assert!(
+        why.contains("cannot be used") && why.contains("404"),
+        "{why}"
+    );
+    assert_eq!(names(&lists.installed), ["jq"]);
+    let found = talk.search(1, "mine");
+    assert_eq!(names(&found.rows), ["mine"]);
+    assert!(
+        !found.partial && found.notes[0].contains("404"),
+        "{found:?}"
+    );
+    talk.search(2, "jq");
+    talk.session.ask(Ask::Plan(Want::Install(theirs("jq"))));
+    assert!(talk.trouble().text.contains("404"));
+    let (_, card) = talk.plan(Want::UpgradeAll);
+    let left = &card.elsewhere[0].text;
+    assert!(left.starts_with("the packages of Homebrew: "), "{left}");
+    assert_eq!(world.server.hits(&path), 1);
+
+    talk.session.ask(Ask::Retry);
+    assert!(talk.lists().unknown.is_some());
+    assert_eq!(world.server.hits(&path), 2);
+    // What brings it for a search tells the lists too.
+    world.server.hold(&path);
+    talk.session.ask(Ask::Retry);
+    assert!(talk.search(3, "jq").partial);
+    world.write();
+    world.server.release(&path);
+    talk.until(|told| match told {
+        Tell::Lists(lists) if lists.unknown.is_none() => Some(()),
+        _ => None,
+    });
 }
 
 /// Runs the test `name` of this program with these variables, which cannot be changed in it:

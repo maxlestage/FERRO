@@ -262,7 +262,7 @@ pub struct App {
     pub filter: String,
     /// What is looked for in Find, and the number of the last search.
     pub search: String,
-    searches: u64,
+    pub(crate) searches: u64,
     /// The first one is to be installed as soon as they are found.
     install_found: bool,
     /// Typing one of them.
@@ -338,6 +338,7 @@ impl App {
         self.work.is_some()
             || self.planning.is_some()
             || self.is_searching()
+            || self.found.partial
             || self.lists.as_ref().is_none_or(|lists| !lists.complete)
     }
 
@@ -360,7 +361,7 @@ impl App {
     pub(crate) fn count(&self, view: View) -> Option<usize> {
         let lists = self.lists.as_ref()?;
         match view {
-            View::Updates if !lists.complete => None,
+            View::Updates if !lists.complete || lists.unknown.is_some() => None,
             View::Updates => Some(self.rows().iter().filter(|r| App::is_update(r)).count()),
             View::Installed => Some(lists.installed.len()),
             View::Find => None,
@@ -397,9 +398,22 @@ impl App {
         self.selected[self.view as usize].min(count.saturating_sub(1))
     }
 
-    fn row(&self) -> Option<&Row> {
+    /// What is selected.
+    fn id(&self) -> Option<Id> {
         let items = self.items();
-        let id = &items.get(self.at(items.len()))?.id;
+        Some(items.get(self.at(items.len()))?.id.clone())
+    }
+
+    /// Selects it again, wherever it is now: others came before it.
+    fn stay(&mut self, on: Option<&Id>) {
+        let items = self.items();
+        if let Some(at) = items.iter().position(|item| Some(&item.id) == on) {
+            self.selected[self.view as usize] = at;
+        }
+    }
+
+    fn row(&self) -> Option<&Row> {
+        let id = &self.id()?;
         let rows = match self.view {
             View::Find => &self.found.rows,
             _ => self.rows(),
@@ -423,19 +437,28 @@ impl App {
     pub fn hear(&mut self, tell: Tell) {
         match tell {
             Tell::Lists(lists) => {
-                // The complete ones come next: those shown are better until then.
-                if lists.complete || self.lists.is_none() {
-                    self.lists = Some(lists);
-                }
+                let on = self.id();
+                self.lists = Some(lists);
+                self.stay(on.as_ref());
             }
+            // Not of a text that is no longer there.
+            Tell::Found(found) if found.number != self.searches => {}
             Tell::Found(found) => {
-                // Not of a text that is no longer there.
-                if found.number == self.searches {
-                    self.found = found;
-                    if std::mem::take(&mut self.install_found) {
-                        self.message = None;
-                        self.install();
-                    }
+                // Told again, with those of Homebrew among the others.
+                let same = self.found.number == found.number && !self.install_found;
+                let on = self.id().filter(|_| same);
+                self.found = found;
+                if self.view == View::Find {
+                    self.stay(on.as_ref());
+                }
+                // Those of Homebrew may still come before the first one, unless it is the one
+                // that was named.
+                let first = self.found.rows.first();
+                let named = first.is_some_and(|row| row.id.name.eq_ignore_ascii_case(&self.search));
+                if self.install_found && (named || !self.found.partial) {
+                    self.install_found = false;
+                    self.message = None;
+                    self.install();
                 }
             }
             Tell::Homebrew { prefix } => {
@@ -591,7 +614,10 @@ impl App {
             KeyCode::Home => self.select(isize::MIN),
             KeyCode::End => self.select(isize::MAX),
             KeyCode::Char('/') => self.typing = true,
-            KeyCode::Char('r') => self.look(),
+            KeyCode::Char('r') => {
+                self.asks.push(Ask::Retry);
+                self.look();
+            }
             KeyCode::Char('w') => self.tell_all(),
             KeyCode::Char('f') => self.homebrew(),
             KeyCode::Char('U') => self.want(Want::UpgradeAll),
@@ -759,9 +785,13 @@ impl App {
             (true, _) => self.want(Want::Upgrade(id)),
             (false, Some(note)) => self.message = Some(note.text.clone()),
             (false, None) => {
-                self.message = Some(match self.lists.as_ref().is_some_and(|l| l.complete) {
-                    true => format!("{} is up to date.", id.name),
-                    false => "Newer versions are being looked for…".to_owned(),
+                let theirs = id.source == Source::Homebrew;
+                self.message = Some(match &self.lists {
+                    Some(lists) if theirs && !lists.complete => {
+                        "Newer versions are being looked for…".to_owned()
+                    }
+                    Some(lists) if theirs && lists.unknown.is_some() => texts::UNKNOWN.to_owned(),
+                    _ => format!("{} is up to date.", id.name),
                 });
             }
         }

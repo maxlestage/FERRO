@@ -9,7 +9,7 @@ use ratatui::widgets::{
 };
 
 use crate::app::{App, Dialog, View};
-use crate::texts::Said;
+use crate::texts::{self, Said};
 
 /// The colors, or none. What they say is always written too.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -216,11 +216,10 @@ fn draw_list(frame: &mut Frame, app: &App, theme: Theme, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let mut above = Vec::new();
-    if app.view == View::Find {
-        let notes = app.found.notes.iter();
-        above.extend(notes.flat_map(|note| wrap(&format!("! {note}"), inner.width.into())));
-        above.truncate(usize::from(inner.height / 3));
+    for note in notes(app) {
+        above.extend(wrap(&note, inner.width.into()));
     }
+    above.truncate(usize::from(inner.height / 3));
     if items.is_empty() {
         let text = nothing(app);
         above.extend(wrap(text, inner.width.into()));
@@ -279,6 +278,22 @@ fn draw_list(frame: &mut Frame, app: &App, theme: Theme, area: Rect) {
     frame.render_stateful_widget(table, list, &mut state);
 }
 
+/// What there is to know of a whole list.
+fn notes(app: &App) -> Vec<String> {
+    match app.view {
+        View::Find if app.found.partial && !app.is_searching() => {
+            vec!["Homebrew's catalog is being downloaded: more may come…".to_owned()]
+        }
+        View::Find => app.found.notes.iter().map(|n| format!("! {n}")).collect(),
+        View::Updates => {
+            let unknown = app.lists.as_ref().and_then(|lists| lists.unknown.as_ref());
+            let note = unknown.map(|why| format!("! {} {why}", texts::UNKNOWN));
+            note.into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Why a list is empty.
 fn nothing(app: &App) -> &'static str {
     let Some(lists) = &app.lists else {
@@ -289,6 +304,7 @@ fn nothing(app: &App) -> &'static str {
         View::Find => "No package matches.",
         _ if !app.filter.is_empty() => "Nothing matches.",
         View::Updates if !lists.complete => "Looking for newer versions…",
+        View::Updates if lists.unknown.is_some() => "No other update is known.",
         View::Updates => "Everything is up to date.",
         View::Installed => "No package is installed: see Find.",
         View::Services => "No installed package has a service.",

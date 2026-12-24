@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use ferro_config::Paths;
 use ferro_core::homebrew::service::State;
 use ferro_core::homebrew::{Fate, Hit};
-use ferro_core::{CaskOptions, Error, Ferro, Stop, Target};
+use ferro_core::{BrewAccess, CaskOptions, Error, Ferro, Stop, Target};
 use ferro_messages::{
     Found, Homebrew, Id, Kind, Lists, Note, Reason, Row, Service, Source, Tell, What,
 };
@@ -26,39 +26,80 @@ pub(crate) fn id(name: impl Into<String>, source: Source, kind: Kind) -> Id {
     }
 }
 
-/// The thread that reads.
+/// Opens the installation to read it.
+fn open(paths: &Paths, stop: &Stop, access: &BrewAccess) -> Result<Ferro, Error> {
+    let mut ferro = Ferro::open(paths.clone())?;
+    ferro.set_stop(stop.clone());
+    ferro.share_brew(access.clone());
+    Ok(ferro)
+}
+
+/// Whether the catalog of Homebrew is to come. What prevents to know it is told by what
+/// needs it.
+fn to_download(ferro: &Ferro) -> bool {
+    ferro.brew_to_download().unwrap_or(false)
+}
+
+/// The thread that reads. It never waits for the network: the installation is there, and is
+/// told at once.
 pub(crate) struct Reader {
     pub(crate) paths: Paths,
     pub(crate) stop: Stop,
+    pub(crate) access: BrewAccess,
     pub(crate) to: Sender<Tell>,
+    /// Asks for the catalog of Homebrew.
+    pub(crate) fetch: Sender<()>,
+    /// What is to be told again once it is there.
+    pub(crate) again: Again,
+}
+
+#[derive(Default)]
+pub(crate) struct Again {
+    /// Whether the catalog was asked for.
+    asked: bool,
+    lists: bool,
+    search: Option<(u64, String)>,
 }
 
 impl Reader {
-    pub(crate) fn run(&self, asked: &Receiver<Read>) {
+    pub(crate) fn run(mut self, asked: &Receiver<Read>) {
         while let Ok(first) = asked.recv() {
             // Of what was asked meanwhile, only the last is still wanted.
-            let (mut lists, mut search) = (false, None);
+            let (mut lists, mut search, mut fetched) = (false, None, false);
             for read in std::iter::once(first).chain(asked.try_iter()) {
                 match read {
                     Read::Lists => lists = true,
                     Read::Search { number, text } => search = Some((number, text)),
+                    Read::Fetched => fetched = true,
+                    Read::End => return,
                 }
+            }
+            if fetched {
+                let again = std::mem::take(&mut self.again);
+                lists |= again.lists;
+                search = search.or(again.search);
             }
             if let Some((number, text)) = search {
-                let mut found = self.open().and_then(|ferro| self::search(&ferro, &text));
-                if let Ok(found) = &mut found {
-                    found.number = number;
+                self.again.search = None;
+                if self.search(number, &text, fetched) {
+                    self.again.search = Some((number, text));
+                    self.fetch();
                 }
-                let found = found.unwrap_or_else(|error| Found {
-                    number,
-                    notes: vec![trouble::text(&error)],
-                    ..Found::default()
-                });
-                self.tell(Tell::Found(found));
             }
-            if lists && let Err(error) = self.lists() {
-                let text = trouble::text(&error);
-                self.tell(Tell::Warning(format!("the lists are as before: {text}")));
+            if lists {
+                match self.lists(fetched) {
+                    Ok(told) => {
+                        self.again.lists = !told.complete || told.unknown.is_some();
+                        if !told.complete {
+                            self.fetch();
+                        }
+                        self.tell(Tell::Lists(told));
+                    }
+                    Err(error) => {
+                        let text = trouble::text(&error);
+                        self.tell(Tell::Warning(format!("the lists are as before: {text}")));
+                    }
+                }
             }
         }
     }
@@ -67,13 +108,35 @@ impl Reader {
         let _ = self.to.send(tell);
     }
 
+    fn fetch(&mut self) {
+        if !std::mem::replace(&mut self.again.asked, true) {
+            let _ = self.fetch.send(());
+        }
+    }
+
     fn open(&self) -> Result<Ferro, Error> {
-        let mut ferro = Ferro::open(self.paths.clone())?;
-        ferro.set_stop(self.stop.clone());
+        let mut ferro = open(&self.paths, &self.stop, &self.access)?;
+        ferro.brew_as_it_is();
         Ok(ferro)
     }
 
-    fn lists(&self) -> Result<(), Error> {
+    /// Tells what `text` finds; returns whether the catalog of Homebrew is missing. `fetched`:
+    /// it was just asked for, and is what it is.
+    fn search(&self, number: u64, text: &str, fetched: bool) -> bool {
+        let found = self
+            .open()
+            .and_then(|ferro| self::search(&ferro, text, fetched));
+        let mut found = found.unwrap_or_else(|error| Found {
+            notes: vec![trouble::text(&error)],
+            ..Found::default()
+        });
+        found.number = number;
+        let partial = found.partial;
+        self.tell(Tell::Found(found));
+        partial
+    }
+
+    fn lists(&self, fetched: bool) -> Result<Lists, Error> {
         let ferro = self.open()?;
         for warning in ferro.registries().warnings() {
             self.tell(Tell::Warning(warning.replace('\n', " ")));
@@ -83,25 +146,41 @@ impl Reader {
             services: own_services(&ferro)?,
             homebrew: homebrew(&ferro)?,
             complete: true,
+            unknown: None,
         };
         if matches!(lists.homebrew, Homebrew::Followed { .. }) {
-            let theirs = theirs(&ferro)?;
-            let at = lists.installed.len();
-            lists.installed.extend(theirs);
+            let mut theirs = theirs(&ferro)?;
             lists.services.extend(their_services(&ferro)?);
-            // Its catalog may have to be downloaded: what is there is told already.
-            lists.complete = false;
-            self.tell(Tell::Lists(lists.clone()));
-            if let Err(error) = newer(&ferro, &mut lists.installed[at..]) {
-                let text = trouble::text(&error);
-                self.tell(Tell::Warning(format!(
-                    "Homebrew's newer versions are not known: {text}"
-                )));
+            // Nothing of it is installed: there is nothing to compare.
+            lists.complete = fetched || theirs.is_empty() || !to_download(&ferro);
+            // With the catalog of yesterday, until the one of today is there.
+            if let Err(error) = newer(&ferro, &mut theirs)
+                && lists.complete
+            {
+                lists.unknown = Some(trouble::text(&error));
             }
-            lists.complete = true;
+            lists.installed.extend(theirs);
         }
-        self.tell(Tell::Lists(lists));
-        Ok(())
+        Ok(lists)
+    }
+}
+
+/// The thread that downloads the catalog of Homebrew for the lists and the searches.
+pub(crate) struct Fetcher {
+    pub(crate) paths: Paths,
+    pub(crate) stop: Stop,
+    pub(crate) access: BrewAccess,
+    pub(crate) to: Sender<Read>,
+}
+
+impl Fetcher {
+    pub(crate) fn run(&self, asked: &Receiver<()>) {
+        while let Ok(()) = asked.recv() {
+            // Whoever reads says why there is none.
+            let _ = open(&self.paths, &self.stop, &self.access)
+                .and_then(|ferro| ferro.brew_index().map(drop));
+            let _ = self.to.send(Read::Fetched);
+        }
     }
 }
 
@@ -313,7 +392,8 @@ fn their_services(ferro: &Ferro) -> Result<Vec<Service>, Error> {
 }
 
 /// Without any text, all the packages of FERRO's registries: Homebrew has thousands.
-fn search(ferro: &Ferro, text: &str) -> Result<Found, Error> {
+/// `fetched`: its catalog was just asked for.
+fn search(ferro: &Ferro, text: &str, fetched: bool) -> Result<Found, Error> {
     let text = text.trim();
     let mut found = Found::default();
     let own = ferro.search(text, None)?;
@@ -349,7 +429,10 @@ fn search(ferro: &Ferro, text: &str) -> Result<Found, Error> {
     if text.is_empty() || !ferro.brew_enabled() {
         return Ok(found);
     }
-    if let Err(error) = search_homebrew(ferro, text, &mut found) {
+    found.partial = !fetched && to_download(ferro);
+    if let Err(error) = search_homebrew(ferro, text, &mut found)
+        && !found.partial
+    {
         let text = trouble::text(&error);
         let note = format!("Homebrew's packages are not searched: {text}");
         found.notes.push(note);
