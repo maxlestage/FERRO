@@ -197,6 +197,8 @@ pub struct Ferro {
     brew_unreachable: std::cell::RefCell<Option<String>>,
     /// What asks an installation to stop.
     stop: Stop,
+    /// What runs the programs of applications.
+    runner: std::sync::Arc<dyn ferro_brew::caskroom::Runner + Send + Sync>,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
@@ -329,6 +331,7 @@ impl Ferro {
             policy: policy::Policy::default(),
             brew_unreachable: std::cell::RefCell::default(),
             stop: Stop::default(),
+            runner: std::sync::Arc::new(ferro_brew::caskroom::System),
         }
     }
 

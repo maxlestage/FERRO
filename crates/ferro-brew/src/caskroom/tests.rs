@@ -1499,6 +1499,20 @@ fn programs_are_run_with_what_they_are_given() {
         clean.root(true).shown(),
         "sudo /bin/sh -c echo\\ \\$HOME\\$A"
     );
+    // What is told to the user before it runs says all that it is given.
+    let mut call = Call::new("/usr/bin/xargs").args(["-0", "/bin/rm"]);
+    assert_eq!(call.typed(), "/usr/bin/xargs -0 /bin/rm");
+    call = call.input("/a b\0/c\0").root(true);
+    assert_eq!(
+        call.typed(),
+        "printf '%s\\0' /a\\ b /c | sudo /usr/bin/xargs -0 /bin/rm"
+    );
+    call.input = b"yes\n".to_vec();
+    call.env.push(("A".to_owned(), "b c".to_owned()));
+    assert_eq!(
+        call.typed(),
+        "printf %s yes'\n' | sudo /usr/bin/env A\\=b\\ c /usr/bin/xargs -0 /bin/rm"
+    );
 }
 
 /// Makes a directory one that only an administrator can change, for whoever runs this.

@@ -59,6 +59,29 @@ impl Call {
         self
     }
 
+    /// The command and all it is given, as the user can type it.
+    pub fn typed(&self) -> String {
+        let mut command = self.shown();
+        if self.root && !self.env.is_empty() {
+            let set = self.env.iter();
+            let set: Vec<String> = set.map(|(n, v)| quoted(&format!("{n}={v}"))).collect();
+            let rest = command.split_off("sudo".len());
+            command.push_str(&format!(" /usr/bin/env {}{rest}", set.join(" ")));
+        }
+        if self.input.is_empty() {
+            return command;
+        }
+        let text = |bytes: &[u8]| quoted(&String::from_utf8_lossy(bytes));
+        // The paths it reads, or an answer.
+        match self.input.strip_suffix(b"\0") {
+            Some(paths) => {
+                let paths: Vec<String> = paths.split(|byte| *byte == 0).map(text).collect();
+                format!("printf '%s\\0' {} | {command}", paths.join(" "))
+            }
+            None => format!("printf %s {} | {command}", text(&self.input)),
+        }
+    }
+
     /// As the user would type it.
     pub fn shown(&self) -> String {
         let mut words = Vec::new();

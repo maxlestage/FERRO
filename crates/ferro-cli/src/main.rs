@@ -1,6 +1,7 @@
 //! `ferro`: the command line of FERRO. It reads the arguments, asks the engine
 //! (`ferro-core`) and shows the result; it decides nothing itself.
 
+mod administrator;
 mod args;
 mod brew;
 mod brewjson;
@@ -243,6 +244,11 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     // The operations of this command share a batch (`ferro rollback --all`).
     ferro.start_batch();
     ferro.set_stop(out.stop());
+    ferro.set_runner(std::sync::Arc::new(administrator::Shown {
+        through: ferro_core::homebrew::caskroom::System,
+        json: cli.json,
+        to: administrator::on_standard_error,
+    }));
     out.configure(ferro.config());
     for warning in ferro.registries().warnings() {
         tracing::warn!("{}", warning.replace('\n', " "));

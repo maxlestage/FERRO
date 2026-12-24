@@ -420,6 +420,56 @@ fn cask(ferro: &mut Ferro, mode: Mode, options: &CaskOptions) -> Result<Vec<Cask
 }
 
 #[test]
+fn what_applications_run_goes_through_the_caller() {
+    use ferro_brew::caskroom::{Answer, Call, Runner};
+    /// Shows what it is given, and runs nothing.
+    #[derive(Default, Debug)]
+    struct Shown(std::sync::Mutex<Vec<(bool, String)>>);
+    impl Runner for Shown {
+        fn run(&self, call: &Call) -> std::io::Result<Answer> {
+            let mut shown = self.0.lock().unwrap();
+            shown.push((call.root, call.typed()));
+            Ok(Answer {
+                success: true,
+                ..Answer::default()
+            })
+        }
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let removal = serde_json::json!({ "uninstall": [
+        { "script": { "executable": "/usr/bin/true", "args": ["An app"], "sudo": true } },
+    ] });
+    world.catalog.casks[0].artifacts.push(removal);
+    let place = world.dir.path().join("fonts");
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        administrator: true,
+        vendor_programs: true,
+        ..CaskOptions::default()
+    };
+    let mut ferro = world.ferro();
+    let shown = std::sync::Arc::new(Shown::default());
+    ferro.set_runner(shown.clone());
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let names = ["font-test".to_owned()];
+    ferro
+        .cask_uninstall(&names, false, false, &options)
+        .unwrap();
+    let shown = shown.0.lock().unwrap();
+    let root: Vec<&String> = shown.iter().filter(|(r, _)| *r).map(|(_, c)| c).collect();
+    let [command] = root.as_slice() else {
+        panic!("{shown:?}");
+    };
+    // Whole: with what `sudo` is given for it to have.
+    assert!(
+        command.starts_with("sudo /usr/bin/env PATH\\=")
+            && command.ends_with(" /usr/bin/true An\\ app"),
+        "{command}"
+    );
+}
+
+#[test]
 fn a_font_comes_is_upgraded_and_goes() {
     let mut world = World::new();
     let place = world.dir.path().join("fonts");

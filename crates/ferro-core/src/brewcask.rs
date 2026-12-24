@@ -4,10 +4,11 @@
 //! its directory in the `Caskroom` says so, whoever installed it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferro_brew::cask::{self, CaskEntry, CaskSystem};
-use ferro_brew::caskroom::{self, Context, Done, Order, Places, System as Machine};
+use ferro_brew::caskroom::{self, Context, Done, Order, Places, Runner};
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
 use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, leaving, pour};
@@ -124,6 +125,7 @@ struct Ground {
     linux: bool,
     host: Option<String>,
     options: CaskOptions,
+    runner: Arc<dyn Runner + Send + Sync>,
 }
 
 impl Ground {
@@ -134,7 +136,7 @@ impl Ground {
             home: &self.home,
             user: &self.user,
             linux: self.linux,
-            runner: &Machine,
+            runner: &*self.runner,
             administrator: self.options.administrator,
             vendor_programs: self.options.vendor_programs,
             host: self.host.as_deref(),
@@ -333,7 +335,17 @@ impl Ferro {
             linux,
             host: std::env::var("__CFBundleIdentifier").ok(),
             options,
+            runner: self.runner.clone(),
         })
+    }
+
+    /// What runs the programs that applications need: the caller sees each before it runs,
+    /// those as the administrator among them ([`Call::root`]). Without one, they are run and
+    /// nothing is said.
+    ///
+    /// [`Call::root`]: ferro_brew::caskroom::Call::root
+    pub fn set_runner(&mut self, runner: Arc<dyn Runner + Send + Sync>) {
+        self.runner = runner;
     }
 
     /// Does `work` with what decides whether a cask can be installed here.
