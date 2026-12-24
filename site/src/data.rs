@@ -314,7 +314,7 @@ pub fn other_origin(origin: &str) -> &'static str {
 
 /// The usage guide: the anchor of each section and its commands, in the order of
 /// `Guide::sections` (the same in every language).
-pub const GUIDE: [(&str, &[&str]); 23] = [
+pub const GUIDE: [(&str, &[&str]); 24] = [
     (
         "start",
         &[
@@ -470,6 +470,16 @@ pub const GUIDE: [(&str, &[&str]); 23] = [
             "ferro tap policy community --builds deny",
             "ferro update community",
             "ferro tap remove community",
+        ],
+    ),
+    (
+        "publish",
+        &[
+            "ferro formula new tool --output my-registry/formulas/tool/tool.toml",
+            "ferro formula check my-registry --run",
+            "ferro formula bump my-registry --run",
+            "ferro tap sign my-registry --key signing.key",
+            "ferro tap withdraw my-registry tool@1.1.0 --severity dangerous --instead 1.1.1 --reason \"…\"",
         ],
     ),
     (

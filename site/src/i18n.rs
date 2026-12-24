@@ -122,7 +122,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 23],
+    pub sections: [(&'static str, &'static str); 24],
     pub more: &'static str,
 }
 
@@ -222,12 +222,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 28],
+    pub roadmap: [(&'static str, &'static str, &'static str); 29],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 42],
+    pub history_list: [(&'static str, &'static str); 43],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -563,7 +563,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Stay up to date",
-                "ferro update refreshes the official catalog, signed by FERRO's CI, and the registries you added. ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro pin holds a package at its version, ferro unpin releases it.",
+                "ferro update refreshes the official catalog, signed by FERRO's CI, and the registries you added; it says what changed: new versions, withdrawn ones, new keys. ferro outdated lists what has a newer version; ferro upgrade upgrades everything, or the packages named, and puts the previous version back if an upgrade fails. ferro pin holds a package at its version, ferro unpin releases it.",
             ),
             (
                 "Build from source",
@@ -599,7 +599,11 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Other registries",
-                "A registry is a directory of formulas: a Git repository, an archive or a folder on your machine. ferro tap add adds one; with --key, FERRO accepts it only if signed by that key, and refuses an older or expired version. ferro tap policy can forbid builds from source for it or limit the hosts of its artifacts. Two registries with the same package: choose with registry/package.",
+                "A registry is a directory of formulas: a Git repository, an archive or a folder on your machine. ferro tap add adds one; with --key, FERRO accepts it only if signed by that key, and refuses an older or expired version. ferro tap policy can forbid builds from source for it or limit the hosts of its artifacts. Two registries with the same package: choose with registry/package. A registry can withdraw a version that proves broken or dangerous: FERRO then refuses to install it, and tells those who have it why and what to run; what is installed keeps working. If another registry has the package too, FERRO does not take it silently: it gives the command that chooses it.",
+            ),
+            (
+                "Publish a registry",
+                "ferro formula new writes a formula to fill in. ferro formula check my-registry --run says whether the registry can be published: it downloads what each formula gives for the four platforms, checks its SHA-256, its commands and its processor, then installs it aside and runs its test commands, without a network, with nothing of yours in view, 60 seconds at most. ferro formula bump brings the directory to the latest versions and keeps the older ones; with --run it writes only what passes its tests. ferro tap sign signs the whole; ferro tap withdraw withdraws a version, with the reason and the one to take instead. Installing a package runs none of its test commands.",
             ),
             (
                 "Services",
@@ -963,6 +967,11 @@ pub const EN: Texts = Texts {
             "Done",
             "ferro sbom writes what is installed as SPDX or CycloneDX, for the tools that read them.",
         ),
+        (
+            "40 · Registries",
+            "Done",
+            "A registry is checked by one command before it is published, and can withdraw a version that proves dangerous.",
+        ),
     ],
     platforms: Head {
         label: "Platforms",
@@ -1124,6 +1133,10 @@ pub const EN: Texts = Texts {
             "0.44",
             "Know what is installed: known vulnerabilities (ferro audit --vulnerabilities), the graph of dependencies (ferro graph), an SBOM (ferro sbom), and packages built twice and compared (ferro reproduce). The official catalog is refreshed by ferro update, and profiles share the room of their packages where the disk can.",
         ),
+        (
+            "0.45",
+            "Registries: ferro formula check says whether one can be published, and tries its packages isolated; a dangerous version can be withdrawn, and those who have it are told what to run; ferro formula bump brings a whole directory up to date.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
@@ -1157,7 +1170,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Can I add my own packages?",
-            "Yes: ferro formula new writes a formula to fill in, ferro formula check checks it, and a directory, a Git repository or an archive of formulas becomes a registry with ferro tap add; ferro tap sign signs it.",
+            "Yes: ferro formula new writes a formula to fill in, ferro formula check --run checks it and tries it, and a directory, a Git repository or an archive of formulas becomes a registry with ferro tap add; ferro tap sign signs it.",
         ),
         (
             "Are builds from source safe?",
@@ -1490,7 +1503,7 @@ pub const FR: Texts = Texts {
         ("dive", "Explore les couches d'une image Docker"),
         (
             "docker",
-            "Le client Docker : construire et lancer des conteneurs avec un moteur Docker",
+            "Le client Docker : construire et lancer des conteneurs avec un moteur Docker",
         ),
         (
             "docker-buildx",
@@ -1530,7 +1543,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "gh",
-            "Le site des dépôts de code depuis la ligne de commande : demandes de fusion, tickets, versions publiées",
+            "Le site des dépôts de code depuis la ligne de commande : demandes de fusion, tickets, versions publiées",
         ),
         (
             "git-cliff",
@@ -1550,7 +1563,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "glab",
-            "GitLab en ligne de commande : demandes de fusion, tickets et pipelines",
+            "GitLab en ligne de commande : demandes de fusion, tickets et pipelines",
         ),
         (
             "glow",
@@ -1754,7 +1767,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "tmux",
-            "Un multiplexeur de terminal : plusieurs terminaux en un, qui restent ouverts",
+            "Un multiplexeur de terminal : plusieurs terminaux en un, qui restent ouverts",
         ),
         ("tokei", "Compte les lignes de code d'un projet, rapidement"),
         ("tree", "Affiche le contenu des dossiers sous forme d'arbre"),
@@ -1935,11 +1948,11 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Rester à jour",
-                "ferro update rafraîchit le catalogue officiel, signé par la CI de FERRO, et les registres que vous avez ajoutés. ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
+                "ferro update rafraîchit le catalogue officiel, signé par la CI de FERRO, et les registres que vous avez ajoutés ; il dit ce qui a changé : nouvelles versions, versions retirées, nouvelles clés. ferro outdated liste ce qui a une version plus récente ; ferro upgrade met tout à niveau, ou les paquets nommés, et remet la version précédente si une mise à niveau échoue. ferro pin épingle un paquet à sa version, ferro unpin le libère.",
             ),
             (
                 "Compiler depuis les sources",
-                "Quand un paquet n'a pas de binaire pour votre machine, ou avec --build-from-source, FERRO le compile : il montre les commandes et demande d'abord (--yes accepte). La compilation est isolée, sans réseau sauf pour ses dépendances Cargo, n'écrit que dans son propre dossier et ne lit que le système et ses chaînes d'outils. Là où le système ne peut pas l'isoler, rien n'est compilé sans votre accord (build.sandbox). ferro reproduce compile un paquet deux fois, dans un autre dossier, à un autre moment et avec un autre nombre de tâches, et compare les résultats fichier par fichier, puis celui qui est installé ; une différence est expliquée quand elle peut être prouvée.",
+                "Quand un paquet n'a pas de binaire pour votre machine, ou avec --build-from-source, FERRO le compile : il montre les commandes et demande d'abord (--yes accepte). La compilation est isolée, sans réseau sauf pour ses dépendances Cargo, n'écrit que dans son propre dossier et ne lit que le système et ses chaînes d'outils. Là où le système ne peut pas l'isoler, rien n'est compilé sans votre accord (build.sandbox). ferro reproduce compile un paquet deux fois, dans un autre dossier, à un autre moment et avec un autre nombre de tâches, et compare les résultats fichier par fichier, puis celui qui est installé ; une différence est expliquée quand elle peut être prouvée.",
             ),
             (
                 "Plusieurs versions à la fois",
@@ -1971,7 +1984,11 @@ pub const FR: Texts = Texts {
             ),
             (
                 "D'autres registres",
-                "Un registre est un dossier de formules : un dépôt Git, une archive ou un dossier de votre machine. ferro tap add en ajoute un ; avec --key, FERRO ne l'accepte que signé par cette clé, et refuse une version plus ancienne ou expirée. ferro tap policy peut lui interdire les compilations depuis les sources ou limiter les hôtes de ses artefacts. Si deux registres ont le même paquet, choisissez avec registre/paquet.",
+                "Un registre est un dossier de formules : un dépôt Git, une archive ou un dossier de votre machine. ferro tap add en ajoute un ; avec --key, FERRO ne l'accepte que signé par cette clé, et refuse une version plus ancienne ou expirée. ferro tap policy peut lui interdire les compilations depuis les sources ou limiter les hôtes de ses artefacts. Si deux registres ont le même paquet, choisissez avec registre/paquet. Un registre peut retirer une version qui se révèle cassée ou dangereuse : FERRO refuse alors de l'installer, et dit à ceux qui l'ont pourquoi et quelle commande lancer ; ce qui est installé continue de fonctionner. Si un autre registre propose aussi le paquet, FERRO ne le prend pas en silence : il donne la commande qui le choisit.",
+            ),
+            (
+                "Publier un registre",
+                "ferro formula new écrit une formule à compléter. ferro formula check mon-registre --run dit si le registre peut être publié : il télécharge ce que chaque formule donne pour les quatre plateformes, vérifie son SHA-256, ses commandes et son processeur, puis l'installe à part et lance ses commandes de test, sans réseau, sans rien voir de vos fichiers, 60 secondes au plus. ferro formula bump amène le dossier aux dernières versions et garde les anciennes ; avec --run, il n'écrit que ce qui passe ses tests. ferro tap sign signe l'ensemble ; ferro tap withdraw retire une version, avec la raison et celle à prendre à la place. Installer un paquet ne lance aucune de ses commandes de test.",
             ),
             (
                 "Services",
@@ -1979,7 +1996,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Vérifier",
-                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été enregistré lors de l'installation ; --deep aussi à l'artefact de leur registre, revérifié ; --vulnerabilities liste les vulnérabilités connues de ce qui est installé, paquets de Homebrew compris, et dit ce qui n'a pas pu être vérifié : il interroge le service public OSV sur les projets, jamais sans qu'on le lui demande. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée. ferro sbom écrit ce qui est installé sous forme de nomenclature logicielle, SPDX ou CycloneDX, pour un client, un auditeur ou un scanner : versions, licences, adresses, SHA-256, dépendances, sans votre nom ni celui de votre machine.",
+                "ferro doctor vérifie le système, les dossiers, la base de données, le PATH, les registres et les paquets installés. ferro audit compare les fichiers installés à ce qui a été enregistré lors de l'installation ; --deep aussi à l'artefact de leur registre, revérifié ; --vulnerabilities liste les vulnérabilités connues de ce qui est installé, paquets de Homebrew compris, et dit ce qui n'a pas pu être vérifié : il interroge le service public OSV sur les projets, jamais sans qu'on le lui demande. ferro info dit d'où vient un paquet : son registre, sa clé de signature et, quand son projet en publie une, son attestation de compilation vérifiée. ferro sbom écrit ce qui est installé sous forme de nomenclature logicielle, SPDX ou CycloneDX, pour un client, un auditeur ou un scanner : versions, licences, adresses, SHA-256, dépendances, sans votre nom ni celui de votre machine.",
             ),
             (
                 "Prouver et mettre en quarantaine",
@@ -1987,7 +2004,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Comprendre et réparer",
-                "ferro why dit pourquoi un paquet est installé : demandé ou dépendance, la chaîne qui l'a amené, ce qui en a besoin et ce que sa suppression casserait ; --tree dessine ce dont il a besoin, --reverse ce qui a besoin de lui. ferro graph dessine tout ce qui est installé, les paquets de FERRO et ceux de Homebrew, avec ce qui est partagé, absent ou en voie de disparition ; --format l'écrit pour Graphviz ou Mermaid, --upgrade dit ce qu'une mise à niveau change pour les autres. --explain décrit une installation, une mise à niveau ou une suppression avant qu'elle n'ait lieu, avec la raison de chaque étape, sans rien faire. ferro doctor --fix applique les corrections que le diagnostic propose, après les avoir montrées, et ne supprime jamais un fichier que FERRO n'a pas installé. ferro conflict trouve et explique les conflits entre commandes, dépendances, épinglages et registres ; ferro env montre les variables que FERRO donne à votre shell, et pourquoi.",
+                "ferro why dit pourquoi un paquet est installé : demandé ou dépendance, la chaîne qui l'a amené, ce qui en a besoin et ce que sa suppression casserait ; --tree dessine ce dont il a besoin, --reverse ce qui a besoin de lui. ferro graph dessine tout ce qui est installé, les paquets de FERRO et ceux de Homebrew, avec ce qui est partagé, absent ou en voie de disparition ; --format l'écrit pour Graphviz ou Mermaid, --upgrade dit ce qu'une mise à niveau change pour les autres. --explain décrit une installation, une mise à niveau ou une suppression avant qu'elle n'ait lieu, avec la raison de chaque étape, sans rien faire. ferro doctor --fix applique les corrections que le diagnostic propose, après les avoir montrées, et ne supprime jamais un fichier que FERRO n'a pas installé. ferro conflict trouve et explique les conflits entre commandes, dépendances, épinglages et registres ; ferro env montre les variables que FERRO donne à votre shell, et pourquoi.",
             ),
             (
                 "Réglages",
@@ -2311,7 +2328,7 @@ pub const FR: Texts = Texts {
         (
             "34 · De vrais Mac",
             "Fait",
-            "Essayé à côté d'un vrai Homebrew sur des Mac Intel et Apple silicon ; une opération coupée par une panne de courant (essayé sous Linux) laisse l'ancien état ou le nouveau, entier.",
+            "Essayé à côté d'un vrai Homebrew sur des Mac Intel et Apple silicon ; une opération coupée par une panne de courant (essayé sous Linux) laisse l'ancien état ou le nouveau, entier.",
         ),
         (
             "35 · Vulnérabilités",
@@ -2337,6 +2354,11 @@ pub const FR: Texts = Texts {
             "39 · SBOM",
             "Fait",
             "ferro sbom écrit ce qui est installé en SPDX ou CycloneDX, pour les outils qui les lisent.",
+        ),
+        (
+            "40 · Registres",
+            "Fait",
+            "Un registre se vérifie en une commande avant d'être publié, et peut retirer une version qui se révèle dangereuse.",
         ),
     ],
     platforms: Head {
@@ -2508,6 +2530,10 @@ pub const FR: Texts = Texts {
             "0.44",
             "Savoir ce qui est installé : les vulnérabilités connues (ferro audit --vulnerabilities), le graphe des dépendances (ferro graph), un inventaire SBOM (ferro sbom), et des paquets compilés deux fois et comparés (ferro reproduce). Le catalogue officiel est rafraîchi par ferro update, et les profils partagent la place de leurs paquets quand le disque le permet.",
         ),
+        (
+            "0.45",
+            "Registres : ferro formula check dit si l'un d'eux peut être publié, et essaie ses paquets isolés ; une version dangereuse peut être retirée, et ceux qui l'ont apprennent quelle commande lancer ; ferro formula bump met à jour tout un dossier.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
@@ -2541,7 +2567,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "Puis-je ajouter mes propres paquets ?",
-            "Oui : ferro formula new écrit une formule à compléter, ferro formula check la vérifie, et un dossier, un dépôt Git ou une archive de formules devient un registre avec ferro tap add ; ferro tap sign le signe.",
+            "Oui : ferro formula new écrit une formule à compléter, ferro formula check --run la vérifie et l'essaie, et un dossier, un dépôt Git ou une archive de formules devient un registre avec ferro tap add ; ferro tap sign le signe.",
         ),
         (
             "Les compilations depuis les sources sont-elles sûres ?",
@@ -3315,7 +3341,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Mantenerse al día",
-                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
+                "ferro update refresca el catálogo oficial, firmado por la CI de FERRO, y los registros que añadiste; dice qué ha cambiado: versiones nuevas, versiones retiradas, claves nuevas. ferro outdated lista lo que tiene una versión más nueva; ferro upgrade actualiza todo, o los paquetes nombrados, y vuelve a la versión anterior si una actualización falla. ferro pin fija un paquete en su versión, ferro unpin lo libera.",
             ),
             (
                 "Compilar desde el código fuente",
@@ -3351,7 +3377,11 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Otros registros",
-                "Un registro es una carpeta de fórmulas: un repositorio Git, un archivo comprimido o una carpeta de tu máquina. ferro tap add añade uno; con --key, FERRO solo lo acepta firmado por esa clave, y rechaza una versión más antigua o caducada. ferro tap policy puede prohibirle compilar desde el código fuente o limitar los servidores de sus artefactos. Si dos registros tienen el mismo paquete, elige con registro/paquete.",
+                "Un registro es una carpeta de fórmulas: un repositorio Git, un archivo comprimido o una carpeta de tu máquina. ferro tap add añade uno; con --key, FERRO solo lo acepta firmado por esa clave, y rechaza una versión más antigua o caducada. ferro tap policy puede prohibirle compilar desde el código fuente o limitar los servidores de sus artefactos. Si dos registros tienen el mismo paquete, elige con registro/paquete. Un registro puede retirar una versión que resulta defectuosa o peligrosa: FERRO se niega entonces a instalarla, y dice a quienes la tienen por qué y qué comando ejecutar; lo que está instalado sigue funcionando. Si otro registro también ofrece el paquete, FERRO no lo toma en silencio: da el comando que lo elige.",
+            ),
+            (
+                "Publicar un registro",
+                "ferro formula new escribe una fórmula para completar. ferro formula check mi-registro --run dice si el registro se puede publicar: descarga lo que cada fórmula ofrece para las cuatro plataformas, comprueba su SHA-256, sus comandos y su procesador, y después la instala aparte y ejecuta sus comandos de prueba, sin red, sin ver nada tuyo, 60 segundos como máximo. ferro formula bump lleva la carpeta a las últimas versiones y conserva las anteriores; con --run solo escribe lo que supera sus pruebas. ferro tap sign firma el conjunto; ferro tap withdraw retira una versión, con el motivo y la que conviene tomar en su lugar. Instalar un paquete no ejecuta ninguno de sus comandos de prueba.",
             ),
             (
                 "Servicios",
@@ -3715,6 +3745,11 @@ pub const ES: Texts = Texts {
             "Hecho",
             "ferro sbom escribe lo instalado en SPDX o CycloneDX, para las herramientas que los leen.",
         ),
+        (
+            "40 · Registros",
+            "Hecho",
+            "Un registro se comprueba con un comando antes de publicarlo, y puede retirar una versión que resulta peligrosa.",
+        ),
     ],
     platforms: Head {
         label: "Plataformas",
@@ -3882,6 +3917,10 @@ pub const ES: Texts = Texts {
             "0.44",
             "Saber qué está instalado: las vulnerabilidades conocidas (ferro audit --vulnerabilities), el grafo de dependencias (ferro graph), un inventario SBOM (ferro sbom), y paquetes compilados dos veces y comparados (ferro reproduce). El catálogo oficial se renueva con ferro update, y los perfiles comparten el espacio de sus paquetes cuando el disco lo permite.",
         ),
+        (
+            "0.45",
+            "Registros: ferro formula check dice si uno se puede publicar, y prueba sus paquetes aislados; una versión peligrosa se puede retirar, y quienes la tienen saben qué comando ejecutar; ferro formula bump actualiza una carpeta entera.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
@@ -3915,7 +3954,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿Puedo añadir mis propios paquetes?",
-            "Sí: ferro formula new escribe una fórmula para completar, ferro formula check la comprueba, y una carpeta, un repositorio Git o un archivo comprimido de fórmulas se convierte en registro con ferro tap add; ferro tap sign lo firma.",
+            "Sí: ferro formula new escribe una fórmula para completar, ferro formula check --run la comprueba y la prueba, y una carpeta, un repositorio Git o un archivo comprimido de fórmulas se convierte en registro con ferro tap add; ferro tap sign lo firma.",
         ),
         (
             "¿Son seguras las compilaciones desde el código fuente?",
