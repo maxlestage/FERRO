@@ -2015,7 +2015,8 @@ what they changed is seen after the next change, or with `r`.
 **Without a network**, or with a slow one, what is installed and what FERRO's registries have
 is there at once. The catalog of Homebrew, when it is missing or more than a day old, is
 downloaded meanwhile, and its packages come once it is there. When it cannot be had, the
-interface says that their newer versions are not known, rather than that they are up to date.
+interface says that their newer versions are not known, and why, rather than that they are up
+to date. The newer versions that an old catalog has are shown all the same.
 
 **A Homebrew that is there already** is left alone until you say otherwise: the first time
 one of its packages is asked for, the interface asks whether FERRO may take care of all it

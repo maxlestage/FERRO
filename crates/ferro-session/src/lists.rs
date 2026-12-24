@@ -154,10 +154,14 @@ impl Reader {
             // Nothing of it is installed: there is nothing to compare.
             lists.complete = fetched || theirs.is_empty() || !to_download(&ferro);
             // With the catalog of yesterday, until the one of today is there.
-            if let Err(error) = newer(&ferro, &mut theirs)
-                && lists.complete
-            {
-                lists.unknown = Some(trouble::text(&error));
+            let known = newer(&ferro, &mut theirs);
+            if lists.complete {
+                lists.unknown = match known {
+                    // Nothing says that these are the versions of now.
+                    Ok(()) if !theirs.is_empty() => ferro.brew_left_old()?,
+                    Ok(()) => None,
+                    Err(error) => Some(trouble::text(&error)),
+                };
             }
             lists.installed.extend(theirs);
         }

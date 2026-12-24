@@ -941,6 +941,43 @@ fn homebrew_is_there() {
         Tell::Plan { .. } | Tell::Trouble(_) => panic!("{told:?}"),
         _ => None,
     });
+#[test]
+fn a_catalog_that_stays_old_says_nothing_of_the_versions_of_now() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("jq", "1.7", &[]);
+    world.bottle("tool", "1.0", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    talk.done(Want::Install(theirs("tool")));
+    world.bottle("jq", "1.8", &[]);
+    let path = world.two_days_later();
+    world.server.release(&path);
+    world.server.refuse(&path, 404);
+
+    let old = |why: &String| why.contains("2 days old") && why.contains("404");
+    let lists = talk.lists();
+    assert!(lists.unknown.as_ref().is_some_and(old), "{lists:?}");
+    // What it does show is told all the same.
+    assert_eq!(row(&lists.installed, "jq").newer.as_deref(), Some("1.8"));
+    let (_, card) = talk.plan(Want::UpgradeAll);
+    assert_eq!(told(&card.changes), ["jq 1.7 → 1.8"]);
+    assert!(card.warnings.iter().any(old), "{card:?}");
+    assert_eq!(world.server.hits(&path), 1);
+
+    // A search that brings it tells the lists too.
+    world.server.hold(&path);
+    talk.session.ask(Ask::Retry);
+    assert!(talk.search(1, "jq").partial);
+    world.write();
+    world.server.release(&path);
+    talk.until(|told| match told {
+        Tell::Lists(lists) if lists.unknown.is_none() => Some(()),
+        _ => None,
+    });
+}
+
     assert_eq!(asked, place);
     // Not now: nothing of it is followed, and nothing was installed.
     assert_eq!(talk.lists(), lists);

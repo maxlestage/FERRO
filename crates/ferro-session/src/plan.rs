@@ -423,7 +423,9 @@ fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
         // Those of them that cannot be are told in its warnings.
         match ferro.brew_plan(&[], Mode::Upgrade) {
             Ok(plan) => {
-                let (changes, warnings) = packages(&plan);
+                let (changes, mut warnings) = packages(&plan);
+                // Otherwise it would seem that there is nothing else.
+                warnings.extend(ferro.brew_left_old()?);
                 let act = Act::Packages(Box::new(plan));
                 planned.parts.push(Part::new(act, changes, warnings));
             }

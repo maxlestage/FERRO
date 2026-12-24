@@ -114,8 +114,8 @@ asked (`Ask`) and tells (`Tell`), over a channel. It holds to a few rules:
   agreed to;
 - what is read never waits for the network: the lists and the searches are told at once with
   what is here, and again once the catalog of Homebrew is downloaded. One of the threads
-  downloads it, for all; when it cannot be had, that is told, and it is not asked for again
-  for five minutes, unless someone asks for it;
+  downloads it, for all; when it cannot be had, that is told, also when an old one still
+  serves, and it is not asked for again for five minutes, unless someone asks for it;
 - the last search is the only one that counts, and lists are not read twice for two
   requests;
 - an engine that is busy is waited for, and that is told once;
