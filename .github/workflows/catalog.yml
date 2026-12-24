@@ -35,8 +35,29 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Rythme is published on a host of its own, where nothing but the program says the version of
+  # the latest one. It is asked here, by a job that has no right on anything.
+  rythme:
+    name: The latest Rythme
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.latest.outputs.version }}
+    steps:
+      - id: latest
+        run: |
+          curl -fsSL --retry 3 https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh -o "$RUNNER_TEMP/rythme.sh"
+          sh "$RUNNER_TEMP/rythme.sh" --dir "$RUNNER_TEMP/bin"
+          version=$("$RUNNER_TEMP/bin/rythme" --version | sed -n 's/^rythme \([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p')
+          test -n "$version"
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
   bump:
     name: Bring the catalog up to date
+    needs: [rythme]
+    # Without it, the others are brought up to date all the same.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -73,12 +94,19 @@ jobs:
         shell: bash # with pipefail
         env:
           FERRO_HOMEBREW: "0"
+          RYTHME: ${{ needs.rythme.outputs.version }}
         run: |
           export FERRO_HOME="$RUNNER_TEMP/ferro"
           # A formula that cannot be read does not keep the others from being committed: the
           # last step says it.
           ./target/release/ferro formula bump --run --build registry/official | tee "$RUNNER_TEMP/bump.txt" ||
             echo "incomplete=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$RYTHME" ]; then
+            ./target/release/ferro formula bump --run --version "$RYTHME" registry/official/formulas/rythme/rythme.toml |
+              tee -a "$RUNNER_TEMP/bump.txt" || echo "incomplete=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The version of the latest Rythme is not known"
+          fi
       - name: Commit to dev
         env:
           GH_TOKEN: ${{ github.token }}

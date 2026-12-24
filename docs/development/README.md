@@ -210,6 +210,9 @@ that is archived, moved or not found:
 
 Everything works without the file: nothing is said of the projects then.
 
+Rythme has no release on GitHub: the same workflow installs the latest one from its own host, in a
+job that has no right, asks it for its version, and gives it to `ferro formula bump --version`.
+
 [`scripts/projects-probe.ry`](../../scripts/projects-probe.ry) asks GitHub and GitLab the same and
 only prints. [`projects.yml`](../../.github/workflows/projects.yml) runs it when it is started by
 hand, with a token that can only read.
