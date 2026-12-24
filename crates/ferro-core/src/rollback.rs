@@ -165,9 +165,12 @@ impl Ferro {
             RollbackAction::Remove { .. } => false,
         };
         if let RollbackAction::Restore {
-            formula, registry, ..
+            formula,
+            registry,
+            explicit,
+            ..
         } = &action
-            && let Some(reason) = self.policy_refusal(registry, formula, build)?
+            && let Some(reason) = self.policy_refusal(registry, formula, build, !explicit)?
         {
             return Err(Error::Policy {
                 name: formula.package.name.clone(),

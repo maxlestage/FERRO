@@ -102,3 +102,64 @@ fn a_rule_means_the_same_for_the_packages_of_homebrew() {
         }
     }
 }
+
+#[test]
+fn what_an_allowed_package_needs_can_come_with_it() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let formulas = |version: &str| {
+        vec![
+            world.formula("low", version, &[]),
+            world.formula("middle", version, &["low"]),
+            world.formula("app", version, &["middle"]),
+        ]
+    };
+    let casks = vec![
+        font("font-app", "1", &["app"], &["font-more"]),
+        font("font-more", "1", &[], &[]),
+    ];
+    let catalog = |version: &str| Catalog {
+        formulas: formulas(version),
+        casks: casks.clone(),
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog("1"));
+
+    let alone = "[packages]\nallow = [\"homebrew/app\", \"font-app\"]\n";
+    rule(&mut ferro, alone);
+    denied(
+        planned(&ferro, "app"),
+        "app cannot be installed, because of low, which it needs: low is not in",
+    );
+    denied(
+        planned(&ferro, "app"),
+        "`allow_needed = true` under `[packages]`",
+    );
+    denied(
+        application(&ferro, "font-app"),
+        "font-app cannot be installed, because of font-more, which it needs",
+    );
+
+    let needed = format!("{alone}allow_needed = true\n");
+    rule(&mut ferro, &format!("{needed}deny = [\"low\"]\n"));
+    denied(
+        application(&ferro, "font-app"),
+        "font-app cannot be installed, because of low, which it needs: low is denied by",
+    );
+    rule(&mut ferro, &needed);
+    assert_eq!(planned(&ferro, "app").unwrap(), ["low", "middle", "app"]);
+    assert_eq!(application(&ferro, "font-app"), Ok(5));
+    denied(planned(&ferro, "low"), "low is not in `packages.allow`");
+    denied(
+        application(&ferro, "font-more"),
+        "font-more is not in `packages.allow`",
+    );
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    denied(planned(&ferro, "low"), "it is here because others need it");
+    // Upgraded, it is still not asked for.
+    publish_all(&ferro, catalog("2"));
+    assert_eq!(
+        install(&mut ferro, &["low"], Mode::Upgrade).unwrap()[0],
+        "low 2"
+    );
+}

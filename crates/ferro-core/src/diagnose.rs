@@ -11,6 +11,7 @@ use ferro_model::{Arch, InstalledPackage, Os};
 
 use crate::doctor::{Check, Status};
 use crate::graph::kept_id;
+use crate::plan::Asking;
 use crate::{Error, Ferro, InstallOptions, Target};
 
 /// A correction `ferro doctor --fix` can apply.
@@ -567,7 +568,13 @@ impl Ferro {
         accept_builds: bool,
         progress: &mut dyn ferro_installer::Progress,
     ) -> Result<Vec<InstalledPackage>, Error> {
-        let spec = match self.db.installed(name)?.filter(|_| force) {
+        self.policy_usable()?;
+        let here = self.db.installed(name)?;
+        let asking = Asking {
+            needed: here.as_ref().is_none_or(|package| !package.explicit),
+            ..Asking::REALLY
+        };
+        let spec = match here.filter(|_| force) {
             Some(package) => format!("{name}@{}", package.version),
             None => name.to_owned(),
         };
@@ -575,7 +582,7 @@ impl Ferro {
             force,
             ..InstallOptions::default()
         };
-        let mut plan = self.plan_install(&[Target::parse(&spec)?], options)?;
+        let mut plan = self.install_plan(&[Target::parse(&spec)?], options, asking)?;
         for step in &mut plan.steps {
             let installed = self.db.installed(&step.formula.package.name)?;
             step.explicit = installed.is_some_and(|p| p.explicit);

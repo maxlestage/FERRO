@@ -232,7 +232,9 @@ impl Ferro {
             if formula.package.name == package.name
                 && registry != package.registry
                 && unusable(formula, self.platform).is_none()
-                && self.policy_refusal(registry, formula, build)?.is_none()
+                && self
+                    .policy_refusal(registry, formula, build, !package.explicit)?
+                    .is_none()
             {
                 others.insert(registry.to_owned());
             }

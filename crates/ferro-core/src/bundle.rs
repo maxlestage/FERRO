@@ -18,7 +18,8 @@ use ferro_registry::OFFICIAL_REGISTRY;
 use ferro_security::hash_reader;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Ferro, Plan, Progress};
+use crate::policy::Asked;
+use crate::{Error, Ferro, Plan, Progress, plan};
 
 /// The version of the bundle format.
 pub const BUNDLE_SCHEMA: u32 = 1;
@@ -318,11 +319,12 @@ impl Ferro {
         claimed: &str,
         formula: &Formula,
         build: bool,
+        needed: bool,
     ) -> Result<Option<String>, Error> {
-        if let Some(reason) = self.policy_refusal(claimed, formula, build)? {
+        if let Some(reason) = self.policy_refusal(claimed, formula, build, needed)? {
             return Ok(Some(reason));
         }
-        let reason = match self.policy_refusal("file", formula, build)? {
+        let reason = match self.policy_refusal("file", formula, build, needed)? {
             Some(reason) => reason,
             None if self.config.security.require_signatures => {
                 "security.require_signatures is on, and no registry signs it".to_owned()
@@ -458,7 +460,13 @@ impl Ferro {
             let (name, version) = (&package.name, &package.version);
             let there = self.db.installed(name)?;
             if there.is_none_or(|there| there.version != *version)
-                && let Some(reason) = self.policy_name_refusal(&package.registry, name, version)
+                && let Some(reason) = self.policy_name_refusal(Asked {
+                    registry: &package.registry,
+                    name,
+                    version,
+                    // Whether something needs it is known with the formulas (`plan_bundle`).
+                    needed: !package.explicit,
+                })
             {
                 let name = name.clone();
                 return Err(Error::Policy { name, reason });
@@ -500,7 +508,13 @@ impl Ferro {
         // Every package is asked for, dependencies included (one nothing needs any
         // more is part of the environment too); each keeps its role below.
         let requested: Vec<String> = bundle.packages.iter().map(|p| p.name.clone()).collect();
-        let mut plan = self.plan_fixed(fixed, claimed.clone(), &requested)?;
+        // It says which are dependencies, and is believed only of what something in it needs: a
+        // policy can let those in where it refuses that they are asked for.
+        let needs = |name: &str| fixed.values().flatten().any(|(_, f)| plan::needs(f, name));
+        let needed = bundle.packages.iter().filter(|p| !p.explicit);
+        let needed = needed.filter(|p| needs(&p.name)).map(|p| p.name.clone());
+        let needed = needed.collect();
+        let mut plan = self.plan_fixed(fixed, claimed.clone(), &requested, needed)?;
         // Dependencies of the bundle are dependencies here too.
         for step in &mut plan.steps {
             if let Some(package) = bundle

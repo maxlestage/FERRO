@@ -14,6 +14,7 @@
 //!
 //! [packages]
 //! allow = ["git", "ripgrep", "lib*", "company/*"]
+//! allow_needed = true              # what they need comes with them
 //! deny = ["example-malicious-package"]
 //!
 //! [versions]
@@ -179,6 +180,9 @@ impl Names {
 #[serde(default, deny_unknown_fields)]
 pub struct PackageRules {
     pub allow: Vec<String>,
+    /// `allow` is asked only of the packages that are asked for: what they need comes with
+    /// them. `deny` is asked of all.
+    pub allow_needed: bool,
     pub deny: Vec<String>,
 }
 
@@ -205,6 +209,27 @@ impl PackageRules {
         let named = |p: &str| matches(p, name) || versions::is_named(p, name);
         let mut denied = self.deny.iter();
         denied.find(|p| PackageRules::about(p, registry, named))
+    }
+}
+
+/// A package, as a policy is asked about it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Asked<'a> {
+    pub registry: &'a str,
+    pub name: &'a str,
+    pub version: &'a str,
+    /// Something needs it, and nobody asks for it.
+    pub needed: bool,
+}
+
+impl<'a> Asked<'a> {
+    pub(crate) fn installed(package: &'a InstalledPackage) -> Asked<'a> {
+        Asked {
+            registry: &package.registry,
+            name: &package.name,
+            version: &package.version,
+            needed: !package.explicit,
+        }
     }
 }
 
@@ -348,6 +373,50 @@ impl Policy {
         self.to_toml() == Policy::default().to_toml()
     }
 
+    fn unsigned(&self, registry: &str) -> String {
+        format!(
+            "{} requires signed registries, and `{registry}` is not signed",
+            self.named()
+        )
+    }
+
+    /// Why a package that was installed without a verified build attestation is refused.
+    pub(crate) fn unattested(&self, package: &InstalledPackage) -> Option<String> {
+        let refused = self.security.require_attestation && package.attestation.is_none();
+        refused.then(|| {
+            format!(
+                "it was installed without a verified build attestation, and {} requires one",
+                self.named()
+            )
+        })
+    }
+
+    fn no_builds(&self) -> Option<String> {
+        let named = self.named();
+        (!self.builds.allow).then(|| format!("{named} does not allow builds from source"))
+    }
+
+    /// Why no service may start, whoever its package is from.
+    fn no_services(&self) -> Option<String> {
+        (!self.services.allow).then(|| format!("{} does not allow services", self.named()))
+    }
+
+    /// Whether it wants the full hardening of services.
+    fn hardens(&self) -> bool {
+        self.services.hardening.as_deref() == Some("full")
+    }
+
+    /// Why no service of Homebrew may start: they run as Homebrew describes them.
+    fn no_brew_services(&self) -> Option<String> {
+        self.no_services().or_else(|| {
+            let level = self.services.hardening.as_deref()?;
+            Some(format!(
+                "{} requires the {level} hardening of services, and FERRO does not harden those of Homebrew",
+                self.named()
+            ))
+        })
+    }
+
     /// How a refusal calls it.
     pub(crate) fn named(&self) -> String {
         match self.origin.is_empty() {
@@ -387,28 +456,28 @@ impl Ferro {
         self.policy_usable().err().map(|error| error.to_string())
     }
 
-    /// Why the policy refuses a package of `registry` (built from source or not),
-    /// if it does.
-    pub(crate) fn policy_file_refusal(
-        &self,
-        registry: &str,
-        name: &str,
-        version: &str,
-        build: bool,
-    ) -> Option<String> {
+    /// Why the policy refuses a package (built from source or not), if it does.
+    pub(crate) fn policy_file_refusal(&self, asked: Asked<'_>, build: bool) -> Option<String> {
         self.policy_unusable()
-            .or_else(|| self.refusal_under(&self.policy, registry, name, version, build))
+            .or_else(|| self.refusal_under(&self.policy, asked, build))
     }
 
-    /// Why the policy refuses a package of `registry` for its name and its version alone.
-    pub(crate) fn policy_name_refusal(
-        &self,
-        registry: &str,
-        name: &str,
-        version: &str,
-    ) -> Option<String> {
+    /// Why the policy refuses a package for its name and its version alone.
+    pub(crate) fn policy_name_refusal(&self, asked: Asked<'_>) -> Option<String> {
         self.policy_unusable()
-            .or_else(|| self.refusal_by_name(&self.policy, registry, name, version))
+            .or_else(|| self.refusal_by_name(&self.policy, asked))
+    }
+
+    /// Why a package that is here because others need it is not to become one asked for: the
+    /// list of the packages allowed was not asked about it.
+    pub(crate) fn policy_asking_refusal(&self, registry: &str, name: &str) -> Option<String> {
+        let packages = &self.policy.packages;
+        (packages.allow_needed && !packages.allows(registry, name)).then(|| {
+            format!(
+                "it is here because others need it, and it is not in `packages.allow` of {}",
+                self.policy.named()
+            )
+        })
     }
 
     /// Why a registry is not to be added: nothing could be installed from it, or nobody can
@@ -425,73 +494,57 @@ impl Ferro {
             .then(|| format!("{named} requires signed registries (`--key`)"))
     }
 
-    /// Why the policy refuses a package that is there, for the attestation it was installed
-    /// without.
-    pub(crate) fn policy_unattested(&self, package: &InstalledPackage) -> Option<String> {
-        let refused = self.policy.security.require_attestation && package.attestation.is_none();
-        refused.then(|| {
-            format!(
-                "it was installed without a verified build attestation, and {} requires one",
-                self.policy.named()
-            )
-        })
-    }
-
-    fn refusal_under(
-        &self,
-        policy: &Policy,
-        registry: &str,
-        name: &str,
-        version: &str,
-        build: bool,
-    ) -> Option<String> {
-        if let Some(reason) = self.refusal_by_name(policy, registry, name, version) {
+    fn refusal_under(&self, policy: &Policy, asked: Asked<'_>, build: bool) -> Option<String> {
+        if let Some(reason) = self.refusal_by_name(policy, asked) {
             return Some(reason);
         }
-        if build && !policy.builds.allow {
+        if let Some(reason) = policy.no_builds().filter(|_| build) {
+            return Some(reason);
+        }
+        let registry = asked.registry;
+        let signed = || {
+            let mut verified = self.registries.verified().iter();
+            registry == ferro_registry::OFFICIAL_REGISTRY || verified.any(|(v, _)| v == registry)
+        };
+        (policy.security.require_signed_registry && !signed()).then(|| policy.unsigned(registry))
+    }
+
+    /// Why the policy refuses a package or an application of Homebrew, whose catalog is always
+    /// signed.
+    pub(crate) fn brew_refusal(&self, name: &str, version: &str, needed: bool) -> Option<String> {
+        self.policy_unusable()
+            .or_else(|| self.brew_refusal_under(&self.policy, name, version, needed))
+    }
+
+    fn brew_refusal_under(
+        &self,
+        policy: &Policy,
+        name: &str,
+        version: &str,
+        needed: bool,
+    ) -> Option<String> {
+        if policy.security.require_attestation {
             return Some(format!(
-                "{} does not allow builds from source",
+                "{} requires a build attestation, which FERRO does not verify for the packages of Homebrew",
                 policy.named()
             ));
         }
-        if policy.security.require_signed_registry && registry != ferro_registry::OFFICIAL_REGISTRY
-        {
-            let signed = self
-                .registries
-                .verified()
-                .iter()
-                .any(|(verified, _)| verified == registry);
-            if !signed {
-                return Some(format!(
-                    "{} requires signed registries, and `{registry}` is not signed",
-                    policy.named()
-                ));
-            }
-        }
-        None
+        let asked = Asked {
+            registry: HOMEBREW,
+            name,
+            version,
+            needed,
+        };
+        self.refusal_by_name(policy, asked)
     }
 
-    /// Why the policy refuses a package of Homebrew, whose catalog is always signed.
-    pub(crate) fn brew_refusal(&self, name: &str, version: &str) -> Option<String> {
-        if let Some(unusable) = self.policy_unusable() {
-            return Some(unusable);
-        }
-        if self.policy.security.require_attestation {
-            return Some(format!(
-                "{} requires a build attestation, which FERRO does not verify for the packages of Homebrew",
-                self.policy.named()
-            ));
-        }
-        self.refusal_by_name(&self.policy, HOMEBREW, name, version)
-    }
-
-    fn refusal_by_name(
-        &self,
-        policy: &Policy,
-        registry: &str,
-        name: &str,
-        version: &str,
-    ) -> Option<String> {
+    fn refusal_by_name(&self, policy: &Policy, asked: Asked<'_>) -> Option<String> {
+        let Asked {
+            registry,
+            name,
+            version,
+            needed,
+        } = asked;
         let named = policy.named();
         let platform = self.platform.to_string();
         let (os, arch) = platform.split_once(' ').unwrap_or((&platform, ""));
@@ -514,8 +567,16 @@ impl Ferro {
         if let Some(pattern) = packages.denies(registry, name) {
             return Some(format!("{name} is denied by {named} (`{pattern}`)"));
         }
-        if !packages.allows(registry, name) {
-            return Some(format!("{name} is not in `packages.allow` of {named}"));
+        if !packages.allows(registry, name) && !(needed && packages.allow_needed) {
+            let hint = match needed {
+                true => {
+                    "; `allow_needed = true` under `[packages]` lets in what the packages asked for need"
+                }
+                false => "",
+            };
+            return Some(format!(
+                "{name} is not in `packages.allow` of {named}{hint}"
+            ));
         }
         if !policy.versions.allow_prerelease && versions::is_prerelease(version) {
             return Some(format!(
@@ -552,9 +613,8 @@ impl Ferro {
         };
         let mut violations = Vec::new();
         for package in self.db.all_installed()? {
-            let (name, version) = (&package.name, &package.version);
             if let Some(reason) =
-                self.refusal_under(policy, &package.registry, name, version, package.built)
+                self.refusal_under(policy, Asked::installed(&package), package.built)
             {
                 violations.push(Violation {
                     package: package.name,
@@ -627,17 +687,9 @@ impl Ferro {
         }
     }
 
-    /// Why no service may start, whoever its package is from.
-    fn services_refusal(&self) -> Option<String> {
-        self.policy_unusable().or_else(|| {
-            (!self.policy.services.allow)
-                .then(|| format!("{} does not allow services", self.policy.named()))
-        })
-    }
-
     /// Whether the policy wants the full hardening of services.
     pub(crate) fn policy_hardens(&self) -> bool {
-        self.policy.services.hardening.as_deref() == Some("full")
+        self.policy.hardens()
     }
 
     pub(crate) fn policy_not_hardened(&self) -> String {
@@ -649,25 +701,22 @@ impl Ferro {
 
     /// Why the service of a package of FERRO's registries may not start, by the policy.
     pub(crate) fn policy_service_refusal(&self) -> Option<String> {
-        self.services_refusal().or_else(|| {
-            let less = self.config.services.hardening != ferro_config::ServiceHardening::Full;
-            (self.policy_hardens() && less).then(|| {
-                format!(
-                    "{} requires the full hardening of services (`ferro config set services.hardening full`)",
-                    self.policy.named()
-                )
+        self.policy_unusable()
+            .or_else(|| self.policy.no_services())
+            .or_else(|| {
+                let less = self.config.services.hardening != ferro_config::ServiceHardening::Full;
+                (self.policy_hardens() && less).then(|| {
+                    format!(
+                        "{} requires the full hardening of services (`ferro config set services.hardening full`)",
+                        self.policy.named()
+                    )
+                })
             })
-        })
     }
 
-    /// The same for a package of Homebrew, whose services run as Homebrew describes them.
+    /// The same for a package of Homebrew.
     pub(crate) fn brew_service_refusal(&self) -> Option<String> {
-        self.services_refusal().or_else(|| {
-            let level = self.policy.services.hardening.as_deref()?;
-            Some(format!(
-                "{} requires the {level} hardening of services, and FERRO does not harden those of Homebrew",
-                self.policy.named()
-            ))
-        })
+        self.policy_unusable()
+            .or_else(|| self.policy.no_brew_services())
     }
 }

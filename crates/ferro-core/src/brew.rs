@@ -570,13 +570,24 @@ impl Ferro {
         names: &[String],
         mode: Mode,
     ) -> Result<Plan, Error> {
+        self.brew_plan_for(index, names, mode, false)
+    }
+
+    /// The same. `needed`: something needs these packages, and nobody asks for them by name.
+    pub(crate) fn brew_plan_for(
+        &self,
+        index: &Index,
+        names: &[String],
+        mode: Mode,
+        needed: bool,
+    ) -> Result<Plan, Error> {
         let place = self.brew_place()?;
         let today = today();
         let system = Self::brew_system(&place, index, &today)?;
         if names.is_empty() && mode == Mode::Upgrade {
             return self.brew_plan_all(index, &system);
         }
-        let mut plan = self.brew_allowed(Planner::new(index, &system)?.plan(names, mode)?)?;
+        let mut plan = Planner::new(index, &system)?.plan(names, mode)?;
         if mode == Mode::Install {
             let new = |step: &&plan::Step| step.on_request && step.replaces.is_none();
             let new: Vec<_> = plan.steps.iter().filter(new).collect();
@@ -584,19 +595,45 @@ impl Ferro {
             let twins = twins.collect::<Result<Vec<_>, _>>()?;
             plan.warnings.extend(twins.into_iter().flatten());
         }
-        Ok(plan)
+        if needed {
+            for step in &mut plan.steps {
+                step.on_request = false;
+            }
+            plan.to_keep.clear();
+        }
+        self.brew_allowed(plan)
     }
 
     /// A plan, unless the policy refuses a package of it.
     pub(crate) fn brew_allowed(&self, plan: Plan) -> Result<Plan, Error> {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
-            if let Some(reason) = self.brew_refusal(name, version) {
-                return Err(BrewError::Unavailable {
-                    name: name.clone(),
-                    reason,
+            let needed = !step.on_request;
+            let Some(reason) = self.brew_refusal(name, version, needed) else {
+                continue;
+            };
+            // Of a dependency, the user knows the package that brings it.
+            let mut brings = name;
+            for _ in plan.steps.iter().filter(|_| needed) {
+                let mut steps = plan.steps.iter().map(|step| &step.formula);
+                if let Some(needing) = steps.find(|f| f.dependencies.contains(brings)) {
+                    brings = &needing.name;
                 }
-                .into());
+            }
+            let name = name.clone();
+            return Err(match *brings == name {
+                true => BrewError::Unavailable { name, reason },
+                false => {
+                    let of = brings.clone();
+                    BrewError::Dependency { name, of, reason }
+                }
+            }
+            .into());
+        }
+        for name in &plan.to_keep {
+            if let Some(reason) = self.policy_asking_refusal("homebrew", name) {
+                let name = name.clone();
+                return Err(BrewError::Unavailable { name, reason }.into());
             }
         }
         Ok(plan)
@@ -652,6 +689,16 @@ impl Ferro {
         // Often one package keeps many back: it is said once.
         let mut why: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (name, error) in refused {
+            let error = match error {
+                // It is the same for all that need it.
+                Error::Homebrew(error) => match *error {
+                    BrewError::Dependency { name, reason, .. } => {
+                        BrewError::Unavailable { name, reason }.into()
+                    }
+                    error => error.into(),
+                },
+                error => error,
+            };
             why.entry(error.to_string()).or_default().push(name);
         }
         left.extend(why.into_iter().map(|(why, names)| match names.as_slice() {
@@ -1629,7 +1676,8 @@ impl Ferro {
         let _alone = self.brew_settle_for(&place, [name])?;
         let installed = self.brew_need(name)?;
         let name = installed.keg.name;
-        if let Some(reason) = self.brew_refusal(&name, version) {
+        let needed = !installed.receipt.on_request();
+        if let Some(reason) = self.brew_refusal(&name, version, needed) {
             let version = version.to_owned();
             return Err(Error::NotActive {
                 name,

@@ -227,6 +227,7 @@ impl Ferro {
         let asking = Asking {
             told: false,
             unpinned: pinned.then_some(name.as_str()),
+            needed: false,
         };
         let unpin = match pinned {
             true => format!("`ferro unpin {name}`, then "),
@@ -567,6 +568,7 @@ impl Ferro {
         let asking = Asking {
             told: false,
             unpinned: None,
+            needed: false,
         };
         let other = others.iter().find(|other| {
             let what = format!("{other}/{name}{version}");

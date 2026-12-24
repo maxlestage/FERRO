@@ -79,12 +79,15 @@ pub(crate) struct Asking<'a> {
     pub told: bool,
     /// A package taken as if it was not pinned.
     pub unpinned: Option<&'a str>,
+    /// For what others need, that nobody asks for: the policy can let it in all the same.
+    pub needed: bool,
 }
 
 impl Asking<'_> {
-    const REALLY: Asking<'static> = Asking {
+    pub(crate) const REALLY: Asking<'static> = Asking {
         told: true,
         unpinned: None,
+        needed: false,
     };
 }
 
@@ -127,6 +130,8 @@ struct Planner<'a> {
     /// they are planned as formula files (see [`Ferro::unproved_refusal`]).
     claimed: HashMap<String, String>,
     requested: HashSet<String>,
+    /// Those of them that only others need.
+    needed: HashSet<String>,
     /// The version asked for, when there is one.
     wanted: HashMap<String, VersionReq>,
     /// The formulas handed to the resolver; a candidate's key is its index here.
@@ -207,7 +212,7 @@ impl Planner<'_> {
     }
 }
 
-fn needs(formula: &Formula, name: &str) -> bool {
+pub(crate) fn needs(formula: &Formula, name: &str) -> bool {
     let needed = formula.dependencies.packages.iter();
     needed
         .filter_map(|d| Dependency::parse(d).ok())
@@ -421,6 +426,7 @@ impl Ferro {
             fixed: HashMap::new(),
             claimed: HashMap::new(),
             requested: HashSet::new(),
+            needed: HashSet::new(),
             wanted: HashMap::new(),
             handed: RefCell::new(Vec::new()),
         }
@@ -449,14 +455,31 @@ impl Ferro {
                     name: decision.name.clone(),
                 });
             }
-            let refusal = match planner.claimed.get(&decision.name) {
-                Some(claimed) => self.unproved_refusal(claimed, &formula, build)?,
-                None => self.policy_refusal(&registry, &formula, build)?,
+            let name = &decision.name;
+            let asked = (planner.requested.contains(name) && !plan.upgrade)
+                || installed.as_ref().is_some_and(|p| p.explicit);
+            let needed = planner.needed.contains(name) || !asked;
+            let refusal = match planner.claimed.get(name) {
+                Some(claimed) => self.unproved_refusal(claimed, &formula, build, needed)?,
+                None => self.policy_refusal(&registry, &formula, build, needed)?,
             };
             if let Some(reason) = refusal {
+                let chosen = resolution.decisions.iter().filter_map(|d| d.key);
+                let chosen = chosen.map(|key| &handed[key].1);
+                let chosen: Vec<&Formula> = chosen.collect();
+                // Of a dependency, the user knows the package that brings it.
+                let mut brings = name;
+                for _ in chosen.iter().filter(|_| needed) {
+                    if let Some(needing) = chosen.iter().find(|f| needs(f, brings)) {
+                        brings = &needing.package.name;
+                    }
+                }
                 return Err(Error::Policy {
-                    name: decision.name.clone(),
-                    reason,
+                    name: brings.clone(),
+                    reason: match brings == name {
+                        true => reason,
+                        false => format!("it needs {name}, and {reason}"),
+                    },
                 });
             }
             plan.steps.push(PlanStep {
@@ -464,8 +487,7 @@ impl Ferro {
                 formula,
                 registry,
                 // All that is upgraded was not asked for: it stays what it is.
-                explicit: (decision.requested && !plan.upgrade)
-                    || installed.as_ref().is_some_and(|p| p.explicit),
+                explicit: asked,
                 replaces: match &decision.action {
                     Action::Replace { from } => Some(from.to_string()),
                     _ => None,
@@ -694,6 +716,9 @@ impl Ferro {
                 }
             };
             planner.requested.insert(name.clone());
+            if asking.needed {
+                planner.needed.insert(name.clone());
+            }
             planner
                 .wanted
                 .extend(req.clone().map(|req| (name.clone(), req)));
@@ -711,7 +736,9 @@ impl Ferro {
                 .db
                 .installed(&decision.name)?
                 .is_some_and(|p| !p.explicit)
+                && !asking.needed
             {
+                self.check_ask_for(&decision.name)?;
                 plan.now_asked.push(decision.name.clone());
             }
         }
@@ -840,17 +867,20 @@ impl Ferro {
 
     /// A plan where each package of `fixed` can only be the formula given (a bundle:
     /// exact versions, from exact registries), for the packages `requested`. `claimed`: the
-    /// registries some are said to come from, without anything here that shows it.
+    /// registries some are said to come from, without anything here that shows it. `needed`:
+    /// those that only others of them need.
     pub(crate) fn plan_fixed(
         &self,
         fixed: HashMap<String, Vec<(String, Formula)>>,
         claimed: HashMap<String, String>,
         requested: &[String],
+        needed: HashSet<String>,
     ) -> Result<Plan, Error> {
         let mut plan = Plan::default();
         let mut planner = self.planner(Asking::REALLY);
         planner.fixed = fixed;
         planner.claimed = claimed;
+        planner.needed = needed;
         let mut requests = Vec::new();
         for name in requested {
             let req = planner.fixed.get(name).and_then(|formulas| {

@@ -601,7 +601,11 @@ impl Ferro {
                 parts = good;
                 self.cask_packages(index, parts.iter().map(|(_, part)| part))?
             }
-            packages => packages?,
+            // The one the user named, when there is one.
+            packages => packages.map_err(|error| match &parts[..] {
+                [(name, _)] => because_of(error, name),
+                _ => error,
+            })?,
         };
         for (_, part) in parts {
             plan.already.extend(part.already);
@@ -646,12 +650,7 @@ impl Ferro {
         if names.is_empty() {
             return Ok(Plan::default());
         }
-        let mut plan = self.brew_plan_with(index, names, Mode::Install)?;
-        for step in &mut plan.steps {
-            step.on_request = false;
-        }
-        plan.to_keep.clear();
-        Ok(plan)
+        self.brew_plan_for(index, names, Mode::Install, true)
     }
 
     /// What `name` comes to: itself, after the casks it needs that are not there.
@@ -708,8 +707,10 @@ impl Ferro {
         })?;
         for cask in casks {
             let asked = cask.token == token;
+            // One that another needed stays so when it is upgraded.
+            let needed = !asked || present.as_ref().is_some_and(|here| !here.on_request);
             let refused = |error: BrewError| because_of(error.into(), &token);
-            if let Some(reason) = self.brew_refusal(&cask.token, &cask.version) {
+            if let Some(reason) = self.brew_refusal(&cask.token, &cask.version, needed) {
                 let name = cask.token;
                 return Err(refused(BrewError::Unavailable { name, reason }));
             }

@@ -310,6 +310,8 @@ pub fn use_versions(
         })?;
         let version = &provided.package.version;
         if global {
+            // Before anything changes.
+            ferro.check_ask_for(name)?;
             if !provided.active {
                 ferro.switch(name, version)?;
             }

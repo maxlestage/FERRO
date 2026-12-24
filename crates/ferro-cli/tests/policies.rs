@@ -907,3 +907,30 @@ fn a_registry_the_policy_refuses_is_not_added() {
     world.ok(&["bundle", "import", &bundle]);
     assert_eq!(world.installed(), ["second 1.0.0"]);
 }
+
+#[test]
+fn a_dependency_does_not_become_one_asked_for_against_the_list() {
+    let world = World::new();
+    let registries = world.home().join("registries");
+    let publish = |name: &str, version: &str, needs: &[&str]| {
+        publish_tool(&world.server, &registries, "test", name, version, needs);
+    };
+    publish("lib9", "1.0.0", &[]);
+    publish("lib9", "2.0.0", &[]);
+    publish("app", "1.0.0", &["lib9"]);
+    world.ok(&["install", "app"]);
+    world.ok(&["install", "lib9@1.0.0", "--side-by-side"]);
+    let rules = "[packages]\nallow = [\"app\"]\nallow_needed = true\n";
+    std::fs::write(world.policy(), rules).unwrap();
+    let expected = "it is here because others need it, and it is not in `packages.allow`";
+    for args in [
+        &["install", "lib9"][..],
+        &["use", "--global", "lib9"],
+        &["use", "--global", "lib9@1.0.0"],
+    ] {
+        let said = world.fails(args);
+        assert!(said.contains(expected), "{args:?}: {said}");
+        let list = world.ok(&["list", "--versions"]);
+        assert!(list.trim_end().ends_with(" 2.0.0"), "{args:?}: {list}");
+    }
+}

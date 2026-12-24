@@ -88,3 +88,105 @@ fn a_rule_can_name_the_registry() {
     assert_eq!(planned(&ferro, "tool"), ["tool 1.0.0"]);
     assert!(refused(&ferro, "other").contains("(`test/ot*`)"));
 }
+
+const APP_ALONE: &str = "[packages]\nallow = [\"app\"]\n";
+const APP_AND_NEEDS: &str = "[packages]\nallow = [\"app\"]\nallow_needed = true\n";
+
+#[test]
+fn what_an_allowed_package_needs_can_come_with_it() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &["lib9"]);
+    world.publish("lib9", "1.0.0", &["base"]);
+    world.publish("base", "1.0.0", &[]);
+    let mut ferro = alone(&world);
+
+    // Not by itself: the refusal names who needs it, and the line that lets it in.
+    rule(&mut ferro, APP_ALONE);
+    let file = ferro.policy_file().display().to_string();
+    assert_eq!(
+        refused(&ferro, "app"),
+        format!(
+            "app cannot be installed: it needs base, and base is not in `packages.allow` of the \
+             policy {file}; `allow_needed = true` under `[packages]` lets in what the packages \
+             asked for need"
+        )
+    );
+    let beside = ferro.plan_side_by_side("app@1.0.0").unwrap();
+    let without = "app 1.0.0 is installed without lib9: lib9 cannot be installed: it needs base, ";
+    assert!(beside.notes[0].starts_with(without), "{beside:?}");
+
+    rule(&mut ferro, APP_AND_NEEDS);
+    assert_eq!(
+        planned(&ferro, "app"),
+        ["base 1.0.0", "lib9 1.0.0", "app 1.0.0"]
+    );
+    assert_eq!(ferro.plan_side_by_side("app@1.0.0").unwrap().steps.len(), 3);
+    // Nobody can ask for it.
+    assert_eq!(
+        refused(&ferro, "lib9"),
+        format!("lib9 cannot be installed: lib9 is not in `packages.allow` of the policy {file}")
+    );
+    // What is denied is, whatever needs it.
+    let denied = format!("{APP_AND_NEEDS}deny = [\"base\"]\n");
+    rule(&mut ferro, &denied);
+    assert!(refused(&ferro, "app").contains("it needs base, and base is denied by"));
+
+    // Once there, it does not become one asked for.
+    rule(&mut ferro, APP_AND_NEEDS);
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    assert_eq!(broken(&ferro), []);
+    for said in [
+        refused(&ferro, "lib9"),
+        ferro.ask_for("lib9").unwrap_err().to_string(),
+    ] {
+        assert!(said.contains("it is here because others need it"), "{said}");
+    }
+    assert!(!ferro.installed("lib9").unwrap().unwrap().explicit);
+
+    // It is upgraded, put back and repaired for what it is.
+    world.publish("lib9", "1.1.0", &["base"]);
+    drop(ferro);
+    let mut ferro = alone(&world);
+    let upgrade = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&upgrade, &mut Silent).unwrap();
+    let last = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&last, &mut Silent).unwrap();
+    assert_eq!(ferro.installed("lib9").unwrap().unwrap().version, "1.0.0");
+    let again = crate::Fix::Reinstall(vec!["lib9".to_owned()]);
+    ferro.apply_fix(&again, false, &mut Silent).unwrap();
+    ferro.uninstall("lib9", true).unwrap();
+    let missing = crate::Fix::InstallMissing(vec!["lib9".to_owned()]);
+    ferro.apply_fix(&missing, false, &mut Silent).unwrap();
+    assert!(!ferro.installed("lib9").unwrap().unwrap().explicit);
+    assert_eq!(broken(&ferro), []);
+}
+
+#[test]
+fn a_bundle_does_not_get_round_the_list() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &["lib9"]);
+    world.publish("lib9", "1.0.0", &[]);
+    world.publish("stray", "1.0.0", &[]);
+    let mut here = alone(&world);
+    install(&mut here, &["app", "stray"], InstallOptions::default()).unwrap();
+    let mut bundle = here.bundle_export().unwrap();
+    for package in &mut bundle.packages {
+        package.formula = here.installed(&package.name).unwrap().unwrap().formula;
+    }
+    let ferro = |name: &str| {
+        let mut ferro = Ferro::open(Paths::at(world.dir.path().join(name))).unwrap();
+        ferro.set_config("homebrew.enabled", "false").unwrap();
+        rule(&mut ferro, APP_AND_NEEDS);
+        ferro
+    };
+    let there = ferro("there");
+    let refused = |bundle: &Bundle| there.plan_bundle(bundle).unwrap_err().to_string();
+    assert!(refused(&bundle).starts_with("stray cannot be installed: "));
+    // Said to be a dependency, which nothing in it has.
+    let stray = bundle.packages.iter_mut().find(|p| p.name == "stray");
+    stray.unwrap().explicit = false;
+    assert!(refused(&bundle).starts_with("stray cannot be installed: "));
+    bundle.packages.retain(|p| p.name != "stray");
+    let plan = there.plan_bundle(&bundle).unwrap();
+    assert_eq!(names(&plan), [("lib9", false), ("app", true)]);
+}

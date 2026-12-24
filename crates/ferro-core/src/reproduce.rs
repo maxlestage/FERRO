@@ -137,7 +137,8 @@ impl Ferro {
                 reason: "building from source is turned off (`ferro config set build.enabled true` turns it on)".to_owned(),
             });
         }
-        if let Some(reason) = self.policy_refusal(&registry, &formula, true)? {
+        let needed = named.as_ref().is_some_and(|package| !package.explicit);
+        if let Some(reason) = self.policy_refusal(&registry, &formula, true, needed)? {
             return Err(Error::CannotReproduce { name, reason });
         }
         // Built as an installation would: with what it needs.

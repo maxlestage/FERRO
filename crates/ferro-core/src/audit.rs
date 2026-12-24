@@ -410,7 +410,8 @@ impl Ferro {
             .formula
             .as_deref()
             .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            && let Some(reason) = self.policies_refusal(registry, &formula, package.built)?
+            && let Some(reason) =
+                self.policies_refusal(registry, &formula, package.built, !package.explicit)?
         {
             warn(&mut audit, format!("no longer allowed: {reason}"));
         }

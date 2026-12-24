@@ -7,6 +7,7 @@ use ferro_downloader::Options as DownloadOptions;
 use ferro_installer::{Installer, Progress, Request};
 use ferro_model::{InstalledPackage, PackageSpec};
 
+use crate::policy::Asked;
 use crate::{Error, Ferro, Plan, PlanStep};
 
 impl Ferro {
@@ -40,7 +41,7 @@ impl Ferro {
                 return Err(Error::BuildsDisabled { name });
             }
         }
-        if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
+        if let Some(reason) = self.policy_refusal(&registry, &formula, build, false)? {
             return Err(Error::Policy { name, reason });
         }
         // After what it needs, and what is said of it.
@@ -175,20 +176,45 @@ impl Ferro {
         if let Some(withdrawn) = self.withdrawal_refusal(registry, name, version) {
             return Ok(Some(withdrawn));
         }
-        let formula = kept.formula.as_deref();
-        let formula = formula.and_then(|text| ferro_formula::parse(text, name).ok());
+        self.refused_by_policies(kept)
+    }
+
+    /// Why the policies refuse a package as it is here, in use or kept beside.
+    pub(crate) fn refused_by_policies(
+        &self,
+        package: &InstalledPackage,
+    ) -> Result<Option<String>, Error> {
+        let formula = package.formula.as_deref();
+        let formula = formula.and_then(|text| ferro_formula::parse(text, &package.name).ok());
         let refused = match formula {
-            Some(formula) => self.policies_refusal(registry, &formula, kept.built)?,
+            Some(formula) => {
+                let needed = !package.explicit;
+                self.policies_refusal(&package.registry, &formula, package.built, needed)?
+            }
             // Installed by FERRO 0.3 or older: its name and its version are known all the same.
-            None => self.policy_file_refusal(registry, name, version, kept.built),
+            None => self.policy_file_refusal(Asked::installed(package), package.built),
         };
-        Ok(refused.or_else(|| self.policy_unattested(kept)))
+        Ok(refused.or_else(|| self.policy.unattested(package)))
+    }
+
+    /// Refuses that an installed package becomes one asked for, when the policy lets it in
+    /// only as others need it.
+    pub fn check_ask_for(&self, name: &str) -> Result<(), Error> {
+        let there = self.db.installed(name)?.filter(|p| !p.explicit);
+        match there.and_then(|p| self.policy_asking_refusal(&p.registry, name)) {
+            Some(reason) => Err(Error::Policy {
+                name: name.to_owned(),
+                reason,
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Records that the user asked for an installed package. Returns whether it was there as
     /// a dependency until then.
     pub fn ask_for(&mut self, name: &str) -> Result<bool, Error> {
         self.lock()?;
+        self.check_ask_for(name)?;
         Ok(self.db.ask_for(name)?)
     }
 
