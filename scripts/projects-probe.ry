@@ -1,0 +1,152 @@
+# What the projects of the official packages say of themselves: archived, moved, not found,
+# and their latest release. It only prints, for whoever looks after the registry.
+#
+#   GITHUB_TOKEN=… rythme scripts/projects-probe.ry
+#
+# Without a token GitHub answers 60 requests an hour, which is not enough for all of them.
+
+formulas = "registry/official/formulas"
+
+## Where a project is asked about, or None for a host this does not know.
+fn api(repository)
+  match captures(repository "^https://(github|gitlab)[.]com/([^/]+/.+?)/?$")
+    Some([_ "github" path]) -> do
+      project = "https://api.github.com/repos/{path}"
+      Some({path project release: project + "/releases/latest" name: "full_name" day: "published_at"})
+    end
+    Some([_ _ path]) -> do
+      project = "https://gitlab.com/api/v4/projects/" + replace(path "/" "%2F")
+      release = project + "/releases/permalink/latest"
+      Some({path project release name: "path_with_namespace" day: "released_at"})
+    end
+    None -> None
+  end
+end
+
+## The value of a line `key = "value"`, the first one, or "".
+fn value_of(formula key) = match captures(formula "(^|\n){key} = \"([^\"]*)\"")
+  Some([_ _ value]) -> value
+  _ -> ""
+end
+
+## The token goes to GitHub alone.
+fn headers_with(token url)
+  common = {"user-agent": "ferro-registry"}
+  known = unwrap_or(token "")
+  if known != "" and starts_with(url "https://api.github.com/") then
+    put(common "authorization" "Bearer {known}")
+  else
+    common
+  end
+end
+
+fn headers(url) = headers_with(env("GITHUB_TOKEN") url)
+
+## The status an error of `http_get` tells, or "none" when nobody answered.
+fn status_of(error) = match captures(error "^the server answered ([0-9]+):")
+  Some([_ status]) -> status
+  _ -> "none"
+end
+
+## What an address answers: {status data}.
+fn ask(url) = match http_get(url headers(url))
+  Err(error) -> {status: status_of(error) data: {}}
+  Ok(answer) -> {status: "200" data: unwrap_or(parse_json(answer) {})}
+end
+
+fn field(data name) = match get(data name)
+  None | Some(None) -> "-"
+  Some(value) -> text(value)
+end
+
+## What there is to say of a project, from the answers to its two addresses.
+fn row(name place project release)
+  there = project.status == "200"
+  now = if there then field(project.data place.name) else "-"
+  archived = if there then field(project.data "archived") else "?"
+  tag = if release.status == "200" then field(release.data "tag_name") else "-"
+  on = if release.status == "200" then slice(field(release.data place.day) 0 10) else "-"
+  marks = [
+    if archived == "true" then "ARCHIVED" else ""
+    if contains(["404" "410"] project.status) then "NOT-FOUND" else ""
+    if there and lower(now) != lower(place.path) then "MOVED" else ""
+  ]
+  cells = [name project.status archived now tag on]
+  line(cells + filter(marks fn(mark) = mark != ""))
+end
+
+fn line(cells)
+  widths = [18 5 9 38 20]
+  padded = enumerate(cells) |> map(fn([i cell]) = pad_right(cell unwrap_or(get(widths i) 0)))
+  trim_end(join(padded " "))
+end
+
+async fn told(name)
+  formula = unwrap(read_file("{formulas}/{name}/{name}.toml"))
+  repository = value_of(formula "repository")
+  match api(repository)
+    None -> line([name "-" if repository == "" then "no repository" else repository])
+    Some(place) -> row(name place ask(place.project) ask(place.release))
+  end
+end
+
+fn names() = unwrap(list_folder(formulas))
+  |> filter(fn(name) = file_exists("{formulas}/{name}/{name}.toml"))
+
+fn main()
+  print(line(["package" "http" "archived" "answers as" "release" "on"]))
+  # Eight at a time: more is refused by GitHub.
+  for some in chunks(names() 8) do
+    for said in await_all(map(some told)) do print(said)
+  end
+  # What a name that nobody has answers.
+  nobody = "https://api.github.com/repos/maxlestage/no-such-repository-for-ferro"
+  print(line(["(nobody)" ask(nobody).status]))
+end
+
+test "GitHub and GitLab are asked, and nobody else"
+  github = unwrap(api("https://github.com/casey/just"))
+  assert_eq(github.project "https://api.github.com/repos/casey/just")
+  assert_eq(github.release "https://api.github.com/repos/casey/just/releases/latest")
+  gitlab = unwrap(api("https://gitlab.com/gitlab-org/cli/"))
+  assert_eq(gitlab.project "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli")
+  assert_eq(api("https://github.com.example.org/casey/just") None)
+  assert_eq(api("http://github.com/casey/just") None)
+  assert_eq(api("https://curl.se") None)
+end
+
+test "a formula is read by its lines"
+  formula = "[package]\nname = \"just\"\nrepository = \"https://github.com/casey/just\"\n"
+  assert_eq(value_of(formula "repository") "https://github.com/casey/just")
+  assert_eq(value_of(formula "pository") "")
+  assert_eq(value_of("" "repository") "")
+end
+
+test "an error says its status, or that nobody answered"
+  assert_eq(status_of("the server answered 404: <html>500</html>") "404")
+  assert_eq(status_of("the request to x failed: (56) response 502") "none")
+end
+
+test "the token leaves for GitHub's API alone"
+  for url in ["https://gitlab.com/x" "https://api.github.com.example.org/x" "http://api.github.com/x"] do
+    assert_eq(keys(headers_with(Some("t") url)) ["user-agent"])
+  end
+  assert_eq(headers_with(Some("t") "https://api.github.com/x").authorization "Bearer t")
+  assert_eq(keys(headers_with(Some("") "https://api.github.com/x")) ["user-agent"])
+  assert_eq(keys(headers_with(None "https://api.github.com/x")) ["user-agent"])
+end
+
+test "what is to be looked at is marked"
+  place = unwrap(api("https://github.com/Casey/Just"))
+  ok = fn(data) = {status: "200" data}
+  no = fn(status) = {status data: {}}
+  release = ok({tag_name: "1.60.0" published_at: "2026-12-01T10:00:00Z"})
+  told = row("just" place ok({archived: false full_name: "casey/just"}) release)
+  assert_eq(split_by(told " +") ["just" "200" "false" "casey/just" "1.60.0" "2026-12-01"])
+  gone = row("just" place no("404") no("404"))
+  assert_eq(split_by(gone " +") ["just" "404" "?" "-" "-" "-" "NOT-FOUND"])
+  moved = row("just" place ok({archived: true full_name: "other/just"}) no("none"))
+  assert_eq(split_by(moved " +") ["just" "200" "true" "other/just" "-" "-" "ARCHIVED" "MOVED"])
+end
+
+main()
