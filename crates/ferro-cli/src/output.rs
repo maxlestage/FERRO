@@ -316,6 +316,11 @@ impl Output {
         self.color = colors_wanted(config.ui.color);
     }
 
+    /// Whether the user wants colors, and the terminal has them.
+    pub fn colors(&self) -> bool {
+        self.color
+    }
+
     fn paint(&self, style: &str, text: &str) -> String {
         if self.color {
             format!("{style}{text}{RESET}")

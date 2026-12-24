@@ -255,8 +255,11 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         to: administrator::on_standard_error,
     }));
     out.configure(ferro.config());
-    for warning in ferro.registries().warnings() {
-        tracing::warn!("{}", warning.replace('\n', " "));
+    // The interface says them itself.
+    if !matches!(cli.command, Command::Ui) {
+        for warning in ferro.registries().warnings() {
+            tracing::warn!("{}", warning.replace('\n', " "));
+        }
     }
 
     if let Command::Exec {
@@ -275,7 +278,12 @@ fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         // The interface opens the installation each time it needs it.
         let paths = ferro.paths().clone();
         drop(ferro);
-        ferro_tui::run(&paths)?;
+        ferro_tui::run(
+            &paths,
+            ferro_tui::Theme {
+                colors: out.colors(),
+            },
+        )?;
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(code) = general::run(&mut ferro, cli, out)? {
