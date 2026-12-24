@@ -61,7 +61,7 @@ Installing ripgrep...
 | **Reproduces** | `bundle export` writes the environment to `Ferrofile.toml`; `bundle import`, `diff` and `sync` reproduce it exactly elsewhere |
 | **Follows the directory** | `ferro use go@1.26` chooses the version of a package for a directory (written to its `ferro.toml`) and installs it if needed; with the shell hook (`ferro activate`, one line), the commands follow as you change directory, with nothing between the shell and the command; `ferro exec` runs a command with them anywhere |
 | **Switches** | `profile save` and `profile use`: environments saved under a name, or the `Ferrofile.toml` of a project, made current in one command; several versions of a package side by side (`install --side-by-side`, `switch`) |
-| **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version; `self update` for FERRO itself, signed by its CI |
+| **Keeps you up to date** | `search`, `outdated`, `upgrade`, and `pin` to hold a version; `outdated` also names what is on its way out of Homebrew, why and until when ([in detail](docs/commands/README.md#when-a-package-is-on-its-way-out)); `self update` for FERRO itself, signed by its CI |
 | **Opens up** | `tap` adds registries (Git, archive or a directory), `update` refreshes them, and the official catalog too, signed by the CI |
 | **Tidies up** | `autoremove` for unused dependencies, `cleanup` and `cache` for files; a cache bounded in size (`cache.max_size_mb`) that keeps what reinstalling and rolling back need |
 | **Verifies** | HTTPS only, SHA-256 of every artifact, re-checked from the cache |

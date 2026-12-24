@@ -199,14 +199,17 @@ The description, license, registry, platforms, dependencies, commands, the artif
 for this machine with its SHA-256, and whether it is installed. For an installed
 package, its provenance: the registry, whether it was signed (and with which key),
 precompiled or built from source. The versions of it that its registry
-[withdrew](#withdrawn-versions) are listed, with the reason.
+[withdrew](#withdrawn-versions) are listed, with the reason. For Homebrew's, the row
+`State` says that it is [on its way out](#when-a-package-is-on-its-way-out).
 
 ## `ferro search [query]`
 
 Searches every registry: the name first (exact, then starting with the query, then
 containing it), then the categories, then the descriptions. Without a query, every
 package is listed. `--category <name>` keeps the packages of a category. Installed
-packages are marked.
+packages are marked, and those Homebrew deprecates too. One that it disabled is not among
+the results; when it has exactly the name looked for,
+[the reason is given](#when-a-package-is-on-its-way-out).
 
 ## `ferro outdated`
 
@@ -217,6 +220,9 @@ is one. Packages installed from a formula file are not compared.
 An installed version that its registry [withdrew](#withdrawn-versions) is listed too, with
 the reason and the command to run, even when there is no newer one it can go to: `available` is then
 `null` with `--json`, and `withdrawn` and `remedy` tell the rest.
+
+What is [on its way out](#when-a-package-is-on-its-way-out) of Homebrew comes last, with the
+reason and what needs it.
 
 ## `ferro upgrade [package]...`
 
@@ -242,7 +248,8 @@ An upgrade changes versions only: a package installed as a dependency remains on
 package whose registry gives nothing of it any more is named, with what can be done
 ([why](#a-package-stays-with-its-registry)); `ferro outdated`, `ferro doctor` and
 `ferro info` name it too. In their JSON, a package is `withdrawn` or `unfollowed`, never
-both; in that of `outdated`, such a package is a row whose `available` is `null`.
+both; in that of `outdated`, such a package is a row whose `available` is `null`. Those that
+get nothing newer from Homebrew any more are [named too](#when-a-package-is-on-its-way-out).
 
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
@@ -593,7 +600,9 @@ with other files, `ferro update` warns, and says so when it cannot compare them:
 is better.
 
 What Homebrew disables or deprecates is told by Homebrew's own catalog, with its date, its
-reason and what replaces it: `ferro tap withdraw` is for the registries of FERRO.
+reason and what replaces it ([when a package is on its way
+out](#when-a-package-is-on-its-way-out)): `ferro tap withdraw` is for the registries of
+FERRO.
 
 ### Several keys
 
@@ -728,6 +737,9 @@ warning: registry `acme` changed its keys: 2 of …1f6c4f2c, …8d2291aa, …b35
 2 package(s) can be upgraded: run `ferro upgrade`.
 1 installed version(s) were withdrawn: `ferro outdated` says why and what to do.
 ```
+
+When Homebrew's catalog is refreshed with them, or alone (`ferro update homebrew`), the
+last line counts what is installed and [on its way out](#when-a-package-is-on-its-way-out).
 
 New packages and versions, versions that are gone, [withdrawn](#withdrawn-versions) or no
 longer withdrawn, versions whose files are no longer the same under the same number, and new
@@ -1550,6 +1562,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | withdrawn | installed versions that their registry [withdrew](#withdrawn-versions): failure if one is dangerous | advice: FERRO takes none of them away |
 | packages | files present, every command leading to them | installed again (`install --force`), or why it cannot be |
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more, without having withdrawn them (only when there are some) | advice |
+| leaving | installed packages and applications of Homebrew [on their way out](#when-a-package-is-on-its-way-out), or that this is not known, for want of its catalog (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
 | dependencies | installed packages, and versions kept beside them, whose dependencies are not installed (a warning when only the kept ones miss them) | the missing ones installed |
@@ -1636,6 +1649,7 @@ missing one is "needed by" all that need it, drawn or not.
 A package is on its way out only when that is published: its age says nothing. For
 Homebrew, that is the last catalog downloaded (`ferro update homebrew` downloads it
 again), and what comes from another tap or from a formula file is not compared with it.
+The [other commands](#when-a-package-is-on-its-way-out) tell it too.
 
 For Homebrew, a link is what its receipt says of a package or an application, or the
 catalog when the receipt says nothing; an alias or a former name leads to the package
@@ -1680,6 +1694,65 @@ catalog, nothing is said of its packages.
 
 A first number that changes (`1.8 → 2.0`) is pointed out, except for years. `ferro
 upgrade --explain` says the same of each step.
+
+## When a package is on its way out
+
+Homebrew says in its signed catalog which packages and applications it **deprecates** (they
+still install, often until a day it gives) and which ones it has **disabled** (they no
+longer install), why, and what replaces them. FERRO repeats it before an installation and
+after it, from the catalog it already has: no command asks the network for more than it did.
+
+```
+$ ferro outdated
+Nothing to upgrade.
+
+On their way out
+  ansible@12  disabled since 2026-12-09: it is no longer maintained
+  cfn-flip    deprecated since 2026-07-17: it is deprecated by its authors; it will no longer install from 2027-01-17; rain replaces it, but is deprecated too
+  lockrun     deprecated since 2026-01-05: it is not available via HTTPS; it will no longer install from 2027-01-05
+```
+
+What is **no longer published** is what came from Homebrew's catalog and is not in it any
+more, or is there as an application instead of a package. What replaces a package is
+looked at too: `but is deprecated too`, `but is disabled` or `but is not in Homebrew's
+catalog` is added when it is so. One of the other kind is named as the commands take it
+(`homebrew/cask/<name>` for an application).
+
+| Command | What it says |
+|---|---|
+| `info` | The row `State`; for a disabled one, the reason why it does not install |
+| `search` | `deprecated` beside the package. A disabled one that has exactly the name looked for: that it is not offered, why, and what to use instead |
+| `install`, `--dry-run`, `--explain` | A warning, with the last day and what replaces it. A disabled one is refused, as before |
+| `outdated` | The list, each with its reason, its days, what replaces it and what needs it |
+| `upgrade` | In one line, those that get nothing newer any more: disabled, or no longer published. Nothing about those only deprecated |
+| `update` | How many there are |
+| `doctor` | Their names (`leaving`), always as a warning; `--fix` has nothing to do |
+| `graph` | The same list as `outdated`, with [what comes from the registries](#ferro-graph-package---reverse---tree---format-dotmermaidjson) |
+
+**Nothing is ever removed, replaced or pinned because of it**, and no exit code changes: what
+is installed keeps working. FERRO gives no command either: what replaces a package is
+another program, which is for you to choose.
+
+What is not said, and why:
+
+- the age of a package, or that a project is abandoned: a finished tool has no reason to
+  change, and only what is published counts;
+- the state of the projects of FERRO's own packages: it is not known yet. A version that
+  a registry takes back is [withdrawn](#withdrawn-versions);
+- anything of what comes from another tap or from a file, which this catalog does not have,
+  nor of a Homebrew that FERRO [does not take care of](../homebrew/README.md);
+- that a package is no longer published when it was installed after the catalog was made, by
+  Homebrew itself for instance: it may only be too new for it. `ferro graph` compares it all
+  the same.
+
+In JSON, `retired` holds `state` (`deprecated`, `disabled` or `gone`), `since`, `disabled_on`
+(the day it will no longer install), `because`, `replacement` and, when it is not a good one,
+`replacement_state` (`deprecated`, `disabled` or `missing`); what is not known is left out.
+It is there in `info` (with `catalog`, the day of the catalog), `search`, `outdated` and
+`graph`, only for the packages concerned. In `outdated`, those that are disabled or no longer
+published have a row whose `available` is `null`; those only deprecated have none, as there is
+nothing to upgrade. `ferro brew outdated` and `ferro brew info --json=v2` answer as Homebrew
+does, and do not have it.
 
 ## `--explain`
 

@@ -61,7 +61,7 @@ Installing ripgrep...
 | **Reproduce** | `bundle export` escribe el entorno en `Ferrofile.toml`; `bundle import`, `diff` y `sync` lo reproducen idéntico en otra parte |
 | **Sigue el directorio** | `ferro use go@1.26` elige la versión de un paquete para un directorio (escrita en su `ferro.toml`) y la instala si hace falta; con el hook del shell (`ferro activate`, una línea), los comandos siguen al cambiar de directorio, sin nada entre el shell y el comando; `ferro exec` ejecuta un comando con esas versiones, en cualquier parte |
 | **Cambia** | `profile save` y `profile use`: entornos guardados con un nombre, o el `Ferrofile.toml` de un proyecto, activados en un comando; varias versiones de un paquete a la vez (`install --side-by-side`, `switch`) |
-| **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión |
+| **Mantiene al día** | `search`, `outdated`, `upgrade`, y `pin` para fijar una versión; `outdated` nombra también lo que está de salida en Homebrew, por qué y hasta cuándo ([en detalle](docs/commands/README.md#when-a-package-is-on-its-way-out)) |
 | **Se abre** | `tap` añade registros (Git, archivo o carpeta), `update` los actualiza, y también el catálogo oficial, firmado por la CI |
 | **Pone orden** | `autoremove` para las dependencias sin usar, `cleanup` y `cache` para los archivos; una caché de tamaño limitado (`cache.max_size_mb`) que guarda lo que reinstalar y deshacer necesitan |
 | **Verifica** | Solo HTTPS, SHA-256 de cada artefacto, comprobado de nuevo al salir de la caché |
