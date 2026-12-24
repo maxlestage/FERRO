@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.44.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.45.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
@@ -82,7 +82,7 @@ Installing ripgrep...
 | **Speaks JSON** | `--json` on every command; `completions` for bash, zsh, fish, elvish and PowerShell |
 | **Has an interface** | `ui`: installed and available packages, upgrades and services, in the terminal |
 | **Runs services** | `services start`, `stop`, `list`: packages in the background, through systemd (Linux) or launchd (macOS), for the user |
-| **Helps write formulas** | `formula new`, `formula digest`, `formula check` |
+| **Helps write formulas** | `formula new`, `formula digest`; `formula check --run` says whether a registry can be published: files, SHA-256, commands and processor checked for the four platforms, test commands run isolated; `formula bump` brings a whole directory up to date; `tap withdraw` withdraws a broken or dangerous version, and tells those who have it what to run |
 
 Platforms: macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
 
