@@ -1,0 +1,27 @@
+# What the projects of the official packages say of themselves (archived, moved, not found,
+# latest release), for whoever looks after the registry: it only prints.
+name: Projects of the packages
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - scripts/projects-probe.sh
+      - .github/workflows/projects.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Ask the projects
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: scripts/projects-probe.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
