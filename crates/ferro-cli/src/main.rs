@@ -52,7 +52,7 @@ fn main() -> ExitCode {
         Err(ferro_core::Error::Stopped { .. }) => {
             out.stopped();
             // What shells make of the signal below, should it not end FERRO.
-            ExitCode::from(130)
+            ExitCode::from(interrupt::BY_CTRL_C)
         }
         Err(error) => {
             out.error(&error);

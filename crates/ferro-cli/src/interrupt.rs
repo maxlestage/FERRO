@@ -63,7 +63,12 @@ impl Interrupt {
             return self.listening;
         }
         // In the order in which they run: a second one does not get past the first line.
-        let registered = flag::register_conditional_default(SIGINT, self.ends.clone())
+        let ends = self.ends.clone();
+        let registered = match is_first() {
+            true => flag::register_conditional_shutdown(SIGINT, BY_CTRL_C.into(), ends),
+            false => flag::register_conditional_default(SIGINT, ends),
+        };
+        let registered = registered
             .and_then(|_| flag::register(SIGINT, self.asked.clone()))
             .and_then(|_| flag::register(SIGINT, self.ends.clone()));
         self.listening = registered.is_ok();
@@ -107,7 +112,18 @@ impl Interrupt {
 /// Ends FERRO as Ctrl+C does by itself. With an exit code, a shell that runs a script takes
 /// Ctrl+C as answered, and goes on with the next command.
 pub fn end() {
-    let _ = signal_hook::low_level::emulate_default_handler(SIGINT);
+    if !is_first() {
+        let _ = signal_hook::low_level::emulate_default_handler(SIGINT);
+    }
+}
+
+/// The exit code that shells give to what Ctrl+C ended.
+pub const BY_CTRL_C: u8 = 130;
+
+/// Whether FERRO is the first program of a container: the system does not let a signal end
+/// that one, which ends by its exit code alone.
+fn is_first() -> bool {
+    std::process::id() == 1
 }
 
 /// Said at the first Ctrl+C.

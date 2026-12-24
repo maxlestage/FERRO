@@ -152,6 +152,7 @@ pub struct Output {
     done: Vec<String>,
     not_done: Vec<String>,
     next: Vec<String>,
+    last: Vec<String>,
 }
 
 fn joined(own: Value, homebrew: Value) -> Value {
@@ -203,6 +204,7 @@ impl Output {
             done: Vec::new(),
             not_done: Vec::new(),
             next: Vec::new(),
+            last: Vec::new(),
         }
     }
 
@@ -256,10 +258,15 @@ impl Output {
         self.next = next;
     }
 
+    /// What the command does once everything is installed.
+    pub fn last(&mut self, last: Vec<String>) {
+        self.last = last;
+    }
+
     /// Goes on with what comes after, unless it was asked to stop.
     pub fn go_on(&mut self) -> Result<(), Error> {
-        if self.interrupt.is_asked() && !self.next.is_empty() {
-            let of = self.next.len();
+        let of = self.next.len() + self.last.len();
+        if self.interrupt.is_asked() && of > 0 {
             return Err(Error::Stopped { done: 0, of });
         }
         self.next.clear();
@@ -272,6 +279,7 @@ impl Output {
             .not_done
             .iter()
             .chain(&self.next)
+            .chain(&self.last)
             .map(|name| &**name)
             .collect();
         if self.json {
@@ -2018,6 +2026,19 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asked_during_the_last_package_what_comes_last_is_not_done() {
+        let mut out = Output::new(true, false);
+        out.last(vec!["the command for bc: a".to_owned()]);
+        out.go_on().unwrap();
+        out.stop().ask();
+        let stopped = out.go_on().unwrap_err();
+        assert!(matches!(stopped, Error::Stopped { done: 0, of: 1 }));
+        // With nothing after it, all was done.
+        out.last(Vec::new());
+        out.go_on().unwrap();
+    }
 
     #[test]
     fn a_line_says_what_several_downloads_received() {

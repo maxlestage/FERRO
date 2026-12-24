@@ -4,12 +4,13 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
 use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::plan::{Mode, Plan};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
-    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, CaskOptions,
+    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
     CaskOutdated, CaskPlan, Error, Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
 };
 use serde_json::{Value, json};
@@ -1438,6 +1439,20 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
     Ok(ExitCode::SUCCESS)
 }
 
+/// What a Brewfile has done once everything it lists is installed, for whoever stops before:
+/// its commands are not run by the next `ferro brew bundle`, for packages that are there.
+fn after_a_bundle(file: &Brewfile, needs: &BundleNeeds) -> Vec<String> {
+    let serves = |entry: &&FormulaEntry| {
+        let restarts = entry.restart_service;
+        entry.start_service == Some(true) || restarts.is_some_and(|r| r != Restart::No)
+    };
+    let services = file.formulas.iter().filter(serves);
+    let services = services.map(|entry| format!("the service of {}", entry.name));
+    let commands = needs.commands.iter();
+    let commands = commands.map(|(_, name, command)| format!("the command for {name}: {command}"));
+    services.chain(commands).collect()
+}
+
 /// Runs a command once `line`, that shows it, is written; what cannot be shown is not run.
 fn shown(
     line: &str,
@@ -1571,6 +1586,7 @@ fn bundle(
     let plan = ferro.brew_bundle_plan(&file, &needs)?;
     show_plan(ferro, &plan, false, out)?;
     out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
+    out.last(after_a_bundle(&file, &needs));
     let done = out.stoppable(step_names(&plan), |out| {
         ferro.brew_install(&plan, false, out)
     })?;
@@ -1579,6 +1595,8 @@ fn bundle(
     }
     out.go_on()?;
     let casks = cask::bundle(ferro, &needs, options.yes, out)?;
+    out.go_on()?;
+    out.last(Vec::new());
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
     let said = ferro.brew_bundle_settle(path, &file, &changed)?;
     for line in &said {
@@ -1640,10 +1658,12 @@ fn show_gaps(gaps: &[BundleGap], out: &Output) {
 mod tests {
     use std::io::ErrorKind;
 
-    use ferro_core::{BrewOutdated, CaskOutdated, Kind, Leaving, RetiredState, Retirement};
+    use ferro_core::{
+        BrewOutdated, BundleNeeds, CaskOutdated, Kind, Leaving, RetiredState, Retirement,
+    };
     use serde_json::json;
 
-    use super::{administrator, as_ferro, outdated_json, shown};
+    use super::{administrator, after_a_bundle, as_ferro, outdated_json, shown};
 
     #[test]
     fn what_needs_the_administrator_is_shown_before_it_runs_or_does_not_run() {
@@ -1670,6 +1690,18 @@ mod tests {
                 "runs"
             ]
         );
+    }
+
+    #[test]
+    fn what_a_brewfile_does_last_is_known_before() {
+        let text = "brew \"jq\", postinstall: \"make all\"\nbrew \"redis\", restart_service: true\nbrew \"bc\"\n";
+        let file = ferro_core::homebrew::brewfile::parse(text, true, false).unwrap();
+        let needs = BundleNeeds {
+            commands: vec![(1, "jq".into(), "make all".into())],
+            ..BundleNeeds::default()
+        };
+        let after = ["the service of redis", "the command for jq: make all"];
+        assert_eq!(after_a_bundle(&file, &needs), after);
     }
 
     #[test]

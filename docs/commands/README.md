@@ -160,11 +160,17 @@ Stopped, as asked.
 - A download stops at once. What was received is kept, and the same command goes on from
   there.
 - A package that is being put in place is finished; the next one is not begun. What is
-  in place stays, and `ferro rollback --all` undoes it.
+  in place stays. `ferro rollback --all` undoes it for the packages of FERRO's registries;
+  those of Homebrew are not in its history: `ferro switch <package> <version>` goes back to
+  the version before, and `ferro uninstall` removes them.
 - A build ends, since the terminal sends Ctrl+C to it too: its package is not installed.
 - FERRO then ends by the signal, as what Ctrl+C ends does: shells show `130`, and a
   script does not go on with its next command. So it does when the package in hand was the
-  last one and everything is done.
+  last one and everything is done. The first program of a container, which no signal ends,
+  exits with 130.
+- What a `Brewfile` wants done afterwards (its services, its `postinstall:` commands) is not
+  done either, and is told under `not done`. The next `ferro brew bundle` sees to the
+  services, but not to the commands of the packages that are there: they are left to you.
 - With `--json`, standard error has one object: `error`, `causes`, `done` and `not_done`.
 
 The second Ctrl+C ends FERRO at once, as any Ctrl+C does during its other commands, or

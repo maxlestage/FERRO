@@ -256,6 +256,43 @@ fn the_second_one_ends_it_at_once() {
     assert_eq!(world.ferro("install --yes b").code, Some(0));
 }
 
+/// The first program of a container, that the system lets no signal end: its exit code says it.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_first_program_of_a_container_ends_by_its_exit_code() {
+    let alone = |world: &World| {
+        let ferro = world.command("install --yes b");
+        let mut unshare = Command::new("unshare");
+        unshare.args(["--user", "--map-root-user", "--pid", "--fork"]);
+        unshare.arg(ferro.get_program()).args(ferro.get_args());
+        let variables = ferro.get_envs();
+        unshare.envs(variables.filter_map(|(name, value)| Some((name, value?))));
+        unshare.stdin(Stdio::null()).stdout(Stdio::piped());
+        unshare.stderr(Stdio::piped()).process_group(0);
+        unshare
+    };
+    let mut can = Command::new("unshare");
+    can.args(["--user", "--map-root-user", "--pid", "--fork", "true"]);
+    if !can.output().is_ok_and(|output| output.status.success()) {
+        eprintln!("skipped: no container can be made here");
+        return;
+    }
+    for twice in [false, true] {
+        let world = World::new();
+        world.publish_slow("b");
+        let mut child = alone(&world).spawn().unwrap();
+        wait("the build", || world.begun().exists());
+        // `unshare` leaves it to the program it started.
+        press(&child, true);
+        if twice {
+            until(&mut child, TOLD);
+            press(&child, true);
+        }
+        let said = end(child);
+        assert_eq!((said.code, said.signal), (Some(130), None), "{said:?}");
+    }
+}
+
 #[test]
 fn a_download_is_stopped_at_once_and_is_continued() {
     let world = World::new();
@@ -481,4 +518,19 @@ fn the_packages_of_homebrew_come_after_those_of_the_registries() {
         let end_of = "  done:     nothing\n  not done: theirs 2.0\n";
         assert!(said.err.ends_with(end_of), "{said:?}");
     }
+
+    // The next one would not run the command of a package that is there: it is told.
+    let ran = world.dir.path().join("ran");
+    let file = world.dir.path().join("Brewfile");
+    let asks = format!("touch {}", ran.display());
+    let text = format!("brew \"theirs\", postinstall: \"{asks}\"\n");
+    std::fs::write(&file, text).unwrap();
+    let hits = world.server.hits(&path);
+    let child = run(&format!("brew bundle --yes --file {}", file.display())).unwrap();
+    wait("the download", || world.server.hits(&path) > hits);
+    press(&child, true);
+    let said = end(child);
+    let end_of = format!("  not done: theirs 2.0, the command for theirs: {asks}\n");
+    assert!(said.err.ends_with(&end_of), "{said:?}");
+    assert!(!ran.exists());
 }
