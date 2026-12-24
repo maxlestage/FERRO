@@ -1,6 +1,6 @@
 //! What the projects of the packages of a registry say of themselves: the day of their
 //! latest release, and whether their repository was archived or is not found any more.
-//! It is in one file, `formulas/projects.health`, written by `ferro formula bump --health`
+//! It is in one file, `formulas/PROJECTS.health`, written by `ferro formula bump --health`
 //! and signed with the formulas.
 //!
 //! It is only something to know: nothing is refused, removed or held back because of it. So
@@ -14,9 +14,13 @@ use ferro_model::{Formula, PackageName, format_date, parse_date};
 use ferro_security::printable;
 use serde::Deserialize;
 
-/// Where it is, from the root of a registry. Not a `.toml`: FERRO 0.45 and older would take
-/// it for a formula in the wrong place.
-pub const PLACE: &str = "formulas/projects.health";
+use crate::manifest;
+
+/// Where it is, from the root of a registry. Not a `.toml`: FERRO 0.46 and older would take
+/// it for a formula in the wrong place. In capitals: the pattern of a delegation has none, so
+/// that `p*` does not take from the keys of the registry a file that speaks of every package
+/// (only `*` has it, and every package with it).
+pub const PLACE: &str = "formulas/PROJECTS.health";
 const SCHEMA: u32 = 1;
 const WRITTEN_BY: &str = "# What the projects of these packages say of themselves. Written by `ferro formula bump --health`;\n# `instead` is written by hand, and kept.\n";
 const DAY: i64 = 86_400;
@@ -274,6 +278,12 @@ pub fn seen(days: &mut Vec<String>, today: &str) {
     if more {
         days.push(today.to_owned());
     }
+}
+
+/// The delegation that signs the file of the registry in `directory`, when it is not the keys
+/// of the registry: one of every package.
+pub fn delegation(directory: &Path) -> Option<String> {
+    manifest::declared_delegation(directory, manifest::package_of(PLACE))
 }
 
 /// The text of the file of the registry in `directory`, if there is one.

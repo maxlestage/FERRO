@@ -2037,7 +2037,7 @@ ferro formula bump --health my-registry
 
 No formula changes. The project of each package of the registry is asked when its latest release
 was published, whether it is archived, whether it answers under another name, and whether it is
-still there. The answers are written in `my-registry/formulas/projects.health`
+still there. The answers are written in `my-registry/formulas/PROJECTS.health`
 ([what it holds](../formulas/README.md#what-the-projects-say)), for `ferro info`; it is signed with
 the registry.
 
@@ -2050,7 +2050,7 @@ the registry.
 ! tool         its repository is archived (since 2026-12-07)
 ✓ vale         3.20.0 on 2026-12-01
 ! vale         its repository answers as github.com/vale-cli/vale: correct `repository` in its formula
-5 projects answered of 6. formulas/projects.health written: sign the registry again (`ferro tap sign`)
+5 projects answered of 6. formulas/PROJECTS.health written: sign the registry again (`ferro tap sign`)
 ```
 
 - GitHub and GitLab are asked, and the vendors that `bump` knows for the releases of theirs. A
@@ -2061,6 +2061,8 @@ the registry.
   wait says nothing: what was known stays, with its day.
 - More than three repositories not found for the first time together: the service is the likelier
   cause, and none is written down.
+- When a delegation covers every package (`*`), it is the one that signs the file, and the last
+  line names it: `ferro tap sign --delegation <name>`.
 - Nothing is written when nothing changed, except once in three weeks, for the day.
 - What a project says goes to those who look after the registry. Users see its latest release
   only. A private repository answers as one that is not there.

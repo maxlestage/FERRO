@@ -314,7 +314,7 @@ mod tests {
             ("formulas/jq/1.7.0.later".to_owned(), b"?".to_vec()),
             ("later/file".to_owned(), vec![0xff]),
             // What is only to be known keeps nobody from the formulas.
-            ("formulas/projects.health".to_owned(), vec![0xff, 0xfe]),
+            ("formulas/PROJECTS.health".to_owned(), vec![0xff, 0xfe]),
         ];
         files.push(("./formulas/xh/xh.toml".to_owned(), vec![0xff]));
         let mut all = vec![header(&format!("{DATES}later = true\n"))];

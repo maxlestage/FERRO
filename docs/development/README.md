@@ -187,7 +187,7 @@ commands and audits the installation.
 Every Monday, [`catalog.yml`](../../.github/workflows/catalog.yml) runs
 [`ferro formula bump --health`](../commands/README.md#what-the-projects-say-of-themselves) on the
 official registry, before anything runs a program of others, with the token of the workflow. What
-the projects answer goes to `dev` in `registry/official/formulas/projects.health`, which the
+the projects answer goes to `dev` in `registry/official/formulas/PROJECTS.health`, which the
 published catalog and the binaries take with the formulas. The run has a warning for each project
 that is archived, moved or not found:
 

@@ -382,7 +382,7 @@ fn said_by(package: &ProjectLook, not_written: usize) -> Vec<Line> {
 }
 
 fn what_was_written(look: &ProjectsLook) -> String {
-    let file = "formulas/projects.health";
+    let file = "formulas/PROJECTS.health";
     let answered = format!(
         "{} answered of {}",
         plural(look.answered, "project"),
@@ -390,7 +390,11 @@ fn what_was_written(look: &ProjectsLook) -> String {
     );
     match (look.written, look.signed) {
         (true, true) => {
-            format!("{answered}. {file} written: sign the registry again (`ferro tap sign`)")
+            let by = match &look.delegation {
+                Some(name) => format!(" --delegation {name}"),
+                None => String::new(),
+            };
+            format!("{answered}. {file} written: sign the registry again (`ferro tap sign{by}`)")
         }
         (true, false) => format!("{answered}. {file} written"),
         (false, _) if look.answered == 0 => format!("{answered}: nothing is written"),
@@ -533,6 +537,7 @@ mod tests {
             checked: "2026-12-28".to_owned(),
             written: true,
             signed: true,
+            delegation: None,
             answered: 1,
             packages: vec![package("a"), package("b")],
             not_written: 0,
@@ -544,14 +549,19 @@ mod tests {
         };
         end(
             &look,
-            ". formulas/projects.health written: sign the registry again (`ferro tap sign`)",
+            ". formulas/PROJECTS.health written: sign the registry again (`ferro tap sign`)",
+        );
+        look.delegation = Some("team".to_owned());
+        end(
+            &look,
+            ". formulas/PROJECTS.health written: sign the registry again (`ferro tap sign --delegation team`)",
         );
         look.signed = false;
-        end(&look, ". formulas/projects.health written");
+        end(&look, ". formulas/PROJECTS.health written");
         look.written = false;
         end(
             &look,
-            ", nothing new: formulas/projects.health stays as it is",
+            ", nothing new: formulas/PROJECTS.health stays as it is",
         );
         look.not_written = 4;
         look.packages[0].not_found = Some(404);

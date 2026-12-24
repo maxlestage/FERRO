@@ -1038,7 +1038,7 @@ bin = ["{name}"]
         let text = format!(
             "schema = 1\nchecked = \"2026-12-28\"\n[packages]\n{name} = {{ repository = \"https://github.com/{registry}/{name}\", latest = \"1.4.0\", released = \"2026-12-20\" }}\n"
         );
-        std::fs::write(formulas.join("projects.health"), text).unwrap();
+        std::fs::write(formulas.join("PROJECTS.health"), text).unwrap();
     }
 
     #[test]
@@ -1048,7 +1048,7 @@ bin = ["{name}"]
             write_formula(dir.path(), registry, "tool", "1.0.0");
         }
         with_projects(dir.path(), "acme", "tool");
-        let damaged = dir.path().join("other/formulas/projects.health");
+        let damaged = dir.path().join("other/formulas/PROJECTS.health");
         std::fs::write(&damaged, "schema = 7\n").unwrap();
         // One that adds to the official one says nothing of it.
         write_formula(dir.path(), OFFICIAL_REGISTRY, "mine", "1.0.0");

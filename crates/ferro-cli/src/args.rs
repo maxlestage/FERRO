@@ -988,7 +988,7 @@ pub enum FormulaCommand {
         allow_no_isolation: bool,
         /// Change no formula: ask the project of each package of a registry when its latest
         /// release was, and whether it is archived, moved or gone, and write it in
-        /// formulas/projects.health
+        /// formulas/PROJECTS.health
         #[arg(long, conflicts_with_all = ["version", "check", "run", "build", "with", "allow_no_isolation"])]
         health: bool,
     },

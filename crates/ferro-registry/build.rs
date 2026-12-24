@@ -1,7 +1,7 @@
 //! Embeds the official registry (`registry/official/formulas/`) in the binary: until
 //! registries are synchronized over the network, a fresh FERRO already knows these
 //! packages, those that were withdrawn, and what their projects say
-//! (`formulas/projects.health`, once it is there). With it, the number of this catalog,
+//! (`formulas/PROJECTS.health`, once it is there). With it, the number of this catalog,
 //! when the CI builds FERRO (`FERRO_CATALOG_VERSION`): it tells which one is newer, this one
 //! or one downloaded.
 
@@ -44,7 +44,7 @@ fn main() {
         }
         code.push_str("];\n");
     }
-    let projects = formulas.join("projects.health");
+    let projects = formulas.join("PROJECTS.health");
     let projects = match projects.is_file() {
         true => {
             let path = projects.canonicalize().expect("its path");

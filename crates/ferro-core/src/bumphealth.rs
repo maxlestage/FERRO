@@ -1,5 +1,5 @@
 //! `ferro formula bump --health`: what the projects of the packages of a registry say of
-//! themselves, written in its [`projects.health`](ferro_registry::projects). The day of the
+//! themselves, written in its [`PROJECTS.health`](ferro_registry::projects). The day of the
 //! latest release comes from GitHub, GitLab or the [vendor](crate::bump) of the package;
 //! whether the repository is archived, moved or not found, from GitHub and GitLab.
 //!
@@ -80,6 +80,9 @@ pub struct ProjectsLook {
     pub written: bool,
     /// The registry is signed: what was written is to be signed.
     pub signed: bool,
+    /// The delegation that signs it, when it is not the keys of the registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<String>,
     pub answered: usize,
     pub packages: Vec<ProjectLook>,
     /// How many repositories were not found for the first time, when that is too many
@@ -420,7 +423,7 @@ impl Ferro {
     }
 
     /// Asks the project of each package of `registry`, of its newest version, on the day
-    /// `today` (`2026-12-28`), and writes what they say in its `projects.health`.
+    /// `today` (`2026-12-28`), and writes what they say in its `PROJECTS.health`.
     ///
     /// `token`: that of GitHub (`GITHUB_TOKEN`), which gives more requests an hour. It goes to
     /// the [API of GitHub](TOKEN_FOR) alone. `mirror`: for tests, where
@@ -510,6 +513,7 @@ impl Ferro {
             checked: new.checked,
             written,
             signed: registry.join(manifest::MANIFEST).exists(),
+            delegation: projects::delegation(registry),
             answered,
             packages,
             not_written,

@@ -63,7 +63,7 @@ impl World {
     }
 
     fn say(&self, text: &str) {
-        std::fs::write(self.registry().join("formulas/projects.health"), text).unwrap();
+        std::fs::write(self.registry().join("formulas/PROJECTS.health"), text).unwrap();
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -200,7 +200,7 @@ fn tap_info_says_when_the_projects_were_looked_at() {
     let registry = world.registry();
     let (code, out, _) = world.ferro(&["formula", "check", path(&registry)]);
     assert!(
-        code == 1 && out.contains("formulas/projects.health: schema 2 needs a newer ferro"),
+        code == 1 && out.contains("formulas/PROJECTS.health: schema 2 needs a newer ferro"),
         "{out}"
     );
     let (_, out, err) = world.ferro(&["info", "late"]);
@@ -311,7 +311,7 @@ fn what_is_not_known_is_said_without_the_token() {
         out.ends_with("\n0 projects answered of 5: nothing is written\n"),
         "{out}"
     );
-    let now = std::fs::read_to_string(registry.join("formulas/projects.health"));
+    let now = std::fs::read_to_string(registry.join("formulas/PROJECTS.health"));
     assert_eq!(now.unwrap(), FACTS);
 
     assert!(

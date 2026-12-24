@@ -42,7 +42,7 @@ test "$(official home '.official.unreadable | length')" = 0 || fail "some formul
 there=$(find registry/official/formulas -name '*.toml' | wc -l)
 test "$(official home .formulas)" = "$((there))" || fail "it does not have $there formulas"
 # What the projects say of themselves, once the registry has it: of the day of its file.
-projects=registry/official/formulas/projects.health
+projects=registry/official/formulas/PROJECTS.health
 looked=null
 if [ -f "$projects" ]; then looked=$(sed -n 's/^checked = "\(.*\)"$/\1/p' "$projects"); fi
 test "$(official home .projects.checked)" = "$looked" || fail "it does not have what the projects say"

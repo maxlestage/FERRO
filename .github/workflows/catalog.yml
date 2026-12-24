@@ -10,7 +10,7 @@
 #
 # Before that, the project of each formula is asked when its latest release was, and whether
 # it is archived, moved or gone (`ferro formula bump --health`). The answers go with the
-# commit in registry/official/formulas/projects.health, and what is to be looked at is a
+# commit in registry/official/formulas/PROJECTS.health, and what is to be looked at is a
 # warning of this job.
 #
 # When nothing changed, the CI is started all the same if the catalog published is about
@@ -99,7 +99,7 @@ jobs:
           git config user.email "maxlestage@icloud.com"
           updated=$(grep -- ' → ' "$RUNNER_TEMP/bump.txt" | grep -v available | sed 's/^[^a-z0-9]*//' || true)
           title="Catalogue : paquets mis à jour"
-          if [ "$(git diff --cached --name-only)" = registry/official/formulas/projects.health ]; then
+          if [ "$(git diff --cached --name-only)" = registry/official/formulas/PROJECTS.health ]; then
             title="Catalogue : état des projets"
           fi
           git commit -q -m "$title" -m "$updated"

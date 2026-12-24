@@ -647,8 +647,8 @@ fn the_check_reads_what_is_said_of_the_projects() {
     assert_eq!(
         about.notes,
         [
-            "formulas/projects.health is about `former`, which this registry does not have",
-            "formulas/projects.health says to use `absent` in place of `tool`: this registry does not have it",
+            "formulas/PROJECTS.health is about `former`, which this registry does not have",
+            "formulas/PROJECTS.health says to use `absent` in place of `tool`: this registry does not have it",
         ]
     );
     // Of one formula, only what keeps the file from being read.
@@ -700,4 +700,52 @@ fn the_file_is_signed_with_the_registry() {
         packages: 1,
     };
     assert_eq!(info().projects, Some(known));
+}
+
+/// It speaks of every package: whoever signs a part of them does not sign it.
+#[test]
+fn no_delegation_but_that_of_everything_signs_the_file() {
+    for pattern in ["p*", "pro*", "projects.health", "*"] {
+        let world = World::new();
+        on_github(&world, "tool");
+        github(&world, "tool", false, Some(("v1.0.0", "2022-04-26")));
+        let registry = world.registry();
+        let of = |name: &str| {
+            let key = world.dir.path().join(name);
+            let public = crate::generate_key(&key).unwrap().to_string();
+            (key, public)
+        };
+        let ((key, public), (theirs, team)) = (of("key"), of("theirs"));
+        crate::sign_registry(&registry, &key, 30).unwrap();
+        let packages = [pattern.to_owned()];
+        crate::delegate_registry(&registry, &key, "team", Some(&team), &packages, None, 30)
+            .unwrap();
+        crate::sign_delegation(&registry, &theirs, "team", 30).unwrap();
+        let mut ferro = world.ferro();
+        let source = registry.display().to_string();
+        ferro.tap_add("acme", &source, Some(&public)).unwrap();
+
+        let looks = ask(&world, "2026-12-28");
+        let everything = pattern == "*";
+        let delegation = looks.delegation.as_deref();
+        assert_eq!(delegation, everything.then_some("team"), "{pattern}");
+        // As it is told to.
+        let sign = |theirs_too: bool| match theirs_too {
+            true => crate::sign_delegation(&registry, &theirs, "team", 30).unwrap(),
+            false => crate::sign_registry(&registry, &key, 30).unwrap(),
+        };
+        sign(everything);
+        let valid = || {
+            let info = world.ferro().tap_info("acme").unwrap();
+            let valid = matches!(info.signature, Some(crate::SignatureStatus::Valid { .. }));
+            assert_eq!(valid, info.projects.is_some() && info.formulas == 1);
+            valid
+        };
+        assert!(valid(), "{pattern}");
+        // The team says nothing of a package it was not given.
+        let false_facts = text(&world).replace("1.0.0", "9.9.9");
+        std::fs::write(file(&world), false_facts).unwrap();
+        sign(true);
+        assert_eq!(valid(), everything, "{pattern}");
+    }
 }

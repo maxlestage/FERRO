@@ -325,7 +325,7 @@ FERRO asks you to choose: `ferro install community/tool`.
 another package, and `ferro formula check` refuses them; in the other registries they are
 used, and `check` points them out. Files in other places than
 `formulas/<package>/<file>.toml`, `formulas/<package>/<version>.withdrawn` and
-`formulas/projects.health` are not read.
+`formulas/PROJECTS.health` are not read.
 
 Before you publish it, one command says whether it can be:
 
@@ -415,7 +415,7 @@ formula they embed, which may be the withdrawn one.
 
 ## What the projects say
 
-`ferro formula bump --health` writes `formulas/projects.health`
+`ferro formula bump --health` writes `formulas/PROJECTS.health`
 ([what it does](../commands/README.md#what-the-projects-say-of-themselves)), one line for each
 package:
 
@@ -440,7 +440,11 @@ checked = "2026-12-28"     # the day the projects were asked
 It is optional, and signed with the rest of the registry. When it cannot be read, nothing is said
 of any project, `ferro tap info` gives the reason, `ferro formula check` refuses it, and every
 formula is there all the same. Fields that are not known are ignored. A registry speaks of its own
-packages only. FERRO 0.45 and earlier do not read it, and use the registry as before.
+packages only. FERRO 0.46 and earlier do not read it, and use the registry as before.
+
+In a registry that [delegates](#delegations) packages, the keys of the registry sign it, as it
+speaks of all of them: its name is in capitals, which no pattern such as `p*` can match. Only a
+delegation of every package (`*`) signs it in their place.
 
 ## Signed registries
 
