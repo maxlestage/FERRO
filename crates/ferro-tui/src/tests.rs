@@ -489,7 +489,10 @@ fn the_lists_are_those_of_now_whatever_is_not_known() {
     let mut less = lists();
     less.installed.remove(0);
     less.complete = false;
+    // The same one stays selected, whichever view is shown when they come.
+    app.view = View::Find;
     app.hear(Tell::Lists(less.clone()));
+    app.view = View::Installed;
     let wide = (80, 24);
     shows(&app, wide, &[" Updates [Installed 6]", ">  oldssl"]);
     assert!(!screen(&app, 80, 24).contains("ripgrep"));

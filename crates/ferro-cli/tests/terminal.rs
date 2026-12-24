@@ -220,7 +220,8 @@ fn the_interface_from_its_start_to_its_end() {
         (&["Install app?", "ferro install app"], "y"),
         (&["Downloading", "app", "Esc stop"], ""),
         (&["Done: base 1.0.0 installed, app 1.0.0 installed."], "h"),
-        (&["[Installed 3]"], "j"),
+        // `old` is still the one selected, below the two others.
+        (&["[Installed 3]"], "k"),
         (&["needed by 1 · The base tool"], "h"),
         (&["[Updates 1]"], "u"),
         (&["Update old?", "↑ old 1.0.0 → 1.1.0"], "\t\r"),

@@ -147,7 +147,7 @@ impl Session {
     pub fn end(mut self) {
         self.close();
         let ended: Vec<_> = self.threads.drain(..).map(JoinHandle::join).collect();
-        for panicked in ended.into_iter().filter_map(Result::err) {
+        if let Some(panicked) = ended.into_iter().find_map(Result::err) {
             resume_unwind(panicked);
         }
     }

@@ -379,7 +379,11 @@ impl App {
 
     /// The lines of the current view, as filtered.
     pub fn items(&self) -> Vec<Item> {
-        if self.view == View::Find {
+        self.items_of(self.view)
+    }
+
+    fn items_of(&self, view: View) -> Vec<Item> {
+        if view == View::Find {
             let rows = self.found.rows.iter();
             return rows.map(|row| item(row, View::Find)).collect();
         }
@@ -389,14 +393,14 @@ impl App {
                 || item.id.name.contains(&filter)
                 || item.full.to_lowercase().contains(&filter)
         };
-        if self.view == View::Services {
+        if view == View::Services {
             let services = self.lists.iter().flat_map(|lists| &lists.services);
             return services.map(service).filter(is_in).collect();
         }
-        let updates = self.view == View::Updates;
+        let updates = view == View::Updates;
         let rows = self.rows().iter();
         rows.filter(|row| !updates || App::is_update(row))
-            .map(|row| item(row, self.view))
+            .map(|row| item(row, view))
             .filter(is_in)
             .collect()
     }
@@ -406,22 +410,23 @@ impl App {
         self.selected[self.view as usize].min(count.saturating_sub(1))
     }
 
-    /// What is selected.
-    fn id(&self) -> Option<Id> {
-        let items = self.items();
-        Some(items.get(self.at(items.len()))?.id.clone())
+    /// What is selected in `view`.
+    fn id(&self, view: View) -> Option<Id> {
+        let items = self.items_of(view);
+        let at = self.selected[view as usize].min(items.len().checked_sub(1)?);
+        Some(items.get(at)?.id.clone())
     }
 
     /// Selects it again, wherever it is now: others came before it.
-    fn stay(&mut self, on: Option<&Id>) {
-        let items = self.items();
+    fn stay(&mut self, view: View, on: Option<&Id>) {
+        let items = self.items_of(view);
         if let Some(at) = items.iter().position(|item| Some(&item.id) == on) {
-            self.selected[self.view as usize] = at;
+            self.selected[view as usize] = at;
         }
     }
 
     fn row(&self) -> Option<&Row> {
-        let id = &self.id()?;
+        let id = &self.id(self.view)?;
         let rows = match self.view {
             View::Find => &self.found.rows,
             _ => self.rows(),
@@ -445,20 +450,20 @@ impl App {
     pub fn hear(&mut self, tell: Tell) {
         match tell {
             Tell::Lists(lists) => {
-                let on = self.id();
+                // In each view: which one is shown when they come changes nothing.
+                let on = View::ALL.map(|view| (view, self.id(view)));
                 self.lists = Some(lists);
-                self.stay(on.as_ref());
+                on.iter()
+                    .for_each(|(view, on)| self.stay(*view, on.as_ref()));
             }
             // Not of a text that is no longer there.
             Tell::Found(found) if found.number != self.searches => {}
             Tell::Found(found) => {
                 // Told again, with those of Homebrew among the others.
                 let same = self.found.number == found.number && !self.install_found;
-                let on = self.id().filter(|_| same);
+                let on = self.id(View::Find).filter(|_| same);
                 self.found = found;
-                if self.view == View::Find {
-                    self.stay(on.as_ref());
-                }
+                self.stay(View::Find, on.as_ref());
                 // Those of Homebrew may still come before the first one, unless it is the one
                 // that was named.
                 let first = self.found.rows.first();
