@@ -1013,7 +1013,11 @@ fn read_signed(
     manifest: &str,
     signature: &str,
 ) -> Result<(Vec<u8>, Vec<Signature>), TrustError> {
-    let read = |name: &str| fs::read(directory.join(name)).map_err(|_| TrustError::Unsigned);
+    // Nothing says yet who wrote them.
+    let read = |name: &str| {
+        let file = directory.join(name);
+        crate::read_file(&file, crate::LARGEST_MANIFEST).map_err(|_| TrustError::Unsigned)
+    };
     let (text, signatures) = (read(manifest)?, read(signature)?);
     let signatures = String::from_utf8_lossy(&signatures)
         .lines()
@@ -1481,6 +1485,15 @@ mod tests {
         // A manifest edited by hand (here: a later expiry) breaks the signature.
         let manifest = directory.join(MANIFEST);
         let text = fs::read_to_string(&manifest).unwrap();
+        // One that is a link is not read, wherever it leads.
+        let elsewhere = directory.join("elsewhere");
+        fs::rename(&manifest, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &manifest).unwrap();
+        assert_eq!(
+            verify(&directory, &KeySet::from(public), 0, NOW),
+            Err(TrustError::Unsigned)
+        );
+        fs::remove_file(&manifest).unwrap();
         fs::write(&manifest, text.replace("2026-12-28", "2099-12-28")).unwrap();
         assert!(matches!(
             verify(&directory, &KeySet::from(public), 0, NOW),

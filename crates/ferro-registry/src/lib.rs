@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::io::Read as _;
 use std::path::Path;
 
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
@@ -622,6 +623,35 @@ pub struct Contents {
     pub warnings: Vec<String>,
 }
 
+/// The most that a formula or a withdrawal holds, and the manifests: far above any.
+const LARGEST: u64 = 1024 * 1024;
+pub(crate) const LARGEST_MANIFEST: u64 = 64 * LARGEST;
+
+/// The content of a file that others wrote. A link is not followed: it can lead to what
+/// never ends, or waits for someone, and every command reads the registries.
+pub(crate) fn read_file(file: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let failed = |e: std::io::Error| e.to_string();
+    if !std::fs::symlink_metadata(file).map_err(failed)?.is_file() {
+        return Err("it is not read, as it is a link or not a plain file".to_owned());
+    }
+    let mut content = Vec::new();
+    let opened = std::fs::File::open(file).map_err(failed)?;
+    opened
+        .take(limit + 1)
+        .read_to_end(&mut content)
+        .map_err(failed)?;
+    match content.len() as u64 > limit {
+        true => Err(format!(
+            "it is not read, as it is larger than {limit} bytes"
+        )),
+        false => Ok(content),
+    }
+}
+
+fn read_text(file: &Path) -> Result<String, String> {
+    String::from_utf8(read_file(file, LARGEST)?).map_err(|e| e.to_string())
+}
+
 /// The formulas of the registry in `directory`, what it withdrew, and why the others cannot
 /// be used. What is in a registry comes from here only. When it `delegates` packages (as its
 /// signature says, [`Verified::delegates`]), one that is not [in its place](in_its_place) is
@@ -639,18 +669,22 @@ pub fn read_registry(directory: &Path, delegates: bool) -> Contents {
         for file in read_sorted(&package) {
             let extension = file.extension().unwrap_or_default();
             if extension == "toml" {
-                match ferro_formula::load(&file) {
+                let shown = file.display().to_string();
+                let text = read_text(&file).map_err(|e| format!("{shown}: {e}"));
+                let formula = text.and_then(|text| {
+                    ferro_formula::parse(&text, &shown).map_err(|error| error.to_string())
+                });
+                match formula {
                     Ok(formula) => {
                         match elsewhere(&file, &formula.package.name, "the formula of") {
                             Some(warning) => read.warnings.push(warning),
                             None => read.formulas.push(formula),
                         }
                     }
-                    Err(error) => read.warnings.push(error.to_string()),
+                    Err(error) => read.warnings.push(error),
                 }
             } else if extension == withdrawn::EXTENSION {
-                let text = std::fs::read_to_string(&file).map_err(|e| e.to_string());
-                match text.and_then(|text| Withdrawal::read(&text)) {
+                match read_text(&file).and_then(|text| Withdrawal::read(&text)) {
                     Ok(withdrawal) => {
                         match elsewhere(&file, &withdrawal.name, "the withdrawal of") {
                             Some(warning) => read.warnings.push(warning),
@@ -814,6 +848,53 @@ bin = ["{name}"]
         write_formula(dir.path(), "evil", "kept", "2.0.0");
         let set = RegistrySet::load(dir.path());
         assert_eq!(set.find(&spec("kept@2")).unwrap().registry, "evil");
+    }
+
+    /// Every command reads the registries: one that is not signed can have any file.
+    #[test]
+    fn only_plain_files_of_a_reasonable_size_are_read() {
+        let dir = TempDir::new("plain-files");
+        write_formula(dir.path(), "acme", "tool", "1.0.0");
+        let there = dir.path().join("acme/formulas/tool");
+        let good = there.join("tool-1.0.0.toml");
+        let text = std::fs::read_to_string(&good).unwrap();
+        withdraw_all(dir.path(), "elsewhere", "tool");
+        let withdrawal = "elsewhere/formulas/tool/all.withdrawn";
+        // Where they lead is plain here: with `/dev/zero`, the test would not say it failed.
+        for (to, file) in [(withdrawal, "1.withdrawn"), ("acme/other.toml", "2.toml")] {
+            let to = dir.path().join(to);
+            std::os::unix::fs::symlink(to, there.join(file)).unwrap();
+        }
+        std::fs::write(
+            dir.path().join("acme/other.toml"),
+            text.replace("1.0.0", "2.0.0"),
+        )
+        .unwrap();
+        let withdrawal = std::fs::read_to_string(dir.path().join(withdrawal)).unwrap();
+        let filled = "# more\n".repeat(200_000);
+        let large = |file: &str, text: &str| {
+            std::fs::write(there.join(file), format!("{text}{filled}")).unwrap();
+        };
+        large("3.toml", &text.replace("1.0.0", "3.0.0"));
+        large("3.withdrawn", &withdrawal);
+        std::fs::create_dir(there.join("4.toml")).unwrap();
+        let set = RegistrySet::load(dir.path());
+        let formulas = set.formulas().filter(|(registry, _)| *registry == "acme");
+        let versions: Vec<&str> = formulas.map(|(_, f)| f.package.version.as_str()).collect();
+        assert_eq!(versions, ["1.0.0"]);
+        let warnings = set.warnings();
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        for (file, why) in [
+            ("1.withdrawn", "a link"),
+            ("2.toml", "a link"),
+            ("3.toml", "larger than 1048576 bytes"),
+            ("3.withdrawn", "larger than 1048576 bytes"),
+            ("4.toml", "not a plain file"),
+        ] {
+            let said =
+                |w: &String| w.contains(&format!("formulas/tool/{file}: ")) && w.contains(why);
+            assert!(warnings.iter().any(said), "{file}: {warnings:?}");
+        }
     }
 
     #[test]
