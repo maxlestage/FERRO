@@ -557,7 +557,9 @@ fn gives_up(talk: &mut Talk, want: Want) {
     talk.session.ask(Ask::Go { plan });
     talk.until(|told| matches!(told, Tell::Waiting).then_some(()));
     std::thread::sleep(Duration::from_millis(2500));
-    let said: Vec<Tell> = talk.told.try_iter().collect();
+    // The journal is the one of the process: what the other tests warn of is heard here too.
+    let journal = |told: &Tell| matches!(told, Tell::Again(_) | Tell::Warning(_));
+    let said: Vec<Tell> = talk.told.try_iter().filter(|t| !journal(t)).collect();
     let last = said.last().unwrap_or(&Tell::Waiting);
     assert_eq!(last, &Tell::Waiting, "{said:?}");
     talk.session.ask(Ask::Stop);
