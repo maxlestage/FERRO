@@ -207,7 +207,9 @@ pub(crate) fn between(
                 continue;
             }
             back.offered = true;
-            let (then, now) = (gave(name, version), artifacts(formula));
+            let (mut then, now) = (gave(name, version), artifacts(formula));
+            then.iter_mut()
+                .for_each(|sha256| sha256.make_ascii_lowercase());
             // The withdrawal says what the package had: this version is a new one.
             if then.is_empty() && withdrawal.is_whole() && !withdrawal.published.is_empty() {
                 continue;
@@ -217,10 +219,10 @@ pub(crate) fn between(
             }
             if then.is_empty() {
                 back.not_compared.push(version.clone());
-            } else if then
-                .iter()
-                .any(|then| !now.contains(&then.to_ascii_lowercase()))
+            } else if then.iter().any(|sha256| !now.contains(sha256))
+                && now.iter().any(|sha256| !then.contains(sha256))
             {
+                // One that is only left out, or added, replaces none.
                 back.other_versions.push(version.clone());
             }
         }

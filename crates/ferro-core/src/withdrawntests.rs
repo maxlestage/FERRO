@@ -1258,6 +1258,37 @@ fn update_says_when_a_version_comes_back_as_something_else() {
     assert!(acme.update(None).is_empty());
 }
 
+/// A machine that is left out, or added, is not another content: a file that is replaced is.
+#[test]
+fn a_version_that_comes_back_for_other_machines_is_the_same() {
+    let mut acme = Published::new(None);
+    let file = acme.source.join("formulas/tool/tool-1.1.1.toml");
+    let all = std::fs::read_to_string(&file).unwrap();
+    let start = all.find("[[binary]]\nos = \"macos\"").unwrap();
+    let end = all[start + 5..].find("[[binary]]").unwrap() + start + 5;
+    let digest = ferro_testkit::sha256(&ferro_testkit::tool_archive("tool", "1.1.1"));
+    let with = |digit: &str| {
+        let theirs = all[start..end].replace(&digest, &digit.repeat(64));
+        format!("{}{theirs}{}", &all[..start], &all[end..])
+    };
+    let without = format!("{}{}", &all[..start], &all[end..]);
+    for (before, after, other) in [
+        (&with("a"), &without, false),
+        (&without, &with("a"), false),
+        (&with("a"), &with("A"), false),
+        (&with("a"), &with("b"), true),
+    ] {
+        std::fs::write(&file, before).unwrap();
+        acme.withdraw("1.1.1");
+        acme.update(None);
+        undo_withdrawal(&acme.source, "tool", Some("1.1.1")).unwrap();
+        std::fs::write(&file, after).unwrap();
+        let back = acme.update(None).restored.remove(0);
+        assert!(back.offered && back.not_compared.is_empty(), "{back:?}");
+        assert_eq!(back.other_content, other, "{back:?}");
+    }
+}
+
 /// The whole package, then published again under the same numbers.
 #[test]
 fn update_compares_each_version_that_comes_back() {
