@@ -207,7 +207,7 @@ pub enum Error {
         problem: ferro_registry::TrustError,
     },
     #[error("{name} {version} cannot be the active version: {reason}")]
-    Withdrawn {
+    NotActive {
         name: String,
         version: String,
         reason: String,

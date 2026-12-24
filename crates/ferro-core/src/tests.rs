@@ -3111,6 +3111,26 @@ fn a_required_attestation_is_verified_before_a_rollback_changes_anything() {
 }
 
 #[test]
+fn a_version_kept_without_a_required_attestation_does_not_become_the_active_one() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    beside(&mut ferro, "tool@1.0.0");
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+    let error = ferro.switch("tool", "1.0.0").unwrap_err();
+    assert!(matches!(error, Error::NotActive { .. }), "{error}");
+    let reason = "it was installed without a verified build attestation";
+    assert!(error.to_string().contains(reason), "{error}");
+    assert_eq!(
+        ferro.db.installed("tool").unwrap().unwrap().version,
+        "2.0.0"
+    );
+}
+
+#[test]
 fn a_rollback_records_the_attestation_it_verified() {
     let world = World::new();
     publish_attested(

@@ -1624,6 +1624,14 @@ impl Ferro {
         let _alone = self.brew_settle_for(&place, [name])?;
         let installed = self.brew_need(name)?;
         let name = installed.keg.name;
+        if let Some(reason) = self.brew_refusal(&name, version) {
+            let version = version.to_owned();
+            return Err(Error::NotActive {
+                name,
+                version,
+                reason,
+            });
+        }
         let _locks = survey::locked(&place.prefix, std::slice::from_ref(&name))?;
         let id = self.db.begin("brew-switch", &name, version)?;
         let switched = pour::switch(&place.prefix, &name, version);

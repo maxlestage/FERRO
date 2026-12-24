@@ -35,7 +35,7 @@
 use std::path::{Path, PathBuf};
 
 use ferro_config::Attestations;
-use ferro_model::{Dependency, Formula, TransactionStatus, parse_version};
+use ferro_model::{Dependency, InstalledPackage, TransactionStatus, parse_version};
 use serde::{Deserialize, Serialize};
 
 use crate::profiles::write_atomically;
@@ -346,22 +346,34 @@ impl Ferro {
     pub(crate) fn policy_file_refusal(
         &self,
         registry: &str,
-        formula: &Formula,
+        name: &str,
+        version: &str,
         build: bool,
     ) -> Option<String> {
         self.policy_unusable()
-            .or_else(|| self.refusal_under(&self.policy, registry, formula, build))
+            .or_else(|| self.refusal_under(&self.policy, registry, name, version, build))
+    }
+
+    /// Why the policy refuses a package that is there, for the attestation it was installed
+    /// without.
+    pub(crate) fn policy_unattested(&self, package: &InstalledPackage) -> Option<String> {
+        let refused = self.policy.security.require_attestation && package.attestation.is_none();
+        refused.then(|| {
+            format!(
+                "it was installed without a verified build attestation, and {} requires one",
+                self.policy.named()
+            )
+        })
     }
 
     fn refusal_under(
         &self,
         policy: &Policy,
         registry: &str,
-        formula: &Formula,
+        name: &str,
+        version: &str,
         build: bool,
     ) -> Option<String> {
-        let name = formula.package.name.as_str();
-        let version = formula.package.version.as_str();
         if let Some(reason) = self.refusal_by_name(policy, registry, name, version) {
             return Some(reason);
         }
@@ -460,15 +472,9 @@ impl Ferro {
         };
         let mut violations = Vec::new();
         for package in self.db.all_installed()? {
-            let Some(formula) = package
-                .formula
-                .as_deref()
-                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            else {
-                continue;
-            };
+            let (name, version) = (&package.name, &package.version);
             if let Some(reason) =
-                self.refusal_under(policy, &package.registry, &formula, package.built)
+                self.refusal_under(policy, &package.registry, name, version, package.built)
             {
                 violations.push(Violation {
                     package: package.name,

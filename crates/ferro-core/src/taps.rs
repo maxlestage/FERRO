@@ -313,8 +313,11 @@ impl Ferro {
         formula: &ferro_model::Formula,
         build: bool,
     ) -> Result<Option<String>, Error> {
+        let package = &formula.package;
         // The policy of the environment first, then that of the registry.
-        if let Some(reason) = self.policy_file_refusal(registry, formula, build) {
+        if let Some(reason) =
+            self.policy_file_refusal(registry, &package.name, &package.version, build)
+        {
             return Ok(Some(reason));
         }
         let Some(tap) = self.db.tap(registry)? else {

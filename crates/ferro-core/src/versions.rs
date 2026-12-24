@@ -152,9 +152,9 @@ impl Ferro {
             });
         }
         if let Some(kept) = self.db.kept(name, version)?
-            && let Some(reason) = self.withdrawal_refusal(&kept.registry, name, version)
+            && let Some(reason) = self.switch_refusal(&kept)?
         {
-            return Err(Error::Withdrawn {
+            return Err(Error::NotActive {
                 name: name.to_owned(),
                 version: version.to_owned(),
                 reason,
@@ -166,6 +166,23 @@ impl Ferro {
         // A service of the package now runs the active version.
         self.refresh_service_of(&switched.0);
         Ok(switched)
+    }
+
+    /// Why a kept version is not to become the active one: what refuses an installation refuses
+    /// it too.
+    fn switch_refusal(&self, kept: &InstalledPackage) -> Result<Option<String>, Error> {
+        let (registry, name, version) = (&kept.registry, &kept.name, &kept.version);
+        if let Some(withdrawn) = self.withdrawal_refusal(registry, name, version) {
+            return Ok(Some(withdrawn));
+        }
+        let formula = kept.formula.as_deref();
+        let formula = formula.and_then(|text| ferro_formula::parse(text, name).ok());
+        let refused = match formula {
+            Some(formula) => self.policies_refusal(registry, &formula, kept.built)?,
+            // Installed by FERRO 0.3 or older: its name and its version are known all the same.
+            None => self.policy_file_refusal(registry, name, version, kept.built),
+        };
+        Ok(refused.or_else(|| self.policy_unattested(kept)))
     }
 
     /// Records that the user asked for an installed package. Returns whether it was there as
