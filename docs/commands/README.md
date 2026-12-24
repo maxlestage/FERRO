@@ -212,7 +212,9 @@ Last release:  1.27.5 on 2026-12-08 (the day of its file), the latest of go.dev 
 
 The last day is the one the project was asked: it may have published another version since. When
 the newest version of the registry is another one, the row ends with it (`; the registry has
-1.4.3`). An old release is no fault: a finished tool has no reason to change. `info` asks nobody,
+1.4.3`). Of Node.js, only the versions with long-term support are followed, as `ferro formula bump`
+does, and the row says it: `the latest with long-term support of nodejs.org`. An old release is no
+fault: a finished tool has no reason to change. `info` asks nobody,
 and there is no such row when the registry does not know. In JSON, `release` holds `version`,
 `on`, `by` (`release`, or `file` when the day is that of its file), `from` and `checked`; it is
 left out when it is not known.
@@ -2059,8 +2061,15 @@ the registry.
 - `archived` and `not found` are sure once seen on three days, the last at least 14 days after the
   first: run it every week. One good answer clears them. What did not answer, refused, or asked to
   wait says nothing: what was known stays, with its day.
+- A repository may publish several things, each with its own tags. When the addresses of the
+  formula hold a tag (`kustomize/v5.8.3`), a release tagged otherwise (`kyaml/v0.22.0`) is not taken
+  for one of the package. Nor is one whose tag names no version. The line says it, and the release
+  that was known stays.
+- What the file could not hold, such as a tag of a hundred letters or an address with a quote, is
+  `not written down`: that package keeps the line it had, and the others get theirs.
 - More than three repositories not found for the first time together: the service is the likelier
   cause, and none is written down.
+- A package that is withdrawn, with no other version yet, keeps its line.
 - When a delegation covers every package (`*`), it is the one that signs the file, and the last
   line names it: `ferro tap sign --delegation <name>`.
 - Nothing is written when nothing changed, except once in three weeks, for the day.

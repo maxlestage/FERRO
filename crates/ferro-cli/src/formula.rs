@@ -72,6 +72,9 @@ fn passed(check: &FormulaCheck, brief: bool, options: &CheckOptions, out: &Outpu
         out.warning(note);
     }
     if check.registry {
+        if !brief && check.about_projects() {
+            out.done(&check.file, "what the projects say can be read");
+        }
         return;
     }
     if !brief {

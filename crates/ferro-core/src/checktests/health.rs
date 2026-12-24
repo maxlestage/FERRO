@@ -702,6 +702,315 @@ fn the_file_is_signed_with_the_registry() {
     assert_eq!(info().projects, Some(known));
 }
 
+/// The reason nothing is known of `name` this time.
+fn unknown<'a>(looks: &'a ProjectsLook, name: &str) -> &'a str {
+    look(looks, name).unknown.as_deref().unwrap()
+}
+
+/// One repository, several things published: `releases/latest` is any of them.
+#[test]
+fn the_release_of_another_thing_of_the_repository_is_not_that_of_the_package() {
+    let world = World::new();
+    let repository = "https://github.com/acme/tool";
+    let of = |tag: &str| format!("{repository}/releases/download/{tag}/tool.tar.gz");
+    formula(&world, "tool", "5.8.3", repository, &of("tool%2Fv{v}"));
+    github(&world, "tool", false, Some(("tool/v5.9.0", "2026-10-08")));
+    ask(&world, "2026-12-07");
+    let known = r#""tool" = { repository = "https://github.com/acme/tool", latest = "5.9.0", released = "2026-10-08""#;
+    assert_eq!(lines(&world), [format!("{known} }}")]);
+
+    // Older or newer than the package, it is of something else, and the maintainer knows.
+    for tag in ["lib/v0.22.0", "v9.0.0"] {
+        github(&world, "tool", true, Some((tag, "2026-12-13")));
+        let looks = ask(&world, "2026-12-14");
+        assert_eq!(
+            unknown(&looks, "tool"),
+            format!(
+                "not known this time: its latest release ({tag}) may be of something else: its formula has tool/v5.8.3"
+            )
+        );
+        // The rest was answered.
+        let line = &lines(&world)[0];
+        assert!(
+            line.starts_with(known) && line.contains("archived"),
+            "{line}"
+        );
+        assert!(line.ends_with("checked = \"2026-12-07\" }"), "{line}");
+    }
+
+    // However the address is written, and whatever is there.
+    let parsed = |url: &str| {
+        formula(&world, "tool", "5.8.3", repository, url);
+        let file = world.registry().join("formulas/tool/tool.toml");
+        crate::check::formula_of(&file).unwrap().1
+    };
+    let release = crate::bump::released_version;
+    let lab = "https://gitlab.com/acme/tool/-";
+    for url in [
+        of("tool/v{v}"),
+        format!("{repository}/archive/refs/tags/tool/v{{v}}.tar.gz"),
+        format!("{lab}/releases/tool%2Fv{{v}}/downloads/tool.tar.gz"),
+        format!("{lab}/archive/tool%2Fv{{v}}/tool.tar.gz"),
+    ] {
+        let formula = parsed(&url);
+        assert_eq!(release("tool/v5.8.4", &formula).as_deref(), Ok("5.8.4"));
+        assert!(release("lib/v5.8.4", &formula).is_err(), "{url}");
+    }
+    // A digit in what precedes the version is not the version.
+    let formula = parsed(&of("b3sum-{v}"));
+    assert_eq!(release("b3sum-6.0.0", &formula).as_deref(), Ok("6.0.0"));
+    assert!(release("b2sum-6.0.0", &formula).is_err());
+    // Its addresses do not say: every tag will do.
+    for url in [
+        "https://example.org/tool-{v}.tar.gz".to_owned(),
+        of("stable"),
+    ] {
+        assert_eq!(release("lib/v6.0.0", &parsed(&url)).as_deref(), Ok("6.0.0"));
+    }
+}
+
+#[test]
+fn a_release_without_a_version_is_not_the_end_of_the_releases() {
+    let world = World::new();
+    on_github(&world, "tool");
+    github(&world, "tool", false, Some(("v1.2.3", "2026-01-01")));
+    ask(&world, "2026-12-07");
+    let known = lines(&world);
+    for tag in ["nightly", "v1.2.3.4"] {
+        github(&world, "tool", false, Some((tag, "2026-12-13")));
+        let looks = ask(&world, "2026-12-14");
+        assert_eq!(
+            unknown(&looks, "tool"),
+            format!("not known this time: its latest release ({tag}) names no version")
+        );
+        assert!(!look(&looks, "tool").answered && !looks.written);
+        assert_eq!(lines(&world), known);
+    }
+}
+
+/// What a project calls its release, or the address in a formula, must not cost the others
+/// their lines.
+#[test]
+fn what_the_file_does_not_take_is_not_written_there() {
+    let world = World::new();
+    let release = Some(("v1.0.0", "2022-04-26"));
+    for name in ["tool", "other"] {
+        on_github(&world, name);
+        github(&world, name, false, release);
+    }
+    ask(&world, "2026-12-07");
+    let by_hand = text(&world).replace(" }\n", ", instead = \"homebrew/x\" }\n");
+    std::fs::write(file(&world), by_hand).unwrap();
+    let known = lines(&world);
+    let long = format!("v2.0.0-{}", "a".repeat(100));
+    github(&world, "tool", false, Some((&long, "2026-12-13")));
+    github(&world, "other", false, Some(("v1.1.0", "2026-12-13")));
+    let looks = ask(&world, "2026-12-14");
+    let why = unknown(&looks, "tool");
+    assert!(
+        why.starts_with("not written down: `2.0.0-aaa")
+            && why.ends_with("is not written as a version"),
+        "{why}"
+    );
+    assert!(looks.written && looks.answered == 1);
+    assert!(lines(&world)[0].contains("latest = \"1.1.0\""));
+    let dated = known[1].replace(", instead", ", checked = \"2026-12-07\", instead");
+    assert_eq!(lines(&world)[1], dated);
+    // The next week, as if nothing had been.
+    github(&world, "tool", false, Some(("v2.0.1", "2026-12-20")));
+    assert_eq!(ask(&world, "2026-12-21").answered, 2);
+    assert!(lines(&world)[1].contains("latest = \"2.0.1\""));
+
+    // `formula check` takes these addresses.
+    let good = lines(&world);
+    for odd in [
+        "https://gitlab.com/acme/o'tool",
+        "https://gitlab.com/acme/o`tool",
+        "HTTPS://go.googlesource.com/go",
+    ] {
+        formula(
+            &world,
+            "tool",
+            "1.0.0",
+            odd,
+            "https://go.dev/dl/go{v}.tar.gz",
+        );
+        let name = odd.trim_start_matches("https://gitlab.com/acme/");
+        let project = format!("/gitlab.com/api/v4/projects/acme%2F{name}");
+        let answer = format!(r#"{{"path_with_namespace":"acme/{name}"}}"#);
+        world.server.serve(&project, answer);
+        let page = r#"[{"version":"go1.27.5","stable":true}]"#;
+        world.server.serve("/go.dev/dl/", page);
+        let its = "/go.dev/dl/go1.27.5.tar.gz";
+        world.server.serve(its, "");
+        let when = "Tue, 08 Dec 2026 16:47:09 GMT";
+        world.server.answer_with(its, "Last-Modified", when);
+        assert!(
+            world
+                .check(&CheckOptions::default())
+                .iter()
+                .all(|c| c.valid)
+        );
+        let looks = ask(&world, "2026-12-22");
+        let why = unknown(&looks, "tool");
+        let expected = format!("not written down: `{odd}` is not the address of a repository");
+        assert_eq!(why, expected);
+        // What was known of the former address is not said of this one.
+        assert_eq!(look(&looks, "tool").latest, None);
+        assert!(!looks.written);
+        assert_eq!(lines(&world), good, "{odd}");
+    }
+}
+
+/// The last guard: whatever makes the whole of it unreadable, what was there stays.
+#[test]
+fn a_file_that_could_not_be_read_back_is_not_written() {
+    let world = World::new();
+    on_github(&world, "tool");
+    github(&world, "tool", false, Some(("v1.0.0", "2022-04-26")));
+    // The lines of formulas that cannot be read are kept, each with a day more.
+    let broken = world.registry().join("formulas/other/other.toml");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(broken, "schema = 1\n[package\n").unwrap();
+    let mut before = "schema = 1\nchecked = \"2026-12-07\"\n[packages]\n".to_owned();
+    for number in 0.. {
+        let line =
+            format!("p{number} = {{ repository = \"https://github.com/acme/p{number}\" }}\n");
+        if before.len() + line.len() > 1024 * 1024 {
+            break;
+        }
+        before.push_str(&line);
+    }
+    std::fs::write(file(&world), &before).unwrap();
+    let mirror = world.server.url("");
+    let ferro = world.ferro();
+    let looks = ferro.look_at_projects(&world.registry(), "2026-12-14", None, Some(&mirror));
+    let error = looks.unwrap_err().to_string();
+    assert!(
+        error.contains("cannot write") && error.contains("larger than"),
+        "{error}"
+    );
+    assert_eq!(text(&world), before);
+}
+
+#[test]
+fn a_package_withdrawn_until_a_better_version_is_there_keeps_its_line() {
+    let world = World::new();
+    for name in ["tool", "other"] {
+        on_github(&world, name);
+        github(&world, name, true, Some(("v1.0.0", "2022-04-26")));
+    }
+    ask(&world, "2026-12-07");
+    let by_hand = text(&world).replace(" }\n", ", instead = \"homebrew/x\" }\n");
+    std::fs::write(file(&world), by_hand).unwrap();
+    let formula = world.registry().join("formulas/tool/tool.toml");
+    let withdrawal = world.registry().join("formulas/tool/1.0.0.withdrawn");
+    let better = std::fs::read(&formula).unwrap();
+    std::fs::remove_file(&formula).unwrap();
+    let why = "schema = 1\nname = \"tool\"\nversion = \"1.0.0\"\ndate = \"2026-12-10\"\nseverity = \"broken\"\nreason = \"it loses data\"\n";
+    std::fs::write(&withdrawal, why).unwrap();
+    let looks = ask(&world, "2026-12-14");
+    assert!(looks.written && looks.packages.len() == 1, "{looks:?}");
+    assert_eq!(
+        lines(&world)[1],
+        r#""tool" = { repository = "https://github.com/acme/tool", latest = "1.0.0", released = "2022-04-26", archived = ["2026-12-07"], checked = "2026-12-07", instead = "homebrew/x" }"#
+    );
+    // Nobody is invited to remove it by hand.
+    let checks = world.check(&CheckOptions::default());
+    assert!(
+        checks.iter().all(|check| check.notes.is_empty()),
+        "{checks:?}"
+    );
+
+    std::fs::remove_file(&withdrawal).unwrap();
+    std::fs::write(&formula, better).unwrap();
+    ask(&world, "2026-12-21");
+    let line = &lines(&world)[1];
+    assert!(
+        line.contains(r#"archived = ["2026-12-07", "2026-12-21"], instead = "homebrew/x""#),
+        "{line}"
+    );
+    // Neither a formula nor a withdrawal: it is not of this registry any more.
+    std::fs::remove_dir_all(formula.parent().unwrap()).unwrap();
+    ask(&world, "2026-12-28");
+    assert_eq!(lines(&world).len(), 1);
+}
+
+/// `formulas/*` names it with the packages.
+#[test]
+fn the_file_can_be_named_and_is_not_a_formula() {
+    let world = World::new();
+    on_github(&world, "tool");
+    github(&world, "tool", false, Some(("v1.0.0", "2022-04-26")));
+    ask(&world, "2026-12-28");
+    let check = |paths: &[PathBuf]| {
+        let options = CheckOptions::default();
+        let checks = world.ferro().check_formulas(paths, &options, &mut Silent);
+        checks.unwrap()
+    };
+    let all: Vec<PathBuf> = (world.registry().join("formulas").read_dir().unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(all.len(), 2);
+    for (paths, count) in [(vec![file(&world)], 1), (all.clone(), 2)] {
+        let checks = check(&paths);
+        assert_eq!(checks.len(), count);
+        let about: Vec<_> = checks.iter().filter(|c| c.about_projects()).collect();
+        assert!(about.len() == 1 && about[0].notes.is_empty(), "{checks:?}");
+        assert!(checks.iter().all(|check| check.valid), "{checks:?}");
+        let look = BumpOptions {
+            check: true,
+            ..BumpOptions::default()
+        };
+        world.server.redirect(
+            "/github.com/acme/tool/releases/latest",
+            &world
+                .server
+                .serve("/github.com/acme/tool/releases/tag/v1.0.0", ""),
+        );
+        let bumps = bump(&world, &paths, &look);
+        assert_eq!(bumps.len(), count - 1);
+        assert!(
+            bumps.iter().all(|bump| bump.status == "current"),
+            "{bumps:?}"
+        );
+    }
+
+    // What is wrong with it is said once, and what is only to be known too.
+    let absent = text(&world).replace("\"tool\"", "\"absent\"");
+    std::fs::write(file(&world), absent).unwrap();
+    for paths in [
+        vec![file(&world)],
+        all.clone(),
+        vec![world.registry(), file(&world)],
+    ] {
+        let checks = check(&paths);
+        let said: Vec<_> = checks.iter().flat_map(|check| &check.notes).collect();
+        assert!(
+            said.len() == 1 && said[0].contains("`absent`"),
+            "{checks:?}"
+        );
+    }
+    let elsewhere = world.dir.path().join("elsewhere");
+    std::fs::write(file(&world), "schema = 2\n").unwrap();
+    for link in [false, true] {
+        if link {
+            std::fs::rename(file(&world), &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, file(&world)).unwrap();
+        }
+        for paths in [vec![file(&world)], all.clone(), vec![world.registry()]] {
+            let checks = check(&paths);
+            let said: Vec<_> = checks.iter().flat_map(|check| &check.problems).collect();
+            let why = if link {
+                "link"
+            } else {
+                "schema 2 needs a newer ferro"
+            };
+            assert!(said.len() == 1 && said[0].contains(why), "{checks:?}");
+        }
+    }
+}
+
 /// It speaks of every package: whoever signs a part of them does not sign it.
 #[test]
 fn no_delegation_but_that_of_everything_signs_the_file() {

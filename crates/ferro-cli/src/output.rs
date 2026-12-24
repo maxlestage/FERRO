@@ -1675,8 +1675,10 @@ fn last_release(release: &LastRelease) -> String {
     if release.by == "file" {
         text.push_str(" (the day of its file)");
     }
+    let which = release.which.map(|which| format!("{which} "));
+    let which = which.unwrap_or_default();
     text.push_str(&format!(
-        ", the latest of {} on {}",
+        ", the latest {which}of {} on {}",
         release.from, release.checked
     ));
     if let Some(version) = &release.registry_has {

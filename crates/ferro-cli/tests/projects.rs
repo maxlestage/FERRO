@@ -17,6 +17,7 @@ checked = "2026-12-28"
 "former" = { repository = "https://github.com/acme/renamed", latest = "1.4.4", released = "2022-04-26" }
 "go" = { repository = "https://go.googlesource.com/go", latest = "1.4.4", released = "2026-12-08", by = "file" }
 "gone" = { repository = "https://github.com/acme/gone", archived = ["2026-12-01", "2026-12-08", "2026-12-15"], missing = ["2026-12-01", "2026-12-08", "2026-12-15"] }
+"node" = { repository = "https://github.com/acme/node", latest = "1.4.4", released = "2026-12-10" }
 "late" = { repository = "https://github.com/acme/late.git", latest = "1.4.4", released = "2022-04-26", checked = "2026-12-21" }
 "#;
 
@@ -39,9 +40,11 @@ impl World {
             ("go", "https://go.googlesource.com/go".to_owned()),
             ("gone", github("gone")),
             ("late", github("late.git")),
+            ("node", github("node")),
         ] {
             let url = match name {
                 "go" => "https://go.dev/dl/go1.4.4.tar.gz".to_owned(),
+                "node" => "https://nodejs.org/dist/v1.4.4/node.tar.gz".to_owned(),
                 _ => format!("{repository}/releases/{name}.tar.gz"),
             };
             for version in ["1.4.4", "1.3.0"] {
@@ -134,6 +137,11 @@ fn info_says_the_day_of_the_latest_release() {
             "acme/go",
             "Last release:  1.4.4 on 2026-12-08 (the day of its file), the latest of go.dev on 2026-12-28",
         ),
+        // It may have published a newer one since that is not followed.
+        (
+            "acme/node",
+            "Last release:  1.4.4 on 2026-12-10, the latest with long-term support of nodejs.org on 2026-12-28",
+        ),
         // The registry has the latest, whatever version is asked for.
         (
             "late@1.3.0",
@@ -162,6 +170,9 @@ fn info_says_the_day_of_the_latest_release() {
         world.json(&["info", "behind"])["release"]["by"],
         json!("release")
     );
+    let node = world.json(&["info", "acme/node"]);
+    assert_eq!(node["release"]["from"], json!("nodejs.org"));
+    assert_eq!(node["release"].as_object().unwrap().len(), 5);
     // The formula of a file is of no registry.
     let file = world.registry().join("formulas/late/late-1.4.4.toml");
     assert!(!world.ok(&["info", path(&file)]).contains("Last release:"));
@@ -179,10 +190,10 @@ fn tap_info_says_when_the_projects_were_looked_at() {
     };
     assert_eq!(
         row().as_deref(),
-        Some("Projects:      looked at on 2026-12-28 (5 packages)")
+        Some("Projects:      looked at on 2026-12-28 (6 packages)")
     );
     let info = world.json(&["tap", "info", "acme"]);
-    let known = json!({ "checked": "2026-12-28", "packages": 5 });
+    let known = json!({ "checked": "2026-12-28", "packages": 6 });
     assert_eq!(info["projects"], known);
     world.say("schema = 2\n");
     assert_eq!(
@@ -193,7 +204,7 @@ fn tap_info_says_when_the_projects_were_looked_at() {
     let problem = json!({ "problem": "schema 2 needs a newer ferro" });
     assert_eq!(
         (&info["projects"], &info["formulas"]),
-        (&problem, &json!(10))
+        (&problem, &json!(12))
     );
 
     // It keeps the registry from being published, not from being used.
@@ -210,13 +221,39 @@ fn tap_info_says_when_the_projects_were_looked_at() {
     world.say(&strange);
     let (code, out, err) = world.ferro(&["formula", "check", path(&registry)]);
     assert!(
-        code == 0 && out.ends_with("10 formulas: this can be published.\n"),
+        code == 0 && out.ends_with("12 formulas: this can be published.\n"),
         "{out}"
     );
     assert!(
         err.contains("is about `absent`, which this registry does not have"),
         "{err}"
     );
+}
+
+/// Named itself, or by `formulas/*`.
+#[test]
+fn the_file_is_not_a_formula_that_is_not_valid() {
+    let world = World::new();
+    world.say(FACTS);
+    let formulas = world.registry().join("formulas");
+    let file = formulas.join("PROJECTS.health");
+    let said = world.ok(&["formula", "check", path(&file)]);
+    assert_eq!(
+        said,
+        format!("✓ {} what the projects say can be read\n", file.display())
+    );
+    let all: Vec<PathBuf> = (formulas.read_dir().unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let named: Vec<&str> = all.iter().map(|file| path(file)).collect();
+    let said = world.ok(&[&["formula", "check"], &named[..]].concat());
+    assert!(
+        said.ends_with("12 formulas: this can be published.\n"),
+        "{said}"
+    );
+    // Of many files, only what matters.
+    assert!(!said.contains("what the projects say"), "{said}");
+    assert_eq!(world.ok(&["formula", "bump", "--check", path(&file)]), "");
 }
 
 /// The tests that matter most: a registry without the file, or whose file cannot be read,
@@ -294,7 +331,7 @@ fn what_is_not_known_is_said_without_the_token() {
     let (code, out, err) = said(world.command(&bump).env("GITHUB_TOKEN", SECRET));
     assert_eq!(code, 0, "{out}{err}");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), 7, "{out}");
+    assert_eq!(lines.len(), 8, "{out}");
     assert!(
         lines[0].starts_with(
             "· behind       not known this time: cannot download https://api.github.com/repos/acme/behind: "
@@ -308,7 +345,7 @@ fn what_is_not_known_is_said_without_the_token() {
         Some("! gone         its repository is archived (since 2026-12-01)")
     );
     assert!(
-        out.ends_with("\n0 projects answered of 5: nothing is written\n"),
+        out.ends_with("\n0 projects answered of 6: nothing is written\n"),
         "{out}"
     );
     let now = std::fs::read_to_string(registry.join("formulas/PROJECTS.health"));

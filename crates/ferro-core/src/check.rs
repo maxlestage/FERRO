@@ -106,6 +106,11 @@ impl FormulaCheck {
     pub fn to_sign(&self) -> bool {
         self.registry && self.file.ends_with(manifest::MANIFEST) && !self.notes.is_empty()
     }
+
+    /// Whether it is the file about the projects of the packages.
+    pub fn about_projects(&self) -> bool {
+        self.registry && Path::new(&self.file).file_name() == Path::new(projects::PLACE).file_name()
+    }
 }
 
 /// A file to check.
@@ -155,6 +160,11 @@ impl Item {
         item
     }
 
+    /// Whether it is what the registry in `root` says of the projects of its packages.
+    fn about_projects(&self) -> bool {
+        (self.registry.as_ref()).is_some_and(|(_, relative)| relative == projects::PLACE)
+    }
+
     fn refuse(&mut self, problem: impl Into<String>) {
         self.blocked = true;
         // Names of files, words of a formula: nothing a terminal obeys.
@@ -174,6 +184,15 @@ fn items_of(paths: &[PathBuf]) -> Vec<Item> {
             collect_in(path, &mut items);
         } else {
             let shown = path.display().to_string();
+            // `formulas/*` names it too, and it is not a formula.
+            let about = place_in(path).filter(|(_, relative)| relative == projects::PLACE);
+            if let Some(place) = about {
+                items.push(match is_link(path) {
+                    true => Item::linked(shown, path.clone(), place),
+                    false => Item::about(path.clone(), Some(place)),
+                });
+                continue;
+            }
             // A link of a registry, named itself, is no more a file of it.
             if let Some(place) = place_of(path).filter(|_| is_link(path)) {
                 items.push(Item::linked(shown, path.clone(), place));
@@ -195,8 +214,8 @@ fn items_of(paths: &[PathBuf]) -> Vec<Item> {
     items
 }
 
-/// The registry `file` is in, and its path from there, when FERRO reads it there.
-fn place_of(file: &Path) -> Option<(PathBuf, String)> {
+/// The registry `file` is in, and its path from there.
+fn place_in(file: &Path) -> Option<(PathBuf, String)> {
     let directory = match file.parent()? {
         here if here == Path::new("") => Path::new("."),
         directory => directory,
@@ -204,8 +223,14 @@ fn place_of(file: &Path) -> Option<(PathBuf, String)> {
     let file = directory.canonicalize().ok()?.join(file.file_name()?);
     let root = registry_above(file.parent()?)?;
     let relative = file.strip_prefix(&root).ok()?.display().to_string();
-    let read = ferro_registry::is_formula(&relative) || ferro_registry::is_withdrawal(&relative);
-    read.then_some((root, relative))
+    Some((root, relative))
+}
+
+/// The same, when FERRO reads a formula or a withdrawal there.
+fn place_of(file: &Path) -> Option<(PathBuf, String)> {
+    place_in(file).filter(|(_, relative)| {
+        ferro_registry::is_formula(relative) || ferro_registry::is_withdrawal(relative)
+    })
 }
 
 /// The text of a formula or of a withdrawal, as it is read in a registry: of a reasonable
@@ -240,7 +265,7 @@ pub(crate) fn collect(paths: &[PathBuf]) -> Vec<(PathBuf, bool)> {
         let named = paths.contains(&item.file);
         let formula = item.check.registry || item.file.extension().is_some_and(|e| e == "toml");
         let link = is_link(&item.file);
-        if !named && (link || !formula) || item.check.withdrawal {
+        if !named && (link || !formula) || item.check.withdrawal || item.about_projects() {
             continue;
         }
         let file = match link {
@@ -885,22 +910,7 @@ fn registries_of(items: &mut Vec<Item>, whole: bool) -> HashMap<PathBuf, Known> 
                 item.check.notes.push(note.clone())
             });
         }
-        // A link is said with the others.
-        let said = root.join(projects::PLACE);
-        match Projects::load(&root) {
-            Ok(None) => {}
-            Err(_) if whole && is_link(&said) => {}
-            Err(problem) => about(projects::PLACE, &|item| {
-                item.refuse(format!("{}: {problem}", item.check.file));
-            }),
-            Ok(Some(said)) if whole => {
-                let notes = strangers(&said, &root);
-                if !notes.is_empty() {
-                    about(projects::PLACE, &|item| item.check.notes.clone_from(&notes));
-                }
-            }
-            Ok(Some(_)) => {}
-        }
+        look_at_what_projects_say(items, &root, whole);
         let entry = Known {
             settings,
             found: manifest::look_around(&root),
@@ -912,15 +922,48 @@ fn registries_of(items: &mut Vec<Item>, whole: bool) -> HashMap<PathBuf, Known> 
     known
 }
 
+/// Checks the file about the projects of the registry in `root`: a line of its own when it is
+/// named, or when there is something to say of it.
+fn look_at_what_projects_say(items: &mut Vec<Item>, root: &Path, whole: bool) {
+    let its = |item: &Item| {
+        item.about_projects() && item.registry.as_ref().is_some_and(|(of, _)| of == root)
+    };
+    let named = items.iter().position(its);
+    // What it is was enough to refuse it: a link, a pipe.
+    if named.is_some_and(|place| items[place].blocked) {
+        return;
+    }
+    let (problem, notes) = match Projects::load(root) {
+        Ok(None) => return,
+        Ok(Some(said)) if whole || named.is_some() => (None, strangers(&said, root)),
+        Ok(Some(_)) => return,
+        Err(problem) => (Some(problem), Vec::new()),
+    };
+    let place = match named {
+        Some(place) => place,
+        None if problem.is_none() && notes.is_empty() => return,
+        None => {
+            items.insert(0, Item::about(root.join(projects::PLACE), None));
+            0
+        }
+    };
+    let item = &mut items[place];
+    item.check.notes = notes;
+    if let Some(problem) = problem {
+        item.refuse(format!("{}: {problem}", item.check.file));
+    }
+}
+
 /// What the file about the projects names that the registry in `root` does not have: it is
-/// said to nobody.
+/// said to nobody. A package that is withdrawn may come back.
 fn strangers(said: &Projects, root: &Path) -> Vec<String> {
-    let there = read_registry(root, manifest::delegates(root)).formulas;
-    let has = |name: &str| there.iter().any(|formula| formula.package.name == name);
+    let read = read_registry(root, manifest::delegates(root));
+    let has = |name: &str| (read.formulas.iter()).any(|formula| formula.package.name == name);
+    let had = |name: &str| read.withdrawals.iter().any(|w| w.name == name);
     let place = projects::PLACE;
     let mut notes = Vec::new();
     for (name, project) in &said.packages {
-        if !has(name) {
+        if !has(name) && !had(name) {
             notes.push(format!(
                 "{place} is about `{name}`, which this registry does not have"
             ));

@@ -228,6 +228,14 @@ impl Projects {
         text
     }
 
+    /// The text to write in the file: [`read`](Self::read) must take it, or what one project
+    /// says would keep what all the others say from being read.
+    pub fn written(&self) -> Result<String, String> {
+        let text = self.to_text();
+        text_in(text.as_bytes()).and_then(|text| Projects::read(&text))?;
+        Ok(text)
+    }
+
     /// What is known of the project of `formula`, as long as its repository is the one that
     /// was asked: an address that was corrected leaves behind what was said of the old one.
     pub fn of(&self, formula: &Formula) -> Option<&Project> {

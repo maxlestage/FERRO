@@ -20,7 +20,9 @@ use ferro_security::printable;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::bump::{Day, at, github_repository, gitlab_repository, put, tag_version, vendor_of};
+use crate::bump::{
+    Day, at, github_repository, gitlab_repository, put, released_version, vendor_of,
+};
 use crate::tested::Work;
 use crate::{Error, Ferro};
 
@@ -101,6 +103,9 @@ pub struct LastRelease {
     pub by: &'static str,
     /// Who says so: `github.com/acme/tool`, `go.dev`.
     pub from: String,
+    /// Which releases these are, when there may be newer ones: `with long-term support`.
+    #[serde(skip)]
+    pub which: Option<&'static str>,
     /// The day it was the latest.
     pub checked: String,
     /// The newest version of the registry, when it is another one.
@@ -225,12 +230,11 @@ impl Asker<'_> {
         }
     }
 
-    /// The latest release of the project of `formula`; `None`: it has none, or none that has
-    /// a version. `Err`: it is not known, and why.
+    /// The latest release of the project of `formula`; `None`: it has none. `Err`: it is not known, and why.
     fn release(&self, formula: &Formula, api: Option<&Api>) -> Result<Option<Release>, String> {
         let vendor = match (vendor_of(formula), api) {
             (Some(vendor), _) => vendor,
-            (None, Some(api)) => return self.release_of(api),
+            (None, Some(api)) => return self.release_of(formula, api),
             (None, None) => return Ok(None),
         };
         let address = vendor.versions;
@@ -261,7 +265,7 @@ impl Asker<'_> {
         }))
     }
 
-    fn release_of(&self, api: &Api) -> Result<Option<Release>, String> {
+    fn release_of(&self, formula: &Formula, api: &Api) -> Result<Option<Release>, String> {
         let release = match self.json(&api.release) {
             Said::Yes(release) => release,
             Said::NotFound(_) => return Ok(None),
@@ -272,8 +276,8 @@ impl Asker<'_> {
         let (tag, on) = tag
             .zip(on)
             .ok_or_else(|| format!("{} did not answer as it should", api.release))?;
-        Ok(tag_version(tag).map(|version| Release {
-            version,
+        Ok(Some(Release {
+            version: released_version(tag, formula)?,
             on,
             by_file: false,
         }))
@@ -396,7 +400,8 @@ impl Ferro {
         let projects = self.registries.projects(registry)?.ok()?;
         let project = projects.of(formula)?;
         let release = project.release.as_ref()?;
-        let from = match vendor_of(formula) {
+        let vendor = vendor_of(formula);
+        let from = match vendor {
             Some(vendor) => vendor.host(),
             None => project
                 .repository
@@ -417,6 +422,7 @@ impl Ferro {
             on: release.on.clone(),
             by: by(release),
             from: from.to_owned(),
+            which: vendor.and_then(|vendor| vendor.which),
             checked: projects.checked(project).to_owned(),
             registry_has: has.filter(|has| !same(has)).map(str::to_owned),
         })
@@ -485,17 +491,37 @@ impl Ferro {
                 now = known.clone();
                 look.answered = false;
             }
-            // What was known has its day, and what is new today has none.
-            heard |= now != known;
+            let refused = now
+                .as_ref()
+                .and_then(|now| unreadable(&look.name, now, today));
+            if let Some(problem) = refused {
+                look.answered = false;
+                look.unknown = Some(format!("not written down: {problem}"));
+                // An address that was just corrected may be what is wrong: the line that was
+                // there, at least, was read.
+                let old = old.as_ref().and_then(|old| {
+                    let line = old.packages.get(&look.name)?;
+                    Some(dated(old, line))
+                });
+                now = old;
+            } else {
+                // What was known has its day, and what is new today has none.
+                heard |= now != known;
+            }
             if let Some(now) = now {
-                look.learnt(&now, &new);
+                if look.repository.as_ref() == Some(&now.repository) {
+                    look.learnt(&now, &new);
+                }
                 new.packages.insert(look.name.clone(), now);
             }
             packages.push(look);
         }
-        if let Some(old) = old.as_ref().filter(|_| !read.warnings.is_empty()) {
-            // Those that are left may be of a formula that cannot be read today.
-            for (name, project) in &old.packages {
+        if let Some(old) = &old {
+            // Those that are left may be of a formula that cannot be read today, or that is
+            // withdrawn until a better version is there.
+            let withdrawn = |name: &String| read.withdrawals.iter().any(|w| w.name == *name);
+            let kept = |name: &String| !read.warnings.is_empty() || withdrawn(name);
+            for (name, project) in old.packages.iter().filter(|(name, _)| kept(name)) {
                 let kept = || dated(old, project);
                 new.packages.entry(name.clone()).or_insert_with(kept);
             }
@@ -507,7 +533,9 @@ impl Ferro {
         };
         if written {
             let like = old.is_some().then_some(file.as_path());
-            put(&file, &new.to_text(), like).map_err(io("write"))?;
+            let text = new.written().map_err(std::io::Error::other);
+            let put = text.and_then(|text| put(&file, &text, like));
+            put.map_err(io("write"))?;
         }
         Ok(ProjectsLook {
             checked: new.checked,
@@ -520,6 +548,18 @@ impl Ferro {
             warnings: read.warnings,
         })
     }
+}
+
+/// Why a file that says `project` of `name` could not be read, if so: the name of a tag, or
+/// the address of a formula, may be what it does not take.
+fn unreadable(name: &str, project: &Project, today: &str) -> Option<String> {
+    let alone = Projects {
+        checked: today.to_owned(),
+        packages: BTreeMap::from([(name.to_owned(), project.clone())]),
+    };
+    let problem = alone.written().err()?;
+    let of = format!("{name}: ");
+    Some(problem.strip_prefix(&of).unwrap_or(&problem).to_owned())
 }
 
 /// What the file says of `project`, with the day it is of.

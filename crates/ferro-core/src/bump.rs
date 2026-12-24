@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use ferro_cache::ArtifactCache;
 use ferro_model::{Formula, Version, parse_version};
-use ferro_security::Sha256Hex;
+use ferro_security::{Sha256Hex, printable};
 use serde::Serialize;
 
 use crate::check::{Trial, collect, formula_of, problems_of};
@@ -99,6 +99,8 @@ pub(crate) struct Vendor {
     pub(crate) read: fn(&str) -> Option<String>,
     /// Where the day of a version is.
     pub(crate) day: Day,
+    /// Which versions these are, when there may be newer ones.
+    pub(crate) which: Option<&'static str>,
 }
 
 impl Vendor {
@@ -125,24 +127,28 @@ static VENDORS: [Vendor; 5] = [
         versions: "https://nodejs.org/dist/index.json",
         read: node_version,
         day: Day::Page(node_day),
+        which: Some("with long-term support"),
     },
     Vendor {
         artifacts: "https://go.dev/dl/",
         versions: "https://go.dev/dl/?mode=json",
         read: go_version,
         day: Day::File,
+        which: None,
     },
     Vendor {
         artifacts: "https://dl.k8s.io/release/",
         versions: "https://dl.k8s.io/release/stable.txt",
         read: written_version,
         day: Day::File,
+        which: None,
     },
     Vendor {
         artifacts: "https://get.helm.sh/",
         versions: "https://get.helm.sh/helm-latest-version",
         read: written_version,
         day: Day::File,
+        which: None,
     },
     // One directory for each platform, all filled together.
     Vendor {
@@ -150,6 +156,7 @@ static VENDORS: [Vendor; 5] = [
         versions: "https://download.docker.com/linux/static/stable/x86_64/",
         read: docker_version,
         day: Day::Listing(docker_day),
+        which: None,
     },
 ];
 
@@ -233,6 +240,60 @@ fn release_tag(address: &str) -> Option<String> {
         .split_once("/releases/tag/")
         .or_else(|| address.split_once("/-/releases/"))?;
     Some(percent_decode(tag))
+}
+
+/// The version that the latest release of the project of `formula` has, from its `tag`. A
+/// repository may publish several things, each with its own tags (`kustomize/v5.8.3`,
+/// `kyaml/v0.22.0`): it is the one of the formula that counts.
+pub(crate) fn released_version(tag: &str, formula: &Formula) -> Result<String, String> {
+    let shown = printable(tag, 80);
+    let own = own_tag(formula);
+    let before = (own.as_ref()).and_then(|own| own.split(&formula.package.version).next());
+    let after = before.and_then(|before| tag.strip_prefix(before));
+    let version = match after.filter(|after| after.starts_with(|c: char| c.is_ascii_digit())) {
+        Some(after) => tag_version(after),
+        None => tag_version(tag),
+    };
+    let version =
+        version.ok_or_else(|| format!("its latest release ({shown}) names no version"))?;
+    match own {
+        Some(own) if after != Some(version.as_str()) => Err(format!(
+            "its latest release ({shown}) may be of something else: its formula has {}",
+            printable(&own, 80)
+        )),
+        _ => Ok(version),
+    }
+}
+
+/// The tag that the artifacts of `formula`, or its source, are taken from, on GitHub or GitLab.
+fn own_tag(formula: &Formula) -> Option<String> {
+    let binaries = formula.binaries.iter().map(|binary| binary.url.as_str());
+    let source = (formula.source.as_ref()).and_then(|source| source.url.as_deref());
+    let tag_in = |address: &str| {
+        let after = |place: &str| address.split_once(place).map(|(_, rest)| rest);
+        let tag = if address.starts_with("https://github.com/") {
+            // A tag may have a `/`, written so or as `%2F`.
+            match after("/releases/download/") {
+                Some(rest) => rest.rsplit_once('/')?.0,
+                None => archive_name(after("/archive/refs/tags/")?)?,
+            }
+        } else if address.starts_with("https://gitlab.com/") {
+            match after("/-/releases/") {
+                Some(rest) => rest.split_once("/downloads/")?.0,
+                None => after("/-/archive/")?.rsplit_once('/')?.0,
+            }
+        } else {
+            return None;
+        };
+        Some(percent_decode(tag)).filter(|tag| tag.contains(&formula.package.version))
+    };
+    binaries.chain(source).find_map(tag_in)
+}
+
+/// `file` without the end of an archive.
+fn archive_name(file: &str) -> Option<&str> {
+    let mut ends = [".tar.gz", ".tgz", ".zip"].into_iter();
+    ends.find_map(|end| file.strip_suffix(end))
 }
 
 /// Where the latest release of a project on GitHub or GitLab is, from the address of its
