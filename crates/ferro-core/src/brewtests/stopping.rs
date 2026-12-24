@@ -149,7 +149,8 @@ fn an_application_that_is_gone_is_not_a_mere_stop() {
     struct Ended(Stop);
     impl Runner for Ended {
         fn run(&self, call: &Call) -> std::io::Result<Answer> {
-            let installer = call.typed().contains("Test.ttf");
+            // A Mac also reads and writes the mark of the file, before anything is removed.
+            let installer = call.root && call.typed().contains("Test.ttf");
             if installer {
                 self.0.ask();
             }
