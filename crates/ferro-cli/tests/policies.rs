@@ -211,6 +211,35 @@ fn a_policy_that_is_a_link_stays_one() {
     assert_eq!(std::fs::read_dir(&settings).unwrap().count(), 2);
 }
 
+/// The file of a team is read, or written, by those its owner chose.
+#[test]
+fn a_policy_that_changes_keeps_who_can_read_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    let apply = || world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+    let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+    // A new one is as any new file.
+    apply();
+    assert_eq!(mode(&world.policy()), mode(&rules));
+    let shared = world.dir.path().join("team.toml");
+    std::fs::write(&shared, "# old\n").unwrap();
+    for wanted in [0o600, 0o664] {
+        for file in [&world.policy(), &shared] {
+            std::fs::set_permissions(file, PermissionsExt::from_mode(wanted)).unwrap();
+        }
+        apply();
+        assert_eq!(mode(&world.policy()), wanted);
+        std::fs::remove_file(world.policy()).unwrap();
+        std::os::unix::fs::symlink(&shared, world.policy()).unwrap();
+        apply();
+        assert_eq!(mode(&shared), wanted);
+        std::fs::remove_file(world.policy()).unwrap();
+        std::fs::write(world.policy(), "# old\n").unwrap();
+    }
+}
+
 #[test]
 fn a_file_to_check_must_be_a_policy() {
     let world = World::new();
