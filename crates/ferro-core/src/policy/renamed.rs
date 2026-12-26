@@ -11,9 +11,12 @@ use crate::{Error, Ferro};
 /// By its former name, the name each has now: the packages, then the applications.
 type Names = [BTreeMap<String, String>; 2];
 
+/// When the file of a catalog was written, and its size.
+type Written = (SystemTime, u64);
+
 /// The names of the last catalog that was read, and of when it is: a plan asks for hundreds.
 #[derive(Debug, Default)]
-pub(crate) struct Renamed(Mutex<Option<((SystemTime, u64), Arc<Names>)>>);
+pub(crate) struct Renamed(Mutex<Option<(Written, Arc<Names>)>>);
 
 impl Ferro {
     /// The other names, now or before, of a package or an application that Homebrew itself
