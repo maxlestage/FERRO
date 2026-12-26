@@ -1174,4 +1174,21 @@ fn what_nobody_compares_is_not_said_to_be_up_to_date() {
     press(&mut app, KeyCode::Char('u'));
     assert!(app.asks.is_empty(), "{:?}", app.asks);
     assert_eq!(app.message.as_deref(), Some(told));
+
+    // A newer version that is known is not one that nobody follows.
+    let told = "2.2.2 is there in acme/tools: only Homebrew can install it for now";
+    let mut app = App::new();
+    let jq = row("jq", Source::Homebrew, "1.7", None);
+    app.hear(Tell::Lists(Lists {
+        installed: vec![noted(jq, What::InItsTap, told)],
+        ..lists()
+    }));
+    app.asks.clear();
+    let some = "Some have a newer version that only Homebrew can install: see Installed.";
+    shows(&app, wide, &["[Updates 0]", some]);
+    press(&mut app, KeyCode::Tab);
+    shows(&app, wide, &["newer in its tap", told]);
+    press(&mut app, KeyCode::Char('u'));
+    assert!(app.asks.is_empty(), "{:?}", app.asks);
+    assert_eq!(app.message.as_deref(), Some(told));
 }

@@ -819,7 +819,12 @@ impl App {
         };
         let (id, newer) = (row.id.clone(), row.newer.is_some());
         // Not up to date: nobody can tell.
-        let told = |note: &&Note| matches!(note.what, What::Withdrawn | What::Unfollowed);
+        let told = |note: &&Note| {
+            matches!(
+                note.what,
+                What::Withdrawn | What::Unfollowed | What::InItsTap
+            )
+        };
         let told = row.notes.iter().find(told);
         match (newer, told) {
             (true, _) => self.want(Want::Upgrade(id)),

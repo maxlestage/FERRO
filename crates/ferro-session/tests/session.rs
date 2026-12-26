@@ -817,7 +817,10 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
     let newer = "2.2.2 is there in acme/tools: only Homebrew can install it for now";
     let why = "not compared with a newer version: acme/tools has no public file for it: it is \
                private, or no longer has it";
-    for (name, why) in [("app", newer), ("viewer", why)] {
+    for (name, what, why) in [
+        ("app", What::InItsTap, newer),
+        ("viewer", What::Unfollowed, why),
+    ] {
         let row = row(&lists.installed, name);
         assert_eq!((row.about.as_str(), &row.newer), ("", &None));
         let notes: Vec<_> = row
@@ -825,7 +828,7 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
             .iter()
             .map(|n| (n.what, n.text.as_str()))
             .collect();
-        assert_eq!(notes, [(What::Unfollowed, why)]);
+        assert_eq!(notes, [(what, why)]);
     }
     // The same package, compiled here.
     let built = row(&lists.installed, "built");

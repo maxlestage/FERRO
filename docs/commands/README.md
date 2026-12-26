@@ -2027,8 +2027,9 @@ from:
 
 - **Updates**: what has a newer version (`↑`), and what its registry withdrew;
 - **Installed**: everything. A word on the line says what is pinned, withdrawn, held, not
-  followed (nobody tells FERRO of its newer versions) or on its way out, or can only be updated
-  in a terminal; the whole of it is under the list, for the line that is selected;
+  followed (FERRO does not know its newer versions), newer in its tap (the tap it comes from has
+  a newer version, which only Homebrew can install) or on its way out, or can only be updated in
+  a terminal; the whole of it is under the list, for the line that is selected;
 - **Find**: the packages of the registries, then those of Homebrew as soon as something is
   typed; `✓` when installed. The first hundred of each kind are shown, the one of that very
   name first;

@@ -58,6 +58,7 @@ pub fn what(what: What) -> &'static str {
         What::Leaving => "on its way out",
         What::Held => "held",
         What::Unfollowed => "not followed",
+        What::InItsTap => "newer in its tap",
         What::Elsewhere => "in a terminal",
     }
 }

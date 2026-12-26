@@ -298,18 +298,18 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
     let elsewhere = ferro.brew_elsewhere(&look_at_all(false))?;
     let newer = elsewhere.newer.into_iter().map(|one| {
         let text = one.told();
-        (one.kind, one.name, text)
+        (one.kind, one.name, What::InItsTap, text)
     });
     let rest = elsewhere.rest.into_iter().map(|other| {
         let text = format!("not compared with a newer version: {}", other.why);
-        (other.kind, other.name, text)
+        (other.kind, other.name, What::Unfollowed, text)
     });
-    for (kind, name, text) in newer.chain(rest) {
+    for (kind, name, what, text) in newer.chain(rest) {
         let kind = match kind {
             ferro_core::Kind::Cask => Kind::Application,
             _ => Kind::Package,
         };
-        add(kind, name, note(What::Unfollowed, text));
+        add(kind, name, note(what, text));
     }
     for formula in ferro.brew_status()?.survey.formulas {
         if let Fate::Held { reason } = formula.fate {
