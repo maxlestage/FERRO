@@ -447,6 +447,13 @@ cask "tool-app" do
 end
 --- {"kind":"cask","name":"tool-app","version":"latest","revision":0,"version_scheme":0,"auto_updates":false}
 
+=== a name that is no name, and would be a command where this is shown
+cask "tool
+::add-mask::1" do
+  version "1.2.3"
+end
+--- {"unknown":"its file is neither a formula nor a cask in the usual form"}
+
 === neither
 puts "hello"
 --- {"unknown":"its file is neither a formula nor a cask in the usual form"}

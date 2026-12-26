@@ -293,6 +293,8 @@ end
 
 fn told_by(item)
   kind = if item.words[0] == "cask" then "cask" else "formula"
+  name = unwrap_or(literal(item.words[1]) item.words[1])
+  if not usual_name?(name) then return Err(trouble("neither a formula nor a cask" item.line ""))
   states = []
   for system in systems do states = states + walk(item.parts[0].body system [nothing])?
   answers = unique(flatten(all_ok(states.map(answer))?))
@@ -300,12 +302,15 @@ fn told_by(item)
     [] -> trouble_of("no version" item)
     [one] if usable?(one.version) or kind == "cask" and one.version == "latest" -> do
       auto_updates = any(states fn(state) = state.auto_updates)
-      Ok({kind name: unwrap_or(literal(item.words[1]) item.words[1]) ..one auto_updates})
+      Ok({kind name ..one auto_updates})
     end
     [_] -> trouble_of("an unusual version" item)
     _ -> trouble_of("not the same for every system" item)
   end
 end
+
+## Whether a package can have this name: those of the taps are shown where they are read.
+fn usual_name?(name) = matches(name "[A-Za-z0-9_+@][A-Za-z0-9_+@.-]\{0,127\}")
 
 fn usable?(version) = matches(version "[A-Za-z0-9][A-Za-z0-9.,:_+~-]\{0,99\}") and is_some(find_first(version "[0-9]"))
 
@@ -662,7 +667,7 @@ fn told_of({kind total names until} rows said)
   forms = entries(group_by(others reason)).sort_by_desc(fn([_ some]) = installs(some))
   details = flat_map(forms fn([form some])
     head = "  {form}: {many(len(some) kind)}, {share(installs(some) asked)} of their installs"
-    [head ..map(some fn(row) = "    {row.name}{place(row said)}")]
+    [head ..map(some fn(row) = shown("    {row.name}{place(row said)}"))]
   end)
   [
     "The {many(len(rows) kind)} most installed of other taps, up to {until}: {format_number(asked)} installs, {share(asked total)} of those of the {format_number(names)} there are."
@@ -671,6 +676,12 @@ fn told_of({kind total names until} rows said)
     ..details
   ]
 end
+
+controls = "[{char(0)}-{char(31)}{char(127)}-{char(159)}{char(8232)}-{char(8238)}{char(8294)}-{char(8297)}]"
+
+## What a stranger wrote, on one line: it can move no cursor, nor give an order to GitHub, which
+## reads those of a log at the beginning of a line (`::add-mask::`), or after `##[`.
+fn shown(text) = replace(replace_all(text controls "?") "##[" "## [")
 
 fn place(row said)
   why = unwrap_or(get(said row.file) {})
@@ -709,7 +720,7 @@ fn differences(ours theirs)
   both = values(set(keys(ours) + keys(theirs)))
   filter_map(both fn(file) = do
     [here there] = [verdict(get(ours file)) verdict(get(theirs file))]
-    if here[0] == there[0] then None else Some("{file}: this reader says {here[1]}, FERRO says {there[1]}")
+    if here[0] == there[0] then None else Some(shown("{file}: this reader says {here[1]}, FERRO says {there[1]}"))
   end)
 end
 
@@ -990,6 +1001,16 @@ test "a disagreement names its file, whichever reader is alone"
   ])
   assert_eq(len(compared("" theirs)) 2)
   assert(is_err(readings("nonsense")))
+end
+
+test "what a stranger wrote gives no order where it is shown"
+  hostile = "a\n::add-mask::1\r{char(27)}[2J{char(155)}##[error]"
+  safe = "a?::add-mask::1??[2J?## [error]"
+  rows = [{kind: "cask" name: "a/b/one" installs: 1 file: "one" missing: ""}]
+  said = dict([["one" {unknown: "a computed version" line: 4 text: hostile}]])
+  told = told_of({kind: "cask" total: 1 names: 1 until: "2026-12-26"} rows said)
+  assert_eq(last(told) Some("    a/b/one, line 4: {safe}"))
+  assert_eq(differences(dict([["one" {name: hostile}]]) dict([])) ["one: this reader says name {safe}, FERRO says nothing"])
 end
 
 # The tests of FERRO's reader read the same ones.
