@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, Sender};
 
 use ferro_config::Paths;
+use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::service::State;
 use ferro_core::homebrew::{Fate, Hit};
-use ferro_core::{BrewAccess, CaskOptions, Error, Ferro, Stop, Target};
+use ferro_core::{BrewAccess, CaskOptions, Error, Ferro, Stop, Target, look_at_all};
 use ferro_messages::{
     Found, Homebrew, Id, Kind, Lists, Note, Reason, Row, Service, Source, Tell, What,
 };
@@ -38,6 +39,11 @@ fn open(paths: &Paths, stop: &Stop, access: &BrewAccess) -> Result<Ferro, Error>
 /// needs it.
 fn to_download(ferro: &Ferro) -> bool {
     ferro.brew_to_download().unwrap_or(false)
+}
+
+/// Whether taps are to be asked for the newer versions of what comes from them.
+fn taps_to_ask(ferro: &Ferro) -> bool {
+    ferro.brew_taps_to_ask().unwrap_or(false)
 }
 
 /// The thread that reads. It never waits for the network: the installation is there, and is
@@ -152,7 +158,8 @@ impl Reader {
             let mut theirs = theirs(&ferro)?;
             lists.services.extend(their_services(&ferro)?);
             // Nothing of it is installed: there is nothing to compare.
-            lists.complete = fetched || theirs.is_empty() || !to_download(&ferro);
+            lists.complete =
+                fetched || theirs.is_empty() || !(to_download(&ferro) || taps_to_ask(&ferro));
             // With the catalog of yesterday, until the one of today is there.
             let known = newer(&ferro, &mut theirs);
             if lists.complete {
@@ -169,7 +176,8 @@ impl Reader {
     }
 }
 
-/// The thread that downloads the catalog of Homebrew for the lists and the searches.
+/// The thread that downloads the catalog of Homebrew for the lists and the searches, and
+/// what is asked of the other taps.
 pub(crate) struct Fetcher {
     pub(crate) paths: Paths,
     pub(crate) stop: Stop,
@@ -181,8 +189,12 @@ impl Fetcher {
     pub(crate) fn run(&self, asked: &Receiver<()>) {
         while let Ok(()) = asked.recv() {
             // Whoever reads says why there is none.
-            let _ = open(&self.paths, &self.stop, &self.access)
-                .and_then(|ferro| ferro.brew_index().map(drop));
+            if let Ok(ferro) = open(&self.paths, &self.stop, &self.access) {
+                let _ = ferro.brew_index();
+                if ferro.brew_adopted().unwrap_or(false) {
+                    let _ = ferro.brew_elsewhere(&look_at_all(true));
+                }
+            }
             let _ = self.to.send(Read::Fetched);
         }
     }
@@ -282,6 +294,23 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
         let text = package.retired.to_string();
         add(kind, package.name, note(What::Leaving, text));
     }
+    // As far as it is known already: nothing waits for the taps here.
+    let elsewhere = ferro.brew_elsewhere(&look_at_all(false))?;
+    let newer = elsewhere.newer.into_iter().map(|one| {
+        let text = one.told();
+        (one.kind, one.name, What::InItsTap, text)
+    });
+    let rest = elsewhere.rest.into_iter().map(|other| {
+        let text = format!("not compared with a newer version: {}", other.why);
+        (other.kind, other.name, What::Unfollowed, text)
+    });
+    for (kind, name, what, text) in newer.chain(rest) {
+        let kind = match kind {
+            ferro_core::Kind::Cask => Kind::Application,
+            _ => Kind::Package,
+        };
+        add(kind, name, note(what, text));
+    }
     for formula in ferro.brew_status()?.survey.formulas {
         if let Fate::Held { reason } = formula.fate {
             let name = formula.name.clone();
@@ -303,6 +332,7 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
     let index = ferro.brew_known()?;
     let mut rows = Vec::new();
     for package in packages {
+        let another = is_another(&package);
         let name = package.keg.name;
         let mut notes = notes
             .remove(&(Kind::Package, name.clone()))
@@ -310,7 +340,9 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
         if let Some(version) = &package.pinned {
             notes.push(pinned(&name, version));
         }
-        let known = index.as_ref().and_then(|index| index.get(&name).ok()?);
+        // What the catalog has under the same name can be another package.
+        let index = index.as_ref().filter(|_| !another);
+        let known = index.and_then(|index| index.get(&name).ok()?);
         rows.push(Row {
             about: known.map(|formula| formula.description).unwrap_or_default(),
             needed_by: users.get(&name).copied().unwrap_or_default(),
@@ -330,9 +362,8 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
             let text = format!("pinned at {version} with Homebrew: left alone");
             notes.push(note(What::Pinned, text));
         }
-        let known = index
-            .as_ref()
-            .and_then(|index| index.cask(&cask.token).ok()?);
+        let index = index.as_ref().filter(|_| cask.is_published());
+        let known = index.and_then(|index| index.cask(&cask.token).ok()?);
         rows.push(Row {
             about: known.map(|cask| cask.description).unwrap_or_default(),
             id: id(cask.token, Source::Homebrew, Kind::Application),
@@ -452,17 +483,28 @@ fn search_homebrew(ferro: &Ferro, text: &str, found: &mut Found) -> Result<(), E
     let prefix = ferro.brew_place()?.prefix;
     let packages: BTreeSet<String> = prefix.names().into_iter().collect();
     let casks: BTreeSet<String> = ferro.cask_list()?.into_iter().map(|c| c.token).collect();
+    let others = ferro.brew_not_compared()?;
     let mut add = |hits: Vec<Hit>, kind, installed: &BTreeSet<String>| {
         found.more |= hits.len() == MOST;
         found.rows.extend(hits.into_iter().map(|hit| {
             let retired = hit.retired.map(|r| note(What::Leaving, r.to_string()));
+            // Another one has its name here.
+            let mut others = others.iter();
+            let other = others.find(|other| {
+                let cask = other.kind == ferro_core::Kind::Cask;
+                other.another && other.name == hit.name && cask == (kind == Kind::Application)
+            });
+            let other = other.map(|other| {
+                let text = format!("the {} that is installed is not this one: ", other.name);
+                note(What::Unfollowed, text + &other.why)
+            });
             Row {
-                installed: installed.contains(&hit.name),
+                installed: installed.contains(&hit.name) && other.is_none(),
                 id: id(hit.name, Source::Homebrew, kind),
                 registry: None,
                 version: hit.version,
                 newer: None,
-                notes: retired.into_iter().collect(),
+                notes: retired.into_iter().chain(other).collect(),
                 about: hit.description,
                 needed_by: 0,
             }

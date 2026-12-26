@@ -798,7 +798,7 @@ fn entry(
 }
 
 /// `User/homebrew-Repo` as `user/repo`.
-fn tap_name(name: &str) -> Option<String> {
+pub fn tap_name(name: &str) -> Option<String> {
     let name = name.to_lowercase();
     let (user, repo) = name.split_once('/')?;
     let repo = repo.strip_prefix("homebrew-").unwrap_or(repo);

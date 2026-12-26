@@ -11,6 +11,7 @@ mod general;
 mod graph;
 mod here;
 mod interrupt;
+mod othertap;
 mod output;
 mod reproduce;
 mod sbom;

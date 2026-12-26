@@ -8,6 +8,8 @@ use ratatui::widgets::{
     Block, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row, Table, TableState,
 };
 
+use ferro_session::messages::{Lists, What};
+
 use crate::app::{App, Dialog, View};
 use crate::texts::{self, Said};
 
@@ -297,6 +299,12 @@ fn notes(app: &App) -> Vec<String> {
     }
 }
 
+/// Whether this is said of something that is installed.
+fn is_said(lists: &Lists, what: What) -> bool {
+    let mut notes = lists.installed.iter().flat_map(|row| &row.notes);
+    notes.any(|note| note.what == what)
+}
+
 /// Why a list is empty.
 fn nothing(app: &App) -> &'static str {
     let Some(lists) = &app.lists else {
@@ -310,6 +318,12 @@ fn nothing(app: &App) -> &'static str {
         _ if lists.installed.is_empty() => "No package is installed: see Find.",
         _ if !lists.complete => "Looking for newer versions…",
         _ if lists.unknown.is_some() => "No other update is known.",
+        _ if is_said(lists, What::InItsTap) => {
+            "Some have a newer version that only Homebrew can install: see Installed."
+        }
+        _ if is_said(lists, What::Unfollowed) => {
+            "Nothing to upgrade. Some are not followed: see Installed."
+        }
         _ => "Everything is up to date.",
     }
 }

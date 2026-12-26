@@ -9,7 +9,7 @@ understood, tested and replaced on its own.
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes, Ctrl+C, the commands of the administrator shown. No decision of its own |
 | `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock; which installed packages are on their way out (`health`); what the projects of a registry say of themselves (`bumphealth`), and the day of what is installed (`released`) |
-| `ferro-brew` | The packages of Homebrew: its signed catalog, its prefix (receipts, links, versions kept), paths rewritten in programs (ELF, Mach-O), the steps after an installation, services, Brewfiles, a Homebrew found, put aside and put back; what its catalog deprecates or disables, and the state of what replaces it (`leaving`) |
+| `ferro-brew` | The packages of Homebrew: its signed catalog, its prefix (receipts, links, versions kept), paths rewritten in programs (ELF, Mach-O), the steps after an installation, services, Brewfiles, a Homebrew found, put aside and put back; what its catalog deprecates or disables, and the state of what replaces it (`leaving`); the version in a formula or a cask of another tap, read as text (`tapversion`) |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records, why a package is on its way out (`retired`) |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-project` | The versions a directory asks for: `ferro.toml` found from a directory upward, read and written; which installed version answers; the commands to put on the `PATH`; what the shell hook says. Files and links only: no database, no registry |
@@ -114,7 +114,7 @@ asked (`Ask`) and tells (`Tell`), over a channel. It holds to a few rules:
   agreed to;
 - what is read never waits for the network: the lists and the searches are told at once with
   what is here, and again once the catalog of Homebrew is downloaded. One of the threads
-  downloads it, for all; when it cannot be had, that is told, also when an old one still
+  downloads it, for all, and asks the other taps for their versions; when it cannot be had, that is told, also when an old one still
   serves, and it is not asked for again for five minutes, unless someone asks for it;
 - the last search is the only one that counts, and lists are not read twice for two
   requests;

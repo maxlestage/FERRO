@@ -78,17 +78,13 @@ impl Plan {
 /// another place than its catalog (a tap, a file, a development version) is not
 /// compared with it.
 pub fn is_outdated(installed: &Installed, formula: &BrewFormula) -> bool {
-    if is_elsewhere(installed) {
-        return false;
-    }
-    match installed
-        .receipt
-        .version_scheme()
-        .cmp(&formula.version_scheme)
-    {
-        std::cmp::Ordering::Equal => {
-            version::compare(&installed.keg.version, &formula.version).is_lt()
-        }
+    is_published(installed) && is_behind(installed, &formula.version, formula.version_scheme)
+}
+
+/// Whether `version`, of the source it comes from, is newer than the one installed.
+pub fn is_behind(installed: &Installed, version: &str, scheme: u32) -> bool {
+    match installed.receipt.version_scheme().cmp(&scheme) {
+        std::cmp::Ordering::Equal => version::compare(&installed.keg.version, version).is_lt(),
         order => order.is_lt(),
     }
 }
@@ -125,18 +121,43 @@ pub fn fit(
     }
 }
 
-/// Whether it is one of Homebrew's own packages: what comes from another tap, or a file,
-/// is another one, even under the same name.
+/// Whether it is one of Homebrew's own packages, as published: what comes from another tap,
+/// or a file, is another one, even under the same name.
 pub fn is_published(installed: &Installed) -> bool {
-    !is_elsewhere(installed) && !installed.receipt.from_file()
+    let head = installed.receipt.is_head() || installed.keg.version.starts_with("HEAD");
+    !head && !is_another(installed)
 }
 
-/// Whether it comes from another place than Homebrew's own catalog.
-fn is_elsewhere(installed: &Installed) -> bool {
-    let receipt = &installed.receipt;
-    receipt.is_head()
-        || receipt.tap().is_some_and(|tap| tap != "homebrew/core")
-        || installed.keg.version.starts_with("HEAD")
+/// Whether what the catalog says under its name is about another package. One compiled from
+/// its development version is the same package.
+pub fn is_another(installed: &Installed) -> bool {
+    other_tap(installed).is_some() || installed.receipt.from_file()
+}
+
+/// The source of an installed package, when it is another one than Homebrew's own.
+pub fn other_tap(installed: &Installed) -> Option<String> {
+    let tap = installed.receipt.tap();
+    tap.filter(|tap| tap != "homebrew/core")
+}
+
+/// Why nothing of Homebrew's catalog takes the place of `installed`, which is not of it.
+pub fn why_other(installed: &Installed) -> String {
+    match other_tap(installed) {
+        Some(tap) => format!("it comes from {tap}, which only Homebrew can install from"),
+        None if installed.receipt.from_file() => "it was installed from a file".to_owned(),
+        None => "it was compiled from its development version".to_owned(),
+    }
+}
+
+/// That the catalog has one of the same name says nothing of the one that is installed, which
+/// comes from `tap`, or from a file.
+pub fn namesake(name: &str, tap: Option<&str>, mode: Mode) -> String {
+    let said = format!("The {name} of Homebrew's own catalog is another package");
+    let theirs = tap.map_or_else(|| name.to_owned(), |tap| format!("{tap}/{name}"));
+    match mode {
+        Mode::Install => format!("{said}: to have it, `ferro uninstall {theirs}` first"),
+        Mode::Upgrade | Mode::Reinstall => said,
+    }
 }
 
 /// Why this package cannot be installed here, if it cannot.
@@ -214,7 +235,7 @@ impl<'a> Planner<'a> {
         let mut installed = HashMap::new();
         let mut others = Vec::new();
         for package in system.prefix.all() {
-            if known(&package.keg.name) || is_elsewhere(&package) {
+            if known(&package.keg.name) || !is_published(&package) {
                 installed.insert(package.keg.name.clone(), package);
             } else {
                 others.push(package);
@@ -273,6 +294,11 @@ impl<'a> Planner<'a> {
             let Some(formula) = self.index.get(&name)? else {
                 return Ok(true);
             };
+            if let Some(here) = self.installed.get(&name)
+                && !is_published(here)
+            {
+                continue;
+            }
             let stuck = match self.installed.get(&name) {
                 Some(here) if !is_outdated(here, &formula) => false,
                 Some(here) if here.pinned.is_some() || self.held(here).is_some() => true,
@@ -285,6 +311,41 @@ impl<'a> Planner<'a> {
         }
         free.extend(seen);
         Ok(false)
+    }
+
+    /// The installed package `name`, when it is not one of Homebrew's catalog.
+    fn other(&self, name: &str) -> Option<&Installed> {
+        let name = name.strip_prefix("homebrew/").unwrap_or(name);
+        let name = name.strip_prefix("core/").unwrap_or(name);
+        self.installed.get(name).filter(|here| !is_published(here))
+    }
+
+    /// Says of `here`, which was asked for and is not one of Homebrew's catalog, that it
+    /// stays as it is.
+    fn stays(&self, here: &Installed, mode: Mode, plan: &mut Plan) -> Result<(), BrewError> {
+        let name = &here.keg.name;
+        let mut why = why_other(here);
+        if is_another(here) && self.index.get(name)?.is_some() {
+            let tap = other_tap(here);
+            why = format!("{why}. {}", namesake(name, tap.as_deref(), mode));
+        }
+        if mode == Mode::Reinstall {
+            return Err(BrewError::Unavailable {
+                name: name.clone(),
+                reason: why,
+            });
+        }
+        if plan.already.iter().any(|(there, _)| there == name) {
+            return Ok(());
+        }
+        plan.already.push((name.clone(), here.keg.version.clone()));
+        plan.warnings.push(format!("{name} stays as it is: {why}"));
+        match mode {
+            Mode::Upgrade => plan.over.push(name.clone()),
+            _ if !here.receipt.on_request() => plan.to_keep.push(name.clone()),
+            _ => {}
+        }
+        Ok(())
     }
 
     /// What to do for `names` to be installed.
@@ -304,7 +365,12 @@ impl<'a> Planner<'a> {
         }
         let mut plan = Plan::default();
         let mut asked: Vec<String> = Vec::new();
+        let mut others: Vec<&Installed> = Vec::new();
         for name in names {
+            if let Some(here) = self.other(name) {
+                others.push(here);
+                continue;
+            }
             let formula = match index.resolve(name)? {
                 Lookup::Formula(formula) => formula,
                 Lookup::Renamed { formula, former } => {
@@ -326,6 +392,11 @@ impl<'a> Planner<'a> {
                     });
                 }
             };
+            // Asked for by another name of it.
+            if let Some(here) = self.other(&formula.name) {
+                others.push(here);
+                continue;
+            }
             if mode == Mode::Upgrade && !installed.contains_key(&formula.name) {
                 return Err(BrewError::NotInstalled { name: formula.name });
             }
@@ -354,7 +425,10 @@ impl<'a> Planner<'a> {
         let mut wanted = asked.clone();
         wanted.retain(|name| !staying.iter().any(|(stays, ..)| stays == name));
         loop {
-            let order = index.closure(&wanted)?;
+            let order = index.closure_but(&wanted, |formula| {
+                let here = installed.get(&formula.name);
+                here.is_some_and(|here| !is_published(here))
+            })?;
             let own: HashSet<String> = order.iter().map(|f| f.name.clone()).collect();
             let order = runtime::implicit(index, &system.needs, order)?;
             let mut chosen = Vec::new();
@@ -455,6 +529,20 @@ impl<'a> Planner<'a> {
                 }
             }
             if more.is_empty() {
+                for here in others {
+                    self.stays(here, mode, &mut plan)?;
+                }
+                for formula in &chosen {
+                    for need in &formula.dependencies {
+                        if let Some(tap) = installed.get(need).and_then(other_tap) {
+                            plan.warnings.push(format!(
+                                "{} needs Homebrew's own {need}, and the one that is here comes \
+                                 from {tap}: check that it works",
+                                formula.name
+                            ));
+                        }
+                    }
+                }
                 for (name, here, why) in staying {
                     let version = &here.keg.version;
                     plan.already.push((name.clone(), version.clone()));
@@ -605,6 +693,7 @@ impl<'a> Planner<'a> {
 mod tests {
     use ferro_model::{Arch, Os, Platform};
     use ferro_testkit::TempDir;
+    use serde_json::json;
 
     use super::*;
     use crate::{Bottle, Catalog, Keg, Need, Origin, Receipt, Retired};
@@ -886,6 +975,104 @@ mod tests {
             let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
             assert_eq!((steps(&plan).len(), plan.warnings.len()), (1, warnings));
         }
+    }
+
+    /// A package of another tap, that has the name of one of Homebrew's.
+    fn of_tap(machine: &Machine, name: &str, version: &str) -> Keg {
+        let keg = machine.has(&formula(name, version, &[]), true);
+        comes_from(&keg, json!({ "tap": "acme/tools", "spec": "stable" }));
+        keg
+    }
+
+    fn comes_from(keg: &Keg, source: serde_json::Value) {
+        let mut receipt = keg.receipt().unwrap_or_default().as_value();
+        receipt["source"] = source;
+        let file = keg.path.join(crate::receipt::FILE);
+        std::fs::write(file, receipt.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_package_of_another_tap_does_not_bring_what_its_namesake_needs() {
+        let machine = Machine::new(vec![
+            formula("library", "2", &["deep"]),
+            formula("deep", "1", &[]),
+            formula("tool", "2", &["library"]),
+        ]);
+        let keg = of_tap(&machine, "library", "1");
+        let said = "library stays as it is: it comes from acme/tools, which only Homebrew \
+                    can install from. The library of Homebrew's own catalog is another package";
+        // `lib` is another name Homebrew has for its own.
+        for name in [
+            "library",
+            "homebrew/library",
+            "homebrew/core/library",
+            "lib",
+        ] {
+            for mode in [Mode::Install, Mode::Upgrade] {
+                let plan = machine.plan(&[name], mode).unwrap();
+                assert_eq!(steps(&plan), [""; 0], "{name} {mode:?}");
+                assert_eq!(plan.already, [("library".into(), "1".into())]);
+                let first = ": to have it, `ferro uninstall acme/tools/library` first";
+                let first = if mode == Mode::Install { first } else { "" };
+                assert_eq!(plan.warnings, [format!("{said}{first}")]);
+            }
+            let error = machine.plan(&[name], Mode::Reinstall).unwrap_err();
+            assert!(
+                error.to_string().contains("comes from acme/tools"),
+                "{error}"
+            );
+        }
+        // Asked for twice, it is told once.
+        let plan = machine.plan(&["library", "lib"], Mode::Upgrade).unwrap();
+        assert_eq!((plan.already.len(), plan.warnings.len()), (1, 1));
+
+        // What needs the one of Homebrew comes without what that one needs.
+        let plan = machine.plan(&["tool"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["tool"]);
+        assert_eq!(
+            plan.warnings,
+            [
+                "tool needs Homebrew's own library, and the one that is here comes from \
+              acme/tools: check that it works"
+            ]
+        );
+        // The same for one compiled from its development version, which is the same package.
+        comes_from(&keg, json!({ "tap": "homebrew/core", "spec": "head" }));
+        let plan = machine.plan(&["library", "tool"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["tool"]);
+        assert_eq!(
+            plan.warnings,
+            ["library stays as it is: it was compiled from its development version"]
+        );
+        // And for a file.
+        comes_from(&keg, json!({ "tap": null, "path": "/tmp/library.rb" }));
+        let plan = machine.plan(&["library"], Mode::Install).unwrap();
+        assert!(
+            plan.steps.is_empty() && plan.warnings[0].contains("from a file"),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn a_package_only_another_tap_has_is_no_error() {
+        let mut machine = Machine::new(vec![formula("deep", "2", &[])]);
+        of_tap(&machine, "vault", "1");
+        machine
+            .held
+            .insert("vault".into(), "from acme/tools".into());
+        machine.has(&formula("deep", "1", &[]), true);
+        let plan = machine.plan(&["vault", "deep"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), ["deep 1>2"]);
+        assert_eq!(
+            (plan.over.as_slice(), plan.already.len()),
+            (&["vault".to_owned()][..], 1)
+        );
+        assert_eq!(
+            plan.warnings,
+            [
+                "vault stays as it is: it comes from acme/tools, which only Homebrew can install from"
+            ]
+        );
     }
 
     #[test]

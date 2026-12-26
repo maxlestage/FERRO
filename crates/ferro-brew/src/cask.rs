@@ -1270,7 +1270,12 @@ fn is_installed(cask: &CaskEntry, prefix: &Prefix) -> bool {
 /// What comes from another tap, or a file, is not compared. What Homebrew disabled is
 /// never upgraded either, which depends on the day: see [`CaskEntry::is_disabled`].
 pub fn is_outdated(installed: &survey::Cask, entry: &CaskEntry, greedy: bool) -> bool {
-    if !installed.is_published() || entry.version.is_empty() {
+    installed.is_published() && has_another(installed, entry, greedy)
+}
+
+/// The same, whatever the source it comes from, of which `entry` is.
+pub fn has_another(installed: &survey::Cask, entry: &CaskEntry, greedy: bool) -> bool {
+    if entry.version.is_empty() {
         return false;
     }
     let Some(version) = &installed.version else {

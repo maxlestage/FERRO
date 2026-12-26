@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
+use ferro_brew::plan;
 use ferro_brew::unfinished::Task;
 use ferro_brew::written::Remote;
 use ferro_brew::{BrewError, Installed, Keg, Prefix, Receipt};
@@ -281,11 +282,13 @@ impl Ferro {
             let expected = expected.map(|(path, mark)| (path.clone(), mark.digest.clone()));
             issues = differences(&expected.collect(), &found);
         } else {
-            notes.push(
-                "Homebrew installed it: FERRO has nothing to compare it with (`ferro brew \
-                 reinstall` installs it again)"
-                    .to_owned(),
-            );
+            let again = match plan::is_published(package) {
+                true => " (`ferro brew reinstall` installs it again)",
+                false => "",
+            };
+            notes.push(format!(
+                "Homebrew installed it: FERRO has nothing to compare it with{again}"
+            ));
         }
         for dependency in prefix.dependencies(package) {
             if !all.iter().any(|p| p.keg.name == dependency) {

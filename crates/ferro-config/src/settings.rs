@@ -266,6 +266,17 @@ pub struct HomebrewSettings {
     pub api: String,
     /// Where its compiled packages are (the registry of Homebrew, or a mirror of it).
     pub bottles: String,
+    /// Where the files of the other taps are read (those of GitHub, or a mirror of it), for
+    /// the version of what is installed from them alone; `off`: nowhere. Written only once
+    /// changed: the FERRO of before refuses what it does not know.
+    #[serde(skip_serializing_if = "is_github")]
+    pub taps: String,
+}
+
+const GITHUB: &str = "https://raw.githubusercontent.com";
+
+fn is_github(address: &str) -> bool {
+    address == GITHUB
 }
 
 impl Default for HomebrewSettings {
@@ -275,6 +286,7 @@ impl Default for HomebrewSettings {
             prefix: String::new(),
             api: "https://formulae.brew.sh/api".to_owned(),
             bottles: "https://ghcr.io/v2/homebrew/core".to_owned(),
+            taps: GITHUB.to_owned(),
         }
     }
 }
@@ -316,7 +328,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 20] = [
+    pub const KEYS: [(&'static str, &'static str); 21] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -392,6 +404,10 @@ impl Config {
         (
             "homebrew.bottles",
             "where Homebrew's compiled packages are downloaded from (an https address)",
+        ),
+        (
+            "homebrew.taps",
+            "where the version of what comes from other taps of GitHub is read (an https address), or off",
         ),
         ("ui.color", "colors in the terminal (auto, always or never)"),
     ];
@@ -475,6 +491,7 @@ impl Config {
             "homebrew.prefix" => self.homebrew.prefix.clone(),
             "homebrew.api" => self.homebrew.api.clone(),
             "homebrew.bottles" => self.homebrew.bottles.clone(),
+            "homebrew.taps" => self.homebrew.taps.clone(),
             "ui.color" => match self.ui.color {
                 Color::Auto => "auto",
                 Color::Always => "always",
@@ -601,19 +618,26 @@ impl Config {
                 }
                 self.homebrew.prefix = path.to_owned();
             }
-            "homebrew.api" | "homebrew.bottles" | "security.advisories" => {
+            "homebrew.taps" if value == "off" => self.homebrew.taps = value.to_owned(),
+            "homebrew.api" | "homebrew.bottles" | "homebrew.taps" | "security.advisories" => {
                 let address = value.trim_end_matches('/');
                 // On this machine, a mirror may do without https (the downloader has
                 // the same rule).
                 let accepted = ["https://", "http://127.0.0.1:", "http://localhost:"]
                     .iter()
                     .any(|start| address.len() > start.len() && address.starts_with(start));
-                if !accepted || address.contains(char::is_whitespace) {
-                    return Err(invalid("an https address"));
+                // Paths are added to it, and nobody says who asks.
+                let plain = key != "homebrew.taps" || !address.contains(['@', '?', '#']);
+                if !accepted || !plain || address.contains(char::is_whitespace) {
+                    return Err(invalid(match key {
+                        "homebrew.taps" => "an https address, or off",
+                        _ => "an https address",
+                    }));
                 }
                 let setting = match key {
                     "homebrew.api" => &mut self.homebrew.api,
                     "homebrew.bottles" => &mut self.homebrew.bottles,
+                    "homebrew.taps" => &mut self.homebrew.taps,
                     _ => &mut self.security.advisories,
                 };
                 *setting = address.to_owned();
@@ -670,6 +694,8 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("[registry]"), "{text}");
         assert!(!text.contains("advisories"), "{text}");
+        assert!(!text.contains("taps"), "{text}");
+        config.set("homebrew.taps", "off").unwrap();
         config.set("registry.official", "embedded").unwrap();
         config.save(&path).unwrap();
         let read = Config::load(&path).unwrap();
@@ -707,6 +733,9 @@ mod tests {
             ("homebrew.prefix", "/a/../b"),
             ("homebrew.api", "http://example.com"),
             ("homebrew.bottles", ""),
+            ("homebrew.taps", "false"),
+            ("homebrew.taps", "http://example.com"),
+            ("homebrew.taps", "https://me:secret@example.com"),
             ("security.advisories", "http://example.com"),
             ("registry.official", "none"),
             ("ui.color", "blue"),

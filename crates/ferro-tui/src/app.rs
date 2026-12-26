@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use ferro_session::messages::{
-    Ask, End, Found, Homebrew, Id, Lists, Row, Service, Source, Step, Tell, Want, What,
+    Ask, End, Found, Homebrew, Id, Lists, Note, Row, Service, Source, Step, Tell, Want, What,
 };
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
@@ -818,8 +818,15 @@ impl App {
             return;
         };
         let (id, newer) = (row.id.clone(), row.newer.is_some());
-        let withdrawn = row.notes.iter().find(|note| note.what == What::Withdrawn);
-        match (newer, withdrawn) {
+        // Not up to date: nobody can tell.
+        let told = |note: &&Note| {
+            matches!(
+                note.what,
+                What::Withdrawn | What::Unfollowed | What::InItsTap
+            )
+        };
+        let told = row.notes.iter().find(told);
+        match (newer, told) {
             (true, _) => self.want(Want::Upgrade(id)),
             (false, Some(note)) => self.message = Some(note.text.clone()),
             (false, None) => {

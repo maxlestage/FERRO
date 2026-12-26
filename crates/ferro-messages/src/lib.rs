@@ -177,6 +177,8 @@ pub enum What {
     Held,
     /// Nobody tells FERRO of its newer versions.
     Unfollowed,
+    /// The tap it comes from has a newer version, which only Homebrew can install.
+    InItsTap,
     /// Its newer version is not installed from here: see [`Reason`].
     Elsewhere,
 }

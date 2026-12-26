@@ -6,12 +6,13 @@ use std::process::ExitCode;
 
 use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
 use ferro_core::homebrew::index::{Hit, Index};
-use ferro_core::homebrew::plan::{Mode, Plan};
+use ferro_core::homebrew::plan::{Mode, Plan, is_another, other_tap};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
-    CaskOutdated, CaskPlan, Error, Ferro, Kind, Leaving, RetiredState, Retirement, ServiceAction,
+    CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, Leaving, RetiredState, Retirement,
+    ServiceAction,
 };
 use serde_json::{Value, json};
 
@@ -19,6 +20,7 @@ use crate::administrator;
 use crate::args::{BrewBundleCommand, BrewCommand, BrewKind, BrewServicesCommand, CaskArgs};
 use crate::brewjson;
 use crate::cask;
+use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
 
 /// The options of `brew` that are commands (`brew --prefix jq`), as commands of ours.
@@ -135,8 +137,8 @@ pub fn run(
                 ..Asked::of(casks)
             };
             install(ferro, packages, Mode::Upgrade, kind, &options, out)?;
-            if packages.is_empty() && !kind.cask {
-                say_not_followed(ferro, out)?;
+            if packages.is_empty() {
+                othertap::say_all(ferro, kind, out)?;
             }
         }
         BrewCommand::Uninstall {
@@ -290,24 +292,29 @@ pub fn run(
                 true => Vec::new(),
                 false => ferro.cask_outdated(*greedy)?,
             };
-            if !packages.is_empty() {
-                let named = named.iter().map(|name| ferro.brew_name(name));
-                let named = named.collect::<Result<Vec<_>, _>>()?;
-                outdated.retain(|o| named.contains(&o.name));
-                casks.retain(|o| {
+            let named = named.iter().map(|name| ferro.brew_name(name));
+            let named = named.collect::<Result<Vec<_>, _>>()?;
+            let is_named = |kind: Kind, name: &str| match kind {
+                Kind::Package => named.iter().any(|named| named == name),
+                Kind::Cask => {
                     let mut names = named_casks.iter();
-                    names.any(|name| name.rsplit('/').next() == Some(&o.name))
-                });
+                    names.any(|named| named.rsplit('/').next() == Some(name))
+                }
+            };
+            let of_these = (!packages.is_empty()).then_some(&is_named as othertap::Wanted<'_>);
+            let elsewhere = othertap::compared(ferro, kind, *greedy, of_these)?;
+            if !packages.is_empty() {
+                outdated.retain(|o| is_named(Kind::Package, &o.name));
+                casks.retain(|o| is_named(Kind::Cask, &o.name));
             }
             if out.json && (format.is_some() || as_brew()) {
-                out.json(&brewjson::outdated(ferro, &outdated, &casks)?);
+                out.json(&brewjson::outdated(ferro, &outdated, &casks, &elsewhere)?);
             } else {
-                show_outdated(&outdated, &casks, out);
+                show_outdated(&outdated, &casks, &elsewhere, out);
+                othertap::say(&elsewhere, out);
             }
-            if packages.is_empty() && !kind.cask {
-                say_not_followed(ferro, out)?;
-            }
-            if !packages.is_empty() && !(outdated.is_empty() && casks.is_empty()) {
+            let none = outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty();
+            if !packages.is_empty() && !none {
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -316,12 +323,14 @@ pub fn run(
             tree: true,
             ..
         } => {
-            let name = ferro.brew_info(package)?.formula.name;
+            // What it needs itself; the catalog says the rest.
+            let formula = ferro.brew_info(package)?.formula;
+            let index = ferro.brew_index()?;
             if out.json {
-                out.json(&tree_json(&ferro.brew_index()?, &name)?);
+                out.json(&tree_json(&index, &formula.name, &formula.dependencies)?);
             } else {
-                out.line(&name);
-                show_tree(&ferro.brew_index()?, &name, "", out)?;
+                out.line(&formula.name);
+                show_tree(&index, &formula.dependencies, "", out)?;
             }
         }
         BrewCommand::Deps {
@@ -343,6 +352,10 @@ pub fn run(
             let mut found = serde_json::Map::new();
             let index = ferro.brew_index()?;
             let all = ferro.brew_list()?;
+            // `acme/tools/app` is `app` here.
+            let called = |name: &String| Ok(ferro.brew_called(name)?.unwrap_or(name.clone()));
+            let packages = packages.iter().map(called);
+            let packages = packages.collect::<Result<Vec<_>, Error>>()?;
             for installed in &all {
                 let name = installed.keg.name.clone();
                 if !packages.is_empty() && !packages.contains(&name) {
@@ -447,7 +460,11 @@ pub fn run(
         }
         BrewCommand::Caskroom { applications } => {
             let caskroom = ferro.brew_place()?.prefix.root().join("Caskroom");
-            let of_some = applications.iter().map(|name| caskroom.join(name));
+            let token = |name: &String| match ferro_core::full_name(name) {
+                Some((_, token)) => caskroom.join(token),
+                None => caskroom.join(name),
+            };
+            let of_some = applications.iter().map(token);
             paths(&caskroom, of_some.collect(), out);
         }
         BrewCommand::Cache => path(&ferro.paths().cache(), out),
@@ -554,6 +571,10 @@ pub fn install(
     };
     let mut said = json!({});
     let any = !packages.is_empty() || (all && !kind.cask);
+    let elsewhere = match mode == Mode::Upgrade && !all {
+        true => othertap::of_named(ferro, &packages, &casks, asked.greedy, out)?,
+        false => Elsewhere::default(),
+    };
     let all_casks = casks.is_empty();
     let more = !all_casks || (all && !kind.formula && !ferro.cask_list()?.is_empty());
     if more {
@@ -592,8 +613,13 @@ pub fn install(
                     true => gets_nothing_newer(ferro),
                     false => !plan.over.is_empty() || !next.over.is_empty(),
                 };
-            if next.steps.is_empty() {
-                show_done(&done, mode, over, out);
+            // Not even that there is nothing: another one has it, which is said below.
+            if next.steps.is_empty() && !(nothing && !elsewhere.newer.is_empty()) {
+                let nothing = match over {
+                    true => NOTHING_NEWER,
+                    false => othertap::up_to_date(ferro, &packages),
+                };
+                show_done(&done, mode, nothing, out);
             }
             show_path(ferro, &done, out)?;
         }
@@ -603,6 +629,7 @@ pub fn install(
         out.go_on()?;
         said["casks"] = cask::install(ferro, &casks, mode, asked, !any, out)?;
     }
+    othertap::say_named(ferro, &elsewhere, out)?;
     if out.json {
         out.json(&said);
     }
@@ -727,8 +754,8 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Res
     Ok(())
 }
 
-/// `over`: some get nothing newer any more.
-fn show_done(done: &[BrewDone], mode: Mode, over: bool, out: &Output) {
+/// `nothing`: what is said when there is nothing newer.
+fn show_done(done: &[BrewDone], mode: Mode, nothing: &str, out: &Output) {
     for package in done {
         let mut detail = match &package.replaces {
             Some(old) => format!("{old} → {}", package.version),
@@ -751,24 +778,11 @@ fn show_done(done: &[BrewDone], mode: Mode, over: bool, out: &Output) {
         }
     }
     match (done.len(), mode) {
-        (0, Mode::Upgrade) if over => out.note(NOTHING_NEWER),
-        (0, Mode::Upgrade) => out.note("Everything is up to date."),
+        (0, Mode::Upgrade) => out.note(nothing),
         (0, _) => {}
         (n, Mode::Upgrade) => out.summary(n, "upgraded or installed"),
         (n, _) => out.summary(n, "installed"),
     }
-}
-
-/// What the lists of new versions say nothing of.
-pub fn say_not_followed(ferro: &Ferro, out: &Output) -> Result<(), Error> {
-    let names = ferro.brew_not_followed()?;
-    if !names.is_empty() {
-        out.hint(&format!(
-            "Not compared: {}, from other sources than Homebrew's own. Only Homebrew follows them.",
-            names.join(", ")
-        ));
-    }
-    Ok(())
 }
 
 pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
@@ -798,7 +812,7 @@ pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
 }
 
 pub fn package_json(package: &Installed) -> Value {
-    json!({
+    let said = json!({
         "name": package.keg.name,
         "version": package.keg.version,
         "path": package.keg.path,
@@ -808,7 +822,8 @@ pub fn package_json(package: &Installed) -> Value {
         "previous": package.others,
         "dependencies": package.receipt.dependencies(),
         "source": "homebrew",
-    })
+    });
+    othertap::with_tap(said, other_tap(package))
 }
 
 fn list(
@@ -945,26 +960,38 @@ fn say_of_each(
     };
     let mut said = Vec::new();
     for name in &packages {
-        let formula = ferro.brew_info(name)?.formula;
-        said.push((formula.name, text(formula.description, formula.homepage)));
+        let info = ferro.brew_info(name)?;
+        let formula = info.formula;
+        let text = text(formula.description, formula.homepage);
+        said.push((formula.name, text, info.from));
     }
     for name in &casks {
-        let cask = ferro.cask_info(name)?.cask;
-        said.push((cask.token, text(cask.description, cask.homepage)));
+        let info = ferro.cask_info(name)?;
+        let text = text(info.cask.description, info.cask.homepage);
+        said.push((info.cask.token, text, info.from));
     }
     let json = said
         .iter()
-        .map(|(name, text)| json!({ "name": name, key: text }));
+        .map(|(name, text, _)| json!({ "name": name, key: text }));
     out.json_only(&json.collect::<Vec<_>>());
-    for (name, text) in &said {
-        out.line(&format!("{name}: {text}"));
+    for (name, text, from) in &said {
+        out.line(&match from {
+            Some(from) => format!(
+                "{name}: not known, it comes from {}",
+                othertap::source(from)
+            ),
+            None => format!("{name}: {text}"),
+        });
     }
     Ok(())
 }
 
 /// All that an installed package needs; as its receipt says when Homebrew no longer
-/// publishes it.
+/// publishes it, or never did.
 fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
+    if is_another(installed) {
+        return Ok(installed.receipt.dependencies());
+    }
     let name = &installed.keg.name;
     match index.closure(std::slice::from_ref(name)) {
         Ok(all) => {
@@ -976,8 +1003,11 @@ fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
     }
 }
 
-fn show_tree(index: &Index, name: &str, before: &str, out: &Output) -> Result<(), Error> {
-    let needed = index.get(name)?.map(|f| f.dependencies).unwrap_or_default();
+fn dependencies(index: &Index, name: &str) -> Result<Vec<String>, Error> {
+    Ok(index.get(name)?.map(|f| f.dependencies).unwrap_or_default())
+}
+
+fn show_tree(index: &Index, needed: &[String], before: &str, out: &Output) -> Result<(), Error> {
     for (at, name) in needed.iter().enumerate() {
         let last = at + 1 == needed.len();
         out.line(&format!(
@@ -985,14 +1015,14 @@ fn show_tree(index: &Index, name: &str, before: &str, out: &Output) -> Result<()
             if last { "└──" } else { "├──" }
         ));
         let before = format!("{before}{}", if last { "    " } else { "│   " });
-        show_tree(index, name, &before, out)?;
+        show_tree(index, &dependencies(index, name)?, &before, out)?;
     }
     Ok(())
 }
 
-fn tree_json(index: &Index, name: &str) -> Result<Value, Error> {
-    let needed = index.get(name)?.map(|f| f.dependencies).unwrap_or_default();
-    let needed = needed.iter().map(|name| tree_json(index, name));
+fn tree_json(index: &Index, name: &str, needed: &[String]) -> Result<Value, Error> {
+    let needed = needed.iter();
+    let needed = needed.map(|name| tree_json(index, name, &dependencies(index, name)?));
     Ok(json!({ "name": name, "dependencies": needed.collect::<Result<Vec<_>, _>>()? }))
 }
 
@@ -1059,9 +1089,18 @@ fn each(
     result
 }
 
-pub fn show_outdated(outdated: &[BrewOutdated], casks: &[CaskOutdated], out: &Output) {
+/// `elsewhere`: what is of other taps than Homebrew's own.
+pub fn show_outdated(
+    outdated: &[BrewOutdated],
+    casks: &[CaskOutdated],
+    elsewhere: &Elsewhere,
+    out: &Output,
+) {
     if out.json {
-        out.json(&outdated_json(outdated, casks, &[]));
+        out.json(&othertap::with_all_rows(
+            outdated_json(outdated, casks, &[]),
+            elsewhere,
+        ));
         return;
     }
     for package in outdated {
@@ -1077,8 +1116,9 @@ pub fn show_outdated(outdated: &[BrewOutdated], casks: &[CaskOutdated], out: &Ou
     for cask in casks {
         out.line(&cask::outdated_line(cask));
     }
-    if outdated.is_empty() && casks.is_empty() {
-        out.hint("Everything is up to date.");
+    othertap::show_newer(elsewhere, out);
+    if outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty() {
+        out.hint(othertap::nothing_newer(&elsewhere.rest));
     }
 }
 
@@ -1156,6 +1196,7 @@ pub fn info_json(info: &BrewInfo) -> Value {
         "refusal": info.refusal,
         "needs": info.closure,
     });
+    let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
     with_retired(said, info.retired.as_ref())
 }
 
@@ -1195,11 +1236,14 @@ pub fn state_row(
 pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Error> {
     let formula = &info.formula;
     out.line(&format!(
-        "{} {}  (homebrew)",
+        "{} {}  ({})",
         out.paint_bold(&formula.name),
-        formula.version
+        formula.version,
+        info.from.as_deref().map_or("homebrew", othertap::source)
     ));
-    out.line(&formula.description);
+    if info.from.is_none() {
+        out.line(&formula.description);
+    }
     let row = |name: &str, value: &str| {
         if !value.is_empty() {
             out.line(&format!("  {name:<13} {value}"));
@@ -1218,6 +1262,10 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
         formula.keg_only.as_deref().unwrap_or_default(),
     );
     match &info.installed {
+        Some(package) if info.elsewhere => {
+            let from = other_tap(package).unwrap_or_else(|| "file".to_owned());
+            row("Installed", &othertap::another(&package.keg.version, &from));
+        }
         Some(package) => {
             row("Installed", &package.keg.version);
             row("In", &package.keg.path.display().to_string());
@@ -1225,6 +1273,10 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
             row("Needed by", &ferro.brew_uses(&package.keg.name)?.join(", "));
         }
         None => row("Installed", "no"),
+    }
+    if let Some(from) = &info.from {
+        let theirs = info.namesake.then(|| format!("homebrew/{}", formula.name));
+        othertap::source_rows(from, theirs.as_deref(), row);
     }
     let refusal = info.refusal.as_deref();
     let state = state_row(
@@ -1422,7 +1474,7 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
         out.json(&json!({ "prefix": setup.prefix, "changed": true, "installed": done }));
         return Ok(ExitCode::SUCCESS);
     }
-    show_done(&done, Mode::Install, false, out);
+    show_done(&done, Mode::Install, NOTHING_NEWER, out);
     out.done(
         "homebrew",
         &format!("the packages go to {}", setup.prefix.display()),
@@ -1472,6 +1524,7 @@ fn shell(line: &str, out: &Output) -> bool {
 
 fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error> {
     let findings = ferro.brew_check_retire()?;
+    let left = ferro.brew_left_behind()?;
     for finding in &findings {
         let mut text = finding.message.clone();
         for path in finding.paths.iter().take(10) {
@@ -1479,6 +1532,15 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
         }
         if finding.paths.len() > 10 {
             text.push_str(&format!("\n    and {} more", finding.paths.len() - 10));
+        }
+        out.warning(&text);
+    }
+    if !left.is_empty() {
+        let mut text = "once Homebrew is aside, nobody updates these any more, unless they do it \
+                        themselves:"
+            .to_owned();
+        for one in &left {
+            text.push_str(&format!("\n    {one}"));
         }
         out.warning(&text);
     }
@@ -1500,7 +1562,11 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
     }
     let retired = ferro.brew_retire()?;
     if out.json {
-        out.json(&json!({ "directory": retired.directory, "shim": retired.shim }));
+        let mut said = json!({ "directory": retired.directory, "shim": retired.shim });
+        if !left.is_empty() {
+            said["not_updated"] = json!(left);
+        }
+        out.json(&said);
     } else {
         out.done(
             "homebrew",
@@ -1583,7 +1649,7 @@ fn bundle(
         ferro.brew_install(&plan, false, out)
     })?;
     if !out.json {
-        show_done(&done, Mode::Install, false, out);
+        show_done(&done, Mode::Install, NOTHING_NEWER, out);
     }
     out.go_on()?;
     let casks = cask::bundle(ferro, &needs, options.yes, out)?;

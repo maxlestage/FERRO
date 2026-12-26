@@ -247,6 +247,11 @@ impl Receipt {
         })
     }
 
+    /// The file its formula was, when it was one.
+    pub fn formula_file(&self) -> Option<&str> {
+        self.string(&["source", "path"])
+    }
+
     pub fn is_head(&self) -> bool {
         self.string(&["source", "spec"]) == Some("head")
     }

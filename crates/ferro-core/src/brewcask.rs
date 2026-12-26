@@ -20,6 +20,7 @@ use ferro_security::Sha256Hex;
 
 use crate::brew::{Place, home, made_on, today};
 use crate::graph::Kind;
+use crate::othertap::full_name;
 use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
@@ -114,6 +115,11 @@ pub struct CaskInfo {
     /// The one of this name that is installed comes from another source: it is another
     /// application, of which the catalog says nothing.
     pub elsewhere: bool,
+    /// Where the one that is described comes from (`acme/tools`, or `file`), when it is the
+    /// one that is installed and not one of Homebrew's catalog.
+    pub from: Option<String>,
+    /// The catalog has another one of the same name.
+    pub namesake: bool,
 }
 
 /// Where casks are installed, and for whom.
@@ -289,7 +295,7 @@ fn decoded(text: &str) -> String {
 }
 
 /// A path for an address, each part of it protected.
-fn encoded(path: &str) -> String {
+pub(crate) fn encoded(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
@@ -397,6 +403,10 @@ impl Ferro {
         }
         let token = name.strip_prefix("homebrew/cask/").unwrap_or(name);
         let place = self.brew_place()?;
+        if let Some((tap, token)) = full_name(name) {
+            let of_tap = |here: &Cask| here.other_tap() == Some(tap.as_str());
+            return Ok(caskroom::installed(&place.prefix, token).filter(of_tap));
+        }
         let current = caskroom::current_name(&place.prefix, token);
         if let Some(cask) = caskroom::installed(&place.prefix, &current) {
             return Ok(Some(cask));
@@ -408,13 +418,16 @@ impl Ferro {
             CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
                 std::iter::once(&cask.token)
                     .chain(&cask.old_tokens)
-                    .find_map(|token| caskroom::installed(&place.prefix, token))
+                    .filter_map(|token| caskroom::installed(&place.prefix, token))
+                    // One of another tap can have the name that this one had.
+                    .find(Cask::is_published)
             }
             _ => None,
         })
     }
 
     fn cask_need(&self, name: &str) -> Result<Cask, Error> {
+        self.brew_not_theirs(name)?;
         let missing = || BrewError::NotInstalled {
             name: name.to_owned(),
         };
@@ -450,7 +463,12 @@ impl Ferro {
         }
     }
 
+    /// What is known of the application `name`: the one that is installed, else the one of
+    /// Homebrew's catalog, which `homebrew/cask/<name>` always is.
     pub fn cask_info(&self, name: &str) -> Result<CaskInfo, Error> {
+        if let Some(info) = self.cask_other_info(name)? {
+            return Ok(info);
+        }
         let place = self.brew_place()?;
         let index = self.brew_index()?;
         let cask = Self::cask_entry(&index, name)?;
@@ -459,6 +477,8 @@ impl Ferro {
         let retired = leaving::cask(&index, &cask, &today());
         let installed = self.cask_installed(&cask.token)?;
         Ok(CaskInfo {
+            from: None,
+            namesake: false,
             retired: retired.map(|retired| (retired, made_on(&index))),
             elsewhere: installed.as_ref().is_some_and(|here| {
                 !health::is_homebrews(health::cask_source(here).as_deref(), Kind::Cask)
@@ -510,6 +530,12 @@ impl Ferro {
             });
         }
         Ok(outdated)
+    }
+
+    /// Whether an application that updates itself is at `version` already, or after it.
+    pub(crate) fn cask_is_ahead(&self, here: &Cask, version: &str) -> Result<bool, Error> {
+        let ground = self.cask_ground(CaskOptions::default())?;
+        Ok(caskroom::ahead(&ground.context(), here, version).is_some())
     }
 
     /// What installing or upgrading `names` comes to. For an upgrade, no name means all
@@ -609,6 +635,7 @@ impl Ferro {
         };
         for (_, part) in parts {
             plan.already.extend(part.already);
+            plan.over.extend(part.over);
             for step in part.steps {
                 match plan
                     .steps
@@ -663,6 +690,9 @@ impl Ferro {
         name: &str,
         mode: Mode,
     ) -> Result<CaskPlan, Error> {
+        if let Some(plan) = self.cask_stays(index, name, mode)? {
+            return Ok(plan);
+        }
         let mut plan = CaskPlan::default();
         let token = Self::cask_entry(index, name)?.token;
         let present = self.cask_installed(&token)?;
@@ -1115,6 +1145,10 @@ impl Ferro {
         if !force && let Some(index) = self.brew_known()? {
             let going = |token: &str| casks.iter().any(|c| c.token == token);
             for other in self.cask_list()? {
+                // The catalog says nothing of what another one of this name needs.
+                if !other.is_published() {
+                    continue;
+                }
                 let needs = index.cask(&other.token)?.map(|c| c.depends_on.casks);
                 let needs = needs.unwrap_or_default();
                 let needed = casks.iter().find(|cask| needs.contains(&cask.token));

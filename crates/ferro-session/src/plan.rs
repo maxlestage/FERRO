@@ -1,8 +1,11 @@
 //! What a change would do, before anything is done.
 
-use ferro_core::homebrew::plan::{Mode, Plan as BrewPlan};
+use ferro_core::homebrew::plan::{Mode, Plan as BrewPlan, other_tap};
 use ferro_core::homebrew::service::State;
-use ferro_core::{CaskOptions, CaskPlan, Error, Ferro, InstallOptions, Plan, Target, Unfollowed};
+use ferro_core::{
+    CaskOptions, CaskPlan, Error, Ferro, InstallOptions, NotCompared, Plan, Target, Unfollowed,
+    look_at_all,
+};
 use ferro_messages::{Card, Change, How, Id, Kind, Reason, Source, Trouble, Want};
 
 use crate::lists::id;
@@ -238,8 +241,15 @@ fn to_install(ferro: &Ferro, id: &Id) -> Result<String, Error> {
 /// The same for one that is installed.
 fn installed(ferro: &Ferro, id: &Id) -> Result<String, Error> {
     let name = &id.name;
-    Ok(match (id.source, id.kind) {
-        (Source::Ferro, _) => name.clone(),
+    let tap = match (id.source, id.kind) {
+        (Source::Ferro, _) => return Ok(name.clone()),
+        (_, Kind::Package) => ferro.brew_installed(name)?.and_then(|p| other_tap(&p)),
+        (_, Kind::Application) => ferro
+            .cask_installed(name)?
+            .and_then(|cask| cask.other_tap().map(str::to_owned)),
+    };
+    Ok(match (tap, id.kind) {
+        (Some(tap), _) => format!("{tap}/{name}"),
         (_, Kind::Application) => format!("homebrew/cask/{name}"),
         _ if ferro.brew_owns(name)?.as_ref() == Some(name) => name.clone(),
         _ => format!("homebrew/{name}"),
@@ -438,13 +448,16 @@ fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
         if !ferro.cask_list()?.is_empty() {
             applications_outdated(ferro, planned)?;
         }
-        let others = ferro.brew_not_followed()?;
-        if !others.is_empty() {
-            planned.warnings.push(format!(
-                "not compared: {}, from other sources than Homebrew's own",
-                others.join(", ")
-            ));
-        }
+        let elsewhere = ferro.brew_elsewhere(&look_at_all(true))?;
+        let newer = elsewhere.newer.iter();
+        let newer = newer.map(|one| format!("{}: {}", one.name, one.told()));
+        planned.warnings.extend(newer);
+        planned.warnings.extend(elsewhere.notes);
+        let (theirs, others) = NotCompared::told(&elsewhere.rest);
+        let theirs = theirs.map(|names| format!("{names}, from other sources than Homebrew's own"));
+        let rest = theirs.into_iter().chain(others);
+        let rest = rest.map(|names| format!("not compared: {names}"));
+        planned.warnings.extend(rest);
     }
     planned
         .parts

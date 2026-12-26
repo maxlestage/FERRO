@@ -643,6 +643,19 @@ impl Cask {
         !self.from_file && tap.is_none_or(|tap| tap == "homebrew/cask")
     }
 
+    /// Its source, when it is another tap.
+    pub fn other_tap(&self) -> Option<&str> {
+        self.tap.as_deref().filter(|tap| *tap != "homebrew/cask")
+    }
+
+    /// Why nothing of Homebrew's catalog takes its place, when it is not of it.
+    pub fn why_other(&self) -> String {
+        match self.other_tap() {
+            Some(tap) => format!("it comes from {tap}, which only Homebrew can install from"),
+            None => "it was installed from a file".to_owned(),
+        }
+    }
+
     /// Where its applications are.
     fn applications(&self) -> Vec<PathBuf> {
         let dir = self
@@ -727,7 +740,7 @@ fn is_own(tap: &str) -> bool {
 }
 
 /// The address a tap was cloned from, read in `.git/config`.
-fn remote(tap: &Path) -> Option<String> {
+pub(crate) fn remote(tap: &Path) -> Option<String> {
     let text = fs::read_to_string(tap.join(".git/config")).ok()?;
     let mut in_origin = false;
     for line in text.lines().map(str::trim) {

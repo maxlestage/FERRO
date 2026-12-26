@@ -29,6 +29,7 @@ mod health;
 mod impact;
 mod maintain;
 mod offline;
+mod othertap;
 mod plan;
 mod policy;
 mod profiles;
@@ -44,6 +45,7 @@ mod snapshot;
 mod stopping;
 mod takeover;
 mod taps;
+mod tapversions;
 mod tested;
 mod tools;
 mod verify;
@@ -110,6 +112,7 @@ pub use health::Leaving;
 pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, User};
 pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult};
 pub use offline::{Packed, is_portable};
+pub use othertap::{NotCompared, full_name};
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use policy::{NotJudged, Policy, PolicyCheck, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
@@ -128,6 +131,7 @@ pub use taps::{
     cosign_rotation, delegate_registry, generate_key, public_key, rotate_registry, sign_delegation,
     sign_registry,
 };
+pub use tapversions::{Elsewhere, HomebrewItself, Look, TapOutdated, look_at_all};
 pub use tested::{PackageTests, Tested, Trying};
 pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};

@@ -9,10 +9,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use ferro_brew::BrewError;
 use ferro_model::parse_version;
 use serde::Serialize;
 
-use crate::{Error, Ferro, InstallOptions, Target, graph};
+use crate::{Error, Ferro, InstallOptions, Target, full_name, graph};
 
 /// One conflict.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -38,6 +39,12 @@ impl Ferro {
         candidates: &[String],
         path: &[PathBuf],
     ) -> Result<Vec<Conflict>, Error> {
+        if let Some(theirs) = candidates.iter().find(|name| full_name(name).is_some()) {
+            return Err(BrewError::Refused(format!(
+                "{theirs} is a package of Homebrew: `ferro conflict` is only about FERRO's own"
+            ))
+            .into());
+        }
         let mut conflicts = Vec::new();
         let installed = self.db.all_installed()?;
         let by_name: BTreeMap<&str, &ferro_model::InstalledPackage> =

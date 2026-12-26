@@ -4,13 +4,14 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use ferro_brew::plan::Mode;
+use ferro_brew::left::{self, Left};
+use ferro_brew::plan::{self, Mode};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
 use ferro_brew::{BrewError, Installed, Lookup, Prefix, Survey, shellenv, survey};
 use ferro_registry::OFFICIAL_REGISTRY;
 
-use crate::brew::{home, today};
+use crate::brew::{home, is_other, today};
 use crate::graph::GraphPackage;
 use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
 
@@ -129,6 +130,11 @@ impl Ferro {
         if let Some(name) = forced(text) {
             return Ok(Some(name.to_owned()));
         }
+        if self.brew_enabled()
+            && let Some(name) = self.brew_called(text)?
+        {
+            return Ok(Some(name));
+        }
         if !self.brew_enabled() || text.contains('/') || text.ends_with(".toml") {
             return Ok(None);
         }
@@ -177,6 +183,12 @@ impl Ferro {
     /// The name of an installed package of Homebrew called `text`, when FERRO has none
     /// of its own.
     pub fn brew_owns(&self, text: &str) -> Result<Option<String>, Error> {
+        if self.brew_enabled()
+            && let Some(name) = self.brew_called(text)?
+        {
+            // Not an application.
+            return Ok(Some(name).filter(|name| !name.contains('/')));
+        }
         let (name, forced) = match forced(text) {
             Some(name) => (name, true),
             None => (text, false),
@@ -211,6 +223,10 @@ impl Ferro {
     // ----- Services ----------------------------------------------------------------------
 
     fn brew_service_of(&self, place: &Place, name: &str) -> Result<Option<Service>, Error> {
+        // The catalog has the service of another package.
+        if is_other(&place.prefix, name) {
+            return Ok(None);
+        }
         let Some(formula) = self
             .brew_known()?
             .map(|index| index.get(name))
@@ -261,11 +277,7 @@ impl Ferro {
     ) -> Result<Vec<String>, Error> {
         self.lock()?;
         let place = self.brew_place()?;
-        let installed = self
-            .brew_installed(name)?
-            .ok_or_else(|| BrewError::NotInstalled {
-                name: name.to_owned(),
-            })?;
+        let installed = self.brew_need(name)?;
         let keg = &installed.keg;
         let manager = Manager::for_system(&place.prefix, &home());
         if action == ServiceAction::Stop {
@@ -275,12 +287,17 @@ impl Ferro {
         if let Some(reason) = self.brew_service_refusal() {
             return Err(crate::services::refused(&keg.name, &reason));
         }
-        let service =
-            self.brew_service_of(&place, &keg.name)?
-                .ok_or_else(|| BrewError::Unavailable {
-                    name: keg.name.clone(),
-                    reason: "it does not run in the background".to_owned(),
-                })?;
+        let service = self.brew_service_of(&place, &keg.name)?;
+        let service = service.ok_or_else(|| BrewError::Unavailable {
+            name: keg.name.clone(),
+            reason: match plan::is_another(&installed) {
+                true => format!(
+                    "{}: FERRO does not know its service",
+                    plan::why_other(&installed)
+                ),
+                false => "it does not run in the background".to_owned(),
+            },
+        })?;
         Ok(match action {
             ServiceAction::Start => manager.start(&service, keg)?,
             _ => manager.restart(&service, keg)?,
@@ -411,6 +428,14 @@ impl Ferro {
     /// What is worth knowing before [`Ferro::brew_retire`].
     pub fn brew_check_retire(&self) -> Result<Vec<Finding>, Error> {
         Ok(retire::check(&self.brew_place()?.as_homebrew())?)
+    }
+
+    /// What nobody updates once Homebrew is aside.
+    pub fn brew_left_behind(&self) -> Result<Vec<Left>, Error> {
+        let brew = self.brew_place()?.as_homebrew();
+        // Without the catalog, what the receipts say is still told.
+        let index = self.brew_known().ok().flatten();
+        Ok(left::left(&brew, index.as_ref(), &today())?)
     }
 
     /// Puts Homebrew's own code aside; its command then calls FERRO. The packages stay

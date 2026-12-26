@@ -177,6 +177,13 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   reason, as is what cannot be looked up; and a failure of the network is an error, never
   a good answer. See [the
   command](../commands/README.md#ferro-audit---vulnerabilities-package).
+- **Versions of other taps.** For what Homebrew installed from another tap than its own,
+  `outdated`, `upgrade` and `ferro ui` ask GitHub (`raw.githubusercontent.com`) for one file of
+  the tap for each, its formula or its cask, at most once a day or after `ferro update`: GitHub
+  can tell that it is probably installed. Only the address recorded for the tap is asked, with no
+  password, key or cookie; the file is read as text and never run. `ferro config set
+  homebrew.taps off` turns it off. See [what is
+  read](../homebrew/README.md#newer-versions-in-another-tap).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
   package registry the project publishes to, or from elsewhere (`formula check`,

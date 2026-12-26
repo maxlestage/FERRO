@@ -76,9 +76,10 @@ impl World {
 
     fn settings(&self, more: &str) {
         let config = format!(
-            "[homebrew]\nbottles = \"{}\"\napi = \"{}\"\n{more}[download]\nretries = 0\n",
+            "[homebrew]\nbottles = \"{}\"\napi = \"{}\"\ntaps = \"{}\"\n{more}[download]\nretries = 0\n",
             self.server.url("/bottles"),
             self.server.url("/api"),
+            self.server.url("/taps"),
         );
         std::fs::write(self.paths.config_file(), config).unwrap();
     }
@@ -774,6 +775,101 @@ fn the_packages_of_homebrew_are_beside_the_others() {
     assert!(talk.trouble().text.contains("needed by app"));
     let end = talk.done(Want::Remove(theirs("app")));
     assert_eq!(told(&end.done), ["no app 1.0"]);
+}
+
+#[test]
+fn what_another_tap_has_is_not_taken_for_its_namesake() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("deep", "1.0", &[]);
+    world.bottle("app", "2.0", &["deep"]);
+    world.bottle("built", "2.0", &[]);
+    world.cask("viewer", "3.0", json!({ "font": ["Test.ttf"] }));
+    let source = |tap: &str, spec: &str| json!({ "tap": tap, "spec": spec, "version": "1.0" });
+    for (name, source) in [
+        ("app", source("acme/tools", "stable")),
+        ("built", source("homebrew/core", "head")),
+    ] {
+        let keg = world.prefix().join("Cellar").join(name).join("1.0");
+        std::fs::create_dir_all(keg.join("bin")).unwrap();
+        let receipt = json!({ "installed_on_request": true, "source": source });
+        std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+    }
+    let room = world.prefix().join("Caskroom/viewer/.metadata");
+    let casks = room.join("1.0/20260101000000.000/Casks");
+    std::fs::create_dir_all(&casks).unwrap();
+    std::fs::create_dir_all(world.prefix().join("Caskroom/viewer/1.0")).unwrap();
+    std::fs::write(casks.join("viewer.json"), "{}").unwrap();
+    let receipt = json!({ "source": source("acme/tools", "stable") });
+    std::fs::write(room.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+
+    let git = world.prefix().join("Library/Taps/acme/homebrew-tools/.git");
+    std::fs::create_dir_all(&git).unwrap();
+    let remote = "[remote \"origin\"]\n\turl = https://github.com/acme/homebrew-tools\n";
+    std::fs::write(git.join("config"), remote).unwrap();
+    let file = "/taps/acme/homebrew-tools/HEAD/Formula/app.rb";
+    let text = "class App < Formula\n  version \"2.2.2\"\nend\n";
+    world.server.serve(file, text);
+
+    let mut talk = world.talk();
+    let lists = talk.lists();
+    let newer = "2.2.2 is there in acme/tools: only Homebrew can install it for now";
+    let why = "not compared with a newer version: acme/tools has no public file for it: it is \
+               private, or no longer has it";
+    for (name, what, why) in [
+        ("app", What::InItsTap, newer),
+        ("viewer", What::Unfollowed, why),
+    ] {
+        let row = row(&lists.installed, name);
+        assert_eq!((row.about.as_str(), &row.newer), ("", &None));
+        let notes: Vec<_> = row
+            .notes
+            .iter()
+            .map(|n| (n.what, n.text.as_str()))
+            .collect();
+        assert_eq!(notes, [(what, why)]);
+    }
+    // The same package, compiled here.
+    let built = row(&lists.installed, "built");
+    assert_eq!(built.about, "The built of Homebrew");
+    assert_eq!(built.notes[0].what, What::Unfollowed);
+
+    // The one that a search finds is not the one that is there.
+    for (number, name) in [(1, "app"), (2, "viewer")] {
+        let found = talk.search(number, name);
+        let row = row(&found.rows, name);
+        assert!(!row.installed, "{row:?}");
+        assert!(
+            row.notes[0]
+                .text
+                .contains("is not this one: it comes from acme/tools")
+        );
+    }
+    let found = talk.search(3, "built");
+    assert!(row(&found.rows, "built").installed);
+
+    let (_, card) = talk.plan(Want::UpgradeAll);
+    assert!(card.changes.is_empty(), "{card:?}");
+    let said = card.warnings.join("\n");
+    assert!(said.contains(&format!("app: {newer}")), "{said}");
+    assert!(said.contains("not compared: built"), "{said}");
+    assert!(
+        said.contains("acme/tools/viewer (acme/tools has no"),
+        "{said}"
+    );
+    // The lists had asked for it, once.
+    assert_eq!(world.server.hits(file), 1);
+    let (_, card) = talk.plan(Want::Install(theirs("app")));
+    assert!(card.changes.is_empty(), "{card:?}");
+    // `homebrew/cask/viewer` would be the other one.
+    let (_, card) = talk.plan(Want::Remove(id(
+        "viewer",
+        Source::Homebrew,
+        Kind::Application,
+    )));
+    assert_eq!(told(&card.changes), ["no viewer 1.0"]);
+    assert_eq!(card.command, "ferro uninstall acme/tools/viewer");
 }
 
 #[test]

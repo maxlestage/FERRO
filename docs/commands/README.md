@@ -292,6 +292,11 @@ and there is no such row when the registry does not know. In JSON, `release` hol
 `on`, `by` (`release`, or `file` when the day is that of its file), `from` and `checked`; it is
 left out when it is not known.
 
+Of a package that Homebrew installed from another tap, `info` says what its receipt does, and
+where it comes from (`tap` in JSON); `ferro info homebrew/<name>` describes the one that has
+the same name in Homebrew's own catalog
+([what comes from another source](../homebrew/README.md#what-comes-from-another-source)).
+
 ## `ferro search [query]`
 
 Searches every registry: the name first (exact, then starting with the query, then
@@ -313,6 +318,17 @@ the reason and the command to run, even when there is no newer one it can go to:
 
 What is [on its way out](#when-a-package-is-on-its-way-out) of Homebrew comes last, with the
 reason and what needs it.
+
+The packages and the applications that Homebrew installed from another tap than its own are
+listed with that tap when [it has a newer version](../homebrew/README.md#newer-versions-in-another-tap),
+which only Homebrew can install for now. Those whose version cannot be known, and what was
+installed from a file or from a development version, are named as not compared, with the reason.
+In JSON, their rows have `compared`, `because` and, when there is one, `tap`: `compared` is
+`true` for a newer version, which `ferro upgrade` does not install; it is `false`, and
+`available` is `null`, for what is not compared. When a tap does not answer and what was read of
+it before is used, `read_on` is the day it was read. In `ferro brew outdated --json=v2`, a newer
+version is with the others, under the full name of the package (`acme/tools/app`), and what is
+not compared is apart, in `not_compared`, which is there only when there is some.
 
 ## `ferro upgrade [package]...`
 
@@ -1433,8 +1449,8 @@ it, its package in the registry of a language, and for a program written in Go i
 module, with the names of its later lines (`github.com/goreleaser/goreleaser/v2` to
 `/v12`), whichever is installed.
 It is told their names, and so what is probably installed; not the versions, which are
-compared on your machine. Packages of your own registries, of taps and of formula files
-are named to nobody. `ferro config set security.advisories <address>` asks another
+compared on your machine. The names of the packages of your own registries, of taps and of
+formula files are not told to it. `ferro config set security.advisories <address>` asks another
 service that answers as OSV does.
 
 **The answers are kept 24 hours** in the cache, and used again without a network. Later,
@@ -2023,9 +2039,9 @@ What is not said, and why:
   its latest release. A version that a registry takes back is [withdrawn](#withdrawn-versions);
 - anything, among what is installed, of what comes from another tap or from a file, which
   this catalog does not have, nor of a Homebrew that FERRO [does not take care
-  of](../homebrew/README.md). `info` and `search` describe the package of Homebrew's catalog,
-  whatever is installed under its name: when that one comes from elsewhere, the row `State`
-  says `Homebrew's own <name>: …`;
+  of](../homebrew/README.md). `search` and `info homebrew/<name>` describe the package of
+  Homebrew's catalog, whatever is installed under its name: when that one comes from elsewhere,
+  the row `State` of `info` says `Homebrew's own <name>: …`;
 - that a package is no longer published when it was installed, or given another name, after
   the catalog was made, by Homebrew itself for instance: it may only be too new for it.
   `ferro graph` compares it all the same;
@@ -2111,6 +2127,7 @@ ferro config path
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
 | `homebrew.bottles` | Homebrew's | Where its compiled packages are downloaded from |
+| `homebrew.taps` | `https://raw.githubusercontent.com` | Where [the version of what comes from other taps](../homebrew/README.md#newer-versions-in-another-tap) is read, HTTPS only; `off`: nowhere. Once it is changed, a FERRO that does not know it (0.50 and before) refuses `config.toml` |
 | `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
@@ -2165,9 +2182,10 @@ with the packages and the applications of Homebrew beside FERRO's, and where eac
 from:
 
 - **Updates**: what has a newer version (`↑`), and what its registry withdrew;
-- **Installed**: everything. A word on the line says what is pinned, withdrawn, held or on
-  its way out, or can only be updated in a terminal; the whole of it is under the list, for
-  the line that is selected;
+- **Installed**: everything. A word on the line says what is pinned, withdrawn, held, not
+  followed (FERRO does not know its newer versions), newer in its tap (the tap it comes from has
+  a newer version, which only Homebrew can install) or on its way out, or can only be updated in
+  a terminal; the whole of it is under the list, for the line that is selected;
 - **Find**: the packages of the registries, then those of Homebrew as soon as something is
   typed; `✓` when installed. The first hundred of each kind are shown, the one of that very
   name first;
@@ -2427,7 +2445,8 @@ later are the same for all of them: going back as far as 0.34 loses nothing but 
 packages built from source were built with, for those installed again meanwhile (`ferro
 reproduce` then has no record to compare with). Before going back to a FERRO older than
 0.44, put `security.advisories` and `registry.official` back to their defaults if you
-changed them: it refuses settings it does not know.
+changed them, and `homebrew.taps` before going back to 0.50 or older: it refuses settings
+it does not know.
 
 ## `ferro completions <shell>`
 

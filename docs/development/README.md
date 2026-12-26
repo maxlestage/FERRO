@@ -25,6 +25,23 @@ its own installer. Nothing that FERRO does on a user's machine needs Rythme.
 The tests need no network: packages are made up, built in memory and served by a
 local HTTP server (`ferro-testkit`), malicious archives included.
 
+What FERRO reads in a formula or a cask of another tap is shown, as JSON, by
+`cargo run -p ferro-brew --example tap-version -- FILE…`.
+
+Another reader, in Rythme, does the same work on its own, so that each finds the mistakes of the
+other. [`scripts/taps-watch.sh`](../../scripts/taps-watch.sh) downloads the 100 formulas and the
+100 casks that people install most from other taps than Homebrew's own, says how many can be read,
+weighted by their installs, and which forms cannot, then has both readers read them:
+
+```sh
+scripts/taps-watch.sh /tmp/taps
+```
+
+It fails when they do not say the same of a file, and names it. Find which one is wrong, add the
+form, made up, to `crates/ferro-brew/tests/fixtures/tap-versions.txt`, which the tests of both
+read, and correct that one. [`taps.yml`](../../.github/workflows/taps.yml) runs it each week. On 26
+December 2026, 96 of the formulas (98.8 % of their installs) and 99 of the casks (99.5 %) were read.
+
 The CI runs the tests on the four supported platforms (macOS Apple Silicon and
 Intel, Linux x86_64 and ARM64), then installs and runs the official packages with
 the freshly built binary, and audits the dependencies with cargo-deny

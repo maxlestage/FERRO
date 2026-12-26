@@ -176,13 +176,19 @@ fn a_package_of_the_same_name_from_elsewhere_is_another_one() {
     assert_eq!(told(&ferro), expected);
     assert!(ferro.over().unwrap().is_empty());
 
-    // Asked for by its name, it is up to date, not disabled.
+    // Asked for by its name, it is up to date; the other one is not said to be disabled.
     let plan = ferro.brew_plan(&owned(&["aging"]), Mode::Upgrade).unwrap();
     assert_eq!((plan.already.len(), plan.over.len()), (1, 0));
     assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
     let plan = ferro.brew_plan(&owned(&["over"]), Mode::Upgrade).unwrap();
-    assert_eq!((plan.already.len(), plan.over.len()), (1, 0));
-    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    assert_eq!((plan.already.len(), plan.over.len()), (1, 1));
+    assert_eq!(
+        plan.warnings,
+        [
+            "over stays as it is: it comes from someone/tap, which only Homebrew can install \
+             from. The over of Homebrew's own catalog is another package"
+        ]
+    );
 }
 
 #[test]
@@ -451,16 +457,23 @@ fn a_disabled_application_that_is_named_stays_as_it_is() {
     assert!(upgrade.steps.is_empty());
     assert_eq!(
         (upgrade.already.len(), upgrade.over.as_slice()),
-        (3, &["font-over".to_owned()][..])
+        (3, &["font-private".to_owned(), "font-over".to_owned()][..])
     );
     assert_eq!(
         upgrade.warnings,
         [
+            "font-private stays as it is: it comes from someone/tap, which only Homebrew \
+             can install from. The font-private of Homebrew's own catalog is another package",
             "font-over stays as it is: disabled by Homebrew: is no longer maintained; replaced by \
           `font-good`"
         ]
     );
-    // To have it is no question of upgrading it.
+    // To have it is no question of upgrading it, and that of Homebrew can be meant.
     let install = plan(Mode::Install);
-    assert!(install.over.is_empty() && install.warnings.is_empty());
+    assert!(install.over.is_empty());
+    let first = ": to have it, `ferro uninstall someone/tap/font-private` first";
+    assert_eq!(
+        install.warnings,
+        [format!("{}{first}", upgrade.warnings[0])]
+    );
 }
