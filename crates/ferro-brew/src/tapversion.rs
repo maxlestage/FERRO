@@ -188,6 +188,17 @@ const BESIDE: [&str; 18] = [
     "url",
 ];
 
+/// The words after which another statement begins.
+const BEFORE_ANOTHER: [&str; 5] = ["begin", "do", "else", "ensure", "then"];
+
+/// Whether the word that comes after `before` is a name, whatever the word.
+fn names(before: What<'_>) -> bool {
+    matches!(
+        before,
+        What::Sign(b'.' | b':') | What::Word("def" | "alias")
+    )
+}
+
 impl<'a> Reader<'a> {
     fn new(tokens: &'a [Token<'a>]) -> Reader<'a> {
         Reader {
@@ -272,10 +283,7 @@ impl<'a> Reader<'a> {
                     self.statement(word)?;
                 }
             }
-            let named = matches!(
-                before,
-                What::Sign(b'.' | b':') | What::Word("def" | "alias")
-            );
+            let named = names(before);
             let mut next = false;
             match what {
                 What::Line => {
@@ -357,10 +365,7 @@ impl<'a> Reader<'a> {
                     frame.awaits_do = true;
                 }
             }
-            "begin" => {
-                self.open(None, block(Place::Strange), branch)?;
-                return Ok(true);
-            }
+            "begin" => self.open(None, block(Place::Strange), branch)?,
             "do" => {
                 if let Some(frame) = self.frames.last_mut()
                     && std::mem::take(&mut frame.awaits_do)
@@ -368,7 +373,6 @@ impl<'a> Reader<'a> {
                     return Ok(true);
                 }
                 self.block(first)?;
-                return Ok(true);
             }
             "def" => {
                 if !self.is_short_method() {
@@ -397,13 +401,11 @@ impl<'a> Reader<'a> {
                         frame.branch = branch;
                     }
                 }
-                return Ok(matches!(word, "else" | "ensure"));
             }
-            "then" => return Ok(true),
             "end" => self.close(None)?,
             _ => {}
         }
-        Ok(false)
+        Ok(BEFORE_ANOTHER.contains(&word))
     }
 
     /// The block of a statement that begins with `first`.
@@ -552,12 +554,16 @@ impl<'a> Reader<'a> {
             _ => None,
         };
         let mut depth = 0u32;
-        // To its end, over the lines it goes on to.
+        // To its end, over the lines it goes on to. Where another statement begins, it ends:
+        // each address would read all of those that come after it otherwise.
         while at < self.tokens.len() {
             match self.what(at) {
+                What::Word(word) if BEFORE_ANOTHER.contains(&word) && !names(self.what(at - 1)) => {
+                    break;
+                }
                 What::Sign(b'(' | b'[' | b'{') => depth += 1,
                 What::Sign(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
-                What::Sign(b';') | What::Word("do") => break,
+                What::Sign(b';') => break,
                 What::Line if depth == 0 && !matches!(self.what(at - 1), What::Sign(b',')) => break,
                 What::Label("tag") => address = tag_at(at + 1),
                 // As it was written before: `:tag => "v1.2"`.

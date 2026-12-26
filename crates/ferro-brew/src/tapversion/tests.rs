@@ -209,12 +209,23 @@ fn the_largest_file_takes_no_time() {
         "def x ( ",
         "end\n",
         "url \"a\" ",
+        "url then ",
+        "url else ",
+        "url ensure ",
+        "url begin ",
+        "if x then url else ",
+        "url .then ",
     ] {
         let start = Instant::now();
         let _ = read(&body(piece));
         // Without optimizations, on a busy machine: what takes the square of it takes hours.
         assert!(start.elapsed() < Duration::from_secs(10), "{piece:?}");
     }
+    // A long one that each address before it would read again.
+    let many = "url then ".repeat(28_000) + "url tag: '" + &"1.".repeat(125_000) + "1'";
+    let start = Instant::now();
+    let _ = read(&("class Tool < Formula\n".to_owned() + &many + "\nend\n"));
+    assert!(start.elapsed() < Duration::from_secs(10));
     let large = " ".repeat(LARGEST + 1);
     assert_eq!(read(&large), Err(Unknown::Large));
 }
