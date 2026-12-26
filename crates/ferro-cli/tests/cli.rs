@@ -3523,7 +3523,7 @@ fn audit_lists_the_known_vulnerabilities() {
         "corrected in 5.8.1; ",
         " 5.8.1 does not have it",
         "Not checked: nothing can be said about these",
-        "its name is told to nobody: other, tool",
+        "its name is not told to this service: other, tool",
         "1 package(s) checked: 2 vulnerabilities known, in 1 of them. 2 not checked.",
     ] {
         assert!(printed.contains(expected), "{expected}\n{printed}");

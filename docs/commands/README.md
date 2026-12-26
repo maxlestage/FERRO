@@ -1295,8 +1295,8 @@ it, its package in the registry of a language, and for a program written in Go i
 module, with the names of its later lines (`github.com/goreleaser/goreleaser/v2` to
 `/v12`), whichever is installed.
 It is told their names, and so what is probably installed; not the versions, which are
-compared on your machine. Packages of your own registries, of taps and of formula files
-are named to nobody. `ferro config set security.advisories <address>` asks another
+compared on your machine. The names of the packages of your own registries, of taps and of
+formula files are not told to it. `ferro config set security.advisories <address>` asks another
 service that answers as OSV does.
 
 **The answers are kept 24 hours** in the cache, and used again without a network. Later,

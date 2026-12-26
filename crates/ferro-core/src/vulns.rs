@@ -53,7 +53,7 @@ pub enum Owner {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotChecked {
-    /// It comes from a private registry, a tap or a file: its name is told to nobody.
+    /// It comes from a private registry, a tap or a file: its name is not told to the service.
     Private,
     /// No public project is known whose versions are its own.
     NoProject,
@@ -76,7 +76,7 @@ impl NotChecked {
     pub fn as_str(self) -> &'static str {
         match self {
             NotChecked::Private => {
-                "from a registry, a tap or a file of your own: its name is told to nobody"
+                "from a registry, a tap or a file of your own: its name is not told to this service"
             }
             NotChecked::NoProject => "no public project is known that has its versions",
             NotChecked::NothingOnProject => {
@@ -578,7 +578,7 @@ impl Ferro {
         let casks = Self::casks_in(prefix);
         // The catalog says what a package needs when its receipt does not, and which
         // project each is the package of. It is downloaded for the second only: not for
-        // those whose name is told to nobody.
+        // those whose name is not told to the service.
         let mut index = self.brew_known()?;
         let (mut graph, mut named) =
             brew_links(prefix, index.as_ref(), &installed, &kept, &casks, names)?;
