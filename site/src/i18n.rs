@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 49],
+    pub history_list: [(&'static str, &'static str); 50],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.51 · ",
+        "Version 0.52 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.51: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.52: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1166,11 +1166,15 @@ pub const EN: Texts = Texts {
             "0.51",
             "ferro policy keeps what it promises: every command that installs, switches, adds or starts something asks the rules, for the packages and services of Homebrew too, and a rule means the same for all. deny = [\"node\"] covers node@22 as well; allow_needed lets in what an allowed package needs. A policy that cannot be read refuses what it would have been asked, says at which line, and stops nothing else. ferro policy test looks at everything that is here, and says what it could not judge. ferro upgrade leaves aside what the policy refuses and upgrades the rest; and a version kept beside is only put in use if it is the one announced. Written policies become a little stricter: run ferro policy test once after the update.",
         ),
+        (
+            "0.52",
+            "What Homebrew installed from another source than its own catalog is no longer taken for the package of the same name in that catalog: info, install, upgrade, audit and the others say where it comes from, and leave it as it is. ferro outdated and ferro ui tell when that source has a newer version, read as text in its public repository; Homebrew still installs it. FERRO looks this up at most once a day, and ferro config set homebrew.taps off turns it off. Every week, a second reader, written in Rythme, checks what FERRO reads of the 200 most installed ones.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.51.",
+        lead: "Short answers, true to FERRO 0.52.",
     },
     faq_list: [
         (
@@ -1308,7 +1312,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.51 · ",
+        "Version 0.52 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2223,7 +2227,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.51 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.52 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2596,11 +2600,15 @@ pub const FR: Texts = Texts {
             "0.51",
             "ferro policy tient ce qu'elle promet : chaque commande qui installe, change de version, ajoute ou démarre quelque chose interroge les règles, pour les paquets et les services de Homebrew aussi, et une règle veut dire la même chose pour tous. deny = [\"node\"] couvre aussi node@22 ; allow_needed laisse venir ce dont un paquet permis a besoin. Une politique illisible refuse ce qu'on lui aurait demandé, dit à quelle ligne, et n'arrête rien d'autre. ferro policy test regarde tout ce qui est là, et dit ce qu'il n'a pas pu juger. ferro upgrade laisse de côté ce que la politique refuse et met à niveau le reste ; et une version gardée à côté n'est mise en service que si c'est bien celle annoncée. Les politiques déjà écrites deviennent un peu plus strictes : lancez ferro policy test une fois après la mise à jour.",
         ),
+        (
+            "0.52",
+            "Ce que Homebrew a installé d'une autre source que son propre catalogue n'est plus pris pour le paquet du même nom dans ce catalogue : info, install, upgrade, audit et les autres disent d'où il vient, et le laissent tel quel. ferro outdated et ferro ui disent quand cette source a une version plus récente, lue comme du texte dans son dépôt public ; c'est encore Homebrew qui l'installe. FERRO cherche cela une fois par jour au plus, et ferro config set homebrew.taps off l'arrête. Chaque semaine, un second lecteur, écrit en Rythme, vérifie ce que FERRO lit des 200 les plus installés.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.51.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.52.",
     },
     faq_list: [
         (
@@ -2746,7 +2754,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.51 · ",
+        "Versión 0.52 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3646,7 +3654,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.51: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.52: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4016,11 +4024,15 @@ pub const ES: Texts = Texts {
             "0.51",
             "ferro policy cumple lo que promete: cada orden que instala, cambia de versión, añade o arranca algo consulta las reglas, también para los paquetes y servicios de Homebrew, y una regla significa lo mismo para todos. deny = [\"node\"] cubre también node@22; allow_needed deja entrar lo que necesita un paquete permitido. Una política que no se puede leer rechaza lo que se le habría preguntado, dice en qué línea, y no detiene nada más. ferro policy test mira todo lo que hay, y dice lo que no pudo juzgar. ferro upgrade deja aparte lo que la política rechaza y actualiza el resto; y una versión guardada al lado solo se pone en uso si es la anunciada. Las políticas ya escritas se vuelven un poco más estrictas: ejecute ferro policy test una vez después de actualizar.",
         ),
+        (
+            "0.52",
+            "Lo que Homebrew instaló de otra fuente que su propio catálogo ya no se confunde con el paquete del mismo nombre de ese catálogo: info, install, upgrade, audit y las demás dicen de dónde viene, y lo dejan tal cual. ferro outdated y ferro ui dicen cuándo esa fuente tiene una versión más reciente, leída como texto en su repositorio público; todavía es Homebrew quien la instala. FERRO lo busca como mucho una vez al día, y ferro config set homebrew.taps off lo desactiva. Cada semana, un segundo lector, escrito en Rythme, comprueba lo que FERRO lee de los 200 más instalados.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.51.",
+        lead: "Respuestas breves, fieles a FERRO 0.52.",
     },
     faq_list: [
         (
