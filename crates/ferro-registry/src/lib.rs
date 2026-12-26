@@ -12,6 +12,7 @@ use std::path::Path;
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
 use ferro_security::printable;
 
+pub mod carried;
 pub mod catalog;
 pub mod manifest;
 pub mod projects;

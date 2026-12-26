@@ -138,15 +138,19 @@ pub struct Delegation {
     pub packages: Vec<String>,
 }
 
+/// Whether the package `name` is one of `packages`: names, or prefixes ending with `*`.
+pub(crate) fn covers(packages: &[String], name: &str) -> bool {
+    let mut patterns = packages.iter();
+    patterns.any(|pattern| match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => name == pattern,
+    })
+}
+
 impl Delegation {
     /// Whether the package `name` is delegated by this delegation.
     pub fn covers(&self, name: &str) -> bool {
-        self.packages
-            .iter()
-            .any(|pattern| match pattern.strip_suffix('*') {
-                Some(prefix) => name.starts_with(prefix),
-                None => name == pattern,
-            })
+        covers(&self.packages, name)
     }
 
     /// Whether every package `pattern` (a name or a prefix ending with `*`) names
@@ -328,6 +332,10 @@ pub struct Verified {
     /// The keys the registry is trusted with once the rotations it announces are
     /// followed: to be recorded when they differ from those it was checked with.
     pub trusted: String,
+    /// The SHA-256 of the [policy](crate::carried) that the keys of the registry signed, and
+    /// not those of a delegation. Known once verified, and not to whoever signs.
+    #[serde(skip)]
+    pub policy: Option<String>,
 }
 
 /// A delegation of a registry whose signature holds.
@@ -1159,6 +1167,9 @@ pub fn verify_with(
     verified.files = files;
     verified.delegations = delegations;
     verified.trusted = keys.to_string();
+    let mut root = manifest.files.iter();
+    let policy = root.find(|file| file.path == crate::carried::PLACE);
+    verified.policy = policy.map(|file| file.sha256.clone());
     Ok(verified)
 }
 
@@ -1412,6 +1423,7 @@ fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
         .join(", ");
     Verified {
         trusted: key.clone(),
+        policy: None,
         key,
         version: manifest.version,
         signed_at: manifest.signed_at.clone(),

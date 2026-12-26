@@ -16,13 +16,15 @@ use ferro_downloader::Downloader;
 use ferro_installer::{InstallError, Progress};
 use ferro_model::{Binary, Dependency, Formula, PackageName, Platform, Version, parse_version};
 use ferro_registry::{
-    OFFICIAL_REGISTRY, Projects, RegistrySet, Withdrawal, manifest, projects, read_registry, rules,
+    OFFICIAL_REGISTRY, Projects, RegistrySet, Withdrawal, carried, manifest, projects,
+    read_registry, rules,
 };
 use ferro_security::printable;
 use serde::Serialize;
 
 use crate::bump::unfit;
 use crate::followed::Lost;
+use crate::policy::carried_problem;
 use crate::tested::{Bench, NO_TEST, PackageTests, Trying, Work};
 use crate::{Error, Ferro};
 
@@ -111,6 +113,11 @@ impl FormulaCheck {
     pub fn about_projects(&self) -> bool {
         self.registry && Path::new(&self.file).file_name() == Path::new(projects::PLACE).file_name()
     }
+
+    /// Whether it is the policy that the registry carries.
+    pub fn is_a_policy(&self) -> bool {
+        self.registry && Path::new(&self.file).file_name() == Path::new(carried::PLACE).file_name()
+    }
 }
 
 /// A file to check.
@@ -162,7 +169,12 @@ impl Item {
 
     /// Whether it is what the registry in `root` says of the projects of its packages.
     fn about_projects(&self) -> bool {
-        (self.registry.as_ref()).is_some_and(|(_, relative)| relative == projects::PLACE)
+        self.is_at(projects::PLACE)
+    }
+
+    /// Whether it is the file of its registry that is at `place`.
+    fn is_at(&self, place: &str) -> bool {
+        (self.registry.as_ref()).is_some_and(|(_, relative)| relative == place)
     }
 
     fn refuse(&mut self, problem: impl Into<String>) {
@@ -186,7 +198,8 @@ fn items_of(paths: &[PathBuf]) -> Vec<Item> {
             let shown = path.display().to_string();
             // `formulas/*` names it too, and it is not a formula.
             let about = place_in(path).filter(|(_, relative)| {
-                relative == projects::PLACE && path.symlink_metadata().is_ok()
+                [projects::PLACE, carried::PLACE].contains(&&**relative)
+                    && path.symlink_metadata().is_ok()
             });
             if let Some(place) = about {
                 items.push(match is_link(path) {
@@ -267,7 +280,8 @@ pub(crate) fn collect(paths: &[PathBuf]) -> Vec<(PathBuf, bool)> {
         let named = paths.contains(&item.file);
         let formula = item.check.registry || item.file.extension().is_some_and(|e| e == "toml");
         let link = is_link(&item.file);
-        if !named && (link || !formula) || item.check.withdrawal || item.about_projects() {
+        let other = item.check.withdrawal || item.about_projects() || item.is_at(carried::PLACE);
+        if !named && (link || !formula) || other {
             continue;
         }
         let file = match link {
@@ -354,7 +368,16 @@ fn collect_in(named: &Path, items: &mut Vec<Item>) {
         }
     }
     items[before..].sort_by(|a, b| a.file.cmp(&b.file));
-    if items.len() == before {
+    // The registry of a company can hold nothing but its policy.
+    let policy = root.as_ref().map(|root| root.join(carried::PLACE));
+    if items.len() == before
+        && let (Some(root), Some(policy)) = (&root, policy)
+        && let Ok(from_here) = policy.strip_prefix(&directory)
+        && policy.symlink_metadata().is_ok()
+    {
+        let place = (root.clone(), carried::PLACE.to_owned());
+        items.push(Item::about(named.join(from_here), Some(place)));
+    } else if items.len() == before {
         let mut item = Item::about(named.to_path_buf(), root.map(|root| (root, String::new())));
         item.refuse(format!("{shown}: there is no formula in it"));
         items.push(item);
@@ -920,6 +943,7 @@ fn registries_of(items: &mut Vec<Item>, whole: bool) -> HashMap<PathBuf, Known> 
             });
         }
         look_at_what_projects_say(items, &root, whole);
+        look_at_the_policy(items, &root);
         let entry = Known {
             settings,
             found: manifest::look_around(&root),
@@ -961,6 +985,29 @@ fn look_at_what_projects_say(items: &mut Vec<Item>, root: &Path, whole: bool) {
     if let Some(problem) = problem {
         item.refuse(format!("{}: {problem}", item.check.file));
     }
+}
+
+/// Checks the policy that the registry in `root` carries for those who follow it: a line of its
+/// own when it is named, or when nobody could follow it.
+fn look_at_the_policy(items: &mut Vec<Item>, root: &Path) {
+    let its = |item: &Item| {
+        item.is_at(carried::PLACE) && item.registry.as_ref().is_some_and(|(of, _)| of == root)
+    };
+    let named = items.iter().position(its);
+    // What it is was enough to refuse it: a link, a pipe.
+    if named.is_some_and(|place| items[place].blocked) {
+        return;
+    }
+    let signs = carried::delegation(root);
+    let Some(problem) = carried_problem(root, signs.as_deref()) else {
+        return;
+    };
+    let place = named.unwrap_or_else(|| {
+        items.insert(0, Item::about(root.join(carried::PLACE), None));
+        0
+    });
+    let item = &mut items[place];
+    item.refuse(format!("{}: {problem}", item.check.file));
 }
 
 /// What the file about the projects names that the registry in `root` does not have: it is

@@ -114,7 +114,10 @@ pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult
 pub use offline::{Packed, is_portable};
 pub use othertap::{NotCompared, full_name};
 pub use plan::{InstallOptions, Plan, PlanStep};
-pub use policy::{InForce, NotJudged, Policy, PolicyCheck, Violation};
+pub use policy::{
+    Followed, Following, InForce, NotJudged, Policy, PolicyCheck, PolicyUpdate, RuleChanges,
+    Violation,
+};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use released::{Released, ReleasedList};
@@ -197,10 +200,12 @@ pub struct Ferro {
     recovered: u64,
     /// The interrupted operations that could not be put right yet: what they left stays.
     open: Vec<i64>,
-    /// The rules of the machine and those of the environment.
+    /// The rules of the machine, those that are followed and those of the environment.
     policies: policy::Policies,
     /// Whether others took their place since this FERRO was opened.
     policy_moved: bool,
+    /// Whether what there is to say of the policy that is followed was said.
+    policy_noticed: std::cell::Cell<bool>,
     /// The other names of the packages of Homebrew, which its rules cover too.
     renamed: policy::Renamed,
     /// Whether Homebrew's catalog could be refreshed: it is asked for once.
@@ -343,6 +348,7 @@ impl Ferro {
             open: Vec::new(),
             policies: policy::Policies::default(),
             policy_moved: false,
+            policy_noticed: std::cell::Cell::new(false),
             renamed: policy::Renamed::default(),
             brew_access: BrewAccess::default(),
             brew_waits: true,

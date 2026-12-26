@@ -29,7 +29,7 @@ use ferro_security::{PublicKey, SecretKey, check_url};
 use serde::Serialize;
 
 use crate::changes::between;
-use crate::policy::Asked;
+use crate::policy::{Asked, PolicyUpdate, check_carried, check_delegated};
 use crate::{Changes, Error, Ferro};
 
 /// A registry, with what it holds.
@@ -92,6 +92,27 @@ pub struct TapUpdate {
     /// What is not as it was; `None` when it was not refreshed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<Changes>,
+    /// How the look at its policy went, when it is followed. When it is not one of this
+    /// profile, there is nothing else: neither formulas nor an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy: Option<PolicyUpdate>,
+}
+
+impl TapUpdate {
+    /// Nothing is known of it yet.
+    pub(crate) fn named(name: String) -> TapUpdate {
+        TapUpdate {
+            name,
+            kind: TapKind::Embedded,
+            formulas: None,
+            error: None,
+            created: None,
+            notes: Vec::new(),
+            signed_at: None,
+            changes: None,
+            policy: None,
+        }
+    }
 }
 
 impl Ferro {
@@ -503,11 +524,12 @@ impl Ferro {
         self.lock()?;
         let taps: Vec<Tap> = match name {
             Some(OFFICIAL_REGISTRY) => Vec::new(),
-            Some(name) => vec![
-                self.db
-                    .tap(name)?
-                    .ok_or_else(|| Error::UnknownTap(name.to_owned()))?,
-            ],
+            Some(name) => match self.db.tap(name)? {
+                Some(tap) => vec![tap],
+                // Followed from another profile.
+                None if self.follows(name) => Vec::new(),
+                None => return Err(Error::UnknownTap(name.to_owned())),
+            },
             None => self.db.taps()?,
         };
         let before = self.registries.clone();
@@ -518,29 +540,16 @@ impl Ferro {
         let official = name.is_none_or(|name| name == OFFICIAL_REGISTRY);
         let official = official.then(|| self.update_official()).flatten();
         let mut report = Vec::from_iter(official);
-        for tap in taps {
-            let result = self.refresh(&tap);
-            report.push(match result {
-                Ok(formulas) => TapUpdate {
-                    name: tap.name,
-                    kind: tap.kind,
-                    formulas: Some(formulas),
-                    error: None,
-                    created: None,
-                    notes: Vec::new(),
-                    signed_at: None,
-                    changes: None,
-                },
-                Err(error) => TapUpdate {
-                    name: tap.name,
-                    kind: tap.kind,
-                    formulas: None,
-                    error: Some(error.to_string()),
-                    created: None,
-                    notes: Vec::new(),
-                    signed_at: None,
-                    changes: None,
-                },
+        for tap in &taps {
+            let (formulas, error) = match self.refresh(tap) {
+                Ok(formulas) => (Some(formulas), None),
+                Err(error) => (None, Some(error.to_string())),
+            };
+            report.push(TapUpdate {
+                kind: tap.kind,
+                formulas,
+                error,
+                ..TapUpdate::named(tap.name.clone())
             });
         }
         self.reload_registries();
@@ -557,6 +566,10 @@ impl Ferro {
                 let after = &self.registries;
                 update.changes = Some(between(&before, after, name, key, &withdrawn, &here));
             }
+        }
+        // No policy keeps from it: it would refuse what puts it right.
+        if name.is_none_or(|name| self.follows(name)) {
+            self.update_followed(&taps, &mut report);
         }
         Ok(report)
     }
@@ -731,6 +744,7 @@ pub(crate) fn key_set(text: &str) -> Result<KeySet, Error> {
 /// Adds the signature of the key saved in `key` to the registry in `directory`,
 /// signed as it is (for a registry trusted with several keys).
 pub fn cosign_registry(directory: &Path, key: &Path) -> Result<Verified, Error> {
+    check_carried(directory, None)?;
     let key = read_key(key)?;
     manifest::cosign(directory, &key, ferro_db::now()).map_err(|problem| Error::Sign {
         directory: directory.display().to_string(),
@@ -757,6 +771,7 @@ pub fn delegate_registry(
         Some(to) => (key_set(to)?, packages),
         None => (KeySet::from(key.public()), &[][..]),
     };
+    check_delegated(directory, name, packages, parent)?;
     manifest::delegate(
         directory,
         &key,
@@ -776,6 +791,7 @@ pub fn delegate_registry(
 /// Adds the signature of the key saved in `key` to the manifest of the delegation
 /// `name`, as it is (for a delegation with several keys).
 pub fn cosign_delegation(directory: &Path, key: &Path, name: &str) -> Result<Verified, Error> {
+    check_carried(directory, Some(name))?;
     let key = read_key(key)?;
     manifest::cosign_delegation(directory, &key, name, ferro_db::now()).map_err(|problem| {
         Error::Sign {
@@ -815,6 +831,7 @@ pub fn sign_delegation(
     name: &str,
     days: u32,
 ) -> Result<Verified, Error> {
+    check_carried(directory, Some(name))?;
     let key = read_key(key)?;
     manifest::sign_delegation(directory, &key, name, days, ferro_db::now()).map_err(|problem| {
         Error::Sign {
@@ -826,6 +843,7 @@ pub fn sign_delegation(
 
 /// Signs the registry in `directory` with the key saved in `key`, for `days`.
 pub fn sign_registry(directory: &Path, key: &Path, days: u32) -> Result<Verified, Error> {
+    check_carried(directory, None)?;
     let key = read_key(key)?;
     manifest::sign(directory, &key, days, ferro_db::now()).map_err(|problem| Error::Sign {
         directory: directory.display().to_string(),

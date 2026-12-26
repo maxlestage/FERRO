@@ -21,7 +21,6 @@ use ferro_archive::Limits;
 use ferro_attest::{Attestation, TrustRoot};
 use ferro_config::{Config, OfficialCatalog, Paths};
 use ferro_downloader::{Ask, DownloadError, Downloader, Options as DownloadOptions};
-use ferro_model::TapKind;
 use ferro_registry::catalog::Header;
 use ferro_registry::{Catalog, OFFICIAL_REGISTRY, Unreadable};
 use ferro_security::Sha256Hex;
@@ -311,14 +310,10 @@ impl Ferro {
         let formulas = self.registries.registries();
         let formulas = formulas.iter().find(|(name, _)| *name == OFFICIAL_REGISTRY);
         TapUpdate {
-            name: OFFICIAL_REGISTRY.to_owned(),
-            kind: TapKind::Embedded,
             formulas: formulas.map(|(_, count)| *count),
-            error: None,
             created: self.official().created,
             notes,
-            signed_at: None,
-            changes: None,
+            ..TapUpdate::named(OFFICIAL_REGISTRY.to_owned())
         }
     }
 

@@ -125,8 +125,8 @@ fn of<'a>(checks: &'a [FormulaCheck], name: &str) -> &'a FormulaCheck {
     found.unwrap_or_else(|| panic!("no {name}"))
 }
 
-/// What is tried is not kept: no policy is asked, nor the one of the machine, whose copy stays
-/// what it is.
+/// What is tried is not kept: no policy is asked, neither the one that is followed nor the one of
+/// the machine, whose copy stays what it is.
 #[test]
 fn a_formula_is_tried_whatever_the_policies() {
     let world = World::new();
@@ -138,8 +138,12 @@ fn a_formula_is_tried_whatever_the_policies() {
     for text in [rules, "[future]\n"] {
         std::fs::write(&machine, text).unwrap();
         std::fs::write(world.paths().policy_file(), text).unwrap();
+        let followed = world.paths().followed_policy().unwrap();
+        std::fs::create_dir_all(followed.parent().unwrap()).unwrap();
+        std::fs::write(&followed, "nobody knows what it allows").unwrap();
         let checks = world.check(&run());
         assert!(of(&checks, "good").valid, "{checks:?}");
+        assert!(followed.exists());
         let copy = std::fs::read_to_string(world.paths().machine_policy_copy());
         assert_eq!(copy.unwrap(), rules);
     }

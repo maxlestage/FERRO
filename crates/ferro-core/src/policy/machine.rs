@@ -1,6 +1,7 @@
 //! The policies in force: that of the machine (`/etc/ferro/policy.toml`), which holds for every
-//! account, profile and `FERRO_HOME` of it, and that of the environment. Each is asked and the
-//! first refusal wins, so that neither can loosen the other.
+//! account, profile and `FERRO_HOME` of it, the one [followed](super::follow), for every profile
+//! of a home, and that of the environment. Each is asked and the first refusal wins, so that
+//! none can loosen another.
 //!
 //! The last file of the machine that could be read is kept with the settings of the user: a
 //! typing error of its administrator stops nobody, and lifts no rule.
@@ -14,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ferro_config::Paths;
 
 use super::Policy;
+use super::follow::{self, Carried};
 use crate::{Error, Ferro};
 
 /// What the file of a policy comes to.
@@ -100,7 +102,7 @@ impl InForce {
 
 /// Whether there is no file, as opposed to one that cannot be reached: a link that leads
 /// nowhere, for the file or for a directory on the way to it, is not the absence of a policy.
-fn is_absent(file: &Path) -> bool {
+pub(super) fn is_absent(file: &Path) -> bool {
     for place in file.ancestors() {
         match fs::symlink_metadata(place) {
             Ok(there) => {
@@ -122,25 +124,35 @@ fn keep(copy: &Path, text: &str) -> io::Result<()> {
     if fs::read(copy).is_ok_and(|there| there == text.as_bytes()) {
         return Ok(());
     }
-    let base = copy.ancestors().nth(2).map(fs::metadata);
-    if base.is_some_and(|base| base.is_ok_and(|base| !ferro_platform::is_mine(&base))) {
-        return Err(io::Error::other("this home belongs to another account"));
-    }
+    belongs_to_another(copy)?;
     let number = LAST.fetch_add(1, Ordering::Relaxed);
     let name = format!(".machine-{}-{number}.tmp", std::process::id());
-    let temporary = copy.with_file_name(name);
     if let Some(directory) = copy.parent() {
         fs::create_dir_all(directory)?;
     }
+    put(copy, text, &copy.with_file_name(name))
+}
+
+/// Refuses to write `file`, of `<base>/policy/`, in the home of another account.
+pub(super) fn belongs_to_another(file: &Path) -> io::Result<()> {
+    let base = file.ancestors().nth(2).map(fs::metadata);
+    match base.is_some_and(|base| base.is_ok_and(|base| !ferro_platform::is_mine(&base))) {
+        true => Err(io::Error::other("this home belongs to another account")),
+        false => Ok(()),
+    }
+}
+
+/// Writes `file` in one step, through `temporary`, for this user alone.
+pub(super) fn put(file: &Path, text: &str, temporary: &Path) -> io::Result<()> {
     let put = || {
         let mut new = OpenOptions::new();
-        new.write(true).create(true).mode(0o600).open(&temporary)?;
-        ferro_platform::write_flushed(&temporary, text)?;
-        fs::rename(&temporary, copy)
+        new.write(true).create(true).mode(0o600).open(temporary)?;
+        ferro_platform::write_flushed(temporary, text)?;
+        fs::rename(temporary, file)
     };
     let put = put();
     if put.is_err() {
-        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(temporary);
     }
     put
 }
@@ -149,6 +161,7 @@ fn keep(copy: &Path, text: &str) -> io::Result<()> {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Policies {
     pub(super) machine: InForce,
+    pub(super) followed: Carried,
     pub(super) environment: InForce,
 }
 
@@ -159,14 +172,15 @@ impl Policies {
             machine: machine.map_or(InForce::Absent, |file| {
                 InForce::of_machine(file, &paths.machine_policy_copy())
             }),
+            followed: follow::read(paths),
             environment: InForce::of(&paths.policy_file()),
         }
     }
 
-    /// Those whose rules are known. The one of the machine first: whoever is refused cannot
-    /// change it.
+    /// Those whose rules are known. The one of the machine first, whoever is refused cannot
+    /// change it, then the one of a company.
     pub(super) fn known(&self) -> impl Iterator<Item = &Policy> {
-        [&self.machine, &self.environment]
+        [&self.machine, &self.followed.held, &self.environment]
             .into_iter()
             .filter_map(InForce::policy)
     }
@@ -229,30 +243,37 @@ impl Ferro {
     /// The lists of two policies in force that allow nothing together.
     pub fn policies_apart(&self) -> Vec<String> {
         let known = self.policies();
-        let [one, other] = known[..] else {
-            return Vec::new();
-        };
         let mut told = Vec::new();
-        for (list, apart) in [
-            (
-                "registries.allow",
-                apart(&one.registries.allow, &other.registries.allow, share),
-            ),
-            (
-                "packages.allow",
-                apart(&one.packages.allow, &other.packages.allow, share_packages),
-            ),
-        ] {
-            if apart {
-                told.push(format!(
-                    "`{list}` of {} and of {} have nothing in common: nothing passes both",
-                    one.named(),
-                    other.named()
-                ));
+        for (at, one) in known.iter().enumerate() {
+            for other in &known[at + 1..] {
+                told.extend(between(one, other));
             }
         }
         told
     }
+}
+
+fn between(one: &Policy, other: &Policy) -> Vec<String> {
+    let mut told = Vec::new();
+    for (list, apart) in [
+        (
+            "registries.allow",
+            apart(&one.registries.allow, &other.registries.allow, share),
+        ),
+        (
+            "packages.allow",
+            apart(&one.packages.allow, &other.packages.allow, share_packages),
+        ),
+    ] {
+        if apart {
+            told.push(format!(
+                "`{list}` of {} and of {} have nothing in common: nothing passes both",
+                one.named(),
+                other.named()
+            ));
+        }
+    }
+    told
 }
 
 /// Whether two lists say something each, and nothing can be in both.
