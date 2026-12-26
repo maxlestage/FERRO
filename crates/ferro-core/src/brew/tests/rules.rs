@@ -390,3 +390,20 @@ fn a_version_kept_is_judged_by_its_own_receipt() {
         link(name, "2.0");
     }
 }
+
+/// An audit is of FERRO's packages: that Homebrew has nothing for this system changes nothing.
+#[test]
+fn an_audit_does_not_need_homebrew() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    ferro.platform.os = Os::Macos;
+    if !cfg!(target_os = "macos") {
+        // Its version cannot be asked: as on a macOS that Homebrew left.
+        assert!(matches!(ferro.brew_place(), Err(Error::NoHomebrew)));
+    }
+    for text in ["# None.\n", "[packages]\ndeny = [\"wget\"]\n"] {
+        rule(&mut ferro, text);
+        let looked = ferro.policy_check_homebrew().unwrap();
+        assert_eq!(looked, crate::PolicyCheck::default());
+    }
+}

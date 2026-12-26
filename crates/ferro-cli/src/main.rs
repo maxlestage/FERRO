@@ -1261,7 +1261,13 @@ fn own(
             } else {
                 out.audit(&audits);
                 if packages.is_empty() {
-                    out.audit_homebrew(&ferro.policy_check_homebrew()?);
+                    match ferro.policy_check_homebrew() {
+                        Ok(check) => out.audit_homebrew(&check),
+                        // It is no part of the audit, whose result stays what it is.
+                        Err(error) => out.warning(&format!(
+                            "whether the packages of Homebrew follow the policy is not known: {error}"
+                        )),
+                    }
                 }
             }
             if broken {

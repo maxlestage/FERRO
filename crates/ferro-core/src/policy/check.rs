@@ -105,11 +105,15 @@ impl Ferro {
         Ok(check)
     }
 
-    /// What of Homebrew's breaks the policy in force.
+    /// What of Homebrew's breaks the policy in force: nothing on a system it publishes nothing
+    /// for.
     pub fn policy_check_homebrew(&self) -> Result<PolicyCheck, Error> {
         let mut check = PolicyCheck::default();
         if self.brew_enabled() && self.policy_usable().is_ok() {
-            self.check_homebrew(&self.policy, false, &mut check)?;
+            match self.check_homebrew(&self.policy, false, &mut check) {
+                Ok(()) | Err(Error::NoHomebrew) => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(check)
     }
