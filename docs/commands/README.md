@@ -427,10 +427,12 @@ hardening = "full"               # services cannot start with less
 `test` checks a policy (this one, or `--file`) and lists all that is here and breaks it (exit
 code `1`): the packages of FERRO's registries, even those that FERRO 0.3 or older installed;
 the packages of Homebrew, whoever installed them, and its applications; the versions kept
-beside the one in use; and the services that were started. What nobody can judge, such as an
-application whose version is no longer in the catalog of Homebrew when
-`require_vendor_checksum` is asked, is listed apart, with the reason, and does not change the
-exit code. `test --json` is the report to keep: `violations`, `not_judged`, the `policies` in
+beside the one in use; and the services that were started. What nobody can judge is listed apart,
+with the reason, and does not change the exit code: an application whose version is no longer in
+the catalog of Homebrew when `require_vendor_checksum` is asked, or a version of a package of
+Homebrew whose receipt cannot be read when a rule is about where it comes from or how it was
+made (`ferro switch` does not make that one the version in use). `test --json` is the report to
+keep: `violations`, `not_judged`, the `policies` in
 force (the file each comes `from`; none without a policy) and the version of `ferro`. `apply`
 checks the file in the same way and refuses it while something breaks it, unless `--force`
 (what is there stays, and is reported). `ferro doctor` says it too; `ferro audit` is about

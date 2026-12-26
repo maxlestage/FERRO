@@ -6,7 +6,7 @@ use ferro_brew::service::State as BrewState;
 use ferro_model::InstalledPackage;
 use serde::Serialize;
 
-use super::{Asked, HOMEBREW, Policy};
+use super::{Asked, HOMEBREW, Names, Policy};
 use crate::brewcask::{has_digest, languages};
 use crate::services::breaks;
 use crate::{Error, Ferro};
@@ -141,6 +141,7 @@ impl Ferro {
     pub(crate) fn keg_refusal(&self, keg: &Keg) -> Option<String> {
         self.policy_unusable()
             .or_else(|| self.keg_refusal_under(&self.policy, keg))
+            .or_else(|| self.policy.unknown_origin(keg))
     }
 
     /// Its own receipt says where it comes from and how it was made: that of another version
@@ -174,15 +175,28 @@ impl Ferro {
         check: &mut PolicyCheck,
     ) -> Result<(), Error> {
         let prefix = self.brew_place()?.prefix;
+        let not_judged = |keg: &Keg| {
+            let reason = format!(
+                "of its version {}, {}",
+                keg.version,
+                policy.unknown_origin(keg)?
+            );
+            let package = keg.name.clone();
+            Some(NotJudged { package, reason })
+        };
         for package in prefix.all() {
             let Keg { name, version, .. } = &package.keg;
             if let Some(reason) = self.keg_refusal_under(policy, &package.keg) {
                 check.breaks(HOMEBREW, name, version, reason);
+            } else {
+                check.not_judged.extend(not_judged(&package.keg));
             }
             for version in &package.others {
                 let kept = prefix.keg(name, version);
                 if let Some(reason) = self.keg_refusal_under(policy, &kept) {
                     check.breaks(HOMEBREW, name, version, beside(reason));
+                } else {
+                    check.not_judged.extend(not_judged(&kept));
                 }
             }
         }
@@ -250,6 +264,21 @@ impl Ferro {
 }
 
 impl Policy {
+    /// Why nobody can tell whether it lets in a version of Homebrew: a rule is about where it
+    /// comes from, or how it was made, and its receipt cannot be read.
+    fn unknown_origin(&self, keg: &Keg) -> Option<String> {
+        let asked = self.registries != Names::default()
+            || self.security.require_signed_registry
+            || !self.builds.allow;
+        let unread = keg.path.join(ferro_brew::receipt::FILE).is_file() && keg.receipt().is_none();
+        (asked && unread).then(|| {
+            format!(
+                "the receipt cannot be read: nobody can tell where it comes from nor how it was made, which {} asks",
+                self.named()
+            )
+        })
+    }
+
     /// Why it refuses what Homebrew has from `source`: another tap (`acme/tools`), or a file.
     fn source_refusal(&self, source: &str) -> Option<String> {
         match self.registries.refusal(source) {

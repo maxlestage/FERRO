@@ -564,3 +564,46 @@ fn a_rule_follows_a_package_that_changed_its_name() {
         assert_eq!(broken, expected);
     }
 }
+
+/// A receipt that cannot be read does not say that a version is Homebrew's own.
+#[test]
+fn a_version_whose_receipt_cannot_be_read_is_not_judged() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish(&ferro, Vec::new(), &[]);
+    for version in ["1.0", "2.0", "3.0"] {
+        world.keg("wget", version, &[], json!({}));
+    }
+    let rack = world.prefix().join("Cellar/wget");
+    let opt = world.prefix().join("opt");
+    fs::create_dir_all(&opt).unwrap();
+    std::os::unix::fs::symlink("../Cellar/wget/3.0", opt.join("wget")).unwrap();
+    fs::write(rack.join("1.0/INSTALL_RECEIPT.json"), "{bad").unwrap();
+    fs::write(rack.join("2.0/INSTALL_RECEIPT.json"), "").unwrap();
+    for text in [
+        "[registries]\nallow = [\"homebrew\"]",
+        "[registries]\ndeny = [\"acme/*\"]",
+        "[security]\nrequire_signed_registry = true",
+        "[builds]\nallow = false",
+    ] {
+        rule(&mut ferro, text);
+        let check = ferro.policy_check(None).unwrap();
+        assert!(check.violations.is_empty(), "{text}: {check:?}");
+        let told: Vec<_> = check.not_judged.iter().map(|n| &*n.package).collect();
+        assert_eq!(told, ["wget", "wget"], "{text}");
+        for (version, unknown) in ["1.0", "2.0"].iter().zip(check.not_judged) {
+            let said = unknown.reason;
+            assert!(said.contains(version) && said.contains("receipt"), "{said}");
+            let refused = ferro.brew_switch("wget", version).unwrap_err().to_string();
+            assert!(refused.contains("cannot be read"), "{text}: {refused}");
+        }
+        // One that is not there is said not to be.
+        let absent = ferro.brew_switch("wget", "9.0").unwrap_err().to_string();
+        assert!(!absent.contains("receipt"), "{absent}");
+    }
+    // What the rules ask of it is known.
+    rule(&mut ferro, "[versions]\ndeny = [\"wget <2\"]");
+    let check = ferro.policy_check(None).unwrap();
+    assert_eq!((check.violations.len(), check.not_judged.len()), (1, 0));
+    ferro.brew_switch("wget", "2.0").unwrap();
+}
