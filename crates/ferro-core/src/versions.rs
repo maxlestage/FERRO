@@ -295,6 +295,15 @@ impl Ferro {
         Ok(())
     }
 
+    /// Whether `name` is installed, in `version` if it is given: the active one or one kept.
+    pub fn is_here(&self, name: &str, version: Option<&str>) -> Result<bool, Error> {
+        let mut here = self.db.kept_versions(name)?;
+        here.extend(self.db.installed(name)?);
+        Ok(here
+            .iter()
+            .any(|package| version.is_none_or(|version| package.version == version)))
+    }
+
     /// Removes a version kept side by side.
     pub fn remove_kept(&mut self, name: &str, version: &str) -> Result<InstalledPackage, Error> {
         self.lock()?;

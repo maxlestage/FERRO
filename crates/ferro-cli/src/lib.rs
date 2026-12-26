@@ -439,7 +439,7 @@ fn own(
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let mut removed = Vec::new();
+            let mut targets = Vec::new();
             for target in packages {
                 let (name, version) = match target.split_once('@') {
                     Some((name, version)) => (name, Some(version)),
@@ -447,6 +447,12 @@ fn own(
                 };
                 // Named like a package: a typo is told apart from "not installed".
                 let name = ferro_model::PackageName::new(name)?;
+                targets.push((ferro.is_here(name.as_str(), version)?, name, version));
+            }
+            // What is not here fails before anything is removed.
+            targets.sort_by_key(|(here, ..)| *here);
+            let mut removed = Vec::new();
+            for (_, name, version) in targets {
                 let active = ferro.installed(name.as_str())?;
                 let package = match version {
                     // A version kept side by side, not the active one.

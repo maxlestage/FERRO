@@ -257,6 +257,16 @@ fn installs_lists_describes_and_removes_packages() {
     // A dependency is kept while it is needed.
     let refused = world.fails(&["uninstall", "library"]);
     assert!(refused.contains("library is needed by app"), "{refused}");
+    // A name that is not here stops it before anything is removed.
+    for (wrong, why) in [
+        ("absent", "absent is not installed"),
+        ("library@7.0.0", "7.0.0"),
+        ("Not A Name", "not valid"),
+    ] {
+        let refused = world.fails(&["uninstall", "app", wrong]);
+        assert!(refused.contains(why), "{refused}");
+        assert!(world.ok(&["list"]).contains("app"), "{wrong}");
+    }
     let removed = world.ok(&["uninstall", "app", "library"]);
     assert!(removed.contains("2 packages removed."), "{removed}");
     assert_eq!(world.ok(&["list"]), "");
