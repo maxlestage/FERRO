@@ -146,7 +146,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Policies.** `ferro policy` writes the rules of an environment in a file: allowed
   and denied registries, packages and versions, pre-releases, signed registries and
   build attestations required, processors and systems, builds from source, services
-  and their hardening. `/etc/ferro/policy.toml` has those of the whole machine, for every account:
+  and their hardening. Those of a company can come from a signed registry that is
+  [followed](../commands/README.md#ferro-policy-follow-registry---yes--unfollow---yes): only what the
+  registry's own keys signed is taken, never an older version, by `ferro update` alone.
+  `/etc/ferro/policy.toml` has those of the whole machine, for every account:
   [a package must pass both](../policies/README.md). Every installation, upgrade, restoration, rollback and change of
   the active version is checked against it first, as its file is once nothing else changes the
   installation, and so is adding a registry or starting
@@ -442,6 +445,18 @@ keys it tells is not recorded in `ferro history`.
   can change it: it is only read while the file of `/etc` cannot be, so give this one rights that
   let everybody read it. What was downloaded and checked, such as the list of Homebrew's packages,
   is in the home of the user too, and is not checked again at each command.
+- **The policy of a registry that is followed.** It is for people who want to follow it. The owner of
+  `~/.ferro` can stop, delete or change `~/.ferro/policy`, or choose another `FERRO_HOME`, and FERRO
+  0.53 or older does not read it: nothing says that it was there. Three more limits:
+  - *the first look*. Whoever gives you the address and the key decides the rules. Compare the key
+    that `ferro policy follow` shows with the one its owner gives by another way;
+  - *a stolen key*. Whoever has enough keys can publish other rules, or none, and each `ferro update`
+    takes them. It says which rules changed, and removes nothing. A policy only refuses, so rules
+    from a thief install nothing by themselves. [Several keys](../commands/README.md#several-keys)
+    make it harder. To leave a stolen key, follow the registry again with the new one;
+  - *silence*. Whoever stands between you and the registry cannot change the rules, but can keep the
+    new ones from you: `ferro update` then fails, and FERRO says when the registry has expired, or when
+    nobody looked for a week.
 - **Portable bundles.** A portable bundle is checked file by file (each artifact by
   the SHA-256 it is named by, then by the formula it travels with): it is as
   trustworthy as whoever gave it to you, as a formula file is. It names a registry for each

@@ -325,8 +325,8 @@ FERRO asks you to choose: `ferro install community/tool`.
 [delegates](#delegations) packages is used without the formulas that are in the directory of
 another package, and `ferro formula check` refuses them; in the other registries they are
 used, and `check` points them out. Files in other places than
-`formulas/<package>/<file>.toml`, `formulas/<package>/<version>.withdrawn` and
-`formulas/PROJECTS.health` are not read.
+`formulas/<package>/<file>.toml`, `formulas/<package>/<version>.withdrawn`,
+`formulas/PROJECTS.health` and `formulas/RULES.policy` are not read.
 
 Before you publish it, one command says whether it can be:
 
@@ -446,6 +446,17 @@ packages only. FERRO 0.46 and earlier do not read it, and use the registry as be
 In a registry that [delegates](#delegations) packages, the keys of the registry sign it, as it
 speaks of all of them: its name is in capitals, which no pattern such as `p*` can match. Only a
 delegation of every package (`*`) signs it in their place.
+
+## The policy that a registry carries
+
+`formulas/RULES.policy` is a [policy](../policies/README.md), written as `policy.toml` is, for those
+who [follow it](../commands/README.md#ferro-policy-follow-registry---yes--unfollow---yes), since FERRO 0.54. For
+all the others it does nothing: adding a registry brings no rule. It is optional, and can be all that a
+registry holds. `ferro tap sign` and `ferro formula check` refuse one that cannot be read.
+
+As for `PROJECTS.health`, the capitals of its name keep it out of every pattern but `*`. It is followed
+only when the keys of the registry signed it, and not those of a delegation. FERRO 0.53 and earlier do
+not read it, and use the registry as before.
 
 ## Signed registries
 

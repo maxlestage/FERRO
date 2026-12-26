@@ -29,6 +29,7 @@ ferro profile switch research  # use it from now on (`ferro --profile research �
 ferro profile save work       # save the environment under a name, then `profile use work`
 ferro policy apply team.toml  # the rules of this environment: registries, packages, versions…
 ferro policy show             # … and those of the whole machine (/etc/ferro/policy.toml)
+ferro policy follow company   # … and those that a signed registry carries
 ferro use go@1.26             # this directory uses go 1.26 (written to its ferro.toml)
 ferro use --global go@1.27    # … and every other directory 1.27
 ferro current                 # the versions this directory uses
@@ -405,7 +406,8 @@ never touched. A dependency that stays is said with the reason, as `autoremove` 
 
 The rules of the environment in use (`~/.ferro`, an isolated profile, or a team that
 hands the same file around), in its `policy.toml`, and those of the whole machine, in
-`/etc/ferro/policy.toml`. For a school or a company, begin with [policies](../policies/README.md).
+`/etc/ferro/policy.toml`. Those of a company can also come from [a signed registry](#ferro-policy-follow-registry---yes--unfollow---yes).
+For a school or a company, begin with [policies](../policies/README.md).
 They are checked before anything is installed, upgraded, restored, rolled back, built or [made the active
 version](#versions-side-by-side), before a registry is added, and before a service is
 started; and again by `ferro audit`, `ferro doctor` and `ferro policy test`. They hold for
@@ -456,9 +458,12 @@ Who has root puts the file there. `apply` and `clear` change the policy of the e
 and say that the other one stays. FERRO always reads this file, and no other: neither the
 environment nor a setting changes that. `--file` is judged alone.
 
-`show` prints the policies in force, that of the machine first. `show --json` gives that of the
+`show` prints the policies in force: that of the machine first, then the one that is followed.
+`show --json` gives that of the
 environment (`file`, `exists`, `policy`) and that of the machine in `machine` (`file`, `policy`, and
-`problem` when its file cannot be used), `null` when there is none.
+`problem` when its file cannot be used), `null` when there is none. Since 0.54, `followed` has the one
+that is followed (`name`, `source`, `keys`, `version`, `signed_at`, `expires`, `expired`, `looked_at` in
+seconds since 1970, `policy`), or `null`; `apply --json` and `clear --json` have its name there.
 
 `test` checks the policies in force (or `--file` alone) and lists all that is here and breaks it (exit
 code `1`): the packages of FERRO's registries, even those that FERRO 0.3 or older installed;
@@ -470,7 +475,8 @@ Homebrew whose receipt cannot be read when a rule is about where it comes from o
 made (`ferro switch` does not make that one the version in use). `test --json` is the report to
 keep: `violations` (of each, `policy` is the file of the policy that it breaks; what breaks both is
 there twice), `not_judged`, the `policies` in
-force (the file each comes `from`, that of the machine first, with its `problem` when a kept copy
+force (the file each comes `from`, or the name of the registry for the one that is followed; that of
+the machine first, with its `problem` when a kept copy
 holds in its place; none without a policy) and the version of `ferro`. `apply`
 checks the file in the same way and refuses it while something breaks it, unless `--force`
 (what is there stays, and is reported). `ferro doctor` says it too; `ferro audit` is about
@@ -605,6 +611,91 @@ others.
 
 A bundle, a snapshot file or a profile does not decide which registry a package comes from:
 see [where a formula of a bundle comes from](#where-a-formula-of-a-bundle-comes-from).
+
+## `ferro policy follow <registry> [--yes] | unfollow [--yes]`
+
+Since 0.54. Puts in force the policy that a signed registry carries in `formulas/RULES.policy`, for
+every profile of `~/.ferro`. It is for a company whose machines have no tool that places
+`/etc/ferro/policy.toml`: [how to publish one](../policies/README.md#without-a-tool-a-registry-carries-the-policy).
+
+```
+$ ferro policy follow company
+The policy of company
+  From:     https://git.acme.example/registry.git
+  Keys:     ed25519:bc673ce2ba3e9f75dca715622e81ab4097b42710371368b7fa67d6d72b07054d
+  Signed:   version 12, signed on 2026-12-24, valid until 2027-03-24
+
+contact = "it@acme.example"
+…
+[versions]
+deny = ["node@21"]
+…
+
+It holds for every profile of /home/mia/.ferro, beside the policies that are there: what one of them
+refuses is refused. `ferro update` takes the newer ones that these keys sign. Whoever owns these files
+can leave it: `ferro policy unfollow`.
+Follow it? [y/N] y
+✓ policy       that of company is followed, version 12
+```
+
+The registry must have been added here with its key (`ferro tap add --key`), and is taken as it is
+here: `follow` opens no connection. Without a terminal, and with `--json`, `--yes` is needed. A
+package that is installed and breaks the rules stays, and is reported. Only one policy is followed at
+a time: another `follow` takes its place, once it has shown the keys, the versions and the rules of
+both. No other registry brings rules, the official catalog included.
+
+It is one more policy [beside the others](#ferro-policy-show--test---file-f--apply-file---force--clear),
+asked after that of the machine and before that of the environment. A refusal names the registry:
+*node 21.7.3 is denied by the policy of company (`node@21`). Ask it@acme.example*. `apply` and `clear`
+leave it alone.
+
+`unfollow` asks, then removes it. Both leave a line in `ferro history`.
+
+**When it changes**: `ferro update`, from any profile, looks at the registry again, and nothing else
+does. It asks the address that was followed, even when the registry is not one of this profile, and
+takes what is signed by the keys that were accepted, or by those they announced since. It says what
+changed:
+
+```
+$ ferro update
+Refreshing the registries...
+✓ official     123 formula(s), published on 2026-12-23
+✓ company      0 formula(s), signed today
+✓ policy       of company: version 13, signed on 2026-12-26, valid until 2027-03-26
+  + versions.deny: xz >=5.6.0, <5.6.2
+```
+
+With `--json`, the registry has a `policy` (`name`, `version`, `signed_at`, `expires`, `error`, and
+`changes`: `added` and `removed`). When the registry is not one of this profile, there is nothing else: its
+`formulas` are `null`, without an `error`.
+
+**What goes wrong never lifts the rules.** The policy is kept whole in `~/.ferro/policy/followed.json`:
+
+| What happened | What FERRO does |
+| --- | --- |
+| No network, the registry is gone or was changed, it lacks signatures, or its version is older | The policy that is here stays. `ferro update` says why, and fails |
+| The registry has expired | The same. Each installation and `ferro doctor` say it, with whom to ask. Installing goes on |
+| Nobody ran `ferro update` for a week | The same: each installation and `ferro doctor` say it |
+| The newer policy has a rule that this FERRO does not know | It is not taken, and the one here stays: `ferro self update` |
+| The newer version carries no policy | The one here stays, and it is said. To lift the rules, publish a file with nothing but a comment |
+| The registry [changed its keys](#rotations), several times even | The announcements are followed, one after the other |
+| Its key was stolen, and nothing can be announced | Get the new key from its owner, then `ferro tap remove company` (`--force` when packages came from it), `ferro tap add company … --key …` and `ferro policy follow company`. It shows the old keys and the new ones, and starts from the version of the new registry, however high the one the thief signed |
+| The registry is removed here (`ferro tap remove`) | The policy stays, and is still refreshed |
+| `followed.json` cannot be read | What installs or starts something is refused. `ferro policy follow` puts it right, `unfollow` removes it; the rest works |
+| `~/.ferro/policy` was deleted | No policy of a registry holds any more, and FERRO cannot know that one did |
+
+A policy that refuses the very registry it comes from is told of before it is followed. It does not
+stop `ferro update`, which can take the one that corrects it; to add that registry again, `ferro
+policy unfollow` first.
+
+An older version signed by the same keys is not followed: `unfollow` first, if that is what you want.
+
+**Who signs it**: the keys of the registry. When [`*` is delegated](#delegations), a delegation signs
+that file: `ferro tap sign`, `tap delegate` and `follow` refuse it. Publish the policy in a registry of
+its own.
+
+FERRO 0.53 and earlier do not know `follow`: with one of them, on the same `~/.ferro`, the policy does
+not hold and nothing says so. They leave the file as it is.
 
 ## `ferro snapshot`
 
@@ -793,6 +884,9 @@ error: cannot sign ./my-registry: 2 files are not valid, nothing was written
 ```
 
 Two formulas of a package with the same version are refused too: only one would be used.
+
+So is a [policy](#ferro-policy-follow-registry---yes--unfollow---yes) in `formulas/RULES.policy` that cannot be read,
+or that a delegation of every package would sign.
 
 A formula in the directory of another package is refused only if the registry
 [delegates](#delegations) packages, or did until now. Otherwise it is signed and used, with
@@ -1002,7 +1096,8 @@ Refreshes [the official catalog](#the-official-catalog) and the registries added
 `ferro tap add` (all of them, or one; `ferro update official` for the first alone): Git and
 archive registries are fetched again, local ones are read again. A registry that
 cannot be refreshed keeps its previous formulas, and the command fails after
-refreshing the others.
+refreshing the others. It is also what looks for a newer [policy](#ferro-policy-follow-registry---yes--unfollow---yes)
+of the registry that is followed, and the only command that does.
 
 It says what changed in each of them, signed or not, ten items of a kind at most (`--json`
 has them all, in `changes`):
@@ -2310,7 +2405,7 @@ is one. Each level does what the one before does:
 
 | | What is checked |
 |---|---|
-| `ferro formula check <directory>` | The text: every formula and every [withdrawal](#withdrawn-versions), its place, two files for one version, [what the projects say](#what-the-projects-say-of-themselves), what `ferro tap sign` would refuse. Nothing is downloaded |
+| `ferro formula check <directory>` | The text: every formula and every [withdrawal](#withdrawn-versions), its place, two files for one version, [what the projects say](#what-the-projects-say-of-themselves), the [policy](#ferro-policy-follow-registry---yes--unfollow---yes) that the registry carries, which can be all that is in it, what `ferro tap sign` would refuse. Nothing is downloaded |
 | `--deep` | What the formulas give, for the four platforms, whatever yours is: each artifact downloaded, its SHA-256, the commands it must hold and the processor they are made for, the build attestation |
 | `--run` | Each formula installed for your platform in a home of its own, thrown away at the end, then its `[test]` commands. What has no binary for your platform is "not run", unless `--build` builds it from source; that is no problem, and the reason is given |
 

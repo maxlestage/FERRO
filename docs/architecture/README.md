@@ -15,7 +15,7 @@ understood, tested and replaced on its own.
 | `ferro-project` | The versions a directory asks for: `ferro.toml` found from a directory upward, read and written; which installed version answers; the commands to put on the `PATH`; what the shell hook says. Files and links only: no database, no registry |
 | `ferro-db` | The local state in SQLite, with schema migrations |
 | `ferro-formula` | Reading and validating formulas (FFM) |
-| `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read; the versions they withdrew; what the projects of their packages say (`PROJECTS.health`) |
+| `ferro-registry` | Finding formulas: the official registry, embedded or published since (`catalog.toml` and formulas in an archive), local registries; signed manifests (`ferro tap sign`), checked when registries are read; the versions they withdrew; what the projects of their packages say (`PROJECTS.health`); where the policy that one carries is (`RULES.policy`), and whose keys signed it |
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
 | `ferro-tui` | `ferro ui`: the interactive interface (ratatui) on a session, its state apart from the terminal |
@@ -221,18 +221,29 @@ possible.
 ├── policy.toml           the rules of this environment (made by `ferro policy apply`)
 ├── policy/machine.toml   the last policy of the machine that could be read: it holds while the
 │                         one of /etc cannot be (made when there is one, gone with it)
+├── policy/followed.json  the policy of a registry that is followed, with its name, address, keys,
+│                         version and dates (made by `ferro policy follow`)
+├── policy/lock           held for a moment by the FERRO that replaces it
 └── config.toml
 
 /etc/ferro/policy.toml    the rules of the whole machine, for every account: read, never written
 ```
 
 An isolated profile has its own of all these in `envs/<name>/`, but for `cache/` and
-`policy/machine.toml`, which are those of `~/.ferro` for all.
+`policy/`, which are those of `~/.ferro` for all.
 
 The path of the policy of the machine is a constant of the program (`ferro_config::MACHINE_POLICY`),
 which `ferro` gives to the engine in `Paths`. The tests give it another one through the same field:
 no variable nor setting does, as it would be a way round. The policies in force are asked one after
 the other (`ferro-core`, `policy/machine.rs`): nothing merges them.
+
+The policy that is followed (`policy/follow.rs`) is one file, replaced in one step: its rules are
+never beside the version of another. Each profile has its lock, and this file is for all of them, so
+it has its own. `ferro update` holds it once the registry is there, never while it waits for the
+network, and reads the file again under it: the registry is checked against the keys and the version
+that are kept at that moment. So of two updates at once the newer policy stays, and one that was left
+meanwhile does not come back. Its signature is checked then, and not each time the file is read:
+whoever could change the file could remove it as well.
 
 ## The versions of a directory
 
