@@ -14,7 +14,33 @@ use serde_json::{Value, json};
 struct World {
     dir: TempDir,
     server: TestServer,
+    /// Whether the policy of the machine is that of the test, and not of the machine it is on.
+    has_machine: bool,
 }
+
+/// `ferro` itself, with another file for the policy of the machine. The program always reads
+/// the same one, and nothing tells it another: this is its library, that a test calls from a
+/// program of its own.
+#[test]
+#[ignore = "run by the other tests, as if it was `ferro`"]
+fn as_ferro() {
+    let Ok(args) = std::env::var("FERRO_TEST_ARGS") else {
+        return;
+    };
+    let mut args: Vec<std::ffi::OsString> = serde_json::from_str::<Vec<String>>(&args)
+        .unwrap()
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    args.insert(0, "ferro".into());
+    let machine = PathBuf::from(std::env::var_os("FERRO_TEST_MACHINE").unwrap());
+    println!("{BEGINS}");
+    let code = ferro_cli::run(args, &machine);
+    std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
+}
+
+/// What `ferro` prints is after this line.
+const BEGINS: &str = "=== ferro ===";
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -25,10 +51,22 @@ impl World {
         let world = World {
             dir: TempDir::new("cli-policies"),
             server: TestServer::start(),
+            has_machine: false,
         };
         std::fs::create_dir_all(world.home()).unwrap();
         std::fs::create_dir_all(world.project()).unwrap();
         world
+    }
+
+    /// The policy of the machine, where `ferro` is given one.
+    fn machine(&self) -> PathBuf {
+        self.dir.path().join("etc/ferro/policy.toml")
+    }
+
+    /// From now on, the policy of the machine is there.
+    fn give_machine(&mut self) {
+        std::fs::create_dir_all(self.machine().parent().unwrap()).unwrap();
+        self.has_machine = true;
     }
 
     fn home(&self) -> PathBuf {
@@ -58,9 +96,20 @@ impl World {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        let mut command = match self.has_machine {
+            false => Command::new(env!("CARGO_BIN_EXE_ferro")),
+            true => Command::new(std::env::current_exe().unwrap()),
+        };
+        match self.has_machine {
+            false => command.args(args),
+            true => command
+                .args(["as_ferro", "--exact", "--ignored", "--nocapture"])
+                .env("FERRO_TEST_ARGS", json!(args).to_string())
+                .env("FERRO_TEST_MACHINE", self.machine())
+                // As that of a program, and not of a test.
+                .env("RUST_MIN_STACK", "8388608"),
+        };
         command
-            .args(args)
             .current_dir(self.project())
             // Where services are written.
             .env("HOME", self.dir.path())
@@ -72,7 +121,18 @@ impl World {
     }
 
     fn ferro(&self, args: &[&str]) -> Output {
-        self.command(args).output().unwrap()
+        self.output(&mut self.command(args))
+    }
+
+    fn output(&self, command: &mut Command) -> Output {
+        let mut output = command.output().unwrap();
+        if self.has_machine {
+            let printed = text(&output.stdout);
+            let line = format!("{BEGINS}\n");
+            let (_, printed) = printed.split_once(&line).unwrap();
+            output.stdout = printed.as_bytes().to_vec();
+        }
+        output
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -730,11 +790,11 @@ impl World {
     fn whole_ferro(&self, args: &[&str]) -> Output {
         let bin = self.dir.path().join("bin");
         let path = std::env::var("PATH").unwrap_or_default();
-        self.command(args)
+        let mut command = self.command(args);
+        command
             .env_remove("FERRO_HOMEBREW")
-            .env("PATH", format!("{}:{path}", bin.display()))
-            .output()
-            .unwrap()
+            .env("PATH", format!("{}:{path}", bin.display()));
+        self.output(&mut command)
     }
 
     fn whole_ok(&self, args: &[&str]) -> String {
@@ -895,7 +955,7 @@ esac
 
 #[test]
 fn every_command_that_installs_or_starts_something_asks_the_policy() {
-    let world = World::whole();
+    let mut world = World::whole();
     let known: Vec<&str> = COMMANDS.iter().map(|(name, _)| *name).collect();
     let all = commands(&world, "");
     for name in &all {
@@ -907,17 +967,29 @@ fn every_command_that_installs_or_starts_something_asks_the_policy() {
 
     let refusing = "[packages]\ndeny = [\"*\"]\n[registries]\ndeny = [\"other\"]\n\
                     [services]\nallow = false\n";
-    // One that nobody can read refuses as much.
-    for policy in [refusing, "[future]\n"] {
-        std::fs::write(world.policy(), policy).unwrap();
+    // One that nobody can read refuses as much, and so does that of the machine: read, never
+    // read, and once it cannot be read any more.
+    world.give_machine();
+    let (own, machine) = (world.policy(), world.machine());
+    for (file, policy, knows) in [
+        (&own, refusing, true),
+        (&own, "[future]\n", false),
+        (&machine, "[future]\n", false),
+        (&machine, refusing, true),
+        (&machine, "[future]\n", true),
+    ] {
+        let _ = std::fs::remove_file(&own);
+        std::fs::write(file, policy).unwrap();
+        // Its first command keeps a copy of that of the machine.
+        world.ok(&["list"]);
         let mut before = world.state();
-        let named = world.policy().display().to_string();
+        let named = file.display().to_string();
         let mut wrong = Vec::new();
         for (name, asks) in COMMANDS {
             let (lines, refused) = match asks {
                 Refused(lines) => (*lines, true),
                 // Nothing at all is upgraded when the policy cannot be read.
-                Said(lines) => (*lines, policy != refusing),
+                Said(lines) => (*lines, !knows),
                 Nothing => continue,
                 Not(why) => {
                     assert!(!why.is_empty(), "{name}");
@@ -1193,4 +1265,256 @@ fn a_dependency_does_not_become_one_asked_for_against_the_list() {
     assert_eq!(output.status.code(), Some(1));
     let one = "1 installed package(s) break it:\n  lib9 1.0.0: kept beside ";
     assert!(said.contains(one), "{said}");
+}
+
+// ----- The policy of the machine --------------------------------------------------------------
+
+#[test]
+fn the_policy_of_the_machine_is_shown_and_stays() {
+    let mut world = World::new();
+    world.publish("tool", "1.0.0");
+    world.publish("other", "1.0.0");
+    world.ok(&["install", "tool"]);
+    world.give_machine();
+    let (own, machine) = (world.policy(), world.machine());
+    let [own, machine] = [&own, &machine].map(|file| file.display().to_string());
+    let rules = world.dir.path().join("rules.toml");
+    let rules = rules.to_str().unwrap();
+    std::fs::write(rules, "[packages]\nallow = [\"tool\"]\n").unwrap();
+
+    // Without one, nothing is said of it.
+    let applied = world.json(&["policy", "apply", rules]);
+    assert_eq!(applied["machine"], Value::Null);
+    assert!(
+        world
+            .ok(&["policy", "clear"])
+            .contains("removed: the default rules apply")
+    );
+    assert_eq!(world.json(&["policy", "show"])["machine"], Value::Null);
+    assert!(
+        world
+            .ok(&["policy", "show"])
+            .contains("No policy: the default rules apply")
+    );
+
+    let text = "# why\ncontact = \"it@acme.example\"\n[packages]\ndeny = [\"other\"]\n";
+    std::fs::write(world.machine(), text).unwrap();
+    let refused = |world: &World| {
+        let said = world.fails(&["install", "other"]);
+        let expected =
+            format!("other is denied by the policy {machine} (`other`). Ask it@acme.example");
+        assert!(said.contains(&expected), "{said}");
+    };
+    refused(&world);
+    let shown = world.ok(&["policy", "show"]);
+    for expected in [
+        &format!("# {machine}, of this machine: it holds for every account"),
+        "contact = \"it@acme.example\"",
+        &format!("No other policy in this environment ({own} would hold it"),
+    ] {
+        assert!(shown.contains(expected), "{shown}");
+    }
+
+    // Neither command touches it, and each says so.
+    let said = world.ok(&["policy", "apply", rules]);
+    let holds = format!("The policy of this machine, {machine}, holds too");
+    assert!(said.contains(&holds), "{said}");
+    refused(&world);
+    let shown = world.ok(&["policy", "show"]);
+    let first = shown.find(&format!("# {machine}")).unwrap();
+    assert!(first < shown.find(&format!("# {own}")).unwrap(), "{shown}");
+    let shown = world.json(&["policy", "show"]);
+    assert_eq!(shown["file"], own.as_str());
+    assert_eq!(shown["policy"]["packages"]["allow"], json!(["tool"]));
+    assert_eq!(shown["machine"]["file"], machine.as_str());
+    assert_eq!(shown["machine"]["policy"]["contact"], "it@acme.example");
+    assert_eq!(shown["machine"]["problem"], Value::Null);
+    let test = world.json(&["policy", "test"]);
+    assert_eq!(
+        test["policies"],
+        json!([{ "from": machine }, { "from": own }])
+    );
+    let said = world.ok(&["policy", "test"]);
+    assert!(
+        said.contains("every installed package follows them"),
+        "{said}"
+    );
+    let said = world.ok(&["policy", "clear"]);
+    let stays = format!("The policy of this machine, {machine}, stays");
+    assert!(
+        said.contains(&stays) && !said.contains("default rules"),
+        "{said}"
+    );
+    assert_eq!(
+        world.json(&["policy", "clear"])["machine"],
+        machine.as_str()
+    );
+    assert_eq!(std::fs::read_to_string(world.machine()).unwrap(), text);
+    refused(&world);
+
+    // The report says which of them refuses.
+    std::fs::write(world.machine(), "[packages]\ndeny = [\"tool\"]\n").unwrap();
+    let output = world.ferro(&["policy", "test", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let test: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(test["violations"][0]["policy"], machine.as_str());
+    // Two lists with nothing in common are told of.
+    std::fs::write(world.machine(), "[packages]\nallow = [\"other\"]\n").unwrap();
+    let output = world.ferro(&["policy", "apply", rules]);
+    let said = text_of(&output);
+    assert!(said.contains("nothing passes both"), "{said}");
+    assert!(text_of(&world.ferro(&["policy", "show"])).contains("nothing passes both"));
+}
+
+fn text_of(output: &Output) -> String {
+    format!("{}{}", text(&output.stdout), text(&output.stderr))
+}
+
+/// Those who cannot read it may be other than root: this one only stands where the test is run
+/// by root, who can make a file for itself alone.
+#[test]
+fn a_policy_of_the_machine_that_cannot_be_read_is_said_loudly() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    let mut world = World::new();
+    world.publish("tool", "1.0.0");
+    world.publish("other", "1.0.0");
+    world.give_machine();
+    let machine = world.machine().display().to_string();
+    std::fs::write(world.machine(), "[packages]\ndeny = [\"tool\"]\n").unwrap();
+    assert!(!text_of(&world.ferro(&["list"])).contains(&machine));
+    std::fs::write(world.machine(), "[future]\n").unwrap();
+    // At each command, whatever it does, and the rules of before hold.
+    let warned = format!("the policy of this machine, {machine}, cannot be used: line 1: ");
+    for args in [&["list"][..], &["policy", "show"], &["install", "other"]] {
+        let output = world.ferro(args);
+        let said = text(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {said}");
+        for expected in [&*warned, "`ferro self update`", "ask the administrator"] {
+            assert!(said.contains(expected), "{args:?}: {said}");
+        }
+    }
+    let said = world.fails(&["install", "tool"]);
+    assert!(said.contains("tool is denied by the policy"), "{said}");
+    let shown = world.json(&["policy", "show"]);
+    let problem = shown["machine"]["problem"].as_str().unwrap();
+    assert!(problem.contains("unknown field `future`"), "{problem}");
+    let test = world.json(&["policy", "test"]);
+    assert_eq!(test["policies"][0]["problem"], problem);
+
+    // Where it was never read, nothing is installed, and the commands of the environment say
+    // that they do not change it.
+    std::fs::remove_dir_all(world.home().join("policy")).unwrap();
+    let said = world.fails(&["install", "other", "--force"]);
+    assert!(
+        said.contains("none that could be read is kept here"),
+        "{said}"
+    );
+    world.ok(&["exec", "other", "--", "other"]);
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "# all\n").unwrap();
+    for args in [
+        &["policy", "apply", rules.to_str().unwrap()][..],
+        &["policy", "clear"],
+    ] {
+        let output = world.ferro(args);
+        assert!(output.status.success(), "{args:?}");
+        let said = text(&output.stderr);
+        assert!(
+            said.contains("none that could be read is kept here"),
+            "{said}"
+        );
+    }
+    world.fails(&["install", "tool"]);
+
+    // For root alone.
+    if !std::fs::metadata("/proc/self").is_ok_and(|meta| meta.uid() == 0) {
+        return;
+    }
+    std::fs::write(world.machine(), "# all is allowed\n").unwrap();
+    std::fs::set_permissions(world.machine(), PermissionsExt::from_mode(0o600)).unwrap();
+    let copy = world.dir.path().join("to-run");
+    std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+    let home = world.dir.path().join("another");
+    std::fs::create_dir(&home).unwrap();
+    chown(&home, Some(52_001), Some(53_000)).unwrap();
+    let made = world.command(&["install", "tool"]);
+    let mut command = Command::new(&copy);
+    command.args(made.get_args()).current_dir(&home);
+    for (name, value) in made.get_envs() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    command.env("FERRO_HOME", &home).env("HOME", &home);
+    let output = command.uid(52_001).gid(53_000).output().unwrap();
+    let said = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    let expected = format!("the policy {machine} cannot be used: it cannot be read (Permission");
+    assert!(said.contains(&expected), "{said}");
+}
+
+/// The program as it is published, in a system whose `/etc` is that of the test: it reads
+/// `/etc/ferro/policy.toml`, and nothing that a user can set leads it elsewhere.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_program_reads_the_policy_in_etc() {
+    let world = World::new();
+    let formula = world.publish("tool", "1.0.0");
+    let etc = world.dir.path().join("system");
+    std::fs::create_dir_all(etc.join("ferro")).unwrap();
+    // The `/etc` of this machine is hidden, never changed.
+    let run = |args: &[&str], more: &[(&str, &str)]| {
+        let made = world.command(args);
+        let mut command = Command::new("bwrap");
+        command
+            .args(["--die-with-parent", "--bind", "/", "/", "--dev", "/dev"])
+            .arg("--bind")
+            .args([etc.as_path(), Path::new("/etc")])
+            .arg(made.get_program())
+            .args(args)
+            .current_dir(world.project());
+        for (name, value) in made.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command.envs(more.iter().copied()).output()
+    };
+    // A system that cannot hide it: the other tests give the file to the library.
+    if !run(&["version"], &[]).is_ok_and(|output| output.status.success()) {
+        eprintln!("not checked: bubblewrap does not work here");
+        return;
+    }
+    let file = etc.join("ferro/policy.toml");
+    std::fs::write(&file, "[packages]\ndeny = [\"tool\"]\n").unwrap();
+    let elsewhere = world.dir.path().join("elsewhere");
+    let elsewhere = elsewhere.to_str().unwrap();
+    for more in [
+        &[][..],
+        &[("FERRO_PROFILE", "none")],
+        &[
+            ("FERRO_TEST_MACHINE", "/nowhere"),
+            ("FERRO_MACHINE_POLICY", "/nowhere"),
+            ("FERRO_POLICY", "/nowhere"),
+            ("XDG_CONFIG_HOME", elsewhere),
+            ("HOME", elsewhere),
+        ],
+    ] {
+        let output = run(&["install", "tool"], more).unwrap();
+        let said = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{more:?}: {said}");
+        let expected = "tool is denied by the policy /etc/ferro/policy.toml (`tool`)";
+        assert!(said.contains(expected), "{more:?}: {said}");
+    }
+    // Another home, which has the registry by itself.
+    let formula = formula.to_str().unwrap();
+    let output = run(&["install", formula], &[("FERRO_HOME", elsewhere)]).unwrap();
+    let said = text(&output.stderr);
+    assert!(said.contains("the policy /etc/ferro/policy.toml"), "{said}");
+    std::fs::remove_file(&file).unwrap();
+    let output = run(&["install", "tool"], &[]).unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
 }

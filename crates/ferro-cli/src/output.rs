@@ -1343,14 +1343,24 @@ impl Output {
         }
     }
 
-    /// What breaks a policy that can be read, and what nobody can tell of.
-    pub fn policy_check(&self, check: &ferro_core::PolicyCheck) {
+    /// What breaks policies that can be read, and what nobody can tell of.
+    pub fn policy_check(&self, check: &ferro_core::PolicyCheck, policies: usize) {
+        let (are, them) = match policies {
+            0 | 1 => ("The policy is", "it"),
+            _ => ("The policies are", "them"),
+        };
         match (check.names().len(), check.not_judged.is_empty()) {
-            (0, true) => self.done("policy", "valid; every installed package follows it"),
-            (0, false) => self.done("policy", "valid; nothing that can be judged breaks it"),
+            (0, true) => self.done(
+                "policy",
+                &format!("valid; every installed package follows {them}"),
+            ),
+            (0, false) => self.done(
+                "policy",
+                &format!("valid; nothing that can be judged breaks {them}"),
+            ),
             (n, _) => {
                 self.line(&format!(
-                    "The policy is valid; {n} installed package(s) break it:"
+                    "{are} valid; {n} installed package(s) break {them}:"
                 ));
                 self.violations(check);
             }

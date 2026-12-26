@@ -261,7 +261,7 @@ impl Ferro {
             // Installed by FERRO 0.3 or older: its name and its version are known all the same.
             None => self.policy_file_refusal(Asked::installed(package), package.built),
         };
-        Ok(refused.or_else(|| self.policy.unattested(package)))
+        Ok(refused.or_else(|| self.unattested(package)))
     }
 
     /// Refuses that an installed package becomes one asked for, when the policy lets it in

@@ -389,11 +389,10 @@ impl Ferro {
             () if self.config.security.require_signatures => {
                 Some("security.require_signatures is on".to_owned())
             }
-            () if self.policy.security.require_signed_registry => Some(format!(
-                "{} requires signed registries",
-                self.policy.named()
-            )),
-            () => None,
+            () => self.policies.first(|policy| {
+                let signed = policy.security.require_signed_registry;
+                signed.then(|| format!("{} requires signed registries", policy.named()))
+            }),
         };
         if let Some(rule) = rule
             && package.registry != OFFICIAL_REGISTRY

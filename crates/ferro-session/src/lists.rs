@@ -147,6 +147,9 @@ impl Reader {
         for warning in ferro.registries().warnings() {
             self.tell(Tell::Warning(warning.replace('\n', " ")));
         }
+        if let Some(warning) = ferro.policy_warning() {
+            self.tell(Tell::Warning(warning));
+        }
         let mut lists = Lists {
             installed: own(&ferro)?,
             services: own_services(&ferro)?,

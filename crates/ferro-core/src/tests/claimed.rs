@@ -361,8 +361,9 @@ fn a_file_adds_no_registry_where_rules_say_which_are_trusted() {
             ferro.bundle_sync(&bundle, false, &mut Silent).unwrap_err(),
         ] {
             let said = error.to_string();
-            let expected = format!("\"company\" is not here, and {rule}: a file cannot add one");
-            assert!(said.contains(&expected), "{said}");
+            let expected = format!("{rule}: a file cannot add one");
+            let missing = said.contains("\"company\" is not here, and ");
+            assert!(missing && said.contains(&expected), "{said}");
         }
         assert!(
             ferro
@@ -375,21 +376,29 @@ fn a_file_adds_no_registry_where_rules_say_which_are_trusted() {
     for (policy, why) in [
         (
             "[registries]\nallow = [\"official\", \"company\"]\n",
-            "the policy says which registries are allowed",
+            "policy.toml says which registries are allowed",
         ),
         (
             "[security]\nrequire_signed_registry = true\n",
-            "the policy asks for signed registries",
+            "policy.toml asks for signed registries",
         ),
         (
             "[packages]\nallow = [\"company/*\"]\n",
-            "the policy allows packages by the name of their registry",
+            "policy.toml allows packages by the name of their registry",
         ),
     ] {
         rule(&mut ferro, policy);
         refused(&mut ferro, why);
+        ferro.policy_clear().unwrap();
+        // Nor where the policy of the machine says it.
+        let machine = world.paths().machine_policy.unwrap();
+        std::fs::create_dir_all(machine.parent().unwrap()).unwrap();
+        std::fs::write(&machine, policy).unwrap();
+        ferro.policy_again();
+        refused(&mut ferro, why);
+        std::fs::remove_file(&machine).unwrap();
+        ferro.policy_again();
     }
-    ferro.policy_clear().unwrap();
     ferro
         .set_config("security.require_signatures", "true")
         .unwrap();

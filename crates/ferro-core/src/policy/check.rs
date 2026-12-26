@@ -19,6 +19,8 @@ pub struct Violation {
     /// `homebrew` for the packages and the applications of Homebrew.
     pub registry: String,
     pub reason: String,
+    /// The file of the policy that refuses it.
+    pub policy: String,
 }
 
 /// Something here of which nobody can tell whether it follows the policy.
@@ -46,13 +48,28 @@ impl PolicyCheck {
         names
     }
 
-    fn breaks(&mut self, registry: &str, name: &str, version: &str, reason: String) {
+    fn breaks(
+        &mut self,
+        policy: &Policy,
+        (registry, name, version): (&str, &str, &str),
+        reason: &str,
+    ) {
         self.violations.push(Violation {
             package: name.to_owned(),
             version: version.to_owned(),
             registry: registry.to_owned(),
-            reason,
+            reason: policy.signed(reason),
+            policy: policy.origin.clone(),
         });
+    }
+
+    /// Said once, whatever the number of policies.
+    fn unknown(&mut self, package: &str, reason: String) {
+        let package = package.to_owned();
+        let unknown = NotJudged { package, reason };
+        if !self.not_judged.contains(&unknown) {
+            self.not_judged.push(unknown);
+        }
     }
 }
 
@@ -62,57 +79,64 @@ fn beside(reason: String) -> String {
 }
 
 impl Ferro {
-    /// All that is here and that the policy (this one, or `candidate`) refuses: the packages
-    /// of FERRO's registries, those of Homebrew whoever installed them, its applications, the
-    /// versions kept beside, and the services started.
+    /// All that is here and that a policy (each of those in force, or `candidate` alone)
+    /// refuses: the packages of FERRO's registries, those of Homebrew whoever installed them,
+    /// its applications, the versions kept beside, and the services started. What two of them
+    /// refuse is there for each.
     pub fn policy_check(&self, candidate: Option<&Policy>) -> Result<PolicyCheck, Error> {
-        let policy = match candidate {
-            Some(policy) => policy,
-            None => {
-                self.policy_usable()?;
-                &self.policy
-            }
-        };
         let mut check = PolicyCheck::default();
+        if let Some(policy) = candidate {
+            self.check_policy_on(policy, &mut check)?;
+            return Ok(check);
+        }
+        self.policy_usable()?;
+        for policy in self.policies() {
+            self.check_policy_on(policy, &mut check)?;
+        }
+        Ok(check)
+    }
+
+    fn check_policy_on(&self, policy: &Policy, check: &mut PolicyCheck) -> Result<(), Error> {
         let refused = |package: &InstalledPackage| {
             self.refusal_under(policy, Asked::installed(package), package.built)
                 .or_else(|| policy.unattested(package))
         };
         for package in self.db.all_installed()? {
             if let Some(reason) = refused(&package) {
-                check.breaks(&package.registry, &package.name, &package.version, reason);
+                let about = (&*package.registry, &*package.name, &*package.version);
+                check.breaks(policy, about, &reason);
             }
         }
         for kept in self.db.all_kept()? {
             if let Some(reason) = refused(&kept) {
-                let reason = beside(reason);
-                check.breaks(&kept.registry, &kept.name, &kept.version, reason);
+                let about = (&*kept.registry, &*kept.name, &*kept.version);
+                check.breaks(policy, about, &beside(reason));
             }
         }
         // The managers of services are asked about each: only when a rule is about them.
         let services = policy.no_services().is_some() || policy.services.hardening.is_some();
         if services {
-            self.check_services(policy, &mut check)?;
+            self.check_services(policy, check)?;
         }
         if self.brew_enabled()
-            && let Err(error) = self.check_homebrew(policy, services, &mut check)
+            && let Err(error) = self.check_homebrew(policy, services, check)
         {
-            check.not_judged.push(NotJudged {
-                package: HOMEBREW.to_owned(),
-                reason: format!("what Homebrew has here cannot be read: {error}"),
-            });
+            let reason = format!("what Homebrew has here cannot be read: {error}");
+            check.unknown(HOMEBREW, reason);
         }
-        Ok(check)
+        Ok(())
     }
 
-    /// What of Homebrew's breaks the policy in force: nothing on a system it publishes nothing
-    /// for.
+    /// What of Homebrew's breaks the policies in force: nothing on a system it publishes
+    /// nothing for.
     pub fn policy_check_homebrew(&self) -> Result<PolicyCheck, Error> {
         let mut check = PolicyCheck::default();
         if self.brew_enabled() && self.policy_usable().is_ok() {
-            match self.check_homebrew(&self.policy, false, &mut check) {
-                Ok(()) | Err(Error::NoHomebrew) => {}
-                Err(error) => return Err(error),
+            for policy in self.policies() {
+                match self.check_homebrew(policy, false, &mut check) {
+                    Ok(()) | Err(Error::NoHomebrew) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(check)
@@ -130,8 +154,8 @@ impl Ferro {
             if let Some(reason) = reason {
                 let package = self.db.installed(&service.package)?;
                 let registry = package.map_or_else(String::new, |p| p.registry);
-                let reason = breaks(&service.package, &reason);
-                check.breaks(&registry, &service.package, &service.version, reason);
+                let about = (&*registry, &*service.package, &*service.version);
+                check.breaks(policy, about, &breaks(&service.package, &reason));
             }
         }
         Ok(())
@@ -139,9 +163,10 @@ impl Ferro {
 
     /// Why the policy refuses a version of a package of Homebrew that is here, in use or not.
     pub(crate) fn keg_refusal(&self, keg: &Keg) -> Option<String> {
-        self.policy_unusable()
-            .or_else(|| self.keg_refusal_under(&self.policy, keg))
-            .or_else(|| self.policy.unknown_origin(keg))
+        self.first_refusal(|policy| {
+            self.keg_refusal_under(policy, keg)
+                .or_else(|| policy.unknown_origin(keg))
+        })
     }
 
     /// Its own receipt says where it comes from and how it was made: that of another version
@@ -155,7 +180,7 @@ impl Ferro {
         };
         // Homebrew renames its own packages, and not those of another source.
         let others = match source {
-            None => self.brew_other_names(policy, &keg.name, false),
+            None => self.brew_other_names(&[policy], &keg.name, false),
             Some(_) => Vec::new(),
         };
         let asked = Asked {
@@ -175,28 +200,25 @@ impl Ferro {
         check: &mut PolicyCheck,
     ) -> Result<(), Error> {
         let prefix = self.brew_place()?.prefix;
-        let not_judged = |keg: &Keg| {
-            let reason = format!(
-                "of its version {}, {}",
-                keg.version,
-                policy.unknown_origin(keg)?
-            );
-            let package = keg.name.clone();
-            Some(NotJudged { package, reason })
+        let not_judged = |check: &mut PolicyCheck, keg: &Keg| {
+            if let Some(why) = policy.unknown_origin(keg) {
+                let reason = format!("of its version {}, {why}", keg.version);
+                check.unknown(&keg.name, reason);
+            }
         };
         for package in prefix.all() {
             let Keg { name, version, .. } = &package.keg;
             if let Some(reason) = self.keg_refusal_under(policy, &package.keg) {
-                check.breaks(HOMEBREW, name, version, reason);
+                check.breaks(policy, (HOMEBREW, name, version), &reason);
             } else {
-                check.not_judged.extend(not_judged(&package.keg));
+                not_judged(check, &package.keg);
             }
             for version in &package.others {
                 let kept = prefix.keg(name, version);
                 if let Some(reason) = self.keg_refusal_under(policy, &kept) {
-                    check.breaks(HOMEBREW, name, version, beside(reason));
+                    check.breaks(policy, (HOMEBREW, name, version), &beside(reason));
                 } else {
-                    check.not_judged.extend(not_judged(&kept));
+                    not_judged(check, &kept);
                 }
             }
         }
@@ -211,7 +233,7 @@ impl Ferro {
                     .filter(|tap| *tap != "homebrew/cask"),
             };
             let others = match source {
-                None => self.brew_other_names(policy, &cask.token, true),
+                None => self.brew_other_names(&[policy], &cask.token, true),
                 Some(_) => Vec::new(),
             };
             let asked = Asked {
@@ -222,7 +244,7 @@ impl Ferro {
                 .brew_refusal_under(policy, asked)
                 .or_else(|| policy.source_refusal(source.as_deref()?));
             if let Some(reason) = refused {
-                check.breaks(HOMEBREW, &cask.token, version, reason);
+                check.breaks(policy, (HOMEBREW, &cask.token, version), &reason);
             }
         }
         if let Some(reason) = policy.no_vendor_checksum() {
@@ -239,14 +261,14 @@ impl Ferro {
                 match entry.map(|entry| entry.localised(&languages)).transpose()? {
                     Some(entry) if has_digest(&entry) => {}
                     Some(_) => {
-                        check.breaks(HOMEBREW, &cask.token, version, reason.clone());
+                        check.breaks(policy, (HOMEBREW, &cask.token, version), &reason);
                     }
-                    None => check.not_judged.push(NotJudged {
-                        package: cask.token.clone(),
-                        reason: format!(
+                    None => check.unknown(
+                        &cask.token,
+                        format!(
                             "the catalog of Homebrew here does not have its version {version}, nor whether its vendor gave a digest"
                         ),
-                    }),
+                    ),
                 }
             }
         }
@@ -254,8 +276,8 @@ impl Ferro {
             for service in self.brew_services()? {
                 let runs = matches!(service.state, BrewState::Running { .. });
                 if runs || service.registered.is_some() {
-                    let reason = breaks(&service.name, &reason);
-                    check.breaks(HOMEBREW, &service.name, &service.version, reason);
+                    let about = (HOMEBREW, &*service.name, &*service.version);
+                    check.breaks(policy, about, &breaks(&service.name, &reason));
                 }
             }
         }

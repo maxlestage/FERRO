@@ -14,7 +14,15 @@ pub struct Paths {
     pub base: PathBuf,
     /// The isolated profile in use; `None`: the default environment.
     pub profile: Option<String>,
+    /// The policy of the machine, which holds for every account and every root: always
+    /// [`MACHINE_POLICY`] for `ferro`. Neither the environment nor a setting changes it, which
+    /// would be a way round it: only the code that calls FERRO does, such as its tests. `None`:
+    /// no such policy is looked for.
+    pub machine_policy: Option<PathBuf>,
 }
+
+/// The policy of the machine: who writes there has every right on it.
+pub const MACHINE_POLICY: &str = "/etc/ferro/policy.toml";
 
 /// The name of the default environment, when profiles are listed.
 pub const DEFAULT_PROFILE: &str = "default";
@@ -64,6 +72,7 @@ impl Paths {
             base: root.clone(),
             root,
             profile: None,
+            machine_policy: Some(PathBuf::from(MACHINE_POLICY)),
         }
     }
 
@@ -73,6 +82,15 @@ impl Paths {
             root: base.join("envs").join(name),
             base: base.to_path_buf(),
             profile: Some(name.to_owned()),
+            machine_policy: Some(PathBuf::from(MACHINE_POLICY)),
+        }
+    }
+
+    /// The same, with another file for the policy of the machine.
+    pub fn with_machine_policy(self, file: impl Into<PathBuf>) -> Paths {
+        Paths {
+            machine_policy: Some(file.into()),
+            ..self
         }
     }
 
@@ -91,6 +109,9 @@ impl Paths {
                 .flatten()
                 .filter_map(|entry| Some(Paths::profile(&self.base, entry.file_name().to_str()?))),
         );
+        for paths in &mut all {
+            paths.machine_policy.clone_from(&self.machine_policy);
+        }
         all.sort_by(|a, b| a.root.cmp(&b.root));
         all.dedup_by(|a, b| a.root == b.root);
         all
@@ -229,6 +250,17 @@ impl Paths {
 
     pub fn config_file(&self) -> PathBuf {
         self.root.join("config.toml")
+    }
+
+    /// The rules of this environment.
+    pub fn policy_file(&self) -> PathBuf {
+        self.root.join("policy.toml")
+    }
+
+    /// The last policy of the machine that could be read, for all the profiles. Made when
+    /// there is one, and removed with it.
+    pub fn machine_policy_copy(&self) -> PathBuf {
+        self.base.join("policy").join("machine.toml")
     }
 
     /// Every directory, with what it is for.

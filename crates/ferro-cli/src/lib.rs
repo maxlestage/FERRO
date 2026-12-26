@@ -1,6 +1,6 @@
 //! `ferro`: the command line of FERRO. It reads the arguments, asks the engine
-//! (`ferro-core`) and shows the result; it decides nothing itself. The program
-//! is `bin/ferro.rs`.
+//! (`ferro-core`) and shows the result; it decides nothing itself. The program alone
+//! (`bin/ferro.rs`) says where the policy of the machine is: its tests have one of their own.
 
 mod administrator;
 mod args;
@@ -21,11 +21,12 @@ mod vulns;
 mod withdrawn;
 
 use std::ffi::OsString;
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
 use ferro_config::Paths;
-use ferro_core::{Ferro, InstallOptions, Status, Target};
+use ferro_core::{Ferro, InForce, InstallOptions, Status, Target};
 use ferro_logging::Verbosity;
 use serde_json::json;
 
@@ -36,8 +37,9 @@ use args::{
 };
 use output::Output;
 
-/// Does what these arguments ask, the name of the program first.
-pub fn run(arguments: Vec<OsString>) -> ExitCode {
+/// Does what these arguments ask, the name of the program first. `machine_policy`: the policy
+/// that holds for the whole machine.
+pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
     // The shell hook runs at every prompt: it is answered before anything else is
     // set up, the command line included.
     let mut after = arguments.iter().skip(1);
@@ -51,7 +53,7 @@ pub fn run(arguments: Vec<OsString>) -> ExitCode {
     }
     let cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
     let mut out = Output::new(cli.quiet, cli.json);
-    let code = match answer(&cli, &mut out) {
+    let code = match answer(&cli, machine_policy, &mut out) {
         Ok(code) => code,
         Err(ferro_core::Error::Stopped { .. }) => {
             out.stopped();
@@ -70,7 +72,11 @@ pub fn run(arguments: Vec<OsString>) -> ExitCode {
     code
 }
 
-fn answer(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
+fn answer(
+    cli: &Cli,
+    machine_policy: &Path,
+    out: &mut Output,
+) -> Result<ExitCode, ferro_core::Error> {
     // `ferro version` answers even when the installation cannot be opened.
     // Completions need no installation either: they describe the command line.
     if let Command::Completions { shell } = &cli.command {
@@ -224,7 +230,7 @@ fn answer(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         _ => {}
     }
 
-    let paths = Paths::resolve_in(cli.profile.as_deref())?;
+    let paths = Paths::resolve_in(cli.profile.as_deref())?.with_machine_policy(machine_policy);
     if let Some(name) = &cli.profile
         && !paths.root.is_dir()
     {
@@ -264,6 +270,9 @@ fn answer(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         for warning in ferro.registries().warnings() {
             tracing::warn!("{}", warning.replace('\n', " "));
         }
+        if let Some(warning) = ferro.policy_warning() {
+            tracing::warn!("{warning}");
+        }
     }
 
     if let Command::Exec {
@@ -294,6 +303,13 @@ fn answer(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
         return Ok(code);
     }
     own(&mut ferro, cli, &cli.command, out)
+}
+
+/// The file of the policy of the machine, when there is one: the commands that change the
+/// policy of an environment leave it alone.
+fn stays(ferro: &Ferro) -> Option<&Path> {
+    let (file, held) = ferro.machine_policy()?;
+    (*held != InForce::Absent).then_some(file)
 }
 
 /// A command, for the packages of FERRO's own registries.
@@ -743,18 +759,46 @@ fn own(
         Command::Policy { command } => match command {
             PolicyCommand::Show => {
                 ferro.policy_usable()?;
-                let policy = ferro.policy().clone();
+                let policy = ferro.environment_policy().cloned().unwrap_or_default();
                 let file = ferro.policy_file();
+                let machine = ferro.machine_policy();
+                let machine = machine.and_then(|(at, held)| Some((at, held, held.policy()?)));
                 if out.json {
-                    out.json(&json!({ "file": file, "exists": file.is_file(), "policy": policy }));
-                } else if !file.is_file() {
-                    out.line(&format!(
-                        "No policy: the default rules apply ({} would hold it; `ferro policy apply <file>`).",
-                        file.display()
-                    ));
+                    let machine = machine.map(|(file, held, policy)| {
+                        json!({ "file": file, "policy": policy, "problem": held.problem() })
+                    });
+                    out.json(&json!({
+                        "file": file,
+                        "exists": file.is_file(),
+                        "policy": policy,
+                        "machine": machine,
+                    }));
                 } else {
-                    out.line(&format!("# {}", file.display()));
-                    crate::output::say(&policy.to_toml());
+                    if let Some((at, _, policy)) = &machine {
+                        let whose = "it holds for every account, profile and FERRO_HOME";
+                        out.line(&format!("# {}, of this machine: {whose}", at.display()));
+                        crate::output::say(&policy.to_toml());
+                        out.line("");
+                    }
+                    if !file.is_file() {
+                        let none = match &machine {
+                            Some(_) => "No other policy in this environment",
+                            None => "No policy: the default rules apply",
+                        };
+                        out.line(&format!(
+                            "{none} ({} would hold it; `ferro policy apply <file>`).",
+                            file.display()
+                        ));
+                    } else {
+                        out.line(&format!("# {}", file.display()));
+                        crate::output::say(&policy.to_toml());
+                        if machine.is_some() {
+                            out.line("\n# What one of them refuses is refused.");
+                        }
+                    }
+                    for apart in ferro.policies_apart() {
+                        out.warning(&apart);
+                    }
                 }
             }
             PolicyCommand::Test { file } => {
@@ -763,12 +807,20 @@ fn own(
                     None => None,
                 };
                 let check = ferro.policy_check(candidate.as_ref())?;
-                let judged = candidate.as_ref().unwrap_or(ferro.policy());
                 if out.json {
                     // Whoever wants a report writes it to a file.
-                    let from = Some(&judged.origin).filter(|origin| !origin.is_empty());
-                    let policies: Vec<_> =
-                        from.iter().map(|from| json!({ "from": from })).collect();
+                    let judged = match &candidate {
+                        Some(policy) => vec![policy],
+                        None => ferro.policies(),
+                    };
+                    let from = judged.iter().map(|policy| json!({ "from": policy.origin }));
+                    let mut policies: Vec<_> = from.collect();
+                    if candidate.is_none()
+                        && let Some((_, held)) = ferro.machine_policy()
+                        && let (Some(_), Some(problem)) = (held.policy(), held.problem())
+                    {
+                        policies[0]["problem"] = problem.into();
+                    }
                     out.json(&json!({
                         "valid": true,
                         "violations": check.violations,
@@ -777,7 +829,11 @@ fn own(
                         "ferro": env!("CARGO_PKG_VERSION"),
                     }));
                 } else {
-                    out.policy_check(&check);
+                    let policies = match candidate {
+                        Some(_) => 1,
+                        None => ferro.policies().len(),
+                    };
+                    out.policy_check(&check, policies);
                 }
                 if !check.violations.is_empty() {
                     return Ok(ExitCode::FAILURE);
@@ -803,22 +859,48 @@ fn own(
                         "applied": written,
                         "violations": check.violations,
                         "not_judged": check.not_judged,
+                        "machine": stays(ferro),
                     }));
                 } else {
                     out.done("policy", &format!("in force: {}", written.display()));
                     if broken || !check.not_judged.is_empty() {
-                        out.policy_check(&check);
+                        out.policy_check(&check, 1);
+                    }
+                    if let Some(file) = stays(ferro) {
+                        let file = file.display();
+                        out.line(&format!(
+                            "The policy of this machine, {file}, holds too: what one of them refuses is refused."
+                        ));
+                    }
+                    for apart in ferro.policies_apart() {
+                        out.warning(&apart);
+                    }
+                    if let Err(unusable) = ferro.policy_usable() {
+                        out.warning(&unusable.to_string());
                     }
                 }
             }
             PolicyCommand::Clear => {
                 let existed = ferro.policy_clear()?;
                 if out.json {
-                    out.json(&json!({ "cleared": existed }));
-                } else if existed {
-                    out.done("policy", "removed: the default rules apply");
+                    out.json(&json!({ "cleared": existed, "machine": stays(ferro) }));
                 } else {
-                    out.line("There was no policy.");
+                    let stays = stays(ferro);
+                    match (existed, &stays) {
+                        (true, None) => out.done("policy", "removed: the default rules apply"),
+                        (true, Some(_)) => out.done("policy", "removed, for this environment"),
+                        (false, None) => out.line("There was no policy."),
+                        (false, Some(_)) => out.line("There was no policy in this environment."),
+                    }
+                    if let Some(file) = stays {
+                        out.line(&format!(
+                            "The policy of this machine, {}, stays: only its administrator can change it.",
+                            file.display()
+                        ));
+                    }
+                    if let Err(unusable) = ferro.policy_usable() {
+                        out.warning(&unusable.to_string());
+                    }
                 }
             }
         },

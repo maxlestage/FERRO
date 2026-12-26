@@ -426,10 +426,11 @@ fn a_policy_changed_since_the_plan_holds_for_homebrew() {
         ..Catalog::default()
     };
     publish_all(&ferro, catalog);
-    let file = ferro.paths().root.join("policy.toml");
+    let files = [ferro.policy_file(), world.paths().machine_policy.unwrap()];
+    fs::create_dir_all(files[1].parent().unwrap()).unwrap();
     drop(ferro);
     let vendor = "[security]\nrequire_vendor_checksum = true";
-    for (text, name, why) in [
+    for (file, text, name, why) in [
         ("[packages]\ndeny = [\"app\"]", "app", "app is denied by"),
         ("[packages]\ndeny = [\"low\"]", "app", "low is denied by"),
         (
@@ -443,20 +444,23 @@ fn a_policy_changed_since_the_plan_holds_for_homebrew() {
             "font-new is denied by",
         ),
         (vendor, "font-bare", "gives no digest"),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|(text, name, why)| files.iter().map(move |file| (file, text, name, why)))
+    {
         let mut ferro = world.ferro();
         let options = CaskOptions::default();
         let error = match name {
             "app" => {
                 let plan = ferro.brew_plan(&owned(&[name]), Mode::Install).unwrap();
-                fs::write(&file, text).unwrap();
+                fs::write(file, text).unwrap();
                 let done = ferro.brew_install(&plan, false, &mut Silent);
                 done.map(drop).unwrap_err()
             }
             _ => {
                 let plan = ferro.cask_plan(&owned(&[name]), Mode::Install, &options);
                 let plan = plan.unwrap();
-                fs::write(&file, text).unwrap();
+                fs::write(file, text).unwrap();
                 let done = ferro.cask_install(&plan, &options, &mut Silent);
                 done.map(drop).unwrap_err()
             }
@@ -464,7 +468,7 @@ fn a_policy_changed_since_the_plan_holds_for_homebrew() {
         let said = error.to_string();
         assert!(said.contains(why), "{text}: {said}");
         assert!(listed(&ferro).is_empty());
-        fs::remove_file(&file).unwrap();
+        fs::remove_file(file).unwrap();
     }
 }
 
@@ -474,6 +478,8 @@ fn a_policy_changed_since_the_plan_holds_for_homebrew() {
 fn a_rule_follows_a_package_that_changed_its_name() {
     let Some(world) = World::new() else { return };
     let mut ferro = world.ferro();
+    let machine = world.paths().machine_policy.unwrap();
+    fs::create_dir_all(machine.parent().unwrap()).unwrap();
     let names = |names: &[(&str, &str)]| {
         let owned = |(a, b): &(&str, &str)| ((*a).to_owned(), (*b).to_owned());
         names.iter().map(owned).collect()
@@ -519,19 +525,27 @@ fn a_rule_follows_a_package_that_changed_its_name() {
         ("[versions]\ndeny = [\"former <3\"]", &[]),
         ("[versions]\ndeny = [\"font-former@2\"]", &["font-current"]),
     ] {
-        rule(&mut ferro, text);
-        for name in every {
-            let said = match name.starts_with("font-") {
-                true => application(&ferro, name).map(drop),
-                false => planned(&ferro, name).map(drop),
-            };
-            assert_eq!(
-                said.is_err(),
-                refused.contains(&name),
-                "{text}: {name} {said:?}"
-            );
+        // By the policy of the environment, then by that of the machine beside another one.
+        for file in [ferro.policy_file(), machine.clone()] {
+            rule(&mut ferro, "[builds]\nallow = true");
+            let _ = fs::remove_file(&machine);
+            fs::write(&file, text).unwrap();
+            ferro.policy_again();
+            for name in every {
+                let said = match name.starts_with("font-") {
+                    true => application(&ferro, name).map(drop),
+                    false => planned(&ferro, name).map(drop),
+                };
+                assert_eq!(
+                    said.is_err(),
+                    refused.contains(&name),
+                    "{text}: {name} {said:?}"
+                );
+            }
         }
     }
+    fs::remove_file(&machine).unwrap();
+    ferro.policy_again();
     rule(&mut ferro, "[packages]\ndeny = [\"former\"]");
     denied(
         planned(&ferro, "current"),
