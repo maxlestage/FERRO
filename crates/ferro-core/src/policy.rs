@@ -46,7 +46,10 @@ use crate::{Error, Ferro};
 mod again;
 mod check;
 mod names;
+mod renamed;
 mod versions;
+
+pub(crate) use renamed::Renamed;
 
 pub use check::{NotJudged, PolicyCheck, Violation};
 use versions::{Covers, VersionRule};
@@ -243,7 +246,7 @@ impl PackageRules {
     }
 
     fn allows(&self, asked: Asked<'_>) -> bool {
-        let named = |p: &str| matches(p, asked.name);
+        let named = |p: &str| asked.names().any(|name| matches(p, name));
         self.allow.is_empty() || self.allow.iter().any(|p| Self::about(p, asked, named))
     }
 
@@ -254,10 +257,17 @@ impl PackageRules {
         Some(ferro_security::printable(found, 128))
     }
 
-    /// The pattern that denies a package: that of `node` denies the `node@22` of Homebrew.
-    fn denies(&self, asked: Asked<'_>) -> Option<&String> {
-        let named = |p: &str| matches(p, asked.name) || versions::is_named(p, asked.name);
-        self.deny.iter().find(|p| Self::about(p, asked, named))
+    /// The pattern that denies a package, and the name of it that this one is about: that of
+    /// `node` denies the `node@22` of Homebrew.
+    fn denies<'a>(&'a self, asked: Asked<'a>) -> Option<(&'a String, &'a str)> {
+        let mut all = asked.names().flat_map(|name| {
+            let patterns = self.deny.iter();
+            patterns.map(move |pattern| (pattern, name))
+        });
+        all.find(|(pattern, name)| {
+            let named = |p: &str| matches(p, name) || versions::is_named(p, name);
+            Self::about(pattern, asked, named)
+        })
     }
 }
 
@@ -271,6 +281,8 @@ pub(crate) struct Asked<'a> {
     pub needed: bool,
     /// One of the applications of Homebrew, which can have the name of a package.
     pub application: bool,
+    /// The other names that Homebrew gave it, now or before.
+    pub others: &'a [String],
 }
 
 impl<'a> Asked<'a> {
@@ -281,7 +293,12 @@ impl<'a> Asked<'a> {
             version: &package.version,
             needed: !package.explicit,
             application: false,
+            others: &[],
         }
+    }
+
+    fn names(self) -> impl Iterator<Item = &'a str> {
+        std::iter::once(self.name).chain(self.others.iter().map(String::as_str))
     }
 
     /// A package of Homebrew.
@@ -292,6 +309,7 @@ impl<'a> Asked<'a> {
             version,
             needed,
             application: false,
+            others: &[],
         }
     }
 
@@ -623,7 +641,12 @@ impl Ferro {
             version,
             needed,
             application,
+            ..
         } = asked;
+        let whose = |rule: &str, called: &str| match called == name {
+            true => format!("`{rule}`"),
+            false => format!("`{rule}`: {called} is another of its names"),
+        };
         let named = policy.named();
         let platform = self.platform.to_string();
         let (os, arch) = platform.split_once(' ').unwrap_or((&platform, ""));
@@ -643,8 +666,9 @@ impl Ferro {
             return Some(format!("its registry `{registry}` is {how} by {named}"));
         }
         let packages = &policy.packages;
-        if let Some(pattern) = packages.denies(asked) {
-            return Some(format!("{name} is denied by {named} (`{pattern}`)"));
+        if let Some((pattern, called)) = packages.denies(asked) {
+            let rule = whose(pattern, called);
+            return Some(format!("{name} is denied by {named} ({rule})"));
         }
         if !packages.allows(asked) && !(needed && packages.allow_needed) {
             let hint = match needed {
@@ -680,18 +704,22 @@ impl Ferro {
             ));
         }
         for rule in &policy.versions.deny {
-            let covers = VersionRule::parse(rule).map_or(Covers::No, |r| {
-                r.covers(name, version, registry == HOMEBREW)
-            });
-            match covers {
-                Covers::No => {}
-                Covers::Yes => {
-                    return Some(format!("{name} {version} is denied by {named} (`{rule}`)"));
-                }
-                Covers::Unknown => {
-                    return Some(format!(
-                        "`{version}` does not tell which version of {name} it is, and {named} denies some (`{rule}`)"
-                    ));
+            let Some(parsed) = VersionRule::parse(rule) else {
+                continue;
+            };
+            for called in asked.names() {
+                match parsed.covers(called, version, registry == HOMEBREW) {
+                    Covers::No => {}
+                    Covers::Yes => {
+                        let rule = whose(rule, called);
+                        return Some(format!("{name} {version} is denied by {named} ({rule})"));
+                    }
+                    Covers::Unknown => {
+                        let rule = whose(rule, called);
+                        return Some(format!(
+                            "`{version}` does not tell which version of {name} it is, and {named} denies some ({rule})"
+                        ));
+                    }
                 }
             }
         }

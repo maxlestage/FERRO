@@ -615,7 +615,11 @@ impl Ferro {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
             let needed = !step.on_request;
-            let Some(reason) = self.brew_refusal(Asked::brewed(name, version, needed)) else {
+            let asked = Asked {
+                others: &self.brew_other_names(&self.policy, name, false),
+                ..Asked::brewed(name, version, needed)
+            };
+            let Some(reason) = self.brew_refusal(asked) else {
                 continue;
             };
             // Of a dependency, the user knows the package that brings it.
@@ -637,7 +641,11 @@ impl Ferro {
             .into());
         }
         for name in &plan.to_keep {
-            if let Some(reason) = self.policy_asking_refusal(Asked::brewed(name, "", false)) {
+            let asked = Asked {
+                others: &self.brew_other_names(&self.policy, name, false),
+                ..Asked::brewed(name, "", false)
+            };
+            if let Some(reason) = self.policy_asking_refusal(asked) {
                 let name = name.clone();
                 return Err(BrewError::Unavailable { name, reason }.into());
             }

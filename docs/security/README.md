@@ -147,7 +147,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   and denied registries, packages and versions, pre-releases, signed registries and
   build attestations required, processors and systems, builds from source, services
   and their hardening. Every installation, upgrade, restoration, rollback and change of
-  the active version is checked against it first, and so is adding a registry or starting
+  the active version is checked against it first, as its file is once nothing else changes the
+  installation, and so is adding a registry or starting
   a service; `ferro policy test` and `ferro doctor` report all that is installed and breaks it,
   the packages and the applications of Homebrew and the versions kept beside included, and say
   what they could not judge. A rule on versions [means the same](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)

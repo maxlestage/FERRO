@@ -447,7 +447,10 @@ name is also that of its versions in Homebrew: `node` denies `node@22`, but not 
 Allowed, it is only itself. `deny` wins over `allow`, and an empty `allow` allows any package.
 Homebrew has packages and applications, sometimes of the same name: `homebrew/core/docker` is
 the package alone, `homebrew/cask/docker` the application alone, and `homebrew/docker` both.
-In the same way, `deny = ["homebrew/cask/*"]` refuses all the applications, and nothing else.
+In the same way, `deny = ["homebrew/cask/*"]` refuses all the applications, and nothing else. A
+package that Homebrew renamed is known by its former names too, in `[packages]` and in
+`[versions]`: a rule written before still covers it, unless another package has that name now.
+An alias (`kubectl` for `kubernetes-cli`) is not a name for a rule.
 
 A name that nothing can have (`openssl <3`, `*ssl`, `Git`, `homebrew/casks/docker`) would
 protect nothing: the policy is refused, with the line and what to write. A registry can have

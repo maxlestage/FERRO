@@ -228,6 +228,22 @@ impl Index {
         })
     }
 
+    /// The formulas, or the casks, that were renamed: by its former name, the name each has
+    /// now, or had after it. A former name that another one has now is not of these.
+    pub fn renamed(&self, casks: bool) -> Result<BTreeMap<String, String>, BrewError> {
+        let (others, all, name) = match casks {
+            true => ("cask_other_name", "cask", "token"),
+            false => ("other_name", "formula", "name"),
+        };
+        self.db
+            .prepare_cached(&format!(
+                "SELECT name, target FROM {others}
+                 WHERE kind = 'renamed' AND name NOT IN (SELECT {name} FROM {all})"
+            ))
+            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+            .map_err(|e| failed(&e))
+    }
+
     /// Whether Homebrew publishes a formula, or a cask, of this name that FERRO could not
     /// read. Its other names lead to it too.
     pub fn unread(&self, name: &str, cask: bool) -> Result<bool, BrewError> {

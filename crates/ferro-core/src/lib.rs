@@ -199,6 +199,8 @@ pub struct Ferro {
     policy_problem: Option<String>,
     /// Whether another one took its place since this FERRO was opened.
     policy_moved: bool,
+    /// The other names of the packages of Homebrew, which its rules cover too.
+    renamed: policy::Renamed,
     /// Whether Homebrew's catalog could be refreshed: it is asked for once.
     brew_access: BrewAccess,
     /// Whether it is waited for when it is to be refreshed.
@@ -342,6 +344,7 @@ impl Ferro {
             policy: policy::Policy::default(),
             policy_problem: None,
             policy_moved: false,
+            renamed: policy::Renamed::default(),
             brew_access: BrewAccess::default(),
             brew_waits: true,
             stop: Stop::default(),

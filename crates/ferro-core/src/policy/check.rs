@@ -152,7 +152,15 @@ impl Ferro {
             true => Some("file".to_owned()),
             false => receipt.tap().filter(|tap| *tap != "homebrew/core"),
         };
-        let asked = Asked::brewed(&keg.name, &keg.version, !receipt.on_request());
+        // Homebrew renames its own packages, and not those of another source.
+        let others = match source {
+            None => self.brew_other_names(policy, &keg.name, false),
+            Some(_) => Vec::new(),
+        };
+        let asked = Asked {
+            others: &others,
+            ..Asked::brewed(&keg.name, &keg.version, !receipt.on_request())
+        };
         let compiled = receipt.says("poured_from_bottle") == Some(false);
         self.brew_refusal_under(policy, asked)
             .or_else(|| policy.source_refusal(source.as_deref()?))
@@ -188,7 +196,14 @@ impl Ferro {
                     .map(|tap| tap.to_lowercase())
                     .filter(|tap| *tap != "homebrew/cask"),
             };
-            let asked = Asked::application(&cask.token, version, !cask.on_request);
+            let others = match source {
+                None => self.brew_other_names(policy, &cask.token, true),
+                Some(_) => Vec::new(),
+            };
+            let asked = Asked {
+                others: &others,
+                ..Asked::application(&cask.token, version, !cask.on_request)
+            };
             let refused = self
                 .brew_refusal_under(policy, asked)
                 .or_else(|| policy.source_refusal(source.as_deref()?));

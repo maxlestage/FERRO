@@ -325,6 +325,7 @@ impl Ferro {
             version: &package.version,
             needed,
             application: false,
+            others: &[],
         };
         if let Some(reason) = self.policy_file_refusal(asked, build) {
             return Ok(Some(reason));

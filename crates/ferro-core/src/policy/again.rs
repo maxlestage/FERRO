@@ -74,7 +74,10 @@ impl Ferro {
         cask: &CaskEntry,
         needed: bool,
     ) -> Result<(), ferro_brew::BrewError> {
-        let asked = Asked::application(&cask.token, &cask.version, needed);
+        let asked = Asked {
+            others: &self.brew_other_names(&self.policy, &cask.token, true),
+            ..Asked::application(&cask.token, &cask.version, needed)
+        };
         let digest = crate::brewcask::has_digest(cask);
         let refused = self.brew_refusal(asked);
         match refused.or_else(|| self.vendor_refusal().filter(|_| !digest)) {

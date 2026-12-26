@@ -467,3 +467,100 @@ fn a_policy_changed_since_the_plan_holds_for_homebrew() {
         fs::remove_file(&file).unwrap();
     }
 }
+
+/// Homebrew gives other names to its packages: a rule written before still covers them, and
+/// one written since covers those that are here under their former name.
+#[test]
+fn a_rule_follows_a_package_that_changed_its_name() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let names = |names: &[(&str, &str)]| {
+        let owned = |(a, b): &(&str, &str)| ((*a).to_owned(), (*b).to_owned());
+        names.iter().map(owned).collect()
+    };
+    let catalog = Catalog {
+        formulas: vec![
+            world.formula("current", "3.0", &[]),
+            world.formula("other", "1.0", &[]),
+            // Its name was given to another package since.
+            world.formula("taken", "1.0", &[]),
+            world.formula("heir", "1.0", &[]),
+        ],
+        casks: vec![font("font-current", "2.0", &[], &[])],
+        renames: names(&[
+            ("oldest", "former"),
+            ("former", "current"),
+            ("taken", "heir"),
+        ]),
+        cask_renames: names(&[("font-former", "font-current")]),
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog);
+    let every = ["current", "former", "other", "heir", "font-current"];
+    for (text, refused) in [
+        (
+            "[packages]\ndeny = [\"former\"]",
+            &["current", "former"][..],
+        ),
+        ("[packages]\ndeny = [\"oldest\"]", &["current", "former"]),
+        (
+            "[packages]\ndeny = [\"homebrew/core/former\"]",
+            &["current", "former"],
+        ),
+        ("[packages]\ndeny = [\"current\"]", &["current", "former"]),
+        ("[packages]\ndeny = [\"taken\"]", &[]),
+        ("[packages]\ndeny = [\"homebrew/cask/former\"]", &[]),
+        ("[packages]\ndeny = [\"font-former\"]", &["font-current"]),
+        (
+            "[packages]\nallow = [\"former\"]",
+            &["other", "heir", "font-current"],
+        ),
+        ("[versions]\ndeny = [\"former <4\"]", &["current", "former"]),
+        ("[versions]\ndeny = [\"former <3\"]", &[]),
+        ("[versions]\ndeny = [\"font-former@2\"]", &["font-current"]),
+    ] {
+        rule(&mut ferro, text);
+        for name in every {
+            let said = match name.starts_with("font-") {
+                true => application(&ferro, name).map(drop),
+                false => planned(&ferro, name).map(drop),
+            };
+            assert_eq!(
+                said.is_err(),
+                refused.contains(&name),
+                "{text}: {name} {said:?}"
+            );
+        }
+    }
+    rule(&mut ferro, "[packages]\ndeny = [\"former\"]");
+    denied(
+        planned(&ferro, "current"),
+        "(`former`: former is another of its names)",
+    );
+
+    // What is here, under either name, and from another source than Homebrew; for a file that
+    // is only tried.
+    ferro.policy_clear().unwrap();
+    world.keg("former", "2.0", &[], json!({}));
+    world.keg(
+        "current",
+        "3.0",
+        &[],
+        json!({ "source": { "tap": "acme/tools" } }),
+    );
+    for name in ["former", "current"] {
+        let text = format!("[packages]\ndeny = [\"{name}\"]");
+        let check = ferro.policy_check(Some(&Policy::parse(&text, "test").unwrap()));
+        let check = check.unwrap();
+        let broken: Vec<&str> = check
+            .violations
+            .iter()
+            .map(|v| v.package.as_str())
+            .collect();
+        let expected: &[&str] = match name {
+            "former" => &["former"],
+            _ => &["current", "former"],
+        };
+        assert_eq!(broken, expected);
+    }
+}

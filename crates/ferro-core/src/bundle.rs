@@ -565,6 +565,7 @@ impl Ferro {
                     version,
                     needed: !package.explicit && may_need(name),
                     application: false,
+                    others: &[],
                 })
             {
                 let name = name.clone();
