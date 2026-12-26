@@ -307,3 +307,86 @@ fn a_check_sees_all_that_homebrew_has() {
     ferro.set_config("homebrew.enabled", "false").unwrap();
     assert!(broken(&ferro).is_empty());
 }
+
+/// Where each version came from is in its own receipt: a check says it of the right one, and
+/// none that the policy refuses becomes the one in use.
+#[test]
+fn a_version_kept_is_judged_by_its_own_receipt() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    publish(&ferro, Vec::new(), &[]);
+    let link = |name: &str, version: &str| {
+        let opt = world.prefix().join("opt");
+        fs::create_dir_all(&opt).unwrap();
+        let _ = fs::remove_file(opt.join(name));
+        std::os::unix::fs::symlink(format!("../Cellar/{name}/{version}"), opt.join(name)).unwrap();
+    };
+    let acme = json!({ "source": { "tap": "acme/tools" } });
+    let bare = json!({ "source": { "tap": null, "path": "/tmp/bare.rb" } });
+    let made = json!({ "poured_from_bottle": false });
+    let needed = json!({ "installed_on_request": false });
+    for (name, before) in [
+        ("wget", acme),
+        ("bare", bare),
+        ("curl", made),
+        ("low", needed),
+    ] {
+        world.keg(name, "1.0", &[], before);
+        world.keg(name, "2.0", &[], json!({}));
+        world.keg(name, "0.9", &[], json!({}));
+        link(name, "2.0");
+    }
+    for (text, name, version, why) in [
+        (
+            "[registries]\nallow = [\"homebrew\"]",
+            "wget",
+            "1.0",
+            "it comes from `acme/tools`, which is not allowed by",
+        ),
+        (
+            "[security]\nrequire_signed_registry = true",
+            "wget",
+            "1.0",
+            "`acme/tools` is not signed",
+        ),
+        (
+            "[security]\nrequire_signed_registry = true",
+            "bare",
+            "1.0",
+            "`file` is not signed",
+        ),
+        (
+            "[builds]\nallow = false",
+            "curl",
+            "1.0",
+            "builds from source",
+        ),
+        (
+            "[packages]\nallow_needed = true\nallow = [\"wget\", \"bare\", \"curl\"]",
+            "low",
+            "2.0",
+            "low is not in `packages.allow`",
+        ),
+    ] {
+        rule(&mut ferro, text);
+        let check = ferro.policy_check(None).unwrap();
+        let mut told = check.violations.iter().filter(|v| v.package == name);
+        assert!(told.any(|v| v.version == version && v.reason.contains(why)));
+        let good = if version == "1.0" { "2.0" } else { "1.0" };
+        assert!(
+            !check
+                .violations
+                .iter()
+                .any(|v| v.package == name && v.version == good)
+        );
+        link(name, "0.9");
+        let refused = ferro.brew_switch(name, version).unwrap_err().to_string();
+        assert!(refused.contains(why), "{text}: {refused}");
+        assert_eq!(
+            ferro.brew_installed(name).unwrap().unwrap().keg.version,
+            "0.9"
+        );
+        ferro.brew_switch(name, good).unwrap();
+        link(name, "2.0");
+    }
+}

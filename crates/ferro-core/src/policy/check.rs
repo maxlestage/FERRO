@@ -1,6 +1,7 @@
 //! What is here, judged by a policy: `ferro policy test` and `apply`, `ferro doctor`, and the
 //! end of `ferro audit`.
 
+use ferro_brew::Keg;
 use ferro_brew::service::State as BrewState;
 use ferro_model::InstalledPackage;
 use serde::Serialize;
@@ -132,6 +133,28 @@ impl Ferro {
         Ok(())
     }
 
+    /// Why the policy refuses a version of a package of Homebrew that is here, in use or not.
+    pub(crate) fn keg_refusal(&self, keg: &Keg) -> Option<String> {
+        self.policy_unusable()
+            .or_else(|| self.keg_refusal_under(&self.policy, keg))
+    }
+
+    /// Its own receipt says where it comes from and how it was made: that of another version
+    /// says nothing of this one.
+    fn keg_refusal_under(&self, policy: &Policy, keg: &Keg) -> Option<String> {
+        let receipt = keg.receipt().unwrap_or_default();
+        // What another tap or a file gave is not what Homebrew signs.
+        let source = match receipt.from_file() {
+            true => Some("file".to_owned()),
+            false => receipt.tap().filter(|tap| *tap != "homebrew/core"),
+        };
+        let asked = Asked::brewed(&keg.name, &keg.version, !receipt.on_request());
+        let compiled = receipt.says("poured_from_bottle") == Some(false);
+        self.brew_refusal_under(policy, asked)
+            .or_else(|| policy.source_refusal(source.as_deref()?))
+            .or_else(|| policy.no_builds().filter(|_| compiled))
+    }
+
     fn check_homebrew(
         &self,
         policy: &Policy,
@@ -140,24 +163,13 @@ impl Ferro {
     ) -> Result<(), Error> {
         let prefix = self.brew_place()?.prefix;
         for package in prefix.all() {
-            let (name, receipt) = (&package.keg.name, &package.receipt);
-            // What another tap or a file gave is not what Homebrew signs.
-            let source = match receipt.from_file() {
-                true => Some("file".to_owned()),
-                false => receipt.tap().filter(|tap| *tap != "homebrew/core"),
-            };
-            let needed = !receipt.on_request();
-            let compiled = receipt.says("poured_from_bottle") == Some(false);
-            let refused = |version: &str| {
-                self.brew_refusal_under(policy, Asked::brewed(name, version, needed))
-                    .or_else(|| policy.source_refusal(source.as_deref()?))
-                    .or_else(|| policy.no_builds().filter(|_| compiled))
-            };
-            if let Some(reason) = refused(&package.keg.version) {
-                check.breaks(HOMEBREW, name, &package.keg.version, reason);
+            let Keg { name, version, .. } = &package.keg;
+            if let Some(reason) = self.keg_refusal_under(policy, &package.keg) {
+                check.breaks(HOMEBREW, name, version, reason);
             }
             for version in &package.others {
-                if let Some(reason) = refused(version) {
+                let kept = prefix.keg(name, version);
+                if let Some(reason) = self.keg_refusal_under(policy, &kept) {
                     check.breaks(HOMEBREW, name, version, beside(reason));
                 }
             }

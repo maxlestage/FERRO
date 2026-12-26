@@ -1677,8 +1677,7 @@ impl Ferro {
         let _alone = self.brew_settle_for(&place, [name])?;
         let installed = self.brew_need(name)?;
         let name = installed.keg.name;
-        let needed = !installed.receipt.on_request();
-        if let Some(reason) = self.brew_refusal(Asked::brewed(&name, version, needed)) {
+        if let Some(reason) = self.keg_refusal(&place.prefix.keg(&name, version)) {
             let version = version.to_owned();
             return Err(Error::NotActive {
                 name,

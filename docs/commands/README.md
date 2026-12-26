@@ -1123,7 +1123,8 @@ one) and the version active until then is kept under versioned names; a pinned
 package is not switched, nor is one to a version whose files are gone, or that the
 [policies](#ferro-policy-show--test---file-f--apply-file---force--clear) refuse today, although
 they let it in: one without a build attestation, for example, now that they are required. This
-holds for `ferro use --global` and for the packages of Homebrew. Each of these steps is
+holds for `ferro use --global` and for the packages of Homebrew, where the receipt of each
+version says where that one comes from and whether it was built from source. Each of these steps is
 in `ferro history`; `ferro rollback` leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only. What a kept version needs counts as what the
