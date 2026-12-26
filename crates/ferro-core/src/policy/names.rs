@@ -3,7 +3,7 @@
 //! as a rule on versions that means nothing is.
 
 use super::HOMEBREW;
-use crate::taps::RESERVED;
+use ferro_registry::RESERVED;
 
 /// Why a pattern of `[packages]` can cover no package, and what to write.
 pub(super) fn package_problem(pattern: &str) -> Option<String> {

@@ -12,7 +12,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::OFlags;
@@ -171,7 +171,7 @@ fn candidate(path: &Path, size: u64) -> Option<File> {
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
-    let mine = meta.uid() == rustix::process::geteuid().as_raw();
+    let mine = crate::is_mine(&meta);
     (meta.is_file() && meta.len() == size && mine).then_some(file)
 }
 
@@ -277,6 +277,8 @@ mod tests {
     use std::cell::Cell;
     use std::os::unix::fs::{FileExt, PermissionsExt, chown, symlink};
     use std::process::Command;
+
+    use std::os::unix::fs::MetadataExt;
 
     use super::*;
 

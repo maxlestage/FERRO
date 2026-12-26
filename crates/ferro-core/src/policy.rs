@@ -36,6 +36,7 @@
 //! hardening = "full"               # services cannot be started with less
 //! ```
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use ferro_config::Attestations;
@@ -61,6 +62,9 @@ use versions::{Covers, VersionRule};
 
 /// The registry of Homebrew's packages and applications, for a policy.
 const HOMEBREW: &str = "homebrew";
+
+/// The longest file of a policy, in bytes.
+const MOST: u64 = 1024 * 1024;
 
 /// What is in a list, or in a value, that means nothing to FERRO. Checked while the file is
 /// read, so that the refusal has the line.
@@ -436,10 +440,19 @@ impl Policy {
         })
     }
 
-    /// The policy of a file, which must be there.
+    /// The policy of a file, which must be there. It can be a pipe.
     pub fn load(path: &Path) -> Result<Policy, Error> {
         let origin = path.display().to_string();
-        match std::fs::read_to_string(path) {
+        let read = std::fs::File::open(path).and_then(|file| {
+            let mut text = String::new();
+            file.take(MOST + 1).read_to_string(&mut text)?;
+            Ok(text)
+        });
+        match read {
+            Ok(text) if text.len() as u64 > MOST => Err(Error::PolicyFile {
+                origin,
+                problem: "it is too long for a policy (more than 1 MiB)".into(),
+            }),
             Ok(text) => Policy::parse(&text, &origin),
             Err(error) => Err(Error::PolicyFile {
                 origin,

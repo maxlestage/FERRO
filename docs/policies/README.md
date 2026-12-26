@@ -140,7 +140,7 @@ refuses to install anything: *unknown field `contact`*. Add it there once everyb
 | Stop a mistake: a bad version, an unknown registry, the wrong package | Stop someone who wants to: they can run an older or a modified `ferro`, or change the policy of their own environment |
 | Hold for `ferro`, all its profiles, and what it does with the packages of Homebrew | Hold for `brew` itself, `curl \| sh`, `cargo install`, `pip`, or an application downloaded by hand |
 | Name what is installed and breaks it, installed by `brew` included | Prove to the administrator that a machine follows it |
-| In `/etc`: resist a user without root, whatever `FERRO_HOME`, profile or setting they choose | Resist a modified `ferro`, which does not read it |
+| In `/etc`: resist a user without root, whatever `FERRO_HOME`, profile or setting they choose | Resist a modified or an older `ferro`, which does not read it, nor a user who hides `/etc/ferro` from it, as a container does (`unshare`, `bwrap`): a Linux that lets users make namespaces lets them do so |
 | Refuse | Install, remove or stop anything, or change a setting |
 
 Two more things to know:

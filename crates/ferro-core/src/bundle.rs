@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::audit::signed_with_trusted_keys;
 use crate::policy::{Asked, Policy};
-use crate::taps::RESERVED;
 use crate::{Error, Ferro, Plan, Progress, plan};
+use ferro_registry::RESERVED;
 
 /// The version of the bundle format.
 pub const BUNDLE_SCHEMA: u32 = 1;

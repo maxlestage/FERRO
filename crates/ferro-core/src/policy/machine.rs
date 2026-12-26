@@ -37,6 +37,10 @@ impl InForce {
         if is_absent(file) {
             return InForce::Absent;
         }
+        // One that never ends would stop every command.
+        if fs::metadata(file).is_ok_and(|meta| !meta.is_file()) {
+            return InForce::Unusable("it cannot be read (it is not a file)".into());
+        }
         match Policy::load(file) {
             Ok(policy) => InForce::Read(policy),
             Err(Error::PolicyFile { problem, .. }) => InForce::Unusable(problem),
@@ -110,11 +114,17 @@ fn is_absent(file: &Path) -> bool {
 }
 
 /// Writes the copy in one step, for this user alone: the file of the machine may not be for
-/// all to read. Several FERRO can do it at once, each profile having its own lock.
+/// all to read. Several FERRO can do it at once, each profile having its own lock. Another
+/// account that uses this home (`sudo ferro`) leaves it alone: its owner could neither read
+/// nor replace what it would write.
 fn keep(copy: &Path, text: &str) -> io::Result<()> {
     static LAST: AtomicU64 = AtomicU64::new(0);
     if fs::read(copy).is_ok_and(|there| there == text.as_bytes()) {
         return Ok(());
+    }
+    let base = copy.ancestors().nth(2).map(fs::metadata);
+    if base.is_some_and(|base| base.is_ok_and(|base| !ferro_platform::is_mine(&base))) {
+        return Err(io::Error::other("this home belongs to another account"));
     }
     let number = LAST.fetch_add(1, Ordering::Relaxed);
     let name = format!(".machine-{}-{number}.tmp", std::process::id());

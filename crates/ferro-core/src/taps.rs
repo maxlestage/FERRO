@@ -23,7 +23,7 @@ use std::process::Command;
 use ferro_archive::{Options as ExtractOptions, extract};
 use ferro_model::{ArchiveFormat, PackageName, Tap, TapKind};
 use ferro_registry::{
-    KeySet, OFFICIAL_REGISTRY, Verified, Withdrawal, is_registry, manifest, read_registry,
+    KeySet, OFFICIAL_REGISTRY, RESERVED, Verified, Withdrawal, is_registry, manifest, read_registry,
 };
 use ferro_security::{PublicKey, SecretKey, check_url};
 use serde::Serialize;
@@ -31,9 +31,6 @@ use serde::Serialize;
 use crate::changes::between;
 use crate::policy::Asked;
 use crate::{Changes, Error, Ferro};
-
-/// Names that cannot be given to a registry.
-pub(crate) const RESERVED: [&str; 3] = [OFFICIAL_REGISTRY, "file", "homebrew"];
 
 /// A registry, with what it holds.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]

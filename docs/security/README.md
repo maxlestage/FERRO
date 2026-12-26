@@ -436,9 +436,12 @@ keys it tells is not recorded in `ferro history`.
 - **Policies.** They prevent mistakes and show what breaks them: they lock nobody up. Whoever owns
   `~/.ferro` can change its policy, and anybody can run an older or a modified `ferro`, `brew`, or
   a program downloaded by hand. That of `/etc/ferro/policy.toml` resists a user without root as long
-  as they run a FERRO that reads it (0.53 and later): no variable, setting, profile or `FERRO_HOME`
-  leads it elsewhere. The copy that is kept of it belongs to the user, who can change it: it is only
-  read while the file of `/etc` cannot be, so give this one rights that let everybody read it.
+  as they run a FERRO that reads it (0.53 and later), in the `/etc` of the machine: where Linux lets
+  users make namespaces, they can start it in one that has another `/etc`. No variable, setting,
+  profile or `FERRO_HOME` leads it elsewhere. The copy that is kept of it belongs to the user, who
+  can change it: it is only read while the file of `/etc` cannot be, so give this one rights that
+  let everybody read it. What was downloaded and checked, such as the list of Homebrew's packages,
+  is in the home of the user too, and is not checked again at each command.
 - **Portable bundles.** A portable bundle is checked file by file (each artifact by
   the SHA-256 it is named by, then by the formula it travels with): it is as
   trustworthy as whoever gave it to you, as a formula file is. It names a registry for each

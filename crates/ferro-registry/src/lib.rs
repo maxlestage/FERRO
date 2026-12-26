@@ -30,6 +30,9 @@ include!(concat!(env!("OUT_DIR"), "/official.rs"));
 /// The name of the registry embedded in the binary.
 pub const OFFICIAL_REGISTRY: &str = "official";
 
+/// Names that cannot be given to a registry: they say where a package comes from.
+pub const RESERVED: [&str; 3] = [OFFICIAL_REGISTRY, "file", "homebrew"];
+
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryError {
     #[error("no package named `{name}` is known{}", suggest(suggestions))]
@@ -266,6 +269,18 @@ impl RegistrySet {
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect();
         names.sort();
+        // One placed there by hand under such a name would pass for what the name says, the
+        // signed registry included.
+        names.retain(|name| {
+            let reserved = RESERVED.contains(&name.as_str());
+            if reserved {
+                set.warnings.push(format!(
+                    "`{}` is not used: `{name}` cannot be the name of a registry added here. Give this directory another name to use its formulas",
+                    directory.join(name).display()
+                ));
+            }
+            !reserved
+        });
         for (name, withdrawals) in &trust.remembered {
             if name == OFFICIAL_REGISTRY || names.contains(name) {
                 continue;
@@ -319,21 +334,14 @@ impl RegistrySet {
             }
             let read = read_registry(&path, delegates);
             set.warnings.extend(read.warnings);
-            // A local registry named like the official one adds to it, and takes nothing
-            // from it.
-            match set.registries.iter_mut().find(|r| r.name == name) {
-                Some(registry) => registry.formulas.extend(read.formulas),
-                None => {
-                    set.withdrawn.extend(of_registry(&name, read.withdrawals));
-                    let projects = projects::text_of(&path);
-                    set.projects
-                        .extend(projects.map(|text| (name.clone(), text)));
-                    set.registries.push(Registry {
-                        name,
-                        formulas: read.formulas,
-                    });
-                }
-            }
+            set.withdrawn.extend(of_registry(&name, read.withdrawals));
+            let projects = projects::text_of(&path);
+            set.projects
+                .extend(projects.map(|text| (name.clone(), text)));
+            set.registries.push(Registry {
+                name,
+                formulas: read.formulas,
+            });
         }
         set.warnings = clean(set.warnings);
         set
@@ -1055,9 +1063,6 @@ bin = ["{name}"]
         with_projects(dir.path(), "acme", "tool");
         let damaged = dir.path().join("other/formulas/PROJECTS.health");
         std::fs::write(&damaged, "schema = 7\n").unwrap();
-        // One that adds to the official one says nothing of it.
-        write_formula(dir.path(), OFFICIAL_REGISTRY, "mine", "1.0.0");
-        with_projects(dir.path(), OFFICIAL_REGISTRY, "mine");
         let set = RegistrySet::load(dir.path());
         let of = |registry: &str| {
             let mut formulas = set.formulas();
@@ -1445,6 +1450,29 @@ bin = ["{name}"]
         assert_eq!(find(format!("official/{both}")).registry, "official");
         // A version only one of them has is not ambiguous.
         assert_eq!(find(format!("{both}@9999")).registry, "community");
+    }
+
+    /// The name says that FERRO signed it, or that it comes from Homebrew.
+    #[test]
+    fn a_directory_placed_under_a_reserved_name_is_not_used() {
+        let dir = TempDir::new("registries");
+        let both = a_package().package.name;
+        for name in RESERVED {
+            write_formula(dir.path(), name, "mine", "1.0.0");
+            write_formula(dir.path(), name, &both, "9999.0.0");
+        }
+        write_formula(dir.path(), "company", "mine", "2.0.0");
+        let set = RegistrySet::load(dir.path());
+        let names: Vec<_> = set.registries.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, [OFFICIAL_REGISTRY, "company"]);
+        assert_eq!(set.find(&spec("mine")).unwrap().registry, "company");
+        assert!(set.find(&spec("official/mine")).is_err());
+        assert!(set.find(&spec(&format!("{both}@9999"))).is_err());
+        assert_eq!(set.warnings().len(), 3, "{:?}", set.warnings());
+        for (name, warning) in ["file", "homebrew", "official"].iter().zip(set.warnings()) {
+            let place = dir.path().join(name).display().to_string();
+            assert!(warning.contains(&place), "{warning}");
+        }
     }
 
     #[test]

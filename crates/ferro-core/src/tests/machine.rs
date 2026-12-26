@@ -462,6 +462,19 @@ fn spoil(world: &World, how: &str) -> &'static str {
             std::fs::create_dir(&file).unwrap();
             "it cannot be read"
         }
+        "a pipe" => {
+            let made = std::process::Command::new("mkfifo").arg(&file).status();
+            assert!(made.unwrap().success());
+            "it cannot be read (it is not a file)"
+        }
+        "endless" => {
+            symlink("/dev/zero", &file).unwrap();
+            "it cannot be read (it is not a file)"
+        }
+        "too long" => {
+            write("# more\n".repeat(200_000).as_bytes());
+            "it is too long for a policy"
+        }
         "a link to nothing" => {
             symlink("nowhere", &file).unwrap();
             "it cannot be read"
@@ -484,7 +497,7 @@ fn spoil(world: &World, how: &str) -> &'static str {
     }
 }
 
-const SPOILT: [&str; 11] = [
+const SPOILT: [&str; 14] = [
     "empty",
     "blank",
     "newer",
@@ -492,6 +505,9 @@ const SPOILT: [&str; 11] = [
     "wrong",
     "no text",
     "a directory",
+    "a pipe",
+    "endless",
+    "too long",
     "a link to nothing",
     "a circle",
     "in a link to nothing",
@@ -643,6 +659,28 @@ fn a_file_that_is_gone_is_no_policy_any_more() {
     spoil(&world, "cut");
     let said = refused(&alone(&world), "tool");
     assert!(said.contains("none that could be read is kept"), "{said}");
+}
+
+/// `sudo ferro` in the home of somebody: what it would write there, its owner could neither
+/// read nor replace.
+#[test]
+fn another_account_leaves_the_copy_to_the_owner_of_the_home() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    alone(&world);
+    let base = world.paths().base;
+    // Only root can give a directory away.
+    if std::os::unix::fs::chown(&base, Some(52_001), Some(53_000)).is_err() {
+        return;
+    }
+    world.on_machine("[packages]\ndeny = [\"tool\"]\n");
+    assert!(refused(&alone(&world), "tool").contains("tool is denied by"));
+    assert!(!world.copy().parent().unwrap().exists());
+    let me = std::fs::metadata(world.dir.path()).unwrap();
+    let me = std::os::unix::fs::MetadataExt::uid(&me);
+    std::os::unix::fs::chown(&base, Some(me), None).unwrap();
+    alone(&world);
+    assert!(world.copy().is_file());
 }
 
 /// Where the copy cannot be written, the policy holds, and the commands work.
