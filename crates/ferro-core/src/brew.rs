@@ -463,9 +463,10 @@ impl Ferro {
             return Ok(None);
         };
         Ok(match index.resolve(name)? {
-            Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => {
-                prefix.installed(&formula.name)
-            }
+            // Another name of the one of Homebrew, which can have the name of one of another tap.
+            Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => prefix
+                .installed(&formula.name)
+                .filter(|here| !plan::is_another(here)),
             _ => None,
         })
     }

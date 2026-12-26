@@ -70,7 +70,7 @@ fn cask(token: &str, version: &str, needs: &[&str]) -> CaskEntry {
 }
 
 /// `app` needs `library`, which needs `deep`; `viewer` is an application, which
-/// needs `base`.
+/// needs `base`; `newpanel`, another one, was called `panel`.
 fn catalog() -> Catalog {
     Catalog {
         generated_at: 4_000_000_000,
@@ -94,7 +94,15 @@ fn catalog() -> Catalog {
                 ..formula("small", &[])
             },
         ],
-        casks: vec![cask("viewer", "2", &["base"]), cask("base", "1", &[])],
+        casks: vec![
+            cask("viewer", "2", &["base"]),
+            cask("base", "1", &[]),
+            CaskEntry {
+                old_tokens: vec!["panel".into()],
+                ..cask("newpanel", "2", &[])
+            },
+        ],
+        aliases: [("application".to_owned(), "app".to_owned())].into(),
         ..Catalog::default()
     }
 }
@@ -382,6 +390,37 @@ fn info_describes_the_one_that_is_installed() {
     assert_eq!(world.ferro("brew missing").out, "");
     let said = world.ferro("brew desc app");
     assert_eq!(said.out, "app: not known, it comes from acme/tools\n");
+}
+
+#[test]
+fn an_application_that_had_the_name_of_theirs_is_not_theirs() {
+    let world = World::new();
+    world.cask("panel", "acme/tools");
+    let said = world.ferro("info newpanel");
+    let first = "newpanel 2  (homebrew cask)\nThe newpanel of Homebrew\n";
+    assert!(said.out.starts_with(first), "{said:?}");
+    assert!(!said.out.contains("acme/tools"), "{said:?}");
+    let said = world.ferro("install newpanel --dry-run");
+    assert!(said.out.contains("newpanel 2"), "{said:?}");
+    assert!(!said.err.contains("acme/tools"), "{said:?}");
+    for command in ["uninstall", "brew uninstall", "brew uninstall --cask --zap"] {
+        let said = world.ferro(&format!("{command} newpanel"));
+        assert_eq!(said.code, Some(1), "{said:?}");
+        assert!(said.err.contains("newpanel"), "{said:?}");
+    }
+    assert!(world.prefix().join("Caskroom/panel/1").is_dir());
+
+    // The same for another name of a package.
+    let said = world.ferro("info application");
+    assert!(said.out.starts_with("app 2  (homebrew)\n"), "{said:?}");
+    assert_eq!(world.ferro("uninstall application").code, Some(1));
+    assert!(world.there().contains(&"app".to_owned()));
+
+    // The one of Homebrew is found under the name it had.
+    world.cask("panel", "homebrew/cask");
+    let said = world.ferro("uninstall newpanel");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    assert!(!world.prefix().join("Caskroom/panel").exists());
 }
 
 #[test]

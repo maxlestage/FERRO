@@ -418,7 +418,9 @@ impl Ferro {
             CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
                 std::iter::once(&cask.token)
                     .chain(&cask.old_tokens)
-                    .find_map(|token| caskroom::installed(&place.prefix, token))
+                    .filter_map(|token| caskroom::installed(&place.prefix, token))
+                    // One of another tap can have the name that this one had.
+                    .find(Cask::is_published)
             }
             _ => None,
         })
