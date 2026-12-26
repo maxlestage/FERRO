@@ -1164,7 +1164,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.51",
-            "ferro policy keeps what it promises: every command that installs, switches, adds or starts something asks the rules, for the packages and services of Homebrew too, and a rule means the same for all. deny = [\"node\"] covers node@22 as well; allow_needed lets in what an allowed package needs. A policy that cannot be read refuses what it would have been asked, says at which line, and stops nothing else. ferro policy test looks at everything that is here, and says what it could not judge. Written policies become a little stricter: run it once after the update.",
+            "ferro policy keeps what it promises: every command that installs, switches, adds or starts something asks the rules, for the packages and services of Homebrew too, and a rule means the same for all. deny = [\"node\"] covers node@22 as well; allow_needed lets in what an allowed package needs. A policy that cannot be read refuses what it would have been asked, says at which line, and stops nothing else. ferro policy test looks at everything that is here, and says what it could not judge. ferro upgrade leaves aside what the policy refuses and upgrades the rest; and a version kept beside is only put in use if it is the one announced. Written policies become a little stricter: run ferro policy test once after the update.",
         ),
     ],
     faq: Head {
@@ -2594,7 +2594,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.51",
-            "ferro policy tient ce qu'elle promet : chaque commande qui installe, change de version, ajoute ou démarre quelque chose interroge les règles, pour les paquets et les services de Homebrew aussi, et une règle veut dire la même chose pour tous. deny = [\"node\"] couvre aussi node@22 ; allow_needed laisse venir ce dont un paquet permis a besoin. Une politique illisible refuse ce qu'on lui aurait demandé, dit à quelle ligne, et n'arrête rien d'autre. ferro policy test regarde tout ce qui est là, et dit ce qu'il n'a pas pu juger. Les politiques déjà écrites deviennent un peu plus strictes : lancez-le une fois après la mise à jour.",
+            "ferro policy tient ce qu'elle promet : chaque commande qui installe, change de version, ajoute ou démarre quelque chose interroge les règles, pour les paquets et les services de Homebrew aussi, et une règle veut dire la même chose pour tous. deny = [\"node\"] couvre aussi node@22 ; allow_needed laisse venir ce dont un paquet permis a besoin. Une politique illisible refuse ce qu'on lui aurait demandé, dit à quelle ligne, et n'arrête rien d'autre. ferro policy test regarde tout ce qui est là, et dit ce qu'il n'a pas pu juger. ferro upgrade laisse de côté ce que la politique refuse et met à niveau le reste ; et une version gardée à côté n'est mise en service que si c'est bien celle annoncée. Les politiques déjà écrites deviennent un peu plus strictes : lancez ferro policy test une fois après la mise à jour.",
         ),
     ],
     faq: Head {
@@ -4014,7 +4014,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.51",
-            "ferro policy cumple lo que promete: cada orden que instala, cambia de versión, añade o arranca algo consulta las reglas, también para los paquetes y servicios de Homebrew, y una regla significa lo mismo para todos. deny = [\"node\"] cubre también node@22; allow_needed deja entrar lo que necesita un paquete permitido. Una política que no se puede leer rechaza lo que se le habría preguntado, dice en qué línea, y no detiene nada más. ferro policy test mira todo lo que hay, y dice lo que no pudo juzgar. Las políticas ya escritas se vuelven un poco más estrictas: ejecútelo una vez después de actualizar.",
+            "ferro policy cumple lo que promete: cada orden que instala, cambia de versión, añade o arranca algo consulta las reglas, también para los paquetes y servicios de Homebrew, y una regla significa lo mismo para todos. deny = [\"node\"] cubre también node@22; allow_needed deja entrar lo que necesita un paquete permitido. Una política que no se puede leer rechaza lo que se le habría preguntado, dice en qué línea, y no detiene nada más. ferro policy test mira todo lo que hay, y dice lo que no pudo juzgar. ferro upgrade deja aparte lo que la política rechaza y actualiza el resto; y una versión guardada al lado solo se pone en uso si es la anunciada. Las políticas ya escritas se vuelven un poco más estrictas: ejecute ferro policy test una vez después de actualizar.",
         ),
     ],
     faq: Head {
