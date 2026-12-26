@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 50],
+    pub history_list: [(&'static str, &'static str); 51],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.52 · ",
+        "Version 0.53 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -595,7 +595,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Policies",
-                "ferro policy apply team.toml writes the rules of an environment or a team: registries and packages allowed or denied, versions and pre-releases, signed registries and build attestations required, processors and systems, builds, services and their hardening. They are checked before every installation, upgrade, restoration and rollback; ferro policy test lists the installed packages that break one, and a refusal always says which rule refused.",
+                "ferro policy apply team.toml writes the rules of an environment or a team: registries and packages allowed or denied, versions and pre-releases, signed registries and build attestations required, processors and systems, builds, services and their hardening. They are checked before every installation, upgrade, restoration and rollback; ferro policy test lists the installed packages that break one, and a refusal always says which rule refused. For a whole machine, an administrator puts the same file in /etc/ferro/policy.toml.",
             ),
             (
                 "Other registries",
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.52: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.53: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1170,11 +1170,15 @@ pub const EN: Texts = Texts {
             "0.52",
             "What Homebrew installed from another source than its own catalog is no longer taken for the package of the same name in that catalog: info, install, upgrade, audit and the others say where it comes from, and leave it as it is. ferro outdated and ferro ui tell when that source has a newer version, read as text in its public repository; Homebrew still installs it. FERRO looks this up at most once a day, and ferro config set homebrew.taps off turns it off. Every week, a second reader, written in Rythme, checks what FERRO reads of the 200 most installed ones.",
         ),
+        (
+            "0.53",
+            "One policy for a whole machine: the rules an administrator puts in /etc/ferro/policy.toml hold for every account, profile and FERRO home. They are asked along with those of each environment, and neither loosens the other. A refusal says which of the two refuses, and whom to ask. If a new file cannot be read, the last one that could be holds. A folder placed by hand under the name official, homebrew or file no longer passes for one of FERRO's sources.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.52.",
+        lead: "Short answers, true to FERRO 0.53.",
     },
     faq_list: [
         (
@@ -1312,7 +1316,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.52 · ",
+        "Version 0.53 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2017,7 +2021,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Politiques",
-                "ferro policy apply equipe.toml écrit les règles d'un environnement ou d'une équipe : registres et paquets autorisés ou interdits, versions et préversions, registres signés et attestations de compilation exigés, processeurs et systèmes, compilations, services et leur durcissement. Elles sont vérifiées avant chaque installation, mise à niveau, restauration et retour en arrière ; ferro policy test liste les paquets installés qui en enfreignent une, et un refus dit toujours quelle règle a refusé.",
+                "ferro policy apply equipe.toml écrit les règles d'un environnement ou d'une équipe : registres et paquets autorisés ou interdits, versions et préversions, registres signés et attestations de compilation exigés, processeurs et systèmes, compilations, services et leur durcissement. Elles sont vérifiées avant chaque installation, mise à niveau, restauration et retour en arrière ; ferro policy test liste les paquets installés qui en enfreignent une, et un refus dit toujours quelle règle a refusé. Pour toute une machine, un administrateur pose le même fichier dans /etc/ferro/policy.toml.",
             ),
             (
                 "D'autres registres",
@@ -2227,7 +2231,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.52 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.53 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2604,11 +2608,15 @@ pub const FR: Texts = Texts {
             "0.52",
             "Ce que Homebrew a installé d'une autre source que son propre catalogue n'est plus pris pour le paquet du même nom dans ce catalogue : info, install, upgrade, audit et les autres disent d'où il vient, et le laissent tel quel. ferro outdated et ferro ui disent quand cette source a une version plus récente, lue comme du texte dans son dépôt public ; c'est encore Homebrew qui l'installe. FERRO cherche cela une fois par jour au plus, et ferro config set homebrew.taps off l'arrête. Chaque semaine, un second lecteur, écrit en Rythme, vérifie ce que FERRO lit des 200 les plus installés.",
         ),
+        (
+            "0.53",
+            "Une seule politique pour toute une machine : les règles qu'un administrateur pose dans /etc/ferro/policy.toml valent pour chaque compte, chaque profil et chaque dossier de FERRO. Elles s'ajoutent à celles de chaque environnement, et aucune n'assouplit l'autre. Un refus dit laquelle des deux refuse, et à qui s'adresser. Si un nouveau fichier est illisible, le dernier qui a pu être lu reste en vigueur. Un dossier posé à la main sous le nom official, homebrew ou file ne passe plus pour une source de FERRO.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.52.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.53.",
     },
     faq_list: [
         (
@@ -2754,7 +2762,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.52 · ",
+        "Versión 0.53 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3447,7 +3455,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Políticas",
-                "ferro policy apply equipo.toml escribe las reglas de un entorno o de un equipo: registros y paquetes permitidos o prohibidos, versiones, incluidas las preliminares, registros firmados y atestaciones exigidos, procesadores y sistemas, compilaciones, servicios y su refuerzo. Se comprueban antes de cada instalación, actualización, restauración o vuelta atrás; ferro policy test lista los paquetes instalados que incumplen alguna, y un rechazo siempre dice qué regla lo rechazó.",
+                "ferro policy apply equipo.toml escribe las reglas de un entorno o de un equipo: registros y paquetes permitidos o prohibidos, versiones, incluidas las preliminares, registros firmados y atestaciones exigidos, procesadores y sistemas, compilaciones, servicios y su refuerzo. Se comprueban antes de cada instalación, actualización, restauración o vuelta atrás; ferro policy test lista los paquetes instalados que incumplen alguna, y un rechazo siempre dice qué regla lo rechazó. Para toda una máquina, un administrador pone el mismo archivo en /etc/ferro/policy.toml.",
             ),
             (
                 "Otros registros",
@@ -3654,7 +3662,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.52: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.53: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4028,11 +4036,15 @@ pub const ES: Texts = Texts {
             "0.52",
             "Lo que Homebrew instaló de otra fuente que su propio catálogo ya no se confunde con el paquete del mismo nombre de ese catálogo: info, install, upgrade, audit y las demás dicen de dónde viene, y lo dejan tal cual. ferro outdated y ferro ui dicen cuándo esa fuente tiene una versión más reciente, leída como texto en su repositorio público; todavía es Homebrew quien la instala. FERRO lo busca como mucho una vez al día, y ferro config set homebrew.taps off lo desactiva. Cada semana, un segundo lector, escrito en Rythme, comprueba lo que FERRO lee de los 200 más instalados.",
         ),
+        (
+            "0.53",
+            "Una sola política para toda una máquina: las reglas que un administrador pone en /etc/ferro/policy.toml valen para cada cuenta, cada perfil y cada carpeta de FERRO. Se suman a las de cada entorno, y ninguna suaviza la otra. Un rechazo dice cuál de las dos rechaza, y a quién dirigirse. Si un archivo nuevo no se puede leer, sigue en vigor el último que se pudo leer. Una carpeta puesta a mano con el nombre official, homebrew o file ya no pasa por una fuente de FERRO.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.52.",
+        lead: "Respuestas breves, fieles a FERRO 0.53.",
     },
     faq_list: [
         (
