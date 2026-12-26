@@ -923,6 +923,58 @@ impl Ferro {
         self.upgrade_plan(names, Asking::REALLY)
     }
 
+    /// Decides what upgrading these packages together comes to, and adds it to `plan`.
+    fn upgraded(
+        &self,
+        names: &[String],
+        asking: Asking<'_>,
+        plan: &mut Plan,
+    ) -> Result<ferro_resolver::Resolution, Error> {
+        let mut planner = self.planner(asking);
+        planner.requested.extend(names.iter().cloned());
+        let requests = names.iter().map(|name| Request {
+            name: name.clone(),
+            req: None,
+            mode: Mode::Upgrade,
+        });
+        let requests: Vec<Request> = requests.collect();
+        let resolution =
+            resolve(&planner, &requests, true).map_err(|failed| failure(&planner, failed))?;
+        let mut whole = plan.clone();
+        self.plan_from(&planner, &resolution, &mut whole, false)?;
+        *plan = whole;
+        Ok(resolution)
+    }
+
+    /// Those of the packages here that can be upgraded together, and why each of the others
+    /// cannot. What stays is counted with what it needs: none is left without it.
+    fn upgradable(
+        &self,
+        names: &[String],
+        asking: Asking<'_>,
+    ) -> (Vec<String>, Vec<(String, Error)>) {
+        let attempt = |names: &[String]| {
+            let mut plan = Plan {
+                upgrade: true,
+                ..Plan::default()
+            };
+            self.upgraded(names, asking, &mut plan).map(drop)
+        };
+        let (good, mut refused) = crate::brew::possible(names, &attempt);
+        if attempt(&good).is_ok() {
+            return (good, refused);
+        }
+        // Each half can be, and not the whole: one more at a time.
+        let mut together = Vec::new();
+        for name in good {
+            together.push(name);
+            if let Err(error) = attempt(&together) {
+                refused.extend(together.pop().map(|name| (name, error)));
+            }
+        }
+        (together, refused)
+    }
+
     pub(crate) fn upgrade_plan(&self, names: &[String], asking: Asking<'_>) -> Result<Plan, Error> {
         let mut plan = Plan {
             upgrade: true,
@@ -945,26 +997,31 @@ impl Ferro {
                 })
                 .collect::<Result<Vec<_>, Error>>()?
         };
-        let mut planner = self.planner(asking);
-        let requests: Vec<Request> = packages
-            .iter()
-            .map(|package| {
-                planner.requested.insert(package.name.clone());
-                Request {
-                    name: package.name.clone(),
-                    req: None,
-                    mode: Mode::Upgrade,
-                }
-            })
-            .collect();
-        let resolution =
-            resolve(&planner, &requests, true).map_err(|failed| failure(&planner, failed))?;
-        self.plan_from(&planner, &resolution, &mut plan, false)?;
+        let mut refused = Vec::new();
+        let names: Vec<String> = packages.iter().map(|p| p.name.clone()).collect();
+        let resolution = match self.upgraded(&names, asking, &mut plan) {
+            // Of all that is here, what the policy refuses keeps nothing else back.
+            Err(Error::Policy { .. }) if plan.asked.is_empty() => {
+                let good;
+                (good, refused) = self.upgradable(&names, asking);
+                self.upgraded(&good, asking, &mut plan)?
+            }
+            planned => planned?,
+        };
         if !asking.told {
             return Ok(plan);
         }
         for package in &packages {
             plan.unfollowed.extend(self.unfollowed_one(package)?);
+        }
+        for (name, error) in refused {
+            let why = match error {
+                Error::Policy { name: of, reason } if of == name => reason,
+                error => error.to_string(),
+            };
+            plan.tell(self.withdrawn_named(&name)?);
+            plan.notes.push(format!("{name} stays as it is: {why}"));
+            plan.left_out.insert(name, why);
         }
         let outdated: Vec<String> = self.outdated()?.into_iter().map(|o| o.name).collect();
         for decision in &resolution.decisions {

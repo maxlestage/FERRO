@@ -330,6 +330,10 @@ or something installed keeps it out, `upgrade` says so and what to run, and does
 by itself. A new version that needs a withdrawn package, or a version of one that was
 withdrawn, is left out, and said: the rest is
 upgraded.
+Without a name, `upgrade` does the same with a new version that the
+[policy](#ferro-policy-show--test---file-f--apply-file---force--clear) refuses, and with the
+packages that would need it: each stays as it is, with the reason (`notes` in the JSON), and
+the rest is upgraded, with the exit code `0`. `ferro upgrade <package>` is refused.
 An upgrade does not take away a version a directory still asks for in its
 `ferro.toml`: the new version becomes the active one, and the one it would have
 replaced stays beside it (see [versions per directory](#versions-per-directory)).

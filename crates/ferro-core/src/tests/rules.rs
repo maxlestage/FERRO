@@ -463,3 +463,82 @@ fn a_policy_changed_since_the_plan_is_asked_again() {
     ferro.install(&made, &mut Silent).unwrap();
     assert_eq!(ferro.list().unwrap().len(), 2);
 }
+
+/// Upgrading all brings what can be: what the policy refuses stays, with what cannot go
+/// without it, and is told of.
+#[test]
+fn what_the_policy_refuses_does_not_keep_the_other_upgrades_back() {
+    let world = World::new();
+    for (name, needs) in [
+        ("tool", &[][..]),
+        ("good", &[]),
+        ("lib9", &[]),
+        ("app", &["lib9"]),
+        ("fresh", &[]),
+        ("calm", &[]),
+    ] {
+        world.publish(name, "1.0.0", needs);
+    }
+    let mut ferro = alone(&world);
+    let all = ["tool", "good", "app", "fresh", "calm"];
+    install(&mut ferro, &all, InstallOptions::default()).unwrap();
+    drop(ferro);
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("good", "2.0.0", &["added"]);
+    world.publish("added", "1.0.0", &[]);
+    world.publish("lib9", "2.0.0", &[]);
+    world.publish("app", "2.0.0", &["lib9 >=2"]);
+    world.publish("fresh", "2.0.0", &["bad"]);
+    world.publish("bad", "1.0.0", &[]);
+    let mut ferro = alone(&world);
+    let rules = "[versions]\ndeny = [\"tool@2.0.0\", \"lib9 >=2\"]\n[packages]\ndeny = [\"bad\"]\n";
+    rule(&mut ferro, rules);
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    let steps = plan.steps.iter().map(|s| s.formula.package.name.as_str());
+    assert_eq!(steps.collect::<Vec<_>>(), ["added", "good"]);
+    assert_eq!(plan.up_to_date, ["calm"]);
+    for told in [
+        "tool stays as it is: tool 2.0.0 is denied by",
+        "lib9 stays as it is: lib9 2.0.0 is denied by",
+        "app stays as it is: it needs lib9, and lib9 2.0.0 is denied by",
+        "fresh stays as it is: it needs bad, and bad is denied by",
+    ] {
+        let found = plan.notes.iter().filter(|note| note.starts_with(told));
+        assert_eq!(found.count(), 1, "{told}: {:?}", plan.notes);
+    }
+    assert_eq!(plan.notes.len(), 4);
+    let impact = ferro
+        .upgrade_impact(&[], &crate::CaskOptions::default())
+        .unwrap();
+    let held = impact
+        .held
+        .iter()
+        .find(|held| held.package == "tool")
+        .unwrap();
+    assert!(held.unusable.as_ref().unwrap().contains("denied by"));
+    ferro.install(&plan, &mut Silent).unwrap();
+    let here = ferro.list().unwrap().into_iter();
+    let here: Vec<String> = here.map(|p| format!("{} {}", p.name, p.version)).collect();
+    assert_eq!(
+        here,
+        [
+            "added 1.0.0",
+            "app 1.0.0",
+            "calm 1.0.0",
+            "fresh 1.0.0",
+            "good 2.0.0",
+            "lib9 1.0.0",
+            "tool 1.0.0"
+        ]
+    );
+    // By its name, it is refused.
+    for name in ["tool", "app", "fresh"] {
+        assert!(matches!(
+            ferro.plan_upgrade(&[name.to_owned()]),
+            Err(Error::Policy { .. })
+        ));
+    }
+    let nothing = ferro.plan_upgrade(&[]).unwrap();
+    assert!(nothing.steps.is_empty() && nothing.notes.len() == 4);
+    assert_eq!(nothing.up_to_date, ["added", "calm", "good"]);
+}

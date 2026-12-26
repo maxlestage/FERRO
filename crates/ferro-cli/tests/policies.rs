@@ -211,6 +211,37 @@ fn a_policy_that_is_a_link_stays_one() {
     assert_eq!(std::fs::read_dir(&settings).unwrap().count(), 2);
 }
 
+/// What the policy keeps where it is does not stop the others, and is not up to date.
+#[test]
+fn an_upgrade_of_all_leaves_what_the_policy_refuses() {
+    let world = World::new();
+    for name in ["tool", "good"] {
+        world.publish(name, "1.0.0");
+        world.ok(&["install", name]);
+        world.publish(name, "2.0.0");
+    }
+    std::fs::write(world.policy(), "[versions]\ndeny = [\"tool@2.0.0\"]\n").unwrap();
+    let output = world.ferro(&["upgrade"]);
+    assert_eq!(output.status.code(), Some(0));
+    let said = text(&output.stdout) + &text(&output.stderr);
+    let why = "tool stays as it is: tool 2.0.0 is denied by the policy";
+    assert!(said.contains(why), "{said}");
+    let list = world.ok(&["list", "--versions"]);
+    assert_eq!(
+        (list.matches("2.0.0").count(), list.matches("1.0.0").count()),
+        (1, 1)
+    );
+    let output = world.ferro(&["upgrade"]);
+    assert_eq!(output.status.code(), Some(0));
+    let said = text(&output.stdout) + &text(&output.stderr);
+    assert!(
+        said.contains(why) && said.contains("Nothing to upgrade."),
+        "{said}"
+    );
+    let named = world.ferro(&["upgrade", "tool"]);
+    assert_eq!(named.status.code(), Some(1));
+}
+
 /// The file of a team is read, or written, by those its owner chose.
 #[test]
 fn a_policy_that_changes_keeps_who_can_read_it() {
@@ -358,9 +389,10 @@ const COMMANDS: &[(&str, Asks)] = &[
     ("info", Nothing),
     ("search", Nothing),
     ("outdated", Nothing),
+    ("upgrade", Said(&["upgrade"])),
     (
         "upgrade",
-        Refused(&["upgrade", "upgrade old", "upgrade homebrew/wget"]),
+        Refused(&["upgrade old", "upgrade homebrew/wget"]),
     ),
     (
         "brew bundle install",

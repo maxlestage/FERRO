@@ -1734,7 +1734,7 @@ impl Ferro {
 
 /// The names that `attempt` accepts together, and why each of the others is refused.
 /// By halves: there are often none, or few, of these.
-fn possible(
+pub(crate) fn possible(
     names: &[String],
     attempt: &dyn Fn(&[String]) -> Result<(), Error>,
 ) -> (Vec<String>, Vec<(String, Error)>) {
