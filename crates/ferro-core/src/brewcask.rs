@@ -427,6 +427,7 @@ impl Ferro {
     }
 
     fn cask_need(&self, name: &str) -> Result<Cask, Error> {
+        self.brew_not_theirs(name)?;
         let missing = || BrewError::NotInstalled {
             name: name.to_owned(),
         };

@@ -859,6 +859,14 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
     assert_eq!(world.server.hits(file), 1);
     let (_, card) = talk.plan(Want::Install(theirs("app")));
     assert!(card.changes.is_empty(), "{card:?}");
+    // `homebrew/cask/viewer` would be the other one.
+    let (_, card) = talk.plan(Want::Remove(id(
+        "viewer",
+        Source::Homebrew,
+        Kind::Application,
+    )));
+    assert_eq!(told(&card.changes), ["no viewer 1.0"]);
+    assert_eq!(card.command, "ferro uninstall acme/tools/viewer");
 }
 
 #[test]

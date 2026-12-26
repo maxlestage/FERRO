@@ -5,7 +5,7 @@
 use ferro_brew::plan::{self, Mode};
 use ferro_brew::survey::Cask;
 use ferro_brew::{
-    BrewError, BrewFormula, CaskEntry, Index, Installed, Lookup, brewfile, valid_name,
+    BrewError, BrewFormula, CaskEntry, Index, Installed, Lookup, brewfile, caskroom, valid_name,
 };
 
 use crate::brew::BrewInfo;
@@ -101,8 +101,8 @@ impl NotCompared {
 }
 
 impl Ferro {
-    /// What the other commands call `text` when it is `user/repo/name`: `name`, or
-    /// `homebrew/cask/<name>` for an application. `None` when it is not of that form; an
+    /// What the other commands call `text` when it is `user/repo/name`: `name`, or itself for
+    /// an application. `None` when it is not of that form; an
     /// error when this one is not installed, for FERRO cannot install it.
     pub fn brew_called(&self, text: &str) -> Result<Option<String>, Error> {
         let Some((tap, _)) = full_name(text) else {
@@ -112,11 +112,44 @@ impl Ferro {
             return Ok(Some(package.keg.name));
         }
         if let Some(cask) = self.cask_installed(text)? {
-            return Ok(Some(format!("homebrew/cask/{}", cask.token)));
+            return Ok(Some(format!("{tap}/{}", cask.token)));
         }
         Err(BrewError::Refused(format!(
             "{text} is not installed, and FERRO does not install it: what {tap} has is written \
              in Ruby, which only Homebrew runs"
+        ))
+        .into())
+    }
+
+    /// Refuses `homebrew/app` and `homebrew/cask/viewer` where only what is installed is meant,
+    /// when what has this name here comes from another tap: they are not the names of that one.
+    pub fn brew_not_theirs(&self, text: &str) -> Result<(), Error> {
+        let Some(name) = text.strip_prefix("homebrew/") else {
+            return Ok(());
+        };
+        let prefix = self.brew_place()?.prefix;
+        let cask = |token: &str| {
+            let token = caskroom::current_name(&prefix, token);
+            caskroom::installed(&prefix, &token)
+                .and_then(|here| Some((here.other_tap()?.to_owned(), token)))
+        };
+        let theirs = match name.split_once('/') {
+            Some(("cask", token)) => cask(token),
+            _ => {
+                let name = name.strip_prefix("core/").unwrap_or(name);
+                match prefix.installed(name) {
+                    Some(here) => plan::other_tap(&here).map(|tap| (tap, name.to_owned())),
+                    None if text.starts_with("homebrew/core/") => None,
+                    None => cask(name),
+                }
+            }
+        };
+        let Some((tap, name)) = theirs else {
+            return Ok(());
+        };
+        Err(BrewError::Refused(format!(
+            "{text} is not installed: the one that is here comes from {tap}, and its name is \
+             {tap}/{name}"
         ))
         .into())
     }

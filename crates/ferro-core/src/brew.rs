@@ -479,7 +479,8 @@ impl Ferro {
         }
     }
 
-    fn brew_need(&self, name: &str) -> Result<Installed, Error> {
+    pub(crate) fn brew_need(&self, name: &str) -> Result<Installed, Error> {
+        self.brew_not_theirs(name)?;
         self.brew_installed(name)?.ok_or_else(|| {
             BrewError::NotInstalled {
                 name: name.to_owned(),

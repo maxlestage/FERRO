@@ -277,11 +277,7 @@ impl Ferro {
     ) -> Result<Vec<String>, Error> {
         self.lock()?;
         let place = self.brew_place()?;
-        let installed = self
-            .brew_installed(name)?
-            .ok_or_else(|| BrewError::NotInstalled {
-                name: name.to_owned(),
-            })?;
+        let installed = self.brew_need(name)?;
         let keg = &installed.keg;
         let manager = Manager::for_system(&place.prefix, &home());
         if action == ServiceAction::Stop {

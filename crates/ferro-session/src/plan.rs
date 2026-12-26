@@ -1,6 +1,6 @@
 //! What a change would do, before anything is done.
 
-use ferro_core::homebrew::plan::{Mode, Plan as BrewPlan};
+use ferro_core::homebrew::plan::{Mode, Plan as BrewPlan, other_tap};
 use ferro_core::homebrew::service::State;
 use ferro_core::{
     CaskOptions, CaskPlan, Error, Ferro, InstallOptions, NotCompared, Plan, Target, Unfollowed,
@@ -241,8 +241,15 @@ fn to_install(ferro: &Ferro, id: &Id) -> Result<String, Error> {
 /// The same for one that is installed.
 fn installed(ferro: &Ferro, id: &Id) -> Result<String, Error> {
     let name = &id.name;
-    Ok(match (id.source, id.kind) {
-        (Source::Ferro, _) => name.clone(),
+    let tap = match (id.source, id.kind) {
+        (Source::Ferro, _) => return Ok(name.clone()),
+        (_, Kind::Package) => ferro.brew_installed(name)?.and_then(|p| other_tap(&p)),
+        (_, Kind::Application) => ferro
+            .cask_installed(name)?
+            .and_then(|cask| cask.other_tap().map(str::to_owned)),
+    };
+    Ok(match (tap, id.kind) {
+        (Some(tap), _) => format!("{tap}/{name}"),
         (_, Kind::Application) => format!("homebrew/cask/{name}"),
         _ if ferro.brew_owns(name)?.as_ref() == Some(name) => name.clone(),
         _ => format!("homebrew/{name}"),

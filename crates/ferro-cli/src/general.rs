@@ -145,7 +145,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             force,
             yes,
         } => {
-            let (own, theirs) = split(packages, |name| owns(ferro, name))?;
+            let (own, theirs) = split(packages, |name| {
+                ferro.brew_not_theirs(name)?;
+                owns(ferro, name)
+            })?;
             if theirs.is_empty() {
                 return Ok(None);
             }
@@ -528,9 +531,15 @@ fn owns(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
     Ok(there.then(|| cask.to_owned()))
 }
 
-/// Like [`Ferro::brew_owns`], for a command that applications do not have.
+/// Like [`Ferro::brew_owns`], where only what is installed is meant.
+fn installed(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
+    ferro.brew_not_theirs(text)?;
+    ferro.brew_owns(text)
+}
+
+/// The same, for a command that applications do not have.
 fn only(ferro: &Ferro, text: &str, command: &str) -> Result<Option<String>, Error> {
-    let name = ferro.brew_owns(text)?;
+    let name = installed(ferro, text)?;
     if name.is_none() && ferro.versions(text)?.0.is_none() {
         cask::only_packages(ferro, text, command)?;
     }
@@ -703,17 +712,17 @@ fn services(
                 brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             });
         }
-        ServicesCommand::Start { package } => ferro
-            .brew_owns(package)?
-            .map(|package| BrewServicesCommand::Start { package }),
-        ServicesCommand::Stop { package } => ferro
-            .brew_owns(package)?
-            .map(|package| BrewServicesCommand::Stop { package }),
-        ServicesCommand::Restart { package } => ferro
-            .brew_owns(package)?
-            .map(|package| BrewServicesCommand::Restart { package }),
+        ServicesCommand::Start { package } => {
+            installed(ferro, package)?.map(|package| BrewServicesCommand::Start { package })
+        }
+        ServicesCommand::Stop { package } => {
+            installed(ferro, package)?.map(|package| BrewServicesCommand::Stop { package })
+        }
+        ServicesCommand::Restart { package } => {
+            installed(ferro, package)?.map(|package| BrewServicesCommand::Restart { package })
+        }
         ServicesCommand::Info { package } => {
-            let Some(name) = ferro.brew_owns(package)? else {
+            let Some(name) = installed(ferro, package)? else {
                 return Ok(None);
             };
             let services = ferro.brew_services()?;

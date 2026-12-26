@@ -481,6 +481,50 @@ fn a_full_name_is_a_name() {
 }
 
 #[test]
+fn the_name_of_homebrews_is_not_a_name_of_theirs() {
+    let world = World::new();
+    let refused = |command: &str, name: &str, theirs: &str| {
+        let said = world.ferro(&command.replace('_', name));
+        assert_eq!(said.code, Some(1), "{command} {name}: {said:?}");
+        let why = format!("the one that is here comes from acme/tools, and its name is {theirs}");
+        assert!(said.err.contains(&why), "{command} {name}: {said:?}");
+    };
+    for name in ["homebrew/app", "homebrew/core/app"] {
+        for command in [
+            "uninstall _",
+            "pin _",
+            "unpin _",
+            "why _",
+            "versions _",
+            "switch _ 1",
+            "verify _",
+            "services start _",
+            "services stop _",
+            "services info _",
+            "brew uninstall _",
+            "brew uninstall --ignore-dependencies _",
+            "brew pin _",
+            "brew link _",
+            "brew unlink _",
+            "brew switch _ 1",
+            "brew postinstall _",
+            "brew services stop _",
+        ] {
+            refused(command, name, "acme/tools/app");
+        }
+    }
+    for command in ["uninstall _", "brew uninstall _", "brew uninstall --zap _"] {
+        refused(command, "homebrew/cask/viewer", "acme/tools/viewer");
+    }
+    refused("uninstall _", "homebrew/viewer", "acme/tools/viewer");
+    assert_eq!(world.there(), ["app", "made", "only", "small", "viewer"]);
+    assert_eq!(world.ferro("brew list --pinned").out, "");
+    // Those of Homebrew have it.
+    assert_eq!(world.ferro("pin homebrew/small").code, Some(0));
+    assert_eq!(world.ferro("uninstall homebrew/core/made").code, Some(0));
+}
+
+#[test]
 fn what_its_namesake_does_is_not_done_for_it() {
     let world = World::new();
     let said = world.ferro("brew services");
