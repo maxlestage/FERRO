@@ -549,7 +549,7 @@ FERRO) stops what it would have been asked about: installing, upgrading, restori
 back, building, switching to another version, adding a registry, starting a service. The
 refusal gives the file, the line and the reason. All the rest works: `list`, `exec`, `update`,
 `uninstall`, `ferro doctor`, which reports it, and first of all `policy apply` and `policy
-clear`, which put it right. A
+clear`, which put it right. They leave a directory of that name alone: move it away yourself. A
 file with nothing but comments is a policy without rules; an empty one is a mistake. `test
 --file` fails on a file that is missing or cannot be read: run it before you give the file to
 others.

@@ -271,6 +271,40 @@ fn a_policy_that_changes_keeps_who_can_read_it() {
     }
 }
 
+/// Nothing of a directory is removed: FERRO did not make it.
+#[test]
+fn a_directory_in_the_place_of_the_policy_is_told_of() {
+    let world = World::new();
+    world.publish("tool", "1.0.0");
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    std::fs::create_dir(world.policy()).unwrap();
+    let inside = world.policy().join("notes.txt");
+    std::fs::write(&inside, "ours").unwrap();
+    let place = world.policy().display().to_string();
+    for args in [
+        &["policy", "clear"][..],
+        &["policy", "apply", rules.to_str().unwrap()],
+        &["install", "tool"],
+    ] {
+        let said = world.fails(args);
+        let told = "it is a directory, and not a file: move it away, or remove it if nothing in it is of use";
+        assert!(
+            said.contains(&place) && said.contains(told),
+            "{args:?}: {said}"
+        );
+        assert!(!said.contains("ferro policy clear"), "{args:?}: {said}");
+        assert_eq!(std::fs::read_to_string(&inside).unwrap(), "ours");
+    }
+    // A link to a directory is a link: it goes, and the directory stays.
+    let aside = world.dir.path().join("aside");
+    std::fs::rename(world.policy(), &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, world.policy()).unwrap();
+    world.ok(&["policy", "clear"]);
+    assert!(aside.join("notes.txt").exists());
+    assert!(std::fs::symlink_metadata(world.policy()).is_err());
+}
+
 #[test]
 fn a_file_to_check_must_be_a_policy() {
     let world = World::new();

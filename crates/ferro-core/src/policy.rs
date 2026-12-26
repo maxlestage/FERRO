@@ -185,6 +185,11 @@ pub struct Names {
     pub deny: Vec<String>,
 }
 
+/// Whether it is a directory itself, and not a link to one.
+fn is_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
 fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
@@ -533,12 +538,22 @@ impl Ferro {
     pub fn policy_usable(&self) -> Result<(), Error> {
         match &self.policy_problem {
             None => Ok(()),
+            Some(_) if is_directory(&self.policy_file()) => Err(self.policy_directory()),
             Some(problem) => Err(Error::PolicyFile {
                 origin: self.policy_file().display().to_string(),
                 problem: format!(
                     "{problem}. `ferro policy apply <file>` replaces it, `ferro policy clear` removes it"
                 ),
             }),
+        }
+    }
+
+    /// Neither replaced nor removed: FERRO does not make one there, nor knows what it holds.
+    fn policy_directory(&self) -> Error {
+        Error::PolicyFile {
+            origin: self.policy_file().display().to_string(),
+            problem: "it is a directory, and not a file: move it away, or remove it if nothing in it is of use"
+                .to_owned(),
         }
     }
 
@@ -730,6 +745,9 @@ impl Ferro {
     pub fn policy_apply(&mut self, policy: &Policy) -> Result<PathBuf, Error> {
         self.lock()?;
         let file = self.policy_file();
+        if file.is_dir() {
+            return Err(self.policy_directory());
+        }
         // What is in force is what is written.
         let written = Policy::parse(&policy.text, &file.display().to_string())?;
         // A link to a file that several homes share, or that is kept elsewhere, stays one.
@@ -745,6 +763,9 @@ impl Ferro {
     pub fn policy_clear(&mut self) -> Result<bool, Error> {
         self.lock()?;
         let file = self.policy_file();
+        if is_directory(&file) {
+            return Err(self.policy_directory());
+        }
         let existed = match std::fs::remove_file(&file) {
             Ok(()) => true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
