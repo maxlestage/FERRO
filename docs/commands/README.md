@@ -1177,7 +1177,9 @@ ripgrep = "latest"   # the newest installed
 A version is `latest`, or a version written as far as it matters: `1` is any 1.x.y,
 `1.26` any 1.26.x, `1.26.3` that one. The newest installed version that answers is
 used, a [withdrawn](#withdrawn-versions) one only when no other answers: FERRO then says it.
-`ferro use go` (without a version) writes `latest`. A `ferro.toml` holds for its
+`ferro use go` (without a version) writes `latest`. A registry that is named
+(`ferro use company/go@1.26`) is the one it comes from: the same version installed from another
+is refused, with what to do. A `ferro.toml` holds for its
 directory and every directory under it; where several apply, the nearest one decides,
 package by package. The rest of the file is yours: `ferro use` changes one line.
 
