@@ -72,7 +72,7 @@ fn a_rule_means_the_same_for_the_packages_of_homebrew() {
         ),
         ("[packages]\ndeny = [\"company/*\"]", &[]),
         (
-            "[packages]\nallow = [\"node\", \"homebrew/[a-z]\"]",
+            "[packages]\nallow = [\"node\", \"homebrew/absent\"]",
             &[
                 "argtable3",
                 "ca-certificates",
@@ -129,7 +129,7 @@ fn a_rule_can_name_a_package_or_the_application_of_the_same_name() {
         ("allow = [\"homebrew/core/*\"]", true, false),
         ("allow = [\"homebrew/cask/*\"]", false, true),
         ("allow = [\"homebrew/font-twin\"]", true, true),
-        ("allow = [\"company/cask/*\"]", false, false),
+        ("allow = [\"company/font-twin\"]", false, false),
     ] {
         rule(&mut ferro, &format!("[packages]\n{text}\n"));
         assert_eq!(planned(&ferro, twin).is_ok(), package, "{text}");

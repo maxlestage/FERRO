@@ -445,6 +445,11 @@ Homebrew has packages and applications, sometimes of the same name: `homebrew/co
 the package alone, `homebrew/cask/docker` the application alone, and `homebrew/docker` both.
 In the same way, `deny = ["homebrew/cask/*"]` refuses all the applications, and nothing else.
 
+A name that nothing can have (`openssl <3`, `*ssl`, `Git`, `homebrew/casks/docker`) would
+protect nothing: the policy is refused, with the line and what to write. A registry can have
+capitals (`Company`), because one put there by hand has the name of its directory; packages and
+the taps of Homebrew cannot.
+
 **What an allowed package needs** must be in `allow` too, unless `allow_needed = true`: the
 list is then asked only of the packages that somebody asks for, and what these need comes with
 them. It is still refused by itself (`ferro install`, `ferro use --global`), so that nobody
@@ -485,7 +490,7 @@ and changes nothing. Some vendors give no digest for the application that Homebr
 FERRO says so, and installs it. `require_vendor_checksum = true` refuses them.
 
 **Policies written before these rules** become stricter by themselves, and need no change but
-for the last point here:
+for the last two points here:
 
 - `versions.deny` now covers the versions of Homebrew that are not made of three numbers,
   pre-releases, and `node@22` where the rule says `node`; `packages.deny` covers `node@22` too;
@@ -497,7 +502,8 @@ for the last point here:
 - one rule covers less: `tool@1.0.0` was read as "1.0.0 and all that follows, before 2", and is
   now 1.0.0; in the same way, `tool@1.2` is now 1.2.x. Write `tool ^1.0.0` for what it did;
 - one rule is refused: `tool >=1.2, 1.5`, where what follows the comma has no sign. Write
-  `tool >=1.2, ^1.5`.
+  `tool >=1.2, ^1.5`;
+- a name of `[packages]` or `[registries]` that nothing can have is refused too: it did nothing.
 
 `allow_needed` and `require_vendor_checksum` are off until they are written. An older FERRO
 refuses a file that has them.

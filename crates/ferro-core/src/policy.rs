@@ -45,6 +45,7 @@ use crate::{Error, Ferro};
 
 mod again;
 mod check;
+mod names;
 mod versions;
 
 pub use check::{NotJudged, PolicyCheck, Violation};
@@ -64,6 +65,14 @@ fn checked<'de, D: serde::Deserializer<'de>>(
         Some(problem) => Err(serde::de::Error::custom(problem)),
         None => Ok(list),
     }
+}
+
+fn package_names<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
+    checked(list, names::package_problem)
+}
+
+fn registry_names<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
+    checked(list, names::registry_problem)
 }
 
 fn version_rules<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
@@ -167,7 +176,9 @@ impl Default for SecurityRules {
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Names {
+    #[serde(deserialize_with = "registry_names")]
     pub allow: Vec<String>,
+    #[serde(deserialize_with = "registry_names")]
     pub deny: Vec<String>,
 }
 
@@ -196,10 +207,12 @@ impl Names {
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PackageRules {
+    #[serde(deserialize_with = "package_names")]
     pub allow: Vec<String>,
     /// `allow` is asked only of the packages that are asked for: what they need comes with
     /// them. `deny` is asked of all.
     pub allow_needed: bool,
+    #[serde(deserialize_with = "package_names")]
     pub deny: Vec<String>,
 }
 

@@ -182,13 +182,16 @@ impl Ferro {
         for cask in &casks {
             let version = cask.version.as_deref().unwrap_or("?");
             let source = match cask.from_file {
-                true => Some("file"),
-                false => cask.tap.as_deref().filter(|tap| *tap != "homebrew/cask"),
+                true => Some("file".to_owned()),
+                // The taps of Homebrew have no capital.
+                false => (cask.tap.as_ref())
+                    .map(|tap| tap.to_lowercase())
+                    .filter(|tap| *tap != "homebrew/cask"),
             };
             let asked = Asked::application(&cask.token, version, !cask.on_request);
             let refused = self
                 .brew_refusal_under(policy, asked)
-                .or_else(|| policy.source_refusal(source?));
+                .or_else(|| policy.source_refusal(source.as_deref()?));
             if let Some(reason) = refused {
                 check.breaks(HOMEBREW, &cask.token, version, reason);
             }
