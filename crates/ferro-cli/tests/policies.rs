@@ -1728,7 +1728,7 @@ fn an_update_says_what_the_policy_became() {
     let said = text_of(&output);
     assert!(said.contains("was changed"), "{said}");
     assert!(
-        said.contains("The one that is here still holds: version 2"),
+        said.contains("The one that is here stays: version 2"),
         "{said}"
     );
     let output = world.ferro(&["--profile", "work", "update", "company", "--json"]);

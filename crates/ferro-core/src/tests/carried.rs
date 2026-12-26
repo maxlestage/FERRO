@@ -1,5 +1,7 @@
 //! The policy that a signed registry carries, followed by all the profiles of a home.
 
+use std::time::Duration;
+
 use ferro_registry::carried::PLACE;
 use ferro_registry::manifest;
 use ferro_security::SecretKey;
@@ -97,6 +99,19 @@ impl<'a> Company<'a> {
     /// How often it was downloaded.
     fn asked(&self) -> usize {
         self.world.server.hits(&self.path())
+    }
+
+    /// Until another thread has asked for it so many times. If it never does, what is held is
+    /// released, so that the test ends.
+    fn wait_until_asked(&self, times: usize) {
+        for _ in 0..2_000 {
+            if self.asked() >= times {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.world.server.release(&self.path());
+        panic!("it was asked {} time(s)", self.asked());
     }
 }
 
@@ -334,6 +349,18 @@ fn an_update_takes_the_newer_rules_and_says_what_changed() {
     assert!(refused(&ferro, "other").contains("the policy of company"));
     // Once for its formulas and its policy.
     assert_eq!(company.asked(), before + 1);
+    assert_eq!(update.name, "company");
+    // The same registry under another name is that one.
+    ferro.tap_remove("company", false).unwrap();
+    let key = company.public();
+    ferro
+        .tap_add("renamed", &company.publish(), Some(&key))
+        .unwrap();
+    company.rules(NO_TOOL).sign().publish();
+    let report = ferro.update(Some("renamed")).unwrap();
+    let update = report[0].policy.as_ref().unwrap();
+    assert_eq!((update.version, &*update.name), (3, "company"));
+    let before = company.asked() - 1;
     // Another registry, or the official one, is not asked about it.
     for name in ["official", "nope"] {
         let _ = ferro.update(Some(name));
@@ -412,6 +439,10 @@ fn whatever_an_update_finds_wrong_the_policy_stays_and_it_says_why() {
     // Expired.
     company.rules("# all is allowed\n").signed_ago(40).publish();
     assert!(not_taken(&world, &mut ferro).contains("expired"));
+    let mut other = world.profile("fourth");
+    assert!(update(&mut other).error.unwrap().contains("expired"));
+    assert_eq!(here(&other).version, here(&ferro).version);
+    drop(other);
     // And the way to lift the rules.
     company.sign().publish();
     let update = update(&mut ferro);
@@ -672,9 +703,7 @@ fn of_two_updates_at_once_the_newer_policy_stays() {
             update(&mut slow)
         });
         waits.recv().unwrap();
-        while company.asked() < 2 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        company.wait_until_asked(2);
         // Meanwhile another profile followed version 3, from a directory of this machine.
         let third = world.followed();
         let mut kept: serde_json::Value =
@@ -701,15 +730,34 @@ fn an_update_does_not_bring_back_what_was_left_meanwhile() {
             let mut slow = world.profile("slow");
             slow.update(Some("company")).unwrap()
         });
-        while company.asked() < 2 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        company.wait_until_asked(2);
         // It holds no lock of the policy while it waits for the network.
         assert!(world.profile("fast").policy_unfollow().unwrap());
         world.server.release(&company.path());
         assert!(slow.join().unwrap().is_empty());
     });
     assert!(!world.followed().exists());
+}
+
+/// The lock of each profile is its own: that of the policy keeps them apart.
+#[test]
+fn whoever_replaces_the_policy_waits_for_the_other_who_does() {
+    let world = World::new();
+    let (company, ferro) = followed_one(&world);
+    drop(ferro);
+    company.rules(NO_OTHER).sign().publish();
+    let before = std::fs::read(world.followed()).unwrap();
+    let lock = std::fs::File::create(world.followed().with_file_name("lock")).unwrap();
+    lock.lock().unwrap();
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| update(&mut world.profile("waits")));
+        company.wait_until_asked(2);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read(world.followed()).unwrap(), before);
+        drop(lock);
+        let update = waits.join().unwrap();
+        assert_eq!((update.version, update.error), (2, None));
+    });
 }
 
 #[test]
@@ -823,16 +871,18 @@ fn a_policy_that_a_delegate_signed_is_refused() {
 fn a_policy_that_cannot_be_read_is_not_signed() {
     let world = World::new();
     let company = Company::new(&world, "company");
+    let second = new_key(&world, "second.key");
     let sign = || sign_registry(&company.directory, &company.key, 30);
     for text in ["", "[future]\n", "[versions]\ndeny = [\"node <\"]\n"] {
         company.rules(text);
         assert!(matches!(sign(), Err(Error::PolicyFile { .. })), "{text}");
-        let (manifest, second) = (
-            company.directory.join(ferro_registry::MANIFEST),
-            &company.key,
-        );
-        assert!(cosign_registry(&company.directory, second).is_err());
-        assert!(!manifest.exists());
+        assert!(!company.directory.join(ferro_registry::MANIFEST).exists());
+        // Nor by a second key, when the first one did.
+        company.sign_by_hand();
+        let second = cosign_registry(&company.directory, &second);
+        assert!(matches!(second, Err(Error::PolicyFile { .. })), "{text}");
+        std::fs::remove_file(company.directory.join(ferro_registry::MANIFEST)).unwrap();
+        std::fs::remove_file(company.directory.join(ferro_registry::SIGNATURE)).unwrap();
     }
     company.rules(NO_TOOL);
     sign().unwrap();
@@ -851,9 +901,24 @@ fn what_a_registry_says_does_not_command_the_terminal() {
     let mut ferro = alone(&world);
     company.add(&mut ferro);
     let shown = ferro.policy_to_follow("company").unwrap();
-    let told = format!("{}{:?}", shown.policy.to_show(), shown.changes.added);
-    assert!(told.contains("evil"), "{told}");
+    let told = shown.policy.to_show() + &shown.changes.added.join("\n");
+    assert_eq!(told.matches("evil").count(), 2, "{told}");
     assert!(!told.contains(['\u{1b}', '\u{202e}']), "{told}");
+    ferro.policy_follow(&shown).unwrap();
+    // Nor do the names of its files, which are in what goes wrong.
+    let hidden = company.directory.join("formulas/a\u{202e}b.txt");
+    std::fs::write(hidden, "?").unwrap();
+    company.publish();
+    let said = update(&mut world.profile("other")).error.unwrap();
+    assert!(said.contains("formulas/a"), "{said}");
+    assert!(!said.contains('\u{202e}'), "{said}");
+    // Nor what cannot be read in it.
+    std::fs::remove_file(company.directory.join("formulas/a\u{202e}b.txt")).unwrap();
+    company.rules("\"evil\u{202e}\" = 1\n").sign_by_hand();
+    company.publish();
+    let said = update(&mut world.profile("other")).error.unwrap();
+    assert!(said.contains("evil"), "{said}");
+    assert!(!said.contains('\u{202e}'), "{said}");
 }
 
 #[test]

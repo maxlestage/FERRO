@@ -1136,7 +1136,7 @@ impl Output {
                 self.note(&format!("  {note}"));
             }
             if let Some(policy) = &tap.policy {
-                crate::policy::looked_at(self, &tap.name, policy);
+                crate::policy::looked_at(self, policy);
             }
         }
         if report.is_empty() {

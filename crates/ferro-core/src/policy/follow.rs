@@ -76,6 +76,8 @@ pub struct RuleChanges {
 /// How the look of `ferro update` at the policy that is followed went.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct PolicyUpdate {
+    /// The name the registry had where it was followed.
+    pub name: String,
     /// The version in force after it.
     pub version: u64,
     pub signed_at: String,
@@ -473,6 +475,12 @@ impl Ferro {
         of.is_some_and(|followed| followed.name == name)
     }
 
+    /// Whether `tap` is that registry, under any name.
+    pub(crate) fn follows_what_is_at(&self, tap: &Tap) -> bool {
+        let (of, _) = self.followed_policy();
+        of.is_some_and(|followed| followed.source == tap.source)
+    }
+
     /// Looks at the registry whose policy is followed, once those of this profile were
     /// refreshed: `taps`, with how it went in `report`. All that can go wrong leaves the policy
     /// that is here in force.
@@ -506,6 +514,7 @@ impl Ferro {
                 let after = now.policy().unwrap_or_default();
                 PolicyUpdate {
                     changes: RuleChanges::between(before, &after),
+                    name: now.name,
                     version: now.version,
                     signed_at: now.signed_at,
                     expires: now.expires,
@@ -515,6 +524,7 @@ impl Ferro {
             // No policy is followed any more, or that of another registry is.
             Ok(None) => return,
             Err(problem) => PolicyUpdate {
+                name: here.name.clone(),
                 version: here.version,
                 signed_at: here.signed_at.clone(),
                 expires: here.expires.clone(),
@@ -531,6 +541,10 @@ impl Ferro {
             }),
         }
         self.policy_again();
+        // It could not be put right.
+        if let Some(unusable) = self.followed_unusable() {
+            tracing::warn!("{unusable}");
+        }
     }
 
     /// The registry is not one of this profile, or it has another address here: it is fetched

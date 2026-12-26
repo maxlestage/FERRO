@@ -568,7 +568,9 @@ impl Ferro {
             }
         }
         // No policy keeps from it: it would refuse what puts it right.
-        if name.is_none_or(|name| self.follows(name)) {
+        let is_followed =
+            |name| self.follows(name) || taps.iter().any(|t| self.follows_what_is_at(t));
+        if name.is_none_or(is_followed) {
             self.update_followed(&taps, &mut report);
         }
         Ok(report)
