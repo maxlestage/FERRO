@@ -1386,3 +1386,31 @@ fn the_policy_of_the_machine_is_told() {
         ["other 1.0.0"]
     );
 }
+
+/// The one that is followed is told of as well, when nobody renews it.
+#[test]
+fn the_policy_that_is_followed_is_told() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    let followed = world.paths.followed_policy().unwrap();
+    std::fs::create_dir_all(followed.parent().unwrap()).unwrap();
+    let key = world.paths.base.join("key");
+    let kept = serde_json::json!({
+        "schema": 1, "name": "company", "source": "https://acme.example/registry.git",
+        "keys": ferro_core::generate_key(&key).unwrap().to_string(), "version": 12,
+        "signed_at": "2026-01-01", "expires": "2026-01-31", "looked_at": 1,
+        "policy": "contact = \"it@acme.example\"\n[packages]\ndeny = [\"app\"]\n",
+    });
+    std::fs::write(&followed, kept.to_string()).unwrap();
+    let mut talk = world.talk();
+    talk.lists();
+    let expired = |told: &Tell| {
+        let said = "the policy of company is that of a registry that expired on 2026-01-31";
+        matches!(told, Tell::Warning(text) if text.contains(said))
+    };
+    assert!(talk.heard.iter().any(expired), "{:#?}", talk.heard);
+    talk.session.ask(Ask::Plan(Want::Install(own("app"))));
+    let trouble = talk.trouble();
+    let expected = "app is denied by the policy of company (`app`). Ask it@acme.example";
+    assert!(trouble.text.contains(expected), "{trouble:?}");
+}

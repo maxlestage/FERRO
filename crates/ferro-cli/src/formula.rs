@@ -75,6 +75,9 @@ fn passed(check: &FormulaCheck, brief: bool, options: &CheckOptions, out: &Outpu
         if !brief && check.about_projects() {
             out.done(&check.file, "what the projects say can be read");
         }
+        if !brief && check.is_a_policy() {
+            out.done(&check.file, "this policy can be followed");
+        }
         return;
     }
     if !brief {
@@ -187,6 +190,13 @@ fn summary(checks: &[FormulaCheck], options: &CheckOptions, out: &Output) {
     let mut what = plural(formulas, "formula");
     if withdrawals > 0 {
         what.push_str(&format!(" and {}", plural(withdrawals, "withdrawal")));
+    }
+    // It is told of alone, or when nobody could follow it.
+    if checks.iter().any(FormulaCheck::is_a_policy) {
+        what = match formulas + withdrawals {
+            0 => "the policy".to_owned(),
+            _ => format!("{what} and the policy"),
+        };
     }
     let unchanged = checks.iter().filter(|check| check.unchanged).count();
     if unchanged > 0 {

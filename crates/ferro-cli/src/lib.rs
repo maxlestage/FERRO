@@ -14,6 +14,7 @@ mod here;
 mod interrupt;
 mod othertap;
 mod output;
+mod policy;
 mod reproduce;
 mod sbom;
 mod shell;
@@ -759,10 +760,12 @@ fn own(
         Command::Policy { command } => match command {
             PolicyCommand::Show => {
                 ferro.policy_usable()?;
-                let policy = ferro.environment_policy().cloned().unwrap_or_default();
+                let here = ferro.environment_policy().cloned().unwrap_or_default();
                 let file = ferro.policy_file();
                 let machine = ferro.machine_policy();
                 let machine = machine.and_then(|(at, held)| Some((at, held, held.policy()?)));
+                let (of, held) = ferro.followed_policy();
+                let followed = of.zip(held.policy());
                 if out.json {
                     let machine = machine.map(|(file, held, policy)| {
                         json!({ "file": file, "policy": policy, "problem": held.problem() })
@@ -770,8 +773,9 @@ fn own(
                     out.json(&json!({
                         "file": file,
                         "exists": file.is_file(),
-                        "policy": policy,
+                        "policy": here,
                         "machine": machine,
+                        "followed": followed.map(|(of, rules)| policy::followed_json(of, rules)),
                     }));
                 } else {
                     if let Some((at, _, policy)) = &machine {
@@ -780,10 +784,16 @@ fn own(
                         crate::output::say(&policy.to_toml());
                         out.line("");
                     }
+                    if let Some((of, rules)) = &followed {
+                        out.line(&policy::title(of));
+                        crate::output::say(&rules.to_show());
+                        out.line("");
+                    }
+                    let others = machine.is_some() || followed.is_some();
                     if !file.is_file() {
-                        let none = match &machine {
-                            Some(_) => "No other policy in this environment",
-                            None => "No policy: the default rules apply",
+                        let none = match others {
+                            true => "No other policy in this environment",
+                            false => "No policy: the default rules apply",
                         };
                         out.line(&format!(
                             "{none} ({} would hold it; `ferro policy apply <file>`).",
@@ -791,8 +801,8 @@ fn own(
                         ));
                     } else {
                         out.line(&format!("# {}", file.display()));
-                        crate::output::say(&policy.to_toml());
-                        if machine.is_some() {
+                        crate::output::say(&here.to_toml());
+                        if others {
                             out.line("\n# What one of them refuses is refused.");
                         }
                     }
@@ -860,16 +870,16 @@ fn own(
                         "violations": check.violations,
                         "not_judged": check.not_judged,
                         "machine": stays(ferro),
+                        "followed": policy::followed_name(ferro),
                     }));
                 } else {
                     out.done("policy", &format!("in force: {}", written.display()));
                     if broken || !check.not_judged.is_empty() {
                         out.policy_check(&check, 1);
                     }
-                    if let Some(file) = stays(ferro) {
-                        let file = file.display();
+                    for (other, _) in policy::others(ferro) {
                         out.line(&format!(
-                            "The policy of this machine, {file}, holds too: what one of them refuses is refused."
+                            "{other} holds too: what one of them refuses is refused."
                         ));
                     }
                     for apart in ferro.policies_apart() {
@@ -883,26 +893,31 @@ fn own(
             PolicyCommand::Clear => {
                 let existed = ferro.policy_clear()?;
                 if out.json {
-                    out.json(&json!({ "cleared": existed, "machine": stays(ferro) }));
+                    out.json(&json!({
+                        "cleared": existed,
+                        "machine": stays(ferro),
+                        "followed": policy::followed_name(ferro),
+                    }));
                 } else {
-                    let stays = stays(ferro);
-                    match (existed, &stays) {
-                        (true, None) => out.done("policy", "removed: the default rules apply"),
-                        (true, Some(_)) => out.done("policy", "removed, for this environment"),
-                        (false, None) => out.line("There was no policy."),
-                        (false, Some(_)) => out.line("There was no policy in this environment."),
+                    let others = policy::others(ferro);
+                    match (existed, others.is_empty()) {
+                        (true, true) => out.done("policy", "removed: the default rules apply"),
+                        (true, false) => out.done("policy", "removed, for this environment"),
+                        (false, true) => out.line("There was no policy."),
+                        (false, false) => out.line("There was no policy in this environment."),
                     }
-                    if let Some(file) = stays {
-                        out.line(&format!(
-                            "The policy of this machine, {}, stays: only its administrator can change it.",
-                            file.display()
-                        ));
+                    for (other, how) in others {
+                        out.line(&format!("{other} stays: {how}."));
                     }
                     if let Err(unusable) = ferro.policy_usable() {
                         out.warning(&unusable.to_string());
                     }
                 }
             }
+            PolicyCommand::Follow { registry, yes } => {
+                return policy::follow(ferro, registry, *yes, out);
+            }
+            PolicyCommand::Unfollow { yes } => return policy::unfollow(ferro, *yes, out),
         },
         Command::Verify {
             packages,
@@ -1097,6 +1112,9 @@ fn own(
                     out.json(&json!({ "removed": tap }));
                 } else {
                     out.done(&tap.name, "removed");
+                    if policy::followed_name(ferro) == Some(&tap.name) {
+                        out.line("Its policy is still followed: `ferro policy unfollow` stops it.");
+                    }
                 }
             }
             TapCommand::Info { name } => {
@@ -2421,7 +2439,11 @@ fn open_bundle(
 fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), ferro_core::Error> {
     out.step("Refreshing the registries...");
     let report = ferro.update(tap)?;
-    let failed = report.iter().filter(|r| r.error.is_some()).count();
+    let failed = report.iter().filter(|r| {
+        let policy = r.policy.as_ref();
+        r.error.is_some() || policy.is_some_and(|policy| policy.error.is_some())
+    });
+    let failed = failed.count();
     if out.json {
         out.json(&report);
     } else {
