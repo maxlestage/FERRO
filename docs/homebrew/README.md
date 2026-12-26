@@ -181,7 +181,13 @@ back to it, `ferro brew cleanup` removes it.
   the archive Homebrew signed, prepared again. A package that Homebrew installed has no
   such record: FERRO says so.
   Applications are not covered: some change themselves.
-- **`policy.toml`** applies: `homebrew` is the name of the registry.
+- **`policy.toml`** applies, to installing, upgrading and going back to a version with
+  `ferro switch`: `homebrew` is the name of the registry (`homebrew/ffmpeg` names one of its
+  packages), and `ferro policy test` judges all that Homebrew has here, whoever installed it.
+  What comes from another tap is also judged by the name of that tap, and by what the policy
+  asks of a registry that is not signed. A policy without services, or that
+  requires a hardening, [refuses to start](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)
+  those of Homebrew, which run as Homebrew describes them.
 
 `homebrew.enabled = false` (or `FERRO_HOMEBREW=0`) turns all of this off.
 

@@ -458,7 +458,8 @@ fn a_rollback_keeps_the_keys_and_a_policy_asks_for_them() {
     let error = ferro.plan_install(&targets(&["tool@1.0.0"]), FORCE);
     let error = error.unwrap_err().to_string();
     assert!(
-        error.contains("no signature is recorded") && error.contains("the policy requires"),
+        error.contains("no signature is recorded")
+            && error.contains("policy.toml requires signed registries"),
         "{error}"
     );
 }
@@ -616,4 +617,66 @@ fn a_rollback_does_not_forget_what_was_asked_since() {
     ferro.rollback(&rollback, &mut Silent).unwrap();
     let lib = ferro.installed("lib").unwrap().unwrap();
     assert_eq!((lib.version.as_str(), lib.explicit), ("1.0.0", true));
+}
+
+/// What `ferro use mine/tool@2` makes active, or writes, is the one of `mine`: another
+/// registry can have published the same version, which is not the same files.
+#[test]
+fn a_version_here_from_another_registry_is_not_the_one_named() {
+    let world = World::new();
+    for (registry, version) in [("mine", "1.0.0"), ("mine", "2.0.0"), ("other", "2.0.0")] {
+        publish(&world, registry, "tool", version, &[]);
+    }
+    let mut ferro = world.ferro();
+    add(&world, &mut ferro, "mine", None);
+    add(&world, &mut ferro, "other", None);
+    install(&mut ferro, &["mine/tool@1"], InstallOptions::default()).unwrap();
+    let beside = ferro.plan_side_by_side("other/tool@2.0.0").unwrap();
+    ferro.install_side_by_side(&beside, &mut Silent).unwrap();
+    let asked = |ferro: &Ferro, registry: Option<&str>, want: &str| {
+        let want = ferro_project::Want::parse(want).unwrap();
+        match ferro.plan_tool(registry, "tool", &want) {
+            Ok(crate::Provision::Present { package, active }) => {
+                Ok((package.registry, package.version, active))
+            }
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => Err(error.to_string()),
+        }
+    };
+    let here = |registry: &str, version: &str, active: bool| {
+        Ok((registry.to_owned(), version.to_owned(), active))
+    };
+    for want in ["2.0.0", "2"] {
+        let refused = asked(&ferro, Some("mine"), want).unwrap_err();
+        assert_eq!(
+            refused,
+            "the tool 2.0.0 that is here comes from registry `other`, and not from `mine`: \
+             `ferro uninstall tool@2.0.0` removes it"
+        );
+        assert_eq!(
+            asked(&ferro, Some("other"), want),
+            here("other", "2.0.0", false)
+        );
+        assert_eq!(asked(&ferro, None, want), here("other", "2.0.0", false));
+    }
+    for want in ["1", "latest"] {
+        assert_eq!(
+            asked(&ferro, Some("mine"), want),
+            here("mine", "1.0.0", true)
+        );
+    }
+    // In use, it is replaced.
+    ferro.switch("tool", "2.0.0").unwrap();
+    let refused = asked(&ferro, Some("mine"), "2").unwrap_err();
+    let replaces = "`ferro install --force mine/tool@2.0.0` replaces it";
+    assert!(refused.ends_with(replaces), "{refused}");
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut ferro, &["mine/tool@2.0.0"], force).unwrap();
+    assert_eq!(
+        asked(&ferro, Some("mine"), "2"),
+        here("mine", "2.0.0", true)
+    );
 }

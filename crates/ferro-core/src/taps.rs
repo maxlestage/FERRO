@@ -29,10 +29,11 @@ use ferro_security::{PublicKey, SecretKey, check_url};
 use serde::Serialize;
 
 use crate::changes::between;
+use crate::policy::Asked;
 use crate::{Changes, Error, Ferro};
 
 /// Names that cannot be given to a registry.
-const RESERVED: [&str; 3] = [OFFICIAL_REGISTRY, "file", "homebrew"];
+pub(crate) const RESERVED: [&str; 3] = [OFFICIAL_REGISTRY, "file", "homebrew"];
 
 /// A registry, with what it holds.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -292,17 +293,19 @@ impl Ferro {
     }
 
     /// Why `formula` cannot be taken from `registry`: it was withdrawn, or the policies do
-    /// not let it be installed this way (built from source or not).
+    /// not let it be installed this way (built from source or not). `needed`: by something
+    /// else, as opposed to asked for.
     pub(crate) fn policy_refusal(
         &self,
         registry: &str,
         formula: &ferro_model::Formula,
         build: bool,
+        needed: bool,
     ) -> Result<Option<String>, Error> {
         let package = &formula.package;
         match self.withdrawal_refusal(registry, &package.name, &package.version) {
             Some(withdrawn) => Ok(Some(withdrawn)),
-            None => self.policies_refusal(registry, formula, build),
+            None => self.policies_refusal(registry, formula, build, needed),
         }
     }
 
@@ -312,9 +315,19 @@ impl Ferro {
         registry: &str,
         formula: &ferro_model::Formula,
         build: bool,
+        needed: bool,
     ) -> Result<Option<String>, Error> {
+        let package = &formula.package;
         // The policy of the environment first, then that of the registry.
-        if let Some(reason) = self.policy_file_refusal(registry, formula, build) {
+        let asked = Asked {
+            registry,
+            name: &package.name,
+            version: &package.version,
+            needed,
+            application: false,
+            others: &[],
+        };
+        if let Some(reason) = self.policy_file_refusal(asked, build) {
             return Ok(Some(reason));
         }
         let Some(tap) = self.db.tap(registry)? else {
@@ -396,6 +409,9 @@ impl Ferro {
         let key = key.map(key_set).transpose()?;
         if key.is_none() && self.config.security.require_signatures {
             return Err(Error::SignatureRequired(name));
+        }
+        if let Some(reason) = self.registry_refusal(&name, key.is_some()) {
+            return Err(Error::TapRefused { name, reason });
         }
         let destination = self.tap_dir(&name);
         if self.db.tap(&name)?.is_some() || fs::symlink_metadata(&destination).is_ok() {

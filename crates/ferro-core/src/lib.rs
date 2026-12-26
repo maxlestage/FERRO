@@ -114,7 +114,7 @@ pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult
 pub use offline::{Packed, is_portable};
 pub use othertap::{NotCompared, full_name};
 pub use plan::{InstallOptions, Plan, PlanStep};
-pub use policy::{Policy, Violation};
+pub use policy::{NotJudged, Policy, PolicyCheck, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use released::{Released, ReleasedList};
@@ -199,6 +199,12 @@ pub struct Ferro {
     open: Vec<i64>,
     /// The rules of the environment (`policy.toml`).
     policy: policy::Policy,
+    /// Why its file cannot be used, if it cannot.
+    policy_problem: Option<String>,
+    /// Whether another one took its place since this FERRO was opened.
+    policy_moved: bool,
+    /// The other names of the packages of Homebrew, which its rules cover too.
+    renamed: policy::Renamed,
     /// Whether Homebrew's catalog could be refreshed: it is asked for once.
     brew_access: BrewAccess,
     /// Whether it is waited for when it is to be refreshed.
@@ -301,10 +307,13 @@ impl Ferro {
             );
         }
         let registries = load_registries(&paths, &config, &db)?;
-        let policy = policy::Policy::load(&paths.root.join("policy.toml"))?;
+        // One that cannot be read stops what installs, and not what would put it right.
+        let (policy, policy_problem) =
+            policy::Policy::of_environment(&paths.root.join("policy.toml"));
         Ok(Ferro {
             registries,
             policy,
+            policy_problem,
             ..Ferro::bare(paths, config, db, platform)
         })
     }
@@ -337,6 +346,9 @@ impl Ferro {
             recovered: 0,
             open: Vec::new(),
             policy: policy::Policy::default(),
+            policy_problem: None,
+            policy_moved: false,
+            renamed: policy::Renamed::default(),
             brew_access: BrewAccess::default(),
             brew_waits: true,
             stop: Stop::default(),
@@ -435,6 +447,7 @@ impl Ferro {
                 self.lock = Some(Alone(file));
                 let (packages, tmp) = (self.paths.packages(), self.paths.tmp());
                 ferro_platform::watch([&*self.paths.root, &packages, &tmp, &self.paths.bin()]);
+                self.policy_again();
                 Ok(())
             }
             Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
@@ -465,6 +478,7 @@ impl Ferro {
         let of = plan.steps.len();
         self.go_on(0, of)?;
         self.lock()?;
+        self.still_allowed(plan)?;
         let downloader = self.downloader()?;
         let cache = self
             .config
@@ -477,6 +491,20 @@ impl Ferro {
             return Err(Error::BuildsDisabled {
                 name: step.formula.package.name.clone(),
             });
+        }
+        // The versions directories still ask for are not taken away: the new one becomes the
+        // active one, and the one it would replace stays beside it. What is beside already may
+        // have changed since the plan was made.
+        let mut held = Vec::new();
+        for step in &plan.steps {
+            if let Some(reason) = self.beside_refusal(step, plan.force)? {
+                return Err(Error::NotActive {
+                    name: step.formula.package.name.clone(),
+                    version: step.formula.package.version.clone(),
+                    reason,
+                });
+            }
+            held.push(self.stays_beside(step, plan.force));
         }
         let isolation = if plan.builds().next().is_some() {
             self.build_isolation()?
@@ -512,7 +540,7 @@ impl Ferro {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| self.or_stopped(error, 0, of))?;
         let mut installed = Vec::new();
-        for (step, attestation) in plan.steps.iter().zip(&attestations) {
+        for ((step, attestation), held) in plan.steps.iter().zip(&attestations).zip(held) {
             // The last moment where nothing of this package is there yet.
             let done = installed.len();
             self.go_on(done, of)?;
@@ -537,13 +565,9 @@ impl Ferro {
             };
             let name = step.formula.package.name.as_str();
             let version = step.formula.package.version.as_str();
-            // A version directories still ask for is not taken away: the new one
-            // becomes the active one, and the one it would replace stays beside it.
-            let held = step.replaces.as_deref().is_some_and(|replaced| {
-                !plan.force && !self.projects_holding(name, replaced, version).is_empty()
-            });
             let package = if held {
                 let beside = match self.db.kept(name, version)? {
+                    // The one planned, as was checked.
                     Some(_) => Ok(()),
                     None => {
                         let beside = Request {

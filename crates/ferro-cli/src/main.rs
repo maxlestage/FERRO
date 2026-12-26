@@ -739,6 +739,7 @@ fn own(
         Command::Snapshot { command } => return snapshot(ferro, command, out),
         Command::Policy { command } => match command {
             PolicyCommand::Show => {
+                ferro.policy_usable()?;
                 let policy = ferro.policy().clone();
                 let file = ferro.policy_file();
                 if out.json {
@@ -758,56 +759,52 @@ fn own(
                     Some(file) => Some(ferro_core::Policy::load(file)?),
                     None => None,
                 };
-                let violations = ferro.policy_violations(candidate.as_ref())?;
+                let check = ferro.policy_check(candidate.as_ref())?;
+                let judged = candidate.as_ref().unwrap_or(ferro.policy());
                 if out.json {
-                    out.json(&json!({ "valid": true, "violations": violations }));
-                } else if violations.is_empty() {
-                    out.done("policy", "valid; every installed package follows it");
+                    // Whoever wants a report writes it to a file.
+                    let from = Some(&judged.origin).filter(|origin| !origin.is_empty());
+                    let policies: Vec<_> =
+                        from.iter().map(|from| json!({ "from": from })).collect();
+                    out.json(&json!({
+                        "valid": true,
+                        "violations": check.violations,
+                        "not_judged": check.not_judged,
+                        "policies": policies,
+                        "ferro": env!("CARGO_PKG_VERSION"),
+                    }));
                 } else {
-                    out.line(&format!(
-                        "The policy is valid; {} installed package(s) break it:",
-                        violations.len()
-                    ));
-                    for v in &violations {
-                        out.line(&format!("  {} {}: {}", v.package, v.version, v.reason));
-                    }
+                    out.policy_check(&check);
                 }
-                if !violations.is_empty() {
+                if !check.violations.is_empty() {
                     return Ok(ExitCode::FAILURE);
                 }
             }
             PolicyCommand::Apply { file, force } => {
                 let policy = ferro_core::Policy::load(file)?;
-                if !file.is_file() {
-                    return Err(ferro_core::Error::Io {
-                        action: "read",
-                        path: file.display().to_string(),
-                        source: std::io::Error::from(std::io::ErrorKind::NotFound),
-                    });
-                }
-                let violations = ferro.policy_violations(Some(&policy))?;
-                if !violations.is_empty() && !force {
-                    for v in &violations {
-                        out.line(&format!("  {} {}: {}", v.package, v.version, v.reason));
-                    }
+                let check = ferro.policy_check(Some(&policy))?;
+                let broken = !check.violations.is_empty();
+                if broken && !force {
+                    out.violations(&check);
                     return Err(ferro_core::Error::PolicyFile {
                         origin: file.display().to_string(),
                         problem: format!(
-                            "{} installed package(s) break it: uninstall them, or apply it with --force",
-                            violations.len()
+                            "{} installed package(s) break it: uninstall or stop them, or apply it with --force",
+                            check.names().len()
                         ),
                     });
                 }
                 let written = ferro.policy_apply(&policy)?;
                 if out.json {
-                    out.json(&json!({ "applied": written, "violations": violations }));
+                    out.json(&json!({
+                        "applied": written,
+                        "violations": check.violations,
+                        "not_judged": check.not_judged,
+                    }));
                 } else {
                     out.done("policy", &format!("in force: {}", written.display()));
-                    for v in &violations {
-                        out.line(&format!(
-                            "warning: {} {} breaks it: {}",
-                            v.package, v.version, v.reason
-                        ));
+                    if broken || !check.not_judged.is_empty() {
+                        out.policy_check(&check);
                     }
                 }
             }
@@ -1264,6 +1261,15 @@ fn own(
                 out.json(&audits);
             } else {
                 out.audit(&audits);
+                if packages.is_empty() {
+                    match ferro.policy_check_homebrew() {
+                        Ok(check) => out.audit_homebrew(&check),
+                        // It is no part of the audit, whose result stays what it is.
+                        Err(error) => out.warning(&format!(
+                            "whether the packages of Homebrew follow the policy is not known: {error}"
+                        )),
+                    }
+                }
             }
             if broken {
                 return Ok(ExitCode::FAILURE);

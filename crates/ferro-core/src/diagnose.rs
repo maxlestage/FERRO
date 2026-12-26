@@ -11,6 +11,7 @@ use ferro_model::{Arch, InstalledPackage, Os};
 
 use crate::doctor::{Check, Status};
 use crate::graph::kept_id;
+use crate::plan::Asking;
 use crate::{Error, Ferro, InstallOptions, Target};
 
 /// A correction `ferro doctor --fix` can apply.
@@ -76,6 +77,41 @@ impl Check {
 }
 
 impl Ferro {
+    /// Whether what is here follows the policy, which can be read.
+    fn check_policy(&self) -> Check {
+        let file = self.policy_file().display().to_string();
+        let check = match self.policy_check(None) {
+            Ok(check) => check,
+            Err(error) => {
+                let said = format!("nobody can tell whether {file} is followed: {error}");
+                return Check::new("policy", Status::Warning, said);
+            }
+        };
+        let unknown = match check.not_judged.len() {
+            0 => String::new(),
+            n => format!("; {n} could not be judged (`ferro policy test`)"),
+        };
+        let names = check.names();
+        if names.is_empty() {
+            let said = format!("{file} is followed{unknown}");
+            return Check::new("policy", Status::Ok, said);
+        }
+        // A policy that refuses Homebrew refuses hundreds: they are all in `policy test`.
+        let told = match &check.violations[..] {
+            few @ ([_] | [_, _] | [_, _, _]) => {
+                let told = few.iter().map(|v| format!("{} ({})", v.package, v.reason));
+                told.collect::<Vec<_>>().join("; ")
+            }
+            _ => match names.len() {
+                n @ 6.. => format!("{} and {} more", names[..5].join(", "), n - 5),
+                _ => names.join(", "),
+            },
+        };
+        let said = format!("what is installed breaks it: {told}{unknown}");
+        Check::new("policy", Status::Warning, said)
+            .advising("`ferro policy test` says why; uninstall or stop them, or change the policy")
+    }
+
     /// The checks beyond FERRO itself.
     pub(crate) fn diagnose(&self) -> Vec<Check> {
         let installed = self.db.all_installed().unwrap_or_default();
@@ -93,29 +129,13 @@ impl Ferro {
             self.check_permissions(),
             self.check_leftovers(&installed, &kept),
         ];
-        if self.policy_file().is_file() {
-            let violations = self.policy_violations(None).unwrap_or_default();
-            checks.push(if violations.is_empty() {
-                Check::new(
-                    "policy",
-                    Status::Ok,
-                    format!("{} is followed", self.policy_file().display()),
-                )
-            } else {
-                Check::new(
-                    "policy",
-                    Status::Warning,
-                    format!(
-                        "installed packages break it: {}",
-                        violations
-                            .iter()
-                            .map(|v| format!("{} ({})", v.package, v.reason))
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    ),
-                )
-                .advising("uninstall them, or change the policy (`ferro policy test`)")
-            });
+        if let Err(unusable) = self.policy_usable() {
+            checks.push(
+                Check::new("policy", Status::Failure, unusable.to_string())
+                    .advising("until then, nothing is installed and no service is started"),
+            );
+        } else if self.policy_file().is_file() {
+            checks.push(self.check_policy());
         }
         if let Ok(quarantined) = self.db.quarantined()
             && !quarantined.is_empty()
@@ -562,7 +582,13 @@ impl Ferro {
         accept_builds: bool,
         progress: &mut dyn ferro_installer::Progress,
     ) -> Result<Vec<InstalledPackage>, Error> {
-        let spec = match self.db.installed(name)?.filter(|_| force) {
+        self.policy_usable()?;
+        let here = self.db.installed(name)?;
+        let asking = Asking {
+            needed: here.as_ref().is_none_or(|package| !package.explicit),
+            ..Asking::REALLY
+        };
+        let spec = match here.filter(|_| force) {
             Some(package) => format!("{name}@{}", package.version),
             None => name.to_owned(),
         };
@@ -570,7 +596,7 @@ impl Ferro {
             force,
             ..InstallOptions::default()
         };
-        let mut plan = self.plan_install(&[Target::parse(&spec)?], options)?;
+        let mut plan = self.install_plan(&[Target::parse(&spec)?], options, asking)?;
         for step in &mut plan.steps {
             let installed = self.db.installed(&step.formula.package.name)?;
             step.explicit = installed.is_some_and(|p| p.explicit);

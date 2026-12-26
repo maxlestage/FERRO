@@ -232,7 +232,9 @@ impl Ferro {
             if formula.package.name == package.name
                 && registry != package.registry
                 && unusable(formula, self.platform).is_none()
-                && self.policy_refusal(registry, formula, build)?.is_none()
+                && self
+                    .policy_refusal(registry, formula, build, !package.explicit)?
+                    .is_none()
             {
                 others.insert(registry.to_owned());
             }
@@ -385,11 +387,12 @@ impl Ferro {
         }
         let rule = match () {
             () if self.config.security.require_signatures => {
-                Some("security.require_signatures is on")
+                Some("security.require_signatures is on".to_owned())
             }
-            () if self.policy.security.require_signed_registry => {
-                Some("the policy requires signed registries")
-            }
+            () if self.policy.security.require_signed_registry => Some(format!(
+                "{} requires signed registries",
+                self.policy.named()
+            )),
             () => None,
         };
         if let Some(rule) = rule

@@ -49,6 +49,12 @@ impl Ferro {
             .join(format!("{}.json", sha256.to_ascii_lowercase()))
     }
 
+    /// Whether the attestations of the artifact `formula` installs were fetched before.
+    pub(crate) fn has_attestation(&self, formula: &Formula, build: bool) -> bool {
+        artifact_of(self, formula, build)
+            .is_some_and(|(_, sha256, _)| self.attestation_file(&sha256).is_file())
+    }
+
     /// The verified attestation of the artifact `formula` installs (built from
     /// source or not), as recorded with the package (JSON). `None` when there is
     /// none to verify and the configuration does not require one.
@@ -72,11 +78,7 @@ impl Ferro {
         (url, sha256, declared): &(String, String, Option<String>),
         downloader: &Downloader,
     ) -> Result<Option<String>, Error> {
-        let mode = if self.policy().security.require_attestation {
-            Attestations::Required
-        } else {
-            self.config.security.attestations
-        };
+        let (mode, required_by) = self.attestations();
         if mode == Attestations::Off {
             return Ok(None);
         }
@@ -86,6 +88,7 @@ impl Ferro {
                 Err(Error::NotAttested {
                     name: name.to_owned(),
                     reason,
+                    required_by: required_by.clone(),
                 })
             } else {
                 tracing::info!(package = name, "no build attestation: {reason}");

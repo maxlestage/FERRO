@@ -339,6 +339,11 @@ impl RegistrySet {
         set
     }
 
+    /// Whether a registry of this name is used, added or placed there by hand.
+    pub fn has(&self, name: &str) -> bool {
+        self.registries.iter().any(|registry| registry.name == name)
+    }
+
     /// The signed registries that verified, with what their signature says.
     pub fn verified(&self) -> &[(String, Verified)] {
         &self.verified

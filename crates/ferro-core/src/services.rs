@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use ferro_model::{Formula, InstalledPackage};
-use ferro_services::{Hardening, Manager, Restart, Spec, State};
+use ferro_services::{Hardening, Manager, Restart, ServiceError, Spec, State};
 use serde::Serialize;
 
 use crate::{Error, Ferro};
@@ -41,6 +41,17 @@ const SECRETS: [&str; 11] = [
     ".cargo/credentials.toml",
     "Library/Keychains",
 ];
+
+pub(crate) fn refused(package: &str, reason: &str) -> Error {
+    Error::ServiceRefused(format!("the service of {package} cannot start: {reason}"))
+}
+
+/// What is said of a service that goes on against the policy.
+pub(crate) fn breaks(package: &str, reason: &str) -> String {
+    format!(
+        "the service of {package} goes on, as it was started before: {reason}. `ferro services stop {package}` stops it"
+    )
+}
 
 impl Ferro {
     /// The name the service of `package` has for the service manager: the package
@@ -161,9 +172,7 @@ impl Ferro {
     /// login, until it is stopped.
     pub fn service_start(&self, name: &str) -> Result<ServiceInfo, Error> {
         if let Some(reason) = self.policy_service_refusal() {
-            return Err(Error::ServiceRefused(format!(
-                "the service of {name} cannot start: {reason}"
-            )));
+            return Err(refused(name, &reason));
         }
         let (package, formula) = self.installed_service(name)?;
         let manager = self.service_manager();
@@ -171,7 +180,15 @@ impl Ferro {
         let spec = self
             .spec(&package, &formula)
             .ok_or_else(|| Error::NoService(name.to_owned()))?;
-        let hardening = manager.start(&spec)?;
+        // What the policy requires is not given up for what this system can do.
+        let least = match self.policy_hardens() {
+            true => Hardening::Full,
+            false => Hardening::Basic,
+        };
+        let hardening = manager.start(&spec, least).map_err(|error| match error {
+            ServiceError::NotHardened(_) => refused(name, &self.policy_not_hardened()),
+            error => error.into(),
+        })?;
         if hardening != spec.hardening {
             tracing::warn!(
                 package = name,
@@ -214,9 +231,20 @@ impl Ferro {
             .installed_service(&package.name)
             .ok()
             .and_then(|(package, formula)| self.spec(&package, &formula))
-            .map(|spec| manager.start(&spec));
-        if let Some(Err(error)) = refreshed {
-            tracing::warn!(package = package.name, %error, "the service could not be restarted");
+            // Without its new version it would run the old one: refusing would only be worse.
+            .map(|spec| manager.start(&spec, Hardening::Basic));
+        let given = match refreshed {
+            Some(Err(error)) => {
+                tracing::warn!(package = package.name, %error, "the service could not be restarted");
+                return;
+            }
+            Some(Ok(given)) => given,
+            None => return,
+        };
+        let less =
+            (self.policy_hardens() && given != Hardening::Full).then(|| self.policy_not_hardened());
+        if let Some(reason) = self.policy_service_refusal().or(less) {
+            tracing::warn!("{}", breaks(&package.name, &reason));
         }
     }
 }

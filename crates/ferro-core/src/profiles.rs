@@ -180,7 +180,9 @@ fn write_atomically(path: &Path, text: &str) -> Result<(), Error> {
         path: path.display().to_string(),
         source,
     };
-    let temporary = path.with_extension("tmp");
+    // Beside it, under a name that no other file has: it can be a directory of the user.
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = path.with_file_name(format!(".{name}.ferro.tmp"));
     // On the disk before it takes the place of the other.
     ferro_platform::write_flushed(&temporary, text).map_err(io)?;
     fs::rename(&temporary, path).map_err(io)

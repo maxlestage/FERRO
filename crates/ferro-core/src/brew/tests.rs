@@ -14,6 +14,7 @@ mod finishing;
 mod graph;
 mod leaving;
 mod locks;
+mod rules;
 mod vulnerabilities;
 
 struct World {
