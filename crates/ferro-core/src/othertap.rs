@@ -172,9 +172,14 @@ impl Ferro {
             return Ok(text.to_owned());
         }
         let theirs = text.starts_with("homebrew/") && valid_name(&name);
-        Ok(match theirs && self.brew_other(&name)?.is_some() {
-            true => format!("homebrew/core/{name}"),
-            false => name,
+        if !theirs || (self.brew_other(&name)?.is_none() && self.cask_other(&name)?.is_none()) {
+            return Ok(name);
+        }
+        // The one of Homebrew can be an application, whatever the one that is here is.
+        Ok(match self.brew_index()?.resolve(&name)? {
+            Lookup::Cask(token) => format!("homebrew/cask/{token}"),
+            Lookup::Unknown if self.cask_has(&name)? => format!("homebrew/cask/{name}"),
+            _ => format!("homebrew/core/{name}"),
         })
     }
 

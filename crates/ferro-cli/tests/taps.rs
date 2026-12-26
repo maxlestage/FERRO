@@ -384,6 +384,23 @@ fn info_describes_the_one_that_is_installed() {
     );
     assert!(said.row("Installed").contains("1, comes from acme/tools"));
 
+    // Neither is the other one when Homebrew's is of the other kind, or both are applications.
+    world.keg(
+        "base",
+        &[],
+        &json!({ "tap": "acme/tools", "spec": "stable" }),
+    );
+    for (name, first) in [
+        ("homebrew/viewer", "viewer 2  (homebrew cask)\n"),
+        (
+            "homebrew/base",
+            "base 1  (homebrew cask)\nThe base of Homebrew\n",
+        ),
+    ] {
+        let said = world.ferro(&format!("info {name}"));
+        assert!(said.out.starts_with(first), "{said:?}");
+    }
+
     // What it needs is what its receipt says.
     assert_eq!(world.ferro("brew deps app").out, "small\n");
     assert_eq!(world.ferro("brew deps --tree app").out, "app\n└── small\n");
