@@ -522,7 +522,8 @@ them.
 **What it asks of a registry**: `ferro tap add` and `ferro bundle import` do not add one that
 `[registries]` refuses, nor one without a key under `require_signed_registry`. A bundle adds
 none of its registries when one of them is refused, or one of its packages for its name or its
-version, and none where the policy says [which registries are
+version (what is known only with the formulas of a registry is looked at once it is added, and
+it is removed again if the bundle is refused), and none where the policy says [which registries are
 trusted](#where-a-formula-of-a-bundle-comes-from).
 
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer

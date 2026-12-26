@@ -238,6 +238,55 @@ fn a_bundle_does_not_get_round_the_list() {
     assert_eq!(names(&plan), [("lib9", false), ("app", true)]);
 }
 
+/// Whether something needs a package is known with the formulas, which can be in the registry
+/// to add: a bundle that is refused leaves none behind it, and says so before when it can.
+#[test]
+fn a_refused_bundle_leaves_no_registry() {
+    let world = World::new();
+    let root = world.dir.path();
+    let publish = |name: &str, needs: &[&str]| {
+        publish_tool(&world.server, root, "other", name, "1.0.0", needs);
+    };
+    publish("app", &["lib9"]);
+    publish("lib9", &[]);
+    publish("stray", &[]);
+    let mut here = alone(&world);
+    let source = root.join("other").display().to_string();
+    here.tap_add("other", &source, None).unwrap();
+    install(&mut here, &["app", "stray"], InstallOptions::default()).unwrap();
+    let mut all = here.bundle_export().unwrap();
+    for package in &mut all.packages {
+        package.explicit = package.name == "app";
+    }
+    let only = |names: &[&str]| {
+        let mut bundle = all.clone();
+        bundle.packages.retain(|p| names.contains(&&*p.name));
+        bundle
+    };
+    let mut there = Ferro::open(Paths::at(root.join("there"))).unwrap();
+    there.set_config("homebrew.enabled", "false").unwrap();
+    rule(&mut there, APP_AND_NEEDS);
+    let list = |ferro: &Ferro| ferro.taps().unwrap().len();
+    let before = list(&there);
+    // Nothing else is in it: nothing can need it.
+    let error = there.bundle_taps_missing(&only(&["stray"])).unwrap_err();
+    assert!(error.to_string().starts_with("stray cannot be installed: "));
+    for bundle in [only(&["stray"]), all.clone()] {
+        for error in [
+            there.bundle_add_taps(&bundle).unwrap_err(),
+            there.bundle_sync(&bundle, false, &mut Silent).unwrap_err(),
+        ] {
+            let said = error.to_string();
+            assert!(said.starts_with("stray cannot be installed: "), "{said}");
+            assert_eq!(list(&there), before);
+            assert!(!there.registries.has("other"));
+        }
+    }
+    let good = only(&["app", "lib9"]);
+    let synced = there.bundle_sync(&good, false, &mut Silent).unwrap();
+    assert_eq!((synced.taps_added.len(), synced.installed.len()), (1, 2));
+}
+
 /// The last entry would say that it is only needed, and the first that it was asked for.
 #[test]
 fn a_bundle_names_a_package_once() {

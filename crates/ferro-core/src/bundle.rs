@@ -461,12 +461,47 @@ impl Ferro {
     }
 
     fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
-        // All that can be refused is, before any is added: they would stay.
+        // What can be refused before any is added is.
         for wanted in self.taps_to_add(bundle)? {
             self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
             synced.taps_added.push(wanted.name.clone());
         }
+        // The rest is known with their formulas: they do not stay for a bundle that is refused.
+        if !synced.taps_added.is_empty()
+            && let Err(refused @ Error::Policy { .. }) = self.plan_bundle(bundle)
+        {
+            for name in synced.taps_added.drain(..) {
+                if let Err(error) = self.tap_remove(&name, true) {
+                    tracing::warn!("registry {name} was added, and is still there: {error}");
+                }
+            }
+            return Err(refused);
+        }
         Ok(())
+    }
+
+    /// Whether a package of `bundle` may be there for another one of it, as far as their
+    /// formulas are here or in it.
+    fn may_need<'a>(&self, bundle: &'a Bundle) -> impl Fn(&str) -> bool + use<'a> {
+        let formula = |package: &BundlePackage| match &package.formula {
+            Some(text) => ferro_formula::parse(text, &package.name).ok(),
+            None => {
+                let mut all = self.registries.formulas();
+                let found = all.find(|(registry, formula)| {
+                    let found = &formula.package;
+                    *registry == package.registry
+                        && (&found.name, &found.version) == (&package.name, &package.version)
+                });
+                found.map(|(_, formula)| formula.clone())
+            }
+        };
+        let packages = bundle.packages.iter();
+        let all: Vec<(&str, Option<Formula>)> =
+            packages.map(|p| (p.name.as_str(), formula(p))).collect();
+        move |name| {
+            let mut others = all.iter().filter(|(other, _)| *other != name);
+            others.any(|(_, formula)| formula.as_ref().is_none_or(|f| plan::needs(f, name)))
+        }
     }
 
     /// The registries of `bundle` that are not here; an error when the policy refuses one of
@@ -515,6 +550,7 @@ impl Ferro {
                 ),
             });
         }
+        let may_need = self.may_need(bundle);
         for package in &bundle.packages {
             let (name, version) = (&package.name, &package.version);
             let there = self.db.installed(name)?;
@@ -523,8 +559,7 @@ impl Ferro {
                     registry: &package.registry,
                     name,
                     version,
-                    // Whether something needs it is known with the formulas (`plan_bundle`).
-                    needed: !package.explicit,
+                    needed: !package.explicit && may_need(name),
                     application: false,
                 })
             {
