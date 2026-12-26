@@ -816,11 +816,11 @@ impl World {
         );
         std::fs::write(world.home().join("config.toml"), config).unwrap();
 
-        // A manager of services: one runs once it was started, until it is disabled. Where
-        // `bare` is, it gives them no namespace.
+        // The managers of services, systemd's and launchd's: one runs once it was started,
+        // until it is stopped. Where `bare` is, systemd gives them no namespace.
         let bin = world.dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let script = r#"#!/bin/sh
+        let systemd = r#"#!/bin/sh
 at="$(dirname "$0")"
 units="$HOME/.config/systemd/user"
 for arg in "$@"; do case "$arg" in *.service) unit=$arg ;; esac; done
@@ -837,7 +837,15 @@ case "$2" in
     else echo ActiveState=inactive; fi ;;
 esac
 "#;
-        for name in ["systemctl", "launchctl"] {
+        let launchd = r#"#!/bin/sh
+at="$(dirname "$0")"
+case "$1 $2" in
+  "bootstrap "*) : > "$at/on-$(basename "$3" .plist)" ;;
+  "bootout "*) rm "$at/on-${2##*/}" ;;
+  "print gui/"*/*) [ -e "$at/on-${2##*/}" ] && echo "	state = running" ;;
+esac
+"#;
+        for (name, script) in [("systemctl", systemd), ("launchctl", launchd)] {
             let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
             std::fs::write(bin.join(name), script).unwrap();
             std::fs::set_permissions(bin.join(name), mode).unwrap();
@@ -1022,15 +1030,15 @@ fn every_command_that_installs_or_starts_something_asks_the_policy() {
 fn a_service_that_runs_already_goes_on_and_is_reported() {
     let world = World::whole();
     let runs = |unit: &str| {
-        world
-            .dir
-            .path()
-            .join("bin")
-            .join(format!("on-{unit}"))
-            .exists()
+        let on = format!("on-{unit}");
+        world.dir.path().join("bin").join(on).exists()
+    };
+    let daemon = match cfg!(target_os = "macos") {
+        true => "ferro.daemon",
+        false => "ferro-daemon.service",
     };
     world.whole_ok(&["services", "start", "daemon"]);
-    assert!(runs("ferro-daemon.service"));
+    assert!(runs(daemon));
     std::fs::write(world.policy(), "[services]\nallow = false\n").unwrap();
     let named = world.policy().display().to_string();
     let reported = |said: &str, name: &str| {
@@ -1042,13 +1050,13 @@ fn a_service_that_runs_already_goes_on_and_is_reported() {
     // An upgrade, then the version before.
     world.publish_service("daemon", "2.0.0");
     reported(&world.whole_ok(&["upgrade", "daemon"]), "daemon");
-    assert!(runs("ferro-daemon.service"));
+    assert!(runs(daemon));
     world.whole_ok(&["install", "daemon@1.0.0", "--side-by-side"]);
     reported(&world.whole_ok(&["switch", "daemon", "1.0.0"]), "daemon");
-    assert!(runs("ferro-daemon.service"));
+    assert!(runs(daemon));
     // As said. It is not to start again.
     world.whole_ok(&["services", "stop", "daemon"]);
-    assert!(!runs("ferro-daemon.service"));
+    assert!(!runs(daemon));
     let refused = text(&world.whole_ferro(&["services", "start", "daemon"]).stderr);
     assert!(refused.contains(&named), "{refused}");
     // Nothing is said of one that does not run.
