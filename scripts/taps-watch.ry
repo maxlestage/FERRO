@@ -1,0 +1,1014 @@
+# What can be read, without running any Ruby, of the version of the formulas and casks that
+# people install most from other taps than Homebrew's own. A second reader, written apart from
+# the one of FERRO (crates/ferro-brew/src/tapversion.rs) so that each finds the other's mistakes.
+#
+#   scripts/taps-watch.sh DIRECTORY                      everything below, in order
+#
+#   rythme scripts/taps-watch.ry fetch DIRECTORY [--top=100]
+#   rythme scripts/taps-watch.ry report DIRECTORY        what is readable, and which forms are not
+#   rythme scripts/taps-watch.ry compare DIRECTORY       with what FERRO read, in ferro.jsonl
+#
+# Nothing of a tap is run or installed. Only public files are asked for, one at a time.
+
+figures = "https://formulae.brew.sh/api/analytics"
+files = "https://raw.githubusercontent.com"
+
+# ---- Ruby cut into words -----------------------------------------------------------------
+
+single = "'(?:\\\\(?:.|\n)|[^'\\\\])*'"
+## Between `"`, with what is computed in it, and the texts of that.
+fn quoted_with(inner) = "\"(?:\\\\(?:.|\n)|#[\{](?:[^\{\}\"']|{single}|{inner}|[\{][^\{\}]*[\}])*[\}]|[^\"\\\\])*\""
+quoted = quoted_with(quoted_with("\"[^\"]*\""))
+backquoted = "`(?:\\\\.|[^`\\\\])*`"
+rounded = "[(][^()]*(?:[(][^()]*[)][^()]*)*[)]"
+curly = "[\{][^\{\}]*(?:[\{][^\{\}]*[\}][^\{\}]*)*[\}]"
+percent = "%(?:[qQwWiIr](?:\\[[^\\]]*\\]|{rounded}|{curly}|<[^>]*>|[|][^|]*[|])|{rounded}|\\[[^\\]]*\\])[a-z]*"
+# A `/` divides, or joins paths, unless what is before it calls for a value.
+regex_body = "/(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\n\\[])+/[a-z]*"
+regex_after_word = "\\b(?:when|if|unless|elsif|and|or|not|return|match[?]?|scan|gsub|sub|split|regex)[ ]+{regex_body}"
+regex_after_sign = "[(,=~|&!>:\\[\{][ ]*{regex_body}"
+heredoc = "<<(?:[~-](?:[A-Za-z_]\\w*|\"[^\"\n]+\"|'[^'\n]+')|[A-Z_]\\w*|\"[A-Z_]\\w*\"|'[A-Z_]\\w*')"
+name = "[A-Za-z_]\\w*"
+
+word_forms = [
+  "#[^\n]*"
+  # `?"` is a character, and `$'` a name.
+  "[?$][^\\w\\s]"
+  quoted
+  single
+  backquoted
+  percent
+  regex_after_word
+  regex_after_sign
+  heredoc
+  "\n\\s*&?[.]{name}[?!]?"
+  "&?[.]{name}[?!]?"
+  "{name}(?:::{name})+[?!]?"
+  "::"
+  ":(?:{quoted}|{name}[?!]?)"
+  "{name}[?!]?:"
+  "[@$]*{name}[?!]?"
+  "[0-9]\\w*(?:[.][0-9]\\w*)*"
+  "&&|[|][|]|==|!=|=~|=>|<=|>=|<<|[*][*]"
+  "\\\\\n"
+  "\n"
+  "\\S"
+]
+
+any_word = join(word_forms "|")
+
+fn words_of(text) = find_all(text any_word)
+
+## The words that end the here-documents opened on a line, in order.
+fn opened(line)
+  marks = filter(words_of(line) fn(w) = len(w) > 2 and starts_with(w "<<"))
+  map(marks fn(w) = replace_all(w "^<<[~-]?|[\"']" ""))
+end
+
+## The text without the here-documents, the `=begin` comments and what follows `__END__`:
+## as many lines, some of them empty.
+fn without_documents(text)
+  kept = []
+  waiting = []
+  comment = false
+  over = false
+  for line in lines(text) do
+    if over or comment or waiting != [] then
+      kept = push(kept "")
+      if comment and starts_with(line "=end") then comment = false
+      if waiting != [] and trim(line) == waiting[0] then waiting = drop(waiting 1)
+    else if starts_with(line "=begin") then
+      kept = push(kept "")
+      comment = true
+    else if trim_end(line) == "__END__" then
+      over = true
+    else
+      kept = push(kept line)
+      if contains(line "<<") then waiting = opened(line)
+    end
+  end
+  if comment or waiting != [] then
+    Err(trouble("text that never ends" len(kept) ""))
+  else
+    Ok(join(kept "\n"))
+  end
+end
+
+fn trouble(form line text) = {form line text}
+
+## A regex literal with the sign or the word before it, as two words.
+fn parted(w) = match captures(w "^(\\S|[a-z]+[?]?) */.")
+  Some([_ before]) if len(w) > 2 and not contains(["#" "\"" "'" "`" "%" "/"] w[0]) -> [
+    before
+    trim_start(drop(w len(before)))
+  ]
+  _ -> [w]
+end
+
+joining = ["," "&&" "||" "+" "=" "." "and" "or" "not" "=>" "=="]
+
+## The statements: {line words}. A line break ends one, outside of brackets and after a word
+## that does not ask for more.
+fn statements(text)
+  done = []
+  words = []
+  line = 1
+  first = 1
+  depth = 0
+  for w in flat_map(words_of(text) parted) do
+    if contains(["\"" "'" "`"] w) then return Err(trouble("text that never ends" line w))
+    ends = w == "\n" or w == ";"
+    if ends and depth == 0 and words != [] and not contains(joining words[-1]) then
+      done = push(done {line: first words})
+      words = []
+    else if not ends and w[0] != "#" and w != "\\\n" then
+      if words == [] then first = line + occurrences(slice(w 0 1) "\n")
+      words = push(words trim_start(w))
+      if contains(["(" "[" "\{"] w) then depth += 1
+      if contains([")" "]" "\}"] w) then depth = max(0 depth - 1)
+    end
+    line += occurrences(w "\n")
+  end
+  if depth > 0 then
+    Err(trouble("text that never ends" first join(words " ")))
+  else
+    Ok(if words == [] then done else push(done {line: first words}))
+  end
+end
+
+# ---- The blocks --------------------------------------------------------------------------
+
+openers = ["class" "module" "if" "unless" "case" "while" "until" "for" "begin"]
+# Those that are also written in the middle of a statement, where a value is waited for.
+valued = ["if" "unless" "case" "while" "until" "for" "begin"]
+loops = ["while" "until" "for"]
+separators = ["else" "elsif" "when" "in" "rescue" "ensure"]
+
+before_value = [
+  "="
+  "("
+  "["
+  "\{"
+  ","
+  "|"
+  "||"
+  "&&"
+  "<<"
+  "=>"
+  "then"
+  "do"
+  "else"
+  "!"
+]
+
+## How many blocks the words of a statement open. `x if y` opens none.
+fn opened_by(words)
+  opens = 0
+  # `while x do` opens one block, not two.
+  loop_do = false
+  for [i w] in enumerate(words) do
+    if w == "do" and loop_do then
+      loop_do = false
+    else if w == "do" or w == "def" and not short_method(drop(words i)) then
+      opens += 1
+    else if i == 0 and contains(openers w) or i > 0 and contains(valued w) and contains(before_value words[i - 1]) then
+      opens += 1
+      loop_do = contains(loops w)
+    end
+  end
+  opens
+end
+
+## `def name = value` has no `end`; `def name=(value)` has one.
+fn short_method(words)
+  after = drop_while(drop(words 2) fn(w) = starts_with(w "."))
+  after = if first(after) == Some("(") then drop(drop_while(after fn(w) = w != ")") 1) else after
+  first(after) == Some("=") and get(after 1) != Some("(")
+end
+
+## The nested blocks of the statements. A block is {line words parts}, each part {words body}:
+## there are several around an `else`. What opens no block has no part.
+fn blocks(items)
+  stack = [block({line: 1 words: []})]
+  for item in items do
+    words = item.words
+    opens = opened_by(words)
+    closes = count(words fn(w) = w == "end")
+    if words[0] == "end" then
+      closes -= 1
+      if len(stack) < 2 then return Err(trouble("an end too many" item.line join(words " ")))
+      stack = closed(stack)
+    end
+    if contains(separators words[0]) and opens == closes then
+      top = stack[-1]
+      stack = set_at(stack (len(stack) - 1) {..top parts: push(top.parts {words body: []})})
+    else if opens > closes then
+      stack = push(stack block(item))
+      # Two blocks opened by one statement: only the outer one has a name.
+      for _ in 2..(opens - closes) do stack = push(stack block({line: item.line words: ["do"]}))
+    else
+      if words[0] != "end" then stack = held(stack {line: item.line words parts: []})
+      if closes - opens >= len(stack) then
+        return Err(trouble("an end too many" item.line join(words " ")))
+      end
+      for _ in 1..(closes - opens) do stack = closed(stack)
+    end
+  end
+  if len(stack) == 1 then
+    Ok(stack[0].parts[0].body)
+  else
+    Err(trouble("a block that never ends" stack[-1].line join(stack[-1].words " ")))
+  end
+end
+
+fn block(item) = {line: item.line words: item.words parts: [{words: item.words body: []}]}
+
+## The stack with one more thing in its last block.
+fn held(stack item)
+  top = stack[-1]
+  part = top.parts[-1]
+  parts = set_at(top.parts (len(top.parts) - 1) {..part body: push(part.body item)})
+  set_at(stack (len(stack) - 1) {..top parts})
+end
+
+fn closed(stack) = held(take(stack (len(stack) - 1)) stack[-1])
+
+# ---- What a formula or a cask says of its version ------------------------------------------
+
+## The systems a file is read for. The version counts when it is the same for all of them.
+systems = [
+  {os: "macos" cpu: "arm"}
+  {os: "macos" cpu: "intel"}
+  {os: "linux" cpu: "arm"}
+  {os: "linux" cpu: "intel"}
+]
+
+nothing = {version: None address: None revision: 0 version_scheme: 0 auto_updates: false}
+
+told = ["version" "url" "revision" "version_scheme" "auto_updates"]
+
+# What these blocks hold is about something else: a source, a test, the development version.
+elsewhere = [
+  "bottle"
+  "caveats"
+  "class"
+  "devel"
+  "fails_with"
+  "go_resource"
+  "head"
+  "livecheck"
+  "module"
+  "patch"
+  "plist"
+  "postflight"
+  "post_install"
+  "pour_bottle?"
+  "preflight"
+  "resource"
+  "service"
+  "test"
+  "uninstall"
+  "uninstall_postflight"
+  "uninstall_preflight"
+  "zap"
+]
+
+## What a file says: {kind name version revision version_scheme auto_updates}, or why its
+## version is not known: {form line text}.
+fn read_file_of_tap(text)
+  text = replace_all(text "\r\n?" "\n")
+  items = blocks(statements(without_documents(text)?)?)?
+  match filter(items top?)
+    [one] -> told_by(one)
+    [] -> Err(trouble("neither a formula nor a cask" 1 ""))
+    [_ two .._] -> trouble_of("more than one formula or cask" two)
+  end
+end
+
+fn top?(item) = match item.words
+  ["cask" word "do"] -> is_some(literal(word))
+  ["class" _ "<" "Formula"] -> true
+  _ -> false
+end
+
+fn told_by(item)
+  kind = if item.words[0] == "cask" then "cask" else "formula"
+  states = []
+  for system in systems do states = states + walk(item.parts[0].body system [nothing])?
+  answers = unique(flatten(all_ok(states.map(answer))?))
+  match answers
+    [] -> trouble_of("no version" item)
+    [one] if usable?(one.version) or kind == "cask" and one.version == "latest" -> do
+      auto_updates = any(states fn(state) = state.auto_updates)
+      Ok({kind name: unwrap_or(literal(item.words[1]) item.words[1]) ..one auto_updates})
+    end
+    [_] -> trouble_of("an unusual version" item)
+    _ -> trouble_of("not the same for every system" item)
+  end
+end
+
+fn usable?(version) = matches(version "[A-Za-z0-9][A-Za-z0-9.,:_+~-]\{0,99\}") and is_some(find_first(version "[0-9]"))
+
+## What is known once a file was read for one system: nothing, when it says nothing for it.
+fn answer(state)
+  version = match [state.version state.address]
+    [Some(version) _] -> version
+    [None Some(address)] -> address_version(address)?
+    [None None] -> return Ok([])
+  end
+  Ok([{version revision: state.revision version_scheme: state.version_scheme}])
+end
+
+fn trouble_of(form item) = Err(trouble(form item.line join(item.words " ")))
+
+## What can be known after some statements. There are several states when a condition is about
+## something else than the system: it may be true or not, and all of them count.
+fn walk(items system states)
+  for item in items do
+    states = step(item system states)?
+    if len(states) > 32 then return trouble_of("too many conditions" item)
+  end
+  Ok(states)
+end
+
+fn step(item system states)
+  word = item.words[0]
+  sometimes = find_index(item.words fn(w) = w == "if" or w == "unless")
+  if item.parts == [] and contains(told word) and is_some(sometimes) then
+    # `version "1" if x` is read as a block would be.
+    i = unwrap(sometimes)
+    branches([{words: drop(item.words i) body: [{..item words: take(item.words i)}]}] system states)
+  else if item.parts == [] then
+    Ok(unique(all_ok(states.map(fn(state) = say(state item)))?))
+  else if aside?(item) then
+    Ok(states)
+  else if word == "stable" then
+    walk(item.parts[0].body system states)
+  else if starts_with(word "on_") or word == "language" then
+    branches([{words: item.words body: item.parts[0].body}] system states)
+  else if contains(["if" "unless" "case"] word) then
+    branches(item.parts system states)
+  else
+    # A loop, or what nobody knows here. It may be read, or not, and more than once.
+    match unique(spoken([item]))
+      [] -> Ok(states)
+      ["url"] -> Ok(states.map(fn(state) = {..state address: Some({url: None tag: None item})}))
+      _ -> trouble_of("a block that is not followed" item)
+    end
+  end
+end
+
+fn aside?(item)
+  word = item.words[0]
+  contains(elsewhere word) or ends_with(word "_steps") or contains(item.words "def")
+end
+
+## The words that say something of the version, somewhere in these statements.
+fn spoken(items) = flat_map(items fn(item) = do
+  word = item.words[0]
+  own = if contains(told word) and get(item.words 1) != Some("do") then [word] else []
+  inside = flat_map(item.parts fn(part) = spoken(part.body))
+  if aside?(item) then [] else own + hidden_in(item) + inside
+end)
+
+## Those in the middle of a statement: `on_macos { version "1" }`.
+fn hidden_in(item)
+  if item.parts != [] or aside?(item) then return []
+  pairs = windows(item.words 2)
+  starts = ["\{" "do" "then" "|"]
+  filter_map(pairs fn([a b]) = if contains(starts a) and contains(told b) then Some(b) else None)
+end
+
+## Goes through the branches of an `if`, a `case` or an `on_…`, until one that is read for sure.
+fn branches(parts system states)
+  if parts == [] then return Ok(states)
+  part = parts[0]
+  match condition(part.words system)
+    Some(true) -> walk(part.body system states)
+    Some(false) -> branches(drop(parts 1) system states)
+    None -> do
+      yes = walk(part.body system states)?
+      Ok(unique(yes + branches(drop(parts 1) system states)?))
+    end
+  end
+end
+
+## Is a branch for this system? None when that depends on something else.
+fn condition(words system) = match words[0]
+  "else" -> Some(true)
+  "case" -> Some(false)
+  "if" | "elsif" -> whole(drop(words 1) system)
+  "unless" -> opposite(whole(drop(words 1) system))
+  "on_macos" | "on_linux" -> Some(words[0] == "on_" + system.os)
+  "on_arm" | "on_intel" -> Some(words[0] == "on_" + system.cpu)
+  "on_system" if system.os == "linux" -> Some(contains(words ":linux"))
+  "on_system" -> if contains(words "macos:") then None else Some(contains(words ":macos"))
+  "language" | "when" -> None
+  # A release of macOS: `on_ventura :or_newer`.
+  _ -> if system.os == "macos" then None else Some(false)
+end
+
+fn opposite(answer) = match answer
+  Some(x) -> Some(not x)
+  None -> None
+end
+
+## What a condition is worth: `and` or `or` between facts, not both.
+fn whole(words system)
+  words = filter(words fn(w) = w != "then")
+  text = join(map(words fn(w) = if w == "and" then "&&" else if w == "or" then "||" else w) "")
+  either = contains(text "||")
+  if contains(text "(") or either and contains(text "&&") then return None
+  facts = split(text if either then "||" else "&&").map(fn(one) = fact(one system))
+  # `true` is enough for `or`, `false` for `and`.
+  if contains(facts Some(either)) then Some(either) else if contains(facts None) then None else Some(not either)
+end
+
+fn fact(one system) = match one
+  "OS.mac?" | "!OS.linux?" -> Some(system.os == "macos")
+  "OS.linux?" | "!OS.mac?" -> Some(system.os == "linux")
+  "Hardware::CPU.arm?" | "!Hardware::CPU.intel?" -> Some(system.cpu == "arm")
+  "Hardware::CPU.intel?" | "!Hardware::CPU.arm?" -> Some(system.cpu == "intel")
+  _ -> None
+end
+
+# ---- The statements ----------------------------------------------------------------------
+
+## The state once a statement was read.
+fn say(state item)
+  if hidden_in(item) != [] then return trouble_of("a block that is not followed" item)
+  match without_brackets(item.words)
+    ["version" ":latest"] -> Ok({..state version: Some("latest")})
+    ["version" word] -> match literal(word)
+      Some(version) -> Ok({..state version: Some(version)})
+      _ -> trouble_of("a computed version" item)
+    end
+    ["version" .._] -> trouble_of("a computed version" item)
+    ["url" word ..more] -> do
+      address = {url: literal(word) tag: tag_of(more) item}
+      plain = more == [] or more[0] == ","
+      Ok({..state address: Some(if plain then address else {..address url: None})})
+    end
+    ["revision" n] if is_digit(n) -> Ok({..state revision: int(n)})
+    ["version_scheme" n] if is_digit(n) -> Ok({..state version_scheme: int(n)})
+    ["revision" .._] | ["version_scheme" .._] -> trouble_of("a computed revision" item)
+    ["auto_updates" "true"] -> Ok({..state auto_updates: true})
+    _ -> Ok(state)
+  end
+end
+
+fn without_brackets(words) = match words
+  [word "(" ..inside] if last(inside) == Some(")") -> [word ..take(inside (len(inside) - 1))]
+  _ -> words
+end
+
+## A text that is written as it is, with nothing to compute in it.
+fn literal(word) = match captures(word "^(?:\"([^\"\\\\]*)\"|'([^'\\\\]*)')$")
+  Some([_ _ inside]) if starts_with(word "'") -> Some(inside)
+  Some([_ inside _]) if not contains(inside "#\{") -> Some(inside)
+  _ -> None
+end
+
+## The tag of an address: None without one, Some(None) when it is computed.
+fn tag_of(words)
+  match index_of(words "tag:")
+    # As it was written before: `:tag => "1.2"`.
+    None -> match index_of(words ":tag")
+      Some(i) -> tag_of(["tag:" ..drop(words (i + 2))])
+      None -> None
+    end
+    Some(i) -> match drop(words (i + 1))
+      [word] -> Some(literal(word))
+      [word "," .._] -> Some(literal(word))
+      _ -> Some(None)
+    end
+  end
+end
+
+# What may follow a version in the name of a file and is not a part of it: a system, a
+# processor, a kind of file.
+systems_named = "linux|darwin|mac|osx|apple|win|unknown|musl|gnu|amd64|x86|x64|64bit|i[36]86|386|arm|aarch64|universal"
+kinds_named = "src|source|orig|dist|bin|all|any|noarch|full|release|static|standalone|cli"
+aside = "(?:{systems_named}|{kinds_named}).*"
+archives = "[.](?:tar[.](?:gz|xz|bz2|zst|lz)|tgz|txz|tbz2?|zip|gz|xz|bz2|zst|7z|jar|dmg|pkg|deb|rpm|exe|tar)$"
+
+number = "([0-9]+(?:[.][0-9]+)+)"
+
+# Where Homebrew looks first, in this order.
+usual_places = [
+  "^https?://github[.]com/.*/releases/download/(?:[vVr]|[vr]_)?{number}/[^/]+$"
+  "^https?://github[.]com/.*/archive/(?:refs/tags/)?[^0-9/]*{number}{archives}"
+  "/[^0-9/.-][^/.-]*(?:[.-][^0-9/.-][^/.-]*)*-{number}{archives}"
+]
+
+## The version that Homebrew finds in a tag or an address, where there is one way to read it:
+## what it would make of anything else is not known here.
+fn address_version({url tag item}) = match [url tag]
+  [_ Some(Some(name))] -> match captures(name "(?:^|/)[^0-9/]*{number}$")
+    Some([_ version]) -> Ok(version)
+    _ -> trouble_of("an unusual tag" item)
+  end
+  [Some(url) None] -> version_in(url item)
+  _ -> trouble_of("a computed address" item)
+end
+
+fn version_in(url item)
+  # A date, and what looks like a release of Erlang, have rules of their own.
+  if is_some(find_first(url "[?#% ]|[-_][rR][0-9]|[0-9]\{4\}-[0-9]\{2\}")) then
+    return trouble_of("an unusual address" item)
+  end
+  match filter_map(usual_places fn(place) = captures(url place))
+    [[_ version] .._] -> Ok(version)
+    _ -> only_version(replace_all(url "^[a-z+]+://[^/]*/" "") item)
+  end
+end
+
+## The version that is in a path, when there is no other one.
+fn only_version(path item)
+  found = []
+  for segment in split(path "/") do
+    pieces = split_by(replace_all(segment archives "") "[-_@]")
+    for [i piece] in enumerate(pieces) do
+      match captures(piece "^[vV]?{number}[.]?(.*)$")
+        Some([_ version after]) -> do
+          next = if after == "" then unwrap_or(get(pieces (i + 1)) "") else after
+          if next != "" and not matches(lower(next) aside) then
+            return trouble_of("an unusual version in the address" item)
+          end
+          found = push(found version)
+        end
+        _ -> ()
+      end
+    end
+  end
+  match unique(found)
+    [version] -> Ok(version)
+    [] -> trouble_of("no version in the address" item)
+    _ -> trouble_of("several versions in the address" item)
+  end
+end
+
+# ---- The figures and the files -----------------------------------------------------------
+
+kinds = ["formula" "cask"]
+
+## The most installed of other taps than Homebrew's own: {kind name installs}, and what there
+## is of them in all. Homebrew counts `--HEAD` and other options apart.
+fn wanted(kind data top)
+  counts = dict([])
+  for item in data.items do
+    known = first(split(get(item kind) |> unwrap_or("") " "))
+    path = unwrap_or(known "")
+    if matches(path "(?:\\w[\\w.-]*/)\{2\}\\w[\\w.@+-]*") and not starts_with(path "homebrew/") then
+      installs = int(replace(text(item.count) "," ""))
+      counts = put(counts path (unwrap_or(get(counts path) 0) + installs))
+    end
+  end
+  rows = entries(counts).map(fn([name installs]) = {kind name installs})
+  {rows: take(sort_by_desc(rows fn(row) = row.installs) top) total: sum(values(counts)) names: len(counts)}
+end
+
+## Where Homebrew looks for a formula or a cask in the repository of its tap.
+fn places({kind name})
+  [user tap short] = split(name "/")
+  letter = short[0]
+  folders = if kind == "cask" then
+    ["Casks/" "Casks/{letter}/"]
+  else
+    ["Formula/" "Formula/{letter}/" "HomebrewFormula/" ""]
+  end
+  map(folders fn(folder) = "{files}/{user}/homebrew-{tap}/HEAD/{folder}{short}.rb")
+end
+
+## Asks for a file, once more when nobody answered: Ok(text) or Err(why).
+fn asked(url) = asked_times(url 2)
+
+fn asked_times(url times)
+  sleep(0.5)
+  # Says nothing of who asks.
+  match http_get(url {"user-agent": "taps-watch"})
+    Ok(answer) -> Ok(answer)
+    Err(why) if starts_with(why "the server answered 404:") -> Err("not found")
+    Err(_) if times > 1 -> do
+      sleep(5)
+      asked_times(url (times - 1))
+    end
+    Err(_) -> Err("no answer")
+  end
+end
+
+## The file of a formula or a cask, at the first place that has it.
+fn found(row)
+  for place in places(row) do
+    answer = asked(place)
+    if answer != Err("not found") then return answer
+  end
+  Err("not found")
+end
+
+fn saved(folder path content)
+  parts = split(path "/")
+  create_folder(join_path([folder ..take(parts (len(parts) - 1))]))?
+  write_file("{folder}/{path}" content)
+end
+
+fn fetch(folder top)
+  list = []
+  totals = []
+  for kind in kinds do
+    page = if kind == "cask" then "cask-install" else "install-on-request"
+    data = asked("{figures}/{page}/90d.json").map_err(fn(why) = "the figures of Homebrew: {why}")?
+    known = parse_json(data)?
+    {rows total names} = wanted(kind known top)
+    totals = push(totals {kind total names until: known.end_date})
+    for row in rows do
+      file = "{kind}/{row.name}.rb"
+      match found(row)
+        Ok(content) -> do
+          saved(folder file content)?
+          list = push(list {..row file missing: ""})
+        end
+        Err(why) -> list = push(list {..row file: "" missing: why})
+      end
+    end
+  end
+  saved(folder "list.json" to_json({totals list} 1))
+end
+
+# ---- The report --------------------------------------------------------------------------
+
+## What this reader says of a file, in the form of FERRO's: one JSON a line.
+fn line_of(folder file)
+  text = unwrap(read_file("{folder}/{file}"))
+  {file ..match read_file_of_tap(text)
+    Ok(read) -> read
+    Err(why) -> {unknown: why.form line: why.line text: slice(why.text 0 100)}
+  end}
+end
+
+fn share(part whole) = if whole == 0 then "-" else "{format(100 * part / whole ".1f")} %"
+
+fn installs(rows) = sum(rows fn(row) = row.installs)
+
+fn many(n thing) = "{format_number(n)} {thing}{if n == 1 then "" else "s"}"
+
+## What is said of one kind: how much is readable, and each form that is not, by weight.
+fn told_of({kind total names until} rows said)
+  asked = installs(rows)
+  there = filter(rows fn(row) = row.file != "")
+  read = filter(there fn(row) = not contains(said[row.file] "unknown"))
+  others = filter(rows fn(row) = not contains(read row))
+  reason = fn(row) = if row.file == "" then row.missing else said[row.file].unknown
+  forms = entries(group_by(others reason)).sort_by_desc(fn([_ some]) = installs(some))
+  details = flat_map(forms fn([form some])
+    head = "  {form}: {many(len(some) kind)}, {share(installs(some) asked)} of their installs"
+    [head ..map(some fn(row) = "    {row.name}{place(row said)}")]
+  end)
+  [
+    "The {many(len(rows) kind)} most installed of other taps, up to {until}: {format_number(asked)} installs, {share(asked total)} of those of the {format_number(names)} there are."
+    "Files found: {len(there)}, {share(installs(there) asked)} of these installs."
+    "Version read: {len(read)}, {share(installs(read) asked)} of these installs, {share(installs(read) installs(there))} of those of the files found."
+    ..details
+  ]
+end
+
+fn place(row said)
+  why = unwrap_or(get(said row.file) {})
+  if get(why "text") |> unwrap_or("") == "" then "" else ", line {why.line}: {why.text}"
+end
+
+fn report(folder)
+  {totals list} = parse_json(read_file("{folder}/list.json")?)?
+  files = map(filter(list fn(row) = row.file != "") fn(row) = row.file)
+  if files == [] then return Err("no file was found: there is nothing to read")
+  said = map(files fn(file) = line_of(folder file))
+  write_file("{folder}/rythme.jsonl" join(map(said to_json) "\n") + "\n")?
+  write_file("{folder}/files.txt" join(files "\n") + "\n")?
+  by_file = dict(map(said fn(one) = [one.file one]))
+  for one in totals do
+    rows = filter(list fn(row) = row.kind == one.kind)
+    for line in told_of(one rows by_file) do print(line)
+    print("")
+  end
+  Ok(())
+end
+
+# ---- The comparison ----------------------------------------------------------------------
+
+read_fields = ["kind" "name" "version" "revision" "version_scheme" "auto_updates"]
+
+## What a reader said of each file, by file.
+fn readings(jsonl)
+  rows = all_ok(filter(lines(jsonl) fn(line) = trim(line) != "").map(parse_json))?
+  Ok(dict(map(rows fn(row) = [unwrap_or(get(row "file") "") row])))
+end
+
+## One line for each file of which the two readers do not say the same. Why a version is not
+## known may be said in other words.
+fn differences(ours theirs)
+  both = values(set(keys(ours) + keys(theirs)))
+  filter_map(both fn(file) = do
+    [here there] = [verdict(get(ours file)) verdict(get(theirs file))]
+    if here[0] == there[0] then None else Some("{file}: this reader says {here[1]}, FERRO says {there[1]}")
+  end)
+end
+
+## What is compared, and how it is told.
+fn verdict(said) = match said
+  None -> [None "nothing"]
+  Some(row) if contains(row "unknown") -> ["unknown" "unknown ({row.unknown})"]
+  Some(row) -> do
+    read = map(read_fields fn(field) = get(row field))
+    pairs = filter_map(read_fields fn(field) = get(row field) |> and_then(fn(x) = Some("{field} {x}")))
+    [read join(pairs ", ")]
+  end
+end
+
+fn compare(folder)
+  ours = readings(read_file("{folder}/rythme.jsonl")?)?
+  theirs = readings(read_file("{folder}/ferro.jsonl")?)?
+  apart = differences(ours theirs)
+  for one in apart do print(one)
+  if ours == dict([]) then return Err("nothing was read: there is nothing to compare")
+  if apart != [] then return Err("the two readers do not agree on {many(len(apart) "file")} of {len(ours)}")
+  print("The two readers say the same of {many(len(ours) "file")}.")
+  Ok(())
+end
+
+fn main()
+  known = unwrap_or(options(args()) {args: []})
+  top = parse_int(text(unwrap_or(get(known "top") "100")))
+  done = match [known.args top]
+    [["fetch" folder] Ok(n)] -> fetch(folder n)
+    [["report" folder] _] -> report(folder)
+    [["compare" folder] _] -> compare(folder)
+    _ -> Err("fetch, report or compare, then a directory")
+  end
+  match done
+    Ok(_) -> ()
+    Err(why) -> do
+      print_error("taps-watch: {why}")
+      exit(1)
+    end
+  end
+end
+
+# ---- Tests -------------------------------------------------------------------------------
+
+## A formula of ours around some lines.
+fn formula_of(body) = "class Tool < Formula\n  desc \"A tool\"\n{body}\nend\n"
+
+fn cask_of(body) = "cask \"viewer\" do\n{body}\nend\n"
+
+## Its version, or why there is none.
+fn version_of(text) = match read_file_of_tap(text)
+  Ok(read) -> read.version
+  Err(why) -> "? {why.form}, line {why.line}"
+end
+
+fn url_of(address) = version_of(formula_of("  url \"{address}\""))
+
+test "a formula says its version, its revision and its scheme"
+  body = "  url \"https://example.org/x.tar.gz\"\n  version \"1.2.3\"\n  revision 2\n  version_scheme 1"
+  read = unwrap(read_file_of_tap(formula_of(body)))
+  assert_eq([read.kind read.name read.version] ["formula" "Tool" "1.2.3"])
+  assert_eq([read.revision read.version_scheme read.auto_updates] [2 1 false])
+end
+
+test "a cask says its version, and whether it updates itself"
+  read = unwrap(read_file_of_tap(cask_of("  version \"1.2,34\"\n  auto_updates true")))
+  assert_eq([read.kind read.name read.version] ["cask" "viewer" "1.2,34"])
+  assert(read.auto_updates)
+  assert_eq(version_of(cask_of("  version :latest\n  sha256 :no_check")) "latest")
+end
+
+test "the version is found in an address, when there is one way to read it"
+  release = fn(rest) = url_of("https://github.com/acme/tool/releases/download/{rest}")
+  source = fn(rest) = url_of("https://github.com/acme/tool/archive/{rest}")
+  # The tag of a release and the one of an archive come first, then the end of a name.
+  for file in ["tool-darwin-arm64.zip" "tool_1.2.3_linux_amd64.tar.gz" "tool-1.2.4.zip" "tool-macos-11.0.zip"] do
+    assert_eq(release("v1.2.3/{file}") "1.2.3")
+  end
+  for tag in ["1.2.3" "v1.2.3" "v.1.2.3" "refs/tags/cli-1.2.3"] do assert_eq(source("{tag}.tar.gz") "1.2.3")
+  assert_eq(url_of("https://example.org/1.2/tool-1.2.3.tar.xz") "1.2.3")
+  # Elsewhere, the only one.
+  for place in ["tool/1.2.3/tool-linux-x64.zip" "@acme/tool/-/tool-cli-1.2.3.tgz" "tool-1.2.3.src.tar.xz" "tool_1.2.3_darwin_arm64.zip" "1.2.3/tool-1.2.3.linux-x64.tgz"] do
+    assert_eq(url_of("https://example.org/{place}") "1.2.3")
+  end
+  assert_eq(release("cli-1.2.3/cli-1.2.3.src.tar.xz") "1.2.3")
+  assert_eq(release("cli-1.2.3/cli-1.2.4.src.tar.xz") "? several versions in the address, line 3")
+  assert_eq(url_of("https://1.2.3.example.org/tool.tar.gz") "? no version in the address, line 3")
+  for tag in ["v1.2.3-rc.1" "v1.2.3rc1" "v1.2.3-4" "1.2.3.beta2" "v1.2.3-acme5"] do
+    assert_eq(source("refs/tags/{tag}.tar.gz") "? an unusual version in the address, line 3")
+  end
+  for odd in ["tool-2026-12-24.zip" "tool-r12-1.2.zip" "get?file=tool-1.2.zip" "cli%2F1.2/tool.zip"] do
+    assert_eq(url_of("https://example.org/{odd}") "? an unusual address, line 3")
+  end
+end
+
+test "a tag says the version"
+  git = "  url \"https://github.com/acme/tool.git\""
+  assert_eq(version_of(formula_of("{git},\n      tag:      \"v2.0.1\",\n      revision: \"abc\"")) "2.0.1")
+  assert_eq(version_of(formula_of("{git}, :tag => \"2.0.1\", :revision => \"abc\"")) "2.0.1")
+  assert_eq(version_of(formula_of("{git}, tag: \"v2.0.1-rc1\"")) "? an unusual tag, line 3")
+  assert_eq(version_of(formula_of("{git}, tag: TAG")) "? a computed address, line 3")
+  assert_eq(version_of(formula_of("{git}, branch: \"main\"")) "? no version in the address, line 3")
+end
+
+test "what is computed is not guessed"
+  for line in ["version VERSION" "version \"1.\#\{minor\}\"" "version \"1.2\".tr(\".\" \"_\")" "version = \"1.2\""] do
+    assert_eq(version_of(formula_of("  {line}")) "? a computed version, line 3")
+  end
+  assert_eq(version_of(formula_of("  url \"https://example.org/\#\{x\}/tool-1.2.tgz\"")) "? a computed address, line 3")
+  assert_eq(version_of(formula_of("  url BASE + \"/tool-1.2.tgz\"")) "? a computed address, line 3")
+  assert_eq(version_of(formula_of("  version \"1 2\"")) "? an unusual version, line 1")
+  assert_eq(version_of(formula_of("  version :latest")) "? an unusual version, line 1")
+  assert_eq(version_of(formula_of("  version \"1.2\"\n  revision Time.now.day")) "? a computed revision, line 4")
+  assert_eq(version_of(formula_of("  url \"https://example.org/\#\{version\}.tgz\"\n  version '1.2'")) "1.2")
+end
+
+test "a version of something else is not the one of the package"
+  body = "  url \"https://example.org/tool-1.2.tgz\"
+  head \"https://example.org/tool.git\", branch: \"main\"
+  livecheck do
+    url \"https://example.org/tool-9.9.tgz\"
+    regex(/href=.*?[\"']tool[._-]v?(\\d+(?:\\.\\d+)+)\\.t/i)
+  end
+  head do
+    url \"https://example.org/tool-8.8.tgz\"
+  end
+  resource \"part\" do
+    url \"https://example.org/part-7.7.tgz\"
+    version \"7.7\"
+  end
+  def install
+    if build.head?
+      version \"6.6\"
+    end
+    bin.install Dir[\"*\"].first => \"tool\" unless OS.mac?
+    x = if a / b then 1 else 2 end
+    y = while false do end
+    (bin/\"run\").write <<~EOS
+      end
+      it's \"open
+      version \"5.5\"
+    EOS
+  end
+  def short = \"end\"
+  test do
+    system bin/\"tool\", \"version\"
+  end"
+  assert_eq(version_of(formula_of(body)) "1.2")
+  assert_eq(version_of("=begin\nversion \"9\"\n=end\n# don't\n" + formula_of(body) + "__END__\n\"") "1.2")
+  assert_eq(version_of(replace_all(formula_of(body) "\n" "\r\n")) "1.2")
+end
+
+test "a version counts when it is the same for every system"
+  tool = fn(os file) = "  on_{os} do\n    url \"https://example.org/{file}\"\n  end\n"
+  assert_eq(version_of(formula_of(tool("macos" "m-1.2.zip") + tool("linux" "l-1.2.zip"))) "1.2")
+  other = formula_of(tool("macos" "m-1.2.zip") + tool("linux" "l-1.3.zip"))
+  assert_eq(version_of(other) "? not the same for every system, line 1")
+  assert_eq(version_of(formula_of(tool("macos" "m-1.2.zip"))) "1.2")
+  assert_eq(version_of(formula_of("  version \"3.4\"\n" + tool("macos" "m-1.2.zip"))) "3.4")
+  choice = fn(linux) = formula_of("  if OS.mac? && Hardware::CPU.arm?\n    version \"1\"\n  elsif OS.mac?\n    version \"1\"\n  else\n    version \"{linux}\"\n  end")
+  assert_eq(version_of(choice("1")) "1")
+  assert_eq(version_of(choice("2")) "? not the same for every system, line 1")
+  revised = "  version \"1\"\n  on_linux do\n    revision 1\n  end"
+  assert_eq(version_of(formula_of(revised)) "? not the same for every system, line 1")
+end
+
+test "an older macOS with a version of its own makes it unknown"
+  old = fn(new) = cask_of("  on_big_sur :or_older do\n    version \"1.0\"\n  end\n  on_monterey :or_newer do\n    version \"{new}\"\n  end")
+  assert_eq(version_of(old("2.0")) "? not the same for every system, line 1")
+  assert_eq(version_of(old("1.0")) "1.0")
+end
+
+test "an unusual form that speaks of the version is refused, with its line"
+  strange = "  [\"1.2\"].each do |v|\n    version v\n  end"
+  assert_eq(version_of(formula_of(strange)) "? a block that is not followed, line 3")
+  assert_eq(version_of(formula_of("  on_macos \{ version \"1.2\" \}")) "? a block that is not followed, line 3")
+end
+
+test "a condition that is not followed may be true or not"
+  asked = fn(other) = formula_of("  if ENV[\"OLD\"]\n    version \"1\"\n  else\n    version \"{other}\"\n  end")
+  assert_eq(version_of(asked("1")) "1")
+  assert_eq(version_of(asked("2")) "? not the same for every system, line 1")
+  after = fn(line) = version_of(formula_of("  version \"1\"\n  {line}"))
+  assert_eq(map(["version \"1\" if x" "revision 1 if x && !y"] after) ["1" "? not the same for every system, line 1"])
+  assert_eq(after("version \"2\" unless OS.mac?") "? not the same for every system, line 1")
+end
+
+test "an address that is not followed does not matter when the version is said"
+  choice = "  case\n  when OS.mac? && a.b?\n    url \"https://example.org/x\"\n  else\n    odie \"no\"\n  end"
+  loop = "  LIST.each do |x|\n    url x\n  end"
+  for some in [choice loop] do assert_eq(version_of(formula_of("  version \"1.2\"\n" + some)) "1.2")
+  assert_eq(version_of(formula_of(choice)) "? no version in the address, line 5")
+  assert_eq(version_of(formula_of(loop)) "? a computed address, line 3")
+end
+
+test "an `if` after a statement opens no block"
+  method = "  def install\n    return unless OS.mac?\n    return if x\n    next if y.nil?\n  end"
+  assert_eq(version_of(formula_of("  version \"1.2\"\n" + method)) "1.2")
+end
+
+test "the version of a compiler that fails is not the one of the package"
+  fails = "  version \"1.2\"\n  fails_with :gcc do\n    version \"9\"\n  end"
+  assert_eq(version_of(formula_of(fails)) "1.2")
+end
+
+test "what is not a formula or a cask is said, and a broken file too"
+  assert_eq(version_of("") "? neither a formula nor a cask, line 1")
+  assert_eq(version_of("class Tool < Thing\n  version \"1\"\nend\n") "? neither a formula nor a cask, line 1")
+  assert_eq(version_of(formula_of("  version \"1\"\n  def install")) "? a block that never ends, line 1")
+  assert_eq(version_of(formula_of("  version \"1\"\nend\nend")) "? an end too many, line 5")
+  assert_eq(version_of(formula_of("  x = <<~EOS\n  version \"1\"")) "? text that never ends, line 5")
+  assert_eq(version_of(formula_of("  x = [1,\n  version \"1\"")) "? text that never ends, line 3")
+  two = formula_of("  version \"1\"") + formula_of("  version \"2\"")
+  assert_eq(version_of(two) "? more than one formula or cask, line 5")
+end
+
+test "any text is read or refused, and never stops the reader"
+  bits = ["end" "do" "if" "\n" "\n" "version \"1\"" "url" "\"" "'" "class A < Formula\n" "(" ")" "\{" "\}" "|" "<<~E" "E" "def" "=" "/" "%w[" "else" "on_macos do" "\\" ";"]
+  check_all(fn(some) = type_of(read_file_of_tap(join(some " "))) == "Result" lists_of(one_of(bits) 40) 2000)
+end
+
+test "the most installed of other taps, whatever the options they were installed with"
+  data = {items: [
+    {formula: "gh" count: "1,000,000"}
+    {formula: "acme/tap/tool" count: "1,200"}
+    {formula: "homebrew/cask/viewer" count: "900"}
+    {formula: "acme/tap/other" count: "1,250"}
+    {formula: "acme/tap/tool --HEAD" count: "100"}
+    {formula: "acme/tap/last" count: "3"}
+    {formula: "acme/../tool" count: "5"}
+  ]}
+  asked = wanted("formula" data 2)
+  assert_eq(map(asked.rows fn(row) = [row.name row.installs]) [["acme/tap/tool" 1300] ["acme/tap/other" 1250]])
+  assert_eq([asked.total asked.names] [2553 3])
+end
+
+test "a file is asked for where Homebrew looks for it"
+  root = "https://raw.githubusercontent.com/acme/homebrew-tap/HEAD"
+  assert_eq(first(places({kind: "formula" name: "acme/tap/tool"})) Some("{root}/Formula/tool.rb"))
+  assert_eq(places({kind: "cask" name: "acme/tap/viewer"}) ["{root}/Casks/viewer.rb" "{root}/Casks/v/viewer.rb"])
+end
+
+test "the report weighs by installs"
+  rows = [
+    {kind: "cask" name: "a/b/one" installs: 60 file: "one" missing: ""}
+    {kind: "cask" name: "a/b/two" installs: 30 file: "two" missing: ""}
+    {kind: "cask" name: "a/b/gone" installs: 10 file: "" missing: "not found"}
+  ]
+  said = dict([["one" {version: "1"}] ["two" {unknown: "a computed version" line: 4 text: "version X"}]])
+  told = told_of({kind: "cask" total: 200 names: 9 until: "2026-12-26"} rows said)
+  assert_eq(told[0] "The 3 casks most installed of other taps, up to 2026-12-26: 100 installs, 50.0 % of those of the 9 there are.")
+  assert_eq(told[1] "Files found: 2, 90.0 % of these installs.")
+  assert_eq(told[2] "Version read: 1, 60.0 % of these installs, 66.7 % of those of the files found.")
+  assert_eq(drop(told 3) [
+    "  a computed version: 1 cask, 30.0 % of their installs"
+    "    a/b/two, line 4: version X"
+    "  not found: 1 cask, 10.0 % of their installs"
+    "    a/b/gone"
+  ])
+end
+
+test "a disagreement names its file, whichever reader is alone"
+  ours = "\{\"file\":\"a.rb\",\"version\":\"1\",\"kind\":\"cask\"\}\n\{\"file\":\"b.rb\",\"unknown\":\"x\"\}\n"
+  theirs = "\{\"kind\":\"cask\",\"file\":\"a.rb\",\"version\":\"1\"\}\n\{\"file\":\"b.rb\",\"unknown\":\"y\"\}\n"
+  compared = fn(a b) = differences(unwrap(readings(a)) unwrap(readings(b)))
+  assert_eq(compared(ours theirs) [])
+  assert_eq(compared(ours replace(theirs "\"1\"" "\"2\"")) [
+    "a.rb: this reader says kind cask, version 1, FERRO says kind cask, version 2"
+  ])
+  assert_eq(len(compared(ours replace(theirs "\"kind\"" "\"revision\":1,\"kind\""))) 1)
+  assert_eq(compared(ours replace(theirs "\"unknown\":\"y\"" "\"version\":\"3\"")) [
+    "b.rb: this reader says unknown (x), FERRO says version 3"
+  ])
+  assert_eq(compared(ours "") [
+    "a.rb: this reader says kind cask, version 1, FERRO says nothing"
+    "b.rb: this reader says unknown (x), FERRO says nothing"
+  ])
+  assert_eq(len(compared("" theirs)) 2)
+  assert(is_err(readings("nonsense")))
+end
+
+# The tests of FERRO's reader read the same ones.
+fixtures = "crates/ferro-brew/tests/fixtures/tap-versions.txt"
+
+test "what FERRO's reader is tried with is read in the same way"
+  cases = drop(split("\n" + unwrap(read_file(fixtures)) "\n=== ") 1)
+  assert(len(cases) > 25)
+  wrong = filter_map(cases fn(one) = do
+    [title rest] = unwrap(split_once(one "\n"))
+    [ruby expected] = unwrap(split_once(rest "\n--- "))
+    here = match read_file_of_tap(ruby + "\n")
+      Ok(read) -> read
+      Err(why) -> {unknown: why.form}
+    end
+    [mine its] = [verdict(Some(here)) verdict(Some(unwrap(parse_json(expected))))]
+    if mine[0] == its[0] then None else Some("{title}: {mine[1]}, not {its[1]}")
+  end)
+  assert_eq(wrong [])
+end
+
+main()
