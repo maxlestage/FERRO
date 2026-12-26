@@ -98,7 +98,7 @@ pub(crate) struct Carried {
 
 impl Carried {
     pub(super) fn read(file: &Path) -> Carried {
-        if is_absent(file) {
+        if is_none(file) {
             return Carried::default();
         }
         match Followed::read(file) {
@@ -285,6 +285,12 @@ fn hold(file: &Path) -> Result<File, Error> {
     Err(Error::Busy)
 }
 
+/// Whether no policy is followed. A file where its directory would be holds none, as when that
+/// directory is deleted.
+fn is_none(file: &Path) -> bool {
+    is_absent(file) || file.parent().is_some_and(Path::is_file)
+}
+
 /// Where it is written before it takes the place of the other: always the same, since only one
 /// FERRO writes at a time, so that an interruption leaves one at most.
 fn unfinished(file: &Path) -> PathBuf {
@@ -447,7 +453,7 @@ impl Ferro {
     /// Follows no policy any more. Returns whether one was followed, usable or not.
     pub fn policy_unfollow(&mut self) -> Result<bool, Error> {
         self.lock()?;
-        let Some(file) = self.paths.followed_policy().filter(|file| !is_absent(file)) else {
+        let Some(file) = self.paths.followed_policy().filter(|file| !is_none(file)) else {
             return Ok(false);
         };
         let _lock = hold(&file)?;
