@@ -454,8 +454,8 @@ An alias (`kubectl` for `kubernetes-cli`) is not a name for a rule.
 
 A name that nothing can have (`openssl <3`, `*ssl`, `Git`, `homebrew/casks/docker`) would
 protect nothing: the policy is refused, with the line and what to write. A registry can have
-capitals (`Company`), because one put there by hand has the name of its directory; packages and
-the taps of Homebrew cannot.
+capitals (`Company`), because one put there by hand has the name of its directory; packages, the
+taps of Homebrew and the registries `homebrew`, `official` and `file` cannot.
 
 **What an allowed package needs** must be in `allow` too, unless `allow_needed = true`: the
 list is then asked only of the packages that somebody asks for, and what these need comes with
@@ -536,8 +536,8 @@ them.
 `[registries]` refuses, nor one without a key under `require_signed_registry`. A bundle adds
 none of its registries when one of them is refused, or one of its packages for its name or its
 version (what is known only with the formulas of a registry, the build attestations included, is
-looked at once it is added, and it is removed again if the bundle is refused), and none where the policy says [which registries are
-trusted](#where-a-formula-of-a-bundle-comes-from).
+looked at once it is added, and it is removed again if the bundle is refused), and none where
+the policy says [which registries are trusted](#where-a-formula-of-a-bundle-comes-from).
 
 **When it is read**: when the command begins, and once more when it becomes the only one
 changing the installation. If the file has changed in between, what was planned is asked about

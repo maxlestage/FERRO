@@ -3,6 +3,7 @@
 //! as a rule on versions that means nothing is.
 
 use super::HOMEBREW;
+use crate::taps::RESERVED;
 
 /// Why a pattern of `[packages]` can cover no package, and what to write.
 pub(super) fn package_problem(pattern: &str) -> Option<String> {
@@ -20,6 +21,9 @@ pub(super) fn package_problem(pattern: &str) -> Option<String> {
         Some((registry, rest)) => (Some(registry), rest),
         None => (None, pattern),
     };
+    if let Some(problem) = registry.and_then(reserved) {
+        return said(&format!("of its registry, {problem}"));
+    }
     let mut name = rest;
     if let Some((kind, called)) = rest.split_once('/') {
         let registry = registry.unwrap_or_default();
@@ -78,7 +82,7 @@ pub(super) fn registry_problem(pattern: &str) -> Option<String> {
     if pattern.trim().is_empty() {
         return said("its name is missing. `*` is any registry");
     }
-    if let Some(problem) = misnamed(pattern) {
+    if let Some(problem) = misnamed(pattern).or_else(|| reserved(pattern)) {
         return said(&problem);
     }
     if let Some((_, of)) = pattern.split_once('/') {
@@ -99,6 +103,14 @@ pub(super) fn registry_problem(pattern: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The registries that FERRO names itself have no capital. One put there by hand could be called
+/// so, but it is not the one that is meant.
+fn reserved(name: &str) -> Option<String> {
+    let written = name.to_ascii_lowercase();
+    let meant = written != name && RESERVED.contains(&&*written);
+    meant.then(|| format!("it has no capital, write `{written}`"))
 }
 
 /// What no name has, of a package nor of a registry.
@@ -141,6 +153,10 @@ mod tests {
             ("packages", "*/*ssl", "only be at the end"),
             ("packages", "Git", "write `git`"),
             ("packages", "Mine/Git", "write `Mine/git`"),
+            ("packages", "Homebrew/wget", "write `homebrew`"),
+            ("packages", "Homebrew/*", "write `homebrew`"),
+            ("packages", "Homebrew/core/wget", "write `homebrew`"),
+            ("packages", "OFFICIAL/*", "write `official`"),
             ("packages", "", "`*` is any package"),
             ("packages", " ", "`*` is any package"),
             ("packages", "node ", "write `node`"),
@@ -156,6 +172,9 @@ mod tests {
             ("packages", "acme/tools/zed", "named alone (`zed`)"),
             ("packages", "homebrew/core/a/b", "letters, digits"),
             ("registries", "", "`*` is any registry"),
+            ("registries", "Homebrew", "write `homebrew`"),
+            ("registries", "Official", "write `official`"),
+            ("registries", "FILE", "write `file`"),
             ("registries", "company ", "write `company`"),
             ("registries", "*company", "only be at the end"),
             ("registries", "homebrew/core", "is of registry `homebrew`"),
@@ -213,6 +232,7 @@ mod tests {
             "company",
             "Company",
             "Mine*",
+            "Homebrew-mirror",
             "My tools",
             "été",
             "file",
