@@ -325,7 +325,8 @@ which only Homebrew can install for now. Those whose version cannot be known, an
 installed from a file or from a development version, are named as not compared, with the reason.
 In JSON, their rows have `compared`, `because` and, when there is one, `tap`: `compared` is
 `true` for a newer version, which `ferro upgrade` does not install; it is `false`, and
-`available` is `null`, for what is not compared. In `ferro brew outdated --json=v2`, a newer
+`available` is `null`, for what is not compared. When a tap does not answer and what was read of
+it before is used, `read_on` is the day it was read. In `ferro brew outdated --json=v2`, a newer
 version is with the others, under the full name of the package (`acme/tools/app`), and what is
 not compared is apart, in `not_compared`, which is there only when there is some.
 

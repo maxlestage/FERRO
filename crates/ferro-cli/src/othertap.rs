@@ -2,7 +2,7 @@
 //! which FERRO cannot install: those that have a newer version in their tap, and those that
 //! nobody can compare.
 
-use ferro_core::{Elsewhere, Error, Ferro, HomebrewItself, Kind, Look, NotCompared};
+use ferro_core::{Elsewhere, Error, Ferro, HomebrewItself, Kind, Look, NotCompared, TapOutdated};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
@@ -159,6 +159,14 @@ pub fn up_to_date(ferro: &Ferro, named: &[String]) -> &'static str {
     nothing_newer(if named.is_empty() { &rest } else { &[] })
 }
 
+/// Adds the day the version was read, when its tap did not answer since.
+pub fn with_day(mut row: Value, one: &TapOutdated) -> Value {
+    if let Some(day) = &one.read_on {
+        row["read_on"] = json!(day);
+    }
+    row
+}
+
 /// Adds their rows to those of `outdated --json`: `compared` tells whether FERRO could look.
 /// When it could not, `available` is `null`, as for all that has no newer version.
 pub fn with_all_rows(mut rows: Vec<Value>, elsewhere: &Elsewhere) -> Vec<Value> {
@@ -173,6 +181,7 @@ pub fn with_all_rows(mut rows: Vec<Value>, elsewhere: &Elsewhere) -> Vec<Value> 
             "compared": true,
             "because": "only Homebrew can install it for now",
         });
+        row = with_day(row, one);
         if one.kind == Kind::Cask {
             row["kind"] = "cask".into();
         }

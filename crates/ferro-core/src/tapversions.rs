@@ -40,6 +40,8 @@ pub struct TapOutdated {
     pub installed: String,
     pub available: String,
     pub pinned: bool,
+    /// The day `available` was read, when the tap did not answer since (`2026-12-24`).
+    pub read_on: Option<String>,
 }
 
 impl TapOutdated {
@@ -195,8 +197,8 @@ impl Ferro {
             let name = told.name.clone();
             let why = match known.read {
                 Some(Read::Found(found)) if found.is_of(&name) && found.is_sound() => {
+                    let day = ferro_model::format_date(known.at);
                     if let Some(why) = &known.failure {
-                        let day = ferro_model::format_date(known.at);
                         notes.insert(format!("{tap} {why}; what is said of it was read on {day}"));
                     }
                     if self.is_behind(&one, &found, look.greedy)? {
@@ -204,6 +206,7 @@ impl Ferro {
                             available: found.full_version(),
                             installed: told.version.unwrap_or_else(|| "?".to_owned()),
                             pinned: told.pinned,
+                            read_on: known.failure.map(|_| day),
                             kind: told.kind,
                             name,
                             tap,

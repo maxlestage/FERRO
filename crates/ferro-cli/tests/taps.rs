@@ -919,6 +919,39 @@ fn a_tap_that_cannot_be_read_does_not_make_outdated_fail() {
 }
 
 #[test]
+fn a_version_read_long_ago_is_told_with_its_day() {
+    let world = World::new();
+    let [_, only, _] = published(&world);
+    for command in ["outdated --json", "brew outdated --json=v2"] {
+        assert!(!world.ferro(command).out.contains("read_on"), "{command}");
+    }
+    // On the second of January 2026, all of it; since then, this one cannot be had.
+    let file = world.home().join("homebrew/taps.json");
+    let mut known: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for one in known.as_object_mut().unwrap().values_mut() {
+        one["at"] = 1_767_312_000.into();
+    }
+    std::fs::write(&file, known.to_string()).unwrap();
+    world.server.refuse(&only, 500);
+    let of = |rows: &Value| -> Vec<[Value; 2]> {
+        let rows = rows.as_array().unwrap().iter();
+        rows.map(|row| [row["name"].clone(), row["read_on"].clone()])
+            .collect()
+    };
+    let day = json!("2026-01-02");
+    let expected = [
+        [json!("only"), day.clone()],
+        [json!("viewer"), Value::Null],
+        [json!("made"), Value::Null],
+    ];
+    assert_eq!(of(&world.ferro("outdated --json").json()), expected);
+    assert_eq!(of(&world.ferro("brew outdated --json").json()), expected);
+    let said = world.ferro("brew outdated --json=v2").json();
+    assert_eq!(of(&said["formulae"]), [[json!("acme/tools/only"), day]]);
+    assert_eq!(of(&said["casks"]), [expected[1].clone()]);
+}
+
+#[test]
 fn what_nobody_updates_once_homebrew_is_aside_is_told() {
     let world = World::new();
     std::fs::create_dir_all(world.prefix().join("bin")).unwrap();

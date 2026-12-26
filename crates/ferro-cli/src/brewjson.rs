@@ -281,15 +281,13 @@ pub fn outdated(
             // Homebrew says the tap of a package, and not that of an application.
             Kind::Package => {
                 let called = o.full_name();
-                formulae.push(package(
-                    &o.name,
-                    called,
-                    &o.installed,
-                    &o.available,
-                    o.pinned,
-                )?);
+                let row = package(&o.name, called, &o.installed, &o.available, o.pinned)?;
+                formulae.push(othertap::with_day(row, o));
             }
-            Kind::Cask => casks.push(cask(&o.name, &o.installed, &o.available)),
+            Kind::Cask => {
+                let row = cask(&o.name, &o.installed, &o.available);
+                casks.push(othertap::with_day(row, o));
+            }
         }
     }
     let mut said = json!({ "formulae": formulae, "casks": casks });
