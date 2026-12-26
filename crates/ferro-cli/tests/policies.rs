@@ -1479,7 +1479,12 @@ fn the_program_reads_the_policy_in_etc() {
         command
             .args(["--die-with-parent", "--bind", "/", "/", "--dev", "/dev"])
             .arg("--bind")
-            .args([etc.as_path(), Path::new("/etc")])
+            .args([etc.as_path(), Path::new("/etc")]);
+        // The certificates of this system: no download starts without them.
+        for place in ["/etc/ssl", "/etc/pki", "/etc/ca-certificates"] {
+            command.args(["--ro-bind-try", place, place]);
+        }
+        command
             .arg(made.get_program())
             .args(args)
             .current_dir(world.project());
