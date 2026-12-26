@@ -662,6 +662,11 @@ fn what_is_not_compared_is_told() {
     }
     let said = world.ferro("upgrade");
     assert!(said.err.contains("acme/tools/viewer") && !said.err.contains("Everything is"));
+    // Once for the packages, once for the applications.
+    let words = format!("{}{}", said.out, said.err);
+    for nothing in ["Nothing to upgrade.", "No application to upgrade."] {
+        assert_eq!(words.matches(nothing).count(), 1, "{said:?}");
+    }
 
     let theirs = "it comes from acme/tools, which only Homebrew follows";
     let row = |name: &str, why: &str| {
