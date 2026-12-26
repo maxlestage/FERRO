@@ -146,7 +146,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Policies.** `ferro policy` writes the rules of an environment in a file: allowed
   and denied registries, packages and versions, pre-releases, signed registries and
   build attestations required, processors and systems, builds from source, services
-  and their hardening. Every installation, upgrade, restoration, rollback and change of
+  and their hardening. `/etc/ferro/policy.toml` has those of the whole machine, for every account:
+  [a package must pass both](../policies/README.md). Every installation, upgrade, restoration, rollback and change of
   the active version is checked against it first, as its file is once nothing else changes the
   installation, and so is adding a registry or starting
   a service; `ferro policy test` and `ferro doctor` report all that is installed and breaks it,
@@ -158,7 +159,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   checked. An application of Homebrew whose vendor gives no digest is refused under
   `require_vendor_checksum`.
   One that cannot be read allows nothing: what installs or starts something is refused, and
-  the rest works. It is written in one go, so that a power cut leaves the one before.
+  the rest works. It is written in one go, so that a power cut leaves the one before. For that of
+  the machine, the last one that could be read holds meanwhile, and each command says so.
 - **Isolated profiles.** `ferro profile create` gives an environment its own
   packages, settings, registries, policy and services, in its own directory; only
   the cache of verified artifacts is shared.
@@ -431,6 +433,12 @@ keys it tells is not recorded in `ferro history`.
   it; between two looks a file can be changed and put back unseen, and a program
   running with your rights can stop the watch. `--quarantine` takes what a user can
   take (see Quarantine).
+- **Policies.** They prevent mistakes and show what breaks them: they lock nobody up. Whoever owns
+  `~/.ferro` can change its policy, and anybody can run an older or a modified `ferro`, `brew`, or
+  a program downloaded by hand. That of `/etc/ferro/policy.toml` resists a user without root as long
+  as they run a FERRO that reads it (0.53 and later): no variable, setting, profile or `FERRO_HOME`
+  leads it elsewhere. The copy that is kept of it belongs to the user, who can change it: it is only
+  read while the file of `/etc` cannot be, so give this one rights that let everybody read it.
 - **Portable bundles.** A portable bundle is checked file by file (each artifact by
   the SHA-256 it is named by, then by the formula it travels with): it is as
   trustworthy as whoever gave it to you, as a formula file is. It names a registry for each
