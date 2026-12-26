@@ -156,7 +156,13 @@ impl Ferro {
 
     /// The name of a package among those of Homebrew, for what is only about packages.
     pub(crate) fn brew_short(&self, name: &str) -> Result<String, Error> {
-        Ok(self.brew_called(name)?.unwrap_or_else(|| name.to_owned()))
+        match self.brew_called(name)? {
+            Some(called) if called.contains('/') => Err(BrewError::Refused(format!(
+                "{name} is an application of Homebrew (a cask), not a package"
+            ))
+            .into()),
+            called => Ok(called.unwrap_or_else(|| name.to_owned())),
+        }
     }
 
     /// What `ferro info` is asked about: `homebrew/jq` is the one of Homebrew's catalog, even
@@ -259,8 +265,13 @@ impl Ferro {
         let here = self.cask_installed(name)?;
         let Some(here) = here.filter(|here| !here.is_published()) else {
             // One of another tap that is not there is not looked for in the catalog.
-            self.brew_called(name)?;
-            return Ok(None);
+            return match self.brew_called(name)? {
+                Some(_) => Err(BrewError::Refused(format!(
+                    "{name} is a package of Homebrew, not an application"
+                ))
+                .into()),
+                None => Ok(None),
+            };
         };
         let token = here.token.clone();
         let mut why = here.why_other();

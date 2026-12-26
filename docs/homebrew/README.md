@@ -192,10 +192,10 @@ the name of one of Homebrew's catalog, which is another one. FERRO does not mix 
 
 - `ferro install`, `upgrade` and `brew reinstall` leave the installed one as it is, say
   where it comes from, and plan nothing of what the other one needs;
-- its full name is a name for every command: `ferro uninstall acme/tools/app`,
-  `ferro pin acme/tools/app`. It is the one of this tap or none: FERRO does not install
-  `acme/tools/app` when it is not there, and says so. `homebrew/app` is never this one:
-  `ferro uninstall homebrew/app` refuses, and gives its name;
+- its full name is a name for every command that is about packages of Homebrew:
+  `ferro uninstall acme/tools/app`, `ferro pin acme/tools/app`. It is the one of this tap or
+  none: FERRO does not install `acme/tools/app` when it is not there, and says so.
+  `homebrew/app` is never this one: `ferro uninstall homebrew/app` refuses, and gives its name;
 - `ferro info app` describes the one that is installed, with what its receipt says.
   `ferro info homebrew/app` (`homebrew/cask/app` for an application) describes the one of
   Homebrew's catalog;
@@ -252,7 +252,7 @@ compared. An address there is that of a mirror of `https://raw.githubusercontent
   updated. FERRO installs them, and says of the others that Homebrew no longer has them
   for these Macs. FERRO's own registry has current versions for Intel Macs, taken from
   the vendors themselves: Node.js, CMake, the Docker client, kubectl, tmux and others.
-- **`audit`, `watch`, `quarantine`, `snapshot`, `use`** are about the packages of FERRO's
-  own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
+- **`audit`, `watch`, `quarantine`, `conflict`, `snapshot`, `use`** are about the packages of
+  FERRO's own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is
   `ferro switch`.

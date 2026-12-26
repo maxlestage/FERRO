@@ -457,6 +457,25 @@ fn a_full_name_is_a_name() {
     done("brew uses acme/tools/app", "");
     done("brew missing acme/tools/app", "");
 
+    // For what is only about the others, it is told what it is.
+    let application = "acme/tools/viewer is an application of Homebrew (a cask)";
+    for (command, why) in [
+        ("brew install --formula acme/tools/viewer", application),
+        ("brew upgrade --formula acme/tools/viewer", application),
+        (
+            "brew install --cask acme/tools/app",
+            "acme/tools/app is a package of Homebrew, not an application",
+        ),
+        (
+            "conflict acme/tools/app",
+            "acme/tools/app is a package of Homebrew: `ferro conflict` is only about FERRO's own",
+        ),
+    ] {
+        let said = world.ferro(command);
+        assert_eq!(said.code, Some(1), "{command}: {said:?}");
+        assert!(said.err.contains(why), "{command}: {said:?}");
+    }
+
     // From this tap, not from another one, and not one that is not there.
     for name in ["other/tools/app", "acme/tools/none"] {
         for command in ["info", "install", "upgrade", "why", "uninstall"] {
