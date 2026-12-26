@@ -1,5 +1,6 @@
 //! `ferro`: the command line of FERRO. It reads the arguments, asks the engine
-//! (`ferro-core`) and shows the result; it decides nothing itself.
+//! (`ferro-core`) and shows the result; it decides nothing itself. The program
+//! is `bin/ferro.rs`.
 
 mod administrator;
 mod args;
@@ -19,6 +20,7 @@ mod shell;
 mod vulns;
 mod withdrawn;
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -34,21 +36,22 @@ use args::{
 };
 use output::Output;
 
-fn main() -> ExitCode {
+/// Does what these arguments ask, the name of the program first.
+pub fn run(arguments: Vec<OsString>) -> ExitCode {
     // The shell hook runs at every prompt: it is answered before anything else is
     // set up, the command line included.
-    let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|first| first == "hook-env")
-        && let Some(shell) = arguments
+    let mut after = arguments.iter().skip(1);
+    if after.next().is_some_and(|first| first == "hook-env")
+        && let Some(shell) = after
             .next()
             .and_then(|name| shell::Shell::parse(&name.to_string_lossy()))
     {
         shell::hook_env(shell);
         return ExitCode::SUCCESS;
     }
-    let cli = Cli::parse_from(brew::as_ferro(std::env::args_os()));
+    let cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
     let mut out = Output::new(cli.quiet, cli.json);
-    let code = match run(&cli, &mut out) {
+    let code = match answer(&cli, &mut out) {
         Ok(code) => code,
         Err(ferro_core::Error::Stopped { .. }) => {
             out.stopped();
@@ -67,7 +70,7 @@ fn main() -> ExitCode {
     code
 }
 
-fn run(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
+fn answer(cli: &Cli, out: &mut Output) -> Result<ExitCode, ferro_core::Error> {
     // `ferro version` answers even when the installation cannot be opened.
     // Completions need no installation either: they describe the command line.
     if let Command::Completions { shell } = &cli.command {
