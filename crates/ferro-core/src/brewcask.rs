@@ -20,7 +20,6 @@ use ferro_security::Sha256Hex;
 
 use crate::brew::{Place, home, made_on, today};
 use crate::graph::Kind;
-use crate::policy::Asked;
 use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
@@ -711,12 +710,7 @@ impl Ferro {
             // One that another needed stays so when it is upgraded.
             let needed = !asked || present.as_ref().is_some_and(|here| !here.on_request);
             let refused = |error: BrewError| because_of(error.into(), &token);
-            if let Some(reason) =
-                self.brew_refusal(Asked::application(&cask.token, &cask.version, needed))
-            {
-                let name = cask.token;
-                return Err(refused(BrewError::Unavailable { name, reason }));
-            }
+            self.cask_allowed(&cask, needed).map_err(refused)?;
             for other in &cask.conflicts {
                 if self.cask_installed(other)?.is_some() {
                     return Err(refused(BrewError::Unavailable {
@@ -740,10 +734,6 @@ impl Ferro {
                                  security.require_signatures is on"
                             .to_owned(),
                     }));
-                }
-                if let Some(reason) = self.vendor_refusal() {
-                    let name = cask.token;
-                    return Err(refused(BrewError::Unavailable { name, reason }));
                 }
                 plan.warnings.push(format!(
                     "{}: no digest is published for it, so only its address (HTTPS) says that it \
@@ -809,6 +799,8 @@ impl Ferro {
         let first = plan.packages.steps.len();
         let of = first + plan.steps.len();
         self.go_on(0, of)?;
+        self.lock()?;
+        self.casks_still_allowed(plan)?;
         if first > 0 {
             let installed = self.brew_install(&plan.packages, false, progress);
             installed.map_err(|error| match error {
@@ -816,7 +808,6 @@ impl Ferro {
                 error => error,
             })?;
         }
-        self.lock()?;
         let ground = self.cask_ground(options.clone())?;
         let mut fetched = Vec::new();
         for step in &plan.steps {

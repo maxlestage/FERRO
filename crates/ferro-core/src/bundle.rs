@@ -461,7 +461,11 @@ impl Ferro {
     }
 
     fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
-        // What can be refused before any is added is.
+        if self.taps_to_add(bundle)?.is_empty() {
+            return Ok(());
+        }
+        // What can be refused before any is added is, by the policy there is now.
+        self.lock()?;
         for wanted in self.taps_to_add(bundle)? {
             self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
             synced.taps_added.push(wanted.name.clone());

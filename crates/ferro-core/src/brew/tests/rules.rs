@@ -407,3 +407,63 @@ fn an_audit_does_not_need_homebrew() {
         assert_eq!(looked, crate::PolicyCheck::default());
     }
 }
+
+/// The policy of the file holds, and not the one there was when the plan was made.
+#[test]
+fn a_policy_changed_since_the_plan_holds_for_homebrew() {
+    let Some(world) = World::new() else { return };
+    let ferro = world.ferro();
+    let bare = CaskEntry {
+        sha256: None,
+        ..font("font-bare", "1.0", &[], &[])
+    };
+    let catalog = Catalog {
+        formulas: vec![
+            world.formula("app", "1.0", &["low"]),
+            world.formula("low", "1.0", &[]),
+        ],
+        casks: vec![font("font-new", "1.0", &["low"], &[]), bare],
+        ..Catalog::default()
+    };
+    publish_all(&ferro, catalog);
+    let file = ferro.paths().root.join("policy.toml");
+    drop(ferro);
+    let vendor = "[security]\nrequire_vendor_checksum = true";
+    for (text, name, why) in [
+        ("[packages]\ndeny = [\"app\"]", "app", "app is denied by"),
+        ("[packages]\ndeny = [\"low\"]", "app", "low is denied by"),
+        (
+            "[packages]\ndeny = [\"low\"]",
+            "font-new",
+            "low is denied by",
+        ),
+        (
+            "[packages]\ndeny = [\"font-new\"]",
+            "font-new",
+            "font-new is denied by",
+        ),
+        (vendor, "font-bare", "gives no digest"),
+    ] {
+        let mut ferro = world.ferro();
+        let options = CaskOptions::default();
+        let error = match name {
+            "app" => {
+                let plan = ferro.brew_plan(&owned(&[name]), Mode::Install).unwrap();
+                fs::write(&file, text).unwrap();
+                let done = ferro.brew_install(&plan, false, &mut Silent);
+                done.map(drop).unwrap_err()
+            }
+            _ => {
+                let plan = ferro.cask_plan(&owned(&[name]), Mode::Install, &options);
+                let plan = plan.unwrap();
+                fs::write(&file, text).unwrap();
+                let done = ferro.cask_install(&plan, &options, &mut Silent);
+                done.map(drop).unwrap_err()
+            }
+        };
+        let said = error.to_string();
+        assert!(said.contains(why), "{text}: {said}");
+        assert!(listed(&ferro).is_empty());
+        fs::remove_file(&file).unwrap();
+    }
+}

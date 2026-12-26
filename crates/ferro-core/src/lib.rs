@@ -197,6 +197,8 @@ pub struct Ferro {
     policy: policy::Policy,
     /// Why its file cannot be used, if it cannot.
     policy_problem: Option<String>,
+    /// Whether another one took its place since this FERRO was opened.
+    policy_moved: bool,
     /// Whether Homebrew's catalog could be refreshed: it is asked for once.
     brew_access: BrewAccess,
     /// Whether it is waited for when it is to be refreshed.
@@ -339,6 +341,7 @@ impl Ferro {
             open: Vec::new(),
             policy: policy::Policy::default(),
             policy_problem: None,
+            policy_moved: false,
             brew_access: BrewAccess::default(),
             brew_waits: true,
             stop: Stop::default(),
@@ -437,6 +440,7 @@ impl Ferro {
                 self.lock = Some(Alone(file));
                 let (packages, tmp) = (self.paths.packages(), self.paths.tmp());
                 ferro_platform::watch([&*self.paths.root, &packages, &tmp, &self.paths.bin()]);
+                self.policy_again();
                 Ok(())
             }
             Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
@@ -467,6 +471,7 @@ impl Ferro {
         let of = plan.steps.len();
         self.go_on(0, of)?;
         self.lock()?;
+        self.still_allowed(plan)?;
         let downloader = self.downloader()?;
         let cache = self
             .config

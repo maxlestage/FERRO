@@ -607,6 +607,11 @@ impl Ferro {
 
     /// A plan, unless the policy refuses a package of it.
     pub(crate) fn brew_allowed(&self, plan: Plan) -> Result<Plan, Error> {
+        self.brew_plan_allowed(&plan).map(|()| plan)
+    }
+
+    /// An error for the first package of a plan that the policy refuses.
+    pub(crate) fn brew_plan_allowed(&self, plan: &Plan) -> Result<(), Error> {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
             let needed = !step.on_request;
@@ -637,7 +642,7 @@ impl Ferro {
                 return Err(BrewError::Unavailable { name, reason }.into());
             }
         }
-        Ok(plan)
+        Ok(())
     }
 
     /// Whether one package can be installed, or brought to its current version.
@@ -722,6 +727,7 @@ impl Ferro {
     ) -> Result<Vec<BrewDone>, Error> {
         self.go_on(0, plan.steps.len())?;
         self.lock()?;
+        self.brew_still_allowed(plan)?;
         let place = self.brew_place()?;
         let prefix = &place.prefix;
         // Nothing to do, nor to put back in order: nothing is written either.

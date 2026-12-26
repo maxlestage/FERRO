@@ -72,6 +72,7 @@ impl Ferro {
         let of = plan.steps.len();
         self.go_on(0, of)?;
         self.lock()?;
+        self.still_allowed(plan)?;
         let (step, needed) = plan.steps.split_last().ok_or(Error::NothingToRollBack)?;
         if !needed.is_empty() {
             let needed = Plan {

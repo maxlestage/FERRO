@@ -165,12 +165,22 @@ impl Ferro {
             RollbackAction::Restore { formula, .. } => formula.binary_for(self.platform).is_none(),
             RollbackAction::Remove { .. } => false,
         };
+        self.restore_allowed(&action, build)?;
+        Ok(Rollback {
+            target,
+            action,
+            build,
+        })
+    }
+
+    /// Refuses to install again what the policies refuse now.
+    fn restore_allowed(&self, action: &RollbackAction, build: bool) -> Result<(), Error> {
         if let RollbackAction::Restore {
             formula,
             registry,
             explicit,
             ..
-        } = &action
+        } = action
             && let Some(reason) = self.policy_refusal(registry, formula, build, !explicit)?
         {
             return Err(Error::Policy {
@@ -178,11 +188,7 @@ impl Ferro {
                 reason,
             });
         }
-        Ok(Rollback {
-            target,
-            action,
-            build,
-        })
+        Ok(())
     }
 
     /// The last operation of `name` that can be undone, and how.
@@ -271,6 +277,7 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Option<InstalledPackage>, Error> {
         self.lock()?;
+        self.restore_allowed(&rollback.action, rollback.build)?;
         let attestation = self.attest_again(rollback)?;
         let id = rollback.target.id;
         match &rollback.action {

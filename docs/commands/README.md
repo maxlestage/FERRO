@@ -526,6 +526,11 @@ version (what is known only with the formulas of a registry is looked at once it
 it is removed again if the bundle is refused), and none where the policy says [which registries are
 trusted](#where-a-formula-of-a-bundle-comes-from).
 
+**When it is read**: when the command begins, and once more when it becomes the only one
+changing the installation. If the file has changed in between, what was planned is asked about
+again, and refused before anything changes if the new rules do not let it in. Applying a
+policy keeps the mode and the owner of the file that was there.
+
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
 FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
 back, building, switching to another version, adding a registry, starting a service. The

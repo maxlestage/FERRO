@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use crate::profiles::write_atomically;
 use crate::{Error, Ferro};
 
+mod again;
 mod check;
 mod versions;
 

@@ -374,3 +374,92 @@ fn a_check_sees_all_that_is_here() {
         "{audit:?}"
     );
 }
+
+/// Another command may have changed the policy between a plan and its beginning: it is the one
+/// of the file that holds, and nothing has changed when it refuses.
+#[test]
+fn a_policy_changed_since_the_plan_is_asked_again() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    world.publish("lib9", "1.0.0", &[]);
+    world.publish("app", "1.0.0", &["lib9"]);
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "1.1.0", &["lib9"]);
+    ferro_testkit::publish_source_tool(&world.server, &registries, "test", "made", "1.0.0");
+    let file = world.paths().root.join("policy.toml");
+    let another = |text: &str| std::fs::write(&file, text).unwrap();
+    let forget = || std::fs::remove_file(&file).unwrap();
+    let refused = |error: Error, why: &str| {
+        let said = error.to_string();
+        assert!(said.contains(why), "{said}");
+    };
+    let mut ferro = alone(&world);
+    accept_builds_here(&mut ferro);
+    install(&mut ferro, &["tool@1.0"], InstallOptions::default()).unwrap();
+    drop(ferro);
+
+    let lib9 = "[packages]\ndeny = [\"lib9\"]\n";
+    for (text, why) in [
+        (lib9, "lib9 is denied by"),
+        ("[packages]\ndeny = [\"app\"]\n", "app is denied by"),
+        ("[packages\n", "policy.toml"),
+    ] {
+        let mut ferro = alone(&world);
+        let options = InstallOptions::default();
+        let plan = ferro.plan_install(&targets(&["app"]), options).unwrap();
+        another(text);
+        refused(ferro.install(&plan, &mut Silent).unwrap_err(), why);
+        assert_eq!(ferro.list().unwrap().len(), 1);
+        forget();
+    }
+    // The version asked for, or what it needs: not even that one is installed.
+    for (text, why) in [
+        (lib9, "lib9 is denied by"),
+        (
+            "[versions]\ndeny = [\"tool 1.1\"]\n",
+            "tool 1.1.0 is denied by",
+        ),
+    ] {
+        let mut ferro = alone(&world);
+        let plan = ferro.plan_side_by_side("tool@1.1").unwrap();
+        another(text);
+        let error = ferro.install_side_by_side(&plan, &mut Silent).unwrap_err();
+        refused(error, why);
+        assert!(ferro.db.kept_versions("tool").unwrap().is_empty());
+        assert_eq!(ferro.list().unwrap().len(), 1);
+        forget();
+    }
+
+    let mut ferro = alone(&world);
+    ferro.uninstall("tool", false).unwrap();
+    drop(ferro);
+    let mut ferro = alone(&world);
+    let back = ferro.plan_rollback(None).unwrap();
+    another("[packages]\ndeny = [\"tool\"]\n");
+    let error = ferro.rollback(&back, &mut Silent).map(drop).unwrap_err();
+    refused(error, "tool is denied by");
+    assert!(ferro.list().unwrap().is_empty());
+    forget();
+    drop(ferro);
+
+    let mut ferro = alone(&world);
+    let subject = ferro.subject(&Target::parse("made").unwrap()).unwrap();
+    another("[builds]\nallow = false\n");
+    let error = ferro
+        .reproduce(&subject, &mut Silent)
+        .map(drop)
+        .unwrap_err();
+    refused(error, "builds from source");
+    forget();
+    drop(ferro);
+
+    // One that lets it in again needs no other plan, and one that says the same changes
+    // nothing.
+    another("[packages]\nallow_needed = true\nallow = [\"app\"]\n");
+    let mut ferro = alone(&world);
+    let plan = |ferro: &Ferro| ferro.plan_install(&targets(&["app"]), InstallOptions::default());
+    let made = plan(&ferro).unwrap();
+    another("[packages]\nallow_needed = true\nallow = [\"app\", \"tool\"]\n");
+    ferro.install(&made, &mut Silent).unwrap();
+    assert_eq!(ferro.list().unwrap().len(), 2);
+}
