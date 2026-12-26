@@ -19,10 +19,25 @@ const ALL: Look<'static> = Look {
 
 impl World {
     fn new() -> World {
-        World {
+        let world = World {
             dir: TempDir::new("tap-versions"),
             server: TestServer::start(),
-        }
+        };
+        std::fs::create_dir_all(world.prefix().join("Library/Homebrew")).unwrap();
+        world.tapped(
+            "acme/homebrew-tools",
+            "https://github.com/acme/homebrew-tools",
+        );
+        world
+    }
+
+    /// The copy of a tap that Homebrew has, and where it took it from.
+    fn tapped(&self, directory: &str, address: &str) {
+        let git = self.prefix().join("Library/Taps").join(directory);
+        let git = git.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        let remote = format!("[remote \"origin\"]\n\turl = {address}\n");
+        std::fs::write(git.join("config"), remote).unwrap();
     }
 
     fn prefix(&self) -> PathBuf {
@@ -326,16 +341,8 @@ fn what_cannot_be_read_is_said_and_only_what_is_public_is_asked_for() {
         json!({ "tap": null, "path": "/tmp/file.rb" }),
     );
     // The recorded address of the tap is on another host, and holds a secret.
-    let code = world.prefix().join("Library/Homebrew");
-    std::fs::create_dir_all(&code).unwrap();
-    std::fs::create_dir_all(world.prefix().join("bin")).unwrap();
-    std::fs::write(world.prefix().join("bin/brew"), "#!/bin/sh\n").unwrap();
-    let git = world
-        .prefix()
-        .join("Library/Taps/corp/homebrew-inside/.git");
-    std::fs::create_dir_all(&git).unwrap();
-    let remote = "[remote \"origin\"]\n\turl = https://me:secret@git.example.com/corp/inside.git\n";
-    std::fs::write(git.join("config"), remote).unwrap();
+    let address = "https://me:secret@git.example.com/corp/inside.git";
+    world.tapped("corp/homebrew-inside", address);
     world.keg(
         "inside",
         "1.0",

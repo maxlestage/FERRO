@@ -708,6 +708,12 @@ fn asides(prefix: &Prefix) -> Vec<PathBuf> {
     found
 }
 
+/// Where Homebrew's code is when it was put aside in this prefix, the last one first.
+pub fn put_aside_code(prefix: &Prefix) -> Vec<PathBuf> {
+    let code = asides(prefix).into_iter().rev();
+    code.map(|dir| dir.join("Homebrew")).collect()
+}
+
 fn journals(prefix: &Prefix) -> Vec<PathBuf> {
     asides(prefix)
         .into_iter()

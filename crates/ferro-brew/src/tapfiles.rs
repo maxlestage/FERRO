@@ -2,7 +2,7 @@
 //! from, and the places of it where Homebrew looks for a formula or a cask. Nothing is asked
 //! here.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use crate::tapversion::Sort;
 use crate::{survey, valid_name};
@@ -17,29 +17,33 @@ impl Repository {
     }
 }
 
-/// The directory of `tap` (`acme/tools`) in the Homebrew whose code is in `homebrew`.
-fn directory(homebrew: &Path, tap: &str) -> Option<std::path::PathBuf> {
-    let (user, repo) = tap.split_once('/')?;
-    let user = homebrew.join("Library/Taps").join(user);
-    let mut names = ["homebrew-", "linuxbrew-"].iter();
-    names.find_map(|before| {
-        let path = user.join(format!("{before}{repo}"));
-        path.is_dir().then_some(path)
-    })
+/// Why nobody is asked about a tap.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NoRepository {
+    /// Its copy is not here, or does not say where it comes from.
+    NotRecorded,
+    NotOnGithub,
 }
 
-/// The repository of `tap`: the one it was taken from when that is recorded, else the one
-/// `brew tap` takes. `None` when it is not one of GitHub.
-pub fn repository(homebrew: Option<&Path>, tap: &str) -> Option<Repository> {
+/// The copy of `tap` (`acme/tools`) that Homebrew has. `homebrews`: where its code is, or was
+/// put aside.
+fn directory(homebrews: &[PathBuf], tap: &str) -> Option<PathBuf> {
     let (user, repo) = tap.split_once('/')?;
-    if !(valid_name(user) && valid_name(repo)) {
-        return None;
-    }
-    let directory = homebrew.and_then(|homebrew| directory(homebrew, tap));
-    match directory.and_then(|directory| survey::remote(&directory)) {
-        Some(address) => on_github(&address),
-        None => Some(Repository(format!("{user}/homebrew-{repo}"))),
-    }
+    let mut paths = homebrews.iter().flat_map(|homebrew| {
+        let user = homebrew.join("Library/Taps").join(user);
+        ["homebrew-", "linuxbrew-"].map(|before| user.join(format!("{before}{repo}")))
+    });
+    paths.find(|path| path.is_dir())
+}
+
+/// The repository `tap` was taken from. When that is not recorded, the one that has the usual
+/// name can be of someone else: it is not guessed.
+pub fn repository(homebrews: &[PathBuf], tap: &str) -> Result<Repository, NoRepository> {
+    let is_name = |(user, repo)| valid_name(user) && valid_name(repo);
+    let directory = tap.split_once('/').filter(|of| is_name(*of));
+    let directory = directory.and_then(|_| self::directory(homebrews, tap));
+    let address = directory.and_then(|directory| survey::remote(&directory));
+    on_github(&address.ok_or(NoRepository::NotRecorded)?).ok_or(NoRepository::NotOnGithub)
 }
 
 /// `https://github.com/acme/homebrew-tools.git`, and the forms of it that Git takes.
@@ -67,7 +71,7 @@ fn on_github(address: &str) -> Option<Repository> {
 /// installed from (`installed_from`), those that are in the copy of the tap that is here, then
 /// the others.
 pub fn files(
-    homebrew: Option<&Path>,
+    homebrews: &[PathBuf],
     tap: &str,
     name: &str,
     sort: Sort,
@@ -86,7 +90,7 @@ pub fn files(
             format!("Casks/{first}/{name}.rb"),
         ],
     };
-    if let Some(directory) = homebrew.and_then(|homebrew| directory(homebrew, tap)) {
+    if let Some(directory) = directory(homebrews, tap) {
         // In the same order otherwise.
         all.sort_by_key(|file| !directory.join(file).is_file());
     }
@@ -116,18 +120,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_repository_is_the_one_recorded_else_the_usual_one() {
+    fn the_repository_is_the_one_recorded_and_no_other() {
         let dir = TempDir::new("tap-files");
+        let (here, aside) = (dir.path().join("here"), dir.path().join("aside"));
         let of = |tap: &str| {
-            let found = repository(Some(dir.path()), tap);
+            let found = repository(&[here.clone(), aside.clone()], tap);
             found.map(|repository| repository.as_str().to_owned())
         };
-        assert_eq!(of("acme/tools").as_deref(), Some("acme/homebrew-tools"));
-        for bad in ["acme", "../tools", "acme/tools/more", "a b/c", "/", "acme/"] {
-            assert_eq!(of(bad), None, "{bad}");
-        }
-        let git = dir.path().join("Library/Taps/acme/homebrew-tools/.git");
+        let taps = |homebrew: &PathBuf| homebrew.join("Library/Taps/acme/homebrew-tools/.git");
+        let git = taps(&here);
         std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(git.join("config"), "[core]\n\tbare = false\n").unwrap();
+        // Local, or not here.
+        let not = Err(NoRepository::NotRecorded);
+        for tap in [
+            "acme/tools",
+            "acme/more",
+            "acme",
+            "../tools",
+            "acme/tools/x",
+            "",
+        ] {
+            assert_eq!(of(tap), not, "{tap}");
+        }
         for (address, expected) in [
             ("https://github.com/Other/tap", Some("Other/tap")),
             ("https://github.com/other/tap.git/", Some("other/tap")),
@@ -142,15 +157,24 @@ mod tests {
         ] {
             let text = format!("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {address}\n");
             std::fs::write(git.join("config"), text).unwrap();
-            assert_eq!(of("acme/tools").as_deref(), expected, "{address}");
+            let expected = expected.map(str::to_owned);
+            let expected = expected.ok_or(NoRepository::NotOnGithub);
+            assert_eq!(of("acme/tools"), expected, "{address}");
         }
+        // Where Homebrew was put aside, when it is not here.
+        let kept = taps(&aside);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::rename(&git, &kept).unwrap();
+        assert_eq!(of("acme/tools"), not);
+        std::fs::remove_dir(git.parent().unwrap()).unwrap();
+        assert_eq!(of("acme/tools"), Err(NoRepository::NotOnGithub));
     }
 
     #[test]
     fn the_file_it_was_installed_from_comes_first() {
         let dir = TempDir::new("tap-places");
-        let of =
-            |sort, from: Option<&str>| files(Some(dir.path()), "acme/tools", "app", sort, from);
+        let homebrews = [dir.path().to_owned()];
+        let of = |sort, from: Option<&str>| files(&homebrews, "acme/tools", "app", sort, from);
         let usual = [
             "Formula/app.rb",
             "app.rb",

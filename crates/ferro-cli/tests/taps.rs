@@ -129,7 +129,27 @@ impl World {
             &json!({ "tap": "homebrew/core", "spec": "head" }),
         );
         world.cask("viewer", "acme/tools");
+        std::fs::create_dir_all(world.prefix().join("Library/Homebrew")).unwrap();
+        world.tapped_from(Some("https://github.com/acme/homebrew-tools"));
         world
+    }
+
+    /// The copy of `acme/tools` that Homebrew has, and where it took it from.
+    fn tapped_from(&self, address: Option<&str>) {
+        let git = self.prefix().join("Library/Taps/acme/homebrew-tools/.git");
+        std::fs::create_dir_all(&git).unwrap();
+        let remote = address.map(|at| format!("[remote \"origin\"]\n\turl = {at}\n"));
+        let text = format!("[core]\n\tbare = false\n{}", remote.unwrap_or_default());
+        std::fs::write(git.join("config"), text).unwrap();
+    }
+
+    /// Puts Homebrew aside.
+    fn retire(&self) {
+        std::fs::create_dir_all(self.prefix().join("bin")).unwrap();
+        std::fs::write(self.prefix().join("bin/brew"), "#!/bin/sh\n").unwrap();
+        let said = self.ferro("brew retire --yes");
+        assert_eq!(said.code, Some(0), "{said:?}");
+        assert!(!self.prefix().join("Library").exists());
     }
 
     /// Where the files of the taps are, or `off`.
@@ -619,6 +639,65 @@ fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
 }
 
 #[test]
+fn a_tap_is_read_where_it_was_taken_from_or_nowhere() {
+    let elsewhere = "acme/tools is not on GitHub, and FERRO only reads the public taps that are";
+    let unknown = "nothing here says where acme/tools was taken from, and FERRO does not guess it";
+    for (address, why) in [
+        // As `brew tap-new` makes it.
+        (None, unknown),
+        (
+            Some("https://git.example.com/acme/private-tools"),
+            elsewhere,
+        ),
+    ] {
+        let world = World::new();
+        // The one of someone else, that has the usual name.
+        published(&world);
+        world.tapped_from(address);
+        let nobody_is_asked = |when: &str| {
+            let said = world.ferro("outdated");
+            assert_eq!(
+                (said.code, said.out.as_str()),
+                (Some(0), ""),
+                "{when}: {said:?}"
+            );
+            let names = "acme/tools/app, acme/tools/only, acme/tools/viewer";
+            let told = said.err.replace("; ", "\n");
+            assert!(
+                told.contains(&format!("{names} ({why})")),
+                "{when}: {said:?}"
+            );
+            assert_eq!(world.server.asked(), [""; 0], "{when}");
+        };
+        nobody_is_asked("there");
+        world.retire();
+        nobody_is_asked("aside");
+    }
+
+    // A tap of another name is read there too, before and after.
+    let world = World::new();
+    published(&world);
+    world.tapped_from(Some("https://github.com/acme/brew-recipes.git"));
+    let path = "/raw/acme/brew-recipes/HEAD/Formula/only.rb";
+    let text = "class Only < Formula\n  version \"3\"\nend\n";
+    world.server.serve(path, text);
+    let row = "only           1 → 3  (acme/tools)\n";
+    assert_eq!(world.ferro("brew outdated only").out, row);
+    world.retire();
+    std::fs::remove_file(world.home().join("homebrew/taps.json")).unwrap();
+    assert_eq!(world.ferro("brew outdated only").out, row);
+    assert_eq!(world.server.asked(), [path, path]);
+
+    // Its copy is no longer there.
+    let world = World::new();
+    published(&world);
+    std::fs::remove_dir_all(world.prefix().join("Library/Taps")).unwrap();
+    let said = world.ferro("brew outdated only");
+    assert!(said.err.contains(unknown), "{said:?}");
+    assert_eq!(world.server.asked(), [""; 0]);
+}
+
+#[test]
 fn a_tap_that_cannot_be_read_does_not_make_outdated_fail() {
     let world = World::new();
     let [app, only, _] = published(&world);
@@ -644,8 +723,6 @@ fn a_tap_that_cannot_be_read_does_not_make_outdated_fail() {
 #[test]
 fn what_nobody_updates_once_homebrew_is_aside_is_told() {
     let world = World::new();
-    let code = world.prefix().join("Library/Homebrew");
-    std::fs::create_dir_all(&code).unwrap();
     std::fs::create_dir_all(world.prefix().join("bin")).unwrap();
     std::fs::write(world.prefix().join("bin/brew"), "#!/bin/sh\n").unwrap();
     // Before it is asked for.

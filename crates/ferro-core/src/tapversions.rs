@@ -8,14 +8,14 @@
 //! does not answer is left alone for a while.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use ferro_brew::cask::{self, CaskEntry};
 use ferro_brew::survey::Cask;
-use ferro_brew::tapfiles::{self, Repository};
+use ferro_brew::tapfiles::{self, NoRepository, Repository};
 use ferro_brew::tapversion::{self, Found, LARGEST, Sort};
-use ferro_brew::{Installed, plan};
+use ferro_brew::{Installed, plan, retire};
 use ferro_downloader::{DownloadError, Small};
 use serde::{Deserialize, Serialize};
 
@@ -155,7 +155,7 @@ impl Ferro {
         let mut elsewhere = Elsewhere::default();
         let mut questions = Vec::new();
         let mut compared = Vec::new();
-        let homebrew = self.taps_here()?;
+        let homebrews = self.homebrews()?;
         for (mut told, one) in all {
             let Some(tap) = told
                 .tap
@@ -165,7 +165,7 @@ impl Ferro {
                 elsewhere.rest.push(told);
                 continue;
             };
-            match self.tap_question(homebrew.as_deref(), &tap, &one) {
+            match self.tap_question(&homebrews, &tap, &one) {
                 Ok(question) => {
                     compared.push((told, one, tap, question.key.clone()));
                     questions.push(question);
@@ -232,16 +232,15 @@ impl Ferro {
             return Ok(false);
         }
         let mut questions = Vec::new();
-        let homebrew = self.taps_here()?;
-        let homebrew = homebrew.as_deref();
+        let homebrews = self.homebrews()?;
         for package in self.brew_place()?.prefix.all() {
             if let Some(tap) = plan::other_tap(&package) {
-                questions.extend(self.tap_question(homebrew, &tap, &One::Package(package)));
+                questions.extend(self.tap_question(&homebrews, &tap, &One::Package(package)));
             }
         }
         for cask in self.cask_list()? {
             if let Some(tap) = cask.other_tap().map(str::to_owned) {
-                questions.extend(self.tap_question(homebrew, &tap, &One::Cask(cask)));
+                questions.extend(self.tap_question(&homebrews, &tap, &One::Cask(cask)));
             }
         }
         if questions.is_empty() {
@@ -255,7 +254,7 @@ impl Ferro {
     /// The file to look at for `one`, which comes from `tap`; else why there is none.
     fn tap_question(
         &self,
-        homebrew: Option<&Path>,
+        homebrews: &[PathBuf],
         tap: &str,
         one: &One,
     ) -> Result<Question, String> {
@@ -275,10 +274,15 @@ impl Ferro {
             }
             One::Cask(here) => (here.token.as_str(), Sort::Cask, None),
         };
-        let repository = tapfiles::repository(homebrew, tap).ok_or_else(|| {
-            format!("{tap} is not on GitHub, and FERRO only reads the public taps that are")
+        let repository = tapfiles::repository(homebrews, tap).map_err(|why| match why {
+            NoRepository::NotOnGithub => {
+                format!("{tap} is not on GitHub, and FERRO only reads the public taps that are")
+            }
+            NoRepository::NotRecorded => {
+                format!("nothing here says where {tap} was taken from, and FERRO does not guess it")
+            }
         })?;
-        let files = tapfiles::files(homebrew, tap, name, sort, from);
+        let files = tapfiles::files(homebrews, tap, name, sort, from);
         Ok(Question {
             key: key(&repository, sort, name),
             addresses: files
@@ -292,9 +296,13 @@ impl Ferro {
         })
     }
 
-    /// Where the taps are kept on this machine: with the code of Homebrew, when it is there.
-    fn taps_here(&self) -> Result<Option<PathBuf>, Error> {
-        Ok(self.brew_place()?.homebrew.and_then(|h| h.repository))
+    /// Where Homebrew's code is on this machine, with the copies of the taps: in its place,
+    /// then where `ferro brew retire` put it.
+    fn homebrews(&self) -> Result<Vec<PathBuf>, Error> {
+        let place = self.brew_place()?;
+        let aside = retire::put_aside_code(&place.prefix);
+        let here = place.homebrew.and_then(|homebrew| homebrew.repository);
+        Ok(here.into_iter().chain(aside).collect())
     }
 
     /// Whether the tap has a newer version than the one that is here, as for Homebrew's own.

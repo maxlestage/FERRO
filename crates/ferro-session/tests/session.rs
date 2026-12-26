@@ -804,6 +804,10 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
     let receipt = json!({ "source": source("acme/tools", "stable") });
     std::fs::write(room.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
 
+    let git = world.prefix().join("Library/Taps/acme/homebrew-tools/.git");
+    std::fs::create_dir_all(&git).unwrap();
+    let remote = "[remote \"origin\"]\n\turl = https://github.com/acme/homebrew-tools\n";
+    std::fs::write(git.join("config"), remote).unwrap();
     let file = "/taps/acme/homebrew-tools/HEAD/Formula/app.rb";
     let text = "class App < Formula\n  version \"2.2.2\"\nend\n";
     world.server.serve(file, text);
