@@ -192,8 +192,7 @@ fn kept(version: &str, tilde: bool) -> Option<String> {
     (count > 0).then(|| numbers[..count].join("."))
 }
 
-/// Whether it begins with a year and a month: `2026-12-03`, `2026-12`. It would be read as a
-/// pre-release of 2026.0.0.
+/// Whether it begins with a year and a month: `2026-12-03`, `2026-12`.
 fn is_dated(version: &str) -> bool {
     let mut parts = version.split('-');
     let year = parts.next().unwrap_or_default();
@@ -203,9 +202,17 @@ fn is_dated(version: &str) -> bool {
     year.len() == 4 && digits(year) && digits(month) && is_month(month)
 }
 
+/// Whether a `-` follows fewer than three numbers: `2026-12-03`, `1.2-3`. The first would be read
+/// as a pre-release of 2026.0.0.
+fn is_short(version: &str) -> bool {
+    let end = version.find(['-', '+']).unwrap_or(version.len());
+    let (numbers, rest) = version.split_at(end);
+    rest.starts_with('-') && numbers.split('.').count() < 3
+}
+
 /// The order of Homebrew is that of its versions, and of those that are not like FERRO's.
 fn order(a: &str, b: &str, homebrew: bool) -> Ordering {
-    let homebrew = homebrew || is_dated(a) || is_dated(b);
+    let homebrew = homebrew || is_short(a) || is_short(b);
     match (parse_version(a), parse_version(b)) {
         (Ok(a), Ok(b)) if !homebrew => a.cmp(&b),
         _ => version::compare(a, b),
@@ -216,7 +223,7 @@ fn order(a: &str, b: &str, homebrew: bool) -> Ordering {
 /// revision of Homebrew, in `1.0.0`.
 fn is_in(version: &str, of: &str, homebrew: bool) -> bool {
     if !homebrew
-        && !is_dated(version)
+        && !is_short(version)
         && let Ok(version) = parse_version(version)
     {
         if let Ok(of) = VersionSpec::parse(of) {
@@ -343,6 +350,21 @@ mod tests {
             ("tool <2026", &["2025-12-31"], &["2026-01-01"]),
             ("tool >2025", &["2026-01-01"], &["2025-12-31"]),
             ("tool <3", &["2.9"], &["2026-12-03"]),
+            // Nor is what follows a version that is not made of three numbers.
+            ("tool >=1.2", &["1.2-3", "1.2"], &["1.1-9", "1.1"]),
+            ("tool ^1.2", &["1.2-3", "1.3-1"], &["1.1-9", "2.0-1"]),
+            ("tool <1.2", &["1.1-9"], &["1.2-3"]),
+            ("tool@1.2", &["1.2-3", "1.2-3.1"], &["1.3-1", "1.20-3"]),
+            ("tool >1.2-3", &["1.2-4", "1.3"], &["1.2-3", "1.2"]),
+            (
+                "tool >=2026",
+                &["2026-49", "2026-1203", "2026-12.1"],
+                &["2025-49"],
+            ),
+            ("tool ^2026", &["2026-49"], &["2025-49", "2027-1"]),
+            ("tool >=20261203", &["20261203-1"], &["20261202-9"]),
+            ("tool <=1.2-rc", &["1.2-rc", "1.2-beta"], &["1.2"]),
+            ("tool <2.0.0", &["2.0-rc.1", "2-beta"], &["2.0-3"]),
             // Those of a release that is not out yet.
             (
                 "tool@2.0.0-rc",
