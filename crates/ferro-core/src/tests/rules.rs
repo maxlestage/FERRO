@@ -283,6 +283,17 @@ fn a_refused_bundle_leaves_no_registry() {
         }
     }
     let good = only(&["app", "lib9"]);
+    // Nor the one whose packages have not the attestation that is required.
+    let attested = "[security]\nrequire_attestation = true\n";
+    rule(&mut there, attested);
+    for error in [
+        there.bundle_add_taps(&good).unwrap_err(),
+        there.bundle_sync(&good, false, &mut Silent).unwrap_err(),
+    ] {
+        assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+        assert_eq!(list(&there), before);
+    }
+    rule(&mut there, APP_AND_NEEDS);
     let synced = there.bundle_sync(&good, false, &mut Silent).unwrap();
     assert_eq!((synced.taps_added.len(), synced.installed.len()), (1, 2));
 }

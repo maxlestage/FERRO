@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use ferro_config::Attestations;
 use ferro_model::{Formula, PackageState, format_date};
 use ferro_registry::OFFICIAL_REGISTRY;
 use ferro_security::hash_reader;
@@ -472,7 +473,7 @@ impl Ferro {
         }
         // The rest is known with their formulas: they do not stay for a bundle that is refused.
         if !synced.taps_added.is_empty()
-            && let Err(refused @ Error::Policy { .. }) = self.plan_bundle(bundle)
+            && let Err(refused) = self.bundle_allowed(bundle)
         {
             for name in synced.taps_added.drain(..) {
                 if let Err(error) = self.tap_remove(&name, true) {
@@ -480,6 +481,23 @@ impl Ferro {
                 }
             }
             return Err(refused);
+        }
+        Ok(())
+    }
+
+    /// Refuses the bundle whose packages the policies refuse, or that have not the attestation
+    /// they require. What else is wrong with it is told when it is planned.
+    fn bundle_allowed(&self, bundle: &Bundle) -> Result<(), Error> {
+        let plan = match self.plan_bundle(bundle) {
+            Ok(plan) => plan,
+            Err(refused @ Error::Policy { .. }) => return Err(refused),
+            Err(_) => return Ok(()),
+        };
+        if self.attestations().0 == Attestations::Required {
+            let downloader = self.downloader()?;
+            for step in &plan.steps {
+                self.attest(&step.formula, step.build, &downloader)?;
+            }
         }
         Ok(())
     }
