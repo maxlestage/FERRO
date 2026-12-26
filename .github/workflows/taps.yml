@@ -1,0 +1,41 @@
+# What FERRO can read of the version of the formulas and casks that people install most from
+# other taps than Homebrew's own: two readers, FERRO's in Rust and another in Rythme, read the
+# same files. The run fails when they do not say the same of one, and lists the forms that
+# neither reads. Only public files are read; nothing of a tap is run or installed.
+name: Other taps of Homebrew
+
+on:
+  schedule:
+    - cron: "23 4 * * 4"
+  push:
+    branches: [dev]
+    paths:
+      - crates/ferro-brew/src/tapversion.rs
+      - crates/ferro-brew/src/tapversion/**
+      - scripts/taps-watch.ry
+      - scripts/taps-watch.sh
+      - .github/workflows/taps.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: Read them twice
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The latest one, checked against its SHA-256 by its installer. It has no token.
+      - name: Rythme
+        run: |
+          curl -fsSL --retry 3 https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh -o "$RUNNER_TEMP/rythme.sh"
+          sh "$RUNNER_TEMP/rythme.sh" --dir "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/rythme" --version
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: scripts/taps-watch.sh "$RUNNER_TEMP/taps"
