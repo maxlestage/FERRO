@@ -7,7 +7,7 @@ use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::version::{compare, split};
 use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Lookup, Receipt, Retired};
-use ferro_core::{BrewOutdated, CaskOutdated, Elsewhere, Error, Ferro, Kind, today};
+use ferro_core::{BrewOutdated, CaskOutdated, Elsewhere, Error, Ferro, Kind, look_at_all, today};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
@@ -33,6 +33,12 @@ pub fn info(
     };
     let index = ferro.brew_index()?;
     let outdated = ferro.brew_outdated()?;
+    // As the last `outdated` found it: nobody is asked here.
+    let elsewhere = ferro.brew_elsewhere(&look_at_all(false))?;
+    let is_behind = |kind: Kind, name: &str| {
+        let mut newer = elsewhere.newer.iter();
+        newer.any(|one| one.kind == kind && one.name == name)
+    };
     let mut formulae = Vec::new();
     for name in &packages {
         let here = |name: &str| all.iter().find(|p| p.keg.name == name);
@@ -67,7 +73,10 @@ pub fn info(
                 (formula, Some(installed))
             }
         };
-        let old = outdated.iter().any(|o| o.name == formula.name);
+        let old = match other {
+            Some(here) => is_behind(Kind::Package, &here.keg.name),
+            None => outdated.iter().any(|o| o.name == formula.name),
+        };
         formulae.push(package(&formula, installed, old));
     }
     if version == "v1" {
@@ -80,7 +89,10 @@ pub fn info(
     let mut entries = Vec::new();
     for name in &casks {
         let info = ferro.cask_info(name)?;
-        let old = outdated.iter().any(|o| o.name == info.cask.token);
+        let old = match info.from {
+            Some(_) => is_behind(Kind::Cask, &info.cask.token),
+            None => outdated.iter().any(|o| o.name == info.cask.token),
+        };
         let installed = info.installed.as_ref().filter(|_| !info.elsewhere);
         let mut said = application(&info.cask, installed, old);
         if let Some(tap) = othertap::tap(info.from.as_deref()) {

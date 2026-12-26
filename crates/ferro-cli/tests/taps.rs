@@ -811,6 +811,15 @@ fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
             "not_compared": [made],
         })
     );
+    let said = world.ferro("brew info --json=v2 app only viewer homebrew/small");
+    let said = said.json();
+    let outdated = |kind: &str| -> Vec<Value> {
+        let rows = said[kind].as_array().unwrap().iter();
+        rows.map(|row| row["outdated"].clone()).collect()
+    };
+    assert_eq!(outdated("formulae"), [false, true, false]);
+    assert_eq!(outdated("casks"), [true]);
+
     // Its files were read today: nobody is asked again.
     world.retire();
     let said = world.ferro("upgrade only");
