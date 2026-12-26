@@ -6,7 +6,9 @@ use ferro_cache::ArtifactCache;
 use ferro_downloader::Options as DownloadOptions;
 use ferro_installer::{Installer, Progress, Request};
 use ferro_model::{InstalledPackage, PackageSpec};
+use ferro_security::Sha256Hex;
 
+use crate::policy::Asked;
 use crate::{Error, Ferro, Plan, PlanStep};
 
 impl Ferro {
@@ -40,7 +42,7 @@ impl Ferro {
                 return Err(Error::BuildsDisabled { name });
             }
         }
-        if let Some(reason) = self.policy_refusal(&registry, &formula, build)? {
+        if let Some(reason) = self.policy_refusal(&registry, &formula, build, false)? {
             return Err(Error::Policy { name, reason });
         }
         // After what it needs, and what is said of it.
@@ -70,6 +72,7 @@ impl Ferro {
         let of = plan.steps.len();
         self.go_on(0, of)?;
         self.lock()?;
+        self.still_allowed(plan)?;
         let (step, needed) = plan.steps.split_last().ok_or(Error::NothingToRollBack)?;
         if !needed.is_empty() {
             let needed = Plan {
@@ -152,9 +155,9 @@ impl Ferro {
             });
         }
         if let Some(kept) = self.db.kept(name, version)?
-            && let Some(reason) = self.withdrawal_refusal(&kept.registry, name, version)
+            && let Some(reason) = self.switch_refusal(&kept)?
         {
-            return Err(Error::Withdrawn {
+            return Err(Error::NotActive {
                 name: name.to_owned(),
                 version: version.to_owned(),
                 reason,
@@ -168,10 +171,117 @@ impl Ferro {
         Ok(switched)
     }
 
+    /// Why a kept version is not to become the active one: what refuses an installation refuses
+    /// it too.
+    fn switch_refusal(&self, kept: &InstalledPackage) -> Result<Option<String>, Error> {
+        let (registry, name, version) = (&kept.registry, &kept.name, &kept.version);
+        if let Some(withdrawn) = self.withdrawal_refusal(registry, name, version) {
+            return Ok(Some(withdrawn));
+        }
+        // It is asked for, or needed, as the one it takes the place of.
+        let active = self.db.installed(name)?;
+        let explicit = active.map_or(kept.explicit, |active| active.explicit);
+        self.refused_by_policies(&InstalledPackage {
+            explicit,
+            ..kept.clone()
+        })
+    }
+
+    /// Whether what `step` replaces stays beside it: a directory still asks for it.
+    pub(crate) fn stays_beside(&self, step: &PlanStep, force: bool) -> bool {
+        let package = &step.formula.package;
+        let replaced = step.replaces.as_deref().filter(|_| !force);
+        let holding = |old| self.projects_holding(&package.name, old, &package.version);
+        replaced.is_some_and(|old| !holding(old).is_empty())
+    }
+
+    /// A step that leaves beside it the version it replaces switches to the new one, when that
+    /// one is beside already. Why it cannot: that one is not what the step says, or what
+    /// refuses an installation refuses it.
+    pub(crate) fn beside_refusal(
+        &self,
+        step: &PlanStep,
+        force: bool,
+    ) -> Result<Option<String>, Error> {
+        let package = &step.formula.package;
+        let (name, version) = (&package.name, &package.version);
+        if !self.stays_beside(step, force) {
+            return Ok(None);
+        }
+        let Some(kept) = self.db.kept(name, version)? else {
+            return Ok(None);
+        };
+        let digest = match step.build {
+            true => (step.formula.source.as_ref()).and_then(|source| source.sha256.clone()),
+            false => (step.formula.binary_for(self.platform)).map(|binary| binary.sha256.clone()),
+        };
+        let digest = digest.and_then(|digest| Sha256Hex::parse(&digest).ok());
+        let another = if kept.registry != step.registry {
+            Some(format!(
+                "comes from registry `{}`, and not from `{}`",
+                kept.registry, step.registry
+            ))
+        } else if kept.built != step.build {
+            Some(match kept.built {
+                true => "was built from source, and is not the binary published".to_owned(),
+                false => "is the binary published, and was not built from source".to_owned(),
+            })
+        } else if digest.is_none_or(|digest| digest.as_str() != kept.sha256) {
+            Some(format!(
+                "was made from other files than those `{}` gives now",
+                step.registry
+            ))
+        } else {
+            None
+        };
+        let why = match another {
+            Some(another) => another,
+            None => match self.switch_refusal(&kept)? {
+                Some(refused) => format!("cannot be used: {refused}"),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(format!(
+            "the {version} that is kept beside the version in use {why}. `ferro uninstall {name}@{version}` removes it"
+        )))
+    }
+
+    /// Why the policies refuse a package as it is here, in use or kept beside.
+    pub(crate) fn refused_by_policies(
+        &self,
+        package: &InstalledPackage,
+    ) -> Result<Option<String>, Error> {
+        let formula = package.formula.as_deref();
+        let formula = formula.and_then(|text| ferro_formula::parse(text, &package.name).ok());
+        let refused = match formula {
+            Some(formula) => {
+                let needed = !package.explicit;
+                self.policies_refusal(&package.registry, &formula, package.built, needed)?
+            }
+            // Installed by FERRO 0.3 or older: its name and its version are known all the same.
+            None => self.policy_file_refusal(Asked::installed(package), package.built),
+        };
+        Ok(refused.or_else(|| self.policy.unattested(package)))
+    }
+
+    /// Refuses that an installed package becomes one asked for, when the policy lets it in
+    /// only as others need it.
+    pub fn check_ask_for(&self, name: &str) -> Result<(), Error> {
+        let there = self.db.installed(name)?.filter(|p| !p.explicit);
+        match there.and_then(|p| self.policy_asking_refusal(Asked::installed(&p))) {
+            Some(reason) => Err(Error::Policy {
+                name: name.to_owned(),
+                reason,
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// Records that the user asked for an installed package. Returns whether it was there as
     /// a dependency until then.
     pub fn ask_for(&mut self, name: &str) -> Result<bool, Error> {
         self.lock()?;
+        self.check_ask_for(name)?;
         Ok(self.db.ask_for(name)?)
     }
 

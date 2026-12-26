@@ -330,9 +330,18 @@ or something installed keeps it out, `upgrade` says so and what to run, and does
 by itself. A new version that needs a withdrawn package, or a version of one that was
 withdrawn, is left out, and said: the rest is
 upgraded.
+Without a name, `upgrade` does the same with a new version that the
+[policy](#ferro-policy-show--test---file-f--apply-file---force--clear) refuses, and with the
+packages that would need it: each stays as it is, with the reason (`notes` in the JSON), and
+the rest is upgraded, with the exit code `0`. `ferro upgrade <package>` is refused.
 An upgrade does not take away a version a directory still asks for in its
 `ferro.toml`: the new version becomes the active one, and the one it would have
 replaced stays beside it (see [versions per directory](#versions-per-directory)).
+If a version of the same number is beside already, it becomes the active one only when it is
+the one announced: the same registry, the same digest, built from source or not in the same
+way, and allowed by the [policy](#ferro-policy-show--test---file-f--apply-file---force--clear)
+today. Otherwise the upgrade, or the installation that needs it, is refused before anything
+changes, with the reason and the command that removes it (`ferro uninstall go@1.26.3`).
 Like every change of versions kept side by side, such an upgrade is left out by
 `ferro rollback`: `ferro switch <package> <version>` goes back.
 An upgrade changes versions only: a package installed as a dependency remains one. A
@@ -379,25 +388,29 @@ never touched. A dependency that stays is said with the reason, as `autoremove` 
 
 The rules of the environment in use (a machine, an isolated profile, or a team that
 hands the same file around), in its `policy.toml`. They are checked before anything
-is installed, upgraded, restored, rolled back or built, again by `ferro audit`,
-`ferro doctor` and `ferro policy test`, and before a service starts:
+is installed, upgraded, restored, rolled back, built or [made the active
+version](#versions-side-by-side), before a registry is added, and before a service is
+started; and again by `ferro audit`, `ferro doctor` and `ferro policy test`. They hold for
+the packages of Homebrew too, whose registry is `homebrew`:
 
 ```toml
 [security]
 require_signed_registry = true   # nothing from an unsigned registry or a formula file
 require_attestation = false      # true: a verified build attestation for every artifact
-require_checksum = true          # FERRO always checks the SHA-256: false is refused
+require_checksum = true          # FERRO's own artifacts, always checked: false is refused
+require_vendor_checksum = false  # true: no application of Homebrew without a digest
 
 [registries]
 allow = ["official", "company"]  # empty: any; deny = […] works too
 
 [packages]
-allow = ["git", "ripgrep", "lib*"]   # `*` at the end: names that start so
+allow = ["git", "ripgrep", "lib*", "homebrew/ffmpeg", "company/*"]
+allow_needed = true              # what these need comes with them
 deny = ["example-malicious-package"]
 
 [versions]
 allow_prerelease = false
-deny = ["openssl <3", "node@21"]
+deny = ["openssl <3", "node@21"] # what each means: see below
 
 [platforms]
 arch = ["aarch64"]               # this machine must be one of them
@@ -411,10 +424,139 @@ allow = true
 hardening = "full"               # services cannot start with less
 ```
 
-`test` checks a policy (this one, or `--file`) and lists the installed packages that
-break it (exit code `1`). `apply` checks the file and refuses it while installed
-packages break it, unless `--force` (they stay, and `ferro audit` reports them).
-`clear` goes back to the default rules. A refusal always says which rule refused.
+`test` checks a policy (this one, or `--file`) and lists all that is here and breaks it (exit
+code `1`): the packages of FERRO's registries, even those that FERRO 0.3 or older installed;
+the packages of Homebrew, whoever installed them, and its applications; the versions kept
+beside the one in use; and the services that were started. What nobody can judge is listed apart,
+with the reason, and does not change the exit code: an application whose version is no longer in
+the catalog of Homebrew when `require_vendor_checksum` is asked, or a version of a package of
+Homebrew whose receipt cannot be read when a rule is about where it comes from or how it was
+made (`ferro switch` does not make that one the version in use). `test --json` is the report to
+keep: `violations`, `not_judged`, the `policies` in
+force (the file each comes `from`; none without a policy) and the version of `ferro`. `apply`
+checks the file in the same way and refuses it while something breaks it, unless `--force`
+(what is there stays, and is reported). `ferro doctor` says it too; `ferro audit` is about
+FERRO's packages, and its text ends with the packages of Homebrew that break the policy (its
+`--json` does not have them: `policy test --json` does).
+`clear` goes back to the default rules. A refusal always says which rule refused, and the
+file it is in. The file is kept as it was written, comments included: they are the place for
+the reason of a rule. When `policy.toml` is a link, `apply` writes the file it leads to, and
+`clear` removes the link alone. Both commands leave a line in `ferro history`.
+
+**How a package is named**: by its name, or by its registry and its name (`homebrew/ffmpeg`,
+`company/tool`). A `*` at the end is for all that starts so: `lib*`, `company/*`. Denied, a
+name is also that of its versions in Homebrew: `node` denies `node@22`, but not `node-build`.
+Allowed, it is only itself. `deny` wins over `allow`, and an empty `allow` allows any package.
+Homebrew has packages and applications, sometimes of the same name: `homebrew/core/docker` is
+the package alone, `homebrew/cask/docker` the application alone, and `homebrew/docker` both.
+In the same way, `deny = ["homebrew/cask/*"]` refuses all the applications, and nothing else. A
+package that Homebrew renamed is known by its former names too, in `[packages]` and in
+`[versions]`: a rule written before still covers it, unless another package has that name now.
+An alias (`kubectl` for `kubernetes-cli`) is not a name for a rule.
+
+A name that nothing can have (`openssl <3`, `*ssl`, `Git`, `homebrew/casks/docker`) would
+protect nothing: the policy is refused, with the line and what to write. A registry can have
+capitals (`Company`), because one put there by hand has the name of its directory; packages, the
+taps of Homebrew and the registries `homebrew`, `official` and `file` cannot.
+
+**What an allowed package needs** must be in `allow` too, unless `allow_needed = true`: the
+list is then asked only of the packages that somebody asks for, and what these need comes with
+them. It is still refused by itself (`ferro install`, `ferro use --global`), so that nobody
+gets round the list, and `deny` and all the other rules still hold for it. A refusal names the
+package that needs it: *app cannot be installed: it needs lib9, and lib9 is not in
+`packages.allow` of the policy …*.
+
+**What a rule on versions means** is the same for FERRO's packages and for Homebrew's:
+
+| Rule | Covers |
+| --- | --- |
+| `node`, `node *` | every version |
+| `node@21`, `node =21` | 21 and all of 21.x, as in `ferro install node@21` |
+| `tool@1.0.0` | 1.0.0 and its revisions in Homebrew (`1.0.0_1`), not 1.0.1 |
+| `openssl <3` | all that comes before 3, 3.0.0-rc.1 included |
+| `openssl <=3.4` | all that comes before 3.4, and all of 3.4.x |
+| `openssl >3.4`, `openssl >=3.5` | what comes after 3.4.x; 3.5 and what follows |
+| `xz >=5.6.0, <5.6.2` | both at once; what follows a comma has its sign |
+| `tool ^1.2`, `tool ~1.2`, `tool 1.2` | from 1.2 on, before 2; before 1.3; as `^1.2` |
+| `openssl@3 <3.5` | the package `openssl@3` of Homebrew alone, before 3.5 |
+
+Versions are compared in their order, pre-releases and the revisions of Homebrew included, and
+those that are not made of three numbers (`2026-12-03`, `1.2-3`, `10.6p1`) in the order of
+Homebrew. So `dated <2026-12` covers 2026-11-01, `dated@2026-12` covers 2026-12-03, `tool >=1.2`
+covers 1.2-3, and `tool@2.0.0-rc` covers 2.0.0-rc.1, whoever publishes the package. A
+package whose version tells nothing (`latest`) is refused when a rule names it with a version:
+nobody can tell. The `v` that a project writes before its versions changes nothing: `node@v21`
+is `node@21`. Some applications of Homebrew have a comma in their version (`3.0.1,d916271`):
+write what comes before it, `font-3270@3.0.1`. The whole is refused when the file is read, for
+it would be two versions at once.
+
+A pre-release is a version that says so (`alpha`, `beta`, `rc`, `pre`, `dev`, `nightly`,
+`canary`, `snapshot`), and, for the packages of FERRO's registries, any version with something
+after a `-` (`2.0.0-next.1`), but for a date. For Homebrew, a `-` alone does not make one.
+
+**The digests**: `require_checksum` is about FERRO's own artifacts, which are always checked,
+and changes nothing. Some vendors give no digest for the application that Homebrew describes;
+FERRO says so, and installs it. `require_vendor_checksum = true` refuses them.
+
+**Policies written before these rules** become stricter by themselves, and need no change but
+for the last two points here:
+
+- `versions.deny` now covers the versions of Homebrew that are not made of three numbers,
+  pre-releases, and `node@22` where the rule says `node`; `packages.deny` covers `node@22` too;
+- `allow_prerelease = false` now refuses the packages of Homebrew that say they are
+  pre-releases without a `-` (`1.4rc5`), and no longer those with a mere `-` (`1.6.0-641`);
+  of FERRO's, a date (`2026-12-03`) is no longer one;
+- `test`, `apply` and `doctor` now report what they did not see: run `ferro policy test`
+  before an automatic job depends on its exit code;
+- one rule covers less: `tool@1.0.0` was read as "1.0.0 and all that follows, before 2", and is
+  now 1.0.0; in the same way, `tool@1.2` is now 1.2.x. Write `tool ^1.0.0` for what it did;
+- one rule is refused: `tool >=1.2, 1.5`, where what follows the comma has no sign. Write
+  `tool >=1.2, ^1.5`;
+- a name of `[packages]` or `[registries]` that nothing can have is refused too: it did nothing.
+
+`allow_needed` and `require_vendor_checksum` are off until they are written. An older FERRO
+refuses a file that has them.
+
+**What a policy leaves alone** is what is there. A package installed before the rule keeps
+working: `ferro exec` runs it, and the shell hook gives its commands, without asking the
+policy; `ferro audit` reports it. In the same way, a policy refuses that you start a service,
+and reports one that runs already: an upgrade or a `ferro switch` restarts it with its new
+version, then says which rule it breaks, and `ferro services stop <package>` stops it.
+
+Nor is it asked when a formula is tried and not kept: `ferro formula check --run` and `ferro
+formula bump --run`, with `--build` or not, install in a home of their own, which goes
+afterwards, and run the test commands [isolated](#is-a-registry-ready-to-be-published). They
+do so under any policy, and when it cannot be read.
+
+**What it asks of a service**: `allow = false` refuses to start any, those of Homebrew
+included. With `hardening = "full"`, a service starts with nothing less: it is refused, and not
+left running, where the [system cannot give it](#ferro-services). FERRO does not harden the
+services of Homebrew: a policy that has a `hardening`, `full` or `basic`, refuses to start
+them.
+
+**What it asks of a registry**: `ferro tap add` and `ferro bundle import` do not add one that
+`[registries]` refuses, nor one without a key under `require_signed_registry`. A bundle adds
+none of its registries when one of them is refused, or one of its packages for its name or its
+version (what is known only with the formulas of a registry, the build attestations included, is
+looked at once it is added, and it is removed again if the bundle is refused), and none where
+the policy says [which registries are trusted](#where-a-formula-of-a-bundle-comes-from).
+
+**When it is read**: when the command begins, and once more when it becomes the only one
+changing the installation. If the file has changed in between, what was planned is asked about
+again, and refused before anything changes if the new rules do not let it in. Applying a
+policy keeps the mode, the owner and the group of the file that was there. It is replaced in
+one step, or written in place where you cannot do that: it belongs to somebody else of your
+team, you cannot write in its directory, or it is mounted there on its own.
+
+**A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
+FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
+back, building, switching to another version, adding a registry, starting a service. The
+refusal gives the file, the line and the reason. All the rest works: `list`, `exec`, `update`,
+`uninstall`, `ferro doctor`, which reports it, and first of all `policy apply` and `policy
+clear`, which put it right. They leave a directory of that name alone: move it away yourself. A
+file with nothing but comments is a policy without rules; an empty one is a mistake. `test
+--file` fails on a file that is missing or cannot be read: run it before you give the file to
+others.
 
 A bundle, a snapshot file or a profile does not decide which registry a package comes from:
 see [where a formula of a bundle comes from](#where-a-formula-of-a-bundle-comes-from).
@@ -920,7 +1062,8 @@ the one exported: another SHA-256 (the registry changed that version), or a vers
 the registry no longer has, refuses the import before anything is installed, so a
 bundle reproduces the same environment or nothing. Formulas installed from a file
 are embedded in the bundle. As every install, builds from source are shown and must
-be accepted (`--yes`), and the policies of the registries apply.
+be accepted (`--yes`), and the policies apply, that of the environment before any registry
+is added. A bundle that names a package twice is refused.
 
 `diff` lists what is missing (`+`), at another version (`~`), not in the bundle
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
@@ -943,10 +1086,11 @@ a registry that is signed, with its keys. Otherwise:
    `--json`).
 
 A bundle does not bring its own registry past such a rule either. With a policy that has
-`require_signed_registry` or a list of allowed registries, or with
-`security.require_signatures`, a registry the bundle needs and that is not here is refused
-instead of added, in a dry run too: the file would choose its name and its key. Add it
-yourself, with the key its owner gave you: `ferro tap add <name> <source> --key <key>`.
+`require_signed_registry`, a list of allowed registries or packages allowed by the name of
+theirs (`company/*`), or with `security.require_signatures`, a registry the bundle needs and
+that is not here is refused instead of added, in a dry run too: the file would choose its name
+and its key. Add it yourself, with the key its owner gave you:
+`ferro tap add <name> <source> --key <key>`.
 
 The same goes for `ferro snapshot restore` and `ferro profile use`. FERRO 0.49.0 and earlier
 believed what the bundle said. A package that is there already stays as it is.
@@ -1001,7 +1145,11 @@ cannot be planned, it is left out and named, with `ferro install <package>`. Wha
 instead, with the package of another registry if there is one, and the rest comes. `ferro
 switch` exchanges them: the kept version becomes active (its commands take the plain names, its record replaces the active
 one) and the version active until then is kept under versioned names; a pinned
-package is not switched, nor is one to a version whose files are gone. Each of these steps is
+package is not switched, nor is one to a version whose files are gone, or that the
+[policies](#ferro-policy-show--test---file-f--apply-file---force--clear) refuse today, although
+they let it in: one without a build attestation, for example, now that they are required. This
+holds for `ferro use --global` and for the packages of Homebrew, where the receipt of each
+version says where that one comes from and whether it was built from source. Each of these steps is
 in `ferro history`; `ferro rollback` leaves them out (they are undone by `switch` and `uninstall <name>@<version>`). Kept
 versions keep their artifacts in the cache and are checked by `ferro doctor`; bundles
 and profiles hold the active versions only. What a kept version needs counts as what the
@@ -1033,7 +1181,9 @@ ripgrep = "latest"   # the newest installed
 A version is `latest`, or a version written as far as it matters: `1` is any 1.x.y,
 `1.26` any 1.26.x, `1.26.3` that one. The newest installed version that answers is
 used, a [withdrawn](#withdrawn-versions) one only when no other answers: FERRO then says it.
-`ferro use go` (without a version) writes `latest`. A `ferro.toml` holds for its
+`ferro use go` (without a version) writes `latest`. A registry that is named
+(`ferro use company/go@1.26`) is the one it comes from: the same version installed from another
+is refused, with what to do. A `ferro.toml` holds for its
 directory and every directory under it; where several apply, the nearest one decides,
 package by package. The rest of the file is yours: `ferro use` changes one line.
 
@@ -1171,8 +1321,11 @@ Rolling back again goes further back in time: a rollback is never picked by
 number.
 
 A rollback is an ordinary transaction: the artifact comes from the cache, or is
-downloaded again from its address, and is verified as always. It is refused, with
-the reason, when the package changed since the operation (undo the later operations
+downloaded again from its address, and is verified as always. When a policy or
+`security.attestations` requires build attestations, those of everything `--all` would
+install again are verified before anything is undone; otherwise, only those that were fetched
+before are, so that a rollback works without a network. It is refused, with the reason, when
+the package changed since the operation (undo the later operations
 first), when the package is pinned at another version, when another package needs
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
@@ -1999,7 +2152,9 @@ A service is confined by its manager (`services.hardening`, `full` by default):
 | macOS (launchd) | run through `sandbox-exec`: writing in the home directory refused but for its directory and its log, keys and credentials neither read nor written; files private to the user | files private to the user |
 
 Where systemd cannot give a user's service a namespace (no unprivileged user
-namespaces), `start` falls back to `basic` and says so. `ferro services list` and
+namespaces), `start` falls back to `basic` and says so, unless a
+[policy](#ferro-policy-show--test---file-f--apply-file---force--clear) requires `full`: the
+service is then refused. `ferro services list` and
 `info` show the hardening of each started service. A service that must write
 elsewhere in your home directory runs with `ferro config set services.hardening basic`.
 

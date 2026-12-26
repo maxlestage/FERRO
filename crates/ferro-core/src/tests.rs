@@ -1200,6 +1200,11 @@ fn wrong_registries_are_refused() {
         ferro.tap_add("file", empty, None),
         Err(Error::TapReserved(_))
     ));
+    // A policy calls Homebrew's packages so.
+    assert!(matches!(
+        ferro.tap_add("homebrew", empty, None),
+        Err(Error::TapReserved(_))
+    ));
     assert!(matches!(
         ferro.tap_add("Bad Name", empty, None),
         Err(Error::Name(_))
@@ -3076,11 +3081,152 @@ fn required_attestations_refuse_artifacts_without_one() {
         .unwrap();
     let error = install(&mut ferro, &["tool"], InstallOptions::default()).unwrap_err();
     assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+    let setting = "and security.attestations is `required`";
+    assert!(error.to_string().ends_with(setting), "{error}");
     assert!(ferro.db.installed("tool").unwrap().is_none());
+    // A policy that asks for them is named, not the setting.
+    ferro.set_config("security.attestations", "off").unwrap();
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+    let error = install(&mut ferro, &["tool"], InstallOptions::default()).unwrap_err();
+    let policy = format!(
+        "and the policy {} requires one",
+        ferro.policy_file().display()
+    );
+    assert!(error.to_string().ends_with(&policy), "{error}");
+    ferro.policy_clear().unwrap();
     // Checked only where published (the default): installed, not attested.
     ferro.set_config("security.attestations", "check").unwrap();
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
     assert_eq!(ferro.audit(&[]).unwrap()[0].provenance.attestation, None);
+}
+
+#[test]
+fn a_required_attestation_is_verified_before_a_rollback_changes_anything() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    world.publish("tool", "2.0.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    // One command: the upgrade, then another package.
+    ferro.start_batch();
+    let plan = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    install(&mut ferro, &["other"], InstallOptions::default()).unwrap();
+    ferro.end_batch();
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+
+    let versions = |ferro: &Ferro| {
+        let version = |name: &str| ferro.db.installed(name).unwrap().map(|p| p.version);
+        (version("tool"), version("other"))
+    };
+    let both = (Some("2.0.0".to_owned()), Some("1.0.0".to_owned()));
+    // The package that would go first is still there: all is verified before.
+    let error = ferro.rollback_batch(false, &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+    assert_eq!(versions(&ferro), both);
+    let upgraded = ferro.plan_rollback_batch().unwrap();
+    let upgraded = upgraded.iter().find(|r| r.target.package == "tool");
+    let error = ferro.rollback(upgraded.unwrap(), &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::NotAttested { .. }), "{error}");
+    assert_eq!(versions(&ferro), both);
+}
+
+#[test]
+fn a_version_kept_without_a_required_attestation_does_not_become_the_active_one() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    beside(&mut ferro, "tool@1.0.0");
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+    let error = ferro.switch("tool", "1.0.0").unwrap_err();
+    assert!(matches!(error, Error::NotActive { .. }), "{error}");
+    let reason = "it was installed without a verified build attestation";
+    assert!(error.to_string().contains(reason), "{error}");
+    assert_eq!(
+        ferro.db.installed("tool").unwrap().unwrap().version,
+        "2.0.0"
+    );
+}
+
+#[test]
+fn a_rollback_records_the_attestation_it_verified() {
+    let world = World::new();
+    publish_attested(
+        &world,
+        "https://github.com/sigstore/sigstore-js",
+        NPM_ATTESTATIONS,
+    );
+    let mut ferro = world.ferro();
+    let rule = Policy::parse("[security]\nrequire_attestation = true\n", "test").unwrap();
+    ferro.policy_apply(&rule).unwrap();
+    install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap();
+    ferro.uninstall("sigstore", false).unwrap();
+    let removal = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&removal, &mut Silent).unwrap();
+    assert!(
+        ferro
+            .db
+            .installed("sigstore")
+            .unwrap()
+            .unwrap()
+            .attestation
+            .is_some()
+    );
+}
+
+/// What it puts back is in the cache: it works without a network, and does not wait for one.
+#[test]
+fn a_rollback_asks_nobody_for_attestations_that_are_not_required() {
+    let world = World::new();
+    let place = world.server.refuse("/attestation.json", 404);
+    let publish = |name: &str, version: &str| {
+        let file = world.publish(name, version, &[]);
+        let formula = std::fs::read_to_string(&file).unwrap();
+        let strip = "strip_components = 1\n";
+        let formula = formula.replace(strip, &format!("{strip}attestation = \"{place}\"\n"));
+        std::fs::write(&file, formula).unwrap();
+    };
+    publish("one", "1.0.0");
+    publish("two", "1.0.0");
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["one", "two"], InstallOptions::default()).unwrap();
+    publish("one", "2.0.0");
+    publish("two", "2.0.0");
+    drop(ferro);
+    let mut ferro = world.ferro();
+    ferro.start_batch();
+    let plan = ferro.plan_upgrade(&[]).unwrap();
+    ferro.install(&plan, &mut Silent).unwrap();
+    ferro.end_batch();
+    assert_eq!(world.server.hits("/attestation.json"), 4);
+    let undone = ferro.rollback_batch(false, &mut Silent).unwrap();
+    let versions: Vec<_> = undone.into_iter().flatten().map(|p| p.version).collect();
+    assert_eq!(versions, ["1.0.0", "1.0.0"]);
+    assert_eq!(world.server.hits("/attestation.json"), 4);
+
+    // One that was fetched once is verified again, and recorded.
+    publish_attested(
+        &world,
+        "https://github.com/sigstore/sigstore-js",
+        NPM_ATTESTATIONS,
+    );
+    drop(ferro);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap();
+    ferro.uninstall("sigstore", false).unwrap();
+    let removal = ferro.plan_rollback(None).unwrap();
+    ferro.rollback(&removal, &mut Silent).unwrap();
+    let back = ferro.db.installed("sigstore").unwrap().unwrap();
+    assert!(back.attestation.is_some());
+    assert_eq!(world.server.hits("/sigstore-5.0.1.attestations.json"), 1);
 }
 
 #[test]
@@ -3732,7 +3878,7 @@ fn a_policy_refuses_what_it_does_not_allow_and_tells_what_breaks_it() {
         "test",
     )
     .unwrap();
-    let violations = ferro.policy_violations(Some(&policy)).unwrap();
+    let violations = ferro.policy_check(Some(&policy)).unwrap().violations;
     assert_eq!(violations.len(), 1);
     assert_eq!(violations[0].package, "tool");
     ferro.policy_apply(&policy).unwrap();
@@ -3743,7 +3889,12 @@ fn a_policy_refuses_what_it_does_not_allow_and_tells_what_breaks_it() {
             Err(Error::Policy { reason, .. }) => reason,
             other => panic!("{name}: {other:?}"),
         };
-    assert!(refused(&mut ferro, "other").contains("denied by the policy (`other <2`)"));
+    // With the file it comes from.
+    let named = format!(
+        "denied by the policy {} (`other <2`)",
+        ferro.policy_file().display()
+    );
+    assert!(refused(&mut ferro, "other").contains(&named));
     assert!(refused(&mut ferro, "beta").contains("pre-release"));
     // The audit and doctor say what is installed against it.
     let audit = &ferro.audit(&["tool".to_owned()]).unwrap()[0];
@@ -4488,4 +4639,5 @@ mod cache;
 mod claimed;
 mod followed;
 mod kept;
+mod rules;
 pub(crate) mod stopping;

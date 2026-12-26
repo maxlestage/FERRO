@@ -132,10 +132,13 @@ pub enum Error {
         "nothing was run: test commands are programs of others, run without network and without anything of yours, and FERRO cannot isolate them here: {reason}. To run them with your rights all the same: --allow-no-isolation"
     )]
     TestsNotIsolated { reason: String },
-    #[error(
-        "{name} has no build attestation FERRO can verify ({reason}), and security.attestations is `required`"
-    )]
-    NotAttested { name: String, reason: String },
+    #[error("{name} has no build attestation FERRO can verify ({reason}), and {required_by}")]
+    NotAttested {
+        name: String,
+        reason: String,
+        /// The setting, or the policy.
+        required_by: String,
+    },
     #[error("the date `{0}` of SOURCE_DATE_EPOCH is not a number of seconds since 1970")]
     SourceDate(String),
     #[error("portable bundle: {0}")]
@@ -204,7 +207,7 @@ pub enum Error {
         problem: ferro_registry::TrustError,
     },
     #[error("{name} {version} cannot be the active version: {reason}")]
-    Withdrawn {
+    NotActive {
         name: String,
         version: String,
         reason: String,
@@ -226,6 +229,8 @@ pub enum Error {
     KeyExists(String),
     #[error("there is already a registry named `{0}`")]
     TapExists(String),
+    #[error("registry `{name}` cannot be added: {reason}")]
+    TapRefused { name: String, reason: String },
     #[error("`{0}` is a name FERRO keeps for itself: choose another one")]
     TapReserved(String),
     #[error("there is no registry named `{0}` (see `ferro tap list`)")]

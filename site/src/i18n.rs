@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 48],
+    pub history_list: [(&'static str, &'static str); 49],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.50 · ",
+        "Version 0.51 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.50: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.51: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1162,11 +1162,15 @@ pub const EN: Texts = Texts {
             "0.50",
             "ferro ui starts with what can be updated, and has the packages and applications of Homebrew beside those of FERRO. Before any change it shows the plan: what is installed, replaced or removed, every warning, and the same command for the terminal; what was shown is what is done. Downloads are followed as they come, Esc stops between two packages, and the end says what was done and what was not. What needs the administrator is not done there: the command to type is given. A shared bundle no longer decides which registry its packages come from: FERRO checks it. ferro uninstall homebrew/cask/docker removes the application, not the package of the same name.",
         ),
+        (
+            "0.51",
+            "ferro policy keeps what it promises: every command that installs, switches, adds or starts something asks the rules, for the packages and services of Homebrew too, and a rule means the same for all. deny = [\"node\"] covers node@22 as well; allow_needed lets in what an allowed package needs. A policy that cannot be read refuses what it would have been asked, says at which line, and stops nothing else. ferro policy test looks at everything that is here, and says what it could not judge. ferro upgrade leaves aside what the policy refuses and upgrades the rest; and a version kept beside is only put in use if it is the one announced. Written policies become a little stricter: run ferro policy test once after the update.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.50.",
+        lead: "Short answers, true to FERRO 0.51.",
     },
     faq_list: [
         (
@@ -1304,7 +1308,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.50 · ",
+        "Version 0.51 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2219,7 +2223,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.50 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.51 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2588,11 +2592,15 @@ pub const FR: Texts = Texts {
             "0.50",
             "ferro ui commence par ce qui peut être mis à jour, et montre les paquets et les applications de Homebrew à côté de ceux de FERRO. Avant tout changement, il montre ce qui va être installé, remplacé ou enlevé, chaque avertissement et la même commande pour le terminal ; ce qui a été montré est ce qui est fait. Les téléchargements se suivent pendant qu'ils arrivent, Échap arrête entre deux paquets, et la fin dit ce qui est fait et ce qui ne l'est pas. Ce qui demande l'administrateur n'y est pas fait : la commande à taper est donnée. Un bundle partagé ne décide plus de quel registre viennent ses paquets : FERRO le vérifie. ferro uninstall homebrew/cask/docker retire l'application, et non le paquet du même nom.",
         ),
+        (
+            "0.51",
+            "ferro policy tient ce qu'elle promet : chaque commande qui installe, change de version, ajoute ou démarre quelque chose interroge les règles, pour les paquets et les services de Homebrew aussi, et une règle veut dire la même chose pour tous. deny = [\"node\"] couvre aussi node@22 ; allow_needed laisse venir ce dont un paquet permis a besoin. Une politique illisible refuse ce qu'on lui aurait demandé, dit à quelle ligne, et n'arrête rien d'autre. ferro policy test regarde tout ce qui est là, et dit ce qu'il n'a pas pu juger. ferro upgrade laisse de côté ce que la politique refuse et met à niveau le reste ; et une version gardée à côté n'est mise en service que si c'est bien celle annoncée. Les politiques déjà écrites deviennent un peu plus strictes : lancez ferro policy test une fois après la mise à jour.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.50.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.51.",
     },
     faq_list: [
         (
@@ -2738,7 +2746,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.50 · ",
+        "Versión 0.51 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3638,7 +3646,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.50: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.51: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4004,11 +4012,15 @@ pub const ES: Texts = Texts {
             "0.50",
             "ferro ui empieza por lo que se puede actualizar, y muestra los paquetes y las aplicaciones de Homebrew junto a los de FERRO. Antes de cualquier cambio muestra qué se instala, se sustituye o se quita, cada advertencia y la misma orden para la terminal; lo que se mostró es lo que se hace. Las descargas se siguen mientras llegan, Esc detiene entre dos paquetes, y el final dice qué se hizo y qué no. Lo que necesita al administrador no se hace ahí: se da la orden que hay que escribir. Un bundle compartido ya no decide de qué registro vienen sus paquetes: FERRO lo comprueba. ferro uninstall homebrew/cask/docker quita la aplicación, no el paquete del mismo nombre.",
         ),
+        (
+            "0.51",
+            "ferro policy cumple lo que promete: cada orden que instala, cambia de versión, añade o arranca algo consulta las reglas, también para los paquetes y servicios de Homebrew, y una regla significa lo mismo para todos. deny = [\"node\"] cubre también node@22; allow_needed deja entrar lo que necesita un paquete permitido. Una política que no se puede leer rechaza lo que se le habría preguntado, dice en qué línea, y no detiene nada más. ferro policy test mira todo lo que hay, y dice lo que no pudo juzgar. ferro upgrade deja aparte lo que la política rechaza y actualiza el resto; y una versión guardada al lado solo se pone en uso si es la anunciada. Las políticas ya escritas se vuelven un poco más estrictas: ejecute ferro policy test una vez después de actualizar.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.50.",
+        lead: "Respuestas breves, fieles a FERRO 0.51.",
     },
     faq_list: [
         (

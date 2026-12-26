@@ -14,6 +14,7 @@
 //! otherwise, and are verified as always. Only what FERRO manages is restored.
 
 use ferro_cache::ArtifactCache;
+use ferro_config::Attestations;
 use ferro_installer::{Installer, Request};
 use ferro_model::{Formula, InstalledPackage, TransactionRecord, TransactionStatus};
 
@@ -164,21 +165,30 @@ impl Ferro {
             RollbackAction::Restore { formula, .. } => formula.binary_for(self.platform).is_none(),
             RollbackAction::Remove { .. } => false,
         };
+        self.restore_allowed(&action, build)?;
+        Ok(Rollback {
+            target,
+            action,
+            build,
+        })
+    }
+
+    /// Refuses to install again what the policies refuse now.
+    fn restore_allowed(&self, action: &RollbackAction, build: bool) -> Result<(), Error> {
         if let RollbackAction::Restore {
-            formula, registry, ..
-        } = &action
-            && let Some(reason) = self.policy_refusal(registry, formula, build)?
+            formula,
+            registry,
+            explicit,
+            ..
+        } = action
+            && let Some(reason) = self.policy_refusal(registry, formula, build, !explicit)?
         {
             return Err(Error::Policy {
                 name: formula.package.name.clone(),
                 reason,
             });
         }
-        Ok(Rollback {
-            target,
-            action,
-            build,
-        })
+        Ok(())
     }
 
     /// The last operation of `name` that can be undone, and how.
@@ -229,20 +239,34 @@ impl Ferro {
         accept_builds: bool,
         progress: &mut dyn Progress,
     ) -> Result<Vec<Option<InstalledPackage>>, Error> {
-        let ids: Vec<i64> = self
-            .plan_rollback_batch()?
-            .into_iter()
-            .map(|r| r.target.id)
-            .collect();
+        let plans = self.plan_rollback_batch()?;
+        // All of them before anything changes, as for an installation.
+        for rollback in &plans {
+            self.attest_again(rollback)?;
+        }
         let mut done = Vec::new();
-        for id in ids {
-            let rollback = self.plan_rollback(Some(id))?;
+        for planned in &plans {
+            let rollback = self.plan_rollback(Some(planned.target.id))?;
             if rollback.build && !accept_builds {
                 return Err(Error::BuildNotAccepted);
             }
             done.push(self.rollback(&rollback, progress)?);
         }
         Ok(done)
+    }
+
+    /// The verified build attestation of what a rollback installs, if it installs something:
+    /// refused without one when they are required. Otherwise only one that was fetched before is
+    /// verified: a rollback works without a network, from the cache, and does not wait for one.
+    fn attest_again(&self, rollback: &Rollback) -> Result<Option<String>, Error> {
+        let RollbackAction::Restore { formula, .. } = &rollback.action else {
+            return Ok(None);
+        };
+        let required = self.attestations().0 == Attestations::Required;
+        if !required && !self.has_attestation(formula, rollback.build) {
+            return Ok(None);
+        }
+        self.attest(formula, rollback.build, &self.downloader()?)
     }
 
     /// Undoes an operation as [`plan_rollback`](Self::plan_rollback) decided.
@@ -253,6 +277,8 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Option<InstalledPackage>, Error> {
         self.lock()?;
+        self.restore_allowed(&rollback.action, rollback.build)?;
+        let attestation = self.attest_again(rollback)?;
         let id = rollback.target.id;
         match &rollback.action {
             RollbackAction::Remove { name, .. } => {
@@ -305,7 +331,7 @@ impl Ferro {
                     reverts: Some(id),
                     build: rollback.build,
                     signed_by: signed_by.as_deref(),
-                    attestation: None,
+                    attestation: attestation.as_deref(),
                 };
                 let package = installer.install(&mut self.db, request, progress)?;
                 crate::withdrawn::note_here(&self.paths, &self.db, &self.registries);

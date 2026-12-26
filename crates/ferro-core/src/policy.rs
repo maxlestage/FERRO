@@ -1,18 +1,21 @@
 //! `ferro policy`: the rules of a machine, a profile or a team, in a file
 //! (`policy.toml` of the environment in use). They are checked before anything is
 //! installed, upgraded, restored or rolled back, again by `ferro audit` and
-//! `ferro policy test`, and before a service starts.
+//! `ferro policy test`, and before a service starts. While the file cannot be read, all of
+//! that is refused, and the rest of FERRO works.
 //!
 //! ```toml
 //! [security]
 //! require_signed_registry = true   # no package from an unsigned registry or a file
 //! require_attestation = false      # a verified build attestation for every artifact
+//! require_vendor_checksum = true   # no application whose vendor gives no digest
 //!
 //! [registries]
 //! allow = ["official", "company"]  # empty: any
 //!
 //! [packages]
-//! allow = ["git", "ripgrep", "lib*"]
+//! allow = ["git", "ripgrep", "lib*", "company/*"]
+//! allow_needed = true              # what they need comes with them
 //! deny = ["example-malicious-package"]
 //!
 //! [versions]
@@ -33,10 +36,100 @@
 
 use std::path::{Path, PathBuf};
 
-use ferro_model::{Dependency, Formula, parse_version};
+use ferro_config::Attestations;
+use ferro_model::{InstalledPackage, TransactionStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Ferro};
+
+mod again;
+mod check;
+mod names;
+mod renamed;
+mod shared;
+mod versions;
+
+pub(crate) use renamed::Renamed;
+
+pub use check::{NotJudged, PolicyCheck, Violation};
+use versions::{Covers, VersionRule};
+
+/// The registry of Homebrew's packages and applications, for a policy.
+const HOMEBREW: &str = "homebrew";
+
+/// What is in a list, or in a value, that means nothing to FERRO. Checked while the file is
+/// read, so that the refusal has the line.
+fn checked<'de, D: serde::Deserializer<'de>>(
+    list: D,
+    problem: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<String>, D::Error> {
+    let list = Vec::<String>::deserialize(list)?;
+    match list.iter().find_map(|value| problem(value)) {
+        Some(problem) => Err(serde::de::Error::custom(problem)),
+        None => Ok(list),
+    }
+}
+
+fn package_names<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
+    checked(list, names::package_problem)
+}
+
+fn registry_names<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
+    checked(list, names::registry_problem)
+}
+
+fn version_rules<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
+    checked(list, |rule| {
+        if VersionRule::parse(rule).is_some() {
+            return None;
+        }
+        // Such as FERRO shows the version of some applications: `3.0.1,d916271`.
+        let whole = rule.split_once(',').map(|(before, _)| before);
+        let hint = whole.filter(|rule| VersionRule::parse(rule).is_some());
+        let hint = hint.map(|before| {
+            format!(
+                ". What follows a comma has a sign (`<`, `>=`, `^`…); for a version that has a comma, write `{before}`"
+            )
+        });
+        Some(format!(
+            "versions.deny: `{rule}` is not a package and the versions refused (`node@21`, `openssl <3`, `xz >=5.6.0, <5.6.2`){}",
+            hint.unwrap_or_default()
+        ))
+    })
+}
+
+fn processors<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
+    checked(list, |arch| {
+        let known = matches!(arch, "x86_64" | "aarch64");
+        (!known).then(|| format!("platforms.arch: `{arch}` is not x86_64 or aarch64"))
+    })
+}
+
+fn systems<'de, D: serde::Deserializer<'de>>(list: D) -> Result<Vec<String>, D::Error> {
+    checked(list, |os| {
+        let known = matches!(os, "macos" | "linux");
+        (!known).then(|| format!("platforms.os: `{os}` is not macos or linux"))
+    })
+}
+
+fn hardening<'de, D: serde::Deserializer<'de>>(level: D) -> Result<Option<String>, D::Error> {
+    let level = String::deserialize(level)?;
+    match level.as_str() {
+        "full" | "basic" => Ok(Some(level)),
+        _ => Err(serde::de::Error::custom(format!(
+            "services.hardening: `{level}` is not full or basic"
+        ))),
+    }
+}
+
+fn always<'de, D: serde::Deserializer<'de>>(value: D) -> Result<bool, D::Error> {
+    match bool::deserialize(value)? {
+        true => Ok(true),
+        false => Err(serde::de::Error::custom(
+            "require_checksum cannot be false: FERRO always checks the SHA-256 of every artifact",
+        )),
+    }
+}
 
 /// The rules of the environment.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -44,11 +137,17 @@ use crate::{Error, Ferro};
 pub struct Policy {
     pub security: SecurityRules,
     pub registries: Names,
-    pub packages: Names,
+    pub packages: PackageRules,
     pub versions: VersionRules,
     pub platforms: PlatformRules,
     pub builds: BuildRules,
     pub services: ServiceRules,
+    /// The file it comes from, which each refusal names. Empty for the default rules.
+    #[serde(skip)]
+    pub origin: String,
+    /// As it was written, comments included: they say why.
+    #[serde(skip)]
+    text: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -57,7 +156,11 @@ pub struct SecurityRules {
     pub require_signed_registry: bool,
     pub require_attestation: bool,
     /// FERRO always checks the SHA-256 of every artifact: `false` is refused.
+    #[serde(deserialize_with = "always")]
     pub require_checksum: bool,
+    /// Refuses the applications of Homebrew whose vendor gives no digest. Apart from
+    /// `require_checksum`, which older FERRO wrote in every policy, asked or not.
+    pub require_vendor_checksum: bool,
 }
 
 impl Default for SecurityRules {
@@ -66,6 +169,7 @@ impl Default for SecurityRules {
             require_signed_registry: false,
             require_attestation: false,
             require_checksum: true,
+            require_vendor_checksum: false,
         }
     }
 }
@@ -75,26 +179,149 @@ impl Default for SecurityRules {
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Names {
+    #[serde(deserialize_with = "registry_names")]
     pub allow: Vec<String>,
+    #[serde(deserialize_with = "registry_names")]
     pub deny: Vec<String>,
 }
 
-impl Names {
-    fn matches(pattern: &str, name: &str) -> bool {
-        match pattern.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => pattern == name,
-        }
-    }
+/// Whether it is a directory itself, and not a link to one.
+fn is_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
 
+fn matches(pattern: &str, name: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => pattern == name,
+    }
+}
+
+impl Names {
     /// Why `name` is refused, if it is.
     fn refusal(&self, name: &str) -> Option<&'static str> {
-        if self.deny.iter().any(|p| Names::matches(p, name)) {
+        if self.deny.iter().any(|p| matches(p, name)) {
             Some("denied")
-        } else if !self.allow.is_empty() && !self.allow.iter().any(|p| Names::matches(p, name)) {
+        } else if !self.allow.is_empty() && !self.allow.iter().any(|p| matches(p, name)) {
             Some("not allowed")
         } else {
             None
+        }
+    }
+}
+
+/// Packages allowed and denied, by their names as for [`Names`], or by their registry too:
+/// `homebrew/ffmpeg`, `company/*`.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackageRules {
+    #[serde(deserialize_with = "package_names")]
+    pub allow: Vec<String>,
+    /// `allow` is asked only of the packages that are asked for: what they need comes with
+    /// them. `deny` is asked of all.
+    pub allow_needed: bool,
+    #[serde(deserialize_with = "package_names")]
+    pub deny: Vec<String>,
+}
+
+impl PackageRules {
+    /// Whether packages are allowed because they are of `registry`.
+    pub(crate) fn trusts(&self, registry: &str) -> bool {
+        let mut registries = self.allow.iter().filter_map(|p| p.split_once('/'));
+        registries.any(|(from, _)| matches(from, registry))
+    }
+
+    /// Whether a pattern is about a package, with the name it is given.
+    fn about(pattern: &str, asked: Asked<'_>, named: impl Fn(&str) -> bool) -> bool {
+        let Some((from, pattern)) = pattern.split_once('/') else {
+            return named(pattern);
+        };
+        if !matches(from, asked.registry) {
+            return false;
+        }
+        // Homebrew has packages and applications: `homebrew/core/zed`, `homebrew/cask/zed`.
+        match pattern
+            .split_once('/')
+            .filter(|_| asked.registry == HOMEBREW)
+        {
+            Some(("cask", pattern)) => asked.application && named(pattern),
+            Some(("core", pattern)) => !asked.application && named(pattern),
+            _ => named(pattern),
+        }
+    }
+
+    fn allows(&self, asked: Asked<'_>) -> bool {
+        let named = |p: &str| asked.names().any(|name| matches(p, name));
+        self.allow.is_empty() || self.allow.iter().any(|p| Self::about(p, asked, named))
+    }
+
+    /// What allows the package of this name of another registry.
+    fn allows_elsewhere(&self, name: &str) -> Option<String> {
+        let mut named = self.allow.iter().filter(|p| !p.contains('*'));
+        let found = named.find(|p| p.rsplit_once('/').is_some_and(|(_, n)| n == name))?;
+        Some(ferro_security::printable(found, 128))
+    }
+
+    /// The pattern that denies a package, and the name of it that this one is about: that of
+    /// `node` denies the `node@22` of Homebrew.
+    fn denies<'a>(&'a self, asked: Asked<'a>) -> Option<(&'a String, &'a str)> {
+        let mut all = asked.names().flat_map(|name| {
+            let patterns = self.deny.iter();
+            patterns.map(move |pattern| (pattern, name))
+        });
+        all.find(|(pattern, name)| {
+            let named = |p: &str| matches(p, name) || versions::is_named(p, name);
+            Self::about(pattern, asked, named)
+        })
+    }
+}
+
+/// A package, as a policy is asked about it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Asked<'a> {
+    pub registry: &'a str,
+    pub name: &'a str,
+    pub version: &'a str,
+    /// Something needs it, and nobody asks for it.
+    pub needed: bool,
+    /// One of the applications of Homebrew, which can have the name of a package.
+    pub application: bool,
+    /// The other names that Homebrew gave it, now or before.
+    pub others: &'a [String],
+}
+
+impl<'a> Asked<'a> {
+    pub(crate) fn installed(package: &'a InstalledPackage) -> Asked<'a> {
+        Asked {
+            registry: &package.registry,
+            name: &package.name,
+            version: &package.version,
+            needed: !package.explicit,
+            application: false,
+            others: &[],
+        }
+    }
+
+    fn names(self) -> impl Iterator<Item = &'a str> {
+        std::iter::once(self.name).chain(self.others.iter().map(String::as_str))
+    }
+
+    /// A package of Homebrew.
+    pub(crate) fn brewed(name: &'a str, version: &'a str, needed: bool) -> Asked<'a> {
+        Asked {
+            registry: HOMEBREW,
+            name,
+            version,
+            needed,
+            application: false,
+            others: &[],
+        }
+    }
+
+    pub(crate) fn application(name: &'a str, version: &'a str, needed: bool) -> Asked<'a> {
+        Asked {
+            application: true,
+            ..Asked::brewed(name, version, needed)
         }
     }
 }
@@ -103,7 +330,8 @@ impl Names {
 #[serde(default, deny_unknown_fields)]
 pub struct VersionRules {
     pub allow_prerelease: bool,
-    /// Versions refused: `name <requirement>` (or `name@requirement`).
+    /// Versions refused: `node@21`, `openssl <3`, `xz >=5.6.0, <5.6.2`.
+    #[serde(deserialize_with = "version_rules")]
     pub deny: Vec<String>,
 }
 
@@ -120,8 +348,10 @@ impl Default for VersionRules {
 #[serde(default, deny_unknown_fields)]
 pub struct PlatformRules {
     /// `x86_64`, `aarch64`; empty: any.
+    #[serde(deserialize_with = "processors")]
     pub arch: Vec<String>,
     /// `macos`, `linux`; empty: any.
+    #[serde(deserialize_with = "systems")]
     pub os: Vec<String>,
 }
 
@@ -142,7 +372,10 @@ impl Default for BuildRules {
 pub struct ServiceRules {
     pub allow: bool,
     /// The least hardening a service may run with: `full` or `basic`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "hardening"
+    )]
     pub hardening: Option<String>,
 }
 
@@ -155,68 +388,65 @@ impl Default for ServiceRules {
     }
 }
 
-/// A package installed now that the policy would refuse.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
-pub struct Violation {
-    pub package: String,
-    pub version: String,
-    pub reason: String,
-}
-
 impl Policy {
     /// Reads and checks a policy file.
     pub fn parse(text: &str, origin: &str) -> Result<Policy, Error> {
+        // It tells what is in the file, which can be that of somebody else.
         let invalid = |problem: String| Error::PolicyFile {
             origin: origin.to_owned(),
-            problem,
+            problem: ferro_security::printable(&problem, 1000),
         };
-        let policy: Policy = toml::from_str(text).map_err(|e| invalid(e.message().to_owned()))?;
-        if !policy.security.require_checksum {
+        // One cut short by a full disk or a power cut would allow everything.
+        if text.trim().is_empty() {
             return Err(invalid(
-                "require_checksum cannot be false: FERRO always checks the SHA-256 of every artifact".to_owned(),
+                "it is empty. One without rules holds at least a comment".to_owned(),
             ));
         }
-        for rule in &policy.versions.deny {
-            Dependency::parse(&rule.replacen('@', " ", 1)).map_err(|_| {
-                invalid(format!(
-                    "versions.deny: `{rule}` is not `name <requirement>`"
-                ))
-            })?;
-        }
-        for arch in &policy.platforms.arch {
-            if !matches!(arch.as_str(), "x86_64" | "aarch64") {
-                return Err(invalid(format!(
-                    "platforms.arch: `{arch}` is not x86_64 or aarch64"
-                )));
-            }
-        }
-        for os in &policy.platforms.os {
-            if !matches!(os.as_str(), "macos" | "linux") {
-                return Err(invalid(format!(
-                    "platforms.os: `{os}` is not macos or linux"
-                )));
-            }
-        }
-        if let Some(level) = &policy.services.hardening
-            && !matches!(level.as_str(), "full" | "basic")
-        {
-            return Err(invalid(format!(
-                "services.hardening: `{level}` is not full or basic"
-            )));
-        }
-        Ok(policy)
+        let policy: Policy = toml::from_str(text).map_err(|e| {
+            let before = e.span().and_then(|span| text.get(..span.start));
+            let line = before.map(|before| format!("line {}: ", before.matches('\n').count() + 1));
+            let newer = match e.message().starts_with("unknown field") {
+                true => " (`ferro self update`, if it is a rule of a newer FERRO)",
+                false => "",
+            };
+            invalid(format!(
+                "{}{}{newer}",
+                line.unwrap_or_default(),
+                e.message()
+            ))
+        })?;
+        Ok(Policy {
+            origin: origin.to_owned(),
+            text: text.to_owned(),
+            ..policy
+        })
     }
 
-    /// The policy of a file, or none (the default rules) when it does not exist.
+    /// The policy of a file, which must be there.
     pub fn load(path: &Path) -> Result<Policy, Error> {
+        let origin = path.display().to_string();
         match std::fs::read_to_string(path) {
-            Ok(text) => Policy::parse(&text, &path.display().to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Policy::default()),
-            Err(source) => Err(Error::Io {
-                action: "read",
-                path: path.display().to_string(),
-                source,
+            Ok(text) => Policy::parse(&text, &origin),
+            Err(error) => Err(Error::PolicyFile {
+                origin,
+                problem: format!("it cannot be read ({error})"),
             }),
+        }
+    }
+
+    /// The policy of an environment, the default rules without a file; and why its file
+    /// cannot be used, if it cannot.
+    pub(crate) fn of_environment(file: &Path) -> (Policy, Option<String>) {
+        // A link to a file that is gone is a policy that cannot be read, not the absence of one.
+        let none = std::fs::symlink_metadata(file)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        if none {
+            return (Policy::default(), None);
+        }
+        match Policy::load(file) {
+            Ok(policy) => (policy, None),
+            Err(Error::PolicyFile { problem, .. }) => (Policy::default(), Some(problem)),
+            Err(error) => (Policy::default(), Some(error.to_string())),
         }
     }
 
@@ -226,7 +456,68 @@ impl Policy {
 
     /// Whether this policy says nothing more than the defaults.
     pub fn is_default(&self) -> bool {
-        *self == Policy::default()
+        self.to_toml() == Policy::default().to_toml()
+    }
+
+    fn unsigned(&self, registry: &str) -> String {
+        format!(
+            "{} requires signed registries, and `{registry}` is not signed",
+            self.named()
+        )
+    }
+
+    /// Why a package that was installed without a verified build attestation is refused.
+    pub(crate) fn unattested(&self, package: &InstalledPackage) -> Option<String> {
+        let refused = self.security.require_attestation && package.attestation.is_none();
+        refused.then(|| {
+            format!(
+                "it was installed without a verified build attestation, and {} requires one",
+                self.named()
+            )
+        })
+    }
+
+    fn no_builds(&self) -> Option<String> {
+        let named = self.named();
+        (!self.builds.allow).then(|| format!("{named} does not allow builds from source"))
+    }
+
+    fn no_vendor_checksum(&self) -> Option<String> {
+        self.security.require_vendor_checksum.then(|| {
+            format!(
+                "its vendor gives no digest to check it by, and {} requires one (`require_vendor_checksum`)",
+                self.named()
+            )
+        })
+    }
+
+    /// Why no service may start, whoever its package is from.
+    fn no_services(&self) -> Option<String> {
+        (!self.services.allow).then(|| format!("{} does not allow services", self.named()))
+    }
+
+    /// Whether it wants the full hardening of services.
+    fn hardens(&self) -> bool {
+        self.services.hardening.as_deref() == Some("full")
+    }
+
+    /// Why no service of Homebrew may start: they run as Homebrew describes them.
+    fn no_brew_services(&self) -> Option<String> {
+        self.no_services().or_else(|| {
+            let level = self.services.hardening.as_deref()?;
+            Some(format!(
+                "{} requires the {level} hardening of services, and FERRO does not harden those of Homebrew",
+                self.named()
+            ))
+        })
+    }
+
+    /// How a refusal calls it.
+    pub(crate) fn named(&self) -> String {
+        match self.origin.is_empty() {
+            true => "the policy".to_owned(),
+            false => format!("the policy {}", self.origin),
+        }
     }
 }
 
@@ -236,183 +527,319 @@ impl Ferro {
         self.paths.root.join("policy.toml")
     }
 
-    /// The policy in force.
+    /// The policy in force: the default rules while its file
+    /// [cannot be used](Self::policy_usable).
     pub fn policy(&self) -> &Policy {
         &self.policy
     }
 
-    /// Why the policy refuses a package of `registry` (built from source or not),
-    /// if it does.
-    pub(crate) fn policy_file_refusal(
-        &self,
-        registry: &str,
-        formula: &Formula,
-        build: bool,
-    ) -> Option<String> {
-        self.refusal_under(&self.policy, registry, formula, build)
+    /// Whether the file of the policy can be used. While it cannot, nobody knows what it
+    /// allows: nothing is installed nor started.
+    pub fn policy_usable(&self) -> Result<(), Error> {
+        match &self.policy_problem {
+            None => Ok(()),
+            Some(_) if is_directory(&self.policy_file()) => Err(self.policy_directory()),
+            Some(problem) => Err(Error::PolicyFile {
+                origin: self.policy_file().display().to_string(),
+                problem: format!(
+                    "{problem}. `ferro policy apply <file>` replaces it, `ferro policy clear` removes it"
+                ),
+            }),
+        }
     }
 
-    fn refusal_under(
-        &self,
-        policy: &Policy,
-        registry: &str,
-        formula: &Formula,
-        build: bool,
-    ) -> Option<String> {
-        let name = formula.package.name.as_str();
-        let version = formula.package.version.as_str();
-        if let Some(reason) = self.refusal_by_name(policy, registry, name, version) {
+    /// Neither replaced nor removed: FERRO does not make one there, nor knows what it holds.
+    fn policy_directory(&self) -> Error {
+        Error::PolicyFile {
+            origin: self.policy_file().display().to_string(),
+            problem: "it is a directory, and not a file: move it away, or remove it if nothing in it is of use"
+                .to_owned(),
+        }
+    }
+
+    fn policy_unusable(&self) -> Option<String> {
+        self.policy_usable().err().map(|error| error.to_string())
+    }
+
+    /// Why the policy refuses a package (built from source or not), if it does.
+    pub(crate) fn policy_file_refusal(&self, asked: Asked<'_>, build: bool) -> Option<String> {
+        self.policy_unusable()
+            .or_else(|| self.refusal_under(&self.policy, asked, build))
+    }
+
+    /// Why the policy refuses a package for its name and its version alone.
+    pub(crate) fn policy_name_refusal(&self, asked: Asked<'_>) -> Option<String> {
+        self.policy_unusable()
+            .or_else(|| self.refusal_by_name(&self.policy, asked))
+    }
+
+    /// Why a package that is here because others need it is not to become one asked for: the
+    /// list of the packages allowed was not asked about it.
+    pub(crate) fn policy_asking_refusal(&self, asked: Asked<'_>) -> Option<String> {
+        let packages = &self.policy.packages;
+        (packages.allow_needed && !packages.allows(asked)).then(|| {
+            format!(
+                "it is here because others need it, and it is not in `packages.allow` of {}",
+                self.policy.named()
+            )
+        })
+    }
+
+    /// Why a registry is not to be added: nothing could be installed from it, or nobody can
+    /// tell.
+    pub(crate) fn registry_refusal(&self, registry: &str, signed: bool) -> Option<String> {
+        if let Some(unusable) = self.policy_unusable() {
+            return Some(unusable);
+        }
+        let named = self.policy.named();
+        if let Some(how) = self.policy.registries.refusal(registry) {
+            return Some(format!("it is {how} by {named}"));
+        }
+        (self.policy.security.require_signed_registry && !signed)
+            .then(|| format!("{named} requires signed registries (`--key`)"))
+    }
+
+    fn refusal_under(&self, policy: &Policy, asked: Asked<'_>, build: bool) -> Option<String> {
+        if let Some(reason) = self.refusal_by_name(policy, asked) {
             return Some(reason);
         }
-        if build && !policy.builds.allow {
-            return Some("the policy does not allow builds from source".to_owned());
+        if let Some(reason) = policy.no_builds().filter(|_| build) {
+            return Some(reason);
         }
-        if policy.security.require_signed_registry && registry != ferro_registry::OFFICIAL_REGISTRY
-        {
-            let signed = self
-                .registries
-                .verified()
-                .iter()
-                .any(|(verified, _)| verified == registry);
-            if !signed {
-                return Some(format!(
-                    "the policy requires signed registries, and `{registry}` is not signed"
-                ));
-            }
+        let registry = asked.registry;
+        let signed = || {
+            let mut verified = self.registries.verified().iter();
+            registry == ferro_registry::OFFICIAL_REGISTRY || verified.any(|(v, _)| v == registry)
+        };
+        if !policy.security.require_signed_registry || signed() {
+            return None;
         }
-        None
+        // Nobody can tell whether one that is not here is signed.
+        let gone = registry != "file"
+            && !self.registries.has(registry)
+            && self.db.tap(registry).is_ok_and(|tap| tap.is_none());
+        Some(match gone {
+            true => format!(
+                "{} requires signed registries, and `{registry}` is not here (`ferro tap add` adds it)",
+                policy.named()
+            ),
+            false => policy.unsigned(registry),
+        })
     }
 
-    /// Why the policy refuses a package of Homebrew, whose catalog is always signed.
-    pub(crate) fn brew_refusal(&self, name: &str, version: &str) -> Option<String> {
-        if self.policy.security.require_attestation {
-            return Some(
-                "the policy requires a build attestation, which FERRO does not verify for the packages of Homebrew".to_owned(),
-            );
-        }
-        self.refusal_by_name(&self.policy, "homebrew", name, version)
+    /// Why the policy refuses a package or an application of Homebrew, whose catalog is always
+    /// signed.
+    pub(crate) fn brew_refusal(&self, asked: Asked<'_>) -> Option<String> {
+        self.policy_unusable()
+            .or_else(|| self.brew_refusal_under(&self.policy, asked))
     }
 
-    fn refusal_by_name(
-        &self,
-        policy: &Policy,
-        registry: &str,
-        name: &str,
-        version: &str,
-    ) -> Option<String> {
+    fn brew_refusal_under(&self, policy: &Policy, asked: Asked<'_>) -> Option<String> {
+        if policy.security.require_attestation {
+            return Some(format!(
+                "{} requires a build attestation, which FERRO does not verify for the packages of Homebrew",
+                policy.named()
+            ));
+        }
+        self.refusal_by_name(policy, asked)
+    }
+
+    /// Why the policy refuses an application whose vendor gives no digest.
+    pub(crate) fn vendor_refusal(&self) -> Option<String> {
+        self.policy.no_vendor_checksum()
+    }
+
+    fn refusal_by_name(&self, policy: &Policy, asked: Asked<'_>) -> Option<String> {
+        let Asked {
+            registry,
+            name,
+            version,
+            needed,
+            application,
+            ..
+        } = asked;
+        let whose = |rule: &str, called: &str| match called == name {
+            true => format!("`{rule}`"),
+            false => format!("`{rule}`: {called} is another of its names"),
+        };
+        let named = policy.named();
         let platform = self.platform.to_string();
         let (os, arch) = platform.split_once(' ').unwrap_or((&platform, ""));
         if !policy.platforms.arch.is_empty() && !policy.platforms.arch.iter().any(|a| a == arch) {
             return Some(format!(
-                "the policy allows only the processors {}, and this machine is {arch}",
+                "{named} allows only the processors {}, and this machine is {arch}",
                 policy.platforms.arch.join(", ")
             ));
         }
         if !policy.platforms.os.is_empty() && !policy.platforms.os.iter().any(|o| o == os) {
             return Some(format!(
-                "the policy allows only the systems {}, and this machine runs {os}",
+                "{named} allows only the systems {}, and this machine runs {os}",
                 policy.platforms.os.join(", ")
             ));
         }
         if let Some(how) = policy.registries.refusal(registry) {
-            return Some(format!("its registry `{registry}` is {how} by the policy"));
+            return Some(format!("its registry `{registry}` is {how} by {named}"));
         }
-        if let Some(how) = policy.packages.refusal(name) {
-            return Some(format!("{name} is {how} by the policy"));
+        let packages = &policy.packages;
+        if let Some((pattern, called)) = packages.denies(asked) {
+            let rule = whose(pattern, called);
+            return Some(format!("{name} is denied by {named} ({rule})"));
         }
-        if let Ok(parsed) = parse_version(version)
-            && !parsed.pre.is_empty()
-            && !policy.versions.allow_prerelease
+        if !packages.allows(asked) && !(needed && packages.allow_needed) {
+            let hint = match needed {
+                true => {
+                    "; `allow_needed = true` under `[packages]` lets in what the packages asked for need"
+                }
+                false => "",
+            };
+            // Its name alone would be in the file.
+            let (called, other) = match packages.allows_elsewhere(name) {
+                Some(other) => {
+                    let cask = if application { "cask/" } else { "" };
+                    let how = match needed {
+                        true => String::new(),
+                        false => format!(" (`ferro install {other}`)"),
+                    };
+                    (
+                        format!("{registry}/{cask}{name}"),
+                        format!(", which has `{other}`{how}"),
+                    )
+                }
+                None => (name.to_owned(), String::new()),
+            };
+            return Some(format!(
+                "{called} is not in `packages.allow` of {named}{other}{hint}"
+            ));
+        }
+        if !policy.versions.allow_prerelease
+            && versions::is_prerelease(version, registry == HOMEBREW)
         {
             return Some(format!(
-                "{version} is a pre-release, which the policy does not allow"
+                "{version} is a pre-release, which {named} does not allow"
             ));
         }
         for rule in &policy.versions.deny {
-            if let Ok(dependency) = Dependency::parse(&rule.replacen('@', " ", 1))
-                && dependency.name.as_str() == name
-                && parse_version(version).is_ok_and(|v| dependency.accepts(&v))
-            {
-                return Some(format!(
-                    "{name} {version} is denied by the policy (`{rule}`)"
-                ));
+            let Some(parsed) = VersionRule::parse(rule) else {
+                continue;
+            };
+            for called in asked.names() {
+                match parsed.covers(called, version, registry == HOMEBREW) {
+                    Covers::No => {}
+                    Covers::Yes => {
+                        let rule = whose(rule, called);
+                        return Some(format!("{name} {version} is denied by {named} ({rule})"));
+                    }
+                    Covers::Unknown => {
+                        let rule = whose(rule, called);
+                        return Some(format!(
+                            "`{version}` does not tell which version of {name} it is, and {named} denies some ({rule})"
+                        ));
+                    }
+                }
             }
         }
         None
     }
 
-    /// The installed packages the policy (this one, or `candidate`) refuses.
-    pub fn policy_violations(&self, candidate: Option<&Policy>) -> Result<Vec<Violation>, Error> {
-        let policy = candidate.unwrap_or(&self.policy);
-        let mut violations = Vec::new();
-        for package in self.db.all_installed()? {
-            let Some(formula) = package
-                .formula
-                .as_deref()
-                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            else {
-                continue;
-            };
-            if let Some(reason) =
-                self.refusal_under(policy, &package.registry, &formula, package.built)
-            {
-                violations.push(Violation {
-                    package: package.name,
-                    version: package.version,
-                    reason,
-                });
-            }
-        }
-        Ok(violations)
-    }
-
-    /// Writes `policy` as the policy of the environment in use.
+    /// Writes `policy`, as it was given, as the policy of the environment in use.
     pub fn policy_apply(&mut self, policy: &Policy) -> Result<PathBuf, Error> {
+        self.lock()?;
         let file = self.policy_file();
-        std::fs::write(
-            &file,
-            format!(
-                "# The policy of this FERRO environment (`ferro policy show`).\n{}",
-                policy.to_toml()
-            ),
-        )
-        .map_err(|source| Error::Io {
-            action: "write",
-            path: file.display().to_string(),
-            source,
-        })?;
-        self.policy = policy.clone();
+        if file.is_dir() {
+            return Err(self.policy_directory());
+        }
+        // What is in force is what is written.
+        let written = Policy::parse(&policy.text, &file.display().to_string())?;
+        // A link to a file that several homes share, or that is kept elsewhere, stays one.
+        let real = std::fs::canonicalize(&file);
+        shared::write(real.as_deref().unwrap_or(&file), &policy.text)?;
+        self.policy = written;
+        self.policy_problem = None;
+        self.policy_changed("policy-apply", Some(&format!("from {}", policy.origin)));
         Ok(file)
     }
 
     /// Removes the policy: the default rules again.
     pub fn policy_clear(&mut self) -> Result<bool, Error> {
+        self.lock()?;
         let file = self.policy_file();
-        let existed = file.is_file();
-        if existed {
-            std::fs::remove_file(&file).map_err(|source| Error::Io {
-                action: "remove",
-                path: file.display().to_string(),
-                source,
-            })?;
+        if is_directory(&file) {
+            return Err(self.policy_directory());
         }
+        let existed = match std::fs::remove_file(&file) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(source) => {
+                return Err(Error::Io {
+                    action: "remove",
+                    path: file.display().to_string(),
+                    source,
+                });
+            }
+        };
         self.policy = Policy::default();
+        self.policy_problem = None;
+        if existed {
+            self.policy_changed("policy-clear", None);
+        }
         Ok(existed)
     }
 
-    /// Whether a service may start, by the policy.
+    /// Leaves a line in the history. The change is made already: that it could not be
+    /// written there does not undo it.
+    fn policy_changed(&self, action: &str, detail: Option<&str>) {
+        let noted = (self.db.begin(action, "policy.toml", ""))
+            .and_then(|id| self.db.finish(id, TransactionStatus::Committed, detail));
+        if let Err(error) = noted {
+            tracing::warn!("the change of policy is not in the history: {error}");
+        }
+    }
+
+    /// How the build attestations are looked for, by the settings or by a stricter policy, and
+    /// what asks for them.
+    pub(crate) fn attestations(&self) -> (Attestations, String) {
+        match self.policy.security.require_attestation {
+            true => (
+                Attestations::Required,
+                format!("{} requires one", self.policy.named()),
+            ),
+            false => (
+                self.config.security.attestations,
+                "security.attestations is `required`".to_owned(),
+            ),
+        }
+    }
+
+    /// Whether the policy wants the full hardening of services.
+    pub(crate) fn policy_hardens(&self) -> bool {
+        self.policy.hardens()
+    }
+
+    pub(crate) fn policy_not_hardened(&self) -> String {
+        format!(
+            "{} requires the full hardening of services, which this system does not give",
+            self.policy.named()
+        )
+    }
+
+    /// Why the service of a package of FERRO's registries may not start, by the policy.
     pub(crate) fn policy_service_refusal(&self) -> Option<String> {
-        let rules = &self.policy.services;
-        if !rules.allow {
-            return Some("the policy does not allow services".to_owned());
-        }
-        if rules.hardening.as_deref() == Some("full")
-            && self.config.services.hardening != ferro_config::ServiceHardening::Full
-        {
-            return Some(
-                "the policy requires the full hardening of services (`ferro config set services.hardening full`)".to_owned(),
-            );
-        }
-        None
+        self.policy_unusable()
+            .or_else(|| self.policy.no_services())
+            .or_else(|| {
+                let less = self.config.services.hardening != ferro_config::ServiceHardening::Full;
+                (self.policy_hardens() && less).then(|| {
+                    format!(
+                        "{} requires the full hardening of services (`ferro config set services.hardening full`)",
+                        self.policy.named()
+                    )
+                })
+            })
+    }
+
+    /// The same for a package of Homebrew.
+    pub(crate) fn brew_service_refusal(&self) -> Option<String> {
+        self.policy_unusable()
+            .or_else(|| self.policy.no_brew_services())
     }
 }

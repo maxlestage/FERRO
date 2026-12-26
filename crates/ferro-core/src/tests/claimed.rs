@@ -381,6 +381,10 @@ fn a_file_adds_no_registry_where_rules_say_which_are_trusted() {
             "[security]\nrequire_signed_registry = true\n",
             "the policy asks for signed registries",
         ),
+        (
+            "[packages]\nallow = [\"company/*\"]\n",
+            "the policy allows packages by the name of their registry",
+        ),
     ] {
         rule(&mut ferro, policy);
         refused(&mut ferro, why);
@@ -399,6 +403,11 @@ fn a_file_adds_no_registry_where_rules_say_which_are_trusted() {
 
     // Without rules, a bundle brings its registries.
     let mut other = elsewhere(&world);
+    // But for the names that are not theirs to take, which a dry run says too.
+    let mut named = bundle.clone();
+    named.taps[0].name = "homebrew".to_owned();
+    let error = other.bundle_taps_missing(&named).unwrap_err();
+    assert!(matches!(error, Error::TapReserved(_)), "{error}");
     let synced = other.bundle_sync(&bundle, false, &mut Silent).unwrap();
     assert_eq!(synced.taps_added, ["company"]);
 }
@@ -423,4 +432,62 @@ fn what_another_registry_of_the_same_name_signed_shows_nothing() {
     company.add(&mut ferro);
     rule(&mut ferro, "[security]\nrequire_signed_registry = true\n");
     refused(&ferro, &bundle, "nothing here shows it");
+}
+
+/// A directory placed by hand among the registries is one, whatever letters its name has.
+#[test]
+fn a_registry_placed_by_hand_is_known() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    let name = "My_Company";
+    publish_tool(&world.server, &registries, name, "tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let exported = ferro.bundle_export().unwrap();
+    ferro.uninstall("tool", false).unwrap();
+    let held = claims(name, &mine(&world, "1.0.0"));
+    for bundle in [&exported, &held] {
+        let plan = ferro.plan_bundle(bundle).unwrap();
+        assert_eq!(plan.steps[0].registry, name);
+        assert!(plan.notes.is_empty(), "{:?}", plan.notes);
+    }
+    // It does not have this version. Neither `tap add` nor `update` would do anything.
+    let told = |ferro: &Ferro, version: &str| {
+        let plan = ferro.plan_bundle(&claims(name, &mine(&world, version)));
+        plan.unwrap().notes.join("\n")
+    };
+    let why = "as the bundle says (the one here does not have it): installed";
+    assert!(told(&ferro, "2.0.0").contains(why));
+    // On another machine, it is only a name.
+    let why = "from registry `My_Company`, as the bundle says (it is not here, ";
+    let said = told(&elsewhere(&world), "1.0.0");
+    assert!(said.contains(why), "{said}");
+}
+
+#[test]
+fn a_signed_registry_that_is_not_here_is_not_said_to_be_unsigned() {
+    let world = World::new();
+    let company = Company::new(&world);
+    let mut ferro = world.ferro();
+    company.add(&mut ferro);
+    let bundle = claims("company", &mine(&world, "1.0.0"));
+    let mut other = elsewhere(&world);
+    let strict = "[security]\nrequire_signed_registry = true\n";
+    rule(&mut other, strict);
+    let why = "requires signed registries, and `company` is not here (`ferro tap add` adds it)";
+    refused(&other, &bundle, why);
+    // What the refusal says to do is enough.
+    company.add(&mut other);
+    assert_eq!(
+        other.plan_bundle(&bundle).unwrap().steps[0].registry,
+        "company"
+    );
+    // One that is here, and not signed.
+    let registries = world.paths().registries();
+    publish_tool(&world.server, &registries, "plain", "tool", "3.0.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    rule(&mut ferro, strict);
+    let why = "requires signed registries, and `plain` is not signed";
+    refused(&ferro, &claims("plain", &mine(&world, "3.0.0")), why);
 }

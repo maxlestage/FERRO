@@ -1,0 +1,1204 @@
+//! `policy.toml`, as the `ferro` binary follows it: a file that cannot be read stops only
+//! what it is asked about, and every command that installs or starts something asks it.
+
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use ferro_testkit::{
+    Entry, TempDir, TestServer, publish_source_tool, publish_tool, sha256, tar_gz,
+};
+use serde_json::{Value, json};
+
+struct World {
+    dir: TempDir,
+    server: TestServer,
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+impl World {
+    fn new() -> World {
+        let world = World {
+            dir: TempDir::new("cli-policies"),
+            server: TestServer::start(),
+        };
+        std::fs::create_dir_all(world.home()).unwrap();
+        std::fs::create_dir_all(world.project()).unwrap();
+        world
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("ferro")
+    }
+
+    /// The directory where the commands run.
+    fn project(&self) -> PathBuf {
+        self.dir.path().join("project")
+    }
+
+    fn policy(&self) -> PathBuf {
+        self.home().join("policy.toml")
+    }
+
+    fn publish(&self, name: &str, version: &str) -> PathBuf {
+        let registries = self.home().join("registries");
+        publish_tool(&self.server, &registries, "test", name, version, &[])
+    }
+
+    /// The same, for a package that runs in the background.
+    fn publish_service(&self, name: &str, version: &str) {
+        let file = self.publish(name, version);
+        let mut formula = std::fs::read_to_string(&file).unwrap();
+        formula.push_str(&format!("\n[service]\ncommand = [\"{name}\"]\n"));
+        std::fs::write(&file, formula).unwrap();
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(args)
+            .current_dir(self.project())
+            // Where services are written.
+            .env("HOME", self.dir.path())
+            .env_remove("XDG_CONFIG_HOME")
+            .env("FERRO_HOME", self.home())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1");
+        command
+    }
+
+    fn ferro(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let output = self.ferro(args);
+        let (printed, said) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success(), "{args:?}: {printed}\n{said}");
+        printed
+    }
+
+    fn fails(&self, args: &[&str]) -> String {
+        let output = self.ferro(args);
+        let printed = text(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {printed}");
+        text(&output.stderr)
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.ok(&[args, &["--json"]].concat())).unwrap()
+    }
+
+    /// The packages installed, with their versions.
+    fn installed(&self) -> Vec<String> {
+        let list = self.json(&["list"]);
+        let told = |p: &Value| format!("{} {}", p["name"], p["version"]).replace('"', "");
+        list.as_array().unwrap().iter().map(told).collect()
+    }
+}
+
+/// Files that are no policy, and what is said of each.
+const BROKEN: [(&str, &str); 5] = [
+    ("", "it is empty"),
+    (" \n\n", "it is empty"),
+    // A rule of a newer FERRO.
+    ("# why\n[future]\n", "line 2: unknown field `future`"),
+    // Cut in the middle of a line.
+    ("[packages]\ndeny = [\"ot", "line 2: "),
+    (
+        "[versions]\n\ndeny = [\"one two\"]\n",
+        "line 3: versions.deny: `one two` is not",
+    ),
+];
+
+#[test]
+fn a_policy_that_cannot_be_read_stops_only_what_installs() {
+    let world = World::new();
+    world.publish("tool", "1.0.0");
+    world.publish("gone", "1.0.0");
+    world.ok(&["install", "tool"]);
+    world.ok(&["install", "gone"]);
+    world.ok(&["uninstall", "gone"]);
+    world.publish("tool", "2.0.0");
+    world.publish("other", "1.0.0");
+
+    let check = |why: &str| {
+        for command in [
+            &["install", "other"][..],
+            &["install", "other", "--dry-run"],
+            &["install", "other@1.0.0", "--side-by-side"],
+            &["upgrade"],
+            &["use", "other"],
+            &["exec", "other", "--", "other"],
+            &["rollback"],
+            &["policy", "show"],
+            &["policy", "test"],
+        ] {
+            let refused = world.fails(command);
+            let file = world.policy().display().to_string();
+            for expected in [&*file, why, "`ferro policy clear` removes it"] {
+                assert!(refused.contains(expected), "{command:?}: {refused}");
+            }
+        }
+        // All the rest works, and says it where that is what is asked.
+        assert_eq!(world.installed(), ["tool 1.0.0"]);
+        for command in [
+            &["outdated"][..],
+            &["info", "tool"],
+            &["history"],
+            &["search", "tool"],
+            &["exec", "tool", "--", "tool"],
+            &["tap", "list"],
+            &["pin", "tool"],
+            &["unpin", "tool"],
+        ] {
+            let output = world.ferro(command);
+            let said = text(&output.stderr);
+            assert!(!said.contains("policy"), "{command:?}: {said}");
+        }
+        for command in ["doctor", "audit"] {
+            let said = text(&world.ferro(&[command]).stdout);
+            assert!(said.contains(why), "{command}: {said}");
+        }
+    };
+    for (broken, why) in BROKEN {
+        std::fs::write(world.policy(), broken).unwrap();
+        check(why);
+        assert!(world.ok(&["policy", "clear"]).contains("removed"));
+    }
+    std::fs::write(world.policy(), [0x23, 0xff, 0x0a]).unwrap();
+    check("it cannot be read");
+    // A link to a file that is gone is not the absence of a policy.
+    std::fs::remove_file(world.policy()).unwrap();
+    std::os::unix::fs::symlink(world.dir.path().join("team.toml"), world.policy()).unwrap();
+    check("it cannot be read");
+
+    // The other way to put it right.
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+    assert!(!world.dir.path().join("team.toml").exists());
+    let refused = world.fails(&["install", "other"]);
+    let named = format!("denied by the policy {}", world.policy().display());
+    assert!(refused.contains(&named), "{refused}");
+    world.ok(&["policy", "clear"]);
+    world.ok(&["install", "other"]);
+}
+
+/// Several homes can share one file, kept with the settings of their owner.
+#[test]
+fn a_policy_that_is_a_link_stays_one() {
+    let world = World::new();
+    let settings = world.dir.path().join("settings");
+    std::fs::create_dir(&settings).unwrap();
+    let shared = settings.join("team.toml");
+    std::fs::write(&shared, "# old\n").unwrap();
+    std::fs::write(settings.join("team.tmp"), "mine").unwrap();
+    std::os::unix::fs::symlink("../settings/team.toml", world.policy()).unwrap();
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+    let link = std::fs::read_link(world.policy()).unwrap();
+    assert_eq!(link, Path::new("../settings/team.toml"));
+    let read = |file: &Path| std::fs::read_to_string(file).unwrap();
+    assert_eq!(read(&shared), read(&rules));
+    // Nothing of its owner's beside it is touched, nor anything left there.
+    assert_eq!(read(&settings.join("team.tmp")), "mine");
+    assert_eq!(std::fs::read_dir(&settings).unwrap().count(), 2);
+}
+
+/// What the policy keeps where it is does not stop the others, and is not up to date.
+#[test]
+fn an_upgrade_of_all_leaves_what_the_policy_refuses() {
+    let world = World::new();
+    for name in ["tool", "good"] {
+        world.publish(name, "1.0.0");
+        world.ok(&["install", name]);
+        world.publish(name, "2.0.0");
+    }
+    std::fs::write(world.policy(), "[versions]\ndeny = [\"tool@2.0.0\"]\n").unwrap();
+    let output = world.ferro(&["upgrade"]);
+    assert_eq!(output.status.code(), Some(0));
+    let said = text(&output.stdout) + &text(&output.stderr);
+    let why = "tool stays as it is: tool 2.0.0 is denied by the policy";
+    assert!(said.contains(why), "{said}");
+    let list = world.ok(&["list", "--versions"]);
+    assert_eq!(
+        (list.matches("2.0.0").count(), list.matches("1.0.0").count()),
+        (1, 1)
+    );
+    let output = world.ferro(&["upgrade"]);
+    assert_eq!(output.status.code(), Some(0));
+    let said = text(&output.stdout) + &text(&output.stderr);
+    assert!(
+        said.contains(why) && said.contains("Nothing to upgrade."),
+        "{said}"
+    );
+    let named = world.ferro(&["upgrade", "tool"]);
+    assert_eq!(named.status.code(), Some(1));
+}
+
+/// The file of a team is read, or written, by those its owner chose.
+#[test]
+fn a_policy_that_changes_keeps_who_can_read_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    let apply = || world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+    let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+    // A new one is as any new file.
+    apply();
+    assert_eq!(mode(&world.policy()), mode(&rules));
+    let shared = world.dir.path().join("team.toml");
+    std::fs::write(&shared, "# old\n").unwrap();
+    for wanted in [0o600, 0o664] {
+        for file in [&world.policy(), &shared] {
+            std::fs::set_permissions(file, PermissionsExt::from_mode(wanted)).unwrap();
+        }
+        apply();
+        assert_eq!(mode(&world.policy()), wanted);
+        std::fs::remove_file(world.policy()).unwrap();
+        std::os::unix::fs::symlink(&shared, world.policy()).unwrap();
+        apply();
+        assert_eq!(mode(&shared), wanted);
+        std::fs::remove_file(world.policy()).unwrap();
+        std::fs::write(world.policy(), "# old\n").unwrap();
+    }
+}
+
+/// Nothing of a directory is removed: FERRO did not make it.
+#[test]
+fn a_directory_in_the_place_of_the_policy_is_told_of() {
+    let world = World::new();
+    world.publish("tool", "1.0.0");
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    std::fs::create_dir(world.policy()).unwrap();
+    let inside = world.policy().join("notes.txt");
+    std::fs::write(&inside, "ours").unwrap();
+    let place = world.policy().display().to_string();
+    for args in [
+        &["policy", "clear"][..],
+        &["policy", "apply", rules.to_str().unwrap()],
+        &["install", "tool"],
+    ] {
+        let said = world.fails(args);
+        let told = "it is a directory, and not a file: move it away, or remove it if nothing in it is of use";
+        assert!(
+            said.contains(&place) && said.contains(told),
+            "{args:?}: {said}"
+        );
+        assert!(!said.contains("ferro policy clear"), "{args:?}: {said}");
+        assert_eq!(std::fs::read_to_string(&inside).unwrap(), "ours");
+    }
+    // A link to a directory is a link: it goes, and the directory stays.
+    let aside = world.dir.path().join("aside");
+    std::fs::rename(world.policy(), &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, world.policy()).unwrap();
+    world.ok(&["policy", "clear"]);
+    assert!(aside.join("notes.txt").exists());
+    assert!(std::fs::symlink_metadata(world.policy()).is_err());
+}
+
+/// Whoever of a team applies the policy they share, it is still that of the team afterwards,
+/// also in a directory where they cannot write.
+#[test]
+fn a_policy_that_is_shared_stays_that_of_its_owner() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    let world = World::new();
+    let root = world.dir.path();
+    // Only root can make a file of somebody else; it then applies the policy as another user,
+    // who may not reach where FERRO was built.
+    let is_root = std::fs::metadata("/proc/self").is_ok_and(|meta| meta.uid() == 0);
+    let (owner, member, group) = (52_000, 52_001, 53_000);
+    let ferro = root.join("ferro-to-run");
+    std::fs::copy(env!("CARGO_BIN_EXE_ferro"), &ferro).unwrap();
+    let shared = root.join("shared");
+    let team = shared.join("policy.toml");
+    std::fs::create_dir(&shared).unwrap();
+    std::os::unix::fs::symlink(&team, world.policy()).unwrap();
+    let set = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+    };
+    if is_root {
+        for path in [&world.home(), &world.project()] {
+            chown(path, Some(member), Some(group)).unwrap();
+        }
+        chown(&shared, Some(owner), Some(group)).unwrap();
+    }
+    for (at, (directory, mode)) in [(0o775, 0o660), (0o775, 0o664), (0o555, 0o664)]
+        .into_iter()
+        .enumerate()
+    {
+        set(&shared, 0o755);
+        std::fs::write(&team, "# old\n").unwrap();
+        if is_root {
+            chown(&team, Some(owner), Some(group)).unwrap();
+        }
+        set(&team, mode);
+        set(&shared, directory);
+        let before = std::fs::metadata(&team).unwrap();
+        let rules = root.join("rules.toml");
+        let text = format!("# {at}\n[packages]\ndeny = [\"other\"]\n");
+        std::fs::write(&rules, &text).unwrap();
+        let mut command = Command::new(&ferro);
+        command
+            .args(["policy", "apply", rules.to_str().unwrap()])
+            .current_dir(world.project())
+            .env("HOME", world.home())
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0");
+        if is_root {
+            command.uid(member).gid(group);
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{}", self::text(&output.stderr));
+        assert_eq!(std::fs::read_to_string(&team).unwrap(), text);
+        let after = std::fs::metadata(&team).unwrap();
+        let whose = |meta: &std::fs::Metadata| (meta.uid(), meta.gid(), meta.mode() & 0o777);
+        assert_eq!(whose(&after), whose(&before));
+        assert_eq!(std::fs::read_dir(&shared).unwrap().count(), 1);
+    }
+    // It goes with the rest.
+    set(&shared, 0o755);
+}
+
+#[test]
+fn a_file_to_check_must_be_a_policy() {
+    let world = World::new();
+    let file = world.dir.path().join("team.toml");
+    let named = file.to_str().unwrap();
+    for (broken, why) in [None].into_iter().chain(BROKEN.map(Some)).map(|broken| {
+        // A name with a typing error is no policy either.
+        broken.map_or((None, "it cannot be read"), |(text, why)| (Some(text), why))
+    }) {
+        if let Some(broken) = broken {
+            std::fs::write(&file, broken).unwrap();
+        }
+        for command in [&["policy", "test", "--file"][..], &["policy", "apply"]] {
+            let refused = world.fails(&[command, &[named]].concat());
+            assert!(
+                refused.contains(why) && refused.contains(named),
+                "{command:?}: {refused}"
+            );
+        }
+        assert!(!world.policy().exists());
+    }
+    // One that holds only a comment has no rule, and says so.
+    std::fs::write(&file, "# Nothing is refused any more.\n").unwrap();
+    world.ok(&["policy", "test", "--file", named]);
+}
+
+#[test]
+fn a_policy_is_kept_as_it_was_written() {
+    let world = World::new();
+    let file = world.dir.path().join("team.toml");
+    let named = file.to_str().unwrap();
+    let rules = "# Its last version removes files (ticket 12).\n[packages]\ndeny = [\"tool\"]\n";
+    std::fs::write(&file, rules).unwrap();
+    world.ok(&["policy", "apply", named]);
+    assert_eq!(std::fs::read_to_string(world.policy()).unwrap(), rules);
+
+    // What cannot be written whole leaves the one that is there.
+    let other = world.dir.path().join("other.toml");
+    std::fs::write(&other, "# None.\n").unwrap();
+    let aside = world.policy().with_file_name(".policy.toml.ferro.tmp");
+    std::fs::create_dir(&aside).unwrap();
+    world.fails(&["policy", "apply", other.to_str().unwrap()]);
+    assert_eq!(std::fs::read_to_string(world.policy()).unwrap(), rules);
+    std::fs::remove_dir(&aside).unwrap();
+
+    // Not while another FERRO changes the installation.
+    let lock = std::fs::File::create(ferro_config::Paths::at(world.home()).lock_file()).unwrap();
+    lock.lock().unwrap();
+    let held: [&[&str]; 2] = [
+        &["policy", "clear"],
+        &["policy", "apply", other.to_str().unwrap()],
+    ];
+    for command in held {
+        world.fails(command);
+        assert_eq!(std::fs::read_to_string(world.policy()).unwrap(), rules);
+    }
+    drop(lock);
+
+    world.ok(&["policy", "clear"]);
+    assert!(!world.policy().exists());
+    let history = world.json(&["history"]);
+    let told = |at: usize| (&history[at]["action"], &history[at]["detail"]);
+    assert_eq!(told(0).0, "policy-clear");
+    assert_eq!(told(1).0, "policy-apply");
+    assert_eq!(told(1).1.as_str().unwrap(), format!("from {named}"));
+    // Which is nothing to undo.
+    assert!(world.fails(&["rollback"]).contains("nothing to roll back"));
+}
+
+// ----- What asks the policy ------------------------------------------------------------------
+
+/// What a command does with a policy.
+enum Asks {
+    /// These, run where the policy refuses all, are refused: in the directory `project` of
+    /// [`World::whole`]. `DIR` is the directory of the world.
+    Refused(&'static [&'static str]),
+    /// These do what else they do, say what the policy keeps back, and succeed.
+    Said(&'static [&'static str]),
+    /// It installs and starts nothing.
+    Nothing,
+    /// It could seem to, and why the policy is not asked, or is and cannot be seen here.
+    Not(&'static str),
+}
+use Asks::{Not, Nothing, Refused, Said};
+
+/// Every command of FERRO. A new one does not pass the test until it is here: does it install,
+/// put back, switch or start something? Then it must ask the policy, and is run here.
+const COMMANDS: &[(&str, Asks)] = &[
+    (
+        "install",
+        Refused(&[
+            "install new",
+            "install new --dry-run",
+            "install new@1.0.0 --side-by-side",
+            "install --force tool",
+            "install DIR/file.toml",
+            "install built --yes",
+            // What the directory asks for.
+            "install",
+            "install homebrew/brewed",
+            "install homebrew/cask/font-test",
+            "install new homebrew/brewed",
+        ]),
+    ),
+    (
+        "use",
+        Refused(&["use new", "use --global new", "use --global tool@2.0.0"]),
+    ),
+    ("unuse", Nothing),
+    ("current", Nothing),
+    ("which", Nothing),
+    ("exec", Refused(&["exec new -- new", "exec -- new"])),
+    ("activate", Nothing),
+    ("uninstall", Nothing),
+    ("list", Nothing),
+    ("info", Nothing),
+    ("search", Nothing),
+    ("outdated", Nothing),
+    ("upgrade", Said(&["upgrade"])),
+    (
+        "upgrade",
+        Refused(&["upgrade old", "upgrade homebrew/wget"]),
+    ),
+    (
+        "brew bundle install",
+        Refused(&["brew bundle install --file DIR/Brewfile"]),
+    ),
+    ("brew bundle check", Nothing),
+    ("brew bundle dump", Nothing),
+    ("brew bundle list", Nothing),
+    ("brew status", Nothing),
+    (
+        "brew install",
+        Refused(&["brew install brewed", "brew install --cask font-test"]),
+    ),
+    ("brew reinstall", Refused(&["brew reinstall wget"])),
+    ("brew uninstall", Nothing),
+    ("brew upgrade", Said(&["brew upgrade"])),
+    ("brew update", Nothing),
+    ("brew list", Nothing),
+    ("brew leaves", Nothing),
+    ("brew info", Nothing),
+    ("brew desc", Nothing),
+    ("brew home", Nothing),
+    ("brew search", Nothing),
+    ("brew outdated", Nothing),
+    ("brew deps", Nothing),
+    ("brew missing", Nothing),
+    ("brew uses", Nothing),
+    ("brew autoremove", Nothing),
+    ("brew cleanup", Nothing),
+    ("brew switch", Refused(&["brew switch wget 1.0"])),
+    ("brew pin", Nothing),
+    ("brew unpin", Nothing),
+    ("brew link", Not("what is installed already")),
+    ("brew unlink", Nothing),
+    ("brew postinstall", Not("what is installed already")),
+    ("brew services list", Nothing),
+    (
+        "brew services start",
+        Refused(&["brew services start wget"]),
+    ),
+    ("brew services stop", Nothing),
+    (
+        "brew services restart",
+        Refused(&["brew services restart wget"]),
+    ),
+    ("brew prefix", Nothing),
+    ("brew cellar", Nothing),
+    ("brew caskroom", Nothing),
+    ("brew cache", Nothing),
+    ("brew analytics", Nothing),
+    ("brew repository", Nothing),
+    ("brew version", Nothing),
+    ("brew tap", Nothing),
+    ("brew shellenv", Nothing),
+    (
+        "brew setup",
+        Not("its packages are installed again by `brew install`; it writes outside of the test"),
+    ),
+    ("brew retire", Nothing),
+    ("brew restore", Not("it is Homebrew that is put back")),
+    ("pin", Nothing),
+    ("unpin", Nothing),
+    ("pins", Nothing),
+    ("autoremove", Nothing),
+    ("cleanup", Nothing),
+    ("cache info", Nothing),
+    ("cache list", Nothing),
+    ("cache clean", Nothing),
+    ("cache clear", Nothing),
+    ("update", Not("a registry that is here already")),
+    ("bundle export", Nothing),
+    (
+        "bundle import",
+        Refused(&[
+            "bundle import DIR/before.toml",
+            "bundle import DIR/before.toml --dry-run",
+            "bundle import DIR/taps.toml",
+            "bundle import DIR/taps.toml --dry-run",
+        ]),
+    ),
+    ("bundle diff", Nothing),
+    ("bundle pack", Nothing),
+    ("bundle sync", Refused(&["bundle sync DIR/before.toml"])),
+    ("versions", Nothing),
+    ("switch", Refused(&["switch tool 2.0.0", "switch wget 1.0"])),
+    ("profile list", Nothing),
+    ("profile create", Nothing),
+    ("profile switch", Nothing),
+    ("profile current", Nothing),
+    ("profile delete", Nothing),
+    ("profile save", Nothing),
+    ("profile use", Refused(&["profile use before"])),
+    ("profile diff", Nothing),
+    ("profile show", Nothing),
+    ("profile remove", Nothing),
+    ("services list", Nothing),
+    ("services info", Nothing),
+    (
+        "services start",
+        Refused(&["services start daemon", "services start wget"]),
+    ),
+    ("services stop", Nothing),
+    (
+        "services restart",
+        Refused(&["services restart daemon", "services restart wget"]),
+    ),
+    (
+        "formula check",
+        Not("a formula is tried in a home made for it, which goes afterwards"),
+    ),
+    ("formula new", Nothing),
+    ("formula digest", Nothing),
+    ("formula bump", Nothing),
+    ("key generate", Nothing),
+    ("key public", Nothing),
+    ("tap list", Nothing),
+    ("tap add", Refused(&["tap add other DIR/other"])),
+    ("tap verify", Nothing),
+    ("tap policy", Nothing),
+    ("tap key", Nothing),
+    ("tap sign", Nothing),
+    ("tap withdraw", Nothing),
+    ("tap delegate", Nothing),
+    ("tap rotate", Nothing),
+    ("tap remove", Nothing),
+    ("tap info", Nothing),
+    ("tap update", Not("a registry that is here already")),
+    (
+        "rollback",
+        Refused(&["rollback", "rollback gone", "rollback --all"]),
+    ),
+    ("verify", Nothing),
+    ("reproduce", Refused(&["reproduce built --yes"])),
+    ("quarantine inspect", Nothing),
+    (
+        "quarantine restore",
+        Not("what is installed already gets its commands back"),
+    ),
+    ("quarantine list", Nothing),
+    ("policy show", Nothing),
+    ("policy test", Nothing),
+    ("policy apply", Nothing),
+    ("policy clear", Nothing),
+    ("snapshot create", Nothing),
+    ("snapshot list", Nothing),
+    ("snapshot show", Nothing),
+    (
+        "snapshot restore",
+        Refused(&[
+            "snapshot restore before",
+            "snapshot restore --file DIR/before.toml",
+        ]),
+    ),
+    ("snapshot export", Nothing),
+    ("snapshot remove", Nothing),
+    ("clean", Nothing),
+    ("history", Nothing),
+    ("doctor", Refused(&["doctor --fix --yes"])),
+    ("why", Nothing),
+    ("graph", Nothing),
+    ("audit", Nothing),
+    ("sbom", Nothing),
+    ("watch", Nothing),
+    ("env show", Nothing),
+    ("env export", Nothing),
+    ("env diff", Nothing),
+    ("conflict", Nothing),
+    ("config list", Nothing),
+    ("config get", Nothing),
+    ("config set", Nothing),
+    ("config reset", Nothing),
+    ("config path", Nothing),
+    (
+        "ui",
+        Not("it asks for the plans of `install`, `upgrade` and `services`"),
+    ),
+    ("self update", Not("FERRO itself, which no rule is about")),
+    ("version", Nothing),
+    ("completions", Nothing),
+];
+
+/// The commands that `ferro <of> --help` lists, those of each in turn.
+fn commands(world: &World, of: &str) -> Vec<String> {
+    let mut args: Vec<&str> = of.split_whitespace().collect();
+    args.push("--help");
+    let help = world.ok(&args);
+    let lines = help.lines().skip_while(|line| *line != "Commands:").skip(1);
+    // The rest of a long description is further to the right.
+    let names = lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter(|line| !line.starts_with(' '))
+        .filter_map(|line| line.split_whitespace().next());
+    let mut all = Vec::new();
+    for name in names.filter(|name| *name != "help") {
+        let whole = format!("{of} {name}").trim().to_owned();
+        match commands(world, &whole) {
+            inside if inside.is_empty() => all.push(whole),
+            inside => all.extend(inside),
+        }
+    }
+    all
+}
+
+/// Every file and link under `directory`, but for what a refusal may write: the logs, the
+/// locks, what is downloaded, and the database, which `ferro list` and `ferro history` tell.
+fn tree(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if ["logs", "cache", "tmp", "state", "lock"]
+            .iter()
+            .any(|n| name == *n)
+        {
+            continue;
+        }
+        if entry.file_type().unwrap().is_dir() {
+            tree(&path, found);
+        } else {
+            let target = std::fs::read_link(&path).unwrap_or_default();
+            found.push(path.join(target));
+        }
+    }
+}
+
+impl World {
+    fn prefix(&self) -> PathBuf {
+        self.dir.path().join("prefix")
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.path().join(name), text).unwrap();
+    }
+
+    /// `ferro`, with the packages of a made-up Homebrew and a manager of services that
+    /// notes what it is asked.
+    fn whole_ferro(&self, args: &[&str]) -> Output {
+        let bin = self.dir.path().join("bin");
+        let path = std::env::var("PATH").unwrap_or_default();
+        self.command(args)
+            .env_remove("FERRO_HOMEBREW")
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .output()
+            .unwrap()
+    }
+
+    fn whole_ok(&self, args: &[&str]) -> String {
+        let output = self.whole_ferro(args);
+        let (printed, said) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success(), "{args:?}: {printed}\n{said}");
+        format!("{printed}{said}")
+    }
+
+    /// One of each: what each command of [`COMMANDS`] would install, put back or start.
+    fn whole() -> World {
+        use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
+        let world = World::new();
+        let config = format!(
+            "[homebrew]\nprefix = \"{0}\"\napi = \"{1}\"\nbottles = \"{1}\"\n[download]\nretries = 0\n\
+             [security]\nattestations = \"off\"\n",
+            world.prefix().display(),
+            world.server.url("/nothing"),
+        );
+        std::fs::write(world.home().join("config.toml"), config).unwrap();
+
+        // The managers of services, systemd's and launchd's: one runs once it was started,
+        // until it is stopped. Where `bare` is, systemd gives them no namespace.
+        let bin = world.dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let systemd = r#"#!/bin/sh
+at="$(dirname "$0")"
+units="$HOME/.config/systemd/user"
+for arg in "$@"; do case "$arg" in *.service) unit=$arg ;; esac; done
+case "$2" in
+  is-system-running) echo running ;;
+  restart | start)
+    if [ -e "$at/bare" ] && grep -q ProtectSystem "$units/$unit"; then exit 1; fi
+    : > "$at/on-$unit" ;;
+  disable | stop) rm -f "$at/on-$unit" ;;
+  is-active) [ -e "$at/on-$unit" ] && echo active ;;
+  show)
+    if [ "$3" = --property=ExecMainStatus ]; then echo 226
+    elif [ -e "$at/on-$unit" ]; then echo ActiveState=active; echo MainPID=42
+    else echo ActiveState=inactive; fi ;;
+esac
+"#;
+        let launchd = r#"#!/bin/sh
+at="$(dirname "$0")"
+case "$1 $2" in
+  "bootstrap "*) : > "$at/on-$(basename "$3" .plist)" ;;
+  "bootout "*) rm "$at/on-${2##*/}" ;;
+  "print gui/"*/*) [ -e "$at/on-${2##*/}" ] && echo "	state = running" ;;
+esac
+"#;
+        for (name, script) in [("systemctl", systemd), ("launchctl", launchd)] {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::write(bin.join(name), script).unwrap();
+            std::fs::set_permissions(bin.join(name), mode).unwrap();
+        }
+
+        // FERRO's packages. `gone` was there when the environment was written down.
+        world.publish("tool", "1.0.0");
+        world.publish("tool", "2.0.0");
+        world.publish("old", "1.0.0");
+        world.publish("gone", "1.0.0");
+        world.publish("broken", "1.0.0");
+        world.publish_service("daemon", "1.0.0");
+        for name in ["tool@1.0.0", "old", "gone", "broken", "daemon"] {
+            world.ok(&["install", name]);
+        }
+        world.ok(&["install", "tool@2.0.0", "--side-by-side"]);
+        let path = |name: &str| world.dir.path().join(name).display().to_string();
+        world.ok(&["bundle", "export", &path("before.toml")]);
+        world.ok(&["snapshot", "create", "before"]);
+        world.ok(&["profile", "save", "before"]);
+        world.ok(&["uninstall", "gone"]);
+        std::fs::remove_file(world.home().join("packages/broken/1.0.0/bin/broken")).unwrap();
+        world.publish("old", "2.0.0");
+        let new = world.publish("new", "1.0.0");
+        std::fs::copy(new, world.dir.path().join("file.toml")).unwrap();
+        let registries = world.home().join("registries");
+        publish_source_tool(&world.server, &registries, "test", "built", "1.0.0");
+        std::fs::write(world.project().join("ferro.toml"), "[tools]\nnew = \"1\"\n").unwrap();
+        // Another registry, and a bundle that brings it.
+        publish_tool(
+            &world.server,
+            world.dir.path(),
+            "other",
+            "extra",
+            "1.0.0",
+            &[],
+        );
+        let taps = format!(
+            "schema = 1\ncreated = \"2026-12-24\"\n[[tap]]\nname = \"other\"\nsource = \"{}\"\n",
+            path("other")
+        );
+        world.write("taps.toml", &taps);
+
+        // Homebrew's.
+        world.write("Brewfile", "brew \"brewed\"\n");
+        for version in ["1.0", "2.0"] {
+            let keg = world.prefix().join("Cellar/wget").join(version);
+            std::fs::create_dir_all(keg.join("bin")).unwrap();
+            std::fs::write(keg.join("bin/wget"), "").unwrap();
+            let receipt = json!({
+                "installed_on_request": true, "poured_from_bottle": true,
+                "source": { "tap": "homebrew/core" },
+            });
+            std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+        }
+        std::fs::create_dir_all(world.prefix().join("opt")).unwrap();
+        let opt = world.prefix().join("opt/wget");
+        std::os::unix::fs::symlink("../Cellar/wget/2.0", opt).unwrap();
+        let formula = |name: &str, version: &str| {
+            let command = Entry::bin(&format!("{name}/{version}/bin/{name}"), "#!/bin/sh\n");
+            let bottle = tar_gz(&[command]);
+            let sha256 = sha256(&bottle);
+            let path = format!("/nothing/{name}/blobs/sha256:{sha256}");
+            world.server.serve(&path, bottle);
+            BrewFormula {
+                name: name.into(),
+                version: version.into(),
+                bottle: Some(Bottle {
+                    sha256,
+                    cellar: ":any".into(),
+                    tag: None,
+                }),
+                service: Some(
+                    json!({ "service_run_args": [["$HOMEBREW_PREFIX/opt/wget/bin/wget"]] }),
+                ),
+                ..BrewFormula::default()
+            }
+        };
+        let font = ferro_core::homebrew::cask::CaskEntry {
+            token: "font-test".into(),
+            version: "1.0".into(),
+            urls: vec!["https://127.0.0.1:1/font.zip".into()],
+            sha256: Some("0".repeat(64)),
+            artifacts: vec![json!({ "font": ["Test.ttf"] })],
+            ..Default::default()
+        };
+        let catalog = Catalog {
+            generated_at: 4_000_000_000,
+            formulas: vec![formula("brewed", "1.0"), formula("wget", "3.0")],
+            casks: vec![font],
+            ..Catalog::default()
+        };
+        let ferro = ferro_core::Ferro::open(ferro_config::Paths::at(world.home())).unwrap();
+        let system = Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .map(|output| text(&output.stdout).trim().to_owned());
+        let tag = Tag::of(ferro.platform(), system.ok().as_deref()).unwrap();
+        let file = Store::new(&world.home().join("homebrew"), &tag).index_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        Index::write(&file, &catalog, &tag).unwrap();
+        std::fs::write(file.with_extension("etag"), "").unwrap();
+        world
+    }
+
+    /// All that is installed, running or added.
+    fn state(&self) -> (Vec<PathBuf>, String, String) {
+        let mut files = Vec::new();
+        tree(self.dir.path(), &mut files);
+        files.sort();
+        let kept = self.ok(&["versions", "tool"]);
+        (files, self.ok(&["list", "--versions"]), kept)
+    }
+}
+
+#[test]
+fn every_command_that_installs_or_starts_something_asks_the_policy() {
+    let world = World::whole();
+    let known: Vec<&str> = COMMANDS.iter().map(|(name, _)| *name).collect();
+    let all = commands(&world, "");
+    for name in &all {
+        assert!(known.contains(&&**name), "`{name}` is not in the table");
+    }
+    for name in &known {
+        assert!(all.iter().any(|n| n == name), "`{name}` does not exist");
+    }
+
+    let refusing = "[packages]\ndeny = [\"*\"]\n[registries]\ndeny = [\"other\"]\n\
+                    [services]\nallow = false\n";
+    // One that nobody can read refuses as much.
+    for policy in [refusing, "[future]\n"] {
+        std::fs::write(world.policy(), policy).unwrap();
+        let mut before = world.state();
+        let named = world.policy().display().to_string();
+        let mut wrong = Vec::new();
+        for (name, asks) in COMMANDS {
+            let (lines, refused) = match asks {
+                Refused(lines) => (*lines, true),
+                // Nothing at all is upgraded when the policy cannot be read.
+                Said(lines) => (*lines, policy != refusing),
+                Nothing => continue,
+                Not(why) => {
+                    assert!(!why.is_empty(), "{name}");
+                    continue;
+                }
+            };
+            for line in lines {
+                let line = line.replace("DIR", &world.dir.path().display().to_string());
+                let args: Vec<&str> = line.split_whitespace().collect();
+                let output = world.whole_ferro(&args);
+                let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
+                if output.status.success() == refused || !said.contains(&named) {
+                    wrong.push(format!("`{line}`: {said}"));
+                }
+                let after = world.state();
+                if after != before {
+                    let new = after.0.iter().filter(|file| !before.0.contains(file));
+                    let new: Vec<_> = new.collect();
+                    let (list, kept) = (&after.1, &after.2);
+                    wrong.push(format!("`{line}` changed something: {new:?}\n{list}{kept}"));
+                    before = after;
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{policy}\n{}", wrong.join("\n"));
+    }
+}
+
+#[test]
+fn a_service_that_runs_already_goes_on_and_is_reported() {
+    let world = World::whole();
+    let runs = |unit: &str| {
+        let on = format!("on-{unit}");
+        world.dir.path().join("bin").join(on).exists()
+    };
+    let daemon = match cfg!(target_os = "macos") {
+        true => "ferro.daemon",
+        false => "ferro-daemon.service",
+    };
+    world.whole_ok(&["services", "start", "daemon"]);
+    assert!(runs(daemon));
+    std::fs::write(world.policy(), "[services]\nallow = false\n").unwrap();
+    let named = world.policy().display().to_string();
+    let reported = |said: &str, name: &str| {
+        let reason = format!("the policy {named} does not allow services");
+        let stop = format!("`ferro services stop {name}` stops it");
+        assert!(said.contains(&reason) && said.contains(&stop), "{said}");
+    };
+
+    // An upgrade, then the version before.
+    world.publish_service("daemon", "2.0.0");
+    reported(&world.whole_ok(&["upgrade", "daemon"]), "daemon");
+    assert!(runs(daemon));
+    world.whole_ok(&["install", "daemon@1.0.0", "--side-by-side"]);
+    reported(&world.whole_ok(&["switch", "daemon", "1.0.0"]), "daemon");
+    assert!(runs(daemon));
+    // As said. It is not to start again.
+    world.whole_ok(&["services", "stop", "daemon"]);
+    assert!(!runs(daemon));
+    let refused = text(&world.whole_ferro(&["services", "start", "daemon"]).stderr);
+    assert!(refused.contains(&named), "{refused}");
+    // Nothing is said of one that does not run.
+    let said = world.whole_ok(&["switch", "daemon", "2.0.0"]);
+    assert!(!said.contains("does not allow services"), "{said}");
+
+    // The same of Homebrew's.
+    if cfg!(target_os = "macos") || ferro_core::homebrew::runtime::missing_runtime().any() {
+        return;
+    }
+    world.whole_ok(&["policy", "clear"]);
+    world.whole_ok(&["services", "start", "wget"]);
+    assert!(runs("sh.brew.wget.service"));
+    std::fs::write(world.policy(), "[services]\nallow = false\n").unwrap();
+    reported(&world.whole_ok(&["brew", "upgrade", "wget"]), "wget");
+    assert!(runs("sh.brew.wget.service"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_service_does_not_start_with_less_than_the_required_hardening() {
+    let world = World::whole();
+    let bin = world.dir.path().join("bin");
+    let file = |name: &str| {
+        let units = world.dir.path().join(".config/systemd/user");
+        std::fs::read_to_string(units.join(name)).ok()
+    };
+    // Where the system gives less, and nobody asks for more.
+    std::fs::write(bin.join("bare"), "").unwrap();
+    world.whole_ok(&["services", "start", "daemon"]);
+    let unit = file("ferro-daemon.service").unwrap();
+    assert!(!unit.contains("ProtectSystem"), "{unit}");
+
+    std::fs::write(world.policy(), "[services]\nhardening = \"full\"\n").unwrap();
+    let output = world.whole_ferro(&["services", "restart", "daemon"]);
+    let said = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    let named = format!("the policy {}", world.policy().display());
+    let expected = format!(
+        "the service of daemon cannot start: {named} requires the full hardening of services, \
+         which this system does not give"
+    );
+    assert!(said.contains(&expected), "{said}");
+    // Neither now nor at the next login.
+    assert!(!bin.join("on-ferro-daemon.service").exists());
+    assert_eq!(file("ferro-daemon.service"), None);
+
+    // Those of Homebrew have none, whatever the system gives.
+    std::fs::remove_file(bin.join("bare")).unwrap();
+    world.whole_ok(&["services", "start", "daemon"]);
+    let said = text(&world.whole_ferro(&["services", "start", "wget"]).stderr);
+    let expected = "FERRO does not harden those of Homebrew";
+    assert!(said.contains(&named) && said.contains(expected), "{said}");
+}
+
+#[test]
+fn a_registry_the_policy_refuses_is_not_added() {
+    let world = World::new();
+    for (registry, package) in [("one", "first"), ("two", "second")] {
+        publish_tool(
+            &world.server,
+            world.dir.path(),
+            registry,
+            package,
+            "1.0.0",
+            &[],
+        );
+    }
+    let path = |name: &str| world.dir.path().join(name).display().to_string();
+    let bundle = path("bundle.toml");
+    for name in ["one", "two"] {
+        world.ok(&["tap", "add", name, &path(name)]);
+    }
+    world.ok(&["install", "second"]);
+    world.ok(&["bundle", "export", &bundle]);
+    world.ok(&["uninstall", "second"]);
+    for name in ["one", "two"] {
+        world.ok(&["tap", "remove", name]);
+    }
+    let named = format!("the policy {}", world.policy().display());
+    let policy = |text: &str| std::fs::write(world.policy(), text).unwrap();
+    // But for the registry inside of FERRO.
+    let none = || {
+        let list = world.json(&["tap", "list"]);
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    };
+
+    // By its name, or for a key it does not have.
+    policy("[registries]\nallow = [\"one\"]\n");
+    let said = world.fails(&["tap", "add", "two", &path("two")]);
+    let expected = format!("registry `two` cannot be added: it is not allowed by {named}");
+    assert!(said.contains(&expected), "{said}");
+    // The first of the bundle is not added before the second is refused.
+    let said = world.fails(&["bundle", "import", &bundle]);
+    assert!(said.contains(&expected), "{said}");
+    none();
+    policy("[security]\nrequire_signed_registry = true\n");
+    let said = world.fails(&["tap", "add", "one", &path("one")]);
+    assert!(
+        said.contains(&format!("{named} requires signed registries")),
+        "{said}"
+    );
+    none();
+    // Nor is one for a package that is refused.
+    policy("[packages]\ndeny = [\"second\"]\n");
+    assert!(world.fails(&["bundle", "import", &bundle]).contains(&named));
+    none();
+    world.ok(&["policy", "clear"]);
+    world.ok(&["bundle", "import", &bundle]);
+    assert_eq!(world.installed(), ["second 1.0.0"]);
+}
+
+#[test]
+fn a_check_says_all_that_breaks_the_policy() {
+    let world = World::whole();
+    let file = world.dir.path().join("team.toml");
+    let named = file.to_str().unwrap();
+    let report = |args: &[&str], code: i32| -> Value {
+        let output = world.whole_ferro(&[args, &["--json"]].concat());
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let found = |report: &Value| -> Vec<String> {
+        let all = report["violations"].as_array().unwrap().iter();
+        let told = |v: &Value| {
+            let of = |key: &str| v[key].as_str().unwrap().to_owned();
+            format!("{} {} {}", of("registry"), of("package"), of("version"))
+        };
+        all.map(told).collect()
+    };
+
+    // A package of Homebrew, which another program installed, and its version before.
+    world.write("team.toml", "[packages]\ndeny = [\"wget\"]\n");
+    let wget = ["homebrew wget 2.0", "homebrew wget 1.0"];
+    let test = report(&["policy", "test", "--file", named], 1);
+    assert_eq!(found(&test), wget);
+    assert_eq!(test["valid"], true);
+    assert_eq!(test["not_judged"], json!([]));
+    assert_eq!(test["policies"], json!([{ "from": named }]));
+    assert_eq!(test["ferro"], env!("CARGO_PKG_VERSION"));
+    let refused = world.whole_ferro(&["policy", "apply", named]);
+    let said = text(&refused.stderr);
+    assert!(said.contains("1 installed package(s) break it"), "{said}");
+    assert!(!world.policy().exists());
+    let said = world.whole_ok(&["policy", "apply", named, "--force"]);
+    assert!(
+        said.contains("\n  wget 2.0: wget is denied by the policy"),
+        "{said}"
+    );
+
+    let in_force = report(&["policy", "test"], 1);
+    assert_eq!(found(&in_force), wget);
+    let from = world.policy().display().to_string();
+    assert_eq!(in_force["policies"], json!([{ "from": from }]));
+    // `audit` is about FERRO's packages: it ends with the others.
+    let said = text(&world.whole_ferro(&["audit"]).stdout);
+    let end = "Of Homebrew's packages, not audited here, these break the policy:\n  wget 2.0: ";
+    assert!(said.contains(end), "{said}");
+    assert!(!text(&world.whole_ferro(&["audit", "tool"]).stdout).contains("Homebrew's"));
+    let doctor = text(&world.whole_ferro(&["doctor"]).stdout);
+    assert!(
+        doctor.contains("what is installed breaks it: wget ("),
+        "{doctor}"
+    );
+    // Without a policy, nothing is asked.
+    world.whole_ok(&["policy", "clear"]);
+    let none = report(&["policy", "test"], 0);
+    assert_eq!((found(&none).len(), &none["policies"]), (0, &json!([])));
+
+    // The services that were started.
+    world.write("team.toml", "[services]\nallow = false\n");
+    assert!(found(&report(&["policy", "test", "--file", named], 0)).is_empty());
+    world.whole_ok(&["services", "start", "daemon"]);
+    let mut started = vec!["test daemon 1.0.0"];
+    if cfg!(target_os = "linux") && !ferro_core::homebrew::runtime::missing_runtime().any() {
+        world.whole_ok(&["services", "start", "wget"]);
+        started.push("homebrew wget 2.0");
+    }
+    let test = report(&["policy", "test", "--file", named], 1);
+    assert_eq!(found(&test), started);
+    let reason = test["violations"][0]["reason"].as_str().unwrap();
+    let expected = "does not allow services. `ferro services stop daemon` stops it";
+    assert!(reason.contains(expected), "{reason}");
+}
+
+#[test]
+fn a_dependency_does_not_become_one_asked_for_against_the_list() {
+    let world = World::new();
+    let registries = world.home().join("registries");
+    let publish = |name: &str, version: &str, needs: &[&str]| {
+        publish_tool(&world.server, &registries, "test", name, version, needs);
+    };
+    publish("lib9", "1.0.0", &[]);
+    publish("lib9", "2.0.0", &[]);
+    publish("app", "1.0.0", &["lib9"]);
+    world.ok(&["install", "app"]);
+    world.ok(&["install", "lib9@1.0.0", "--side-by-side"]);
+    let rules = "[packages]\nallow = [\"app\"]\nallow_needed = true\n";
+    std::fs::write(world.policy(), rules).unwrap();
+    let expected = "it is here because others need it, and it is not in `packages.allow`";
+    for args in [
+        &["install", "lib9"][..],
+        &["use", "--global", "lib9"],
+        &["use", "--global", "lib9@1.0.0"],
+    ] {
+        let said = world.fails(args);
+        assert!(said.contains(expected), "{args:?}: {said}");
+        let list = world.ok(&["list", "--versions"]);
+        assert!(list.trim_end().ends_with(" 2.0.0"), "{args:?}: {list}");
+    }
+    // The version kept beside is one that somebody asked for; what `app` needs is not.
+    let output = world.ferro(&["policy", "test"]);
+    let said = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(1));
+    let one = "1 installed package(s) break it:\n  lib9 1.0.0: kept beside ";
+    assert!(said.contains(one), "{said}");
+}

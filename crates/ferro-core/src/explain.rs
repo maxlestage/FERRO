@@ -246,7 +246,7 @@ impl Ferro {
     /// Whether the build attestation of an artifact will be looked for, and where.
     fn explain_attestation(&self, formula: &ferro_model::Formula, build: bool) -> String {
         use ferro_config::Attestations;
-        let mode = self.config.security.attestations;
+        let (mode, required_by) = self.attestations();
         if mode == Attestations::Off {
             return "its build attestation is not looked for (security.attestations off)"
                 .to_owned();
@@ -267,10 +267,14 @@ impl Ferro {
         match declared.or_else(|| ferro_attest::published_at(&url, &sha256)) {
             Some(place) => format!(
                 "its build attestation looked for at {place}: verified when published (a false one stops everything){}",
-                if mode == Attestations::Required { ", required" } else { "" }
+                if mode == Attestations::Required {
+                    ", required"
+                } else {
+                    ""
+                }
             ),
             None if mode == Attestations::Required => {
-                "it has no build attestation FERRO can find: refused (security.attestations required)".to_owned()
+                format!("it has no build attestation FERRO can find: refused ({required_by})")
             }
             None => "its project publishes no build attestation where FERRO looks".to_owned(),
         }

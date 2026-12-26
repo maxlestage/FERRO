@@ -165,7 +165,7 @@ impl Drop for Fetched {
 }
 
 /// The languages of the user, as macOS names them, best first.
-fn languages(linux: bool) -> Vec<String> {
+pub(crate) fn languages(linux: bool) -> Vec<String> {
     if linux {
         let names = ["LC_ALL", "LC_MESSAGES", "LANG"];
         let set = names.iter().filter_map(|name| std::env::var(name).ok());
@@ -520,6 +520,7 @@ impl Ferro {
         mode: Mode,
         options: &CaskOptions,
     ) -> Result<CaskPlan, Error> {
+        self.policy_usable()?;
         let index = self.brew_index()?;
         let mut plan = self.cask_plan_with(&index, names, mode, options)?;
         if mode == Mode::Upgrade {
@@ -600,7 +601,11 @@ impl Ferro {
                 parts = good;
                 self.cask_packages(index, parts.iter().map(|(_, part)| part))?
             }
-            packages => packages?,
+            // The one the user named, when there is one.
+            packages => packages.map_err(|error| match &parts[..] {
+                [(name, _)] => because_of(error, name),
+                _ => error,
+            })?,
         };
         for (_, part) in parts {
             plan.already.extend(part.already);
@@ -645,12 +650,7 @@ impl Ferro {
         if names.is_empty() {
             return Ok(Plan::default());
         }
-        let mut plan = self.brew_plan_with(index, names, Mode::Install)?;
-        for step in &mut plan.steps {
-            step.on_request = false;
-        }
-        plan.to_keep.clear();
-        Ok(plan)
+        self.brew_plan_for(index, names, Mode::Install, true)
     }
 
     /// What `name` comes to: itself, after the casks it needs that are not there.
@@ -707,11 +707,10 @@ impl Ferro {
         })?;
         for cask in casks {
             let asked = cask.token == token;
+            // One that another needed stays so when it is upgraded.
+            let needed = !asked || present.as_ref().is_some_and(|here| !here.on_request);
             let refused = |error: BrewError| because_of(error.into(), &token);
-            if let Some(reason) = self.brew_refusal(&cask.token, &cask.version) {
-                let name = cask.token;
-                return Err(refused(BrewError::Unavailable { name, reason }));
-            }
+            self.cask_allowed(&cask, needed).map_err(refused)?;
             for other in &cask.conflicts {
                 if self.cask_installed(other)?.is_some() {
                     return Err(refused(BrewError::Unavailable {
@@ -800,6 +799,8 @@ impl Ferro {
         let first = plan.packages.steps.len();
         let of = first + plan.steps.len();
         self.go_on(0, of)?;
+        self.lock()?;
+        self.casks_still_allowed(plan)?;
         if first > 0 {
             let installed = self.brew_install(&plan.packages, false, progress);
             installed.map_err(|error| match error {
@@ -807,7 +808,6 @@ impl Ferro {
                 error => error,
             })?;
         }
-        self.lock()?;
         let ground = self.cask_ground(options.clone())?;
         let mut fetched = Vec::new();
         for step in &plan.steps {
@@ -1189,7 +1189,7 @@ impl Ferro {
     }
 }
 
-fn has_digest(cask: &CaskEntry) -> bool {
+pub(crate) fn has_digest(cask: &CaskEntry) -> bool {
     cask.sha256.is_some()
 }
 

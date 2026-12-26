@@ -34,6 +34,7 @@ use crate::brewaccess::{is_fresh, unusable};
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::Left;
+use crate::policy::Asked;
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
@@ -522,6 +523,7 @@ impl Ferro {
     /// What installing or upgrading `names` comes to. For an upgrade, no name means
     /// all that is outdated and not pinned.
     pub fn brew_plan(&self, names: &[String], mode: Mode) -> Result<Plan, Error> {
+        self.policy_usable()?;
         let index = self.brew_index()?;
         let mut plan = self.brew_plan_with(&index, names, mode)?;
         if mode == Mode::Upgrade {
@@ -569,13 +571,24 @@ impl Ferro {
         names: &[String],
         mode: Mode,
     ) -> Result<Plan, Error> {
+        self.brew_plan_for(index, names, mode, false)
+    }
+
+    /// The same. `needed`: something needs these packages, and nobody asks for them by name.
+    pub(crate) fn brew_plan_for(
+        &self,
+        index: &Index,
+        names: &[String],
+        mode: Mode,
+        needed: bool,
+    ) -> Result<Plan, Error> {
         let place = self.brew_place()?;
         let today = today();
         let system = Self::brew_system(&place, index, &today)?;
         if names.is_empty() && mode == Mode::Upgrade {
             return self.brew_plan_all(index, &system);
         }
-        let mut plan = self.brew_allowed(Planner::new(index, &system)?.plan(names, mode)?)?;
+        let mut plan = Planner::new(index, &system)?.plan(names, mode)?;
         if mode == Mode::Install {
             let new = |step: &&plan::Step| step.on_request && step.replaces.is_none();
             let new: Vec<_> = plan.steps.iter().filter(new).collect();
@@ -583,22 +596,61 @@ impl Ferro {
             let twins = twins.collect::<Result<Vec<_>, _>>()?;
             plan.warnings.extend(twins.into_iter().flatten());
         }
-        Ok(plan)
+        if needed {
+            for step in &mut plan.steps {
+                step.on_request = false;
+            }
+            plan.to_keep.clear();
+        }
+        self.brew_allowed(plan)
     }
 
     /// A plan, unless the policy refuses a package of it.
     pub(crate) fn brew_allowed(&self, plan: Plan) -> Result<Plan, Error> {
+        self.brew_plan_allowed(&plan).map(|()| plan)
+    }
+
+    /// An error for the first package of a plan that the policy refuses.
+    pub(crate) fn brew_plan_allowed(&self, plan: &Plan) -> Result<(), Error> {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
-            if let Some(reason) = self.brew_refusal(name, version) {
-                return Err(BrewError::Unavailable {
-                    name: name.clone(),
-                    reason,
+            let needed = !step.on_request;
+            let asked = Asked {
+                others: &self.brew_other_names(&self.policy, name, false),
+                ..Asked::brewed(name, version, needed)
+            };
+            let Some(reason) = self.brew_refusal(asked) else {
+                continue;
+            };
+            // Of a dependency, the user knows the package that brings it.
+            let mut brings = name;
+            for _ in plan.steps.iter().filter(|_| needed) {
+                let mut steps = plan.steps.iter().map(|step| &step.formula);
+                if let Some(needing) = steps.find(|f| f.dependencies.contains(brings)) {
+                    brings = &needing.name;
                 }
-                .into());
+            }
+            let name = name.clone();
+            return Err(match *brings == name {
+                true => BrewError::Unavailable { name, reason },
+                false => {
+                    let of = brings.clone();
+                    BrewError::Dependency { name, of, reason }
+                }
+            }
+            .into());
+        }
+        for name in &plan.to_keep {
+            let asked = Asked {
+                others: &self.brew_other_names(&self.policy, name, false),
+                ..Asked::brewed(name, "", false)
+            };
+            if let Some(reason) = self.policy_asking_refusal(asked) {
+                let name = name.clone();
+                return Err(BrewError::Unavailable { name, reason }.into());
             }
         }
-        Ok(plan)
+        Ok(())
     }
 
     /// Whether one package can be installed, or brought to its current version.
@@ -651,6 +703,16 @@ impl Ferro {
         // Often one package keeps many back: it is said once.
         let mut why: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (name, error) in refused {
+            let error = match error {
+                // It is the same for all that need it.
+                Error::Homebrew(error) => match *error {
+                    BrewError::Dependency { name, reason, .. } => {
+                        BrewError::Unavailable { name, reason }.into()
+                    }
+                    error => error.into(),
+                },
+                error => error,
+            };
             why.entry(error.to_string()).or_default().push(name);
         }
         left.extend(why.into_iter().map(|(why, names)| match names.as_slice() {
@@ -673,6 +735,7 @@ impl Ferro {
     ) -> Result<Vec<BrewDone>, Error> {
         self.go_on(0, plan.steps.len())?;
         self.lock()?;
+        self.brew_still_allowed(plan)?;
         let place = self.brew_place()?;
         let prefix = &place.prefix;
         // Nothing to do, nor to put back in order: nothing is written either.
@@ -1309,6 +1372,11 @@ impl Ferro {
                     Ok(messages) => {
                         notes.push("its service was restarted".to_owned());
                         notes.extend(messages);
+                        // The old version would run meanwhile, and the new one at the next login.
+                        notes.extend(
+                            self.brew_service_refusal()
+                                .map(|reason| crate::services::breaks(&formula.name, &reason)),
+                        );
                     }
                     Err(error) => notes.push(format!("its service was not restarted: {error}")),
                 }
@@ -1623,6 +1691,14 @@ impl Ferro {
         let _alone = self.brew_settle_for(&place, [name])?;
         let installed = self.brew_need(name)?;
         let name = installed.keg.name;
+        if let Some(reason) = self.keg_refusal(&place.prefix.keg(&name, version)) {
+            let version = version.to_owned();
+            return Err(Error::NotActive {
+                name,
+                version,
+                reason,
+            });
+        }
         let _locks = survey::locked(&place.prefix, std::slice::from_ref(&name))?;
         let id = self.db.begin("brew-switch", &name, version)?;
         let switched = pour::switch(&place.prefix, &name, version);
@@ -1666,7 +1742,7 @@ impl Ferro {
 
 /// The names that `attempt` accepts together, and why each of the others is refused.
 /// By halves: there are often none, or few, of these.
-fn possible(
+pub(crate) fn possible(
     names: &[String],
     attempt: &dyn Fn(&[String]) -> Result<(), Error>,
 ) -> (Vec<String>, Vec<(String, Error)>) {

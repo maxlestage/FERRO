@@ -10,16 +10,19 @@
 //! only a claim. Without anything here that shows it, the formula is one of a file, and the
 //! registry it was said to come from can still refuse it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use ferro_model::{Formula, PackageName, PackageState, format_date};
+use ferro_config::Attestations;
+use ferro_model::{Formula, PackageState, format_date};
 use ferro_registry::OFFICIAL_REGISTRY;
 use ferro_security::hash_reader;
 use serde::{Deserialize, Serialize};
 
 use crate::audit::signed_with_trusted_keys;
-use crate::{Error, Ferro, Plan, Progress};
+use crate::policy::Asked;
+use crate::taps::RESERVED;
+use crate::{Error, Ferro, Plan, Progress, plan};
 
 /// The version of the bundle format.
 pub const BUNDLE_SCHEMA: u32 = 1;
@@ -139,14 +142,22 @@ impl Bundle {
             origin: origin.to_owned(),
             problem: e.message().to_owned(),
         })?;
+        let invalid = |problem: String| Error::Bundle {
+            origin: origin.to_owned(),
+            problem,
+        };
         if bundle.schema != BUNDLE_SCHEMA {
-            return Err(Error::Bundle {
-                origin: origin.to_owned(),
-                problem: format!(
-                    "schema {} is not known (this FERRO reads schema {BUNDLE_SCHEMA})",
-                    bundle.schema
-                ),
-            });
+            return Err(invalid(format!(
+                "schema {} is not known (this FERRO reads schema {BUNDLE_SCHEMA})",
+                bundle.schema
+            )));
+        }
+        // One entry would say that it is only needed, and another that it was asked for.
+        let mut names = HashSet::new();
+        let twice = bundle.packages.iter().find(|p| !names.insert(&p.name));
+        if let Some(package) = twice {
+            let name = ferro_security::printable(&package.name, 64);
+            return Err(invalid(format!("{name} is in it twice")));
         }
         Ok(bundle)
     }
@@ -325,11 +336,12 @@ impl Ferro {
         claimed: &str,
         formula: &Formula,
         build: bool,
+        needed: bool,
     ) -> Result<Option<String>, Error> {
-        if let Some(reason) = self.policy_refusal(claimed, formula, build)? {
+        if let Some(reason) = self.policy_refusal(claimed, formula, build, needed)? {
             return Ok(Some(reason));
         }
-        let reason = match self.policy_refusal("file", formula, build)? {
+        let reason = match self.policy_refusal("file", formula, build, needed)? {
             Some(reason) => reason,
             None if self.config.security.require_signatures => {
                 "security.require_signatures is on, and no registry signs it".to_owned()
@@ -347,12 +359,30 @@ impl Ferro {
 
     /// What can show here that a formula comes from `registry`.
     fn to_show(&self, registry: &str) -> Result<String, Error> {
-        let here = registry == OFFICIAL_REGISTRY || self.db.tap(registry)?.is_some();
-        Ok(match here {
+        let updated = registry == OFFICIAL_REGISTRY || self.db.tap(registry)?.is_some();
+        Ok(match updated {
             true => {
                 format!("the one here does not have it, `ferro update {registry}` may bring it")
             }
+            // Placed by hand.
+            false if self.registries.has(registry) => "the one here does not have it".to_owned(),
             false => "it is not here, `ferro tap add` adds it".to_owned(),
+        })
+    }
+
+    /// Refuses what could not be the name of a registry, as it is told. The directory of one
+    /// placed by hand has the name somebody gave it, here or where the bundle was made.
+    fn registry_named(&self, package: &BundlePackage) -> Result<(), Error> {
+        let name = &package.registry;
+        let usual = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        if self.registries.has(name) || (!name.is_empty() && name.chars().all(usual)) {
+            return Ok(());
+        }
+        let named = ferro_security::printable(name, 64);
+        Err(Error::BundleChanged {
+            name: package.name.clone(),
+            version: package.version.clone(),
+            problem: format!("`{named}` is not the name of a registry"),
         })
     }
 
@@ -370,11 +400,7 @@ impl Ferro {
                 version: package.version.clone(),
                 problem,
             };
-            // It is told, and must be nothing else than a name.
-            if PackageName::new(&package.registry).is_err() {
-                let named = ferro_security::printable(&package.registry, 64);
-                return Err(changed(format!("`{named}` is not the name of a registry")));
-            }
+            self.registry_named(package)?;
             let formula = match &package.formula {
                 Some(text) => ferro_formula::parse(text, &package.name)?,
                 None => self
@@ -436,32 +462,107 @@ impl Ferro {
     }
 
     fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
+        if self.taps_to_add(bundle)?.is_empty() {
+            return Ok(());
+        }
+        // What can be refused before any is added is, by the policy there is now.
+        self.lock()?;
         for wanted in self.taps_to_add(bundle)? {
             self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
             synced.taps_added.push(wanted.name.clone());
         }
+        // The rest is known with their formulas: they do not stay for a bundle that is refused.
+        if !synced.taps_added.is_empty()
+            && let Err(refused) = self.bundle_allowed(bundle)
+        {
+            for name in synced.taps_added.drain(..) {
+                if let Err(error) = self.tap_remove(&name, true) {
+                    tracing::warn!("registry {name} was added, and is still there: {error}");
+                }
+            }
+            return Err(refused);
+        }
         Ok(())
     }
 
-    /// The registries of `bundle` that are not here. Where rules say which registries are
+    /// Refuses the bundle whose packages the policies refuse, or that have not the attestation
+    /// they require. What else is wrong with it is told when it is planned.
+    fn bundle_allowed(&self, bundle: &Bundle) -> Result<(), Error> {
+        let plan = match self.plan_bundle(bundle) {
+            Ok(plan) => plan,
+            Err(refused @ Error::Policy { .. }) => return Err(refused),
+            Err(_) => return Ok(()),
+        };
+        if self.attestations().0 == Attestations::Required {
+            let downloader = self.downloader()?;
+            for step in &plan.steps {
+                self.attest(&step.formula, step.build, &downloader)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a package of `bundle` may be there for another one of it, as far as their
+    /// formulas are here or in it.
+    fn may_need<'a>(&self, bundle: &'a Bundle) -> impl Fn(&str) -> bool + use<'a> {
+        let formula = |package: &BundlePackage| match &package.formula {
+            Some(text) => ferro_formula::parse(text, &package.name).ok(),
+            None => {
+                let mut all = self.registries.formulas();
+                let found = all.find(|(registry, formula)| {
+                    let found = &formula.package;
+                    *registry == package.registry
+                        && (&found.name, &found.version) == (&package.name, &package.version)
+                });
+                found.map(|(_, formula)| formula.clone())
+            }
+        };
+        let packages = bundle.packages.iter();
+        let all: Vec<(&str, Option<Formula>)> =
+            packages.map(|p| (p.name.as_str(), formula(p))).collect();
+        move |name| {
+            let mut others = all.iter().filter(|(other, _)| *other != name);
+            others.any(|(_, formula)| formula.as_ref().is_none_or(|f| plan::needs(f, name)))
+        }
+    }
+
+    /// The registries of `bundle` that are not here; an error when the policy refuses one of
+    /// them, or a package for its name or its version. Where rules say which registries are
     /// trusted, a file does not add one: it would choose its name and its key.
     fn taps_to_add<'a>(&self, bundle: &'a Bundle) -> Result<Vec<&'a BundleTap>, Error> {
         let mut missing = Vec::new();
         for wanted in &bundle.taps {
-            if self.lacks_tap(wanted)? {
-                missing.push(wanted);
+            if !self.lacks_tap(wanted)? {
+                continue;
             }
+            if RESERVED.contains(&wanted.name.as_str()) {
+                return Err(Error::TapReserved(wanted.name.clone()));
+            }
+            if let Some(reason) = self.registry_refusal(&wanted.name, wanted.key.is_some()) {
+                let name = wanted.name.clone();
+                return Err(Error::TapRefused { name, reason });
+            }
+            missing.push(wanted);
         }
-        let rule = if self.policy.security.require_signed_registry {
-            "the policy asks for signed registries"
-        } else if !self.policy.registries.allow.is_empty() {
-            "the policy says which registries are allowed"
-        } else if self.config.security.require_signatures {
-            "`security.require_signatures` is on"
-        } else {
+        if missing.is_empty() {
             return Ok(missing);
+        }
+        let trusted = |tap: &&&BundleTap| self.policy.packages.trusts(&tap.name);
+        let (first, trusted) = (missing.first(), missing.iter().find(trusted));
+        let refused = if self.policy.security.require_signed_registry {
+            first.zip(Some("the policy asks for signed registries"))
+        } else if !self.policy.registries.allow.is_empty() {
+            first.zip(Some("the policy says which registries are allowed"))
+        } else if trusted.is_some() {
+            trusted.zip(Some(
+                "the policy allows packages by the name of their registry",
+            ))
+        } else if self.config.security.require_signatures {
+            first.zip(Some("`security.require_signatures` is on"))
+        } else {
+            None
         };
-        if let Some(BundleTap { name, source, .. }) = missing.first() {
+        if let Some((BundleTap { name, source, .. }, rule)) = refused {
             return Err(Error::Bundle {
                 origin: "registries".to_owned(),
                 problem: format!(
@@ -470,6 +571,24 @@ impl Ferro {
                      gave you"
                 ),
             });
+        }
+        let may_need = self.may_need(bundle);
+        for package in &bundle.packages {
+            let (name, version) = (&package.name, &package.version);
+            let there = self.db.installed(name)?;
+            if there.is_none_or(|there| there.version != *version)
+                && let Some(reason) = self.policy_name_refusal(Asked {
+                    registry: &package.registry,
+                    name,
+                    version,
+                    needed: !package.explicit && may_need(name),
+                    application: false,
+                    others: &[],
+                })
+            {
+                let name = name.clone();
+                return Err(Error::Policy { name, reason });
+            }
         }
         Ok(missing)
     }
@@ -507,7 +626,13 @@ impl Ferro {
         // Every package is asked for, dependencies included (one nothing needs any
         // more is part of the environment too); each keeps its role below.
         let requested: Vec<String> = bundle.packages.iter().map(|p| p.name.clone()).collect();
-        let mut plan = self.plan_fixed(fixed, claimed.clone(), &requested)?;
+        // It says which are dependencies, and is believed only of what something in it needs: a
+        // policy can let those in where it refuses that they are asked for.
+        let needs = |name: &str| fixed.values().flatten().any(|(_, f)| plan::needs(f, name));
+        let needed = bundle.packages.iter().filter(|p| !p.explicit);
+        let needed = needed.filter(|p| needs(&p.name)).map(|p| p.name.clone());
+        let needed = needed.collect();
+        let mut plan = self.plan_fixed(fixed, claimed.clone(), &requested, needed)?;
         // Dependencies of the bundle are dependencies here too.
         for step in &mut plan.steps {
             if let Some(package) = bundle

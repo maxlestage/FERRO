@@ -26,9 +26,9 @@ pub enum Provision {
 
 impl Ferro {
     /// What it takes for a version of `name` that answers `want` to be installed:
-    /// nothing when one is (the newest of them is used, one that was withdrawn only when
-    /// no other answers), an installation otherwise, of the newest version the registries
-    /// have that answers.
+    /// nothing when one is, from `registry` if it is named (the newest of them is used, one
+    /// that was withdrawn only when no other answers), an installation otherwise, of the
+    /// newest version the registries have that answers.
     pub fn plan_tool(
         &self,
         registry: Option<&str>,
@@ -38,10 +38,12 @@ impl Ferro {
         let name = PackageName::new(name)?;
         let active = self.db.installed(name.as_str())?;
         let kept = self.db.kept_versions(name.as_str())?;
-        let present = active
-            .iter()
-            .map(|package| (package, true))
-            .chain(kept.iter().map(|package| (package, false)))
+        let here = || {
+            let active = active.iter().map(|package| (package, true));
+            active.chain(kept.iter().map(|package| (package, false)))
+        };
+        let present = here()
+            .filter(|(package, _)| registry.is_none_or(|named| package.registry == named))
             .filter(|(package, _)| want.accepts(&package.version))
             .max_by_key(|(package, _)| {
                 let good = self.withdrawal_of(package).is_none();
@@ -68,6 +70,19 @@ impl Ferro {
         // The exact version the registries give for what was asked.
         let found = self.find_its(&spec, "ferro use")?;
         let version = found.formula.package.version;
+        // Only one of each version can be there.
+        if let Some((other, active)) = here().find(|(package, _)| package.version == version) {
+            let (from, name) = (found.registry, &spec.name);
+            let how = match active {
+                true => format!("`ferro install --force {from}/{name}@{version}` replaces it"),
+                false => format!("`ferro uninstall {name}@{version}` removes it"),
+            };
+            let message = format!(
+                "the {name} {version} that is here comes from registry `{}`, and not from `{from}`: {how}",
+                other.registry
+            );
+            return Err(Error::Conflict { message });
+        }
         let exact = match &spec.registry {
             Some(registry) => format!("{registry}/{}@{version}", spec.name),
             None => format!("{}@{version}", spec.name),

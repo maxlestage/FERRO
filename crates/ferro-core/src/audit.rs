@@ -404,13 +404,19 @@ impl Ferro {
                 );
             }
         }
-        if let Some(formula) = package
-            .formula
-            .as_deref()
-            .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            && let Some(reason) = self.policies_refusal(registry, &formula, package.built)?
-        {
-            warn(&mut audit, format!("no longer allowed: {reason}"));
+        if let Err(unusable) = self.policy_usable() {
+            warn(&mut audit, unusable.to_string());
+        } else {
+            if let Some(reason) = self.refused_by_policies(package)? {
+                warn(&mut audit, format!("no longer allowed: {reason}"));
+            }
+            for kept in self.db.kept_versions(&package.name)? {
+                if let Some(reason) = self.refused_by_policies(&kept)? {
+                    let version = &kept.version;
+                    let told = format!("{version}, kept beside it, is no longer allowed: {reason}");
+                    warn(&mut audit, told);
+                }
+            }
         }
         if package.built {
             audit.notes.push(
