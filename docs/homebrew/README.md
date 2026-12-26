@@ -217,9 +217,10 @@ For each package and each application installed from another tap, and for these 
 formula or its cask, in the public repository of the tap on GitHub.
 
 - **Only its version is read, as text.** The Ruby of the file is never run, and nothing is
-  installed. What a source, a test or the development version says is not taken for it. A
-  version that is computed, or that is not the same for every system, is said to be unknown:
-  FERRO does not guess.
+  installed. What a source, a test or the development version says is not taken for it. When
+  a formula does not say it, it is the one in its address, as for Homebrew, if there is only
+  one way to read it. A version that is computed, or that is not the same for every system, is
+  said to be unknown: FERRO does not guess.
 - **The repository** is the one Homebrew recorded for the tap, else the usual one:
   `github.com/acme/homebrew-tools` for `acme/tools`. A private tap, or one of another host,
   is said not to be readable: FERRO sends no password, no key and no cookie, and follows

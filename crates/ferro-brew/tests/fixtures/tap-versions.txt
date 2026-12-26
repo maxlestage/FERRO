@@ -212,6 +212,72 @@ class Tool < Formula
 end
 --- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
 
+=== a tag written as before
+class Tool < Formula
+  url "https://github.com/acme/tool.git", :tag => "v1.2.3", :revision => "0123"
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== addresses with the same version, and no other, elsewhere than at the end
+class Tool < Formula
+  if OS.mac? && Hardware::CPU.arm?
+    url "https://example.com/stable/release/1.2.3/tool-macos-arm64.zip"
+  elsif OS.mac?
+    url "https://github.com/acme/tool/releases/download/tool-1.2.3/tool-1.2.3.src.tar.xz"
+  elsif Hardware::CPU.arm?
+    url "https://example.com/@acme/tool/-/tool_v1.2.3_linux_arm64.tgz"
+  elsif Hardware::CPU.intel?
+    url "https://example.com/tool/archive/v1.2.3.tar.gz"
+  else
+    url "https://github.com/acme/tool2/archive/refs/tags/tool2-1.2.3.tar.gz"
+  end
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a version that is a date with dots
+class Tool < Formula
+  url "https://example.com/tool-2026.11.20.tar.gz"
+end
+--- {"kind":"formula","name":"Tool","version":"2026.11.20","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== two versions in an address
+class Tool < Formula
+  url "https://example.com/1.2.3/tool-for-macos-11.0/tool.zip"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== more than a version in an address
+class Tool < Formula
+  url "https://example.com/1.2.3/tool_1.2.3_acme4.zip"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== a date with dashes in an address
+class Tool < Formula
+  url "https://example.com/2026-11-20/tool-1.2.3.zip"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== a version for all, and what is not known only for the addresses
+class Tool < Formula
+  version "1.2.3"
+  case
+  when OS.mac? && Hardware::CPU.in_rosetta2?
+    url "https://example.com/v#{version}/tool-mac.zip"
+  else
+    odie "No"
+  end
+  MIRRORS.each do |mirror|
+    url mirror
+  end
+
+  def install
+    return unless OS.mac?
+    bin.install "tool"
+  end
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
 === an address that can be read in several ways
 class Tool < Formula
   url "https://example.com/tool-1.2-3.4.tar.gz"

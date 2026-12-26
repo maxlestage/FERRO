@@ -547,6 +547,10 @@ impl<'a> Reader<'a> {
             What::Text(address) => version_of_address(address),
             _ => None,
         };
+        let tag_at = |at: usize| match self.what(at) {
+            What::Text(tag) => version_of_tag(tag),
+            _ => None,
+        };
         let mut depth = 0u32;
         // To its end, over the lines it goes on to.
         while at < self.tokens.len() {
@@ -555,11 +559,10 @@ impl<'a> Reader<'a> {
                 What::Sign(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
                 What::Sign(b';') | What::Word("do") => break,
                 What::Line if depth == 0 && !matches!(self.what(at - 1), What::Sign(b',')) => break,
-                What::Label("tag") => {
-                    address = match self.what(at + 1) {
-                        What::Text(tag) => version_of_tag(tag),
-                        _ => None,
-                    };
+                What::Label("tag") => address = tag_at(at + 1),
+                // As it was written before: `:tag => "v1.2"`.
+                What::Symbol("tag") if self.what(at + 1) == What::Sign(b'~') => {
+                    address = tag_at(at + 2);
                 }
                 _ => {}
             }
@@ -643,24 +646,65 @@ fn version_of_tag(tag: &str) -> Option<&str> {
     version_at_end(before).filter(|v| usable(v))
 }
 
-/// The version that Homebrew finds in an address, in the forms where nothing else can be one:
-/// a release of GitHub under a tag that is a version, the sources of a tag, and
-/// `name-1.2.3.tar.gz`.
+/// The name of a file without what an archive, or a program, ends with.
+fn without_ending(file: &str) -> Option<&str> {
+    const ENDINGS: &str = ".tar.gz .tar.xz .tar.bz2 .tar.zst .tar.lz .tar .tgz .txz .tbz .tbz2 \
+        .zip .gz .xz .bz2 .zst .7z .jar .dmg .pkg .deb .rpm .exe";
+    let mut endings = ENDINGS.split_whitespace();
+    endings.find_map(|ending| file.strip_suffix(ending))
+}
+
+/// The version that is in a path, when there is no other one.
+fn only_version(path: &str) -> Option<&str> {
+    // What can follow a version and is no part of it, as it begins: a system, a processor, a
+    // kind of file.
+    const ASIDE: &str = "linux darwin mac osx apple win unknown musl gnu amd64 x86 x64 64bit \
+        i386 i686 386 arm aarch64 universal src source orig dist bin all any noarch full release \
+        static standalone cli";
+    let mut only = None;
+    for place in path.split('/') {
+        let place = without_ending(place).unwrap_or(place);
+        let mut pieces = place.split(['-', '_', '@']).peekable();
+        while let Some(piece) = pieces.next() {
+            let piece = piece.strip_prefix(['v', 'V']).unwrap_or(piece);
+            let after = piece.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+            let version = piece[..piece.len() - after.len()].trim_end_matches('.');
+            if version.starts_with('.') || version_at_end(version).is_none() {
+                continue;
+            }
+            let next = match after {
+                "" => pieces.peek().copied().unwrap_or_default(),
+                after => after,
+            };
+            let next = next.to_ascii_lowercase();
+            let mut aside = ASIDE.split_whitespace();
+            if !(next.is_empty() || aside.any(|known| next.starts_with(known)))
+                || only.replace(version).is_some_and(|other| other != version)
+            {
+                return None;
+            }
+        }
+    }
+    only.filter(|version| usable(version))
+}
+
+/// The version that Homebrew finds in an address, where nothing else can be one: a release of
+/// GitHub under a tag that is a version, the sources of a tag, `name-1.2.3.tar.gz`; else the
+/// only version that is in it.
 fn version_of_address(address: &str) -> Option<&str> {
     let (_, path) = address.split_once("://")?;
-    // `R16B`, a version of Erlang, comes before the others.
+    // `R16B`, a version of Erlang, and `2026-12-24` come before the others.
     let erlang = |w: &[u8]| {
         matches!(w[0], b'_' | b'-') && w[1].eq_ignore_ascii_case(&b'r') && w[2].is_ascii_digit()
     };
-    if path.contains(['?', '#', '%', ' ']) || path.as_bytes().windows(3).any(erlang) {
+    let date = |w: &[u8]| (0..7).all(|at| w[at].is_ascii_digit() != (at == 4)) && w[4] == b'-';
+    if path.contains(['?', '#', '%', ' '])
+        || path.as_bytes().windows(3).any(erlang)
+        || path.as_bytes().windows(7).any(date)
+    {
         return None;
     }
     let (rest, file) = path.rsplit_once('/')?;
-    // A date in the name of the file, `2026-12-24`, comes before too.
-    let digits = file.split(|c: char| !c.is_ascii_digit());
-    if file.contains('-') && digits.clone().any(|run| run.len() == 4) {
-        return None;
-    }
     let github = path.strip_prefix("github.com/");
     if github.is_some()
         && let Some((repository, tag)) = rest.rsplit_once('/')
@@ -671,17 +715,24 @@ fn version_of_address(address: &str) -> Option<&str> {
             return version_of_tag(tag);
         }
     }
-    let endings = [".tar.gz", ".tgz", ".zip", ".tar.xz", ".tar.bz2", ".jar"];
-    let name = endings.iter().find_map(|end| file.strip_suffix(end))?;
-    if github.is_some() && (rest.ends_with("/archive") || rest.ends_with("/archive/refs/tags")) {
-        return version_of_tag(name);
+    if let Some(name) = without_ending(file) {
+        let source = rest.ends_with("/archive") || rest.ends_with("/archive/refs/tags");
+        let version = match name.rsplit_once('-') {
+            _ if github.is_some() && source => Some(name),
+            // `name-1.2-3.4` can be read in several ways.
+            Some((name, version)) => {
+                let numbered = |part: &str| part.starts_with(|c: char| c.is_ascii_digit());
+                let plain = numbered(version) && !name.split(['-', '.']).any(numbered);
+                plain.then_some(version)
+            }
+            None => None,
+        };
+        if let Some(version) = version.and_then(version_of_tag) {
+            return Some(version);
+        }
     }
-    let (name, version) = name.rsplit_once('-')?;
-    let mut parts = name.split(['-', '.']);
-    // `name-1.2-3.4` can be read in several ways.
-    let plain = parts.all(|part| !part.starts_with(|c: char| c.is_ascii_digit()));
-    let starts = version.starts_with(|c: char| c.is_ascii_digit());
-    (plain && starts).then(|| version_of_tag(version))?
+    // Not the host.
+    only_version(path.split_once('/')?.1)
 }
 
 #[cfg(test)]
