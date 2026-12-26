@@ -447,6 +447,114 @@ cask "tool-app" do
 end
 --- {"kind":"cask","name":"tool-app","version":"latest","revision":0,"version_scheme":0,"auto_updates":false}
 
+=== every block that is about something else, with a version and an address in it
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz"
+
+  bottle do
+    version "2.0"
+  end
+  caveats do
+    version "2.1"
+  end
+  devel do
+    url "https://example.com/tool-2.2.tar.gz"
+    version "2.2"
+  end
+  fails_with :gcc do
+    version "2.3"
+  end
+  go_resource "example.com/part" do
+    url "https://example.com/part-2.4.tar.gz"
+    version "2.4"
+  end
+  head do
+    url "https://example.com/tool-2.5.tar.gz"
+    version "2.5"
+  end
+  livecheck do
+    version "2.6"
+  end
+  patch :p0 do
+    url "https://example.com/fix-2.7.diff"
+    version "2.7"
+  end
+  pour_bottle? do
+    version "2.8"
+  end
+  post_install do
+    version "2.9"
+  end
+  post_install_steps do
+    url "https://example.com/step-3.0.tar.gz"
+    version "3.0"
+  end
+  resource "part" do
+    url "https://example.com/part-3.1.tar.gz"
+    version "3.1"
+  end
+  service do
+    version "3.2"
+  end
+  test do
+    version "3.3"
+  end
+  class Part < Resource
+    version "3.4"
+  end
+  module Parts
+    version "3.5"
+  end
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the same in an application
+cask "tool-app" do
+  version "1.2.3"
+
+  caveats do
+    version "2.0"
+  end
+  livecheck do
+    version "2.1"
+  end
+  preflight do
+    version "2.2"
+  end
+  postflight do
+    version "2.3"
+  end
+  uninstall_preflight do
+    version "2.4"
+  end
+  uninstall_postflight do
+    version "2.5"
+  end
+  uninstall_postflight_steps do
+    version "2.6"
+  end
+  uninstall quit: "com.example.tool"
+  zap trash: [
+    "~/Library/Tool",
+  ]
+end
+--- {"kind":"cask","name":"tool-app","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a block that nobody writes, and that would not be about something else for sure
+cask "tool-app" do
+  version "1.2.3"
+  zap do
+    version "2.0"
+  end
+end
+--- {"unknown":"its version is computed, line 4 of its file"}
+
+=== a system in capitals after the version of an address
+class Tool < Formula
+  url "https://example.com/tool-1.2.3-Linux-x86_64.tar.gz"
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
 === a name that is no name, and would be a command where this is shown
 cask "tool
 ::add-mask::1" do

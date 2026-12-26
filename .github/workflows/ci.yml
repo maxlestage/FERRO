@@ -371,6 +371,8 @@ jobs:
       - run: rythme fmt --check scripts
       - run: rythme check scripts/*.ry
       - run: rythme test scripts
+      # What its tests do not see: an error is a failure for who runs it.
+      - run: "! rythme scripts/taps-watch.ry compare /nowhere"
 
   merge:
     name: Merge into master

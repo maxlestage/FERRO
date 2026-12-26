@@ -259,7 +259,6 @@ elsewhere = [
   "livecheck"
   "module"
   "patch"
-  "plist"
   "postflight"
   "post_install"
   "pour_bottle?"
@@ -267,10 +266,8 @@ elsewhere = [
   "resource"
   "service"
   "test"
-  "uninstall"
   "uninstall_postflight"
   "uninstall_preflight"
-  "zap"
 ]
 
 ## What a file says: {kind name version revision version_scheme auto_updates}, or why its
@@ -593,22 +590,25 @@ fn asked_times(url times)
   # Says nothing of who asks.
   match http_get(url {"user-agent": "taps-watch"})
     Ok(answer) -> Ok(answer)
-    Err(why) if starts_with(why "the server answered 404:") -> Err("not found")
-    Err(_) if times > 1 -> do
+    Err(why) if times > 1 and refused(why) != absent -> do
       sleep(5)
       asked_times(url (times - 1))
     end
-    Err(_) -> Err("no answer")
+    Err(why) -> Err(refused(why))
   end
 end
 
-## The file of a formula or a cask, at the first place that has it.
-fn found(row)
+absent = "not found"
+
+fn refused(why) = if starts_with(why "the server answered 404:") then absent else "no answer"
+
+## The file of a formula or a cask, at the first place that has it, as `ask` answers.
+fn found(row ask)
   for place in places(row) do
-    answer = asked(place)
-    if answer != Err("not found") then return answer
+    answer = ask(place)
+    if answer != Err(absent) then return answer
   end
-  Err("not found")
+  Err(absent)
 end
 
 fn saved(folder path content)
@@ -628,7 +628,7 @@ fn fetch(folder top)
     totals = push(totals {kind total names until: known.end_date})
     for row in rows do
       file = "{kind}/{row.name}.rb"
-      match found(row)
+      match found(row asked)
         Ok(content) -> do
           saved(folder file content)?
           list = push(list {..row file missing: ""})
@@ -736,14 +736,17 @@ fn verdict(said) = match said
 end
 
 fn compare(folder)
-  ours = readings(read_file("{folder}/rythme.jsonl")?)?
-  theirs = readings(read_file("{folder}/ferro.jsonl")?)?
-  apart = differences(ours theirs)
-  for one in apart do print(one)
-  if ours == dict([]) then return Err("nothing was read: there is nothing to compare")
-  if apart != [] then return Err("the two readers do not agree on {many(len(apart) "file")} of {len(ours)}")
-  print("The two readers say the same of {many(len(ours) "file")}.")
+  print(agreed(read_file("{folder}/rythme.jsonl")? read_file("{folder}/ferro.jsonl")?)?)
   Ok(())
+end
+
+## What to say when both read the same; else an error, with what differs.
+fn agreed(ours theirs)
+  [ours theirs] = [readings(ours)? readings(theirs)?]
+  apart = differences(ours theirs)
+  if apart != [] then return Err(join(["the two readers do not agree on {many(len(apart) "file")}:" ..apart] "\n"))
+  if ours == dict([]) then return Err("nothing was read: there is nothing to compare")
+  Ok("The two readers say the same of {many(len(ours) "file")}.")
 end
 
 fn main()
@@ -1001,6 +1004,29 @@ test "a disagreement names its file, whichever reader is alone"
   ])
   assert_eq(len(compared("" theirs)) 2)
   assert(is_err(readings("nonsense")))
+end
+
+test "a file is looked for at each place, until something else than its absence is told"
+  tool = {kind: "formula" name: "acme/tap/tool"}
+  has = fn(folder) = fn(url) = if ends_with(url "/HEAD/{folder}tool.rb") then Ok("text") else Err(absent)
+  for folder in ["Formula/" "Formula/t/" "HomebrewFormula/" ""] do assert_eq(found(tool has(folder)) Ok("text"))
+  assert_eq(found(tool has("Casks/")) Err("not found"))
+  # Nobody answered: it may be there, and what the next place has may be another one.
+  silent = fn(url) = if contains(url "/Formula/t/") then Err("no answer") else has("")(url)
+  assert_eq(found(tool silent) Err("no answer"))
+  assert_eq(refused("the server answered 404: Not Found") "not found")
+  assert_eq(map(["the server answered 500: Error" "no route to host"] refused) ["no answer" "no answer"])
+end
+
+test "the comparison fails when the readers do not agree, or read nothing"
+  one = fn(version) = "\{\"file\":\"a.rb\",\"version\":\"{version}\"\}\n"
+  assert_eq(agreed(one("1") one("1")) Ok("The two readers say the same of 1 file."))
+  apart = "the two readers do not agree on 1 file:\na.rb: this reader says version 1, FERRO says version 2"
+  assert_eq(agreed(one("1") one("2")) Err(apart))
+  assert(is_err(agreed(one("1") "")))
+  assert(is_err(agreed("" one("1"))))
+  assert_eq(agreed("" "") Err("nothing was read: there is nothing to compare"))
+  assert(is_err(agreed(one("1") "nonsense")))
 end
 
 test "what a stranger wrote gives no order where it is shown"

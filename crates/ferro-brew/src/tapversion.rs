@@ -176,7 +176,7 @@ const BESIDE: [&str; 18] = [
     "head",
     "livecheck",
     "patch",
-    "pour_bottle",
+    "pour_bottle?",
     "postflight",
     "post_install",
     "preflight",
