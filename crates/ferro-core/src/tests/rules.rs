@@ -453,6 +453,28 @@ fn a_policy_changed_since_the_plan_is_asked_again() {
     forget();
     drop(ferro);
 
+    // Nor does what others needed become one that is asked for.
+    let mut ferro = alone(&world);
+    install(&mut ferro, &["app"], InstallOptions::default()).unwrap();
+    drop(ferro);
+    let mut ferro = alone(&world);
+    let both = targets(&["lib9", "tool"]);
+    let plan = ferro
+        .plan_install(&both, InstallOptions::default())
+        .unwrap();
+    assert_eq!(plan.now_asked, ["lib9"]);
+    another("[packages]\nallow_needed = true\nallow = [\"app\", \"tool\"]\n");
+    refused(
+        ferro.install(&plan, &mut Silent).unwrap_err(),
+        "it is here because others need it",
+    );
+    assert!(ferro.db.installed("tool").unwrap().is_none());
+    assert!(!ferro.db.installed("lib9").unwrap().unwrap().explicit);
+    forget();
+    ferro.uninstall("app", false).unwrap();
+    ferro.uninstall("lib9", false).unwrap();
+    drop(ferro);
+
     // One that lets it in again needs no other plan, and one that says the same changes
     // nothing.
     another("[packages]\nallow_needed = true\nallow = [\"app\"]\n");

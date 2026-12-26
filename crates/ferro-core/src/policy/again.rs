@@ -34,6 +34,9 @@ impl Ferro {
                 });
             }
         }
+        for name in &plan.now_asked {
+            self.check_ask_for(name)?;
+        }
         Ok(())
     }
 
