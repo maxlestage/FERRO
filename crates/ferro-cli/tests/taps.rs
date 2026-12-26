@@ -9,7 +9,7 @@ use std::process::Command;
 
 use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
-use ferro_testkit::{TempDir, TestServer};
+use ferro_testkit::{TempDir, TestServer, publish_tool};
 use serde_json::{Value, json};
 
 struct World {
@@ -522,6 +522,41 @@ fn the_name_of_homebrews_is_not_a_name_of_theirs() {
     // Those of Homebrew have it.
     assert_eq!(world.ferro("pin homebrew/small").code, Some(0));
     assert_eq!(world.ferro("uninstall homebrew/core/made").code, Some(0));
+}
+
+#[test]
+fn a_full_name_is_not_one_of_ferros_own() {
+    let world = World::new();
+    // FERRO's own `app`, from a registry of its own.
+    let registries = world.home().join("registries");
+    publish_tool(&world.server, &registries, "test", "app", "3.0", &[]);
+    let said = world.ferro("install test/app");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    let audited = |names: &str| {
+        let said = world.ferro(&format!("audit --vulnerabilities --json {names}"));
+        let packages = said.json()["packages"].clone();
+        let packages = packages.as_array().unwrap().iter();
+        let packages = packages.map(|p| [p["name"].clone(), p["version"].clone()]);
+        packages.collect::<Vec<_>>()
+    };
+    let both = audited("app");
+    assert!(both.contains(&[json!("app"), json!("1")]), "{both:?}");
+    assert!(both.contains(&[json!("app"), json!("3.0")]), "{both:?}");
+    let theirs = audited("acme/tools/app");
+    assert!(theirs.contains(&[json!("app"), json!("1")]), "{theirs:?}");
+    assert!(
+        !theirs.contains(&[json!("app"), json!("3.0")]),
+        "{theirs:?}"
+    );
+    assert_eq!(
+        audited("acme/tools/viewer"),
+        [[json!("viewer"), json!("1")]]
+    );
+    let said = world.ferro("audit --vulnerabilities acme/tools/none");
+    assert!(
+        said.err.contains("acme/tools/none is not installed"),
+        "{said:?}"
+    );
 }
 
 #[test]

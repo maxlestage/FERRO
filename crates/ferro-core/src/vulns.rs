@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use ferro_brew::index::{Index, Lookup};
-use ferro_brew::plan::{Mode, Planner};
+use ferro_brew::plan::{self, Mode, Planner};
 use ferro_brew::prefix::Prefix;
 use ferro_brew::survey::Cask;
 use ferro_brew::{Installed, valid_name, version};
@@ -28,7 +28,7 @@ use ferro_registry::OFFICIAL_REGISTRY;
 use serde::Serialize;
 
 use crate::graph::{self, Graph, GraphPackage, Names, Ways, reach};
-use crate::{Error, Ferro};
+use crate::{Error, Ferro, full_name};
 use bounds::plain;
 use entry::Entry;
 use ferro_security::printable;
@@ -370,8 +370,6 @@ impl Ferro {
     /// The vulnerabilities known of the installed packages: of all of them, or of those
     /// named and of what they need. Asks the service of `security.advisories`.
     pub fn vulnerabilities(&self, names: &[String]) -> Result<Vulnerabilities, Error> {
-        let names = names.iter().map(|name| self.brew_short(name));
-        let names = &names.collect::<Result<Vec<_>, _>>()?;
         let mut unknown: BTreeSet<&String> = names.iter().collect();
         let mut subjects = self.own_subjects(names, &mut unknown)?;
         let mut other_homebrews = Vec::new();
@@ -720,6 +718,23 @@ fn brew_links(
     let known = Names::new(prefix, index, installed, casks)?;
     let mut named = BTreeMap::new();
     for name in names {
+        // The one of this tap, and no other of this name.
+        if let Some((tap, short)) = full_name(name) {
+            let package =
+                |p: &Installed| p.keg.name == short && plan::other_tap(p).as_deref() == Some(&*tap);
+            let cask = |c: &Cask| c.token == short && c.other_tap() == Some(&*tap);
+            let mut ids = Vec::new();
+            if installed.iter().any(package) {
+                ids.push(format!("homebrew/{short}"));
+            }
+            if casks.iter().any(cask) {
+                ids.push(format!("homebrew/cask/{short}"));
+            }
+            if !ids.is_empty() {
+                named.insert(name.clone(), ids);
+            }
+            continue;
+        }
         let short = name.strip_prefix("homebrew/").unwrap_or(name);
         let token = short.strip_prefix("cask/").unwrap_or(short);
         if !valid_name(token) {
