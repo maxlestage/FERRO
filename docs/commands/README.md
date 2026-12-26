@@ -333,6 +333,11 @@ upgraded.
 An upgrade does not take away a version a directory still asks for in its
 `ferro.toml`: the new version becomes the active one, and the one it would have
 replaced stays beside it (see [versions per directory](#versions-per-directory)).
+If a version of the same number is beside already, it becomes the active one only when it is
+the one announced: the same registry, the same digest, built from source or not in the same
+way, and allowed by the [policy](#ferro-policy-show--test---file-f--apply-file---force--clear)
+today. Otherwise the upgrade, or the installation that needs it, is refused before anything
+changes, with the reason and the command that removes it (`ferro uninstall go@1.26.3`).
 Like every change of versions kept side by side, such an upgrade is left out by
 `ferro rollback`: `ferro switch <package> <version>` goes back.
 An upgrade changes versions only: a package installed as a dependency remains one. A

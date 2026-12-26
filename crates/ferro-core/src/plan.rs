@@ -470,6 +470,20 @@ impl Ferro {
                 Some(claimed) => self.unproved_refusal(claimed, &formula, build, needed)?,
                 None => self.policy_refusal(&registry, &formula, build, needed)?,
             };
+            let step = PlanStep {
+                build,
+                formula,
+                registry,
+                // All that is upgraded was not asked for: it stays what it is.
+                explicit: asked,
+                replaces: installed
+                    .filter(|_| matches!(decision.action, Action::Replace { .. }))
+                    .map(|package| package.version),
+            };
+            let refusal = match refusal {
+                Some(refusal) => Some(refusal),
+                None => self.beside_refusal(&step, plan.force)?,
+            };
             if let Some(reason) = refusal {
                 let chosen = resolution.decisions.iter().filter_map(|d| d.key);
                 let chosen = chosen.map(|key| &handed[key].1);
@@ -489,16 +503,7 @@ impl Ferro {
                     },
                 });
             }
-            plan.steps.push(PlanStep {
-                build,
-                formula,
-                registry,
-                // All that is upgraded was not asked for: it stays what it is.
-                explicit: asked,
-                replaces: installed
-                    .filter(|_| matches!(decision.action, Action::Replace { .. }))
-                    .map(|package| package.version),
-            });
+            plan.steps.push(step);
         }
         if planner.asking.told {
             self.tell_dependencies(plan)?;

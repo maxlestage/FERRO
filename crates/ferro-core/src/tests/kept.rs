@@ -216,3 +216,116 @@ fn what_a_version_beside_needs_is_installed_or_named() {
     assert_eq!(names(&plan), [("tool", true)]);
     assert_eq!(plan.missing_dependencies, ["other"]);
 }
+
+/// `tool` 1.0.0 is in use, and a directory asks for it; 2.0.0 of `test` is published, and
+/// another 2.0.0 of the registry `other`.
+fn held_by_a_directory(world: &World) -> Ferro {
+    use ferro_project::{PROJECT_FILE, Want};
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    let project = world.dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let file = project.join(PROJECT_FILE);
+    ferro_project::set(&file, "tool", &Want::parse("1.0").unwrap()).unwrap();
+    ferro_project::remember(ferro.paths(), &file);
+    drop(ferro);
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("app", "1.0.0", &["tool >=2"]);
+    let archive = ferro_testkit::tool_archive("tool", "2.0.0-other");
+    let url = world.server.serve("/other.tar.gz", archive.clone());
+    let digest = ferro_testkit::sha256(&archive);
+    let formula = ferro_testkit::tool_formula("tool", "2.0.0", &url, &digest, &[]);
+    let place = world.paths().registries().join("other/formulas/tool");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("tool-2.0.0.toml"), formula).unwrap();
+    world.ferro()
+}
+
+fn says(ferro: &Ferro) -> String {
+    let output = ferro_testkit::output(&ferro.paths().bin().join("tool"));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// The version that is announced is the one that is used: not the one of another registry
+/// that has its number.
+#[test]
+fn a_version_beside_does_not_take_the_place_of_the_one_announced() {
+    let world = World::new();
+    let mut ferro = held_by_a_directory(&world);
+    let named = ["tool".to_owned()];
+    let before = ferro.plan_upgrade(&named).unwrap();
+    assert_eq!(before.steps[0].registry, "test");
+    beside(&mut ferro, "other/tool@2.0.0");
+    let way = "`ferro uninstall tool@2.0.0` removes it";
+    // Said before anything is decided, and again of a plan made before it was there.
+    let options = InstallOptions::default;
+    let mut said = vec![
+        ferro.plan_upgrade(&named).unwrap_err().to_string(),
+        ferro
+            .plan_install(&targets(&["app"]), options())
+            .unwrap_err()
+            .to_string(),
+        ferro.install(&before, &mut Silent).unwrap_err().to_string(),
+    ];
+    assert!(said[1].starts_with("tool cannot be installed: the 2.0.0 that is kept beside"));
+    // It is the same archive of the same registry, but it was built here; or another archive.
+    let other = ferro.db.kept("tool", "2.0.0").unwrap().unwrap();
+    for built in [true, false] {
+        let mut kept = other.clone();
+        (kept.registry, kept.built) = ("test".into(), built);
+        ferro.db.record_kept(&kept).unwrap();
+        said.push(ferro.plan_upgrade(&named).unwrap_err().to_string());
+    }
+    assert!(said[0].contains("registry `other`") && said[0].contains("`test`"));
+    assert!(said[3].contains("built from source"), "{said:?}");
+    assert!(said[4].contains("other files"), "{said:?}");
+    for said in &said {
+        assert!(said.contains(way), "{said}");
+    }
+    assert_eq!(version_of(&ferro, "tool").as_deref(), Some("1.0.0"));
+    assert_eq!(says(&ferro), "tool 1.0.0");
+    assert!(ferro.installed("app").unwrap().is_none());
+
+    // It is replaced where it is asked for, and used where it is the one.
+    ferro.db.record_kept(&other).unwrap();
+    ferro.remove_kept("tool", "2.0.0").unwrap();
+    beside(&mut ferro, "test/tool@2.0.0");
+    install(&mut ferro, &["app"], options()).unwrap();
+    assert_eq!(says(&ferro), "tool 2.0.0");
+    assert_eq!(ferro.versions("tool").unwrap().1[0].version, "1.0.0");
+}
+
+/// The policy is asked about a version beside before it is used, whatever makes it so.
+#[test]
+fn the_policy_is_asked_about_a_version_beside_that_an_upgrade_uses() {
+    let world = World::new();
+    let mut ferro = held_by_a_directory(&world);
+    let named = ["tool".to_owned()];
+    let before = ferro.plan_upgrade(&named).unwrap();
+    beside(&mut ferro, "test/tool@2.0.0");
+    let strict = "[security]\nrequire_attestation = true\n";
+    let strict = Policy::parse(strict, "test").unwrap();
+    ferro.policy_apply(&strict).unwrap();
+    for said in [
+        ferro.plan_upgrade(&named).unwrap_err().to_string(),
+        ferro.switch("tool", "2.0.0").unwrap_err().to_string(),
+        ferro.install(&before, &mut Silent).unwrap_err().to_string(),
+    ] {
+        assert!(said.contains("without a verified build"), "{said}");
+    }
+    assert_eq!(says(&ferro), "tool 1.0.0");
+    // What a version is asked about is what it will be: needed, when the one in use is.
+    let needed = "[packages]\nallow = [\"app\"]\nallow_needed = true\n";
+    let needed = Policy::parse(needed, "test").unwrap();
+    ferro.policy_apply(&needed).unwrap();
+    assert!(ferro.switch("tool", "2.0.0").is_err());
+    let active = ferro.installed("tool").unwrap().unwrap();
+    let active = InstalledPackage {
+        explicit: false,
+        ..active
+    };
+    ferro.db.record_installed(&active).unwrap();
+    ferro.switch("tool", "2.0.0").unwrap();
+    assert!(!ferro.installed("tool").unwrap().unwrap().explicit);
+}

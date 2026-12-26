@@ -480,6 +480,20 @@ impl Ferro {
                 name: step.formula.package.name.clone(),
             });
         }
+        // The versions directories still ask for are not taken away: the new one becomes the
+        // active one, and the one it would replace stays beside it. What is beside already may
+        // have changed since the plan was made.
+        let mut held = Vec::new();
+        for step in &plan.steps {
+            if let Some(reason) = self.beside_refusal(step, plan.force)? {
+                return Err(Error::NotActive {
+                    name: step.formula.package.name.clone(),
+                    version: step.formula.package.version.clone(),
+                    reason,
+                });
+            }
+            held.push(self.stays_beside(step, plan.force));
+        }
         let isolation = if plan.builds().next().is_some() {
             self.build_isolation()?
         } else {
@@ -514,7 +528,7 @@ impl Ferro {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| self.or_stopped(error, 0, of))?;
         let mut installed = Vec::new();
-        for (step, attestation) in plan.steps.iter().zip(&attestations) {
+        for ((step, attestation), held) in plan.steps.iter().zip(&attestations).zip(held) {
             // The last moment where nothing of this package is there yet.
             let done = installed.len();
             self.go_on(done, of)?;
@@ -539,13 +553,9 @@ impl Ferro {
             };
             let name = step.formula.package.name.as_str();
             let version = step.formula.package.version.as_str();
-            // A version directories still ask for is not taken away: the new one
-            // becomes the active one, and the one it would replace stays beside it.
-            let held = step.replaces.as_deref().is_some_and(|replaced| {
-                !plan.force && !self.projects_holding(name, replaced, version).is_empty()
-            });
             let package = if held {
                 let beside = match self.db.kept(name, version)? {
+                    // The one planned, as was checked.
                     Some(_) => Ok(()),
                     None => {
                         let beside = Request {

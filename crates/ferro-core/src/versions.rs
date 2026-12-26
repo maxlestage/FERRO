@@ -6,6 +6,7 @@ use ferro_cache::ArtifactCache;
 use ferro_downloader::Options as DownloadOptions;
 use ferro_installer::{Installer, Progress, Request};
 use ferro_model::{InstalledPackage, PackageSpec};
+use ferro_security::Sha256Hex;
 
 use crate::policy::Asked;
 use crate::{Error, Ferro, Plan, PlanStep};
@@ -176,7 +177,72 @@ impl Ferro {
         if let Some(withdrawn) = self.withdrawal_refusal(registry, name, version) {
             return Ok(Some(withdrawn));
         }
-        self.refused_by_policies(kept)
+        // It is asked for, or needed, as the one it takes the place of.
+        let active = self.db.installed(name)?;
+        let explicit = active.map_or(kept.explicit, |active| active.explicit);
+        self.refused_by_policies(&InstalledPackage {
+            explicit,
+            ..kept.clone()
+        })
+    }
+
+    /// Whether what `step` replaces stays beside it: a directory still asks for it.
+    pub(crate) fn stays_beside(&self, step: &PlanStep, force: bool) -> bool {
+        let package = &step.formula.package;
+        let replaced = step.replaces.as_deref().filter(|_| !force);
+        let holding = |old| self.projects_holding(&package.name, old, &package.version);
+        replaced.is_some_and(|old| !holding(old).is_empty())
+    }
+
+    /// A step that leaves beside it the version it replaces switches to the new one, when that
+    /// one is beside already. Why it cannot: that one is not what the step says, or what
+    /// refuses an installation refuses it.
+    pub(crate) fn beside_refusal(
+        &self,
+        step: &PlanStep,
+        force: bool,
+    ) -> Result<Option<String>, Error> {
+        let package = &step.formula.package;
+        let (name, version) = (&package.name, &package.version);
+        if !self.stays_beside(step, force) {
+            return Ok(None);
+        }
+        let Some(kept) = self.db.kept(name, version)? else {
+            return Ok(None);
+        };
+        let digest = match step.build {
+            true => (step.formula.source.as_ref()).and_then(|source| source.sha256.clone()),
+            false => (step.formula.binary_for(self.platform)).map(|binary| binary.sha256.clone()),
+        };
+        let digest = digest.and_then(|digest| Sha256Hex::parse(&digest).ok());
+        let another = if kept.registry != step.registry {
+            Some(format!(
+                "comes from registry `{}`, and not from `{}`",
+                kept.registry, step.registry
+            ))
+        } else if kept.built != step.build {
+            Some(match kept.built {
+                true => "was built from source, and is not the binary published".to_owned(),
+                false => "is the binary published, and was not built from source".to_owned(),
+            })
+        } else if digest.is_none_or(|digest| digest.as_str() != kept.sha256) {
+            Some(format!(
+                "was made from other files than those `{}` gives now",
+                step.registry
+            ))
+        } else {
+            None
+        };
+        let why = match another {
+            Some(another) => another,
+            None => match self.switch_refusal(&kept)? {
+                Some(refused) => format!("cannot be used: {refused}"),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(format!(
+            "the {version} that is kept beside the version in use {why}. `ferro uninstall {name}@{version}` removes it"
+        )))
     }
 
     /// Why the policies refuse a package as it is here, in use or kept beside.
