@@ -191,7 +191,8 @@ A package or an application that Homebrew installed from another tap than its ow
 the name of one of Homebrew's catalog, which is another one. FERRO does not mix them up:
 
 - `ferro install`, `upgrade` and `brew reinstall` leave the installed one as it is, say
-  where it comes from, and plan nothing of what the other one needs;
+  where it comes from, and plan nothing of what the other one needs. `install` says how to have
+  the other one: uninstall this one first;
 - its full name is a name for every command that is about packages of Homebrew:
   `ferro uninstall acme/tools/app`, `ferro pin acme/tools/app`. It is the one of this tap or
   none: FERRO does not install `acme/tools/app` when it is not there, and says so.
@@ -201,7 +202,8 @@ the name of one of Homebrew's catalog, which is another one. FERRO does not mix 
   Homebrew's catalog;
 - `ferro outdated` and `ferro upgrade` say [when its tap has a newer version](#newer-versions-in-another-tap),
   or why that cannot be known, as they do for what was installed from a file or compiled
-  from its development version;
+  from its development version. `ferro upgrade app` gives the command that installs it:
+  `brew upgrade acme/tools/app`, or `ferro brew restore` first when Homebrew was put aside;
 - its service and what is done after its installation are not known to FERRO, which does
   not use those of the other one.
 

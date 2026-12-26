@@ -317,7 +317,7 @@ fn outdated_says_what_is_on_its_way_out() {
     let private = json!({
         "name": "private", "installed": "1", "available": null, "pinned": false,
         "source": "homebrew", "tap": "someone/tap", "compared": false,
-        "because": "it comes from someone/tap, which only Homebrew follows",
+        "because": "it comes from someone/tap, which only Homebrew can install from",
     });
     assert_eq!(
         world.ferro("outdated --json").json(),

@@ -37,7 +37,7 @@ pub struct NotCompared {
     pub pinned: bool,
     /// Whether Homebrew's catalog, under its name, has another one.
     pub another: bool,
-    /// `it comes from acme/tools, which only Homebrew follows`.
+    /// `it comes from acme/tools, which only Homebrew can install from`.
     pub why: String,
     /// Whether FERRO would have looked at its tap: `why` then says what prevented it.
     pub looked_for: bool,
@@ -281,7 +281,7 @@ impl Ferro {
         let token = here.token.clone();
         let mut why = here.why_other();
         if index.cask(&token)?.is_some() {
-            why = format!("{why}. {}", plan::namesake(&token));
+            why = format!("{why}. {}", plan::namesake(&token, here.other_tap(), mode));
         }
         if mode == Mode::Reinstall {
             let (name, reason) = (token, why);

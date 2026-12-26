@@ -185,8 +185,8 @@ fn a_package_of_the_same_name_from_elsewhere_is_another_one() {
     assert_eq!(
         plan.warnings,
         [
-            "over stays as it is: it comes from someone/tap, which only Homebrew follows. The \
-             over of Homebrew's own catalog is another package"
+            "over stays as it is: it comes from someone/tap, which only Homebrew can install \
+             from. The over of Homebrew's own catalog is another package"
         ]
     );
 }
@@ -463,13 +463,17 @@ fn a_disabled_application_that_is_named_stays_as_it_is() {
         upgrade.warnings,
         [
             "font-private stays as it is: it comes from someone/tap, which only Homebrew \
-             follows. The font-private of Homebrew's own catalog is another package",
+             can install from. The font-private of Homebrew's own catalog is another package",
             "font-over stays as it is: disabled by Homebrew: is no longer maintained; replaced by \
           `font-good`"
         ]
     );
-    // To have it is no question of upgrading it.
+    // To have it is no question of upgrading it, and that of Homebrew can be meant.
     let install = plan(Mode::Install);
     assert!(install.over.is_empty());
-    assert_eq!(install.warnings, upgrade.warnings[..1]);
+    let first = ": to have it, `ferro uninstall someone/tap/font-private` first";
+    assert_eq!(
+        install.warnings,
+        [format!("{}{first}", upgrade.warnings[0])]
+    );
 }

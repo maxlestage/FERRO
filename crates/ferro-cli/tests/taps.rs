@@ -258,7 +258,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 const NAMESAKE: &str = "app stays as it is: it comes from acme/tools, which only Homebrew \
-                        follows. The app of Homebrew's own catalog is another package";
+                        can install from. The app of Homebrew's own catalog is another package";
 
 #[test]
 fn what_its_namesake_needs_is_not_planned() {
@@ -270,14 +270,14 @@ fn what_its_namesake_needs_is_not_planned() {
         ("homebrew/app", NAMESAKE),
         (
             "only",
-            "only stays as it is: it comes from acme/tools, which only Homebrew follows",
+            "only stays as it is: it comes from acme/tools, which only Homebrew can install from",
         ),
     ] {
         for command in commands {
             let said = world.ferro(&format!("{command} {name} --dry-run"));
             let whole = format!("{}{}", said.out, said.err);
             assert_eq!(said.code, Some(0), "{said:?}");
-            assert!(said.err.contains(&format!("{why}\n")), "{said:?}");
+            assert!(said.err.contains(why), "{said:?}");
             for needed in ["library", "deep", "up to date"] {
                 assert!(!whole.contains(needed), "{command} {name}: {said:?}");
             }
@@ -286,6 +286,13 @@ fn what_its_namesake_needs_is_not_planned() {
         assert_eq!(said.code, Some(1));
         assert!(said.err.contains("comes from acme/tools"), "{said:?}");
     }
+    // How to have the one of Homebrew.
+    let first = "another package: to have it, `ferro uninstall acme/tools/app` first\n";
+    assert!(world.ferro("install app").err.contains(first));
+    assert!(!world.ferro("upgrade app").err.contains("uninstall"));
+    let first = "another package: to have it, `ferro uninstall acme/tools/viewer` first\n";
+    assert!(world.ferro("install viewer").err.contains(first));
+
     // Neither for what needs the one of Homebrew.
     let said = world.ferro("install user --dry-run");
     let whole = format!("{}{}", said.out, said.err);
@@ -668,7 +675,7 @@ fn what_is_not_compared_is_told() {
         assert_eq!(words.matches(nothing).count(), 1, "{said:?}");
     }
 
-    let theirs = "it comes from acme/tools, which only Homebrew follows";
+    let theirs = "it comes from acme/tools, which only Homebrew can install from";
     let row = |name: &str, why: &str| {
         json!({
             "name": name, "installed": "1", "available": null, "pinned": false,
@@ -753,8 +760,25 @@ fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
     assert_eq!(said.code, Some(0), "{said:?}");
     let newer = "Newer: acme/tools/only 2.2.2, acme/tools/viewer 2,5. Only Homebrew can";
     assert!(said.err.contains(newer), "{said:?}");
-    let said = world.ferro("brew upgrade only");
-    assert!(said.err.contains("only stays as it is"), "{said:?}");
+    // Asked for by its name: what installs it, and not that there is nothing.
+    for (command, name, newer) in [
+        ("upgrade", "only", "only 2.2.2"),
+        ("brew upgrade", "only", "only 2.2.2"),
+        ("upgrade", "acme/tools/only", "only 2.2.2"),
+        ("upgrade", "viewer", "viewer 2,5"),
+        ("brew upgrade --cask", "viewer", "viewer 2,5"),
+    ] {
+        let said = world.ferro(&format!("{command} {name}"));
+        assert_eq!(said.code, Some(0), "{said:?}");
+        let short = name.rsplit('/').next().unwrap();
+        let how = format!("acme/tools has {newer}: `brew upgrade acme/tools/{short}` installs it.");
+        assert!(said.err.contains(&how), "{said:?}");
+        assert!(said.err.contains("stays as it is"), "{said:?}");
+        assert!(!said.out.contains("Nothing to upgrade"), "{said:?}");
+    }
+    let said = world.ferro("upgrade app");
+    assert!(said.out.contains("Nothing to upgrade."), "{said:?}");
+    assert!(!said.err.contains("`brew upgrade"), "{said:?}");
 
     let row = |name: &str, available: &str| {
         json!({
@@ -787,6 +811,12 @@ fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
             "not_compared": [made],
         })
     );
+    // Its files were read today: nobody is asked again.
+    world.retire();
+    let said = world.ferro("upgrade only");
+    let how = "acme/tools has only 2.2.2: `ferro brew restore` puts Homebrew back, which can \
+               install it.";
+    assert!(said.err.contains(how), "{said:?}");
     // One file each, once, and nothing is changed.
     let mut asked = world.server.asked();
     asked.sort();

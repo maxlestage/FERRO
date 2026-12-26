@@ -571,6 +571,10 @@ pub fn install(
     };
     let mut said = json!({});
     let any = !packages.is_empty() || (all && !kind.cask);
+    let elsewhere = match mode == Mode::Upgrade && !all {
+        true => othertap::of_named(ferro, &packages, &casks, asked.greedy, out)?,
+        false => Elsewhere::default(),
+    };
     let all_casks = casks.is_empty();
     let more = !all_casks || (all && !kind.formula && !ferro.cask_list()?.is_empty());
     if more {
@@ -609,7 +613,8 @@ pub fn install(
                     true => gets_nothing_newer(ferro),
                     false => !plan.over.is_empty() || !next.over.is_empty(),
                 };
-            if next.steps.is_empty() {
+            // Not even that there is nothing: another one has it, which is said below.
+            if next.steps.is_empty() && !(nothing && !elsewhere.newer.is_empty()) {
                 let nothing = match over {
                     true => NOTHING_NEWER,
                     false => othertap::up_to_date(ferro, &packages),
@@ -624,6 +629,7 @@ pub fn install(
         out.go_on()?;
         said["casks"] = cask::install(ferro, &casks, mode, asked, !any, out)?;
     }
+    othertap::say_named(ferro, &elsewhere, out)?;
     if out.json {
         out.json(&said);
     }

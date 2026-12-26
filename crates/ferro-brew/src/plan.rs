@@ -143,15 +143,21 @@ pub fn other_tap(installed: &Installed) -> Option<String> {
 /// Why nothing of Homebrew's catalog takes the place of `installed`, which is not of it.
 pub fn why_other(installed: &Installed) -> String {
     match other_tap(installed) {
-        Some(tap) => format!("it comes from {tap}, which only Homebrew follows"),
+        Some(tap) => format!("it comes from {tap}, which only Homebrew can install from"),
         None if installed.receipt.from_file() => "it was installed from a file".to_owned(),
         None => "it was compiled from its development version".to_owned(),
     }
 }
 
-/// That the catalog has one of the same name says nothing of the one that is installed.
-pub fn namesake(name: &str) -> String {
-    format!("The {name} of Homebrew's own catalog is another package")
+/// That the catalog has one of the same name says nothing of the one that is installed, which
+/// comes from `tap`, or from a file.
+pub fn namesake(name: &str, tap: Option<&str>, mode: Mode) -> String {
+    let said = format!("The {name} of Homebrew's own catalog is another package");
+    let theirs = tap.map_or_else(|| name.to_owned(), |tap| format!("{tap}/{name}"));
+    match mode {
+        Mode::Install => format!("{said}: to have it, `ferro uninstall {theirs}` first"),
+        Mode::Upgrade | Mode::Reinstall => said,
+    }
 }
 
 /// Why this package cannot be installed here, if it cannot.
@@ -320,7 +326,8 @@ impl<'a> Planner<'a> {
         let name = &here.keg.name;
         let mut why = why_other(here);
         if is_another(here) && self.index.get(name)?.is_some() {
-            why = format!("{why}. {}", namesake(name));
+            let tap = other_tap(here);
+            why = format!("{why}. {}", namesake(name, tap.as_deref(), mode));
         }
         if mode == Mode::Reinstall {
             return Err(BrewError::Unavailable {
@@ -993,7 +1000,7 @@ mod tests {
         ]);
         let keg = of_tap(&machine, "library", "1");
         let said = "library stays as it is: it comes from acme/tools, which only Homebrew \
-                    follows. The library of Homebrew's own catalog is another package";
+                    can install from. The library of Homebrew's own catalog is another package";
         // `lib` is another name Homebrew has for its own.
         for name in [
             "library",
@@ -1005,7 +1012,9 @@ mod tests {
                 let plan = machine.plan(&[name], mode).unwrap();
                 assert_eq!(steps(&plan), [""; 0], "{name} {mode:?}");
                 assert_eq!(plan.already, [("library".into(), "1".into())]);
-                assert_eq!(plan.warnings, [said]);
+                let first = ": to have it, `ferro uninstall acme/tools/library` first";
+                let first = if mode == Mode::Install { first } else { "" };
+                assert_eq!(plan.warnings, [format!("{said}{first}")]);
             }
             let error = machine.plan(&[name], Mode::Reinstall).unwrap_err();
             assert!(
@@ -1060,7 +1069,9 @@ mod tests {
         );
         assert_eq!(
             plan.warnings,
-            ["vault stays as it is: it comes from acme/tools, which only Homebrew follows"]
+            [
+                "vault stays as it is: it comes from acme/tools, which only Homebrew can install from"
+            ]
         );
     }
 

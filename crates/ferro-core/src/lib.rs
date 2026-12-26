@@ -131,7 +131,7 @@ pub use taps::{
     cosign_rotation, delegate_registry, generate_key, public_key, rotate_registry, sign_delegation,
     sign_registry,
 };
-pub use tapversions::{Elsewhere, Look, TapOutdated, look_at_all};
+pub use tapversions::{Elsewhere, HomebrewItself, Look, TapOutdated, look_at_all};
 pub use tested::{PackageTests, Tested, Trying};
 pub use tools::Provision;
 pub use verify::{Issue, PackageCheck, VerifyReport};

@@ -81,6 +81,15 @@ pub fn look_at_all(ask: bool) -> Look<'static> {
     }
 }
 
+/// Whether Homebrew, which alone can install what they have, is on this machine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HomebrewItself {
+    Here,
+    /// `ferro brew retire` put it aside.
+    Aside,
+    Nowhere,
+}
+
 /// Which of them are wanted, and how they are looked at.
 pub struct Look<'a> {
     pub wanted: &'a dyn Fn(Kind, &str) -> bool,
@@ -293,6 +302,15 @@ impl Ferro {
                     format!("{base}/{repository}/HEAD/{file}")
                 })
                 .collect(),
+        })
+    }
+
+    pub fn homebrew_itself(&self) -> Result<HomebrewItself, Error> {
+        let here = self.brew_place()?.homebrew.and_then(|h| h.repository);
+        Ok(match (here, self.homebrews()?.is_empty()) {
+            (Some(_), _) => HomebrewItself::Here,
+            (None, false) => HomebrewItself::Aside,
+            (None, true) => HomebrewItself::Nowhere,
         })
     }
 

@@ -194,7 +194,7 @@ fn a_file_is_asked_for_once_a_day_and_when_all_is_looked_at_again() {
     // Without asking, nothing is known yet.
     let known = Look { ask: false, ..ALL };
     let found = ferro.brew_elsewhere(&known).unwrap();
-    assert!(why(&found, "app").contains("only Homebrew follows"));
+    assert!(why(&found, "app").contains("only Homebrew can install from"));
     assert_eq!(world.server.asked(), [""; 0]);
     for _ in 0..3 {
         assert_eq!(newer(&ferro.brew_elsewhere(&ALL).unwrap()).len(), 1);
@@ -410,7 +410,7 @@ fn nothing_is_asked_when_it_is_off_or_when_nothing_is_from_another_tap() {
     let found = ferro.brew_elsewhere(&ALL).unwrap();
     assert_eq!(
         why(&found, "app"),
-        "it comes from acme/tools, which only Homebrew follows"
+        "it comes from acme/tools, which only Homebrew can install from"
     );
     assert!(!ferro.brew_taps_to_ask().unwrap());
     assert_eq!(world.server.asked(), [""; 0]);

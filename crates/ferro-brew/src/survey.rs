@@ -651,7 +651,7 @@ impl Cask {
     /// Why nothing of Homebrew's catalog takes its place, when it is not of it.
     pub fn why_other(&self) -> String {
         match self.other_tap() {
-            Some(tap) => format!("it comes from {tap}, which only Homebrew follows"),
+            Some(tap) => format!("it comes from {tap}, which only Homebrew can install from"),
             None => "it was installed from a file".to_owned(),
         }
     }

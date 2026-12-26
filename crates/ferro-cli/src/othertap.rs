@@ -2,7 +2,7 @@
 //! which FERRO cannot install: those that have a newer version in their tap, and those that
 //! nobody can compare.
 
-use ferro_core::{Elsewhere, Error, Ferro, Kind, Look, NotCompared};
+use ferro_core::{Elsewhere, Error, Ferro, HomebrewItself, Kind, Look, NotCompared};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
@@ -39,6 +39,59 @@ pub fn compared(
         greedy,
         ask: true,
     })
+}
+
+/// The packages and the applications that are named in an upgrade: FERRO leaves them as they
+/// are, and what their taps have is told.
+pub fn of_named(
+    ferro: &Ferro,
+    packages: &[String],
+    casks: &[String],
+    greedy: bool,
+    out: &Output,
+) -> Result<Elsewhere, Error> {
+    // Nobody would read it.
+    if out.quiet || out.json {
+        return Ok(Elsewhere::default());
+    }
+    let mut named = Vec::new();
+    for name in packages {
+        named.extend(
+            ferro
+                .brew_installed(name)?
+                .map(|p| (Kind::Package, p.keg.name)),
+        );
+    }
+    for name in casks {
+        named.extend(ferro.cask_installed(name)?.map(|c| (Kind::Cask, c.token)));
+    }
+    let is_named = |of, name: &str| named.iter().any(|(kind, n)| *kind == of && n == name);
+    // As one of Homebrew's, one that updates itself too.
+    let mut elsewhere = compared(ferro, &BrewKind::default(), true, Some(&is_named))?;
+    elsewhere
+        .newer
+        .retain(|one| greedy || one.available != "latest");
+    // Why they stay as they are is said already.
+    elsewhere.rest.retain(|one| one.looked_for);
+    Ok(elsewhere)
+}
+
+/// Says it, with what installs them.
+pub fn say_named(ferro: &Ferro, elsewhere: &Elsewhere, out: &Output) -> Result<(), Error> {
+    for one in &elsewhere.newer {
+        let has = format!("{} has {} {}", one.tap, one.name, one.available);
+        out.hint(&match ferro.homebrew_itself()? {
+            HomebrewItself::Here => {
+                format!("{has}: `brew upgrade {}` installs it.", one.full_name())
+            }
+            HomebrewItself::Aside => {
+                format!("{has}: `ferro brew restore` puts Homebrew back, which can install it.")
+            }
+            HomebrewItself::Nowhere => format!("{has}, which only Homebrew can install."),
+        });
+    }
+    say(elsewhere, out);
+    Ok(())
 }
 
 /// What the lists of new versions say nothing of.
