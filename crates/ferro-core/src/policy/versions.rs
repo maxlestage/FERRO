@@ -192,8 +192,20 @@ fn kept(version: &str, tilde: bool) -> Option<String> {
     (count > 0).then(|| numbers[..count].join("."))
 }
 
+/// Whether it begins with a year and a month: `2026-12-03`, `2026-12`. It would be read as a
+/// pre-release of 2026.0.0.
+fn is_dated(version: &str) -> bool {
+    let mut parts = version.split('-');
+    let year = parts.next().unwrap_or_default();
+    let month = parts.next().unwrap_or_default();
+    let digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    let is_month = |month: &str| month.len() <= 2 && matches!(month.parse(), Ok(1..=12));
+    year.len() == 4 && digits(year) && digits(month) && is_month(month)
+}
+
 /// The order of Homebrew is that of its versions, and of those that are not like FERRO's.
 fn order(a: &str, b: &str, homebrew: bool) -> Ordering {
+    let homebrew = homebrew || is_dated(a) || is_dated(b);
     match (parse_version(a), parse_version(b)) {
         (Ok(a), Ok(b)) if !homebrew => a.cmp(&b),
         _ => version::compare(a, b),
@@ -203,11 +215,17 @@ fn order(a: &str, b: &str, homebrew: bool) -> Ordering {
 /// Whether `version` is `of`, or one of its versions: 3.12.4 is in `3.12`, and 1.0.0_1, a
 /// revision of Homebrew, in `1.0.0`.
 fn is_in(version: &str, of: &str, homebrew: bool) -> bool {
-    if !homebrew && let Ok(version) = parse_version(version) {
+    if !homebrew
+        && !is_dated(version)
+        && let Ok(version) = parse_version(version)
+    {
         if let Ok(of) = VersionSpec::parse(of) {
             return of.matches(&version);
         }
-        if let Ok(of) = parse_version(of) {
+        // 2.0.0-rc.1 is one of `2.0.0-rc`, which its text says below.
+        if let Ok(of) = parse_version(of)
+            && (of == version || of.pre.is_empty())
+        {
             return of == version;
         }
     }
@@ -232,6 +250,7 @@ fn is_in(version: &str, of: &str, homebrew: bool) -> bool {
 pub(super) fn is_prerelease(version: &str, homebrew: bool) -> bool {
     let digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
     let date = version.split('-').count() == 3 && version.split('-').all(digits);
+    let date = date || is_dated(version);
     if !homebrew && !date && parse_version(version).is_ok_and(|v| !v.pre.is_empty()) {
         return true;
     }
@@ -291,6 +310,57 @@ mod tests {
             ("tool <v2", &["1.9", "v1.9"], &["2.0", "v2.0"]),
             ("tool >=v1.2, <V2", &["1.2"], &["1.1", "2.0"]),
             ("tool@1.2", &["v1.2.9"], &["v1.3"]),
+            // A date is no pre-release of its year.
+            (
+                "tool <2026-12",
+                &["2026-11-01", "2025-12-31", "2026-11"],
+                &["2026-12-03", "2026-12", "2027-01-01"],
+            ),
+            (
+                "tool <=2026-12",
+                &["2026-11-01", "2026-12-03", "2026-12"],
+                &["2027-01-01"],
+            ),
+            (
+                "tool@2026-12",
+                &["2026-12-03", "2026-12", "2026-12-03-2"],
+                &["2026-11-01", "2026-1-2", "2027-12-03"],
+            ),
+            (
+                "tool >2026-12",
+                &["2027-01-01"],
+                &["2026-11-01", "2026-12-03"],
+            ),
+            (
+                "tool >=2026-12",
+                &["2026-12-03", "2026-12", "2027-01-01"],
+                &["2026-11-01"],
+            ),
+            ("tool <=2026-12-03", &["2026-12-03"], &["2026-12-04"]),
+            ("tool <2026-12-03", &["2026-12-02"], &["2026-12-03"]),
+            ("tool ^2026", &["2026-12-03", "2026-01-01"], &["2027-01-01"]),
+            ("tool@2026", &["2026-12-03"], &["2027-01-01"]),
+            ("tool <2026", &["2025-12-31"], &["2026-01-01"]),
+            ("tool >2025", &["2026-01-01"], &["2025-12-31"]),
+            ("tool <3", &["2.9"], &["2026-12-03"]),
+            // Those of a release that is not out yet.
+            (
+                "tool@2.0.0-rc",
+                &["2.0.0-rc.1", "2.0.0-rc"],
+                &["2.0.0", "2.0.0-beta.1", "2.0.1-rc.1"],
+            ),
+            ("tool@2.0.0-rc.1", &["2.0.0-rc.1"], &["2.0.0-rc.10"]),
+            (
+                "tool <=2.0.0-rc",
+                &["2.0.0-rc.1", "2.0.0-beta.1", "1.9"],
+                &["2.0.0", "2.0.1"],
+            ),
+            ("tool >2.0.0-rc", &["2.0.0"], &["2.0.0-rc.1", "1.9"]),
+            (
+                "tool >=2.0.0-rc",
+                &["2.0.0-rc.1", "2.0.0"],
+                &["2.0.0-beta.1"],
+            ),
         ] {
             for homebrew in [false, true] {
                 for version in covered {
@@ -582,6 +652,8 @@ mod tests {
             assert!(is_prerelease(version, false), "{version}");
         }
         for version in [
+            "2026-12",
+            "2026-12-03-2",
             "2026-12-03",
             "2026.12.3",
             "3.8a",

@@ -467,7 +467,9 @@ package that needs it: *app cannot be installed: it needs lib9, and lib9 is not 
 | `openssl@3 <3.5` | the package `openssl@3` of Homebrew alone, before 3.5 |
 
 Versions are compared in their order, pre-releases and the revisions of Homebrew included, and
-those that are not made of three numbers (`2026-12-03`, `10.6p1`) in the order of Homebrew. A
+those that are not made of three numbers (`2026-12-03`, `10.6p1`) in the order of Homebrew. So
+`dated <2026-12` covers 2026-11-01, `dated@2026-12` covers 2026-12-03, and `tool@2.0.0-rc`
+covers 2.0.0-rc.1, whoever publishes the package. A
 package whose version tells nothing (`latest`) is refused when a rule names it with a version:
 nobody can tell. The `v` that a project writes before its versions changes nothing: `node@v21`
 is `node@21`. Some applications of Homebrew have a comma in their version (`3.0.1,d916271`):
