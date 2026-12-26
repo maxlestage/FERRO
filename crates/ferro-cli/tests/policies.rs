@@ -305,6 +305,70 @@ fn a_directory_in_the_place_of_the_policy_is_told_of() {
     assert!(std::fs::symlink_metadata(world.policy()).is_err());
 }
 
+/// Whoever of a team applies the policy they share, it is still that of the team afterwards,
+/// also in a directory where they cannot write.
+#[test]
+fn a_policy_that_is_shared_stays_that_of_its_owner() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    let world = World::new();
+    let root = world.dir.path();
+    // Only root can make a file of somebody else; it then applies the policy as another user,
+    // who may not reach where FERRO was built.
+    let is_root = std::fs::metadata("/proc/self").is_ok_and(|meta| meta.uid() == 0);
+    let (owner, member, group) = (52_000, 52_001, 53_000);
+    let ferro = root.join("ferro-to-run");
+    std::fs::copy(env!("CARGO_BIN_EXE_ferro"), &ferro).unwrap();
+    let shared = root.join("shared");
+    let team = shared.join("policy.toml");
+    std::fs::create_dir(&shared).unwrap();
+    std::os::unix::fs::symlink(&team, world.policy()).unwrap();
+    let set = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+    };
+    if is_root {
+        for path in [&world.home(), &world.project()] {
+            chown(path, Some(member), Some(group)).unwrap();
+        }
+        chown(&shared, Some(owner), Some(group)).unwrap();
+    }
+    for (at, (directory, mode)) in [(0o775, 0o660), (0o775, 0o664), (0o555, 0o664)]
+        .into_iter()
+        .enumerate()
+    {
+        set(&shared, 0o755);
+        std::fs::write(&team, "# old\n").unwrap();
+        if is_root {
+            chown(&team, Some(owner), Some(group)).unwrap();
+        }
+        set(&team, mode);
+        set(&shared, directory);
+        let before = std::fs::metadata(&team).unwrap();
+        let rules = root.join("rules.toml");
+        let text = format!("# {at}\n[packages]\ndeny = [\"other\"]\n");
+        std::fs::write(&rules, &text).unwrap();
+        let mut command = Command::new(&ferro);
+        command
+            .args(["policy", "apply", rules.to_str().unwrap()])
+            .current_dir(world.project())
+            .env("HOME", world.home())
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0");
+        if is_root {
+            command.uid(member).gid(group);
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{}", self::text(&output.stderr));
+        assert_eq!(std::fs::read_to_string(&team).unwrap(), text);
+        let after = std::fs::metadata(&team).unwrap();
+        let whose = |meta: &std::fs::Metadata| (meta.uid(), meta.gid(), meta.mode() & 0o777);
+        assert_eq!(whose(&after), whose(&before));
+        assert_eq!(std::fs::read_dir(&shared).unwrap().count(), 1);
+    }
+    // It goes with the rest.
+    set(&shared, 0o755);
+}
+
 #[test]
 fn a_file_to_check_must_be_a_policy() {
     let world = World::new();

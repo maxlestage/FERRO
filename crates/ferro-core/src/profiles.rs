@@ -174,28 +174,16 @@ pub fn project_profile(directory: &Path) -> Result<PathBuf, Error> {
         .ok_or_else(|| Error::NoProjectProfile(start.display().to_string()))
 }
 
-/// Writes a file in one step. One that was there keeps its mode, and its owner if this user
-/// can give it.
-pub(crate) fn write_atomically(path: &Path, text: &str) -> Result<(), Error> {
-    use std::os::unix::fs::{MetadataExt, chown};
+fn write_atomically(path: &Path, text: &str) -> Result<(), Error> {
+    let io = |source| Error::Io {
+        action: "write",
+        path: path.display().to_string(),
+        source,
+    };
     // Beside it, under a name that no other file has: it can be a directory of the user.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temporary = path.with_file_name(format!(".{name}.ferro.tmp"));
-    let write = || {
-        // On the disk before it takes the place of the other.
-        ferro_platform::write_flushed(&temporary, text)?;
-        if let Ok(meta) = fs::metadata(path) {
-            let _ = chown(&temporary, Some(meta.uid()), Some(meta.gid()));
-            fs::set_permissions(&temporary, meta.permissions())?;
-        }
-        fs::rename(&temporary, path)
-    };
-    write().map_err(|source| {
-        let _ = fs::remove_file(&temporary);
-        Error::Io {
-            action: "write",
-            path: path.display().to_string(),
-            source,
-        }
-    })
+    // On the disk before it takes the place of the other.
+    ferro_platform::write_flushed(&temporary, text).map_err(io)?;
+    fs::rename(&temporary, path).map_err(io)
 }

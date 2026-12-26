@@ -40,13 +40,13 @@ use ferro_config::Attestations;
 use ferro_model::{InstalledPackage, TransactionStatus};
 use serde::{Deserialize, Serialize};
 
-use crate::profiles::write_atomically;
 use crate::{Error, Ferro};
 
 mod again;
 mod check;
 mod names;
 mod renamed;
+mod shared;
 mod versions;
 
 pub(crate) use renamed::Renamed;
@@ -752,7 +752,7 @@ impl Ferro {
         let written = Policy::parse(&policy.text, &file.display().to_string())?;
         // A link to a file that several homes share, or that is kept elsewhere, stays one.
         let real = std::fs::canonicalize(&file);
-        write_atomically(real.as_deref().unwrap_or(&file), &policy.text)?;
+        shared::write(real.as_deref().unwrap_or(&file), &policy.text)?;
         self.policy = written;
         self.policy_problem = None;
         self.policy_changed("policy-apply", Some(&format!("from {}", policy.origin)));

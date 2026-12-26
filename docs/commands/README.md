@@ -544,7 +544,9 @@ the policy says [which registries are trusted](#where-a-formula-of-a-bundle-come
 **When it is read**: when the command begins, and once more when it becomes the only one
 changing the installation. If the file has changed in between, what was planned is asked about
 again, and refused before anything changes if the new rules do not let it in. Applying a
-policy keeps the mode and the owner of the file that was there.
+policy keeps the mode, the owner and the group of the file that was there. It is replaced in
+one step, or written in place where you cannot do that: it belongs to somebody else of your
+team, you cannot write in its directory, or it is mounted there on its own.
 
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
 FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
