@@ -217,6 +217,7 @@ impl Ferro {
             refusal: None,
             closure: here.receipt.dependencies(),
             retired: None,
+            kept: None,
             elsewhere: false,
             from: health::source(&here),
             namesake: matches!(found, Some(Lookup::Formula(f)) if f.name == here.keg.name),
@@ -252,6 +253,7 @@ impl Ferro {
             cask,
             refusal: None,
             retired: None,
+            kept: None,
             elsewhere: false,
             from: health::cask_source(&here),
             namesake: found.is_some(),
@@ -263,7 +265,7 @@ impl Ferro {
     /// stays as it is: another one of this name does not take its place.
     pub(crate) fn cask_stays(
         &self,
-        index: &Index,
+        index: Option<&Index>,
         name: &str,
         mode: Mode,
     ) -> Result<Option<CaskPlan>, Error> {
@@ -280,7 +282,8 @@ impl Ferro {
         };
         let token = here.token.clone();
         let mut why = here.why_other();
-        if index.cask(&token)?.is_some() {
+        let namesake = index.map(|index| index.cask(&token)).transpose()?;
+        if namesake.flatten().is_some() {
             why = format!("{why}. {}", plan::namesake(&token, here.other_tap(), mode));
         }
         if mode == Mode::Reinstall {

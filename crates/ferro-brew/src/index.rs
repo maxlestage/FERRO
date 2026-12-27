@@ -13,7 +13,9 @@ use crate::api::{BrewFormula, Catalog};
 use crate::fs::alone;
 use crate::{BrewError, CaskEntry, Tag, leaving};
 
-/// Changes with the tables below, or with what a formula or a cask holds.
+/// Changes with the tables below, or with what a formula or a cask holds. What is kept of
+/// installed packages (`ferro-core`, `brewkept.rs`) has them too, and is not downloaded
+/// again: a field may be added there with a default, not change its meaning.
 const FORMAT: i64 = 5;
 
 /// What a name leads to.

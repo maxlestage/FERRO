@@ -8,7 +8,7 @@ use crate::pour::Linking;
 use crate::relocate::Recipe;
 use crate::runtime::{self, Needs};
 use crate::{
-    BrewError, BrewFormula, Index, Installed, Lookup, Prefix, Tag, leaving, link, version,
+    BrewError, BrewFormula, Index, Installed, Lookup, Need, Prefix, Tag, leaving, link, version,
 };
 
 /// Where packages are to be installed.
@@ -49,6 +49,28 @@ pub struct Step {
     pub linking: Linking,
     /// Other versions of it, linked, which give it their place.
     pub unlink: Vec<String>,
+    /// The formula is not the one of the catalog there is now, but one kept for the version
+    /// that is installed.
+    pub kept: Option<Kept>,
+}
+
+/// What a formula kept from an older catalog comes with.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Kept {
+    /// When that catalog was made, in seconds since 1970.
+    pub made: i64,
+    /// The version of Homebrew that made it.
+    pub homebrew_version: String,
+    /// What the installed package needs, as its receipt says: the catalog there is now
+    /// describes another version.
+    pub needs: Vec<Need>,
+}
+
+impl Kept {
+    /// The day of that catalog.
+    pub fn day(&self) -> String {
+        ferro_model::format_date(self.made)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -162,17 +184,25 @@ pub fn namesake(name: &str, tap: Option<&str>, mode: Mode) -> String {
 
 /// Why this package cannot be installed here, if it cannot.
 pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
+    if formula.is_disabled(system.today)
+        && let Some(disabled) = &formula.disabled
+    {
+        return Some(BrewError::Unavailable {
+            name: formula.name.clone(),
+            reason: leaving::refused(disabled),
+        });
+    }
+    unfit(formula, system)
+}
+
+/// The same, whether Homebrew disabled it or not.
+fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
     let refused = |reason: String| {
         Some(BrewError::Unavailable {
             name: formula.name.clone(),
             reason,
         })
     };
-    if formula.is_disabled(system.today)
-        && let Some(disabled) = &formula.disabled
-    {
-        return refused(leaving::refused(disabled));
-    }
     if formula.incompatible {
         return refused("it is for another system or processor".to_owned());
     }
@@ -207,6 +237,31 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
         );
     }
     Recipe::new(formula, system.prefix, system.tag).err()
+}
+
+/// Puts `here`, which is installed, in place again at the version it has, as it is now:
+/// linked or not, asked for or not. That Homebrew has disabled it since does not take it
+/// away from who has it.
+pub fn again(
+    here: &Installed,
+    formula: BrewFormula,
+    kept: Option<Kept>,
+    system: &System<'_>,
+) -> Result<Step, BrewError> {
+    if let Some(refusal) = unfit(&formula, system) {
+        return Err(refusal);
+    }
+    Ok(Step {
+        formula,
+        on_request: here.receipt.on_request(),
+        replaces: None,
+        linking: match here.linked {
+            true => Linking::Full,
+            false => Linking::OptOnly,
+        },
+        unlink: Vec::new(),
+        kept,
+    })
 }
 
 /// What to do for `names` to be installed.
@@ -691,6 +746,7 @@ impl<'a> Planner<'a> {
             linking,
             unlink,
             formula,
+            kept: None,
         })
     }
 }
@@ -702,7 +758,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Bottle, Catalog, Keg, Need, Origin, Receipt, Retired};
+    use crate::{Bottle, Catalog, Keg, Origin, Receipt, Retired};
 
     struct Machine {
         _dir: TempDir,

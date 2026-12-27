@@ -49,6 +49,7 @@ fn plan(formula: &BrewFormula) -> Plan {
             on_request: true,
             linking: pour::Linking::Full,
             unlink: Vec::new(),
+            kept: None,
         }],
         ..Plan::default()
     }

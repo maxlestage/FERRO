@@ -8,6 +8,7 @@ mod brew;
 mod brewaccess;
 mod brewbundle;
 mod brewcask;
+mod brewkept;
 mod brewproof;
 mod bump;
 mod bumphealth;

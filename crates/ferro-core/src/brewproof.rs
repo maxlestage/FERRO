@@ -302,7 +302,7 @@ impl Ferro {
         }
         if deep && let Some(record) = &record {
             progress.step(&keg.name, Step::Verify);
-            match self.brew_again(&keg.name, &record.sha256)? {
+            match self.brew_again(package, &record.sha256)? {
                 Some(again) => {
                     let mut expected = digests(again.path())?;
                     // Not as in the archive, and known not to be.
