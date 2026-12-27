@@ -383,11 +383,12 @@ finishers() {
     gone parsec /Applications/Parsec.app "$HOME/.parsec"
     check "macOS no longer knows it" not pkgutil --pkg-info tv.parsec.www
 
-    # What an installer put there as the administrator is given to the user, all of it.
+    # All that an installer put there is the user's. FERRO changes nothing when it is already,
+    # whatever its group: MAMP leaves it to `admin`, where Homebrew then writes `staff`.
     check "mamp: install --yes" "$ferro" brew install --cask --yes mamp
     check "mamp: Homebrew sees it" brew list --cask --versions mamp
-    check "mamp: it is the user's" owner "$(id -un):staff" /Applications/MAMP
-    check "mamp: and all that is in it" not grep -q . <(find /Applications/MAMP ! -user "$(id -un)")
+    check "mamp: it is there" test -d /Applications/MAMP
+    check "mamp: all of it is the user's" not grep -q . <(find /Applications/MAMP ! -user "$(id -un)")
     check "mamp: uninstall --yes" "$ferro" brew uninstall --cask --yes mamp
     gone mamp /Applications/MAMP "/Applications/MAMP PRO"
 
