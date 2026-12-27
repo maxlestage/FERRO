@@ -325,12 +325,13 @@ pub fn run(
         } => {
             // What it needs itself; the catalog says the rest.
             let formula = ferro.brew_info(package)?.formula;
-            let index = ferro.brew_index()?;
+            let index = ferro.brew_index().ok();
+            let needs = |name: &str| dependencies(ferro, index.as_ref(), name);
             if out.json {
-                out.json(&tree_json(&index, &formula.name, &formula.dependencies)?);
+                out.json(&tree_json(&needs, &formula.name, &formula.dependencies)?);
             } else {
                 out.line(&formula.name);
-                show_tree(&index, &formula.dependencies, "", out)?;
+                show_tree(&needs, &formula.dependencies, "", out)?;
             }
         }
         BrewCommand::Deps {
@@ -339,9 +340,9 @@ pub fn run(
         } => names(&ferro.brew_info(package)?.closure, out),
         BrewCommand::Deps { .. } => {
             let mut all = serde_json::Map::new();
-            let index = ferro.brew_index()?;
+            let index = index_or_receipts(ferro, out);
             for installed in ferro.brew_list()? {
-                let needs = needs(&index, &installed)?;
+                let needs = needs(index.as_ref(), &installed)?;
                 let name = installed.keg.name;
                 out.line(&format!("{name}: {}", needs.join(" ")));
                 all.insert(name, json!(needs));
@@ -350,7 +351,7 @@ pub fn run(
         }
         BrewCommand::Missing { packages } => {
             let mut found = serde_json::Map::new();
-            let index = ferro.brew_index()?;
+            let index = index_or_receipts(ferro, out);
             let all = ferro.brew_list()?;
             // `acme/tools/app` is `app` here.
             let called = |name: &String| Ok(ferro.brew_called(name)?.unwrap_or(name.clone()));
@@ -361,7 +362,7 @@ pub fn run(
                 if !packages.is_empty() && !packages.contains(&name) {
                     continue;
                 }
-                let mut missing = needs(&index, installed)?;
+                let mut missing = needs(index.as_ref(), installed)?;
                 missing.retain(|need| !all.iter().any(|p| p.keg.name == *need));
                 if !missing.is_empty() {
                     out.line(&format!("{name}: {}", missing.join(" ")));
@@ -795,6 +796,7 @@ pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
                 "version": step.formula.version,
                 "replaces": step.replaces,
                 "on_request": step.on_request,
+                "described_on": step.kept.as_ref().map(|kept| kept.day()),
             })
         })
         .collect();
@@ -986,13 +988,31 @@ fn say_of_each(
     Ok(())
 }
 
-/// All that an installed package needs; as its receipt says when Homebrew no longer
-/// publishes it, or never did.
-fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
-    if is_another(installed) {
+/// The catalog; without one, what the receipts of the packages say is used, and it is told.
+fn index_or_receipts(ferro: &Ferro, out: &Output) -> Option<Index> {
+    let index = ferro.brew_index();
+    index
+        .map_err(|error| {
+            out.warning(&format!(
+                "{error}: what each package was installed with is shown"
+            ))
+        })
+        .ok()
+}
+
+/// All that an installed package needs; as its receipt says when it is not the version
+/// that Homebrew publishes, or when Homebrew no longer publishes it, or never did.
+fn needs(index: Option<&Index>, installed: &Installed) -> Result<Vec<String>, Error> {
+    let name = &installed.keg.name;
+    let Some(index) = index.filter(|_| !is_another(installed)) else {
+        return Ok(installed.receipt.dependencies());
+    };
+    let current = index.get(name)?;
+    if current.is_none_or(|f| f.version != installed.keg.version)
+        && installed.receipt.needed().is_some()
+    {
         return Ok(installed.receipt.dependencies());
     }
-    let name = &installed.keg.name;
     match index.closure(std::slice::from_ref(name)) {
         Ok(all) => {
             let all = all.into_iter().map(|f| f.name);
@@ -1003,11 +1023,23 @@ fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
     }
 }
 
-fn dependencies(index: &Index, name: &str) -> Result<Vec<String>, Error> {
-    Ok(index.get(name)?.map(|f| f.dependencies).unwrap_or_default())
+/// What the package `name` needs itself; as it was when it was installed, if the catalog
+/// does not have it.
+fn dependencies(ferro: &Ferro, index: Option<&Index>, name: &str) -> Result<Vec<String>, Error> {
+    let known = index.map(|index| index.get(name)).transpose()?.flatten();
+    let known = known.or_else(|| Some(ferro.brew_info(name).ok()?.formula));
+    Ok(known.map(|f| f.dependencies).unwrap_or_default())
 }
 
-fn show_tree(index: &Index, needed: &[String], before: &str, out: &Output) -> Result<(), Error> {
+/// What each package needs, by its name.
+type NeedsOf<'a> = &'a dyn Fn(&str) -> Result<Vec<String>, Error>;
+
+fn show_tree(
+    needs: NeedsOf<'_>,
+    needed: &[String],
+    before: &str,
+    out: &Output,
+) -> Result<(), Error> {
     for (at, name) in needed.iter().enumerate() {
         let last = at + 1 == needed.len();
         out.line(&format!(
@@ -1015,14 +1047,14 @@ fn show_tree(index: &Index, needed: &[String], before: &str, out: &Output) -> Re
             if last { "└──" } else { "├──" }
         ));
         let before = format!("{before}{}", if last { "    " } else { "│   " });
-        show_tree(index, &dependencies(index, name)?, &before, out)?;
+        show_tree(needs, &needs(name)?, &before, out)?;
     }
     Ok(())
 }
 
-fn tree_json(index: &Index, name: &str, needed: &[String]) -> Result<Value, Error> {
+fn tree_json(needs: NeedsOf<'_>, name: &str, needed: &[String]) -> Result<Value, Error> {
     let needed = needed.iter();
-    let needed = needed.map(|name| tree_json(index, name, &dependencies(index, name)?));
+    let needed = needed.map(|name| tree_json(needs, name, &needs(name)?));
     Ok(json!({ "name": name, "dependencies": needed.collect::<Result<Vec<_>, _>>()? }))
 }
 
@@ -1197,7 +1229,22 @@ pub fn info_json(info: &BrewInfo) -> Value {
         "needs": info.closure,
     });
     let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
+    let said = with_kept(said, info.kept.as_deref());
     with_retired(said, info.retired.as_ref())
+}
+
+/// The day of the catalog that describes a package, when it is not the one there is now.
+pub fn with_kept(mut said: Value, kept: Option<&str>) -> Value {
+    if let Some(day) = kept {
+        said["described_on"] = json!(day);
+    }
+    said
+}
+
+/// The row that says so.
+pub fn kept_row(kept: Option<&str>) -> String {
+    let said = kept.map(|day| format!("as Homebrew's catalog of {day} did"));
+    said.unwrap_or_default()
 }
 
 /// What `ferro info --json` says of a package on its way out, and the day of the catalog it
@@ -1286,6 +1333,7 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
         info.elsewhere,
     );
     row("State", &state);
+    row("Described", &kept_row(info.kept.as_deref()));
     if let Some(refusal) = refusal {
         out.warning(refusal);
     }

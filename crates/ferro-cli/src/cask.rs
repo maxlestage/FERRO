@@ -371,6 +371,7 @@ pub fn info_json(info: &CaskInfo) -> Value {
         "refusal": info.refusal,
     });
     let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
+    let said = brew::with_kept(said, info.kept.as_deref());
     brew::with_retired(said, info.retired.as_ref())
 }
 
@@ -451,6 +452,7 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
     let refusal = info.refusal.as_deref();
     let state = brew::state_row(&cask.token, info.retired.as_ref(), refusal, info.elsewhere);
     row("State", &state);
+    row("Described", &brew::kept_row(info.kept.as_deref()));
     if let Some(refusal) = refusal {
         out.warning(refusal);
     }

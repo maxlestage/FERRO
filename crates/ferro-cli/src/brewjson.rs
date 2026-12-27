@@ -61,14 +61,19 @@ pub fn info(
                     name: name.clone(),
                     needed_by: None,
                 })?;
+                let known = match (other, ferro.brew_info(name)) {
+                    // As it was described when Homebrew still published it.
+                    (None, Ok(info)) => info.formula,
+                    (None, Err(_)) => BrewFormula::default(),
+                    (Some(_), info) => BrewFormula {
+                        dependencies: info?.formula.dependencies,
+                        ..BrewFormula::default()
+                    },
+                };
                 let formula = BrewFormula {
                     name: installed.keg.name.clone(),
                     version: installed.keg.version.clone(),
-                    dependencies: match other {
-                        Some(_) => ferro.brew_info(name)?.formula.dependencies,
-                        None => Vec::new(),
-                    },
-                    ..BrewFormula::default()
+                    ..known
                 };
                 (formula, Some(installed))
             }
