@@ -15,22 +15,27 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+/// Whether a terminal shows this character, rather than obeys it, and whether it leaves the
+/// direction of the text as it is.
+pub fn is_plain(c: char) -> bool {
+    match c {
+        // What turns the text around, then what is not seen.
+        '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' => false,
+        '\u{2060}'..='\u{206f}' | '\u{ad}' | '\u{34f}' | '\u{115f}'..='\u{1160}' => false,
+        '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{3164}' => false,
+        '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' => false,
+        '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}' => false,
+        c => !c.is_control(),
+    }
+}
+
 /// Text of others, on one line, without anything a terminal obeys, nor what turns the
 /// direction of the text around; at most `limit` characters.
 pub fn printable(text: &str, limit: usize) -> String {
     let clean: String = text
         .chars()
         .take(limit * 8)
-        .map(|c| match c {
-            // What turns the text around, then what is not seen.
-            '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' => ' ',
-            '\u{2060}'..='\u{206f}' | '\u{ad}' | '\u{34f}' | '\u{115f}'..='\u{1160}' => ' ',
-            '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{3164}' => ' ',
-            '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' => ' ',
-            '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}' => ' ',
-            c if c.is_control() => ' ',
-            c => c,
-        })
+        .map(|c| if is_plain(c) { c } else { ' ' })
         .collect();
     let mut line = String::new();
     for word in clean.split_whitespace() {

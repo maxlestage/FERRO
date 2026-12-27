@@ -464,6 +464,8 @@ impl App {
             }
             // Not of a text that is no longer there.
             Tell::Found(found) if found.number != self.searches => {}
+            // For those that are at the other end of a pipe.
+            Tell::Hello(_) | Tell::NotUnderstood(_) => {}
             Tell::Found(found) => {
                 // Told again, with those of Homebrew among the others.
                 let same = self.found.number == found.number && !self.install_found;

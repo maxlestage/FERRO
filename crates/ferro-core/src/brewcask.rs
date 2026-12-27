@@ -170,7 +170,11 @@ impl Drop for Fetched {
     }
 }
 
-/// The languages of the user, as macOS names them, best first.
+/// The languages of the user, as macOS names them (`fr-FR`), best first.
+pub fn user_languages() -> Vec<String> {
+    languages(!cfg!(target_os = "macos"))
+}
+
 pub(crate) fn languages(linux: bool) -> Vec<String> {
     if linux {
         let names = ["LC_ALL", "LC_MESSAGES", "LANG"];
@@ -1161,6 +1165,14 @@ impl Ferro {
             }
         }
         Ok(casks)
+    }
+
+    /// Whether an installed cask can be removed with these options: otherwise
+    /// [`cask_uninstall`](Self::cask_uninstall) says the same, and touches nothing.
+    pub fn cask_can_go(&self, name: &str, options: &CaskOptions) -> Result<(), Error> {
+        let ground = self.cask_ground(options.clone())?;
+        let cask = self.cask_need(name)?;
+        Ok(caskroom::can_be_removed(&ground.context(), &cask)?)
     }
 
     /// Removes installed casks. `zap`: what they wrote for the user goes to the trash

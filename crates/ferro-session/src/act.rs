@@ -1,10 +1,13 @@
 //! The changes, once they were agreed to.
 
 use std::collections::BTreeSet;
+use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use ferro_config::Paths;
+use ferro_core::homebrew::caskroom::{Answer, Call, Runner, System};
 use ferro_core::{BrewAccess, Error, Ferro, Progress, ServiceAction, Stop};
 use ferro_messages::{End, How, Id, Kind, Reason, Source, Step, Tell, Trouble, Want};
 
@@ -24,6 +27,20 @@ pub(crate) struct Worker {
     /// The last plan that was shown, and its number.
     shown: Option<(u64, Planned)>,
     number: u64,
+}
+
+/// The programs that applications need, but for those that only the administrator can run.
+/// No plan that has one is agreed to here: nobody would answer `sudo`.
+#[derive(Debug)]
+struct Unprivileged;
+
+impl Runner for Unprivileged {
+    fn run(&self, call: &Call) -> io::Result<Answer> {
+        match call.root {
+            true => Err(io::ErrorKind::PermissionDenied.into()),
+            false => System.run(call),
+        }
+    }
 }
 
 /// What a part comes to.
@@ -52,6 +69,11 @@ impl Worker {
 
     pub(crate) fn run(mut self, asked: &Receiver<(Change, Stop)>) {
         while let Ok((change, stop)) = asked.recv() {
+            // Many can wait: none of them is worked out for nothing.
+            if stop.asked() {
+                self.pass_over(&change);
+                continue;
+            }
             match change {
                 Change::Plan(want) => match self.plan(&want, &stop) {
                     Ok(planned) if !stop.asked() => self.show(planned, false),
@@ -74,6 +96,20 @@ impl Worker {
         }
     }
 
+    /// Answers what was asked, and stopped before it began.
+    fn pass_over(&mut self, change: &Change) {
+        let agreed = match change {
+            Change::Go(number) => self.shown.take().filter(|(of, _)| of == number),
+            Change::Plan(_) | Change::Follow => None,
+        };
+        let left = agreed.map(|(_, planned)| planned.changes().cloned().collect());
+        self.tell(Tell::End(End {
+            left: left.unwrap_or_default(),
+            stopped: true,
+            ..End::default()
+        }));
+    }
+
     fn tell(&self, tell: Tell) {
         // Nobody listens any more: what was begun goes on.
         let _ = self.to.send(tell);
@@ -83,6 +119,7 @@ impl Worker {
         let mut ferro = Ferro::open(self.paths.clone())?;
         ferro.set_stop(stop.clone());
         ferro.share_brew(self.access.clone());
+        ferro.set_runner(Arc::new(Unprivileged));
         Ok(ferro)
     }
 
@@ -416,5 +453,59 @@ impl Progress for Telling {
 
     fn receiving(&mut self, package: &str, received: u64, total: Option<u64>) {
         self.downloading(package, received, total);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_run_as_the_administrator() {
+        let call = Call::new("/bin/sh").args(["-c", "echo done"]);
+        assert_eq!(Unprivileged.run(&call).unwrap().stdout, "done\n");
+        let refused = Unprivileged.run(&call.root(true)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn what_is_stopped_before_it_begins_is_answered_without_opening_anything() {
+        let dir = ferro_testkit::TempDir::new("session-stopped");
+        let paths = Paths::at(dir.path().join("ferro"));
+        let (to, told) = std::sync::mpsc::channel();
+        let mut worker = Worker::new(paths.clone(), BrewAccess::default(), to);
+        let start = Want::Start(Id {
+            name: "app".to_owned(),
+            source: Source::Ferro,
+            kind: Kind::Package,
+        });
+        let planned = worker.plan(&start, &Stop::default()).unwrap();
+        let agreed: Vec<_> = planned.changes().cloned().collect();
+        worker.show(planned, false);
+        let stop = Stop::default();
+        stop.ask();
+        let (ask, asked) = std::sync::mpsc::channel();
+        for change in [
+            Change::Plan(start),
+            Change::Go(1),
+            Change::Go(1),
+            Change::Follow,
+        ] {
+            ask.send((change, stop.clone())).unwrap();
+        }
+        drop(ask);
+        std::fs::remove_dir_all(&paths.root).unwrap();
+        worker.run(&asked);
+        // Opened, it would be there again.
+        assert!(!paths.root.exists());
+        let end = |left| {
+            Tell::End(End {
+                left,
+                stopped: true,
+                ..End::default()
+            })
+        };
+        let told: Vec<Tell> = told.iter().skip(1).collect();
+        assert_eq!(told, [end(vec![]), end(agreed), end(vec![]), end(vec![])]);
     }
 }

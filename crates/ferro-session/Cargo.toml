@@ -18,7 +18,8 @@ ferro-core.workspace = true
 ferro-logging.workspace = true
 ferro-messages.workspace = true
 ferro-registry.workspace = true
+ferro-security.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 ferro-testkit.workspace = true
-serde_json.workspace = true

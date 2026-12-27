@@ -153,6 +153,8 @@ fn version_and_help() {
     }
     // What the shell runs at each prompt is not for people.
     assert!(!help.contains("hook-env"), "{help}");
+    // Nor is what another program asks.
+    assert!(!help.contains("session"), "{help}");
     // The hook, and what only reads the directory, need no installation either.
     for shell in ["bash", "zsh", "fish"] {
         let script = world.ok(&["activate", shell]);
@@ -2067,6 +2069,10 @@ fn completions_are_printed_for_each_shell() {
             script.contains("bundle") && script.contains("rollback"),
             "{shell}"
         );
+        // Those that people do not type.
+        for hidden in ["hook-env", "ferro session", "'session", "\"session"] {
+            assert!(!script.contains(hidden), "{shell}: {hidden}");
+        }
     }
     let output = world.ferro(&["completions", "tcsh"]);
     assert_eq!(output.status.code(), Some(2));
