@@ -1230,6 +1230,7 @@ impl Ferro {
         if !self.brew_is_interrupted()? {
             return Ok(());
         }
+        self.brew_late = self.brew_cut_late()?;
         let place = self.brew_place()?;
         let held = self.lock.is_some();
         self.lock()?;

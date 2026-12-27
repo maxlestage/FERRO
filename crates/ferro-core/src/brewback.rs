@@ -284,6 +284,10 @@ pub struct BrewBack {
     pub services: Vec<String>,
     /// The operations of the history that are undone.
     pub undoes: Vec<TransactionRecord>,
+    /// They were undone already, and it ended before that was known: there is nothing left to
+    /// do but to write it in the history.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub finished: bool,
     /// What came before, when nothing of these can be undone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub further: Option<Further>,
@@ -299,6 +303,8 @@ pub(crate) struct Todo {
     without: BTreeMap<String, String>,
     /// Of what was undone, what is left alone, and why.
     alone: Vec<BackLeft>,
+    /// The same when there was nothing to change: said when nothing else changes.
+    already: Vec<BackLeft>,
     undoes: Undoes,
     /// The operations whose packages are as before already, and what brought them there.
     settled: Vec<(i64, Option<i64>)>,
@@ -322,6 +328,7 @@ impl Todo {
             wanted: self.wanted.clone(),
             without: self.without.clone(),
             alone: self.alone.clone(),
+            already: self.already.clone(),
             undoes: self.undoes.clone(),
             settled: self.settled.clone(),
             services: self.services.clone(),
@@ -425,7 +432,7 @@ fn last(name: &str) -> &str {
 const INTERRUPTED: &str = "interrupted";
 
 /// Whether an operation changed something of Homebrew's, and was not undone. One that was
-/// interrupted may have: what is there tells.
+/// interrupted may have, whether the history says it already or not: what is there tells.
 fn counts(record: &TransactionRecord) -> bool {
     let done = match record.status {
         TransactionStatus::Committed => true,
@@ -433,7 +440,7 @@ fn counts(record: &TransactionRecord) -> bool {
             let detail = record.detail.as_deref();
             detail.is_some_and(|detail| detail.starts_with(INTERRUPTED))
         }
-        TransactionStatus::Started => false,
+        TransactionStatus::Started => true,
     };
     let actions = [
         "brew-install",
@@ -453,9 +460,9 @@ fn before(db: &Database, id: i64) -> Option<Before> {
 /// Whether an operation is one that is undone when none is named: not one that undid
 /// another, interrupted or not.
 fn is_to_undo(db: &Database, record: &TransactionRecord) -> bool {
-    let failed = record.status == TransactionStatus::Failed;
+    let cut = record.status != TransactionStatus::Committed;
     let undoing = || before(db, record.id).is_some_and(|before| before.undoing);
-    counts(record) && record.reverts.is_none() && !(failed && undoing())
+    counts(record) && record.reverts.is_none() && !(cut && undoing())
 }
 
 /// The version that an operation left there, if any.
@@ -654,8 +661,6 @@ impl Ferro {
 
     fn brew_plan_undoing(&self, which: &BrewUndo) -> Result<BrewBack, Error> {
         let to_undo = |record: &TransactionRecord| is_to_undo(&self.db, record);
-        // Its packages may all be as they were, and only the history not say so yet.
-        let settled = |back: &BrewBack| back.is_empty() && back.left.is_empty();
         match which {
             BrewUndo::Operation(id) => {
                 let id = *id;
@@ -696,31 +701,63 @@ impl Ferro {
                 }
             }
             BrewUndo::Package(name) => {
-                let history = self.db.history(u32::MAX)?.into_iter();
-                for record in history.filter(|r| r.package == *name && to_undo(r)) {
-                    let back = self.brew_undo(vec![record])?;
-                    if !settled(&back) {
-                        return Ok(back);
-                    }
+                let mut history = self.db.history(u32::MAX)?.into_iter();
+                match history.find(|r| r.package == *name && to_undo(r)) {
+                    Some(record) => self.brew_undo(vec![record]),
+                    None => Err(Error::NothingToRollBackFor(name.clone())),
                 }
-                Err(Error::NothingToRollBackFor(name.clone()))
             }
             BrewUndo::Last => {
+                if let Some(undoes) = self.brew_ended_late()? {
+                    return Ok(BrewBack {
+                        undoes,
+                        finished: true,
+                        ..BrewBack::default()
+                    });
+                }
                 let mut history = self.db.history(u32::MAX)?;
                 history.retain(to_undo);
-                while let Some(last) = history.first() {
-                    let of = |r: &TransactionRecord| r.batch.map_or((0, r.id), |b| (1, b));
-                    let last = of(last);
-                    let (command, others) = history.into_iter().partition(|r| of(r) == last);
-                    history = others;
-                    let back = self.brew_undo(command)?;
-                    if !settled(&back) {
-                        return Ok(back);
-                    }
-                }
-                Err(Error::NothingToRollBack)
+                let Some(last) = history.first() else {
+                    return Err(Error::NothingToRollBack);
+                };
+                let of = |r: &TransactionRecord| r.batch.map_or((0, r.id), |b| (1, b));
+                let last = of(last);
+                history.retain(|record| of(record) == last);
+                self.brew_undo(history)
             }
         }
+    }
+
+    /// The last operation of the history, when it undid another one and was interrupted during
+    /// the steps that come after the installation of a package.
+    pub(crate) fn brew_cut_late(&self) -> Result<Option<i64>, Error> {
+        if !self.brew_is_interrupted()? {
+            return Ok(None);
+        }
+        let last = self.db.history(1)?.pop();
+        let last = last.filter(|record| record.action.starts_with("brew-"));
+        Ok(last.and_then(|record| record.reverts.map(|_| record.id)))
+    }
+
+    /// What was undone by a command that ended during those steps, if that was all of it: the
+    /// history says so, but not whoever asks for the same again.
+    fn brew_ended_late(&self) -> Result<Option<Vec<TransactionRecord>>, Error> {
+        let Some(by) = self.brew_late.or(self.brew_cut_late()?) else {
+            return Ok(None);
+        };
+        // Nothing was done since.
+        let last = self.db.history(1)?.pop().filter(|last| last.id == by);
+        let by = last.and_then(|record| record.reverts);
+        let Some(record) = by.map(|id| self.db.transaction(id)).transpose()?.flatten() else {
+            return Ok(None);
+        };
+        let mut command = match record.batch {
+            Some(batch) => self.db.batch(batch)?,
+            None => vec![record],
+        };
+        let left = command.iter().any(|record| is_to_undo(&self.db, record));
+        command.retain(|record| record.reverted_by.is_some());
+        Ok((!left).then_some(command))
     }
 
     /// Whether undoing this operation of the history, or with `all` those of its command, is
@@ -751,8 +788,6 @@ impl Ferro {
         let mut todo = Todo::default();
         todo.undoes.whole = records.len() > 1;
         let found = |record: &TransactionRecord| before(&self.db, record.id);
-        // As before already, and not because it was being undone.
-        let mut already = Vec::new();
         // By kind and name: what the first one found, and the last one.
         type Changes = BTreeMap<(bool, String), (Option<Before>, Vec<TransactionRecord>)>;
         let mut changes = Changes::new();
@@ -820,17 +855,18 @@ impl Ferro {
                 let ids = of.iter().map(|record| record.id);
                 todo.settled
                     .extend(ids.map(|id| (id, cut.map(|cut| cut.id))));
-                if cut.is_none() && end.status == TransactionStatus::Failed {
-                    // Interrupted before it changed anything: the one before it is the last.
-                } else if cut.is_none() {
-                    // Put back by hand, or never changed.
+                if cut.is_none() {
+                    // Never changed, or put back by hand.
                     let why = match (&was, end.action.as_str()) {
+                        _ if end.status != TransactionStatus::Committed => {
+                            "that was interrupted before it changed anything"
+                        }
                         (Some(was), "brew-install") if *was == end.version => {
                             "it was only installed again: there is nothing to go back to"
                         }
                         _ => "it is as it was before already",
                     };
-                    already.push(left(now, was, why.to_owned()));
+                    todo.already.push(left(now, was, why.to_owned()));
                 } else if !application {
                     // It was interrupted before it was held as it was.
                     todo.wanted.packages.insert(name.clone(), before.was);
@@ -874,9 +910,6 @@ impl Ferro {
             undoes.insert(name.clone(), ids);
         }
         let mut back = self.brew_plan_back(todo)?;
-        if back.is_empty() {
-            back.left.extend(already);
-        }
         back.undoes = records;
         back.undoes.reverse();
         Ok(back)
@@ -1297,6 +1330,12 @@ impl Ferro {
         todo.removals = removals;
         todo.applications = applications;
         todo.gone = gone;
+        if back.is_empty() {
+            back.left.extend(todo.already.iter().cloned());
+            let cut = |(_, cut): &(i64, Option<i64>)| cut.is_some();
+            let nothing = back.left.is_empty() && !todo.settled.is_empty();
+            back.finished = nothing && todo.settled.iter().all(cut);
+        }
         back.todo = todo;
         Ok(back)
     }
@@ -1625,7 +1664,7 @@ impl Ferro {
     ) -> Result<BrewBackDone, Error> {
         let of = back.steps.len();
         self.go_on(0, of)?;
-        if back.is_empty() {
+        if back.is_empty() && !back.finished {
             return Ok(BrewBackDone::default());
         }
         self.lock()?;
@@ -1647,6 +1686,10 @@ impl Ferro {
             return Err(BrewError::Refused(what.to_owned()).into());
         }
         let mut todo = now.todo;
+        if back.finished {
+            self.brew_close(&todo)?;
+            return Ok(BrewBackDone::default());
+        }
 
         let index = self.brew_catalog(&todo.pours)?;
         let (staged, failed) = self.brew_stage_all(&place, &todo.pours, true, progress)?;

@@ -167,7 +167,9 @@ fn perform(
 ) -> Result<Went, Error> {
     loop {
         if back.is_empty() {
-            return Ok(Went::Done(back, BrewBackDone::default()));
+            // The history may have to say it.
+            let done = ferro.brew_go_back(&back, out)?;
+            return Ok(Went::Done(back, done));
         }
         let names = back.steps.iter().map(|step| step.name.clone());
         let went = out.stoppable(names.collect(), |out| ferro.brew_go_back(&back, out));
@@ -206,6 +208,9 @@ pub fn show(ferro: &Ferro, back: &BrewBack, out: &Output) -> Result<(), Error> {
         out.note(&format!(
             "  {service} (homebrew), its service started again"
         ));
+    }
+    if back.finished {
+        out.note("It is all undone already: it ended just before that was known.");
     }
     show_left(&back.left, out);
     for warning in &back.warnings {

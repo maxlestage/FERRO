@@ -235,6 +235,8 @@ pub struct Ferro {
     brew_latest: bool,
     /// Whether what the catalog says of the packages could not be kept.
     brew_unkept: std::cell::Cell<bool>,
+    /// The operation that undid another, when it was interrupted after that was written.
+    brew_late: Option<i64>,
     /// What asks an installation to stop.
     stop: Stop,
     /// What runs the programs of applications.
@@ -392,6 +394,7 @@ impl Ferro {
             brew_waits: true,
             brew_latest: false,
             brew_unkept: std::cell::Cell::new(false),
+            brew_late: None,
             stop: Stop::default(),
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),
             mirror_state: MirrorState::default(),

@@ -1244,7 +1244,7 @@ fn a_command_that_cannot_be_undone_says_what_came_before() {
 }
 
 #[test]
-fn an_operation_that_changed_nothing_is_not_in_the_way() {
+fn an_operation_that_changed_nothing_is_said() {
     if !ready() {
         return;
     }
@@ -1266,12 +1266,26 @@ fn an_operation_that_changed_nothing_is_not_in_the_way() {
     drop(ferro);
     let mut ferro = world.ferro();
     ferro.cleanup(false, false).unwrap();
-    let cut = &ferro.history(1).unwrap()[0];
+    let cut = ferro.history(1).unwrap().remove(0);
     assert_eq!(cut.status, TransactionStatus::Failed);
     assert_eq!(ferro.whose_operation(own, true).unwrap(), (true, true));
     command(&ferro);
-    let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
-    assert_eq!(back.steps.len(), 1, "{back:?}");
+    // It is said, whether the history says that it was interrupted or not, and what is older
+    // stays until it is named.
+    for ended in [cut.status, TransactionStatus::Started] {
+        ferro
+            .db
+            .finish(cut.id, ended, cut.detail.as_deref())
+            .unwrap();
+        command(&ferro);
+        let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+        let said = "that was interrupted before it changed anything";
+        assert_eq!(why(&back), [("other", said)]);
+        assert!(back.is_empty() && !back.finished);
+        assert_eq!(back.further.unwrap().operation.package, "app");
+        assert_eq!(there(&ferro), ["app 1.0"]);
+    }
+    undo(&mut ferro, &BrewUndo::Command(own)).unwrap();
     assert!(there(&ferro).is_empty());
     // What is left of that command is about FERRO's own package alone.
     assert_eq!(ferro.whose_operation(own, true).unwrap(), (false, true));
@@ -1565,6 +1579,79 @@ fn before_is_whole(ferro: &Ferro) -> bool {
     let last = ferro.history(1).unwrap()[0].id;
     let before = ferro.db.before(last).unwrap().unwrap();
     before.contains("\"whole\":true")
+}
+
+/// The power goes when all is undone: before the history says it, or during the steps that
+/// come after an installation.
+#[test]
+fn what_was_all_undone_is_said_and_nothing_older_goes() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("old", "1.0", &[]);
+    world.publish("app", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    command(&ferro);
+    install(&mut ferro, &["old"], Mode::Install).unwrap();
+    drop(ferro);
+    world.publish("app", "1.1", &[]);
+    for late in [false, true] {
+        let mut ferro = world.ferro();
+        command(&ferro);
+        install(&mut ferro, &[], Mode::Upgrade).unwrap();
+        assert_eq!(there(&ferro), ["app 1.1", "old 1.0"]);
+        let upgrade = ferro.history(1).unwrap()[0].id;
+        command(&ferro);
+        let prefix = ferro.brew_place().unwrap().prefix;
+        if late {
+            undo(&mut ferro, &BrewUndo::Last).unwrap();
+            let task = ferro_brew::unfinished::Task {
+                name: "app".to_owned(),
+                version: "1.0".to_owned(),
+                steps: Vec::new(),
+                url: String::new(),
+                sha256: String::new(),
+            };
+            drop(ferro_brew::unfinished::Unfinished::begin(&prefix, vec![task]).unwrap());
+            assert!(ferro.brew_is_interrupted().unwrap());
+        } else {
+            let was = Before::of(&prefix, "app").undoing(true);
+            ferro
+                .brew_begin("brew-switch", ("app", "1.0"), &was)
+                .unwrap();
+            ferro_brew::pour::switch(&prefix, "app", "1.0").unwrap();
+        }
+        drop(ferro);
+
+        // Only shown, then done as the command does it.
+        let mut ferro = world.ferro();
+        let shown = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+        assert!(shown.finished, "{late}: {shown:?}");
+        ferro.brew_put_right().unwrap();
+        command(&ferro);
+        let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+        assert!(back.finished && back.is_empty() && back.left.is_empty());
+        assert_eq!(back.undoes[0].id, upgrade);
+        assert_eq!(back.further.unwrap().operation.package, "old");
+        assert_eq!(there(&ferro), ["app 1.0", "old 1.0"], "{late}");
+        let record = ferro.db.transaction(upgrade).unwrap().unwrap();
+        assert!(record.reverted_by.is_some(), "{late}");
+        if late {
+            // The same FERRO goes on, and undoes something else.
+            undo(&mut ferro, &BrewUndo::Package("old".to_owned())).unwrap();
+            let next = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+            assert!(!next.finished && next.steps[0].name == "app", "{next:?}");
+            break;
+        }
+        drop(ferro);
+        // It is known now: the next one is about the command before.
+        let ferro = world.ferro();
+        let next = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+        assert_eq!(next.steps[0].name, "old", "{late}: {next:?}");
+    }
 }
 #[test]
 fn what_comes_back_beside_a_newer_one_is_said() {
