@@ -230,7 +230,8 @@ fn take_over(from: &Path, partial: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether something can be put in a directory, or in the one it will be made in.
+/// Whether something can be put in a directory, or in the one it will be made in. Nothing is
+/// written in a bundle to know it, which macOS watches: see [`takes_files`].
 pub(crate) fn writable(directory: &Path) -> bool {
     let mut at = directory;
     while !at.is_dir() {
@@ -239,9 +240,20 @@ pub(crate) fn writable(directory: &Path) -> bool {
             _ => return false,
         }
     }
+    let is_bundle = |dir: &Path| {
+        dir.extension().is_some_and(|ext| ext == "app") || is_real_dir(&dir.join("Contents"))
+    };
+    match at.ancestors().any(is_bundle) {
+        true => ferro_platform::may_write(at),
+        false => takes_files(at),
+    }
+}
+
+/// Whether a file can be made in a directory: one is.
+pub(crate) fn takes_files(directory: &Path) -> bool {
     // What the mode says is not enough: access lists, a disk that is read-only.
     // One name, so that what an interruption leaves is removed by the next one.
-    let probe = at.join(".ferro-write-test");
+    let probe = directory.join(".ferro-write-test");
     let made = match fs::File::create_new(&probe) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return false,
         made => made.is_ok(),

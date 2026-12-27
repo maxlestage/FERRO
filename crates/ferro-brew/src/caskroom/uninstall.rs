@@ -2,6 +2,7 @@
 //! what was put in place: close the application, stop its services, remove the files it
 //! made. What cannot be undone comes last, once the rest is done.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::artifact::{self, Artifact, Attempt, Script, executable, is_held, texts};
-use super::foresight::{Foreseen, is_closed, with};
+use super::foresight::{Foreseen, Given, is_closed, with};
 use super::run::{Call, word};
 use super::{Context, Rooted, Work, protected, record, steps};
 use crate::fs::{failed, is_real_dir, present, remove_any, writable};
@@ -327,17 +328,34 @@ pub(super) fn foresee(
                 for id in ids.flatten() {
                     seen.needed = true;
                     for (mut call, _) in package(context, &id).unwrap_or_default() {
-                        let count = call.input.iter().filter(|byte| **byte == 0).count();
-                        if count <= MANY {
+                        let input = call.input.strip_suffix(b"\0");
+                        let Some(input) = input.map(<[u8]>::to_vec) else {
                             later(seen, call);
                             continue;
-                        }
+                        };
+                        let paths = input.split(|byte| *byte == 0).map(<[u8]>::to_vec);
+                        let paths: BTreeSet<_> = paths.collect();
+                        let count = paths.len();
+                        let whole = call.clone().root(true).typed();
                         call.input.clear();
-                        let of = format!(
-                            "given {count} of the paths in `pkgutil --files {}`",
-                            word(&id)
-                        );
-                        seen.later.push(with(&call.root(true).typed(), &of));
+                        let alone = call.root(true).typed();
+                        let shown = match count <= MANY {
+                            true => whole,
+                            false => with(
+                                &alone,
+                                &format!(
+                                    "given {count} paths, of `pkgutil --files {}`, .DS_Store \
+                                     in them included",
+                                    word(&id)
+                                ),
+                            ),
+                        };
+                        seen.later.push(shown.clone());
+                        seen.given.push(Given {
+                            shown,
+                            to: (alone, id.clone()),
+                            paths,
+                        });
                     }
                 }
             }
@@ -390,7 +408,8 @@ fn package(context: &Context<'_>, id: &str) -> Result<Vec<(Call, bool)>, BrewErr
             continue;
         }
         if is_real_dir(&path) {
-            files.extend(Some(path.join(".DS_Store")).filter(|noise| present(noise)));
+            // There or not: the Finder makes one when it wants.
+            files.push(path.join(".DS_Store"));
             directories.push(path);
         } else if present(&path) {
             files.push(path);

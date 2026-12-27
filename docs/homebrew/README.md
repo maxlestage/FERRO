@@ -130,7 +130,8 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 - **What is run is what was accepted.** FERRO looks again just before each application is put
   in place or removed. If something else than what you accepted is to be run, because the
   catalog or this Mac changed in the meantime, it asks again, or stops there and changes
-  nothing of this application.
+  nothing of this application; with several to remove, all are looked at before the first one
+  goes. Files that are gone since by themselves change nothing to what you accepted.
 - **With several applications.** With several names, FERRO's own packages among them or not, it asks before it installs any:
   refused, nothing is installed. In an upgrade the applications stay as they are, and the
   packages are upgraded.

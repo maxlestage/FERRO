@@ -105,23 +105,20 @@ pub fn split_installed(
 fn vendors(plan: &CaskPlan) -> Accepted {
     let steps = plan.steps.iter().filter_map(|step| {
         let consent = step.consent.as_ref()?;
-        Some((step.cask.token.clone(), consent.runs()))
+        Some((step.cask.token.clone(), consent.clone()))
     });
     steps.collect()
 }
 
 /// Whether all that an application runs is among what was accepted.
-fn is_agreed(agreed: &Accepted, (name, runs): (&str, &[String])) -> bool {
-    let own = || agreed.iter().filter(|(of, _)| of == name);
-    own().next().is_some()
-        && runs
-            .iter()
-            .all(|run| own().any(|(_, runs)| runs.contains(run)))
+fn is_agreed(agreed: &Accepted, (name, consent): (&str, &Consent)) -> bool {
+    let own = agreed.iter().filter(|(of, _)| of == name);
+    consent.beyond(own.map(|(_, accepted)| accepted)).is_none()
 }
 
 fn are_agreed(agreed: &Accepted, plan: &CaskPlan) -> bool {
     let mut all = vendors(plan).into_iter();
-    all.all(|(name, runs)| is_agreed(agreed, (&name, &runs)))
+    all.all(|(name, consent)| is_agreed(agreed, (&name, &consent)))
 }
 
 /// Says what a list of applications run, `allowed` or not, before it is.
@@ -170,7 +167,7 @@ fn show_consents<'a>(
 fn show_runs(plan: &CaskPlan, agreed: &Accepted, allowed: bool, say: impl Fn(&str)) {
     let steps = plan.steps.iter().filter_map(|step| {
         let (name, consent) = (step.cask.token.as_str(), step.consent.as_ref()?);
-        (!is_agreed(agreed, (name, &consent.runs()))).then_some((name, consent))
+        (!is_agreed(agreed, (name, consent))).then_some((name, consent))
     });
     show_consents(steps, allowed, say);
 }
@@ -312,7 +309,7 @@ pub fn agree_bundle(
         } else {
             agreed.refused.push(name.clone());
             let new = asked.into_iter();
-            let new = new.filter(|(name, runs)| !is_agreed(&agreed.vendors, (name, runs)));
+            let new = new.filter(|(name, consent)| !is_agreed(&agreed.vendors, (name, consent)));
             agreed.kept_out.push(new.map(|(name, _)| name).collect());
         }
     }
@@ -594,10 +591,7 @@ pub fn agree_removal(
         out.line("Nothing was changed.");
         return Ok(None);
     }
-    let accepted = runs
-        .into_iter()
-        .map(|(name, consent)| (name, consent.runs()));
-    Ok(Some(accepted.collect()))
+    Ok(Some(runs))
 }
 
 /// Removes installed casks, of which `accepted` was.

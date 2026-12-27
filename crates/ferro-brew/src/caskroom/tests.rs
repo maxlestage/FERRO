@@ -201,7 +201,8 @@ impl World {
         let done = work();
         // A failure is undone, which is not told before.
         let Ok(done) = done else { return done };
-        let told: Vec<&str> = told
+        let whole = told;
+        let told: Vec<&str> = whole
             .iter()
             .filter_map(|line| line.split("   #").next())
             .collect();
@@ -222,7 +223,14 @@ impl World {
                     *arg = aside.clone().into();
                 }
             }
-            let line = self.context().line(&call);
+            let mut line = self.context().line(&call);
+            // What is given too many paths to be read says how many.
+            let count = call.input.iter().filter(|byte| **byte == 0).count();
+            call.input.clear();
+            let short = format!("{}   # given {count} paths", self.context().line(&call));
+            if whole.iter().any(|told| told.starts_with(&short)) {
+                line = self.context().line(&call);
+            }
             assert!(told.contains(&&*line), "{line}\nis not among {told:#?}");
         }
         for left in &done.remaining {
@@ -1635,6 +1643,106 @@ fn a_package_leaves_before_the_next_one_arrives() {
     world.mac.reply = Box::new(move |call| if call.root { fails("") } else { known(call) });
     world.uninstall("x").unwrap_err();
     assert!(installed(&world.prefix, "x").is_some());
+}
+
+/// What was accepted stays so when what is there changes by itself, and only then.
+#[test]
+fn a_shorter_list_was_accepted_with_the_whole() {
+    let system = TempDir::new("caskroom-system");
+    let vendor = system.path().join("Vendor");
+    for count in [3, 20] {
+        let volume = system.path().display().to_string();
+        let mut world = World::with(false, move |call| {
+            let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+            match call.program.file_name()?.to_str()? {
+                "pkgutil" if args[0].starts_with("--pkgs=") => says("com.example.pkg\n"),
+                "pkgutil" if args[0] == "--pkg-info-plist" => says(&format!(
+                    "<key>volume</key><string>{volume}</string>\
+                     <key>install-location</key><string>/</string>"
+                )),
+                "pkgutil" if args[0] == "--files" => {
+                    let files = (0..count).map(|n| format!("Vendor/{n}\n"));
+                    says(&format!("Vendor\n{}", files.collect::<String>()))
+                }
+                "installer" | "pkgutil" | "true" => says(""),
+                "xargs" if args.iter().any(|a| a == "/bin/rm") => {
+                    for path in call
+                        .input
+                        .split(|byte| *byte == 0)
+                        .filter(|p| !p.is_empty())
+                    {
+                        let _ = fs::remove_file(std::str::from_utf8(path).unwrap());
+                    }
+                    says("")
+                }
+                "xargs" => says(""),
+                _ => None,
+            }
+        });
+        world.administrator = true;
+        let artifacts = [
+            json!({"uninstall": [{"pkgutil": "com.example.pkg"}]}),
+            json!({"pkg": ["x.pkg"]}),
+        ];
+        let package = Order {
+            file_name: "x.pkg",
+            ..order("x", "1", &artifacts)
+        };
+        fs::create_dir_all(&vendor).unwrap();
+        for file in 1..count {
+            fs::write(vendor.join(file.to_string()), "").unwrap();
+        }
+        world.install(&package, b"xar!").unwrap();
+        let cask = installed(&world.prefix, "x").unwrap();
+        let consent = || crate::cask::removal(&world.context(), &cask).unwrap();
+        let accepted = consent();
+        let beyond = || consent().beyond([&accepted].into_iter());
+        fs::write(vendor.join(".DS_Store"), "").unwrap();
+        assert_eq!(beyond(), None);
+        fs::remove_file(vendor.join("1")).unwrap();
+        assert_eq!(beyond(), None);
+        // As many as before, but not the same.
+        fs::write(vendor.join("0"), "").unwrap();
+        assert!(beyond().unwrap().contains("/bin/rm"));
+        assert!(consent().beyond([].into_iter()).is_some());
+        world.uninstall("x").unwrap();
+        assert_eq!(fs::read_dir(&vendor).unwrap().count(), 0);
+    }
+}
+
+/// macOS watches what is written in an application.
+#[test]
+fn nothing_is_written_in_an_application_to_foresee() {
+    use std::os::unix::fs::MetadataExt;
+    let world = World::new(false);
+    let artifacts = [
+        json!({"app": ["X.app"]}),
+        json!({"uninstall": [{"delete": "$APPDIR/X.app/Contents/MacOS/x"}]}),
+    ];
+    let first = order("x", "1", &artifacts);
+    let content = bundle("1", "com.example.x");
+    world.install(&first, &content).unwrap();
+    let app = world.path("Applications/X.app");
+    let directories = [
+        app.clone(),
+        app.join("Contents"),
+        app.join("Contents/MacOS"),
+    ];
+    // The time it changed cannot be set back.
+    let times = || {
+        directories
+            .each_ref()
+            .map(|dir| dir.metadata().map(|m| (m.ctime(), m.ctime_nsec())).unwrap())
+    };
+    let before = times();
+    std::thread::sleep(Duration::from_millis(20));
+    let cask = installed(&world.prefix, "x").unwrap();
+    let next = order("x", "2", &artifacts);
+    world.runs(&next);
+    world.removal(&cask);
+    check(&world.context(), &next).unwrap();
+    can_be_removed(&world.context(), &cask).unwrap();
+    assert_eq!(times(), before);
 }
 
 #[test]

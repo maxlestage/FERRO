@@ -2,6 +2,7 @@
 //! vendor, and what only an administrator can do. The user accepts it before anything is
 //! done, so each command is made by what runs it, not from what the catalog says.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -30,6 +31,25 @@ pub struct Foreseen {
     /// Without them there is nothing. The others are left for the user to type when nobody
     /// allows them.
     pub needed: bool,
+    /// What those that are given a list of paths are given.
+    pub given: Vec<Given>,
+}
+
+/// What a command is given: paths that are there now, of which some can go by themselves.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Given {
+    /// The command, as it is among [`Foreseen::commands`].
+    pub(crate) shown: String,
+    /// The command alone, and the package its paths are of.
+    pub(super) to: (String, String),
+    pub(super) paths: BTreeSet<Vec<u8>>,
+}
+
+impl Given {
+    /// Whether `other` is the same command, given nothing that this one is not.
+    pub(crate) fn covers(&self, other: &Given) -> bool {
+        self.to == other.to && other.paths.is_subset(&self.paths)
+    }
 }
 
 impl Foreseen {
@@ -129,7 +149,7 @@ fn foresee_leaving(
         places: super::targets(&artifacts),
         kept: super::kept(&artifacts, next)
             .into_iter()
-            .filter(|target| crate::fs::writable(target))
+            .filter(|target| ferro_platform::may_write(target))
             .collect(),
     };
     for artifact in &artifacts {

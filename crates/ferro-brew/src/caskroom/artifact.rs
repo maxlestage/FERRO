@@ -13,7 +13,8 @@ use super::foresight::{Foreseen, Leaving, is_closed, with, written};
 use super::run::{Answer, Call, find, quoted, system_path};
 use super::{Context, Work, approval, container, record, steps, uninstall};
 use crate::fs::{
-    failed, is_executable, is_link, is_real_dir, normalize, present, resolved, writable,
+    failed, is_executable, is_link, is_real_dir, normalize, present, resolved, takes_files,
+    writable,
 };
 use crate::{BrewError, glob};
 
@@ -1128,7 +1129,13 @@ impl Work<'_> {
                         self.token
                     )));
                 }
-                if !keep.contains(target) || !is_real_dir(target) || !writable(target) {
+                let stays = keep.contains(target)
+                    && is_real_dir(target)
+                    && ferro_platform::may_write(target);
+                // macOS can refuse all the same. What takes the administrator then was not
+                // told: it is filled again, or it fails.
+                let rooted = self.context.is_for_everyone(target) || is_closed(target);
+                if !stays || !(rooted || takes_files(target)) {
                     return self.take_away(target);
                 }
                 let aside = self.aside.join(format!("bundle-{}", self.placed.len()));

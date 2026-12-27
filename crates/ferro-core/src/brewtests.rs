@@ -603,20 +603,32 @@ fn what_was_not_accepted_is_not_run() {
     let run = |name: &str| serde_json::json!({"type": "run", "command": {"path": name}});
     artifacts.push(serde_json::json!({"postflight_steps": [{"steps": [run("/bin/come")]}]}));
     artifacts.push(serde_json::json!({"uninstall_preflight_steps": [{"steps": [run("/bin/go")]}]}));
+    let mut other = world.catalog.casks[0].clone();
+    other.token = "other".to_owned();
+    let mut plain = other.clone();
+    plain.token = "plain".to_owned();
+    plain.artifacts.truncate(1);
+    world.catalog.casks.extend([other, plain]);
     let place = world.dir.path().join("fonts");
-    let accepting = |commands: &[&str]| CaskOptions {
+    let both = CaskOptions {
         places: vec![("fontdir".to_owned(), place.display().to_string())],
         administrator: true,
         vendor_programs: true,
-        accepted: Some(vec![(
-            "font-test".to_owned(),
-            commands.iter().map(|&command| command.to_owned()).collect(),
-        )]),
         ..CaskOptions::default()
     };
     let mut ferro = world.ferro();
     ferro.set_runner(std::sync::Arc::new(Nothing));
     let names = ["font-test".to_owned()];
+    let plan = ferro.cask_plan(&names, Mode::Install, &both).unwrap();
+    let asked = plan.steps[0].consent.clone().unwrap();
+    let accepting = |commands: &[&str]| {
+        let mut consent = asked.clone();
+        consent.commands = commands.iter().map(|&command| command.to_owned()).collect();
+        CaskOptions {
+            accepted: Some(vec![("font-test".to_owned(), consent)]),
+            ..both.clone()
+        }
+    };
     let plan = ferro
         .cask_plan(&names, Mode::Install, &accepting(&["/bin/come"]))
         .unwrap();
@@ -631,6 +643,36 @@ fn what_was_not_accepted_is_not_run() {
     let done = ferro.cask_install(&plan, &accepting(&["/bin/come"]), &mut Silent);
     assert_eq!(done.unwrap()[0].runs, ["/bin/come"]);
 
+    // Of several, none goes before the last one is looked at.
+    for name in ["other", "plain"] {
+        let place = world.dir.path().join(name).display().to_string();
+        let elsewhere = CaskOptions {
+            places: vec![("fontdir".to_owned(), place)],
+            ..both.clone()
+        };
+        let plan = ferro.cask_plan(&[name.to_owned()], Mode::Install, &elsewhere);
+        let done = ferro.cask_install(&plan.unwrap(), &elsewhere, &mut Silent);
+        assert_eq!(done.unwrap().len(), 1);
+    }
+    let accepted = CaskOptions {
+        accepted: accepting(&["/bin/go"]).accepted.map(|mut accepted| {
+            accepted[0].0 = "other".to_owned();
+            accepted
+        }),
+        ..both.clone()
+    };
+    for (first, options, why) in [
+        ("other", &accepted, "accepted (/bin/go)"),
+        ("plain", &CaskOptions::default(), "not allowed"),
+    ] {
+        let several = [first.to_owned(), names[0].clone()];
+        let error = ferro.cask_uninstall(&several, false, false, options);
+        let said = error.unwrap_err().to_string();
+        assert!(said.contains(why), "{said}");
+        assert!(!said.contains("already"), "{said}");
+        assert!(ferro.cask_installed(first).unwrap().is_some());
+    }
+
     // The same for the version that is taken away.
     let come = accepting(&["/bin/come"]);
     let error = ferro.cask_uninstall(&names, false, false, &come);
@@ -638,10 +680,6 @@ fn what_was_not_accepted_is_not_run() {
     let error = ferro.cask_plan(&names, Mode::Reinstall, &come);
     refused(error.unwrap_err(), "/bin/go");
     assert!(ferro.cask_installed("font-test").unwrap().is_some());
-    let both = CaskOptions {
-        accepted: None,
-        ..come
-    };
     let plan = ferro.cask_plan(&names, Mode::Reinstall, &both).unwrap();
     let consent = plan.steps[0].consent.clone().unwrap();
     assert_eq!(consent.runs(), ["/bin/go", "/bin/come"]);

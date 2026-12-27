@@ -40,9 +40,9 @@ pub struct CaskOptions {
     pub greedy: bool,
     /// Directories to use (`appdir`, `fontdir`).
     pub places: Vec<(String, String)>,
-    /// The commands the user accepted, by application, when they were asked about them: any
-    /// other is refused, even if it came to be needed since.
-    pub accepted: Option<Vec<(String, Vec<String>)>>,
+    /// What the user accepted, by application, when they were asked about it: any other
+    /// command is refused, even if it came to be needed since.
+    pub accepted: Option<Vec<(String, Consent)>>,
 }
 
 impl CaskOptions {
@@ -57,11 +57,8 @@ impl CaskOptions {
         let Some(accepted) = &self.accepted else {
             return Ok(());
         };
-        let known = |command: &String| {
-            let mut own = accepted.iter().filter(|(of, _)| of == name);
-            own.any(|(_, commands)| commands.contains(command))
-        };
-        match consent.runs().into_iter().find(|command| !known(command)) {
+        let own = accepted.iter().filter(|(of, _)| of == name);
+        match consent.beyond(own.map(|(_, consent)| consent)) {
             None => Ok(()),
             Some(new) => Err(BrewError::Refused(format!(
                 "{name} stays as it is: it would run something else than what was accepted \
@@ -1626,14 +1623,30 @@ impl Ferro {
         let going: Vec<String> = casks.iter().map(|c| c.token.clone()).collect();
         let _locks = survey::casks_locked(&ground.prefix, &going)?;
         let context = ground.context();
-        let mut done = Vec::new();
-        for cask in &casks {
-            // Things can have changed since the user was asked. When nobody was, what is not
-            // allowed is refused, or left for the user to type.
+        // Things can have changed since the user was asked. When nobody was, what is not
+        // allowed is refused, or left for the user to type.
+        let runs = |cask: &Cask| -> Result<Vec<String>, BrewError> {
             let runs = cask::removal(&context, cask);
             if options.accepted.is_some() {
                 options.accepts(&cask.token, runs.clone())?;
             }
+            Ok(runs.map(|runs| runs.removal).unwrap_or_default())
+        };
+        // All of them, before the first one goes.
+        for cask in &casks {
+            caskroom::can_be_removed(&context, cask)?;
+            runs(cask)?;
+        }
+        let mut done: Vec<CaskDone> = Vec::new();
+        for cask in &casks {
+            // What removes the others can change it too.
+            let runs = runs(cask).map_err(|error| match done.is_empty() {
+                true => error,
+                false => {
+                    let gone: Vec<&str> = done.iter().map(|done| &*done.name).collect();
+                    BrewError::Refused(format!("{error}. Removed already: {}", gone.join(", ")))
+                }
+            })?;
             let version = cask.version.clone().unwrap_or_default();
             let extra = match zap {
                 true => caskroom::zap(&context, cask),
@@ -1673,7 +1686,7 @@ impl Ferro {
                 notes: removed.notes,
                 remaining: removed.remaining,
                 caveats: None,
-                runs: runs.map(|runs| runs.removal).unwrap_or_default(),
+                runs,
             });
         }
         Ok(done)

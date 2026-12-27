@@ -3,7 +3,7 @@
 
 use super::{CaskEntry, formula_instead};
 use crate::BrewError;
-use crate::caskroom::{self, Context, Order, plain};
+use crate::caskroom::{self, Context, Given, Order, plain};
 use crate::survey::Cask;
 
 /// What the user is asked to accept, all at once.
@@ -22,12 +22,32 @@ pub struct Consent {
     /// Nothing is done without them. Otherwise, when nobody can be asked, they are left for
     /// the user to type.
     pub needed: bool,
+    /// What some of the commands are given.
+    given: Vec<Given>,
 }
 
 impl Consent {
     /// All that is run, in order.
     pub fn runs(&self) -> Vec<String> {
         [&self.removal[..], &self.commands[..]].concat()
+    }
+
+    /// The first command that is not in what was `accepted` of the application. A list of
+    /// paths can have become shorter, and nothing else can change.
+    pub fn beyond<'a>(&self, accepted: impl Iterator<Item = &'a Consent>) -> Option<String> {
+        let accepted: Vec<&Consent> = accepted.collect();
+        let known = |run: &String| {
+            let mut given = self.given.iter().filter(|given| given.shown == *run);
+            let covered = |given: &Given| {
+                let mut before = accepted.iter().flat_map(|consent| &consent.given);
+                before.any(|before| before.covers(given))
+            };
+            match given.next() {
+                Some(first) => covered(first) && given.all(covered),
+                None => accepted.iter().any(|consent| consent.runs().contains(run)),
+            }
+        };
+        self.runs().into_iter().find(|run| !known(run))
     }
 
     /// What is said when nobody accepted.
@@ -67,6 +87,7 @@ pub fn consent(cask: &CaskEntry, context: &Context<'_>, order: &Order<'_>) -> Op
         ),
         vendor: before.programs || new.package || new.installer || new.programs,
         needed: before.needed || new.needed,
+        given: [&before.given[..], &new.given[..]].concat(),
         removal: before.commands(),
         commands: new.commands(),
     };
@@ -84,6 +105,7 @@ pub fn removal(context: &Context<'_>, cask: &Cask) -> Option<Consent> {
         reason: format!("{} {what}", cask.token),
         vendor: seen.programs,
         needed: seen.needed,
+        given: seen.given.clone(),
         removal: seen.commands(),
         commands: Vec::new(),
     };

@@ -8,7 +8,7 @@ use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
 use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::plan::{Mode, Plan, is_another, other_tap};
 use ferro_core::homebrew::store::Refreshed;
-use ferro_core::homebrew::{BrewError, Fate, Installed};
+use ferro_core::homebrew::{BrewError, Consent, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
     CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, LastIntel, Leaving, RetiredState,
@@ -627,8 +627,8 @@ pub struct Asked {
     pub agreed: Option<Agreed>,
 }
 
-/// The commands that were accepted, by application.
-pub type Accepted = Vec<(String, Vec<String>)>;
+/// What was accepted, by application.
+pub type Accepted = Vec<(String, Consent)>;
 
 /// What was accepted of all that a command is to do. Each part is planned again when its turn
 /// comes, and does not ask again.

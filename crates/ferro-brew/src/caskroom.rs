@@ -30,7 +30,7 @@ use crate::{BrewError, Prefix, Receipt, valid_name};
 use artifact::{Artifact, Phase, Site};
 
 pub use container::{may_need, needs};
-pub use foresight::{Foreseen, foresee, foresee_removal};
+pub use foresight::{Foreseen, Given, foresee, foresee_removal};
 pub use record::Places;
 pub(crate) use run::word;
 pub use run::{Answer, Call, Runner, System, plain};
