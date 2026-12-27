@@ -154,6 +154,11 @@ impl Installer<'_> {
             .ok_or_else(|| formula_problem("the format of its source archive is unknown"))?;
         ferro_build::tool_available(build)?;
         let steps = ferro_build::steps(build, workshop.jobs)?;
+        if steps.iter().any(|step| step.network) {
+            // Cargo asks its own registry, and no mirror holds what it gives.
+            self.downloader
+                .allowed(&format!("the registry of Cargo, to build {name},"))?;
+        }
 
         // The sources: verified like any artifact, extracted safely.
         let archive = self.artifact(name, url, &digest, progress)?;

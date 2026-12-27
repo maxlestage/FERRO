@@ -143,6 +143,8 @@ pub enum Error {
     SourceDate(String),
     #[error("portable bundle: {0}")]
     Pack(String),
+    #[error("mirror: {0}")]
+    Mirror(String),
     #[error("the official catalog downloaded cannot be trusted: {0}")]
     Catalog(String),
     #[error("ferro self update: {0}")]

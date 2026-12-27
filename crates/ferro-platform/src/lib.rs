@@ -93,6 +93,25 @@ pub fn read_ordinary(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     }
 }
 
+/// Opens for writing a file of this program, made when there is none, and empties nothing. A
+/// link is an error: what it leads to is not of this program. So is what is not a file.
+pub fn open_ordinary(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+    let mut options = std::fs::OpenOptions::new();
+    let options = options.read(true).write(true).create(true).truncate(false);
+    let file = options
+        .custom_flags(flags.bits().cast_signed())
+        .open(path)?;
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "it is not a file",
+        )),
+    }
+}
+
 /// Creates the symbolic link `link` pointing to `target`.
 pub fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
@@ -152,6 +171,12 @@ pub fn is_executable(path: &Path) -> bool {
 /// Whether what `meta` is about belongs to the account this program runs as.
 pub fn is_mine(meta: &std::fs::Metadata) -> bool {
     std::os::unix::fs::MetadataExt::uid(meta) == rustix::process::geteuid().as_raw()
+}
+
+/// The bytes that this user can still write where `path` is, when the system says it.
+pub fn room(path: &Path) -> Option<u64> {
+    let disk = rustix::fs::statvfs(path).ok()?;
+    disk.f_bavail.checked_mul(disk.f_frsize)
 }
 
 /// Whether the current user can create files in `dir`.

@@ -649,7 +649,7 @@ impl Ferro {
         let staging = self.paths.tmp().join(format!("tap-{name}"));
         let _ = fs::remove_dir_all(&staging);
         let result = match kind {
-            TapKind::Git => clone(source, &staging),
+            TapKind::Git => self.may_ask(source).and_then(|()| clone(source, &staging)),
             TapKind::Archive => self.download_registry(name, source, &staging),
             TapKind::Embedded | TapKind::Local => Ok(()),
         }
@@ -674,6 +674,15 @@ impl Ferro {
                 let _ = fs::remove_dir_all(&staging);
                 Err(error)
             }
+        }
+    }
+
+    /// Git asks the network by itself.
+    fn may_ask(&self, source: &str) -> Result<(), Error> {
+        let here = source.starts_with('/') || source.starts_with("file://");
+        match here {
+            true => Ok(()),
+            false => Ok(self.downloader()?.allowed(source)?),
         }
     }
 

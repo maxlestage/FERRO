@@ -57,6 +57,14 @@ pub struct Download {
     /// How many packages are prepared (downloaded, extracted) at the same time before
     /// an installation of several.
     pub parallel: u32,
+    /// A mirror made by `ferro mirror` (a directory, or an address); empty: none. This one and
+    /// the next are written only once changed: the FERRO of before refuses what it does not
+    /// know.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mirror: String,
+    /// Ask nothing but this mirror.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mirror_only: bool,
 }
 
 impl Default for Download {
@@ -65,6 +73,8 @@ impl Default for Download {
             timeout_secs: 60,
             retries: 3,
             parallel: 4,
+            mirror: String::new(),
+            mirror_only: false,
         }
     }
 }
@@ -279,6 +289,20 @@ fn is_github(address: &str) -> bool {
     address == GITHUB
 }
 
+/// Whether files can be downloaded from there. On this machine, a mirror may do without https
+/// (the downloader has the same rule).
+fn is_address(text: &str) -> bool {
+    ["https://", "http://127.0.0.1:", "http://localhost:"]
+        .iter()
+        .any(|start| text.len() > start.len() && text.starts_with(start))
+        && !text.contains(char::is_whitespace)
+}
+
+/// Whether paths can be added to this address, which does not say who asks.
+fn is_plain(address: &str) -> bool {
+    !address.contains(['@', '?', '#'])
+}
+
 impl Default for HomebrewSettings {
     fn default() -> Self {
         HomebrewSettings {
@@ -328,7 +352,7 @@ impl Default for Config {
 
 impl Config {
     /// The settings and what they are for, in the order they are listed.
-    pub const KEYS: [(&'static str, &'static str); 21] = [
+    pub const KEYS: [(&'static str, &'static str); 23] = [
         (
             "download.timeout_secs",
             "seconds without data before a download is given up (1 to 3600)",
@@ -340,6 +364,14 @@ impl Config {
         (
             "download.parallel",
             "packages prepared at the same time (downloaded, extracted) when installing several (1 to 16)",
+        ),
+        (
+            "download.mirror",
+            "a mirror made by `ferro mirror` (an absolute directory, or an https address); empty: none",
+        ),
+        (
+            "download.mirror_only",
+            "ask nothing but this mirror: the network is not used (true or false)",
         ),
         (
             "cache.enabled",
@@ -466,6 +498,8 @@ impl Config {
             "download.timeout_secs" => self.download.timeout_secs.to_string(),
             "download.retries" => self.download.retries.to_string(),
             "download.parallel" => self.download.parallel.to_string(),
+            "download.mirror" => self.download.mirror.clone(),
+            "download.mirror_only" => self.download.mirror_only.to_string(),
             "cache.enabled" => self.cache.enabled.to_string(),
             "cache.max_size_mb" => self.cache.max_size_mb.to_string(),
             "build.enabled" => self.build.enabled.to_string(),
@@ -533,6 +567,22 @@ impl Config {
                     return Err(invalid(expected));
                 }
                 self.download.parallel = parallel;
+            }
+            "download.mirror" => {
+                let place = match value.trim_end_matches('/') {
+                    "" => value,
+                    place => place,
+                };
+                let directory = place.starts_with('/') && !place.contains(char::is_control);
+                if !place.is_empty() && !directory && !(is_address(place) && is_plain(place)) {
+                    return Err(invalid(
+                        "an absolute directory or an https address without login, or nothing for none",
+                    ));
+                }
+                self.download.mirror = place.to_owned();
+            }
+            "download.mirror_only" => {
+                self.download.mirror_only = value.parse().map_err(|_| invalid("true or false"))?;
             }
             "cache.enabled" => {
                 self.cache.enabled = value.parse().map_err(|_| invalid("true or false"))?;
@@ -621,14 +671,8 @@ impl Config {
             "homebrew.taps" if value == "off" => self.homebrew.taps = value.to_owned(),
             "homebrew.api" | "homebrew.bottles" | "homebrew.taps" | "security.advisories" => {
                 let address = value.trim_end_matches('/');
-                // On this machine, a mirror may do without https (the downloader has
-                // the same rule).
-                let accepted = ["https://", "http://127.0.0.1:", "http://localhost:"]
-                    .iter()
-                    .any(|start| address.len() > start.len() && address.starts_with(start));
-                // Paths are added to it, and nobody says who asks.
-                let plain = key != "homebrew.taps" || !address.contains(['@', '?', '#']);
-                if !accepted || !plain || address.contains(char::is_whitespace) {
+                let plain = key != "homebrew.taps" || is_plain(address);
+                if !is_address(address) || !plain {
                     return Err(invalid(match key {
                         "homebrew.taps" => "an https address, or off",
                         _ => "an https address",
@@ -695,6 +739,10 @@ mod tests {
         assert!(!text.contains("[registry]"), "{text}");
         assert!(!text.contains("advisories"), "{text}");
         assert!(!text.contains("taps"), "{text}");
+        assert!(!text.contains("mirror"), "{text}");
+        config.set("download.mirror", "/media/my disk/").unwrap();
+        assert_eq!(config.get("download.mirror").unwrap(), "/media/my disk");
+        config.set("download.mirror_only", "true").unwrap();
         config.set("homebrew.taps", "off").unwrap();
         config.set("registry.official", "embedded").unwrap();
         config.save(&path).unwrap();
@@ -722,6 +770,11 @@ mod tests {
             ("download.retries", "11"),
             ("download.parallel", "0"),
             ("download.parallel", "17"),
+            ("download.mirror", "mirror"),
+            ("download.mirror", "http://example.com"),
+            ("download.mirror", "https://me:secret@example.com"),
+            ("download.mirror", "https://example.com/?key=1"),
+            ("download.mirror_only", "yes"),
             ("cache.enabled", "yes"),
             ("cache.max_size_mb", "-1"),
             ("cache.max_size_mb", "1000001"),

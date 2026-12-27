@@ -174,13 +174,22 @@ fn told(path: &Path, kind: Option<&str>) -> Result<Format, BrewError> {
 /// The formula that has the program needed to open `archive`, when the machine has
 /// none; to install first.
 pub fn needs(context: &Context<'_>, archive: &Path, kind: Option<&str>) -> Option<&'static str> {
-    let tool = match told(archive, kind).ok()? {
+    let tool = opener(archive, kind)?;
+    program(context, tool).is_none().then_some(tool.formula)
+}
+
+/// The same for any machine, which may have none.
+pub fn may_need(archive: &Path, kind: Option<&str>) -> Option<&'static str> {
+    opener(archive, kind).map(|tool| tool.formula)
+}
+
+fn opener(archive: &Path, kind: Option<&str>) -> Option<Tool> {
+    match told(archive, kind).ok()? {
         Format::Other(tool)
         | Format::Tar(Packing::Other(tool))
-        | Format::Single(Packing::Other(tool)) => tool,
-        _ => return None,
-    };
-    program(context, tool).is_none().then_some(tool.formula)
+        | Format::Single(Packing::Other(tool)) => Some(tool),
+        _ => None,
+    }
 }
 
 fn program(context: &Context<'_>, tool: Tool) -> Option<PathBuf> {

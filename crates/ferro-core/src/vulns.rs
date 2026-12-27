@@ -478,7 +478,7 @@ impl Ferro {
         let place = self.brew_place()?;
         let index = self.brew_index()?;
         let today = crate::brew::today();
-        let system = Self::brew_system(&place, Some(&index), &today)?;
+        let system = self.brew_system(&place, Some(&index), &today)?;
         let planner = Planner::new(&index, &system)?;
         for package in brewed.into_iter().filter(|p| p.other_homebrew.is_none()) {
             let name = &package.name;

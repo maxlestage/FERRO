@@ -37,6 +37,8 @@ struct State {
     routes: HashMap<String, Route>,
     /// Every request, in order.
     requests: Vec<Request>,
+    /// Nobody is answered.
+    gone: bool,
 }
 
 /// A server that lives as long as the value.
@@ -69,6 +71,11 @@ impl TestServer {
     fn route(&self, path: &str, change: impl FnOnce(&mut Route)) {
         let mut state = self.state.lock().expect("state");
         change(state.routes.entry(path.to_owned()).or_default());
+    }
+
+    /// From now on nobody is answered, as when a server no longer exists.
+    pub fn leave(&self) {
+        self.state.lock().expect("state").gone = true;
     }
 
     /// Serves `body` at `path`; returns its address.
@@ -244,6 +251,9 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
             headers,
             body: sent.clone(),
         });
+        if state.gone {
+            return;
+        }
         match state.routes.get_mut(&path) {
             None => (None, false, None),
             Some(route) => {

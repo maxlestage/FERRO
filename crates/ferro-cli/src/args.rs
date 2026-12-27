@@ -247,6 +247,12 @@ pub enum Command {
         #[command(subcommand)]
         command: BundleCommand,
     },
+    /// Keep a copy of packages, to install them without the servers they come from
+    #[command(after_help = MIRROR_HELP)]
+    Mirror {
+        #[command(subcommand)]
+        command: MirrorCommand,
+    },
     /// The active version of a package, and the versions kept beside it
     #[command(arg_required_else_help = true)]
     Versions { package: String },
@@ -675,6 +681,62 @@ pub enum TapCommand {
     Info { name: String },
     /// Refresh the registries (the same as `ferro update`)
     Update { name: Option<String> },
+}
+
+const MIRROR_HELP: &str = "\
+A mirror is a directory of plain files, on a disk or on a static server of yours. A FERRO
+uses one once it is told where it is:
+
+  ferro config set download.mirror /media/disk/mirror      before the network
+  ferro config set download.mirror_only true               instead of the network";
+
+#[derive(Debug, Subcommand)]
+pub enum MirrorCommand {
+    /// Make a mirror in a new directory
+    #[command(arg_required_else_help = true)]
+    Create {
+        directory: std::path::PathBuf,
+        /// Packages (`ripgrep`, `homebrew/cmake`, `homebrew/cask/firefox`), with all they
+        /// need; without any, what is installed here
+        packages: Vec<String>,
+        /// For this system (`arm64_tahoe`, `x86_64_linux`), and not this one; can be repeated
+        #[arg(long, value_name = "SYSTEM")]
+        system: Vec<String>,
+        /// Show what would be downloaded, and write nothing there
+        #[arg(long)]
+        dry_run: bool,
+        /// Download without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Bring a mirror to the versions of today, or finish what was interrupted
+    #[command(arg_required_else_help = true)]
+    Update {
+        directory: std::path::PathBuf,
+        /// Packages to add to those it has
+        packages: Vec<String>,
+        /// A system to add to those it is for; can be repeated
+        #[arg(long, value_name = "SYSTEM")]
+        system: Vec<String>,
+        /// Also remove the files that nothing needs any more
+        #[arg(long)]
+        prune: bool,
+        /// Show what would be downloaded, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Download without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// What a mirror has, and what it lacks
+    #[command(arg_required_else_help = true)]
+    Show {
+        /// A directory, or an https address
+        mirror: String,
+    },
+    /// Read every file and signature of a mirror (exit code 1 when one is not good)
+    #[command(arg_required_else_help = true)]
+    Verify { directory: std::path::PathBuf },
 }
 
 #[derive(Debug, Subcommand)]

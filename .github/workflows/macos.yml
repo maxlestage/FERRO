@@ -31,7 +31,7 @@ jobs:
         os: [macos-latest, macos-15-intel]
         parts:
           - { name: packages, run: survey packages upgrade own }
-          - { name: applications, run: casks installers services retire }
+          - { name: applications, run: mirror casks installers services retire }
         include:
           - { os: macos-latest, name: Apple Silicon }
           - { os: macos-15-intel, name: Intel }

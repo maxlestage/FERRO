@@ -418,7 +418,25 @@ impl CaskEntry {
     /// macOS does (`fr-FR`). What it installs can differ: it is the one [`refusal`] is to
     /// judge.
     pub fn localised(&self, languages: &[String]) -> Result<CaskEntry, BrewError> {
-        let variation = languages
+        let variation = self.spoken(languages);
+        let mut localised = self.clone();
+        for (field, value) in variation.iter().flat_map(|v| &v.overrides) {
+            localised.set(field, value).map_err(|problem| {
+                BrewError::Index(format!("{}, in its language: {problem}", self.token))
+            })?;
+        }
+        localised.clean();
+        Ok(localised)
+    }
+
+    /// The language it has for these, best first; `None`: there is only one of it.
+    pub fn language(&self, languages: &[String]) -> Option<&str> {
+        let names = &self.spoken(languages)?.languages;
+        names.first().map(String::as_str)
+    }
+
+    fn spoken(&self, languages: &[String]) -> Option<&LanguageVariation> {
+        languages
             .iter()
             .filter_map(|language| Locale::parse(language))
             .find_map(|locale| {
@@ -430,15 +448,7 @@ impl CaskEntry {
                 };
                 group(|own, other| own == other).or_else(|| group(|own, other| own.includes(other)))
             })
-            .or_else(|| self.languages.iter().find(|variation| variation.default));
-        let mut localised = self.clone();
-        for (field, value) in variation.iter().flat_map(|v| &v.overrides) {
-            localised.set(field, value).map_err(|problem| {
-                BrewError::Index(format!("{}, in its language: {problem}", self.token))
-            })?;
-        }
-        localised.clean();
-        Ok(localised)
+            .or_else(|| self.languages.iter().find(|variation| variation.default))
     }
 
     /// Whether Homebrew no longer serves it, on `today` (`2026-12-23`).
