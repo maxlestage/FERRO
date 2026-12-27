@@ -1244,10 +1244,38 @@ fn a_pipe_in_the_place_of_a_lock_is_not_waited_for() {
     pipe(&lock);
     let mut ferro = Ferro::open(world.paths()).unwrap();
     not_a_file(ferro.alone().unwrap_err(), &lock);
-    // What leads to a device that never ends is no better.
-    std::fs::remove_file(&lock).unwrap();
-    std::os::unix::fs::symlink("/dev/zero", &lock).unwrap();
-    ferro.alone().unwrap_err();
+    // A link leads to a file, or is told of: a device never ends.
+    let elsewhere = world.dir.path().join("elsewhere");
+    for (to, why) in [
+        (
+            Path::new("/dev/zero"),
+            "it is a link to something else than a file",
+        ),
+        (&*elsewhere, "it is a link to nothing"),
+    ] {
+        std::fs::remove_file(&lock).unwrap();
+        std::os::unix::fs::symlink(to, &lock).unwrap();
+        let said = ferro.alone().unwrap_err().to_string();
+        assert!(
+            said.contains(why) || said.contains("(Permission denied"),
+            "{said}"
+        );
+    }
+    assert!(!elsewhere.exists());
+    std::fs::write(&elsewhere, "kept").unwrap();
+    ferro.alone().unwrap();
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept");
+    assert!(matches!(
+        Ferro::open(world.paths()).unwrap().alone(),
+        Err(Error::Busy)
+    ));
+    // It is that of somebody else, which only root can make.
+    drop(ferro);
+    let mut ferro = Ferro::open(world.paths()).unwrap();
+    if std::os::unix::fs::chown(&elsewhere, Some(52_000), None).is_ok() {
+        let said = ferro.alone().unwrap_err().to_string();
+        assert!(said.contains("a file of another user"), "{said}");
+    }
     std::fs::remove_file(&lock).unwrap();
     ferro.alone().unwrap();
     drop(ferro);

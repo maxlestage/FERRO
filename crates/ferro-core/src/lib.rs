@@ -493,7 +493,7 @@ impl Ferro {
             path: path.display().to_string(),
             source,
         };
-        let file = ferro_platform::open_ordinary(&path).map_err(io)?;
+        let file = ferro_platform::open_lock(&path).map_err(io)?;
         match file.try_lock() {
             Ok(()) => {
                 self.lock = Some(Alone(file));

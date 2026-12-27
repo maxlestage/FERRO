@@ -261,7 +261,8 @@ longer to be changed.
 
 Only one FERRO changes an installation at a time (`state/lock`); reading is always
 possible. What is not a file in the place of a lock (a pipe, a device) is refused, and named: it is not
-waited for.
+waited for. A link is followed when it leads to a file that is there and has the same owner (a home on
+a network, a lock on a disk of the machine), and refused otherwise.
 
 ## Storage
 

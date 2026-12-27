@@ -98,10 +98,51 @@ pub fn read_ordinary(path: &Path, most: u64) -> io::Result<Vec<u8>> {
 /// Opens for writing a file of this program, made when there is none, and empties nothing. A
 /// link is an error: what it leads to is not of this program. So is what is not a file.
 pub fn open_ordinary(path: &Path) -> io::Result<std::fs::File> {
+    let flags = rustix::fs::OFlags::NOFOLLOW;
+    open_file(path, true, flags).map_err(|error| match is_a_link(path) {
+        true => io::Error::new(io::ErrorKind::InvalidData, "it is a link"),
+        false => error,
+    })
+}
+
+/// The same for a lock, which may be a link to a file of the same user: where the home is on a
+/// network, it can be kept on a disk that has locks.
+pub fn open_lock(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    if !is_a_link(path) {
+        return open_ordinary(path);
+    }
+    let refused = |why: &str| {
+        let why = format!("it is a link{why}: remove it, or have it lead to a file of yours");
+        io::Error::new(io::ErrorKind::InvalidData, why)
+    };
+    let owner = std::fs::symlink_metadata(path)?.uid();
+    let file = open_file(path, false, rustix::fs::OFlags::empty()).map_err(|error| match error
+        .kind()
+    {
+        io::ErrorKind::NotFound => refused(" to nothing"),
+        io::ErrorKind::InvalidData => refused(" to something else than a file"),
+        _ => refused(&format!(" to what cannot be opened ({error})")),
+    })?;
+    match file.metadata()?.uid() == owner {
+        true => Ok(file),
+        false => Err(refused(" to a file of another user")),
+    }
+}
+
+fn is_a_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink())
+}
+
+fn open_file(path: &Path, create: bool, flags: rustix::fs::OFlags) -> io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+    let flags = flags | rustix::fs::OFlags::NONBLOCK;
     let mut options = std::fs::OpenOptions::new();
-    let options = options.read(true).write(true).create(true).truncate(false);
+    let options = options
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false);
     let file = options
         .custom_flags(flags.bits().cast_signed())
         .open(path)?;

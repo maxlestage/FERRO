@@ -308,7 +308,7 @@ fn hold(file: &Path) -> Result<File, Error> {
     if let Some(directory) = path.parent() {
         ferro_config::create_private(directory).map_err(io)?;
     }
-    let lock = ferro_platform::open_ordinary(&path).map_err(io)?;
+    let lock = ferro_platform::open_lock(&path).map_err(io)?;
     for _ in 0..100 {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),

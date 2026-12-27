@@ -553,7 +553,7 @@ pub fn lock(prefix: &Prefix) -> Result<Alone, BrewError> {
     let staging = prefix.staging();
     fs::create_dir_all(&staging).map_err(failed("create", &staging))?;
     let path = staging.join("lock");
-    let file = ferro_platform::open_ordinary(&path).map_err(failed("lock", &path))?;
+    let file = ferro_platform::open_lock(&path).map_err(failed("lock", &path))?;
     match file.try_lock() {
         Ok(()) => Ok(Alone(file)),
         Err(fs::TryLockError::WouldBlock) => Err(BrewError::Working),
