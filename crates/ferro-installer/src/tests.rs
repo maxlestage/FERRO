@@ -584,6 +584,13 @@ fn a_text_of_the_formula_is_added_to_the_package_and_replaces_nothing() {
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     formula.install.files.clear();
     add_files(&formula, &staging).unwrap();
+    // Nor is it a command, even through a link of the archive.
+    let readme = Entry::file("lib/README", "read me");
+    let link = Entry::symlink("bin/hidden", "../lib/NOTE");
+    let mut formula = with(&world, "5.0.0", "lib/NOTE", &[program(), readme, link]);
+    formula.install.bin.push("bin/hidden".to_owned());
+    let error = world.install(&formula, true).unwrap_err().to_string();
+    assert!(error.contains("a text cannot be one"), "{error}");
     // The one that was there still is.
     assert_eq!(
         world.db.installed("tool").unwrap().unwrap().version,

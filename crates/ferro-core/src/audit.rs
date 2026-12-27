@@ -32,16 +32,17 @@ pub struct Provenance {
     /// The build attestation of its artifact, verified at installation: who built
     /// it, where and from which commit.
     pub attestation: Option<ferro_attest::Attestation>,
+    /// The files its formula wrote: they are from none of that.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<ferro_model::AddedText>,
 }
 
 impl Provenance {
     pub fn of(package: &InstalledPackage) -> Provenance {
         // The formula kept at installation says where the project lives.
-        let repository = package
-            .formula
-            .as_deref()
-            .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            .and_then(|formula| formula.package.repository);
+        let formula = kept_formula(package);
+        let added = formula.as_ref().map(Formula::added_texts);
+        let repository = formula.and_then(|formula| formula.package.repository);
         Provenance {
             registry: package.registry.clone(),
             signed_by: package.signed_by.clone(),
@@ -50,6 +51,7 @@ impl Provenance {
             built: package.built,
             origin: ferro_model::origin(&package.source_url, repository.as_deref()),
             repository,
+            added: added.unwrap_or_default(),
             attestation: package
                 .attestation
                 .as_deref()
@@ -174,7 +176,14 @@ impl Ferro {
             })
             .map(|(_, formula)| formula.clone());
         let formula = match from_registry {
-            Some(formula) => formula,
+            // The texts it adds are those of the installation: that the registry has others now
+            // was said, and is no change of what is here.
+            Some(mut formula) => {
+                if let Some(kept) = kept_formula(package) {
+                    formula.install.files = kept.install.files;
+                }
+                formula
+            }
             None => {
                 let Some(kept) = kept_formula(package) else {
                     audit.notes.push(format!(
@@ -337,6 +346,22 @@ impl Ferro {
 
         // The provenance, against the trust given today.
         let registry = package.registry.as_str();
+        // What its formula wrote, against what the registry's writes now.
+        if withdrawn.is_none()
+            && let Some(paths) = self.other_texts(package)
+        {
+            let remedy = match self.put_back(package) {
+                Ok(what) => format!("`ferro install --force {what}` puts them in place"),
+                Err(why) => why,
+            };
+            warn(
+                &mut audit,
+                format!(
+                    "its registry `{registry}` has other texts than those installed ({}), for the same version: {remedy}",
+                    paths.join(", ")
+                ),
+            );
+        }
         if let Some(withdrawn) = &withdrawn {
             if withdrawn.withdrawal.severity == WithdrawalSeverity::Dangerous {
                 audit.status = Status::Failure;
@@ -439,6 +464,24 @@ impl Ferro {
             );
         }
         Ok(audit)
+    }
+
+    /// The files that the formula of its registry writes otherwise than the one a package was
+    /// installed with, or that only one of them writes. `None`: it has not this version, or
+    /// they are the same.
+    fn other_texts(&self, package: &InstalledPackage) -> Option<Vec<String>> {
+        let kept = kept_formula(package)?.install.files;
+        let mut formulas = self.registries.formulas();
+        let (_, now) = formulas.find(|(registry, formula)| {
+            *registry == package.registry
+                && formula.package.name == package.name
+                && formula.package.version == package.version
+        })?;
+        let now = &now.install.files;
+        let paths = kept.iter().filter(|file| !now.contains(file));
+        let paths = paths.chain(now.iter().filter(|file| !kept.contains(file)));
+        let paths: std::collections::BTreeSet<String> = paths.map(|f| f.path.clone()).collect();
+        (!paths.is_empty()).then(|| paths.into_iter().collect())
     }
 
     /// The registry `name`, when it is signed and verified.

@@ -353,15 +353,32 @@ const LARGEST_TEXT: usize = 16 * 1024;
 
 /// What is wrong with the `[[install.file]]` of a formula.
 fn file_problems(formula: &Formula, problem: &mut impl FnMut(String)) {
+    // As one name on a disk that ignores case.
+    let place = |path: &str| {
+        let parts = Path::new(path).components();
+        parts
+            .collect::<std::path::PathBuf>()
+            .display()
+            .to_string()
+            .to_lowercase()
+    };
+    let commands: HashSet<String> = formula.install.bin.iter().map(|bin| place(bin)).collect();
     let mut seen = HashSet::new();
     for file in &formula.install.files {
         let path = &file.path;
-        if !is_inside(path) || path.chars().any(char::is_control) {
+        // Written in one way only, as it is shown and compared.
+        let normal = path.split('/').all(|part| !part.is_empty() && part != ".");
+        let plain = ferro_security::printable(path, 1024) == *path;
+        if !is_inside(path) || !normal || !plain {
             problem(format!(
-                "install.file: `{}` must be a path inside the package (no `..`, not absolute)",
+                "install.file: `{}` must be a path inside the package, written plainly (no `..`, `.` nor `//`, not absolute)",
                 path.escape_debug()
             ));
-        } else if formula.install.bin.contains(path) || !seen.insert(path) {
+        } else if commands.contains(&place(path)) {
+            problem(format!(
+                "install.file: `{path}` is a command of the package: a text cannot be one"
+            ));
+        } else if !seen.insert(place(path)) {
             problem(format!("install.file: `{path}` is there twice"));
         }
         if file.text.is_empty() || file.text.len() > LARGEST_TEXT {
@@ -702,7 +719,7 @@ commands = ["rg --version"]
     #[test]
     fn a_formula_can_add_small_texts() {
         let file = |path: &str, text: &str| {
-            let added = format!("[[install.file]]\npath = {path:?}\ntext = {text:?}\n\n[test]");
+            let added = format!("[[install.file]]\npath = \"{path}\"\ntext = {text:?}\n\n[test]");
             formula(|t| *t = t.replace("[test]", &added))
         };
         let read = file("lib/python3.15/EXTERNALLY-MANAGED", "[x]\nError=y\n").unwrap();
@@ -716,13 +733,34 @@ commands = ["rg --version"]
             ("/etc/x", "x", "inside the package"),
             ("", "x", "inside the package"),
             ("lib/x/", "x", "inside the package"),
-            ("rg", "x", "there twice"),
+            ("lib//x", "x", "written plainly"),
+            ("./x", "x", "written plainly"),
+            ("lib/./x", "x", "written plainly"),
+            ("lib/a\u{202e}b", "x", "written plainly"),
+            ("rg", "x", "a text cannot be one"),
+            // The same file where the disk ignores case.
+            ("RG", "x", "a text cannot be one"),
             ("x", "", "between 1 and"),
             ("x", large.as_str(), "between 1 and"),
         ] {
             let error = file(path, text).unwrap_err().to_string();
             assert!(error.contains(expected), "{path}: {error}");
         }
+        // However the command is written.
+        let hidden = formula(|t| {
+            let added = "[[install.file]]\npath = \"bin/rg\"\ntext = \"x\"\n\n[test]";
+            *t = t
+                .replace("[test]", added)
+                .replace("bin = [\"rg\"]", "bin = [\"bin/./rg\"]");
+            assert!(t.contains("bin/./rg"));
+        });
+        let error = hidden.unwrap_err().to_string();
+        assert!(error.contains("a text cannot be one"), "{error}");
+        let twice = formula(|t| {
+            let of = |path: &str| format!("[[install.file]]\npath = \"{path}\"\ntext = \"x\"\n\n");
+            *t = t.replace("[test]", &format!("{}{}[test]", of("lib/x"), of("lib/X")));
+        });
+        assert!(twice.unwrap_err().to_string().contains("there twice"));
     }
 
     #[test]

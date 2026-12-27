@@ -138,7 +138,7 @@ pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
 pub use takeover::{BrewService, BrewStatus, BrewWhy, ServiceAction, Setup};
 pub use taps::{
-    SignatureStatus, TapInfo, TapProjects, TapUpdate, cosign_delegation, cosign_registry,
+    SignatureStatus, TapAdds, TapInfo, TapProjects, TapUpdate, cosign_delegation, cosign_registry,
     cosign_rotation, delegate_registry, generate_key, public_key, rotate_registry, sign_delegation,
     sign_registry,
 };

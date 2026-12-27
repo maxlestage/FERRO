@@ -538,3 +538,31 @@ fn a_dry_run_of_a_bundle_refuses_what_the_command_would() {
         "{said}"
     );
 }
+
+#[test]
+fn what_a_formula_writes_itself_is_said_wherever_it_is_shown() {
+    let world = World::new();
+    let file = world.publish("tool", &["tool"]);
+    let formula = std::fs::read_to_string(&file).unwrap();
+    let added = "[[install.file]]\npath = \"bin/NOTE\"\ntext = \"for you\"\n\n[test]";
+    std::fs::write(&file, formula.replace("[test]", added)).unwrap();
+    // Away from this home, to be added to it.
+    let mine = world.dir.path().join("mine");
+    std::fs::rename(world.registry(), &mine).unwrap();
+    let said = "`bin/NOTE` (7 bytes), written by";
+    let shown = |args: &[&str]| {
+        let (code, out, told) = world.ferro(args);
+        let all = format!("{out}{told}");
+        assert!(code == 0 && all.contains(said), "{args:?}: {all}");
+    };
+    shown(&["formula", "check", path(&mine)]);
+    shown(&["tap", "add", "mine", path(&mine)]);
+    shown(&["tap", "info", "mine"]);
+    shown(&["info", "tool"]);
+    shown(&["install", "--explain", "tool"]);
+    shown(&["install", "--dry-run", "tool"]);
+    shown(&["install", "tool"]);
+    let (code, audit, _) = world.ferro(&["audit"]);
+    let said = "written by its formula: `bin/NOTE` (7 bytes)";
+    assert!(code == 0 && audit.contains(said), "{audit}");
+}

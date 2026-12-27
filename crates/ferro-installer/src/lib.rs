@@ -498,7 +498,7 @@ impl<'a> Installer<'a> {
         };
 
         // 3. Validated: every declared command is there, inside the package.
-        check_commands(name, &bin_paths, &staging)?;
+        check_commands(name, &bin_paths, &formula.install.files, &staging)?;
 
         // What each file holds, for `ferro audit`: taken before the package moves into
         // place, once nothing changes it any more.
@@ -1278,9 +1278,14 @@ enum Placement<'a> {
     Beside,
 }
 
-/// Checks that every declared command is there, inside the package, and makes it
-/// executable.
-fn check_commands(name: &str, bins: &[String], package: &Path) -> Result<(), InstallError> {
+/// Checks that every declared command is there, inside the package, that it is not a text that
+/// the formula adds, and makes it executable.
+fn check_commands(
+    name: &str,
+    bins: &[String],
+    texts: &[ferro_model::TextFile],
+    package: &Path,
+) -> Result<(), InstallError> {
     let root = package
         .canonicalize()
         .map_err(|e| io_error("open", package, e))?;
@@ -1293,9 +1298,26 @@ fn check_commands(name: &str, bins: &[String], package: &Path) -> Result<(), Ins
         if !path.starts_with(&root) || !path.is_file() {
             return Err(missing());
         }
+        // Through a link of the archive too, or in other letters where the disk ignores case.
+        let same = |text: &&ferro_model::TextFile| same_file(&package.join(&text.path), &path);
+        if let Some(text) = texts.iter().find(same) {
+            return Err(InstallError::Formula {
+                name: name.to_owned(),
+                problem: format!(
+                    "install.file: `{}` would be its command `{bin}`: a text cannot be one",
+                    text.path
+                ),
+            });
+        }
         ferro_platform::make_executable(&path).map_err(|e| io_error("mark", &path, e))?;
     }
     Ok(())
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let of = |path: &Path| fs::metadata(path).map(|file| (file.dev(), file.ino()));
+    matches!((of(a), of(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// What a package was installed from, for the history.

@@ -9,8 +9,9 @@ mod record;
 mod retired;
 
 pub use formula::{
-    ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, Origin,
-    PackageMeta, PlatformSupport, Service, Source, SourceKind, Test, TextFile, origin,
+    AddedText, ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install,
+    Origin, PackageMeta, PlatformSupport, Service, Source, SourceKind, Test, TextFile, listed,
+    origin,
 };
 pub use name::{
     Dependency, NameError, PackageName, PackageSpec, VersionSpec, parse_version, written_version,

@@ -2382,6 +2382,110 @@ fn a_policy_can_require_artifacts_from_the_declared_repository() {
     assert!(!audit.provenance.origin.is_declared());
 }
 
+/// The formula of `tool` 1.0.0, from the repository it declares as far as addresses say, with
+/// this text of its own.
+fn with_a_text(world: &World, text: &str) -> String {
+    let archive = ferro_testkit::tool_archive("tool", "1.0.0");
+    let url = world.server.serve("/tool.tar.gz", archive.clone());
+    let digest = ferro_testkit::sha256(&archive);
+    let formula = ferro_testkit::tool_formula("tool", "1.0.0", &url, &digest, &[]);
+    format!("{formula}\n[[install.file]]\npath = \"bin/NOTE\"\ntext = \"{text}\"\n")
+}
+
+#[test]
+fn what_a_formula_writes_itself_is_shown_and_is_not_of_the_declared_repository() {
+    let world = World::new();
+    let place = world.dir.path().join("mine/formulas/tool");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("tool.toml"), with_a_text(&world, "for you")).unwrap();
+    let mut ferro = world.ferro();
+    let mine = world.dir.path().join("mine");
+    let added = ferro.tap_add("mine", mine.to_str().unwrap(), None).unwrap();
+    assert_eq!(added.adds.len(), 1);
+    assert_eq!(added.adds[0].package, "tool");
+    let shown = "`bin/NOTE` (7 bytes)";
+    assert_eq!(ferro_model::listed(&added.adds[0].texts), shown);
+
+    let options = InstallOptions::default();
+    let plan = ferro.plan_install(&targets(&["tool"]), options).unwrap();
+    let explained = ferro.explain_plan(&plan);
+    let actions = &explained.steps[0].actions;
+    let said = |action: &String| action.contains("not by its vendor") && action.contains(shown);
+    assert!(actions.iter().any(said), "{actions:?}");
+
+    // Whatever its archive comes from, that file does not come from there.
+    ferro.tap_policy("mine", None, None, Some(true)).unwrap();
+    let refused = ferro.plan_install(&targets(&["tool"]), options);
+    let refused = refused.unwrap_err().to_string();
+    assert!(
+        refused.contains("its formula itself writes") && refused.contains(shown),
+        "{refused}"
+    );
+    ferro.tap_policy("mine", None, None, Some(false)).unwrap();
+    install(&mut ferro, &["tool"], options).unwrap();
+    let audit = ferro.audit(&[]).unwrap().remove(0);
+    assert_eq!(audit.status, Status::Ok);
+    assert_eq!(ferro_model::listed(&audit.provenance.added), shown);
+}
+
+#[test]
+fn a_text_that_changes_in_the_registry_is_no_change_of_the_package() {
+    let world = World::new();
+    let place = world.paths().registries().join("test/formulas/tool");
+    std::fs::create_dir_all(&place).unwrap();
+    let file = place.join("tool.toml");
+    std::fs::write(&file, with_a_text(&world, "for you")).unwrap();
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    drop(ferro);
+    std::fs::write(&file, with_a_text(&world, "for all of you")).unwrap();
+    let mut ferro = world.ferro();
+    for deep in [false, true] {
+        let report = ferro.verify(&[], deep, &mut Silent).unwrap();
+        let check = &report.packages[0];
+        assert_eq!(
+            (check.verdict, check.issues.len()),
+            ("attention", 0),
+            "{check:?}"
+        );
+        let others = "`test` has other texts than those installed (bin/NOTE), for the same version: `ferro install --force tool` puts them in place";
+        assert!(
+            check.notes.iter().any(|note| note.contains(others)),
+            "{check:?}"
+        );
+        assert!(!check.notes.iter().any(|note| note.contains("database")));
+    }
+
+    // Changed here, and in what FERRO recorded too: only the artifact tells.
+    let changed = world.paths().package_dir("tool", "1.0.0").join("bin/tool");
+    let was = ferro_security::hash_file(&changed).unwrap().to_string();
+    std::fs::write(&changed, "#!/bin/sh\n").unwrap();
+    let now = ferro_security::hash_file(&changed).unwrap().to_string();
+    let mut package = ferro.installed("tool").unwrap().unwrap();
+    package.files = ferro.db.files("tool").unwrap();
+    for file in package
+        .files
+        .iter_mut()
+        .filter(|file| file.path == "bin/tool")
+    {
+        file.digest.clone_from(&now);
+    }
+    ferro.db.record_installed(&package).unwrap();
+    let report = ferro.verify(&[], true, &mut Silent).unwrap();
+    let issue = &report.packages[0].issues[0];
+    assert_eq!(
+        (issue.expected.as_ref(), issue.actual.as_ref()),
+        (Some(&was), Some(&now))
+    );
+
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut ferro, &["tool"], force).unwrap();
+    assert_eq!(ferro.audit(&[]).unwrap()[0].status, Status::Ok);
+}
+
 #[test]
 fn delegated_packages_are_trusted_through_the_root_keys() {
     let world = World::new();

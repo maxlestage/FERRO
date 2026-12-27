@@ -107,6 +107,9 @@ fn passed(check: &FormulaCheck, brief: bool, options: &CheckOptions, out: &Outpu
                 out.line(&format!("    note: {url} comes from {origin}"));
             }
         }
+        for text in &check.adds {
+            out.line(&format!("    adds {text}, written by its formula"));
+        }
         if check.unchanged {
             out.line("    the other registry has the same: neither downloaded nor run");
         } else if options.deep && !check.artifacts.is_empty() {
@@ -121,6 +124,13 @@ fn passed(check: &FormulaCheck, brief: bool, options: &CheckOptions, out: &Outpu
                 plural(count, "artifact")
             ));
         }
+    }
+    if brief && !check.adds.is_empty() {
+        let texts = ferro_model::listed(&check.adds);
+        out.line(&format!(
+            "{}: adds {texts}, written by its formula",
+            title(check)
+        ));
     }
     if brief && check.tests.is_some() {
         out.passed(&title(check));
