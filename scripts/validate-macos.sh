@@ -150,6 +150,16 @@ older() {
     rm -r "$tap"
 }
 
+# What Homebrew knows of these packages: the version in use, asked for or not, pinned.
+state() {
+    local name
+    for name in "$@"; do
+        echo "$name $(readlink "$prefix/opt/$name") $(readlink "$prefix/bin/$name")"
+    done
+    brew leaves --installed-on-request | sort
+    brew list --pinned
+}
+
 upgrade() {
     part "Upgrades"
     local name some past="tree jq ripgrep"
@@ -180,6 +190,8 @@ upgrade() {
     fi
     check "there is something to upgrade" test -n "$some"
     [ -n "$some" ] || return
+    check "a snapshot before" "$ferro" snapshot create before
+    state $some > "$work/state"
     check "upgrade $(echo $some)" "$ferro" brew upgrade $some
     for name in $some; do
         check "$name: linkage" brew linkage --test "$name"
@@ -187,6 +199,28 @@ upgrade() {
         check "$name: up to date for Homebrew" not grep -qx "$name" <(brew outdated --formula --quiet)
     done
     check "nothing is missing" brew missing
+    state $some > "$work/upgraded"
+    check "coming back" "$ferro" rollback --yes
+    state $some > "$work/back"
+    check "all is as before for Homebrew" diff "$work/state" "$work/back"
+    for name in $some; do check "$name: linkage again" brew linkage --test "$name"; done
+    check "nothing is missing once back" brew missing
+    check "Homebrew's cleanup leaves what is in use" brew cleanup --dry-run $some
+    sed 's/^/        /' "$work/out" | head -n 6
+    check "coming back again: upgraded" "$ferro" brew upgrade $some
+    state $some > "$work/back"
+    check "all is as upgraded for Homebrew" diff "$work/upgraded" "$work/back"
+    check "and as in the snapshot" "$ferro" snapshot restore before --yes
+    state $some > "$work/back"
+    check "all is as in the snapshot for Homebrew" diff "$work/state" "$work/back"
+    check "upgraded for good" "$ferro" brew upgrade $some
+    # Nothing of it stays in the prefix: it comes from its kept entry and the cache.
+    check "a snapshot after" "$ferro" snapshot create after
+    check "Homebrew removes all of tree" brew uninstall --force --ignore-dependencies tree
+    check "the snapshot has it back" "$ferro" snapshot restore after --yes
+    check "Homebrew sees it" brew list --versions tree
+    check "it runs" "$prefix/bin/tree" --version
+    check "nothing is missing after all this" brew missing
     # All of it at once, prepared and not done: what cannot come does not stop the rest.
     check "a general upgrade is possible" "$ferro" brew upgrade --dry-run
     tail -n 6 "$work/out" | cut -c 1-160 | sed 's/^/        /'
