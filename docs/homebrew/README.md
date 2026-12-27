@@ -136,7 +136,10 @@ when something is missing), `dump` and `list`; `--file`, `--global`, `--no-upgra
 FERRO reads the files that are lists, conditions on the system included. It refuses,
 with the line, a file that is a program. A command the file wants run (`postinstall:`)
 is shown first and run only if you accept it, or with `--yes`; with `--json`, it is shown on
-standard error as `{"command": "…"}`.
+standard error as `{"command": "…"}`. All that is to be accepted is asked before anything is
+installed: the program of a vendor, for each application that has one, then these commands. An
+application that is refused is left out, its command with it, and the rest is installed: it is
+then told with what is left to you, and the exit code is 1.
 
 ### What FERRO never does
 

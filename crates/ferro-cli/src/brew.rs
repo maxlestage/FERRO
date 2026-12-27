@@ -593,6 +593,8 @@ pub struct Agreed {
     pub vendors: Vec<String>,
     /// The applications stay as they are: it was not accepted.
     pub declined: bool,
+    /// The same for these alone: the applications of a Brewfile are asked about one by one.
+    pub refused: Vec<String>,
 }
 
 /// Has accepted, before anything is done, all that has to be: of `packages`, and of the
@@ -1977,6 +1979,22 @@ fn bundle(
             ExitCode::FAILURE
         });
     }
+    // All that is to be accepted, before anything changes: the plan takes away the links of
+    // the packages that an entry says are in the way.
+    let mut agreed = cask::agree_bundle(ferro, &needs, options.yes, out)?;
+    let run: Vec<bool> = needs
+        .commands
+        .iter()
+        .map(|(line, package, command)| {
+            options.yes
+                || out.can_ask() && !agreed.refused.contains(package) && {
+                    out.line(&format!(
+                        "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
+                    ));
+                    out.ask("Run it?")
+                }
+        })
+        .collect();
     let plan = ferro.brew_bundle_plan(&file, &needs)?;
     show_plan(ferro, &plan, false, out)?;
     out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
@@ -1988,7 +2006,7 @@ fn bundle(
         show_done(&done, Mode::Install, NOTHING_NEWER, out);
     }
     out.go_on()?;
-    let casks = cask::bundle(ferro, &needs, options.yes, out)?;
+    let casks = cask::bundle(ferro, &needs, options.yes, &mut agreed, out)?;
     out.go_on()?;
     out.last(Vec::new());
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
@@ -1997,12 +2015,16 @@ fn bundle(
         out.note(&format!("  {line}"));
     }
     let mut left = needs.gaps;
-    left.retain(|gap| !gap.possible);
-    for (line, package, command) in &needs.commands {
-        out.line(&format!(
-            "Line {line} asks to run, for {package}:\n\n  {command}\n"
-        ));
-        if !options.yes && !out.ask("Run it?") {
+    left.retain(|gap| {
+        !gap.possible
+            || agreed
+                .refused
+                .iter()
+                .any(|name| gap.what.starts_with(&format!("{name} ")))
+    });
+    for ((line, package, command), run) in needs.commands.iter().zip(run) {
+        out.line(&format!("For {package}: {command}"));
+        if !run || agreed.refused.contains(package) {
             out.line("It was not run.");
             left.push(BundleGap {
                 line: *line,

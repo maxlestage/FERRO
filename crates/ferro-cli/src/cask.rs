@@ -192,22 +192,75 @@ fn installs(plan: &CaskPlan) -> Vec<String> {
     names
 }
 
-/// Installs the applications of a Brewfile.
-pub fn bundle(
-    ferro: &mut Ferro,
+/// What installing the applications of a Brewfile comes to, each with its places.
+fn planned_bundle(
+    ferro: &Ferro,
     needs: &BundleNeeds,
     yes: bool,
-    out: &mut Output,
-) -> Result<Vec<CaskDone>, Error> {
+    out: &Output,
+) -> Result<Vec<(CaskPlan, CaskOptions)>, Error> {
     let consent = yes || out.can_ask();
     let options = CaskOptions {
         administrator: consent,
         vendor_programs: consent,
         ..CaskOptions::default()
     };
+    let plans = ferro.brew_bundle_casks(needs, &options);
+    plans.map_err(|error| how(error, consent))
+}
+
+/// Has accepted, before anything of a Brewfile is installed, each of its applications that a
+/// program of its vendor installs. One that is not is left out.
+pub fn agree_bundle(
+    ferro: &Ferro,
+    needs: &BundleNeeds,
+    yes: bool,
+    out: &Output,
+) -> Result<Agreed, Error> {
+    let mut agreed = Agreed::default();
+    let plans = planned_bundle(ferro, needs, yes, out)?;
+    for ((name, _), (plan, _)) in needs.casks.iter().zip(&plans) {
+        // Another one can need the same.
+        if yes || vendors(plan).is_empty() || agreed.of(name, plan).is_some() {
+            continue;
+        }
+        show_plan(ferro, plan, false, out)?;
+        match accepts(plan, out) {
+            true => agreed
+                .vendors
+                .extend(vendors(plan).into_iter().map(str::to_owned)),
+            false => agreed.refused.push(name.clone()),
+        }
+    }
+    Ok(agreed)
+}
+
+impl Agreed {
+    /// Whether what `plan` does for the application `name` was accepted; `None`: nobody was
+    /// asked about all of it.
+    fn of(&self, name: &String, plan: &CaskPlan) -> Option<bool> {
+        if self.refused.contains(name) {
+            return Some(false);
+        }
+        let vendors = vendors(plan);
+        let all = vendors
+            .iter()
+            .all(|name| self.vendors.iter().any(|it| it == name));
+        (all && !vendors.is_empty()).then_some(true)
+    }
+}
+
+/// Installs the applications of a Brewfile.
+pub fn bundle(
+    ferro: &mut Ferro,
+    needs: &BundleNeeds,
+    yes: bool,
+    agreed: &mut Agreed,
+    out: &mut Output,
+) -> Result<Vec<CaskDone>, Error> {
     let mut done = Vec::new();
-    let plans = ferro.brew_bundle_casks(needs, &options)?;
-    for (at, (plan, options)) in plans.iter().enumerate() {
+    let plans = planned_bundle(ferro, needs, yes, out)?;
+    for (at, ((name, _), (plan, options))) in needs.casks.iter().zip(&plans).enumerate() {
         let after = |at: usize| {
             plans[at..]
                 .iter()
@@ -217,9 +270,14 @@ pub fn bundle(
         out.then(after(at));
         out.go_on()?;
         out.then(after(at + 1));
-        show_plan(ferro, plan, false, out)?;
-        if !yes && !accepts(plan, out) {
-            out.line("It was not installed.");
+        // Shown when it was asked about.
+        let answered = agreed.of(name, plan);
+        if answered.is_none() {
+            show_plan(ferro, plan, false, out)?;
+        }
+        if !yes && !answered.unwrap_or_else(|| accepts(plan, out)) {
+            out.line(&format!("{name} was not installed."));
+            agreed.refused.push(name.clone());
             continue;
         }
         let installed =
