@@ -39,7 +39,7 @@ use args::{
     KeyCommand, PolicyCommand, ProfileCommand, QuarantineCommand, SelfCommand, ServicesCommand,
     SnapshotCommand, SnapshotFormat, TapCommand,
 };
-use output::Output;
+use output::{Output, Whose};
 
 /// Does what these arguments ask, the name of the program first. `machine_policy`: the policy
 /// that holds for the whole machine.
@@ -2047,7 +2047,7 @@ fn sync_bundle(
     if out.json {
         out.json(&synced);
     } else {
-        out.synced(&synced);
+        out.synced(&synced, Whose::Bundle);
     }
     Ok(())
 }
@@ -2254,7 +2254,7 @@ fn snapshot(
                 }
                 out.json(&said);
             } else {
-                out.synced(&restored.synced);
+                out.synced(&restored.synced, went.of_snapshot(stays.is_some()));
                 for service in &restored.services_started {
                     out.done(service, "service started again");
                 }

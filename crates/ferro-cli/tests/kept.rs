@@ -384,6 +384,26 @@ fn a_snapshot_is_restored_whole_or_says_what_is_not() {
     }
 }
 
+/// What is said at the end holds for the packages of Homebrew too.
+#[test]
+fn what_does_not_come_back_is_not_said_to_match() {
+    let Some(world) = World::new() else { return };
+    world.ok("snapshot create before");
+    let same = world.ok("snapshot restore before --yes");
+    let end = "Nothing to install: the environment already matches the snapshot.";
+    assert!(same.contains(end), "{same}");
+    world.ok("brew uninstall server");
+    // As when Homebrew itself had installed it.
+    let kept = world.home().join("homebrew/entries/formula/server");
+    std::fs::remove_dir_all(kept).unwrap();
+    world.publish(2, &["2"]);
+    let (good, out, err) = world.ferro("snapshot restore before --yes");
+    assert!(!good && err.contains("nothing is kept of 1"), "{err}");
+    let end = "Nothing to install: but for what stays or does not come back, \
+               the environment matches the snapshot.";
+    assert!(out.contains(end), "{out}");
+}
+
 #[test]
 fn a_service_is_started_again_once_it_is_accepted() {
     let Some(world) = World::new() else { return };

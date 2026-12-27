@@ -131,6 +131,17 @@ fn received(downloads: &[(String, u64, Option<u64>)], width: usize) -> String {
     line
 }
 
+/// What the environment is made to be.
+#[derive(Clone, Copy)]
+pub enum Whose {
+    Bundle,
+    /// `changed`: some packages of Homebrew did; `left`: not all of them are as it says.
+    Snapshot {
+        changed: bool,
+        left: bool,
+    },
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub quiet: bool,
@@ -1023,13 +1034,17 @@ impl Output {
         }
     }
 
-    /// What `ferro bundle import` or `sync` did.
-    pub fn synced(&self, synced: &ferro_core::Synced) {
+    /// What `ferro bundle import` or `sync` did, or `ferro snapshot restore`.
+    pub fn synced(&self, synced: &ferro_core::Synced, whose: Whose) {
+        let what = match whose {
+            Whose::Bundle => "bundle",
+            Whose::Snapshot { .. } => "snapshot",
+        };
         for package in &synced.installed {
             self.done(package, "installed");
         }
         for name in &synced.removed {
-            self.done(name, "removed (not in the bundle)");
+            self.done(name, &format!("removed (not in the {what})"));
         }
         for name in &synced.pinned {
             self.done(name, "pinned");
@@ -1037,18 +1052,33 @@ impl Output {
         for name in &synced.unpinned {
             self.done(name, "unpinned");
         }
-        self.line(&self.paint(
-            BOLD,
-            &if synced.installed.is_empty() && synced.removed.is_empty() {
-                "Nothing to install: the environment already matches the bundle.".to_owned()
-            } else {
-                format!(
-                    "{} package(s) installed, {} removed: the environment matches the bundle.",
-                    synced.installed.len(),
-                    synced.removed.len()
-                )
-            },
-        ));
+        let (changed, left) = match whose {
+            Whose::Bundle => (false, false),
+            Whose::Snapshot { changed, left } => (changed, left),
+        };
+        let nothing = synced.installed.is_empty() && synced.removed.is_empty();
+        let did = match nothing {
+            true if changed => String::new(),
+            true => "Nothing to install: ".to_owned(),
+            false => format!(
+                "{} package(s) installed, {} removed: ",
+                synced.installed.len(),
+                synced.removed.len()
+            ),
+        };
+        let already = match nothing && !changed && !left {
+            true => "already ",
+            false => "",
+        };
+        let mut line = match left {
+            true => format!("{did}but for what stays or does not come back, "),
+            false => did,
+        };
+        line.push_str(&format!("the environment {already}matches the {what}."));
+        if let Some(first) = line.get(..1).map(str::to_uppercase) {
+            line.replace_range(..1, &first);
+        }
+        self.line(&self.paint(BOLD, &line));
     }
 
     /// The trust policy of a registry.

@@ -9,7 +9,7 @@ use ferro_core::{
 use ferro_model::TransactionRecord;
 use serde_json::{Value, json};
 
-use crate::output::Output;
+use crate::output::{Output, Whose};
 
 /// What `ferro rollback` is asked for.
 pub struct Undo<'a> {
@@ -140,6 +140,22 @@ impl Went {
                 ExitCode::SUCCESS
             }
             _ => ExitCode::FAILURE,
+        }
+    }
+
+    /// The same for what `ferro snapshot restore` says at the end. `stays`: none of
+    /// Homebrew's was looked at.
+    pub fn of_snapshot(&self, stays: bool) -> Whose {
+        let (changed, left) = match self {
+            Went::Done(back, done) => (
+                !done.done.is_empty(),
+                !back.left.is_empty() || !done.left.is_empty(),
+            ),
+            _ => (false, false),
+        };
+        Whose::Snapshot {
+            changed,
+            left: left || stays,
         }
     }
 }
