@@ -385,6 +385,36 @@ fn the_file_of_a_formula_is_not_installed_from_here() {
     assert!(world.installed().is_empty());
 }
 
+/// Some programs give pipes that do not wait: what they ask later is read all the same, and
+/// what they do not read yet is kept.
+#[test]
+fn pipes_that_do_not_wait_are_waited_for() {
+    use rustix::fs::{OFlags, fcntl_setfl};
+    let world = World::new();
+    let (input, mut asks) = std::io::pipe().unwrap();
+    let (told, output) = std::io::pipe().unwrap();
+    fcntl_setfl(&input, OFlags::NONBLOCK).unwrap();
+    fcntl_setfl(&output, OFlags::NONBLOCK).unwrap();
+    let mut command = world.command(&["session"]);
+    let mut session = command.stdin(input).stdout(output).spawn().unwrap();
+    // The ends that it was given are its own now.
+    drop(command);
+    let mut told = BufReader::new(told);
+    let mut line = String::new();
+    asks.write_all(b"\"hello\"\n").unwrap();
+    told.read_line(&mut line).unwrap();
+    assert!(line.contains("\"hello\""), "{line}");
+    // It had nothing more to read, and now has more to say than a pipe holds.
+    let many = 5_000;
+    asks.write_all("?\n".repeat(many).as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    asks.write_all(b"\"hello\"\n").unwrap();
+    drop(asks);
+    let lines = told.lines().map(Result::unwrap).count();
+    assert_eq!(lines, many + 1);
+    assert!(session.wait().unwrap().success());
+}
+
 /// One that cannot be opened is no reason to say nothing.
 #[test]
 fn an_installation_that_cannot_be_opened_is_told_in_messages() {
@@ -749,7 +779,7 @@ fn a_session_and_the_rest() {
     };
     assert_eq!(built.unwrap()[0].name, "built");
     noise();
-    served.join().unwrap();
+    served.join().unwrap().unwrap();
 }
 
 /// What an engine warns of travels as a message, and so does the text of others: without what
