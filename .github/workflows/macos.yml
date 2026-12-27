@@ -2,7 +2,8 @@ name: macOS validation
 
 # FERRO on real Macs that have a real Homebrew: see scripts/validate-macos.sh. Apart from
 # the CI, which it would slow down: when what it tries changes, each week (Homebrew and
-# macOS change too), and by hand.
+# macOS change too), and by hand. On Apple silicon, with the last two macOS that GitHub has;
+# the CI alone still tries the Macs with an Intel processor.
 on:
   push:
     branches: [dev]
@@ -28,13 +29,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-latest, macos-15]
         parts:
-          - { name: packages, run: survey packages upgrade own last }
+          - { name: packages, run: survey packages upgrade own }
           - { name: applications, run: mirror casks installers services retire }
         include:
-          - { os: macos-latest, name: Apple Silicon }
-          - { os: macos-15-intel, name: Intel }
+          - { os: macos-latest, name: macOS 26 }
+          - { os: macos-15, name: macOS 15 }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
