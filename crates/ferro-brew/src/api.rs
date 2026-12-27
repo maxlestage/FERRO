@@ -116,7 +116,7 @@ pub struct BrewFormula {
     /// `clt_installed`: it needs Apple's Command Line Tools.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pour_only_if: Option<String>,
-    /// It has instructions in Ruby that FERRO cannot follow.
+    /// It is finished by instructions in Ruby, which FERRO cannot follow: it is refused.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ruby_post_install: bool,
 }

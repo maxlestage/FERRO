@@ -200,6 +200,12 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
         }
         _ => {}
     }
+    if formula.ruby_post_install {
+        // Put in place without them, it would look installed and not work.
+        return refused(
+            "Homebrew finishes it with instructions in Ruby, which FERRO does not run".to_owned(),
+        );
+    }
     Recipe::new(formula, system.prefix, system.tag).err()
 }
 
@@ -859,6 +865,33 @@ mod tests {
             machine.plan(&["nothing"], Mode::Install),
             Err(BrewError::Missing { .. })
         ));
+    }
+
+    #[test]
+    fn what_only_ruby_can_finish_is_refused_before_anything() {
+        let ruby = |name, needs| BrewFormula {
+            ruby_post_install: true,
+            ..formula(name, "2", needs)
+        };
+        let machine = Machine::new(vec![
+            ruby("data", &[]),
+            formula("tool", "2", &["data"]),
+            formula("library", "2", &["data"]),
+        ]);
+        let error = machine.plan(&["data"], Mode::Install).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("data cannot be installed") && error.contains("in Ruby"),
+            "{error}"
+        );
+        let error = machine.plan(&["tool"], Mode::Install).unwrap_err();
+        assert!(matches!(error, BrewError::Dependency { .. }), "{error}");
+        // The one that is here stays, with what needs its new version.
+        machine.has(&formula("data", "1", &[]), true);
+        machine.has(&formula("library", "1", &["data"]), true);
+        for name in ["data", "library"] {
+            assert!(machine.plan(&[name], Mode::Upgrade).is_err(), "{name}");
+        }
     }
 
     #[test]

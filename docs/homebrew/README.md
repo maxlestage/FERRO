@@ -176,7 +176,9 @@ back to it, `ferro brew cleanup` removes it.
   may lead only inside the prefix.
 - **The formulas are never executed.** What has to be done after an installation comes
   from the signed catalog as a list of simple steps, which FERRO carries out itself. A
-  step FERRO does not know is an error, never skipped in silence.
+  step FERRO does not know is an error, never skipped in silence. A package whose
+  instructions exist only in Ruby is refused before anything is downloaded; in Homebrew's
+  own catalog there is none left (27 December 2026: 0 of 8,804, 166 with steps).
 - **`ferro verify`** compares every file with what was put in place, and `--deep` with
   the archive Homebrew signed, prepared again. A package that Homebrew installed has no
   such record: FERRO says so.
