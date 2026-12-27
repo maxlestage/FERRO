@@ -7,9 +7,9 @@
 #
 # Parts: survey packages upgrade own last mirror casks installers services retire (default:
 # all). `last` is for Intel Macs, and does nothing on the others.
-# It installs and removes packages and applications, one with an administrator's
-# installer: for a machine made for tests, not for yours. It refuses to run elsewhere
-# than in CI unless VALIDATE_ANYWAY=1.
+# It installs and removes packages and applications, some as the administrator, who must
+# not be asked for a password: for a machine made for tests, not for yours. It refuses to
+# run elsewhere than in CI unless VALIDATE_ANYWAY=1.
 set -u
 
 [ "$(uname -s)" = Darwin ] || { echo "this is for macOS" >&2; exit 2; }
@@ -42,6 +42,18 @@ check() {
     fi
 }
 not() { ! "$@"; }
+# refused <text> <command...>: it fails, and says that text: not for another reason.
+refused() {
+    local why=$1
+    shift
+    if "$@" < /dev/null > "$work/refused" 2>&1; then
+        cat "$work/refused"
+        echo "it was not refused"
+        return 1
+    fi
+    cat "$work/refused"
+    grep -qF -e "$why" "$work/refused"
+}
 part() { echo; echo "== $1"; }
 # Builds a package twice: the same files, or differences FERRO explains in full. A build on
 # macOS holds its directory and an identifier of the linker, which sandbox-exec cannot hide.
@@ -311,7 +323,7 @@ casks() {
 
 installers() {
     part "An installer of a vendor, as the administrator"
-    check "without a yes, refused" not "$ferro" brew install --cask blackhole-2ch < /dev/null
+    check "without a yes, refused" refused "nobody can be asked" "$ferro" brew install --cask blackhole-2ch
     check "nothing was done" not test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
     check "install --yes" "$ferro" brew install --cask --yes blackhole-2ch
     check "it is there" test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
@@ -320,6 +332,88 @@ installers() {
     check "uninstall --yes" "$ferro" brew uninstall --cask --yes blackhole-2ch
     check "it is gone" not test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
     check "macOS no longer knows it" not pkgutil --pkg-info audio.existential.BlackHole2ch
+    $intel || finishers
+}
+
+# gone <name> <path...>: nothing of an application is left.
+gone() {
+    local name=$1 path
+    shift
+    for path in "$@" "$prefix/Caskroom/$name"; do
+        check "$name: ${path#"$prefix/"} is gone" not test -e "$path" -o -L "$path"
+    done
+    check "$name: Homebrew no longer lists it" not brew list --cask --versions "$name"
+}
+owner() { [ "$(stat -f %Su:%Sg "$2")" = "$1" ]; }
+
+# What a program of the vendor finishes, what changes the owner of files, and what goes in
+# /Library: the three that Homebrew does with nothing said.
+finishers() {
+    part "What a vendor finishes, and what is for all the users"
+    local app=/Applications/OrbStack.app jdk=/Library/Java/JavaVirtualMachines/graalvm-25.jdk
+    local driver=/Library/Audio/Plug-Ins/HAL/ProxyAudioDevice.driver sdk="$prefix/share/google-cloud-sdk"
+
+    check "orbstack: without a yes, refused" refused "nobody can be asked" "$ferro" brew install --cask orbstack
+    check "what would be run is told" grep -q "OrbStack.app/Contents/MacOS/bin/orbctl _internal" "$work/refused"
+    gone orbstack "$app"
+    check "orbstack: install --yes" "$ferro" brew install --cask --yes orbstack
+    application orbstack "$app"
+    check "orbstack: it starts" "$prefix/bin/orbctl" version
+    check "orbstack: its removal too, without a yes" \
+        refused "orbctl _internal brew-uninstall" "$ferro" brew uninstall --cask orbstack
+    check "orbstack: it is still there" test -d "$app"
+    check "orbstack: Homebrew removes it" brew uninstall --cask orbstack
+    gone orbstack "$app" "$prefix/bin/orbctl" "$prefix/bin/orb"
+
+    check "gcloud-cli: nothing is done before" not test -e "$HOME/.config/gcloud/virtenv"
+    check "gcloud-cli: install --yes" "$ferro" brew install --cask --yes gcloud-cli
+    check "gcloud-cli: Homebrew sees it" brew list --cask --versions gcloud-cli
+    check "gcloud-cli: it starts" "$prefix/bin/gcloud" version
+    check "gcloud-cli: its steps after that are done" test -d "$HOME/.config/gcloud/virtenv"
+    check "gcloud-cli: again over it" "$ferro" brew reinstall --cask --yes gcloud-cli
+    check "gcloud-cli: it still starts" "$prefix/bin/gcloud" version
+    check "gcloud-cli: uninstall --zap" "$ferro" brew uninstall --cask --zap --yes gcloud-cli
+    gone gcloud-cli "$prefix/bin/gcloud" "$prefix/bin/bq" "$sdk"
+
+    check "parsec: install --yes" "$ferro" brew install --cask --yes parsec
+    check "parsec: Homebrew sees it" brew list --cask --versions parsec
+    check "parsec: signature" codesign --verify --deep --strict /Applications/Parsec.app
+    check "parsec: accepted by Gatekeeper" spctl --assess --type execute /Applications/Parsec.app
+    check "parsec: uninstall --zap" "$ferro" brew uninstall --cask --zap --yes parsec
+    gone parsec /Applications/Parsec.app "$HOME/.parsec"
+    check "macOS no longer knows it" not pkgutil --pkg-info tv.parsec.www
+
+    # What an installer put there as the administrator is given to the user, all of it.
+    check "mamp: install --yes" "$ferro" brew install --cask --yes mamp
+    check "mamp: Homebrew sees it" brew list --cask --versions mamp
+    check "mamp: it is the user's" owner "$(id -un):staff" /Applications/MAMP
+    check "mamp: and all that is in it" not grep -q . <(find /Applications/MAMP ! -user "$(id -un)")
+    check "mamp: uninstall --yes" "$ferro" brew uninstall --cask --yes mamp
+    gone mamp /Applications/MAMP "/Applications/MAMP PRO"
+
+    local remover
+    for remover in "brew uninstall --cask" "$ferro brew uninstall --cask --yes"; do
+        check "proxy-audio-device: install --yes" "$ferro" brew install --cask --yes proxy-audio-device
+        check "its driver is there, of the system" owner root:wheel "$driver"
+        check "its signature" codesign --verify --deep --strict "$driver"
+        check "proxy-audio-device: Homebrew sees it" brew list --cask --versions proxy-audio-device
+        check "it is removed by $(basename "${remover%% *}")" $remover proxy-audio-device
+        gone proxy-audio-device "$driver" "/Applications/Proxy Audio Device Settings.app"
+    done
+
+    # What is there already is not FERRO's to replace.
+    sudo mkdir -p "$jdk"
+    check "graalvm-jdk: what is there is not replaced" refused "$jdk is in the way" \
+        "$ferro" brew install --cask --yes graalvm-jdk
+    check "it is still there, of the system" owner root:wheel "$jdk"
+    check "and as empty as before" sudo rmdir "$jdk"
+    check "graalvm-jdk: install --yes" "$ferro" brew install --cask --yes graalvm-jdk
+    check "graalvm-jdk: it starts" "$jdk/Contents/Home/bin/java" -version
+    check "graalvm-jdk: macOS finds it" grep -q "$jdk" <(/usr/libexec/java_home -V 2>&1)
+    check "graalvm-jdk: Homebrew sees it" brew list --cask --versions graalvm-jdk
+    check "graalvm-jdk: uninstall --yes" "$ferro" brew uninstall --cask --yes graalvm-jdk
+    gone graalvm-jdk "$jdk"
+    check "the directory of all of them stays" test -d /Library/Java/JavaVirtualMachines
 }
 
 services() {
@@ -383,6 +477,7 @@ mirror() {
         FERRO_HOME="$work/second" sandbox-exec -p \
             '(version 1)(allow default)(deny network-outbound (remote ip))' "$@"
     }
+    check "the network answers" curl -sS -m 20 -o /dev/null https://formulae.brew.sh/api/
     check "nothing answers without the mirror" not alone curl -sS -m 20 https://formulae.brew.sh/api/
     "$ferro" brew uninstall tree > /dev/null 2>&1
     check "it is asked" alone "$ferro" config set download.mirror "$disk/mirror"
@@ -396,7 +491,7 @@ mirror() {
     check "install an application" alone "$ferro" brew install --cask hiddenbar font-hack
     application hiddenbar "/Applications/Hidden Bar.app"
     check "the font is there" test -f "$HOME/Library/Fonts/Hack-Regular.ttf"
-    check "what is not in it is refused" not alone "$ferro" brew install cowsay
+    check "what is not in it is refused" refused "download.mirror_only" alone "$ferro" brew install cowsay
     check "uninstall" alone "$ferro" brew uninstall --cask hiddenbar font-hack
     check "and the package" alone "$ferro" brew uninstall tree
     check "the disk goes" hdiutil detach "$disk"
@@ -443,17 +538,14 @@ last() {
     done
     echo "${#list[@]} packages: ${list[*]}"
     versions > "$work/before"
-    check "refused without the option" not "$ferro" brew install "${list[@]}" --yes < /dev/null
+    check "refused without the option" refused "for Intel Macs" "$ferro" brew install "${list[@]}" --yes
     # FERRO has Python and Node.js itself, and says that instead.
     for name in "${list[@]}"; do
         case $name in python@* | node@*) ;; *) one=$name ;; esac
     done
-    check "one alone too" not "$ferro" brew install "$one" --yes < /dev/null
-    cp "$work/out" "$work/said"
-    check "it says how to ask" grep -e "--last-intel $one" "$work/said"
-    check "refused when nobody accepts" not "$ferro" brew install --last-intel "${list[@]}" < /dev/null
-    cp "$work/out" "$work/said"
-    check "it says of what day they are" grep "2026-08-27" "$work/said"
+    check "one alone too, and how to ask" refused "--last-intel $one" "$ferro" brew install "$one" --yes
+    check "refused when nobody accepts" refused "is to be accepted" "$ferro" brew install --last-intel "${list[@]}"
+    check "it says of what day they are" grep "2026-08-27" "$work/refused"
     check "nothing was installed" diff "$work/before" <(versions)
     check "installed once accepted" "$ferro" brew install --last-intel "${list[@]}" --yes
     # What came with them too.

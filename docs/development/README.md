@@ -71,6 +71,28 @@ service that is for other processors (etcd), or in how a version is written (fre
 disabled). The file does not change any more. It holds texts of homebrew-core, under the BSD 2-Clause licence that is
 [beside it](../../crates/ferro-brew/data/last-intel.LICENSE.txt).
 
+## The most requested, on a real Mac
+
+What FERRO plans is one thing, what a Mac then has is another.
+[`scripts/most-requested.sh`](../../scripts/most-requested.sh) installs with FERRO the 200 packages and
+the 100 applications that people ask most of Homebrew
+([`most-requested.ry`](../../scripts/most-requested.ry) reads its public figures), on a Mac that has a
+real Homebrew, and removes them, a few at a time. Homebrew says whether it sees each one and whether a
+library is missing, macOS whether it accepts the signatures, and a command is started when it is clear
+which one. What does not pass is tried again alone, then with Homebrew on the same machine: it is a
+fault of FERRO, and exit code 1, only when Homebrew does better.
+
+```sh
+FERRO=target/release/ferro scripts/most-requested.sh packages --top=20    # for a machine made for tests
+FERRO=target/release/ferro scripts/most-requested.sh applications --top=20 --after=100
+```
+
+[`most-requested.yml`](../../.github/workflows/most-requested.yml) does it each week on three Macs of the
+CI, and by hand, for more of them or for those that follow. Homebrew is emptied there first, since the
+image has `gh`, `node` or `git` already. The table is in the summary of the run; what there was no time
+or no room for is in it too, as not tried. Left out, with the reason: what has a kernel extension, a
+driver, a VPN or a firewall, as it could cut the machine off.
+
 ## Power cuts
 
 [`scripts/power-cut.sh`](../../scripts/power-cut.sh) cuts the power under FERRO, on Linux,

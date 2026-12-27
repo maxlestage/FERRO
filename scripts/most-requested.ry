@@ -1,0 +1,196 @@
+# The packages and the applications that people ask most of Homebrew, by its own public figures,
+# for scripts/most-requested.sh, which installs them with FERRO on a real Mac.
+#
+#   rythme scripts/most-requested.ry packages [--top=200] [--after=0] [--share=1/2]
+#   rythme scripts/most-requested.ry applications [--top=100] [--after=0] [--share=1/2]
+#
+# A name a line, the most asked first. An application that a machine of the CI must not have
+# is there too, with a tab and the reason. `--after=200` goes on after the first 200, and
+# `--share=1/2` takes one out of two, for two machines to have as much to do.
+
+site = "https://formulae.brew.sh/api"
+
+kinds = {
+  packages: {figures: "{site}/analytics/install-on-request/90d.json" name: "formula" top: 200}
+  applications: {figures: "{site}/analytics/cask-install/90d.json" name: "cask" top: 100}
+}
+
+# What an application does not say of itself where `trouble` reads.
+apart = {
+  "clash-verge-rev": "it changes the network"
+  "cloudflare-warp": "it changes the network"
+  "displaylink": "a driver of screens"
+  "karabiner-elements": "a driver of the keyboard, which a person has to allow"
+  "logi-options+": "a driver, and the machine has to start again"
+  "openvpn-connect": "it changes the network"
+  "parallels": "drivers of virtual machines"
+  "surge": "it changes the network"
+  "teamviewer": "it lets others in"
+  "tunnelblick": "it changes the network"
+  "virtualbox": "drivers of virtual machines"
+  "vmware-fusion": "it is downloaded with an account"
+  "zerotier-one": "it changes the network"
+}
+
+fn ask(url) = match http_get(url {"user-agent": "ferro-validation"})
+  Err(why) -> Err("{url}: {slice(why 0 200)}")
+  Ok(answer) -> parse_json(answer)
+end
+
+## Whether it is a name of Homebrew's own, and only that: it goes to commands. Those of other
+## taps have a `/`, and those asked with an option a space.
+fn usual_name?(name) = matches(name "[a-z0-9][a-z0-9+._@-]\{0,99\}")
+
+## Those that the owner of FERRO does not want named here, not even in what a trial says.
+fn unnamed?(name) = starts_with(name "clau")
+
+## The names of the figures, the most asked first.
+fn names_of(figures field) = match get(figures "items")
+  Some(items) if type_of(items) == "List" -> do
+    names = filter_map(items fn(item) = if type_of(item) == "Record" then get(item field) else None)
+    unique(filter(names fn(name) = type_of(name) == "Text" and usual_name?(name) and not unnamed?(name)))
+  end
+  _ -> []
+end
+
+## `{part of}` for "2/3".
+fn share(text) = match captures(text "^([1-9])/([1-9])$")
+  Some([_ part of]) if int(part) <= int(of) -> Ok({part: int(part) of: int(of)})
+  _ -> Err("--share is 1/2, or 2/2, not {text}")
+end
+
+fn whole_number(text name)
+  if matches(text "[0-9]\{1,4\}") then Ok(int(text)) else Err("--{name} is a number, not {text}")
+end
+
+fn chosen(names top after share) = names
+  |> drop(after)
+  |> take(top)
+  |> drop(share.part - 1)
+  |> step_by(share.of)
+
+## Why an application is not for a machine that nobody looks at, by what its cask says.
+fn trouble(cask)
+  token = field(cask "token")
+  caveats = lower(field(cask "caveats"))
+  if contains(apart token) then
+    Some(apart[token])
+  else if contains(caveats "kernel extension") or contains(to_json(unwrap_or(get(cask "artifacts") [])) "\"kext\":") then
+    Some("a kernel extension")
+  else if is_some(find_first(lower(field(cask "desc")) "\\b(vpn|firewall)\\b")) then
+    Some("it changes the network")
+  else
+    None
+  end
+end
+
+## A field that is a text, or "": the casks are not ours.
+fn field(record name) = match get(record name)
+  Some(value) if type_of(value) == "Text" -> value
+  _ -> ""
+end
+
+fn line(name why) = match why
+  Some(reason) -> "{name}\t{reason}"
+  None -> name
+end
+
+## The lines, or why there are none.
+fn listed(kind options)
+  about = kinds[kind]
+  top = whole_number(text(unwrap_or(get(options "top") about.top)) "top")?
+  after = whole_number(text(unwrap_or(get(options "after") 0)) "after")?
+  part = share(text(unwrap_or(get(options "share") "1/1")))?
+  names = chosen(names_of(ask(about.figures)? about.name) top after part)
+  if names == [] then return Err("{about.figures} has no such names")
+  if kind == "packages" then return Ok(names)
+  casks = ask("{site}/cask.json")?
+  if type_of(casks) != "List" then return Err("{site}/cask.json is not a list")
+  why = dict(filter_map(casks fn(cask) = map_some(trouble(cask) fn(reason) = [cask.token reason])))
+  Ok(names.map(fn(name) = line(name get(why name))))
+end
+
+fn map_some(option f) = match option
+  Some(value) -> Some(f(value))
+  None -> None
+end
+
+fn main()
+  given = unwrap_or(options() {args: []})
+  known = ["args" "top" "after" "share"]
+  match given.args
+    [kind] if contains(kinds kind) and all(keys(given) fn(key) = contains(known key)) -> match listed(kind given)
+      Ok(lines) -> for each_line in lines do print(each_line)
+      Err(why) -> do
+        print_error(why)
+        exit(1)
+      end
+    end
+    _ -> do
+      print_error("usage: most-requested.ry packages|applications [--top=N] [--after=N] [--share=1/2]")
+      exit(2)
+    end
+  end
+end
+
+test "a name goes to a command: nothing else than a name does"
+  for name in ["gh" "openssl@3" "logi-options+" "temurin@21" "whisper.cpp" "0-ad"] do
+    assert(usual_name?(name) name)
+  end
+  for name in ["" "-rf" "--HEAD" "a b" "a/b/c" "a;b" "$(a)" "`a`" "../a" "a\nb" "A" "é" ".a" repeat("a" 101)] do
+    assert(not usual_name?(name) name)
+  end
+end
+
+test "the figures: other taps, options and what is not a name are left out"
+  items = [
+    {number: 1 formula: "gh" count: "1,096,578"}
+    {number: 2 formula: "ffmpeg --HEAD"}
+    {number: 3 formula: "azure/bicep/bicep"}
+    {number: 4 formula: "node"}
+    {number: 5 formula: "gh"}
+    {number: 6 formula: 7}
+    {number: 7}
+    {number: 8 formula: "clausomething"}
+    "x"
+  ]
+  assert_eq(names_of({items} "formula") ["gh" "node"])
+  assert_eq(names_of({items: "none"} "formula") [])
+  assert_eq(names_of({} "formula") [])
+end
+
+test "some of them, for several machines"
+  names = ["a" "b" "c" "d" "e" "f"]
+  assert_eq(chosen(names 5 0 {part: 1 of: 1}) ["a" "b" "c" "d" "e"])
+  assert_eq(chosen(names 5 0 {part: 1 of: 2}) ["a" "c" "e"])
+  assert_eq(chosen(names 5 0 {part: 2 of: 2}) ["b" "d"])
+  assert_eq(chosen(names 2 3 {part: 1 of: 1}) ["d" "e"])
+  assert_eq(chosen(names 9 9 {part: 1 of: 1}) [])
+end
+
+test "what is asked for is read, or refused"
+  assert_eq(share("2/3") Ok({part: 2 of: 3}))
+  for wrong in ["3/2" "0/2" "1" "1/2/3" "true"] do assert(is_err(share(wrong)) wrong)
+  assert_eq(whole_number("200" "top") Ok(200))
+  for wrong in ["" "-1" "1e3" "20000" "true"] do assert(is_err(whole_number(wrong "top")) wrong)
+end
+
+test "what a machine nobody looks at must not have, and why"
+  kernel = "macfuse requires a kernel extension to work.\nIf the installation fails, retry"
+  assert_eq(trouble({token: "macfuse" desc: "File system integration" caveats: kernel}) Some("a kernel extension"))
+  kext = [{uninstall: [{kext: "com.example.driver"}]}]
+  assert_eq(trouble({token: "some" artifacts: kext}) Some("a kernel extension"))
+  assert_eq(trouble({token: "protonvpn" desc: "VPN client focusing on security" caveats: None}) Some("it changes the network"))
+  assert_eq(trouble({token: "lulu" desc: "Open-source firewall to block connections"}) Some("it changes the network"))
+  assert_eq(trouble({token: "parallels" desc: "Desktop virtualisation software"}) Some("drivers of virtual machines"))
+  assert_eq(trouble({token: "rectangle" desc: "Move and resize windows" artifacts: [{app: ["Rectangle.app"]}]}) None)
+  assert_eq(trouble({token: "fuse-t" desc: "Kext-less implementation of FUSE" caveats: None}) None)
+  assert_eq(trouble({}) None)
+end
+
+test "a line has the reason after a tab"
+  assert_eq(line("gh" None) "gh")
+  assert_eq(line("macfuse" Some("a kernel extension")) "macfuse\ta kernel extension")
+end
+
+main()

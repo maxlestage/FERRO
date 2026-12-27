@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::artifact::{Attempt, Phase, Site, texts, writable};
-use super::run::{Call, find, system_path};
-use super::{Context, Work};
-use crate::fs::{copy_all, failed, is_real_dir, present};
+use super::artifact::{Attempt, Phase, Site, texts};
+use super::foresight::Foreseen;
+use super::run::{Call, find, system_path, word};
+use super::{Context, Rooted, Work};
+use crate::fs::{copy_all, failed, is_real_dir, present, writable};
 use crate::steps::{self, Runner};
 use crate::{BrewError, Keg, glob};
 
@@ -134,6 +135,13 @@ fn flag(step: &Value, key: &str) -> bool {
         .is_some_and(|value| *value != Value::Bool(false))
 }
 
+/// Whether a step copies what a directory has, and not itself.
+fn is_whole(step: &Value) -> bool {
+    let source = step.get("source").and_then(|source| source.get("path"));
+    let source = source.and_then(Value::as_str);
+    source.is_some_and(|path| path.ends_with("/."))
+}
+
 /// The kinds that change files, and where they say which ones.
 fn written(step: &Value) -> Option<&Value> {
     match kind(step) {
@@ -181,11 +189,16 @@ pub(super) fn check(
                     "only an administrator can do it, which was not allowed".to_owned(),
                 ));
             }
-            "run"
-            | "set_ownership"
-            | "terminate_process"
-            | "move_contents"
-            | "delete_keychain_certificate" => {}
+            "set_ownership" => {
+                let paths = step.get("paths").and_then(Value::as_array);
+                for location in paths.into_iter().flatten() {
+                    for path in runner.paths(location).map_err(problem)? {
+                        may_give(context, site.token, &path, flag(&step, "non_recursive"))
+                            .map_err(problem)?;
+                    }
+                }
+            }
+            "run" | "terminate_process" | "move_contents" | "delete_keychain_certificate" => {}
             _ => {
                 let mut plain = step.clone();
                 if let Some(map) = plain.as_object_mut() {
@@ -209,6 +222,315 @@ pub(super) fn check(
         }
     }
     Ok(())
+}
+
+/// Whether the owner of something can change: not of what is not only the cask's. Those of
+/// `/usr/local` can alone, without what they hold.
+fn may_give(context: &Context<'_>, token: &str, path: &Path, alone: bool) -> Attempt {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    for path in [path, &real] {
+        let below = |path: &Path| path.parent().is_some_and(|up| up.starts_with("/usr/local"));
+        if context.protected(path) && !(alone && below(path)) {
+            return Err(format!("{} is not only for it", path.display()));
+        }
+        if let Some((name, _)) = context.owner(path).filter(|(name, _)| name != token) {
+            return Err(format!("{} is of {name}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// What a `run` step runs, with nothing between it and what it is given. `there`: only a
+/// program that this system has.
+fn program(context: &Context<'_>, runner: &Runner<'_>, step: &Value, there: bool) -> Attempt<Call> {
+    let location = step.get("command").ok_or("it does not say its command")?;
+    let name = location.get("path").and_then(Value::as_str);
+    // A program of the system, by its name.
+    let bare = name.filter(|name| location.get("base").is_none() && !name.contains('/'));
+    let command = match bare {
+        Some(name) => match find(name, system_path()) {
+            None if there => return Err(format!("this system has no `{name}`")),
+            found => found.unwrap_or_else(|| PathBuf::from(name)),
+        },
+        None => runner.path(location)?,
+    };
+    let args = step.get("args").map(texts).unwrap_or_default();
+    let args = args.into_iter().map(|word| runner.text(word));
+    let args = args.collect::<Attempt<Vec<_>>>()?;
+    let sudo = flag(step, "sudo");
+    let env = step.get("env").and_then(Value::as_object);
+    let mut set = Vec::new();
+    for (name, value) in env.into_iter().flatten() {
+        let value = value.as_str().ok_or("a variable it sets is not a text")?;
+        set.push((name.clone(), runner.text(value)?));
+    }
+    // As for the installers of vendors; `sudo` has its own.
+    if !sudo && !set.iter().any(|(name, _)| name == "PATH") {
+        set.push(("PATH".to_owned(), context.path()));
+    }
+    Ok(Call {
+        env: set,
+        ..Call::new(command).args(args).root(sudo)
+    })
+}
+
+/// Has the administrator change the owner of things. `alone`: not of what they hold.
+fn give(owner: &str, paths: &[impl AsRef<std::ffi::OsStr>], alone: bool) -> Call {
+    let recursive = (!alone).then_some("-R");
+    let call = Call::new("/usr/sbin/chown").args(recursive);
+    call.args(["--", owner]).args(paths).root(true)
+}
+
+/// Who a `set_ownership` step gives to: the user, when it does not say.
+fn receiver(context: &Context<'_>, step: &Value) -> String {
+    let text = |key: &str| step.get(key).and_then(Value::as_str);
+    let user = text("user").unwrap_or(context.user);
+    format!("{user}:{}", text("group").unwrap_or("staff"))
+}
+
+/// What ends the program that a step is about; `None`: without a name, it would be every
+/// program, and `-u ada` would be all those of somebody.
+fn ending(step: &Value) -> Option<Call> {
+    let text = |key: &str| step.get(key).and_then(Value::as_str).unwrap_or_default();
+    let name = text("name");
+    if name.trim().is_empty() || name.starts_with('-') {
+        return None;
+    }
+    Some(match text("match") {
+        "full" => Call::new("/usr/bin/pkill").args(["-f", name]),
+        _ => Call::new("/usr/bin/killall").args([name]),
+    })
+}
+
+/// Links one thing to another, where only the administrator can.
+pub(super) fn linking(source: &Path, target: &Path) -> Call {
+    let link = Call::new("/bin/ln").args(["-n", "-s", "--"]);
+    link.args([source, target]).root(true)
+}
+
+/// Takes one file or link away, where only the administrator can.
+pub(super) fn unlinking(path: &Path) -> Call {
+    let remove = Call::new("/bin/rm").args(["-f", "--"]);
+    remove.args([path]).root(true)
+}
+
+/// Whether only the administrator puts something at `path`, or takes it away.
+fn is_closed(path: &Path) -> bool {
+    !writable(path.parent().unwrap_or(path))
+}
+
+/// What a step removes, of what is there.
+fn removed(runner: &Runner<'_>, step: &Value) -> Attempt<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let paths = step.get("paths").and_then(Value::as_array);
+    for location in paths.into_iter().flatten() {
+        found.extend(runner.paths(location)?);
+    }
+    found.retain(|path| present(path));
+    found.retain(|path| meant(step, path) && (flag(step, "recursive") || !is_real_dir(path)));
+    Ok(found)
+}
+
+/// What the steps of a stanza run that the user has to accept, or that only the
+/// administrator can do, in `seen`.
+pub(super) fn foresee(
+    context: &Context<'_>,
+    site: Site<'_>,
+    phase: Phase,
+    steps: &[&Value],
+    seen: &mut Foreseen,
+) {
+    let keg = stand_in(context, site);
+    let formula = formula(context, &keg);
+    let mut runner = Runner::new(&formula);
+    let removal = matches!(
+        phase,
+        Phase::UninstallPreflight | Phase::UninstallPostflight
+    );
+    for step in steps {
+        // What cannot be read is refused, and not run.
+        let Ok(step) = translated(context, site, step) else {
+            continue;
+        };
+        let guards = step.get("guards").and_then(Value::as_array);
+        let (systems, others): (Vec<Value>, Vec<Value>) = guards
+            .into_iter()
+            .flatten()
+            .cloned()
+            .partition(|guard| guard.get("condition").is_some_and(|is| is == "on"));
+        if !runner.allowed(&systems).unwrap_or(false) {
+            continue;
+        }
+        // What is there now can have changed by then.
+        let is = |guard: &Value| match guard.get("condition").and_then(Value::as_str) {
+            Some("if_exists") => "is there",
+            _ => "is not there",
+        };
+        let mut unless = None;
+        let sudo = flag(&step, "sudo");
+        let one = |key: &str| runner.path(step.get(key)?).ok();
+        let (mut now, mut later) = (Vec::new(), Vec::new());
+        match kind(&step) {
+            "run" => {
+                seen.programs = true;
+                now.extend(program(context, &runner, &step, false).map(|call| context.line(&call)));
+            }
+            "set_ownership" if !removal => {
+                let paths = step.get("paths").and_then(Value::as_array);
+                let paths = paths.into_iter().flatten();
+                let paths: Vec<String> = paths.filter_map(|at| shown(&runner, at)).collect();
+                let alone = flag(&step, "non_recursive");
+                let owner = receiver(context, &step);
+                let command = give(&owner, &[""; 0], alone).typed();
+                now.push(format!("{command} {}", paths.join(" ")));
+                if step.get("user").is_none() && step.get("group").is_none() {
+                    unless = Some(format!("unless it is {}'s already", context.user));
+                }
+            }
+            "terminate_process" if sudo => {
+                later.extend(ending(&step).map(|call| call.root(true).typed()));
+            }
+            "symlink" if sudo => {
+                if let (Some(source), Some(target)) = (one("source"), one("target"))
+                    && is_closed(&target)
+                {
+                    seen.links = true;
+                    later.push(linking(&source, &target).typed());
+                }
+            }
+            "remove" if sudo => {
+                let mut paths = removed(&runner, &step).unwrap_or_default();
+                paths.retain(|path| is_closed(path) && !context.protected(path));
+                later.extend(paths.iter().map(|path| unlinking(path).typed()));
+            }
+            "delete_keychain_certificate" => {
+                let calls = certificates(context, &runner, &step).unwrap_or_default();
+                later.extend(calls.into_iter().map(|call| call.root(true).typed()));
+            }
+            _ => {}
+        }
+        seen.needed |= matches!(kind(&step), "run" | "set_ownership" | "terminate_process")
+            && !(now.is_empty() && later.is_empty());
+        let when = others.iter().filter_map(|guard| {
+            Some(format!(
+                "{} {}",
+                shown(&runner, &without_a_condition(guard))?,
+                is(guard)
+            ))
+        });
+        let when = when.collect::<Vec<_>>().join(" and ");
+        let when = [(!when.is_empty()).then(|| format!("if {when}")), unless];
+        let when = when.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let said = |command: String| match when.is_empty() {
+            true => command,
+            false => format!("{command}   # {when}"),
+        };
+        seen.now.extend(now.into_iter().map(said));
+        seen.later.extend(later.into_iter().map(said));
+    }
+}
+
+/// The path of a condition.
+fn without_a_condition(guard: &Value) -> Value {
+    let mut guard = guard.clone();
+    if let Some(map) = guard.as_object_mut() {
+        map.remove("condition");
+        map.remove("id");
+    }
+    guard
+}
+
+/// The path a step is about, or the pattern, as the user would type it.
+fn shown(runner: &Runner<'_>, location: &Value) -> Option<String> {
+    let Some(pattern) = runner.pattern(location).ok()? else {
+        return Some(word(&runner.path(location).ok()?.to_string_lossy()));
+    };
+    let mut out = String::new();
+    let mut rest = pattern.as_str();
+    while let Some(at) = rest.find(['*', '?', '[', ']', '{', '}']) {
+        if at > 0 {
+            out.push_str(&word(&rest[..at]));
+        }
+        out.push_str(&rest[at..=at]);
+        rest = &rest[at + 1..];
+    }
+    if !rest.is_empty() {
+        out.push_str(&word(rest));
+    }
+    Some(out)
+}
+
+/// What removes the certificates that a step is about, of those it had the system trust.
+fn certificates(context: &Context<'_>, runner: &Runner<'_>, step: &Value) -> Attempt<Vec<Call>> {
+    let name = step.get("name").and_then(Value::as_str).unwrap_or_default();
+    // Only that one: others may have the same name.
+    let file = match step.get("matching_certificate") {
+        Some(location) => Some(runner.path(location)?),
+        None => None,
+    };
+    // Without a name, it would be all of them.
+    if name.trim().is_empty() || file.as_ref().is_some_and(|file| !file.exists()) {
+        return Ok(Vec::new());
+    }
+    let print = |file: &Path| -> Option<String> {
+        let call = Call::new("/usr/bin/openssl").args([
+            "x509",
+            "-fingerprint",
+            "-sha256",
+            "-noout",
+            "-in",
+        ]);
+        let answer = context.runner.run(&call.args([file])).ok()?;
+        let (_, print) = answer.stdout.lines().next()?.split_once('=')?;
+        Some(print.trim().replace(':', ""))
+    };
+    let wanted = match file.as_deref().map(print) {
+        Some(None) => return Ok(Vec::new()),
+        wanted => wanted.flatten(),
+    };
+    let security = || Call::new("/usr/bin/security");
+    let find = security().args(["find-certificate", "-a", "-c", name, "-Z"]);
+    let listed = context.runner.run(&find).unwrap_or_default();
+    let hashes = listed.stdout.lines().filter_map(|line| {
+        let hash = line.trim().strip_prefix("SHA-256 hash:")?.trim();
+        let is_it = wanted.as_ref().is_none_or(|w| w.eq_ignore_ascii_case(hash));
+        is_it.then_some(hash)
+    });
+    Ok(hashes
+        .map(|hash| security().args(["delete-certificate", "-Z", hash]))
+        .collect())
+}
+
+/// The links that steps made when the cask was installed, if they are still the same.
+fn links(context: &Context<'_>, site: Site<'_>, steps: &[&Value]) -> Vec<PathBuf> {
+    let keg = stand_in(context, site);
+    let formula = formula(context, &keg);
+    let runner = Runner::new(&formula);
+    let link = |step: &&Value| {
+        // What cannot be read was not done.
+        let step = translated(context, site, step).ok()?;
+        if kind(&step) != "symlink" || !flag(&step, "uninstall") {
+            return None;
+        }
+        let one = |key: &str| runner.path(step.get(key)?).ok();
+        let (source, target) = (one("source")?, one("target")?);
+        let same = fs::read_link(&target).is_ok_and(|found| found == source);
+        same.then_some(target)
+    };
+    steps.iter().filter_map(link).collect()
+}
+
+/// What only the administrator removes of the links that steps made.
+pub(super) fn foresee_links(
+    context: &Context<'_>,
+    site: Site<'_>,
+    steps: &[&Value],
+    seen: &mut Foreseen,
+) {
+    let links = links(context, site, steps).into_iter();
+    let closed = links.filter(|link| is_closed(link));
+    seen.later
+        .extend(closed.map(|link| unlinking(&link).typed()));
 }
 
 impl Work<'_> {
@@ -310,24 +632,14 @@ impl Work<'_> {
                     .map_err(because("move", &source))
             }
             "run" => {
-                let command = one("command")?;
-                let known = command.components().count() > 1 || step["command"]["base"].is_string();
-                let command = match known {
-                    true => command,
-                    false => find(&command.to_string_lossy(), system_path()).unwrap_or(command),
-                };
-                let mut call = Call::new(command)
-                    .args(step.get("args").map(texts).unwrap_or_default())
-                    .root(flag(step, "sudo"));
-                let env = step.get("env").and_then(Value::as_object);
-                call.env = env
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
-                    .collect();
+                let call = program(self.context, runner, step, true)?;
                 match self.context.must(&call) {
                     Err(error) if !flag(step, "allow_failure") => Err(error.to_string()),
-                    _ => Ok(()),
+                    Err(error) => {
+                        self.notes.push(error.to_string());
+                        Ok(())
+                    }
+                    Ok(_) => Ok(()),
                 }
             }
             "terminate_process" => {
@@ -350,11 +662,7 @@ impl Work<'_> {
                 Ok(())
             }
             // The content of a directory, not itself.
-            "copy"
-                if step["source"]["path"]
-                    .as_str()
-                    .is_some_and(|p| p.ends_with("/.")) =>
-            {
+            "copy" if is_whole(step) => {
                 let (source, target) = (one("source")?, one("target")?);
                 fs::create_dir_all(&target).map_err(because("create", &target))?;
                 copy_all(&source.join("."), &target).map_err(because("write", &target))
@@ -365,48 +673,36 @@ impl Work<'_> {
                     Phase::UninstallPreflight | Phase::UninstallPostflight
                 );
                 let paths = all("paths")?;
-                let user = step.get("user").and_then(Value::as_str);
                 let me = fs::metadata(self.context.home).map(|m| m.uid()).ok();
-                let mine = user.is_none() && paths.iter().all(|path| owned(path, me));
+                let mine = step.get("user").is_none()
+                    && step.get("group").is_none()
+                    && paths.iter().all(|path| owned(path, me));
                 // What is about to go is given to the user only if it has to be.
-                if removal || mine {
+                if removal || mine || paths.is_empty() {
                     return Ok(());
                 }
-                let group = step.get("group").and_then(Value::as_str).unwrap_or("staff");
-                let owner = format!("{}:{group}", user.unwrap_or(self.context.user));
-                let mut call = Call::new("/usr/sbin/chown").root(true);
-                if !flag(step, "non_recursive") {
-                    call = call.args(["-R"]);
+                let alone = flag(step, "non_recursive");
+                for path in &paths {
+                    may_give(self.context, self.token, path, alone)?;
                 }
-                let call = call.args(["--", &owner]).args(&paths);
-                self.context
-                    .must(&call)
-                    .map(drop)
-                    .map_err(|e| e.to_string())
+                self.give(&receiver(self.context, step), &paths, alone)
             }
             "delete_keychain_certificate" => {
-                let name = step.get("name").and_then(Value::as_str);
-                let file = match step.get("matching_certificate") {
-                    Some(location) => Some(runner.path(location)?),
-                    None => None,
-                };
-                self.certificates(name.unwrap_or_default(), file.as_deref());
+                for call in certificates(self.context, runner, step)? {
+                    self.later(call, false);
+                }
                 Ok(())
             }
             "symlink" if flag(step, "sudo") => {
                 let (source, target) = (one("source")?, one("target")?);
-                if writable(target.parent().unwrap_or(&target)) {
+                if !is_closed(&target) {
                     return self.plain(runner, index, step);
                 }
-                let link = Call::new("/bin/ln").args(["-n", "-s", "--"]);
-                self.later(link.args([&source, &target]), false);
+                self.later(linking(&source, &target), false);
                 Ok(())
             }
             "remove" => {
-                let mut paths = all("paths")?;
-                paths.retain(|path| {
-                    meant(step, path) && (flag(step, "recursive") || !is_real_dir(path))
-                });
+                let paths = removed(runner, step)?;
                 if let Some(path) = paths.iter().find(|path| self.context.protected(path)) {
                     return Err(format!("{} is not only for it", path.display()));
                 }
@@ -444,6 +740,15 @@ impl Work<'_> {
                 self.journal.remove(path).map_err(because("remove", path))?;
                 self.journal.created(path);
             }
+            // Added to what is there: the whole of it is changed at once.
+            "copy" if is_whole(step) && is_real_dir(path) && !self.context.protected(path) => {
+                let copy = self.aside.join("copy");
+                copy_all(path, &copy).map_err(because("copy", path))?;
+                self.journal.remove(path).map_err(because("move", path))?;
+                self.journal
+                    .rename(&copy, path)
+                    .map_err(because("move", &copy))?;
+            }
             "inreplace" | "write"
                 if path.is_file() && (kind(step) == "inreplace" || flag(step, "overwrite")) =>
             {
@@ -469,12 +774,46 @@ impl Work<'_> {
     }
 
     fn unlink(&mut self, path: &Path) -> Attempt {
-        if writable(path.parent().unwrap_or(path)) {
+        if !is_closed(path) {
             return self.journal.remove(path).map_err(because("remove", path));
         }
-        let remove = Call::new("/bin/rm").args(["-f", "--"]);
-        self.later(remove.args([path]), false);
+        self.later(unlinking(path), false);
         Ok(())
+    }
+
+    /// Changes the owner of things, which a failure of the rest gives back.
+    fn give(&mut self, owner: &str, paths: &[PathBuf], alone: bool) -> Attempt {
+        let before: Vec<_> = paths.iter().map(|path| owners(path, alone)).collect();
+        let given = self.context.must(&give(owner, paths, alone));
+        for (path, before) in paths.iter().zip(before) {
+            // Refused, or stopped half-way.
+            if given.is_err() && owners(path, alone) == before {
+                continue;
+            }
+            // What was just put there was the user's, and is to be removed.
+            let own = path.starts_with(&self.staged)
+                || (self.placed.iter().any(|(_, placed)| placed == path)
+                    && !self.adopted.contains(path));
+            let back = match before.split_first() {
+                _ if own => self.context.user.to_owned(),
+                Some(((user, group), rest)) if rest.iter().all(|one| *one == (*user, *group)) => {
+                    format!("{user}:{group}")
+                }
+                _ => {
+                    self.stays.push(format!(
+                        "{} belongs to {owner} now, and its files belonged to several",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            self.rooted.push(Rooted {
+                mark: self.journal.mark(),
+                back: give(&back, std::slice::from_ref(path), alone),
+                moved: None,
+            });
+        }
+        given.map(drop).map_err(|e| e.to_string())
     }
 
     /// Ends a program, which starts again by itself or was started by an installer.
@@ -487,14 +826,8 @@ impl Work<'_> {
                 .into_iter()
                 .map(str::to_owned),
         );
-        // Without a name, it would be about every program.
-        if text("name").trim().is_empty() {
+        let Some(call) = ending(step) else {
             return;
-        }
-        let call = if text("match") == "full" {
-            Call::new("/usr/bin/pkill").args(["-f", text("name")])
-        } else {
-            Call::new("/usr/bin/killall").args([text("name")])
         };
         if flag(step, "sudo") {
             return self.later(call, !flag(step, "must_succeed"));
@@ -518,65 +851,11 @@ impl Work<'_> {
         }
     }
 
-    /// The certificates it had the system trust. `file`: only that one, since others
-    /// may have the same name.
-    fn certificates(&mut self, name: &str, file: Option<&Path>) {
-        // Without a name, it would be all of them.
-        if name.trim().is_empty() || file.is_some_and(|file| !file.exists()) {
-            return;
-        }
-        let print = |file: &Path| -> Option<String> {
-            let call = Call::new("/usr/bin/openssl").args([
-                "x509",
-                "-fingerprint",
-                "-sha256",
-                "-noout",
-                "-in",
-            ]);
-            let answer = self.context.runner.run(&call.args([file])).ok()?;
-            let (_, print) = answer.stdout.lines().next()?.split_once('=')?;
-            Some(print.trim().replace(':', ""))
-        };
-        let wanted = match file.map(print) {
-            Some(None) => return,
-            wanted => wanted.flatten(),
-        };
-        let security = || Call::new("/usr/bin/security");
-        let find = security().args(["find-certificate", "-a", "-c", name, "-Z"]);
-        let listed = self.context.runner.run(&find).unwrap_or_default();
-        for line in listed.stdout.lines() {
-            if let Some(hash) = line.trim().strip_prefix("SHA-256 hash:")
-                && wanted
-                    .as_ref()
-                    .is_none_or(|w| w.eq_ignore_ascii_case(hash.trim()))
-            {
-                let delete = security().args(["delete-certificate", "-Z", hash.trim()]);
-                self.later(delete, false);
-            }
-        }
-    }
-
     /// Removes the links a step made when the cask was installed, if they are still
     /// the same.
     pub(super) fn undo_links(&mut self, site: Site<'_>, steps: &[&Value]) -> Result<(), BrewError> {
-        let keg = stand_in(self.context, site);
-        let formula = formula(self.context, &keg);
-        let runner = Runner::new(&formula);
-        for step in steps {
-            // What cannot be read was not done.
-            let Ok(step) = translated(self.context, site, step) else {
-                continue;
-            };
-            if kind(&step) != "symlink" || !flag(&step, "uninstall") {
-                continue;
-            }
-            let one = |key: &str| runner.path(step.get(key)?).ok();
-            let (Some(source), Some(target)) = (one("source"), one("target")) else {
-                continue;
-            };
-            if fs::read_link(&target).is_ok_and(|found| found == source) {
-                self.unlink(&target).map_err(BrewError::Refused)?;
-            }
+        for link in links(self.context, site, steps) {
+            self.unlink(&link).map_err(BrewError::Refused)?;
         }
         Ok(())
     }
@@ -596,7 +875,7 @@ fn meant(step: &Value, path: &Path) -> bool {
 }
 
 /// Whether everything there belongs to a user.
-fn owned(path: &Path, user: Option<u32>) -> bool {
+pub(super) fn owned(path: &Path, user: Option<u32>) -> bool {
     let Ok(meta) = path.symlink_metadata() else {
         return true;
     };
@@ -606,4 +885,23 @@ fn owned(path: &Path, user: Option<u32>) -> bool {
     !is_real_dir(path)
         || fs::read_dir(path)
             .is_ok_and(|entries| entries.flatten().all(|entry| owned(&entry.path(), user)))
+}
+
+/// Who each thing there belongs to, the first one first. `alone`: without what it holds.
+fn owners(path: &Path, alone: bool) -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    let mut left = vec![path.to_path_buf()];
+    while let Some(path) = left.pop() {
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        found.push((meta.uid(), meta.gid()));
+        if meta.is_dir() && !alone {
+            let entries = fs::read_dir(&path).into_iter().flatten().flatten();
+            let mut entries: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+            entries.sort();
+            left.extend(entries);
+        }
+    }
+    found
 }

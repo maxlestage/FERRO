@@ -87,7 +87,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
-| `install --yes`, `uninstall --yes` | Let the vendors' own installers, and their removal, run without asking |
+| `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
 
 - **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
   vendors publish no fixed file, and the catalog then has no digest: FERRO says so before
@@ -98,16 +98,62 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   will.
 - **Nothing half done.** Files are put in place through the journal used for packages: a
   failure puts the previous version back.
-- **Vendors' own installers** (`.pkg`) run programs of the vendor as the administrator.
-  FERRO cannot see nor undo what they do: it says so and asks first. Without a terminal,
-  it refuses and gives the command to type. The same goes for an application whose
-  removal needs a program of its own: refused before anything is touched, if not allowed.
-  With several names, FERRO's own packages among them or not, it asks before it installs any:
+- **Asked first: what an application runs.** The installer of its vendor (`.pkg`, or a
+  program), a program that finishes the installation (Google Cloud CLI, OrbStack,
+  Parallels), and what only an administrator can do: to give files to their user (macFUSE,
+  VirtualBox), or to put something in `/Library`, for all the users of the Mac (audio drivers,
+  keyboard layouts, JDKs, KiCad), there because of its catalog or of a directory you chose, or
+  a link where only an administrator writes (Docker, in `/usr/local/bin`). FERRO shows the
+  commands as they are run, with the real paths, before anything is installed, and asks:
+
+  ```text
+  To install orbstack, FERRO runs:
+      /Applications/OrbStack.app/Contents/MacOS/bin/orbctl _internal brew-postflight
+  FERRO does not see what the program of a vendor does, and cannot undo it.
+  Go on? [y/N]
+  ```
+
+  Nothing goes through a shell: what the catalog gives is passed as it is. What would not be
+  seen in a terminal, or would change what is read there, is written as a shell does
+  (`$'a\x1bb'`). What follows a `#` is not part of the command: when it is run, or what it
+  says with too many words. `--dry-run` shows the same, and `--json` has it in `runs`. Without
+  a terminal, FERRO refuses unless `--yes` is given; the links alone do not make it refuse:
+  they are left for you to type.
+- **What takes it away too.** An upgrade or a reinstallation first removes the version that is
+  there: what that runs (the programs of its vendor, what only an administrator removes) is
+  shown and accepted with the rest, in the same question. `uninstall` shows the same, for all
+  that you named, before anything goes, and asks once; `--yes` accepts it, and `--json` has it
+  in `runs`, once it is done. With nobody to ask and without `--yes`, nothing changed: an
+  application that a program of its own removes, or that only an administrator can remove, is
+  refused before anything is touched, and what else takes the administrator is left for you to
+  type.
+- **What is run is what was accepted.** FERRO looks again just before each application is put
+  in place or removed. If something else than what you accepted is to be run, because the
+  catalog or this Mac changed in the meantime, it asks again, or stops there and changes
+  nothing of this application; with several to remove, all are looked at before the first one
+  goes. Files that are gone since by themselves change nothing to what you accepted.
+- **With several applications.** With several names, FERRO's own packages among them or not, it asks before it installs any:
   refused, nothing is installed. In an upgrade the applications stay as they are, and the
   packages are upgraded.
+- **What is there belongs to the administrator**: the application itself, what it put in
+  `/Library`, or a directory that its older version has to delete, where the new one goes.
+  FERRO sees it before it installs or removes anything: without a terminal nor `--yes`, it
+  refuses then, and says so.
+- **When it fails at the end.** A program that finishes the installation and fails makes all
+  of it fail, as with Homebrew: the application is taken away again, or the older version put
+  back, and what the program said is shown. What was given to somebody goes back to its owner
+  of before. What the program did itself stays. So does what was removed of the older version
+  before the installer of the new one ran: its files for all the users, and what its `uninstall`
+  puts in the trash. FERRO then says what is not as it was.
+- **In `/Library`**, only what the application brings is put, and nothing that is there
+  already is replaced. Its removal takes that away, and leaves the directory it was in.
+- **Unlike Homebrew**, which runs some of these programs in a sandbox of macOS, FERRO runs
+  them as you would in a terminal: they can do all you can. If FERRO is killed after the
+  administrator moved something, the next command cannot put it back alone: it says what is
+  left, and the command to type.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
-  needs a form to be filled in, keyboard layouts, and what writes outside the places of
-  the user.
+  needs a form to be filled in, what writes elsewhere (`/etc`, `/tmp`), and a step that FERRO
+  does not know.
 - **Refused with what it brings.** When everything is upgraded, an application that is
   refused does not keep the others back, and the packages and applications that only it
   needs are not installed.
@@ -132,7 +178,11 @@ when something is missing), `dump` and `list`; `--file`, `--global`, `--no-upgra
 FERRO reads the files that are lists, conditions on the system included. It refuses,
 with the line, a file that is a program. A command the file wants run (`postinstall:`)
 is shown first and run only if you accept it, or with `--yes`; with `--json`, it is shown on
-standard error as `{"command": "…"}`.
+standard error as `{"command": "…"}`. All that is to be accepted is asked before anything is
+installed, once: [what each application runs](#applications-and-fonts), for those that run
+something, then these commands. An application that is refused is left out, with its command and
+the applications that need it, and the rest is installed: it is then told with what is left to
+you, and the exit code is 1.
 
 ### What FERRO never does
 

@@ -4,12 +4,14 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::process::Command;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
 use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
 use pty::SIZE;
+use serde_json::json;
 
 #[path = "support/pty.rs"]
 mod pty;
@@ -83,6 +85,149 @@ fn a_warning_takes_the_place_of_the_line_of_the_downloads() {
     }
 }
 
+/// A package of FERRO, `mine`, one of Homebrew, `tool`, and three applications: `app`, that a
+/// program of its vendor installs, finishes, and removes, `link`, which deletes its directory when it
+/// goes, and `suite`, which needs `app`.
+struct Shop {
+    server: TestServer,
+    dir: TempDir,
+    home: PathBuf,
+    prefix: PathBuf,
+    registries: PathBuf,
+    index: PathBuf,
+    tag: Tag,
+    catalog: Catalog,
+}
+
+impl Shop {
+    fn open() -> Shop {
+        let (server, dir) = (TestServer::start(), TempDir::new("cli-terminal"));
+        let (home, prefix) = (dir.path().join("ferro"), dir.path().join("prefix"));
+        let registries = home.join("registries");
+        publish_tool(&server, &registries, "test", "mine", "1.0.0", &[]);
+        let url = server.url("");
+        let config = format!(
+            "[homebrew]\nprefix = \"{}\"\napi = \"{url}\"\nbottles = \"{url}/bottles\"\n\
+         taps = \"off\"\n[download]\nretries = 0\n",
+            prefix.display(),
+        );
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let bottle = tar_gz(&[Entry::bin("tool/1/bin/tool", "#!/bin/sh\n")]);
+        let setup = "#!/bin/sh\necho \"$*\" >> \"$HOME/setup.ran\"\n";
+        let program = tar_gz(&[Entry::bin("setup.sh", setup)]);
+        let (of_tool, of_app) = (sha256(&bottle), sha256(&program));
+        server.serve(&format!("/bottles/tool/blobs/sha256:{of_tool}"), bottle);
+        server.serve("/app.tar.gz", program);
+        let link = tar_gz(&[Entry::bin("x", "#!/bin/sh\n"), Entry::file("y", "")]);
+        let of_link = sha256(&link);
+        server.serve("/link.tar.gz", link);
+        std::fs::create_dir_all(dir.path().join("vendor/suite")).unwrap();
+        let after = json!({"type": "run", "args": ["{{token}}", "$(id) b"],
+            "command": {"base": "staged_path", "path": "setup.sh"}});
+        let suite = CaskEntry {
+            token: "suite".into(),
+            version: "1".into(),
+            urls: vec![server.url("/link.tar.gz")],
+            sha256: Some(of_link.clone()),
+            artifacts: vec![
+                json!({"binary": ["x", {"target": "suite"}]}),
+                json!({"postflight_steps": [{"steps": [
+                    {"type": "run", "command": {"path": "true"}, "args": ["suite"]},
+                ]}]}),
+            ],
+            depends_on: serde_json::from_value(json!({"casks": ["app"]})).unwrap(),
+            ..CaskEntry::default()
+        };
+        let catalog = Catalog {
+            generated_at: 1_798_070_400,
+            homebrew_version: "7.0.0".into(),
+            formulas: vec![BrewFormula {
+                name: "tool".into(),
+                version: "1".into(),
+                bottle: Some(Bottle {
+                    sha256: of_tool,
+                    cellar: ":any".into(),
+                    tag: None,
+                }),
+                ..BrewFormula::default()
+            }],
+            casks: vec![
+                CaskEntry {
+                    token: "app".into(),
+                    version: "1".into(),
+                    urls: vec![server.url("/app.tar.gz")],
+                    sha256: Some(of_app),
+                    artifacts: vec![
+                        json!({"installer": [{"script": {"executable": "setup.sh"}}]}),
+                        json!({"postflight_steps": [{"steps": [after]}]}),
+                        json!({"uninstall": [{"script": {"executable": "setup.sh", "args": ["bye"]}}]}),
+                    ],
+                    ..CaskEntry::default()
+                },
+                CaskEntry {
+                    token: "link".into(),
+                    version: "1".into(),
+                    urls: vec![server.url("/link.tar.gz")],
+                    sha256: Some(of_link),
+                    artifacts: vec![
+                        json!({"uninstall": [{"delete": "~/vendor/suite"}]}),
+                        json!({"binary": ["x", {"target": "~/vendor/suite/x"}]}),
+                    ],
+                    ..CaskEntry::default()
+                },
+                suite,
+            ],
+            ..Catalog::default()
+        };
+        let ferro = ferro_core::Ferro::open(ferro_config::Paths::at(home.clone())).unwrap();
+        let macos = Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        let tag = Tag::of(ferro.platform(), macos.ok().as_deref()).unwrap();
+        let index = Store::new(&home.join("homebrew"), &tag).index_file();
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(index.with_extension("etag"), "").unwrap();
+        let shop = Shop {
+            server,
+            dir,
+            home,
+            prefix,
+            registries,
+            index,
+            tag,
+            catalog,
+        };
+        shop.publish(0, "1");
+        shop
+    }
+
+    /// Has the catalog give `version` for one of its applications.
+    fn publish(&self, cask: usize, version: &str) {
+        let mut catalog = self.catalog.clone();
+        catalog.casks[cask].version = version.into();
+        Index::write(&self.index, &catalog, &self.tag).unwrap();
+    }
+
+    fn ferro(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(args)
+            .env("FERRO_HOME", &self.home)
+            .env("HOME", self.dir.path())
+            .env("NO_COLOR", "1");
+        command
+    }
+
+    /// What the program of `app` was given, each time it was run.
+    fn ran(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("setup.ran")).unwrap_or_default()
+    }
+}
+
+/// What `app` runs, which is told before it is.
+const RUN: &str = "setup.sh app '$(id) b'";
+
 /// A package of FERRO, one of Homebrew, and an application that a program of its vendor
 /// installs: this one is asked about once, before any of the three is there.
 #[test]
@@ -91,71 +236,16 @@ fn all_is_accepted_before_anything_is_installed() {
     if cfg!(target_os = "linux") && runtime() {
         return;
     }
-    let (server, dir) = (TestServer::start(), TempDir::new("cli-terminal"));
-    let (home, prefix) = (dir.path().join("ferro"), dir.path().join("prefix"));
-    let registries = home.join("registries");
-    publish_tool(&server, &registries, "test", "mine", "1.0.0", &[]);
-    let url = server.url("");
-    let config = format!(
-        "[homebrew]\nprefix = \"{}\"\napi = \"{url}\"\nbottles = \"{url}/bottles\"\n\
-         taps = \"off\"\n[download]\nretries = 0\n",
-        prefix.display(),
-    );
-    std::fs::write(home.join("config.toml"), config).unwrap();
-    let bottle = tar_gz(&[Entry::bin("tool/1/bin/tool", "#!/bin/sh\n")]);
-    let program = tar_gz(&[Entry::bin("setup.sh", "#!/bin/sh\n")]);
-    let (of_tool, of_app) = (sha256(&bottle), sha256(&program));
-    server.serve(&format!("/bottles/tool/blobs/sha256:{of_tool}"), bottle);
-    server.serve("/app.tar.gz", program);
-    let setup = r#"{"installer": [{"script": {"executable": "setup.sh"}}]}"#;
-    let mut catalog = Catalog {
-        generated_at: 1_798_070_400,
-        homebrew_version: "7.0.0".into(),
-        formulas: vec![BrewFormula {
-            name: "tool".into(),
-            version: "1".into(),
-            bottle: Some(Bottle {
-                sha256: of_tool,
-                cellar: ":any".into(),
-                tag: None,
-            }),
-            ..BrewFormula::default()
-        }],
-        casks: vec![CaskEntry {
-            token: "app".into(),
-            version: "1".into(),
-            urls: vec![server.url("/app.tar.gz")],
-            sha256: Some(of_app),
-            artifacts: vec![serde_json::from_str(setup).unwrap()],
-            ..CaskEntry::default()
-        }],
-        ..Catalog::default()
-    };
-    let ferro = ferro_core::Ferro::open(ferro_config::Paths::at(home.clone())).unwrap();
-    let macos = Command::new("/usr/bin/sw_vers")
-        .arg("-productVersion")
-        .output()
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
-    let tag = Tag::of(ferro.platform(), macos.ok().as_deref()).unwrap();
-    let index = Store::new(&home.join("homebrew"), &tag).index_file();
-    std::fs::create_dir_all(index.parent().unwrap()).unwrap();
-    Index::write(&index, &catalog, &tag).unwrap();
-    std::fs::write(index.with_extension("etag"), "").unwrap();
-
+    let shop = Shop::open();
     let there = || {
-        let mine = home.join("bin/mine").exists();
-        let at = |path: &str| prefix.join(path).exists();
+        let mine = shop.home.join("bin/mine").exists();
+        let at = |path: &str| shop.prefix.join(path).exists();
         [mine, at("Cellar/tool"), at("Caskroom/app")]
     };
+    let version = std::cell::Cell::new(1);
     let ask = |answer: &str, args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
-        command
-            .args(args)
-            .env("FERRO_HOME", &home)
-            .env("HOME", dir.path())
-            .env("NO_COLOR", "1");
         let mut answer = Some(answer);
-        let (shown, good) = ended_on_a_terminal(command, |shown, keys| {
+        let (shown, good) = ended_on_a_terminal(shop.ferro(args), |shown, keys| {
             if shown.contains("Go on? [y/N]")
                 && let Some(answer) = answer.take()
             {
@@ -164,9 +254,34 @@ fn all_is_accepted_before_anything_is_installed() {
         });
         let before = shown.split("Go on? [y/N]").next().unwrap();
         assert!(before.len() < shown.len(), "{args:?}: {shown}");
-        assert!(!before.contains("installed"), "{args:?}: {shown}");
+        assert!(!before.contains(" installed"), "{args:?}: {shown}");
+        // What it says yes to.
+        assert!(before.contains("To install app, FERRO runs:"), "{shown}");
+        let run = format!("Caskroom/app/{}/{RUN}", version.get());
+        assert!(before.contains(&run), "{run}: {shown}");
+        assert!(before.contains("cannot undo it"), "{shown}");
         (shown, good)
     };
+    // Without anybody to ask, it is told, and nothing is done; nor when it is only looked at.
+    let alone = |args: &[&str]| {
+        let output = shop.ferro(args).stdin(Stdio::null()).output().unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        (output.status.success(), said)
+    };
+    let (good, [_, said]) = alone(&["install", "app"]);
+    assert!(!good && said.contains("nobody can be asked"), "{said}");
+    assert!(said.contains(RUN), "{said}");
+    let (good, said) = alone(&["brew", "install", "--yes", "--dry-run", "app"]);
+    let said = said.concat();
+    assert!(good && said.contains(RUN), "{said}");
+    let (good, [said, _]) = alone(&["--json", "brew", "install", "--yes", "--dry-run", "app"]);
+    let plan: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let text = plan.to_string();
+    assert!(
+        good && text.contains(r#"Caskroom/app/1/setup.sh app '$(id) b'"]"#),
+        "{text}"
+    );
+    assert_eq!(shop.ran(), "");
     for args in [
         &["install", "mine", "tool", "app"][..],
         &["brew", "install", "tool", "app"],
@@ -179,23 +294,266 @@ fn all_is_accepted_before_anything_is_installed() {
     let (shown, good) = ask("y\n", &["install", "mine", "tool", "app"]);
     assert!(good, "{shown}");
     assert_eq!(there(), [true; 3], "{shown}");
+    assert_eq!(shop.ran(), "\napp $(id) b\n");
     assert_eq!(shown.matches("Go on?").count(), 1, "{shown}");
     assert_eq!(shown.matches("app 1 (homebrew cask)").count(), 1, "{shown}");
 
     // Refused in an upgrade, the applications stay as they are, and the rest goes on.
-    publish_tool(&server, &registries, "test", "mine", "1.1.0", &[]);
-    catalog.casks[0].version = "2".into();
-    Index::write(&index, &catalog, &tag).unwrap();
+    publish_tool(&shop.server, &shop.registries, "test", "mine", "1.1.0", &[]);
+    shop.publish(0, "2");
+    version.set(2);
     let (shown, good) = ask("n\n", &["upgrade"]);
     let (before, after) = shown.split_once("Go on? [y/N]").unwrap();
+    // What takes the older one away is accepted with the rest.
+    let first = "To take the version of app that is there away first, FERRO runs:";
+    assert!(before.contains(first), "{shown}");
+    assert!(before.contains("Caskroom/app/1/setup.sh bye"), "{shown}");
     assert!(good && !before.contains("→"), "{shown}");
     assert!(after.contains("1.0.0 → 1.1.0"), "{shown}");
     assert!(
         after.contains("the applications stay as they are"),
         "{shown}"
     );
-    assert!(prefix.join("Caskroom/app/1").exists(), "{shown}");
-    assert!(!prefix.join("Caskroom/app/2").exists(), "{shown}");
+    assert!(shop.prefix.join("Caskroom/app/1").exists(), "{shown}");
+    assert!(!shop.prefix.join("Caskroom/app/2").exists(), "{shown}");
+}
+
+/// The catalog can change once it was accepted, and while other things are installed.
+#[test]
+fn what_is_run_is_what_was_accepted() {
+    let runtime = || ferro_core::homebrew::runtime::missing_runtime().any();
+    if cfg!(target_os = "linux") && runtime() {
+        return;
+    }
+    let shop = Shop::open();
+    let mut asked = 0;
+    let args = ["install", "mine", "app"];
+    let shown = on_a_terminal(shop.ferro(&args), |shown, keys| {
+        let now = shown.matches("Go on? [y/N]").count();
+        if now > asked {
+            asked = now;
+            shop.publish(0, "2");
+            let answer = if now == 1 { "y\n" } else { "n\n" };
+            keys.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    assert_eq!(asked, 2, "{shown}");
+    let last = shown.rsplit("To install app, FERRO runs:").next().unwrap();
+    assert!(last.contains("Caskroom/app/2/setup.sh app"), "{shown}");
+    assert!(last.contains("Nothing was changed."), "{shown}");
+    assert_eq!(shop.ran(), "");
+    assert!(!shop.prefix.join("Caskroom/app").exists());
+}
+
+/// A program of the vendor removes the application: it is accepted before, with what else
+/// goes, and before anything does.
+#[test]
+fn what_a_removal_runs_is_accepted_too() {
+    let shop = Shop::open();
+    let alone = |args: &[&str]| {
+        let output = shop.ferro(args).stdin(Stdio::null()).output().unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        (output.status.success(), said)
+    };
+    let install = || {
+        let (good, said) = alone(&["brew", "install", "--yes", "--cask", "app"]);
+        assert!(good, "{said:?}");
+        std::fs::remove_file(shop.dir.path().join("setup.ran")).unwrap();
+    };
+    let there = || shop.prefix.join("Caskroom/app").exists();
+    let asking = |args: &[&str], answer: &str| {
+        let mut answer = Some(answer);
+        on_a_terminal(shop.ferro(args), |shown, keys| {
+            if shown.contains("Go on? [y/N]")
+                && let Some(answer) = answer.take()
+            {
+                keys.write_all(answer.as_bytes()).unwrap();
+            }
+        })
+    };
+    install();
+    let (good, said) = alone(&["install", "mine"]);
+    assert!(good, "{said:?}");
+    let mine = || shop.home.join("bin/mine").exists();
+    for args in [
+        &["uninstall", "mine", "app"][..],
+        &["brew", "uninstall", "app"],
+    ] {
+        let shown = asking(args, "n\n");
+        let before = shown.split("Go on?").next().unwrap();
+        assert!(before.contains("To take app away, FERRO runs:"), "{shown}");
+        assert!(before.contains("app/1/setup.sh bye"), "{shown}");
+        assert!(shown.contains("Nothing was changed."), "{shown}");
+        assert!(there() && mine() && shop.ran().is_empty(), "{shown}");
+    }
+    let shown = asking(&["uninstall", "mine", "app"], "y\n");
+    assert_eq!(shown.matches("Go on?").count(), 1, "{shown}");
+    assert!(!there() && !mine(), "{shown}");
+    assert_eq!(shop.ran(), "bye\n");
+
+    // Nobody can be asked: as before, unless `--yes` accepts.
+    install();
+    let (good, [_, said]) = alone(&["uninstall", "app"]);
+    assert!(!good && said.contains("was not allowed to run"), "{said}");
+    assert!(there() && shop.ran().is_empty());
+    let (good, [said, _]) = alone(&["uninstall", "--yes", "app"]);
+    assert!(good && said.contains("app/1/setup.sh bye"), "{said}");
+    install();
+    let (good, [said, _]) = alone(&["--json", "uninstall", "--yes", "app"]);
+    let done: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let runs = done["uninstalled"][0]["runs"].to_string();
+    assert!(good && runs.ends_with(r#"app/1/setup.sh bye"]"#), "{said}");
+    assert!(!there());
+}
+
+/// Of a Brewfile too: each application is asked about, and each command, before the packages.
+#[test]
+fn a_brewfile_asks_all_before_it_installs() {
+    let runtime = || ferro_core::homebrew::runtime::missing_runtime().any();
+    if cfg!(target_os = "linux") && runtime() {
+        return;
+    }
+    let shop = Shop::open();
+    let there = || {
+        [
+            "Cellar/tool",
+            "Caskroom/app",
+            "Caskroom/link",
+            "Caskroom/suite",
+        ]
+        .map(|p| shop.prefix.join(p).exists())
+    };
+    let brewfile = |lines: &str| {
+        let file = shop.dir.path().join("Brewfile");
+        std::fs::write(&file, lines).unwrap();
+        file.display().to_string()
+    };
+    let ran = shop.dir.path().join("ran");
+    let of_app = shop.dir.path().join("ran.app");
+
+    // Nobody can answer: nothing is installed, not even the package that asks nothing.
+    let file = brewfile("brew \"tool\"\ncask \"app\"\n");
+    let args = ["brew", "bundle", "--file", &file];
+    let refused = shop.ferro(&args).stdin(Stdio::null()).output().unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(there(), [false; 4], "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains(RUN), "{said}");
+
+    // All the questions, then the work: what was refused is left out, with its command.
+    let file = brewfile(&format!(
+        "brew \"tool\", postinstall: \"touch {}\"\n\
+         cask \"app\", postinstall: \"touch {}\"\n\
+         cask \"link\"\ncask \"suite\"\n",
+        ran.display(),
+        of_app.display(),
+    ));
+    let args = ["brew", "bundle", "--file", &file];
+    let mut answers = vec!["y\n", "n\n"];
+    let mut asked = 0;
+    let (shown, good) = ended_on_a_terminal(shop.ferro(&args), |shown, keys| {
+        let now = shown.matches("[y/N]").count();
+        if now > asked
+            && let Some(answer) = answers.pop()
+        {
+            asked = now;
+            keys.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let (before, after) = shown.rsplit_once("[y/N]").unwrap();
+    assert_eq!(before.matches("[y/N]").count(), 1, "{shown}");
+    assert!(!before.contains("tool 1"), "{shown}");
+    // What is refused is told, and not asked about again for what needs it.
+    assert!(before.contains(RUN) && !after.contains(RUN), "{shown}");
+    assert!(after.contains("suite was not installed"), "{shown}");
+    assert!(after.contains("app was not installed"), "{shown}");
+    assert!(after.contains("app is not installed"), "{shown}");
+    assert!(
+        !good && !after.contains("everything the Brewfile lists"),
+        "{shown}"
+    );
+    assert_eq!(there(), [true, false, true, false], "{shown}");
+    assert_eq!(shop.ran(), "");
+    assert!(ran.exists() && !of_app.exists(), "{shown}");
+
+    // Accepted, what each one runs is told once, asked about once and done once, whichever
+    // comes first.
+    let both = Shop::open();
+    for (shop, lines, questions) in [
+        (&shop, "cask \"app\"\ncask \"suite\"\n", 2),
+        (&both, "cask \"suite\"\ncask \"app\"\n", 1),
+    ] {
+        let file = brewfile(lines);
+        let args = ["brew", "bundle", "--file", &file];
+        let mut asked = 0;
+        let shown = on_a_terminal(shop.ferro(&args), |shown, keys| {
+            let now = shown.matches("[y/N]").count();
+            if now > asked {
+                asked = now;
+                keys.write_all(b"y\n").unwrap();
+            }
+        });
+        assert_eq!(shown.matches("[y/N]").count(), questions, "{shown}");
+        for run in [RUN, "bin/true suite"] {
+            assert_eq!(shown.matches(run).count(), 1, "{shown}");
+        }
+        let (_, after) = shown.rsplit_once("[y/N]").unwrap();
+        assert!(!after.contains("FERRO runs"), "{shown}");
+        assert_eq!(shop.ran(), "\napp $(id) b\n", "{shown}");
+        for app in ["app", "suite"] {
+            assert!(shop.prefix.join("Caskroom").join(app).exists(), "{shown}");
+        }
+    }
+}
+
+/// The older version of an application has to delete what belongs to the administrator: with
+/// nobody to allow it, that is said before the packages are installed.
+#[test]
+fn what_needs_the_administrator_is_refused_before() {
+    let runtime = || ferro_core::homebrew::runtime::missing_runtime().any();
+    if cfg!(target_os = "linux") && runtime() {
+        return;
+    }
+    let shop = Shop::open();
+    let quiet = |args: &[&str]| {
+        let output = shop.ferro(args).stdin(Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), said)
+    };
+    let (good, said) = quiet(&["install", "link"]);
+    assert!(good, "{said}");
+    // Nobody can put a file there, `root` neither.
+    let closed = shop.dir.path().join("vendor/.ferro-write-test");
+    std::fs::create_dir(&closed).unwrap();
+    shop.publish(1, "2");
+    let file = shop.dir.path().join("Brewfile");
+    std::fs::write(&file, "brew \"tool\"\ncask \"link\"\n").unwrap();
+    let file = file.display().to_string();
+    let advice = "Type the command in a terminal, or add --yes";
+    for args in [
+        &["upgrade", "link"][..],
+        &["brew", "bundle", "--file", &file],
+    ] {
+        let (good, said) = quiet(args);
+        assert!(
+            !good && said.contains("suite, which was not allowed"),
+            "{args:?}: {said}"
+        );
+        assert!(said.contains(advice), "{args:?}: {said}");
+        assert!(
+            !shop.prefix.join("Cellar/tool").exists(),
+            "{args:?}: {said}"
+        );
+    }
+    // It keeps nothing else back.
+    let (good, said) = quiet(&["install", "tool"]);
+    assert!(good, "{said}");
+    let (good, said) = quiet(&["upgrade"]);
+    assert!(
+        good && said.contains("suite, which was not allowed"),
+        "{said}"
+    );
+    assert!(shop.prefix.join("Caskroom/link/1").exists(), "{said}");
 }
 
 /// It is asked about after it is shown, and not before.

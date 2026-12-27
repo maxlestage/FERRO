@@ -1,16 +1,17 @@
 //! The applications, fonts and commands of Homebrew (its "casks"), for the commands
 //! that are about packages too.
 
+use ferro_core::homebrew::caskroom::plain;
 use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::survey::Cask;
-use ferro_core::homebrew::{BrewError, Lookup, valid_name};
+use ferro_core::homebrew::{BrewError, Consent, Lookup, valid_name};
 use ferro_core::{
     BundleNeeds, CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, Error, Ferro, Kind,
 };
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
-use crate::brew::{self, Agreed, Asked};
+use crate::brew::{self, Accepted, Agreed, Asked, Removal};
 use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
 
@@ -98,31 +99,98 @@ pub fn split_installed(
     Ok((packages, casks))
 }
 
-/// What the vendors' own programs, which FERRO cannot undo, are needed for.
-fn vendors(plan: &CaskPlan) -> Vec<&str> {
-    let own = |stanza: &str| matches!(stanza, "pkg" | "installer");
-    plan.steps
-        .iter()
-        .filter(|step| step.cask.stanzas().any(|(stanza, _)| own(stanza)))
-        .map(|step| step.cask.token.as_str())
-        .collect()
+/// The applications that run something their user has to accept: programs of their vendors,
+/// and what only an administrator can do. With what they run, that of the version that is
+/// taken away first.
+fn vendors(plan: &CaskPlan) -> Accepted {
+    let steps = plan.steps.iter().filter_map(|step| {
+        let consent = step.consent.as_ref()?;
+        Some((step.cask.token.clone(), consent.clone()))
+    });
+    steps.collect()
 }
 
-/// Asks before the programs of vendors are run.
-fn accepts(plan: &CaskPlan, out: &Output) -> bool {
-    let vendors = vendors(plan);
-    if vendors.is_empty() {
+/// Whether all that an application runs is among what was accepted.
+fn is_agreed(agreed: &Accepted, (name, consent): (&str, &Consent)) -> bool {
+    let own = agreed.iter().filter(|(of, _)| of == name);
+    consent.beyond(own.map(|(_, accepted)| accepted)).is_none()
+}
+
+fn are_agreed(agreed: &Accepted, plan: &CaskPlan) -> bool {
+    let mut all = vendors(plan).into_iter();
+    all.all(|(name, consent)| is_agreed(agreed, (&name, &consent)))
+}
+
+/// Says what a list of applications run, `allowed` or not, before it is.
+fn show_consents<'a>(
+    consents: impl Iterator<Item = (&'a str, &'a Consent)>,
+    allowed: bool,
+    say: impl Fn(&str),
+) {
+    let (mut vendor, mut root) = (false, false);
+    for (name, consent) in consents {
+        let removes = consent.commands.is_empty();
+        let parts = [
+            (
+                &consent.removal,
+                match removes {
+                    true => format!("take {name} away"),
+                    false => format!("take the version of {name} that is there away first"),
+                },
+            ),
+            (&consent.commands, format!("install {name}")),
+        ];
+        for (commands, what) in parts.iter().filter(|(commands, _)| !commands.is_empty()) {
+            say(&match allowed {
+                true => format!("To {what}, FERRO runs:"),
+                false => format!("To {what}, nobody can be asked: this is left for you to type:"),
+            });
+            for command in *commands {
+                say(&format!("    {command}"));
+            }
+        }
+        vendor |= consent.vendor;
+        root |= consent.vendor && consent.runs().iter().any(|c| c.starts_with("sudo "));
+    }
+    if vendor {
+        say(&format!(
+            "FERRO does not see what the program of a vendor does, and cannot undo it.{}",
+            match root {
+                true => " With `sudo`, it has the rights of the administrator.",
+                false => "",
+            }
+        ));
+    }
+}
+
+/// Says what the applications of a plan run; not again for those that are `agreed` already.
+fn show_runs(plan: &CaskPlan, agreed: &Accepted, allowed: bool, say: impl Fn(&str)) {
+    let steps = plan.steps.iter().filter_map(|step| {
+        let (name, consent) = (step.cask.token.as_str(), step.consent.as_ref()?);
+        (!is_agreed(agreed, (name, consent))).then_some((name, consent))
+    });
+    show_consents(steps, allowed, say);
+}
+
+/// Asks before any of that is run, but for those that are `agreed` already. Nobody can be
+/// asked: what is needed was refused, and the rest is left to type.
+fn accepts(plan: &CaskPlan, agreed: &Accepted, out: &Output) -> bool {
+    if are_agreed(agreed, plan) {
         return true;
     }
-    out.line(&format!(
-        "The program of its vendor installs {}, with the rights of the administrator: FERRO \
-         does not see what it does, and cannot undo it.",
-        vendors.join(", ")
-    ));
-    out.ask("Go on?")
+    show_runs(plan, agreed, out.can_ask(), |line| out.line(line));
+    !out.can_ask() || out.ask("Go on?")
 }
 
-/// Has accepted, before anything of a command is done, that the programs of vendors are run.
+/// With these options, only what was accepted is run, when somebody was asked.
+fn only(options: &CaskOptions, plan: &CaskPlan, yes: bool, out: &Output) -> CaskOptions {
+    CaskOptions {
+        accepted: (!yes && out.can_ask()).then(|| vendors(plan)),
+        ..options.clone()
+    }
+}
+
+/// Has accepted, before anything of a command is done, what the applications run.
 /// Not accepted, nothing is installed; the rest of an upgrade goes on.
 pub fn agree(
     ferro: &Ferro,
@@ -131,21 +199,21 @@ pub fn agree(
     agreed: &mut Agreed,
     out: &Output,
 ) -> Result<(), Error> {
-    agreed.vendors = vendors(plan).into_iter().map(str::to_owned).collect();
+    agreed.vendors = vendors(plan);
     if agreed.vendors.is_empty() {
         return Ok(());
     }
-    show_plan(ferro, plan, false, out)?;
-    if accepts(plan, out) {
+    show_plan(ferro, plan, false, Runs::Asked, out)?;
+    if accepts(plan, &Accepted::new(), out) {
         return Ok(());
     }
     if mode == Mode::Upgrade {
-        out.warning("the applications stay as they are: `--yes` accepts the programs of vendors");
+        out.warning("the applications stay as they are: `--yes` accepts what they run");
         agreed.declined = true;
         return Ok(());
     }
     Err(BrewError::Refused(
-        "nothing was installed: the program of a vendor is to be accepted (`--yes` accepts)"
+        "nothing was installed: what the applications run is to be accepted (`--yes` accepts)"
             .to_owned(),
     )
     .into())
@@ -153,16 +221,35 @@ pub fn agree(
 
 /// Says how to allow what was refused because nobody could be asked.
 fn how(error: Error, consent: bool) -> Error {
+    let allowing = |why: String| format!("{why}. Type the command in a terminal, or add --yes");
     match error {
         Error::Homebrew(refused) if !consent => match *refused {
-            BrewError::Refused(why) if why.contains("not allowed") => BrewError::Refused(format!(
-                "{why}. Type the command in a terminal, or add --yes"
-            ))
-            .into(),
+            BrewError::Refused(why) if why.contains("not allowed") => {
+                BrewError::Refused(allowing(why)).into()
+            }
+            BrewError::Unavailable { name, reason } if reason.contains("not allowed") => {
+                let reason = allowing(reason);
+                BrewError::Unavailable { name, reason }.into()
+            }
+            BrewError::Dependency { name, of, reason } if reason.contains("not allowed") => {
+                let reason = allowing(reason);
+                BrewError::Dependency { name, of, reason }.into()
+            }
             other => other.into(),
         },
         other => other,
     }
+}
+
+/// What it comes to. What it takes that nobody can allow is refused here, before anything.
+pub fn planned(
+    ferro: &Ferro,
+    names: &[String],
+    mode: Mode,
+    options: &CaskOptions,
+) -> Result<CaskPlan, Error> {
+    let plan = ferro.cask_plan(names, mode, options);
+    plan.map_err(|error| how(error, options.administrator))
 }
 
 /// What a plan installs: the packages, then the applications.
@@ -173,22 +260,88 @@ fn installs(plan: &CaskPlan) -> Vec<String> {
     names
 }
 
-/// Installs the applications of a Brewfile.
-pub fn bundle(
-    ferro: &mut Ferro,
-    needs: &BundleNeeds,
+/// What installing these applications of a Brewfile comes to, each with its places.
+fn planned_bundle(
+    ferro: &Ferro,
+    casks: &[Wanted],
     yes: bool,
-    out: &mut Output,
-) -> Result<Vec<CaskDone>, Error> {
+    out: &Output,
+) -> Result<Vec<(CaskPlan, CaskOptions)>, Error> {
     let consent = yes || out.can_ask();
     let options = CaskOptions {
         administrator: consent,
         vendor_programs: consent,
         ..CaskOptions::default()
     };
+    let plans = ferro.brew_bundle_casks(casks, &options);
+    plans.map_err(|error| how(error, consent))
+}
+
+/// An application of a Brewfile, and the places it is to be put in.
+type Wanted = (String, Vec<(String, String)>);
+
+/// Has accepted, before anything of a Brewfile is installed, what each of its applications
+/// runs. One of which it is not is left out, with those that need it.
+pub fn agree_bundle(
+    ferro: &Ferro,
+    needs: &BundleNeeds,
+    yes: bool,
+    out: &Output,
+) -> Result<Agreed, Error> {
+    let mut agreed = Agreed::default();
+    let plans = planned_bundle(ferro, &needs.casks, yes, out)?;
+    for ((name, _), (plan, _)) in needs.casks.iter().zip(&plans) {
+        let asked = vendors(plan);
+        if yes || asked.is_empty() {
+            continue;
+        }
+        // Another one can need the same.
+        match agreed.of(name, plan) {
+            Some(true) => continue,
+            Some(false) => {
+                agreed.refused.push(name.clone());
+                continue;
+            }
+            None => show_plan(ferro, plan, false, Runs::Asked, out)?,
+        }
+        if accepts(plan, &agreed.vendors, out) {
+            agreed.vendors.extend(asked);
+        } else {
+            agreed.refused.push(name.clone());
+            let new = asked.into_iter();
+            let new = new.filter(|(name, consent)| !is_agreed(&agreed.vendors, (name, consent)));
+            agreed.kept_out.push(new.map(|(name, _)| name).collect());
+        }
+    }
+    Ok(agreed)
+}
+
+impl Agreed {
+    /// Whether what `plan` does for the application `name` was accepted; `None`: nobody was
+    /// asked about all of it.
+    fn of(&self, name: &String, plan: &CaskPlan) -> Option<bool> {
+        let vendors = vendors(plan);
+        let is_there = |name: &String| vendors.iter().any(|(of, _)| of == name);
+        let brings = |kept: &Vec<String>| kept.iter().all(is_there);
+        if self.refused.contains(name) || self.kept_out.iter().any(brings) {
+            return Some(false);
+        }
+        (are_agreed(&self.vendors, plan) && !vendors.is_empty()).then_some(true)
+    }
+}
+
+/// Installs the applications of a Brewfile.
+pub fn bundle(
+    ferro: &mut Ferro,
+    needs: &BundleNeeds,
+    yes: bool,
+    agreed: &mut Agreed,
+    out: &mut Output,
+) -> Result<Vec<CaskDone>, Error> {
     let mut done = Vec::new();
-    let plans = ferro.brew_bundle_casks(needs, &options)?;
-    for (at, (plan, options)) in plans.iter().enumerate() {
+    let plans = planned_bundle(ferro, &needs.casks, yes, out)?;
+    for (at, wanted) in needs.casks.iter().enumerate() {
+        let name = &wanted.0;
         let after = |at: usize| {
             plans[at..]
                 .iter()
@@ -198,13 +351,25 @@ pub fn bundle(
         out.then(after(at));
         out.go_on()?;
         out.then(after(at + 1));
-        show_plan(ferro, plan, false, out)?;
-        if !yes && !accepts(plan, out) {
-            out.line("It was not installed.");
+        // Those before it can have brought what it needs, or itself.
+        let now = planned_bundle(ferro, std::slice::from_ref(wanted), yes, out)?;
+        let Some((plan, options)) = now.first() else {
+            continue;
+        };
+        // Shown when it was asked about.
+        let answered = agreed.of(name, plan);
+        if answered.is_none() {
+            show_plan(ferro, plan, false, Runs::unless(yes), out)?;
+        }
+        if !yes && !answered.unwrap_or_else(|| accepts(plan, &agreed.vendors, out)) {
+            out.line(&format!("{name} was not installed."));
+            agreed.refused.push(name.clone());
             continue;
         }
-        let installed =
-            out.stoppable(installs(plan), |out| ferro.cask_install(plan, options, out))?;
+        let options = only(options, plan, yes, out);
+        let installed = out.stoppable(installs(plan), |out| {
+            ferro.cask_install(plan, &options, out)
+        })?;
         show_done(&installed, "installed", out);
         done.extend(installed);
     }
@@ -224,6 +389,7 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
             .collect(),
         administrator: consent,
         vendor_programs: consent,
+        accepted: None,
     }
 }
 
@@ -239,26 +405,30 @@ pub fn install(
 ) -> Result<Value, Error> {
     let (dry_run, yes) = (asked.dry_run, asked.yes);
     let options = options(asked, out);
-    let plan = ferro.cask_plan(names, mode, &options)?;
+    let plan = planned(ferro, names, mode, &options)?;
     let agreed = asked.agreed.as_ref().filter(|a| !a.vendors.is_empty());
-    let agreed = agreed.map(|agreed| {
-        let mut vendors = vendors(&plan).into_iter();
-        let all = vendors.all(|name| agreed.vendors.iter().any(|agreed| agreed == name));
-        (all, agreed.declined)
-    });
-    if let Some((_, true)) = agreed {
+    if agreed.is_some_and(|agreed| agreed.declined) {
         return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
     }
-    let agreed = agreed.is_some_and(|(all, _)| all);
+    // What changed since is asked about again.
+    let vendors = agreed.map(|agreed| agreed.vendors.clone());
+    let agreed = vendors
+        .as_ref()
+        .is_some_and(|agreed| are_agreed(agreed, &plan));
     if !agreed {
-        show_plan(ferro, &plan, dry_run, out)?;
+        let runs = match dry_run {
+            true => Runs::Told(options.administrator),
+            false => Runs::unless(yes),
+        };
+        show_plan(ferro, &plan, dry_run, runs, out)?;
     }
     let mut done = Vec::new();
     if !dry_run {
-        if !yes && !agreed && !accepts(&plan, out) {
+        if !yes && !agreed && !accepts(&plan, &vendors.unwrap_or_default(), out) {
             out.line("Nothing was changed.");
             return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
         }
+        let options = only(&options, &plan, yes, out);
         done = out
             .stoppable(installs(&plan), |out| {
                 ferro.cask_install(&plan, &options, out)
@@ -306,12 +476,37 @@ fn steps_json(plan: &CaskPlan) -> Vec<Value> {
             "version": step.cask.version,
             "replaces": step.replaces,
             "on_request": step.on_request,
+            "runs": step.consent.as_ref().map(Consent::runs).unwrap_or_default(),
         })
     });
     steps.collect()
 }
 
-fn show_plan(ferro: &Ferro, plan: &CaskPlan, dry_run: bool, out: &Output) -> Result<(), Error> {
+/// Who says what is run.
+#[derive(Clone, Copy)]
+enum Runs {
+    /// [`accepts`], which comes next.
+    Asked,
+    /// The plan: it is allowed, or not.
+    Told(bool),
+}
+
+impl Runs {
+    fn unless(yes: bool) -> Runs {
+        match yes {
+            true => Runs::Told(true),
+            false => Runs::Asked,
+        }
+    }
+}
+
+fn show_plan(
+    ferro: &Ferro,
+    plan: &CaskPlan,
+    dry_run: bool,
+    runs: Runs,
+    out: &Output,
+) -> Result<(), Error> {
     for (name, version) in &plan.already {
         if !plan.over.contains(name) {
             out.note(&format!("  {name} {version} is already installed"));
@@ -334,7 +529,10 @@ fn show_plan(ferro: &Ferro, plan: &CaskPlan, dry_run: bool, out: &Output) -> Res
         out.note(&line);
     }
     for warning in &plan.warnings {
-        out.warning(warning);
+        out.warning(&plain(warning));
+    }
+    if let Runs::Told(allowed) = runs {
+        show_runs(plan, &Accepted::new(), allowed, |line| out.note(line));
     }
     if dry_run && !plan.is_empty() {
         out.note(&format!(
@@ -370,23 +568,49 @@ pub fn show_done(done: &[CaskDone], verb: &str, out: &Output) {
     }
 }
 
-/// Removes installed casks.
+/// Says what removing applications runs, and has it accepted when somebody can be asked;
+/// `None`: it was not. When nobody can, nothing of it is said to be run: what is not allowed
+/// is refused, or left to type.
+pub fn agree_removal(
+    ferro: &Ferro,
+    names: &[String],
+    removal: Removal,
+    out: &Output,
+) -> Result<Option<Accepted>, Error> {
+    if names.is_empty() || !(removal.yes || out.can_ask()) {
+        return Ok(Some(Accepted::new()));
+    }
+    let casks = ferro.cask_removal(names, removal.ignore_dependencies)?;
+    let runs = ferro.cask_removal_runs(&casks)?;
+    let consents = runs.iter().map(|(name, consent)| (name.as_str(), consent));
+    match removal.yes {
+        true => show_consents(consents, true, |line| out.note(line)),
+        false => show_consents(consents, true, |line| out.line(line)),
+    }
+    if !removal.yes && !runs.is_empty() && !out.ask("Go on?") {
+        out.line("Nothing was changed.");
+        return Ok(None);
+    }
+    Ok(Some(runs))
+}
+
+/// Removes installed casks, of which `accepted` was.
 pub fn uninstall(
     ferro: &mut Ferro,
     names: &[String],
-    zap: bool,
-    force: bool,
-    yes: bool,
+    removal: Removal,
+    accepted: Accepted,
     out: &Output,
 ) -> Result<Vec<CaskDone>, Error> {
-    let consent = yes || out.can_ask();
+    let consent = removal.yes || out.can_ask();
     let options = CaskOptions {
         administrator: consent,
         vendor_programs: consent,
+        accepted: (consent && !removal.yes).then_some(accepted),
         ..CaskOptions::default()
     };
     let removed = ferro
-        .cask_uninstall(names, zap, force, &options)
+        .cask_uninstall(names, removal.zap, removal.ignore_dependencies, &options)
         .map_err(|error| how(error, consent))?;
     show_done(&removed, "uninstalled", out);
     Ok(removed)

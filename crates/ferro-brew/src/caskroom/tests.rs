@@ -89,6 +89,7 @@ struct World {
     places: Places,
     linux: bool,
     mac: Mac,
+    library: PathBuf,
     administrator: bool,
     vendor_programs: bool,
 }
@@ -108,6 +109,7 @@ impl World {
         fs::create_dir(&apps).unwrap();
         let places =
             Places::new(&home, linux, None).options(&format!("--appdir={}", apps.display()));
+        let library = dir.path().join("Library");
         World {
             dir,
             prefix,
@@ -115,6 +117,7 @@ impl World {
             places,
             linux,
             mac: Mac::new(reply),
+            library,
             administrator: false,
             vendor_programs: false,
         }
@@ -127,6 +130,7 @@ impl World {
             home: &self.home,
             user: "ada",
             linux: self.linux,
+            library: &self.library,
             runner: &self.mac,
             administrator: self.administrator,
             vendor_programs: self.vendor_programs,
@@ -148,17 +152,91 @@ impl World {
         let archive = self.download(bytes);
         let context = self.context();
         check(&context, order)?;
-        install(&context, order, stage(&context, order, &archive)?)
+        self.told(self.runs(order), || {
+            install(&context, order, stage(&context, order, &archive)?)
+        })
     }
 
     fn upgrade(&self, order: &Order<'_>, bytes: &[u8]) -> Result<Done, BrewError> {
         let archive = self.download(bytes);
         let context = self.context();
-        upgrade(&context, order, stage(&context, order, &archive)?)
+        self.told(self.runs(order), || {
+            upgrade(&context, order, stage(&context, order, &archive)?)
+        })
     }
 
     fn uninstall(&self, token: &str) -> Result<Done, BrewError> {
-        uninstall(&self.context(), &installed(&self.prefix, token).unwrap())
+        let cask = installed(&self.prefix, token).unwrap();
+        self.told(self.removal(&cask), || uninstall(&self.context(), &cask))
+    }
+
+    /// What the user is told that installing `order` runs.
+    fn runs(&self, order: &Order<'_>) -> Vec<String> {
+        self.unseen(|| {
+            let (before, new) = foresee(&self.context(), order);
+            [before.commands(), new.commands()].concat()
+        })
+    }
+
+    fn removal(&self, cask: &Cask) -> Vec<String> {
+        self.unseen(|| foresee_removal(&self.context(), cask).commands())
+    }
+
+    /// Without what it asks the system.
+    fn unseen<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.mac.calls.borrow().len();
+        let done = work();
+        self.mac.calls.borrow_mut().truncate(before);
+        done
+    }
+
+    /// Does `work`, that must not run a program of a vendor, nor anything as the
+    /// administrator, that `told` does not have.
+    fn told(
+        &self,
+        told: Vec<String>,
+        work: impl FnOnce() -> Result<Done, BrewError>,
+    ) -> Result<Done, BrewError> {
+        let before = self.mac.calls.borrow().len();
+        let done = work();
+        // A failure is undone, which is not told before.
+        let Ok(done) = done else { return done };
+        let whole = told;
+        let told: Vec<&str> = whole
+            .iter()
+            .filter_map(|line| line.split("   #").next())
+            .collect();
+        let aside = self.prefix.staging();
+        for call in &self.mac.calls.borrow()[before..] {
+            let of_a_vendor = call.program.starts_with(self.dir.path());
+            // One that writes its completions is given nothing of the user's.
+            let of_a_vendor = of_a_vendor && !call.clean;
+            if !(call.root || of_a_vendor) || call.program == Path::new("/usr/bin/true") {
+                continue;
+            }
+            let mut call = call.clone();
+            for arg in &mut call.args {
+                let path = Path::new(arg);
+                if path.ends_with("choices.xml") {
+                    *arg = "choices.xml".into();
+                } else if path.starts_with(&aside) {
+                    *arg = aside.clone().into();
+                }
+            }
+            let mut line = self.context().line(&call);
+            // What is given too many paths to be read says how many.
+            let count = call.input.iter().filter(|byte| **byte == 0).count();
+            call.input.clear();
+            let short = format!("{}   # given {count} paths", self.context().line(&call));
+            if whole.iter().any(|told| told.starts_with(&short)) {
+                line = self.context().line(&call);
+            }
+            assert!(told.contains(&&*line), "{line}\nis not among {told:#?}");
+        }
+        for left in &done.remaining {
+            assert!(told.contains(&&**left), "{left}\nis not among {told:#?}");
+        }
+        Ok(done)
     }
 
     /// Everything but what was downloaded: paths, links, and contents.
@@ -613,7 +691,7 @@ fn what_the_user_allowed_stays_with_the_same_author() {
         let done = upgrade(&world.context(), &next, staged).unwrap();
         let case = format!("{approved:?} {old} {new}");
         let marks = world.mac.ran("xargs");
-        let given = marks.iter().filter(|mark| mark.contains(" 01c1\\;"));
+        let given = marks.iter().filter(|mark| mark.contains(" '01c1;"));
         assert_eq!(given.count(), usize::from(inherits), "{case}: {marks:?}");
         let warned = done
             .notes
@@ -746,7 +824,7 @@ fn an_application_that_changes_its_name_stays_allowed() {
     assert!(world.path("Applications/X 6.app").exists());
     let marks = world.mac.ran("xargs");
     assert!(
-        marks.iter().any(|mark| mark.contains(" 01c1\\;")),
+        marks.iter().any(|mark| mark.contains(" '01c1;")),
         "{marks:?}"
     );
 }
@@ -802,7 +880,7 @@ fn an_application_is_moved_and_keeps_its_directory() {
     assert_eq!(marks.len(), 1);
     assert!(
         marks[0].starts_with(
-            "/usr/bin/xargs -0 -- /usr/bin/xattr -w com.apple.quarantine 0181\\;694a6d25\\;FERRO\\;"
+            "/usr/bin/xargs -0 -- /usr/bin/xattr -w com.apple.quarantine '0181;694a6d25;FERRO;"
         ),
         "{marks:?}"
     );
@@ -1098,7 +1176,7 @@ fn what_is_not_understood_or_allowed_is_refused_before() {
             json!({"artifact": ["x", {"target": "~/Library"}]}),
             "it would replace",
         ),
-        (json!({"pkg": ["x.pkg"]}), "sudo /usr/sbin/installer -pkg"),
+        (json!({"pkg": ["x.pkg"]}), "/usr/sbin/installer -pkg"),
         (
             json!({"installer": [{"script": {"executable": "i"}}]}),
             "a program of its own",
@@ -1257,8 +1335,8 @@ fn directives_stop_and_remove_what_the_application_left() {
     assert_eq!(world.mac.ran("kill"), ["/bin/kill -TERM 42"]);
     let calls = world.mac.ran("osascript");
     assert!(
-        calls.iter().any(|c| c.contains("path\\ is\\ "))
-            && calls.iter().any(|c| c.contains("name\\ is\\ "))
+        calls.iter().any(|c| c.contains("path is "))
+            && calls.iter().any(|c| c.contains("name is "))
     );
     assert_eq!(
         done.remaining,
@@ -1496,23 +1574,20 @@ fn programs_are_run_with_what_they_are_given() {
     clean.clean = true;
     clean.env.push(("A".to_owned(), "b".to_owned()));
     assert_eq!(System.run(&clean).unwrap().stdout, "b\n");
-    assert_eq!(
-        clean.root(true).shown(),
-        "sudo /bin/sh -c echo\\ \\$HOME\\$A"
-    );
+    assert_eq!(clean.root(true).shown(), "sudo /bin/sh -c 'echo $HOME$A'");
     // What is told to the user before it runs says all that it is given.
     let mut call = Call::new("/usr/bin/xargs").args(["-0", "/bin/rm"]);
     assert_eq!(call.typed(), "/usr/bin/xargs -0 /bin/rm");
     call = call.input("/a b\0/c\0").root(true);
     assert_eq!(
         call.typed(),
-        "printf '%s\\0' /a\\ b /c | sudo /usr/bin/xargs -0 /bin/rm"
+        "printf '%s\\0' '/a b' /c | sudo /usr/bin/xargs -0 /bin/rm"
     );
     call.input = b"yes\n".to_vec();
     call.env.push(("A".to_owned(), "b c".to_owned()));
     assert_eq!(
         call.typed(),
-        "printf %s yes'\n' | sudo /usr/bin/env A\\=b\\ c /usr/bin/xargs -0 /bin/rm"
+        "printf %s $'yes\\n' | sudo /usr/bin/env A='b c' /usr/bin/xargs -0 /bin/rm"
     );
 }
 
@@ -1570,6 +1645,106 @@ fn a_package_leaves_before_the_next_one_arrives() {
     assert!(installed(&world.prefix, "x").is_some());
 }
 
+/// What was accepted stays so when what is there changes by itself, and only then.
+#[test]
+fn a_shorter_list_was_accepted_with_the_whole() {
+    let system = TempDir::new("caskroom-system");
+    let vendor = system.path().join("Vendor");
+    for count in [3, 20] {
+        let volume = system.path().display().to_string();
+        let mut world = World::with(false, move |call| {
+            let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
+            match call.program.file_name()?.to_str()? {
+                "pkgutil" if args[0].starts_with("--pkgs=") => says("com.example.pkg\n"),
+                "pkgutil" if args[0] == "--pkg-info-plist" => says(&format!(
+                    "<key>volume</key><string>{volume}</string>\
+                     <key>install-location</key><string>/</string>"
+                )),
+                "pkgutil" if args[0] == "--files" => {
+                    let files = (0..count).map(|n| format!("Vendor/{n}\n"));
+                    says(&format!("Vendor\n{}", files.collect::<String>()))
+                }
+                "installer" | "pkgutil" | "true" => says(""),
+                "xargs" if args.iter().any(|a| a == "/bin/rm") => {
+                    for path in call
+                        .input
+                        .split(|byte| *byte == 0)
+                        .filter(|p| !p.is_empty())
+                    {
+                        let _ = fs::remove_file(std::str::from_utf8(path).unwrap());
+                    }
+                    says("")
+                }
+                "xargs" => says(""),
+                _ => None,
+            }
+        });
+        world.administrator = true;
+        let artifacts = [
+            json!({"uninstall": [{"pkgutil": "com.example.pkg"}]}),
+            json!({"pkg": ["x.pkg"]}),
+        ];
+        let package = Order {
+            file_name: "x.pkg",
+            ..order("x", "1", &artifacts)
+        };
+        fs::create_dir_all(&vendor).unwrap();
+        for file in 1..count {
+            fs::write(vendor.join(file.to_string()), "").unwrap();
+        }
+        world.install(&package, b"xar!").unwrap();
+        let cask = installed(&world.prefix, "x").unwrap();
+        let consent = || crate::cask::removal(&world.context(), &cask).unwrap();
+        let accepted = consent();
+        let beyond = || consent().beyond([&accepted].into_iter());
+        fs::write(vendor.join(".DS_Store"), "").unwrap();
+        assert_eq!(beyond(), None);
+        fs::remove_file(vendor.join("1")).unwrap();
+        assert_eq!(beyond(), None);
+        // As many as before, but not the same.
+        fs::write(vendor.join("0"), "").unwrap();
+        assert!(beyond().unwrap().contains("/bin/rm"));
+        assert!(consent().beyond([].into_iter()).is_some());
+        world.uninstall("x").unwrap();
+        assert_eq!(fs::read_dir(&vendor).unwrap().count(), 0);
+    }
+}
+
+/// macOS watches what is written in an application.
+#[test]
+fn nothing_is_written_in_an_application_to_foresee() {
+    use std::os::unix::fs::MetadataExt;
+    let world = World::new(false);
+    let artifacts = [
+        json!({"app": ["X.app"]}),
+        json!({"uninstall": [{"delete": "$APPDIR/X.app/Contents/MacOS/x"}]}),
+    ];
+    let first = order("x", "1", &artifacts);
+    let content = bundle("1", "com.example.x");
+    world.install(&first, &content).unwrap();
+    let app = world.path("Applications/X.app");
+    let directories = [
+        app.clone(),
+        app.join("Contents"),
+        app.join("Contents/MacOS"),
+    ];
+    // The time it changed cannot be set back.
+    let times = || {
+        directories
+            .each_ref()
+            .map(|dir| dir.metadata().map(|m| (m.ctime(), m.ctime_nsec())).unwrap())
+    };
+    let before = times();
+    std::thread::sleep(Duration::from_millis(20));
+    let cask = installed(&world.prefix, "x").unwrap();
+    let next = order("x", "2", &artifacts);
+    world.runs(&next);
+    world.removal(&cask);
+    check(&world.context(), &next).unwrap();
+    can_be_removed(&world.context(), &cask).unwrap();
+    assert_eq!(times(), before);
+}
+
 #[test]
 fn what_the_new_version_brings_is_not_thrown_away() {
     let mut world = World::new(true);
@@ -1610,6 +1785,89 @@ fn what_the_new_version_brings_is_not_thrown_away() {
         .unwrap();
     let app = world.path("Applications/X.app");
     assert!(app.join("Contents/only-2.0").exists());
+}
+
+/// What nobody can allow is refused by the plan, and not once other things are done.
+#[test]
+fn what_only_an_administrator_can_replace_is_known_before() {
+    let mut world = World::new(false);
+    let first = [json!({"app": ["X.app"]})];
+    let first = order("x", "1.0", &first);
+    world
+        .install(&first, &bundle("1.0", "com.example.x"))
+        .unwrap();
+    let app = world.path("Applications/X.app");
+    let mode = |mode| fs::set_permissions(&app, fs::Permissions::from_mode(mode)).unwrap();
+    let second = [json!({"app": ["X.app"]})];
+    let second = order("x", "2.0", &second);
+    let there = installed(&world.prefix, "x").unwrap();
+    check(&world.context(), &second).unwrap();
+    mode(0o555);
+    // Nothing is closed to `root`.
+    if !ferro_platform::may_write(&app) {
+        for error in [
+            check(&world.context(), &second).unwrap_err(),
+            can_be_removed(&world.context(), &there).unwrap_err(),
+        ] {
+            let said = error.to_string();
+            assert!(said.contains("X.app, which was not allowed"), "{said}");
+        }
+        world.administrator = true;
+        check(&world.context(), &second).unwrap();
+        can_be_removed(&world.context(), &there).unwrap();
+        world.administrator = false;
+    }
+    mode(0o755);
+    world.uninstall("x").unwrap();
+
+    // What the older version deletes, where the next one goes.
+    let closed = world.path("vendor");
+    let deleting = |place: &str| {
+        let target = closed.join("suite/x").display().to_string();
+        [
+            json!({"uninstall": [{"delete": closed.join(place).display().to_string()}]}),
+            json!({"binary": ["x", {"target": target}]}),
+        ]
+    };
+    let archive = zip(&[Entry::bin("x", "x"), Entry::file("y", "y")]);
+    for (place, refused) in [("suite", true), ("other", false)] {
+        fs::create_dir_all(closed.join(place)).unwrap();
+        let artifacts = deleting(place);
+        world
+            .install(&order("tool", "1", &artifacts), &archive)
+            .unwrap();
+        close(&closed);
+        let next = order("tool", "2", &artifacts);
+        let checked = check(&world.context(), &next).map_err(|error| error.to_string());
+        let said = checked.err().unwrap_or_default();
+        assert_eq!(
+            said.contains("suite, which was not allowed"),
+            refused,
+            "{said}"
+        );
+        assert_eq!(said.is_empty(), !refused, "{said}");
+        world.administrator = true;
+        check(&world.context(), &next).unwrap();
+        world.administrator = false;
+        fs::remove_dir(closed.join(".ferro-write-test")).unwrap();
+        world.uninstall("tool").unwrap();
+    }
+
+    // Where no right that is given would help, none is asked for.
+    let artifacts = [
+        json!({"uninstall": [{"delete": "$APPDIR/X.app"}]}),
+        json!({"app": ["X.app"]}),
+    ];
+    let first = order("x", "1.0", &artifacts);
+    world
+        .install(&first, &bundle("1.0", "com.example.x"))
+        .unwrap();
+    close(&world.path("Applications"));
+    let error = check(&world.context(), &order("x", "2.0", &artifacts)).unwrap_err();
+    assert!(
+        error.to_string().contains("its application goes in"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1926,4 +2184,767 @@ fn an_application_that_is_closed_to_the_user_is_replaced_whole() {
     world.upgrade(&second, &bytes).unwrap();
     assert!(app.join("Contents/only-2.0").exists());
     assert!(!app.join(".ferro-write-test").exists());
+}
+
+/// Does for real what the administrator is asked to do to files.
+fn as_root(call: &Call) -> Option<Answer> {
+    let name = call.program.file_name()?.to_str()?;
+    if !call.root || !["mv", "mkdir", "rmdir", "rm", "ln"].contains(&name) {
+        return (call.program.ends_with("true") || call.program.ends_with("chown"))
+            .then(|| says(""))?;
+    }
+    let directories = call.args.iter().map(Path::new).filter(|path| path.is_dir());
+    if name == "rmdir" {
+        for directory in directories.filter(|dir| fs::read_dir(dir).unwrap().count() == 1) {
+            let _ = fs::remove_dir_all(directory.join(".ferro-write-test"));
+        }
+    }
+    let done = std::process::Command::new(name).args(&call.args).output();
+    let done = done.unwrap();
+    assert!(done.status.success(), "{}: {done:?}", call.shown());
+    if name == "mkdir" {
+        close(Path::new(call.args.last().unwrap()));
+    }
+    says("")
+}
+
+fn driver(version: &str) -> Vec<u8> {
+    zip(&[
+        Entry::file("X.app/Contents/x", version),
+        Entry::file("X.driver/Contents/driver", version),
+    ])
+}
+
+/// With what `more` says, an application and a driver in `/Library`.
+fn with_a_driver(world: &World, more: &[Value]) -> Vec<Value> {
+    let target = world.library.join("Audio/Vendor/X.driver");
+    let mut all = vec![
+        json!({"app": ["X.app"]}),
+        json!({"artifact": ["X.driver", {"target": target}]}),
+    ];
+    all.extend_from_slice(more);
+    all
+}
+
+/// A Mac where only the administrator changes `/Library`.
+fn closed_mac() -> World {
+    let mut world = World::with(false, as_root);
+    (world.administrator, world.vendor_programs) = (true, true);
+    close(&world.library.join("Audio"));
+    world
+}
+
+#[test]
+fn what_is_for_all_the_users_is_put_by_the_administrator() {
+    let mut world = closed_mac();
+    let before = world.state();
+    let artifacts = with_a_driver(&world, &[]);
+    let first = order("x", "1", &artifacts);
+    let target = world.library.join("Audio/Vendor/X.driver");
+    let read = || fs::read_to_string(target.join("Contents/driver")).unwrap();
+
+    world.administrator = false;
+    let error = world.install(&first, &driver("1")).unwrap_err().to_string();
+    assert!(
+        error.contains("only an administrator can change") && error.contains("not allowed"),
+        "{error}"
+    );
+    assert_eq!(world.state(), before);
+    world.administrator = true;
+
+    // Nothing of what the user has there is replaced.
+    fs::create_dir_all(&target).unwrap();
+    let error = world.install(&first, &driver("1")).unwrap_err();
+    assert!(matches!(error, BrewError::Occupied { .. }), "{error}");
+    fs::remove_dir_all(target.parent().unwrap()).unwrap();
+
+    world.install(&first, &driver("1")).unwrap();
+    assert_eq!(read(), "1");
+    // What Homebrew finds it by.
+    let link = world.path("brew/Caskroom/x/1/X.driver");
+    assert_eq!(fs::read_link(&link).unwrap(), target);
+    let (parent, target) = (target.parent().unwrap().display(), target.display());
+    let ran = [world.mac.ran("mkdir"), world.mac.ran("mv")].concat();
+    assert_eq!(
+        ran,
+        [
+            format!("sudo /bin/mkdir -p -- {parent}"),
+            format!("sudo /bin/mv -- {} {target}", link.display()),
+        ]
+    );
+
+    // The directory of the older version is filled again, as for an application: its files
+    // are the user's.
+    world
+        .upgrade(&order("x", "2", &artifacts), &driver("2"))
+        .unwrap();
+    assert_eq!((read().as_str(), world.mac.ran("mv").len()), ("2", 1));
+
+    world.administrator = false;
+    let installed = world.state();
+    let error = world.uninstall("x").unwrap_err().to_string();
+    assert!(error.contains("not allowed"), "{error}");
+    assert_eq!(world.state(), installed);
+    world.administrator = true;
+    let done = world.uninstall("x").unwrap();
+    assert_eq!((done.notes.len(), done.remaining.len()), (0, 0), "{done:?}");
+    // Its directory could be of the system: it stays, as with Homebrew.
+    assert_eq!(world.mac.ran("rmdir"), [""; 0]);
+    fs::remove_dir_all(world.library.join("Audio/Vendor")).unwrap();
+    let mut after = world.state();
+    after.retain(|path, what| before.contains_key(path) || what != "/" || path.contains("Library"));
+    assert_eq!(after, before);
+
+    // What somebody took away already needs nobody.
+    world.install(&first, &driver("1")).unwrap();
+    fs::remove_dir_all(world.library.join("Audio/Vendor")).unwrap();
+    world.administrator = false;
+    let done = world.uninstall("x").unwrap();
+    assert!(done.notes[0].contains("was not there any more"), "{done:?}");
+}
+
+#[test]
+fn what_the_administrator_did_is_undone_with_the_rest() {
+    let mut world = closed_mac();
+    let before = world.state();
+    let target = world.library.join("Audio/Vendor/X.driver");
+    let steps = |step: Value| json!({"postflight_steps": [{"steps": [step]}]});
+    let given = steps(
+        json!({"type": "set_ownership", "user": "root", "group": "wheel",
+                             "paths": [{"path": target}]}),
+    );
+    let broken = steps(json!({"type": "run", "command": {"base": "appdir", "path": "X.app/none"}}));
+    let good = with_a_driver(&world, std::slice::from_ref(&given));
+    let bad = with_a_driver(&world, &[given, broken]);
+    let error = world
+        .install(&order("x", "1", &bad), &driver("1"))
+        .unwrap_err();
+    // Told as a failure of the whole, whose cause is said.
+    let error = error.to_string();
+    assert!(
+        error.starts_with("x, step 1 (`run`): ") && error.ends_with("X.app/none` failed: no"),
+        "{error}"
+    );
+    let mut after = world.state();
+    after.retain(|path, what| before.contains_key(path) || what != "/" || path.contains("Library"));
+    assert_eq!(after, before);
+    let owners = world.mac.ran("chown");
+    let place = target.display();
+    assert_eq!(
+        owners,
+        [
+            format!("sudo /usr/sbin/chown -R -- root:wheel {place}"),
+            format!("sudo /usr/sbin/chown -R -- ada {place}"),
+        ]
+    );
+
+    // The older version comes back, whoever its files belong to.
+    world
+        .install(&order("x", "1", &good), &driver("1"))
+        .unwrap();
+    close(&target);
+    let before = world.state();
+    world
+        .upgrade(&order("x", "2", &bad), &driver("2"))
+        .unwrap_err();
+    assert_eq!(world.state(), before);
+    world
+        .upgrade(&order("x", "2", &good), &driver("2"))
+        .unwrap();
+    let read = || fs::read_to_string(target.join("Contents/driver")).unwrap();
+    assert_eq!(read(), "2");
+    assert!(!target.join(".ferro-write-test").exists());
+
+    // Interrupted, the journal knows what had been moved.
+    let operation = crate::pour::operation(&world.prefix, "x");
+    let mut journal = Journal::open(&operation, "x").unwrap();
+    let aside = operation.join("root-0");
+    journal
+        .rename_by(&target, &aside, || fs::rename(&target, &aside))
+        .unwrap();
+    drop(journal);
+    assert!(!target.exists());
+    let recovered = crate::pour::recover(&world.prefix).unwrap();
+    assert_eq!((&*recovered[0].problems, &*read()), (&[][..], "2"));
+    let before = world.state();
+
+    // The password refused, nothing changes.
+    world.mac.reply = Box::new(|call| if call.root { fails("") } else { None });
+    world.uninstall("x").unwrap_err();
+    assert_eq!(world.state(), before);
+}
+
+#[test]
+fn a_program_of_the_vendor_finishes_an_installation() {
+    let mut world = World::with(false, |call| {
+        call.program.ends_with("finish").then(|| says(""))?
+    });
+    let run = |command: Value, more: Value| {
+        let mut step = json!({"type": "run", "command": command});
+        let more = more.as_object().unwrap().clone();
+        step.as_object_mut().unwrap().extend(more);
+        json!({"postflight_steps": [{"steps": [step]}]})
+    };
+    let finish = json!({"base": "appdir", "path": "X.app/finish"});
+    let put = |world: &World, step: Value| {
+        let artifacts = [json!({"app": ["X.app"]}), step];
+        let archive = zip(&[Entry::file("X.app/finish", "")]);
+        world.install(&order("x", "1.2.3", &artifacts), &archive)
+    };
+    let before = world.state();
+    let error = put(&world, run(finish.clone(), json!({}))).unwrap_err();
+    assert!(error.to_string().contains("was not allowed"), "{error}");
+    world.vendor_programs = true;
+    let error = put(&world, run(finish.clone(), json!({"sudo": true}))).unwrap_err();
+    assert!(
+        error.to_string().contains("only an administrator"),
+        "{error}"
+    );
+
+    let step = run(
+        finish.clone(),
+        json!({"args": ["{{version.major}}", "$(id) *", "{{HOMEBREW_PREFIX}}/bin", "{{staged_path}}"],
+               "env": {"A": "{{token}}"}}),
+    );
+    put(&world, step).unwrap();
+    let brew = world.path("brew").display().to_string();
+    let call = world.mac.calls.borrow().last().unwrap().clone();
+    let staged = format!("{brew}/Caskroom/x/1.2.3");
+    // As they are: no shell reads them.
+    assert_eq!(call.args, ["1", "$(id) *", &format!("{brew}/bin"), &staged]);
+    assert_eq!(call.program, world.path("Applications/X.app/finish"));
+    let path = format!("{brew}/bin:{brew}/sbin:/usr/bin:/bin:/usr/sbin:/sbin");
+    let set =
+        [("A", "x"), ("PATH", &path)].map(|(name, value)| (name.to_owned(), value.to_owned()));
+    assert_eq!((call.env, call.root), (set.to_vec(), false));
+    world.uninstall("x").unwrap();
+
+    // With `sudo`, what it is shown to be is all it is given.
+    world.administrator = true;
+    let step = run(finish.clone(), json!({"sudo": true, "env": {"A": "b"}}));
+    put(&world, step).unwrap();
+    let call = world.mac.calls.borrow().last().unwrap().typed();
+    let program = world.path("Applications/X.app/finish");
+    assert_eq!(call, format!("sudo /usr/bin/env A=b {}", program.display()));
+    world.uninstall("x").unwrap();
+
+    // One of the system, by its name.
+    put(&world, run(json!({"path": "true"}), json!({}))).unwrap();
+    assert!(
+        world
+            .mac
+            .calls
+            .borrow()
+            .last()
+            .unwrap()
+            .program
+            .is_absolute()
+    );
+    world.uninstall("x").unwrap();
+
+    let mut empty = world.state();
+    empty.retain(|path, what| before.contains_key(path) || what != "/");
+    let none = json!({"base": "appdir", "path": "X.app/none"});
+    let error = put(&world, run(none.clone(), json!({}))).unwrap_err();
+    assert!(error.to_string().contains("(`run`)"), "{error}");
+    let mut after = world.state();
+    after.retain(|path, what| before.contains_key(path) || what != "/");
+    assert_eq!(after, empty);
+    // Unless its failure does not matter.
+    let done = put(&world, run(none, json!({"allow_failure": true}))).unwrap();
+    assert!(done.notes[0].ends_with("failed: no"), "{done:?}");
+}
+
+#[test]
+fn only_the_owner_of_what_is_its_own_changes() {
+    let mut world = World::with(false, as_root);
+    (world.administrator, world.vendor_programs) = (true, true);
+    let owned = |world: &World, token: &str, step: Value| {
+        let artifacts = [
+            json!({"app": ["X.app"]}),
+            json!({"postflight_steps": [{"steps": [step]}]}),
+        ];
+        let archive = zip(&[Entry::file("X.app/x", "")]);
+        world.install(&order(token, "1", &artifacts), &archive)
+    };
+    let step = |path: &str| json!({"type": "set_ownership", "paths": [{"path": path}]});
+    // What the user has already is not asked for, nor what is not there.
+    owned(&world, "a", step("{{appdir}}/X.app")).unwrap();
+    world.uninstall("a").unwrap();
+    owned(&world, "a", step("/usr/local/none")).unwrap();
+    world.uninstall("a").unwrap();
+    assert_eq!(world.mac.ran("chown"), [""; 0]);
+
+    let mut given = step("{{appdir}}/X.app");
+    given["user"] = json!("root");
+    owned(&world, "a", given).unwrap();
+    let app = world.path("Applications/X.app").display().to_string();
+    assert_eq!(
+        world.mac.ran("chown"),
+        [format!("sudo /usr/sbin/chown -R -- root:staff {app}")]
+    );
+    world.uninstall("a").unwrap();
+
+    // A directory of all, alone or not; and what leads to one.
+    let lead = world.home.join("lead");
+    symlink("/usr/lib", &lead).unwrap();
+    for (path, alone, allowed) in [
+        ("/usr/local/lib", true, true),
+        ("/usr/local/lib", false, false),
+        ("/usr/lib", true, false),
+        ("/usr/local", true, false),
+        ("~/lead", false, false),
+        ("{{HOMEBREW_PREFIX}}/bin", false, false),
+    ] {
+        // Some Macs have nothing there.
+        if path.starts_with('/') && !Path::new(path).is_dir() {
+            continue;
+        }
+        let mut step = step(path);
+        step["non_recursive"] = json!(alone);
+        step["user"] = json!("root");
+        let done = owned(&world, "a", step);
+        assert_eq!(done.is_ok(), allowed, "{path}: {done:?}");
+        match done {
+            Ok(_) => drop(world.uninstall("a").unwrap()),
+            Err(error) => {
+                assert!(error.to_string().contains("is not only for it"), "{error}");
+                // Before anything is downloaded.
+                assert!(matches!(error, BrewError::Unavailable { .. }), "{error}");
+            }
+        }
+    }
+    let ran = world.mac.ran("chown");
+    if Path::new("/usr/local/lib").is_dir() {
+        let one = "sudo /usr/sbin/chown -- root:staff /usr/local/lib";
+        assert_eq!(ran[1..], [one]);
+    }
+}
+
+#[test]
+fn what_is_added_to_a_directory_goes_with_a_failure() {
+    let mut world = World::new(true);
+    world.vendor_programs = true;
+    let sdk = world.path("brew/share/sdk");
+    let copying = |more: &[Value]| {
+        let mut all = vec![json!({"preflight_steps": [{"steps": [
+            {"type": "copy", "source": {"base": "staged_path", "path": "sdk/."}, "recursive": true,
+                "target": {"base": "homebrew_prefix", "path": "share/sdk"}},
+        ]}]})];
+        all.extend_from_slice(more);
+        all
+    };
+    let archive = |version: &str| {
+        zip(&[
+            Entry::file("sdk/bin/x", version),
+            Entry::file(&format!("sdk/only-{version}"), ""),
+        ])
+    };
+    let good = copying(&[]);
+    world
+        .install(&order("sdk", "1", &good), &archive("1"))
+        .unwrap();
+    // What its user added to it.
+    fs::write(sdk.join("mine"), "work").unwrap();
+    let before = world.state();
+    let bad = copying(&[json!({"binary": ["none"]})]);
+    world
+        .upgrade(&order("sdk", "2", &bad), &archive("2"))
+        .unwrap_err();
+    assert_eq!(world.state(), before);
+    world
+        .upgrade(&order("sdk", "2", &good), &archive("2"))
+        .unwrap();
+    let read = |path: &str| fs::read_to_string(sdk.join(path)).unwrap();
+    assert_eq!((read("bin/x"), read("mine")), ("2".into(), "work".into()));
+}
+
+fn after(steps: &[Value]) -> Value {
+    json!({"postflight_steps": [{ "steps": steps }]})
+}
+
+/// What fails, once all that is before it is done.
+fn failing() -> Value {
+    json!({"type": "run", "command": {"base": "appdir", "path": "X.app/none"}})
+}
+
+fn application(version: &str) -> Vec<u8> {
+    zip(&[Entry::bin("X.app/bye", version)])
+}
+
+#[test]
+fn what_takes_the_older_version_away_is_told_too() {
+    let mut world = closed_mac();
+    let artifacts = [
+        json!({"app": ["X.app"]}),
+        json!({"uninstall": [{
+            "script": {"executable": "$APPDIR/X.app/bye", "args": ["a b"]},
+            "early_script": {"executable": "bye", "sudo": true},
+            "delete": world.library.join("Audio/left"),
+        }]}),
+        json!({"uninstall_preflight_steps": [{"steps": [{
+            "type": "run", "sudo": true, "command": {"path": "/bin/export"}, "args": ["-af"],
+            "guards": [{"path": "/dev/{{token}}", "condition": "unless_exists"}],
+        }]}]}),
+        after(&[json!({"type": "run", "command": {"path": "/bin/hello"}})]),
+    ];
+    world.mac = Mac::new(|call| {
+        let own = ["export", "hello", "bye"];
+        let own = own.iter().any(|name| call.program.ends_with(name));
+        if own { says("") } else { as_root(call) }
+    });
+    let first = order("x", "1", &artifacts);
+    assert_eq!(world.runs(&first), ["/bin/hello"]);
+    world.install(&first, &application("1")).unwrap();
+    let left = world.library.join("Audio/left");
+    fs::create_dir(&left).unwrap();
+    close(&left);
+
+    let app = world.path("Applications/X.app/bye").display().to_string();
+    let removal = [
+        "sudo /bin/export -af   # if /dev/x is not there".to_owned(),
+        format!("{app} 'a b'"),
+        format!("sudo /bin/rm -r -f -- {}", left.display()),
+    ];
+    let next = order("x", "2", &artifacts);
+    let cask = installed(&world.prefix, "x").unwrap();
+    assert_eq!(world.removal(&cask), removal);
+    // Whatever is allowed: it is what is asked.
+    (world.administrator, world.vendor_programs) = (false, false);
+    let told = foresee(&world.context(), &next);
+    assert!(told.0.programs && told.0.needed && told.1.needed);
+    assert_eq!(told.0.commands(), removal);
+    assert_eq!(told.1.commands(), ["/bin/hello"]);
+    (world.administrator, world.vendor_programs) = (true, true);
+    world.mac.calls.borrow_mut().clear();
+    world.upgrade(&next, &application("2")).unwrap();
+    let ran = |name: &str| world.mac.ran(name).len();
+    assert_eq!((ran("export"), ran("bye"), ran("hello")), (1, 1, 1));
+    assert!(!left.exists());
+    world.uninstall("x").unwrap();
+    assert_eq!((ran("export"), ran("bye")), (2, 2));
+}
+
+#[test]
+fn a_chosen_directory_for_all_the_users_is_told() {
+    let mut world = closed_mac();
+    let fonts = world.library.join("Fonts");
+    close(&fonts);
+    let artifacts = [
+        json!({"font": ["a.ttf"]}),
+        json!({"keyboard_layout": ["b.keylayout"]}),
+    ];
+    let elsewhere = world.path("layouts");
+    let options = format!(
+        "--fontdir={} --keyboard_layoutdir={}",
+        fonts.display(),
+        elsewhere.display()
+    );
+    world.places = world.places.clone().options(&options);
+    let order = order("font-a", "1", &artifacts);
+    let from = world.path("brew/Caskroom/font-a/1/a.ttf");
+    let told = [format!(
+        "sudo /bin/mv -- {} {}/a.ttf",
+        from.display(),
+        fonts.display()
+    )];
+    assert_eq!(world.runs(&order), told);
+    let archive = zip(&[Entry::file("a.ttf", "x"), Entry::file("b.keylayout", "x")]);
+    world.install(&order, &archive).unwrap();
+    assert!(fonts.join("a.ttf").exists() && elsewhere.join("b.keylayout").exists());
+
+    let cask = installed(&world.prefix, "font-a").unwrap();
+    let told = world.removal(&cask);
+    let aside = world.prefix.staging();
+    assert_eq!(
+        told,
+        [format!(
+            "sudo /bin/mv -- {}/a.ttf {}   # aside, and removed once all is done",
+            fonts.display(),
+            aside.display()
+        )]
+    );
+    world.uninstall("font-a").unwrap();
+    assert!(!fonts.join("a.ttf").exists());
+}
+
+#[test]
+fn links_where_only_the_administrator_puts_them_are_told() {
+    let mut world = closed_mac();
+    let bin = world.library.join("Audio");
+    let artifacts = [
+        json!({"app": ["X.app"]}),
+        json!({"binary": ["$APPDIR/X.app/bye", {"target": bin.join("bye")}]}),
+        after(&[
+            json!({"type": "symlink", "sudo": "if_needed", "uninstall": true,
+            "source": {"path": "{{appdir}}/X.app"}, "target": {"path": bin.join("app")}}),
+        ]),
+    ];
+    let first = order("x", "1", &artifacts);
+    let app = world.path("Applications/X.app").display().to_string();
+    let bin = bin.display();
+    let told = [
+        format!("sudo /bin/ln -n -s -- {app}/bye {bin}/bye"),
+        format!("sudo /bin/ln -n -s -- {app} {bin}/app"),
+    ];
+    let (_, seen) = foresee(&world.context(), &first);
+    // The rest does without.
+    assert!(seen.links && !seen.needed);
+    assert_eq!(seen.commands(), told);
+    world.administrator = false;
+    let done = world.install(&first, &application("1")).unwrap();
+    assert_eq!(done.remaining, told);
+    world.uninstall("x").unwrap();
+
+    // One that is as it is to be stays.
+    world.administrator = true;
+    symlink(format!("{app}/bye"), world.library.join("Audio/bye")).unwrap();
+    assert_eq!(world.runs(&first), told[1..]);
+    world.install(&first, &application("1")).unwrap();
+    let ln = world.mac.ran("ln");
+    assert_eq!(ln, told[1..]);
+    world.uninstall("x").unwrap();
+    let left = ["bye", "app"].map(|name| world.library.join("Audio").join(name));
+    assert!(left.iter().all(|link| !present(link)));
+}
+
+/// The owner of what was there before is not the user.
+#[test]
+fn what_was_there_goes_back_to_its_owner() {
+    let world = closed_mac();
+    let target = world.library.join("Audio/Vendor/X.driver");
+    let given = json!({"type": "set_ownership", "user": "nobody", "group": "wheel",
+        "paths": [{"path": target}]});
+    let artifacts = with_a_driver(&world, &[after(&[given, failing()])]);
+    fs::create_dir_all(target.join("Contents")).unwrap();
+    fs::write(target.join("Contents/driver"), "1").unwrap();
+    close(target.parent().unwrap());
+    let before = world.state();
+    let order = Order {
+        adopt: true,
+        ..order("x", "1", &artifacts)
+    };
+    let put = || {
+        world.mac.calls.borrow_mut().clear();
+        let error = world.install(&order, &driver("1")).unwrap_err().to_string();
+        assert_eq!(world.state(), before);
+        error
+    };
+    let chown = |owner: &str| format!("sudo /usr/sbin/chown -R -- {owner} {}", target.display());
+    let meta = target.metadata().unwrap();
+    let owner = format!("{}:{}", meta.uid(), meta.gid());
+    let error = put();
+    assert_eq!(
+        world.mac.ran("chown"),
+        [chown("nobody:wheel"), chown(&owner)]
+    );
+    assert!(!error.contains("could not be undone"), "{error}");
+
+    // What cannot be put back is told.
+    let file = target.join("Contents/driver");
+    if std::os::unix::fs::chown(&file, Some(meta.uid() + 1), None).is_ok() {
+        let error = put();
+        assert_eq!(world.mac.ran("chown"), [chown("nobody:wheel")]);
+        let told = format!("{} belongs to nobody:wheel now", target.display());
+        assert!(error.contains(&told), "{error}");
+    }
+}
+
+#[test]
+fn what_cannot_be_given_back_is_told() {
+    let mut world = closed_mac();
+    world.mac = Mac::new(|call| {
+        let back = call.program.ends_with("chown") && call.args.iter().any(|arg| arg == "ada");
+        if back { fails("") } else { as_root(call) }
+    });
+    let given = json!({"type": "set_ownership", "user": "root",
+        "paths": [{"base": "staged_path", "path": "dir"}]});
+    let artifacts = [json!({"app": ["X.app"]}), after(&[given, failing()])];
+    let archive = zip(&[Entry::file("X.app/x", "x"), Entry::file("dir/a", "x")]);
+    let error = world.install(&order("x", "1", &artifacts), &archive);
+    let error = error.unwrap_err();
+    assert!(matches!(error, BrewError::NotUndone { .. }), "{error}");
+    let dir = world.path("brew/Caskroom/x/1/dir").display().to_string();
+    // What the version has is to be removed by the user.
+    let back = format!("sudo /usr/sbin/chown -R -- ada {dir}");
+    assert!(error.to_string().contains(&back), "{error}");
+    let given = format!("sudo /usr/sbin/chown -R -- root:staff {dir}");
+    assert_eq!(world.mac.ran("chown"), [given, back]);
+}
+
+#[test]
+fn nothing_of_the_others_is_given_away() {
+    let world = closed_mac();
+    let owned = |token: &str, step: Value| {
+        let artifacts = [json!({"app": [format!("{token}.app")]}), after(&[step])];
+        let archive = zip(&[Entry::file(&format!("{token}.app/x"), "x")]);
+        world.install(&order(token, "1", &artifacts), &archive)
+    };
+    let to =
+        |path: &str| json!({"type": "set_ownership", "user": "root", "paths": [{"path": path}]});
+    // Nothing is there: neither is a command without a file.
+    owned("a", to("{{staged_path}}/none-*/x")).unwrap();
+    for path in ["{{appdir}}/a.app", "{{appdir}}/*.app"] {
+        let error = owned("b", to(path)).unwrap_err().to_string();
+        assert!(error.contains("a.app is of a"), "{error}");
+    }
+    assert_eq!(world.mac.ran("chown"), [""; 0]);
+    // `killall -uada` ends all that ada runs.
+    owned("c", json!({"type": "terminate_process", "name": "-uada"})).unwrap();
+    assert_eq!(world.mac.ran("killall"), [""; 0]);
+}
+
+/// What `gcloud-cli` does: its installer comes after the older version is gone, and what
+/// fails is after that.
+#[test]
+fn a_failure_after_an_installer_puts_back_what_it_can_and_tells_the_rest() {
+    let mut world = closed_mac();
+    let latest = |path: &str| {
+        json!({"type": "symlink", "force": true,
+        "source": {"path": "{{staged_path}}"}, "target": {"path": path}})
+    };
+    let of = |more: Value, last: Option<Value>| {
+        let mut steps = vec![latest("{{caskroom_path}}/latest")];
+        steps.extend(last);
+        vec![
+            json!({"app": ["X.app"]}),
+            json!({ "uninstall": [more] }),
+            json!({"installer": [{"script": {"executable": "install.sh"}}]}),
+            after(&steps),
+        ]
+    };
+    let archive = zip(&[
+        Entry::file("X.app/x", "x"),
+        Entry::bin("install.sh", "#!/bin/sh\n"),
+    ]);
+    world.mac = Mac::new(|call| {
+        if call.program.ends_with("osascript") {
+            let path = Path::new(call.args.last().unwrap());
+            if path.is_absolute() {
+                crate::fs::remove_any(path).unwrap();
+            }
+            return says("");
+        }
+        // `launchctl print` says that it is there.
+        if call.program.ends_with("install.sh") || call.program.ends_with("launchctl") {
+            return says("PID Status Label\n");
+        }
+        as_root(call)
+    });
+    let room = "$HOMEBREW_PREFIX/Caskroom/x/latest";
+    let (cache, held) = (
+        world.home.join(".cache-x"),
+        world.library.join("Audio/held"),
+    );
+    let (link, target) = (world.library.join("Audio/link"), world.path("a"));
+    for (directive, gone) in [
+        (json!({ "trash": room }), None),
+        (
+            json!({"trash": [room, "~/.cache-x"]}),
+            Some(".cache-x was removed already"),
+        ),
+        (json!({ "delete": link }), None),
+        (
+            json!({ "delete": held }),
+            Some("gone already: install x again"),
+        ),
+        (
+            json!({"launchctl": "com.example.x"}),
+            Some("`sudo /bin/launchctl remove com.example.x` was run already"),
+        ),
+    ] {
+        fs::write(&cache, "").unwrap();
+        fs::create_dir_all(&held).unwrap();
+        let _ = symlink(&target, &link);
+        let services = directive.get("launchctl").is_some();
+        let good = of(directive.clone(), None);
+        let first = order("x", "1", &good);
+        world.install(&first, &archive).unwrap();
+        let before = world.state();
+        let bad = of(directive.clone(), Some(failing()));
+        let next = order("x", "2", &bad);
+        let error = world.upgrade(&next, &archive).unwrap_err().to_string();
+        let after = world.state();
+        let lost: Vec<_> = before
+            .iter()
+            .filter(|(k, v)| after.get(*k) != Some(v))
+            .collect();
+        match gone {
+            None => {
+                assert_eq!(after, before, "{directive}: {error}");
+                assert!(!error.contains("already"), "{error}");
+                assert!(!error.contains("could not be undone"), "{error}");
+            }
+            Some(gone) => {
+                assert!(error.contains(gone), "{directive}: {error}");
+                assert!(services || lost.len() == 1, "{lost:?}");
+                let all = gone.contains("install x again");
+                assert_eq!(error.contains("install x again"), all, "{error}");
+            }
+        }
+        world.uninstall("x").unwrap();
+    }
+}
+
+#[test]
+fn sudo_is_not_given_what_the_catalog_sets() {
+    let mut call = Call::new("/bin/x").args(["a"]);
+    call.env = vec![("SUDO_ASKPASS".to_owned(), "/x".to_owned())];
+    let of = |call: &Call| {
+        let command = run::command(call);
+        let set: Vec<_> = command
+            .get_envs()
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_owned()).collect();
+        (set, args)
+    };
+    assert_eq!(of(&call).0, ["SUDO_ASKPASS"]);
+    let (set, args) = of(&call.root(true));
+    assert_eq!(set, [""; 0]);
+    let args: Vec<_> = args.iter().filter_map(|arg| arg.to_str()).collect();
+    assert!(
+        args.ends_with(&["/usr/bin/env", "SUDO_ASKPASS=/x", "/bin/x", "a"]),
+        "{args:?}"
+    );
+}
+
+/// The one of the system is what was told, before anything was downloaded.
+#[test]
+fn an_installer_is_not_named_as_a_program_of_the_system() {
+    let world = closed_mac();
+    let artifacts = [json!({"installer": [{"script": {"executable": "ls"}}]})];
+    let order = order("x", "1", &artifacts);
+    let archive = zip(&[Entry::bin("ls", "#!/bin/sh\n"), Entry::file("b", "")]);
+    let error = world.install(&order, &archive).unwrap_err().to_string();
+    assert!(
+        error.contains("the name of a program of this system"),
+        "{error}"
+    );
+    assert_eq!(world.mac.ran("ls"), [""; 0]);
+}
+
+#[test]
+fn a_word_is_read_as_it_is() {
+    for (word, shown) in [
+        ("/a-b_c.d=e", "/a-b_c.d=e"),
+        ("", "''"),
+        ("a b", "'a b'"),
+        ("it's $A", r"'it'\''s $A'"),
+        ("été", "'été'"),
+        ("a\r\u{1b}[2Kb", r"$'a\x0d\x1b[2Kb'"),
+        ("a\nb'c\\", r"$'a\nb\'c\\'"),
+        ("a\u{202e}\u{e0041}", r"$'a\u202e\U000e0041'"),
+    ] {
+        assert_eq!(run::word(word), shown);
+        // The one of macOS is too old for `\u`, which zsh knows.
+        if cfg!(target_os = "linux") {
+            let bash = std::process::Command::new("bash")
+                .env("LC_ALL", "C.UTF-8")
+                .args(["-c", &format!("printf %s {shown}")])
+                .output();
+            assert_eq!(String::from_utf8(bash.unwrap().stdout).unwrap(), word);
+        }
+    }
+    assert_eq!(plain("a\n\u{1b}é\u{200b}"), "a\\u{a}\\u{1b}é\\u{200b}");
 }

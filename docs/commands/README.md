@@ -235,8 +235,12 @@ Removes the links, the files and the record of a package. A package that others 
 is kept, unless `--force`. A file you put in `bin/` under the name of a command is
 yours: FERRO leaves it. `ferro uninstall tool@1.2.0` removes a version kept side by
 side; a package with kept versions is uninstalled once they are gone (or after
-`ferro switch`). `--yes` lets an application of Homebrew run its own removal, as the
-administrator if it needs to, without asking.
+`ferro switch`).
+
+What removing an application of Homebrew runs (a program of its vendor, commands of the
+administrator) is shown before anything is removed, and accepted once: `--yes` accepts it
+without asking. With nobody to ask, see [what is refused, and what is left to
+type](../homebrew/README.md#applications-and-fonts).
 
 ## `ferro list`
 
@@ -2428,6 +2432,14 @@ ferro brew info --json=v2 wget     # the document Homebrew's command prints
 | `--json` | FERRO's own answer, as for every command |
 | `info --json=v1`, `info --json=v2` | The document of `brew info`, for scripts written for it (`--installed` for all) |
 | `outdated --json=v1`, `outdated --json=v2` | The document of `brew outdated` |
+
+Some applications run a program of their vendor, or need the administrator, when they are
+installed, upgraded or removed: [FERRO shows the commands and asks
+first](../homebrew/README.md#applications-and-fonts). With `--json`, `runs` has these commands, as
+they would be typed, in the order they are run: in each step of the plan of applications, those
+that take the installed version away first; and in each application of `installed` and
+`uninstalled`, once it is done. It is empty for the others. Those that nobody could allow were not
+run: they are in `remaining` too.
 
 Where Homebrew's catalog no longer describes the version that is installed, [what it said of
 it is used](../homebrew/README.md#when-the-catalog-has-moved-on): `described_on`, in `info

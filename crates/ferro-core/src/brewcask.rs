@@ -12,7 +12,7 @@ use ferro_brew::cask::{self, CaskEntry, CaskSystem};
 use ferro_brew::caskroom::{self, Context, Done, Order, Places, Runner};
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
-use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, leaving, pour};
+use ferro_brew::{BrewError, CaskLookup, Consent, Hit, Index, Prefix, leaving, pour};
 use ferro_cache::ArtifactCache;
 use ferro_downloader::{Answer, Ask};
 use ferro_installer::{Progress, Step};
@@ -40,6 +40,32 @@ pub struct CaskOptions {
     pub greedy: bool,
     /// Directories to use (`appdir`, `fontdir`).
     pub places: Vec<(String, String)>,
+    /// What the user accepted, by application, when they were asked about it: any other
+    /// command is refused, even if it came to be needed since.
+    pub accepted: Option<Vec<(String, Consent)>>,
+}
+
+impl CaskOptions {
+    /// Refuses what an application runs, when that was not accepted.
+    fn accepts(&self, name: &str, consent: Option<Consent>) -> Result<(), BrewError> {
+        let Some(consent) = consent else {
+            return Ok(());
+        };
+        if !self.administrator && consent.needed {
+            return Err(consent.refusal());
+        }
+        let Some(accepted) = &self.accepted else {
+            return Ok(());
+        };
+        let own = accepted.iter().filter(|(of, _)| of == name);
+        match consent.beyond(own.map(|(_, consent)| consent)) {
+            None => Ok(()),
+            Some(new) => Err(BrewError::Refused(format!(
+                "{name} stays as it is: it would run something else than what was accepted \
+                 ({new}). Type the command again to be asked"
+            ))),
+        }
+    }
 }
 
 /// A cask to install or upgrade.
@@ -52,6 +78,8 @@ pub struct CaskStep {
     /// The version of Homebrew that made the catalog it is from, when that is not the one
     /// there is now, but an older one: it was kept for the version that is installed.
     pub kept: Option<String>,
+    /// What it runs that the user has to accept first, if anything.
+    pub consent: Option<Consent>,
 }
 
 /// What installing or upgrading casks comes to.
@@ -108,6 +136,9 @@ pub struct CaskDone {
     /// The commands left to type, as the administrator.
     pub remaining: Vec<String>,
     pub caveats: Option<String>,
+    /// What it took of its vendor's programs, and of the administrator: what is left to type
+    /// is among them.
+    pub runs: Vec<String>,
 }
 
 /// What is known about a cask.
@@ -161,6 +192,7 @@ impl Ground {
             home: &self.home,
             user: &self.user,
             linux: self.linux,
+            library: Path::new("/Library"),
             runner: &*self.runner,
             administrator: self.options.administrator,
             vendor_programs: self.options.vendor_programs,
@@ -400,7 +432,6 @@ impl Ferro {
     fn cask_system<T>(
         &self,
         place: &Place,
-        administrator: bool,
         work: impl FnOnce(&CaskSystem<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let today = today();
@@ -414,7 +445,6 @@ impl Ferro {
             linux: self.platform.os == Os::Linux,
             macos: version,
             arm: self.platform.arch == Arch::Aarch64,
-            can_sudo: administrator,
             prefix: &place.prefix,
             today: &today,
         })
@@ -522,7 +552,7 @@ impl Ferro {
             Err(error) => return self.cask_kept_info(name)?.ok_or(error),
         };
         let cask = cask.localised(&languages(place.tag.is_linux()))?;
-        let refusal = self.cask_system(&place, true, |system| Ok(cask::refusal(&cask, system)))?;
+        let refusal = self.cask_system(&place, |system| Ok(cask::refusal(&cask, system)))?;
         let retired = leaving::cask(&index, &cask, &today());
         let installed = self.cask_installed(&cask.token)?;
         Ok(CaskInfo {
@@ -804,7 +834,6 @@ impl Ferro {
             Mode::Reinstall => self.cask_again(index, ground, name)?,
             _ => None,
         };
-        let administrator = ground.options.administrator;
         let (casks, present, upgrade, kept) = if let Some(again) = again {
             plan.warnings.push(again.said);
             for need in &again.entry.depends_on.casks {
@@ -814,11 +843,9 @@ impl Ferro {
                 }
             }
             let cask = again.entry.localised(languages)?;
-            self.cask_system(place, administrator, |system| {
-                match cask::refusal(&cask, system) {
-                    Some(error) => Err(error.into()),
-                    None => Ok(()),
-                }
+            self.cask_system(place, |system| match cask::refusal(&cask, system) {
+                Some(error) => Err(error.into()),
+                None => Ok(()),
             })?;
             (vec![cask], Some(again.here), true, again.kept)
         } else {
@@ -854,7 +881,7 @@ impl Ferro {
                 (Some(_), Mode::Reinstall) => true,
                 (None, _) => false,
             };
-            let casks = self.cask_system(place, administrator, |system| {
+            let casks = self.cask_system(place, |system| {
                 let casks = cask::installable(index, &token, system)?;
                 let localised = casks.iter().map(|cask| cask.localised(languages));
                 let casks = localised.collect::<Result<Vec<_>, _>>()?;
@@ -916,15 +943,26 @@ impl Ferro {
                     cask.token
                 ));
             }
-            let step = CaskStep {
+            let mut step = CaskStep {
                 replaces: match (&present, asked && upgrade) {
                     (Some(cask), true) => cask.version.clone(),
                     _ => None,
                 },
                 on_request: asked,
                 kept: kept.clone().filter(|_| asked),
+                consent: None,
                 cask,
             };
+            let consent = self.cask_consent(&step, ground);
+            let accepted = ground.options.accepts(&step.cask.token, consent.clone());
+            accepted.map_err(|error| match error {
+                BrewError::NeedsConsent { reason, .. } if !asked => {
+                    let (name, of) = (step.cask.token.clone(), token.clone());
+                    BrewError::Dependency { name, of, reason }.into()
+                }
+                error => refused(error),
+            })?;
+            step.consent = consent;
             let order = self.cask_order(&step, ground);
             caskroom::check(&ground.context(), &order).map_err(refused)?;
             plan.steps.push(step);
@@ -1014,12 +1052,14 @@ impl Ferro {
     ) -> Result<CaskStep, Error> {
         let ground = self.cask_ground(options)?;
         let cask = step.cask.localised(&languages(ground.linux))?;
-        self.cask_system(place, false, |system| match cask::refusal(&cask, system) {
+        self.cask_system(place, |system| match cask::refusal(&cask, system) {
             Some(error) => Err(error.into()),
             None => Ok(()),
         })?;
         self.cask_allowed(&cask, !step.on_request)?;
         let step = CaskStep { cask, ..step };
+        let consent = self.cask_consent(&step, &ground);
+        ground.options.accepts(&step.cask.token, consent)?;
         caskroom::check_without(&ground.context(), &self.cask_order(&step, &ground), going)?;
         Ok(step)
     }
@@ -1045,9 +1085,24 @@ impl Ferro {
     fn cask_installs(&self, ground: &Ground, cask: &CaskEntry) -> Result<bool, Error> {
         let place = self.brew_place()?;
         let cask = cask.localised(&languages(ground.linux))?;
-        self.cask_system(&place, ground.options.administrator, |system| {
-            Ok(cask::refusal(&cask, system).is_none())
-        })
+        if self.cask_system(&place, |system| Ok(cask::refusal(&cask, system).is_some()))? {
+            return Ok(false);
+        }
+        let step = CaskStep {
+            cask,
+            replaces: None,
+            on_request: true,
+            kept: None,
+            consent: None,
+        };
+        let consent = self.cask_consent(&step, ground);
+        Ok(ground.options.accepts(&step.cask.token, consent).is_ok())
+    }
+
+    /// What a step runs that the user has to accept, from what is here now.
+    fn cask_consent(&self, step: &CaskStep, ground: &Ground) -> Option<Consent> {
+        let order = self.cask_order(step, ground);
+        cask::consent(&step.cask, &ground.context(), &order)
     }
 
     /// The order of a step, but for what is only known once it is downloaded.
@@ -1170,7 +1225,7 @@ impl Ferro {
             let id = self.brew_begin(action, (&cask.token, &cask.version), &found)?;
             tracing::debug!("{}: about to be {title}", cask.token);
             match self.cask_put(&place, index.as_ref(), &ground, step, &file, progress) {
-                Ok(result) => {
+                Ok((result, runs)) => {
                     self.cask_remember(cask, file.digest.as_deref());
                     if undoes.pinned_applications.get(&cask.token) == Some(&cask.version)
                         && let Err(error) =
@@ -1187,6 +1242,7 @@ impl Ferro {
                         replaces: result.previous,
                         notes: result.notes,
                         remaining: result.remaining,
+                        runs,
                         caveats: cask.caveats.as_ref().map(|text| {
                             let prefix = place.prefix.root().to_string_lossy();
                             text.replace("$HOMEBREW_PREFIX", &prefix)
@@ -1263,9 +1319,13 @@ impl Ferro {
         step: &CaskStep,
         file: &Fetched,
         progress: &mut dyn Progress,
-    ) -> Result<Done, Error> {
+    ) -> Result<(Done, Vec<String>), Error> {
         let cask = &step.cask;
         let context = ground.context();
+        // Things can have changed since the user was asked.
+        let consent = self.cask_consent(step, ground);
+        let runs = consent.as_ref().map(Consent::runs).unwrap_or_default();
+        ground.options.accepts(&cask.token, consent)?;
         // What it needs, as it is installed.
         let mut casks = Vec::new();
         for token in &cask.depends_on.casks {
@@ -1300,10 +1360,11 @@ impl Ferro {
         progress.step(&cask.token, Step::Extract);
         let staged = caskroom::stage(&context, &order, &file.path)?;
         progress.step(&cask.token, Step::Install);
-        Ok(match self.cask_installed(&cask.token)? {
+        let done = match self.cask_installed(&cask.token)? {
             Some(_) => caskroom::upgrade(&context, &order, staged)?,
             None => caskroom::install(&context, &order, staged)?,
-        })
+        };
+        Ok((done, runs))
     }
 
     /// All that the packages `direct` bring: as the catalog says, or as their receipts do
@@ -1344,8 +1405,8 @@ impl Ferro {
             name: token.clone(),
             reason,
         };
-        let url = cask.urls.first();
-        let url = url.ok_or_else(|| refused("it has no address".to_owned()))?;
+        let url = cask.address();
+        let url = &url.ok_or_else(|| refused("it has no address".to_owned()))?;
         let downloads = self.paths.downloads();
         if cask.url_specs.branch.is_some() {
             return self.cask_fetch_files(cask, url, progress);
@@ -1514,6 +1575,18 @@ impl Ferro {
         Ok(casks)
     }
 
+    /// What removing these casks runs, for the user to accept: programs of their vendors,
+    /// and what only an administrator can do.
+    pub fn cask_removal_runs(&self, casks: &[Cask]) -> Result<Vec<(String, Consent)>, Error> {
+        let ground = self.cask_ground(CaskOptions::default())?;
+        let context = ground.context();
+        let runs = casks.iter().filter_map(|cask| {
+            let consent = cask::removal(&context, cask)?;
+            Some((cask.token.clone(), consent))
+        });
+        Ok(runs.collect())
+    }
+
     /// Whether an installed cask can be removed with these options: otherwise
     /// [`cask_uninstall`](Self::cask_uninstall) says the same, and touches nothing.
     pub fn cask_can_go(&self, name: &str, options: &CaskOptions) -> Result<(), Error> {
@@ -1550,8 +1623,30 @@ impl Ferro {
         let going: Vec<String> = casks.iter().map(|c| c.token.clone()).collect();
         let _locks = survey::casks_locked(&ground.prefix, &going)?;
         let context = ground.context();
-        let mut done = Vec::new();
+        // Things can have changed since the user was asked. When nobody was, what is not
+        // allowed is refused, or left for the user to type.
+        let runs = |cask: &Cask| -> Result<Vec<String>, BrewError> {
+            let runs = cask::removal(&context, cask);
+            if options.accepted.is_some() {
+                options.accepts(&cask.token, runs.clone())?;
+            }
+            Ok(runs.map(|runs| runs.removal).unwrap_or_default())
+        };
+        // All of them, before the first one goes.
         for cask in &casks {
+            caskroom::can_be_removed(&context, cask)?;
+            runs(cask)?;
+        }
+        let mut done: Vec<CaskDone> = Vec::new();
+        for cask in &casks {
+            // What removes the others can change it too.
+            let runs = runs(cask).map_err(|error| match done.is_empty() {
+                true => error,
+                false => {
+                    let gone: Vec<&str> = done.iter().map(|done| &*done.name).collect();
+                    BrewError::Refused(format!("{error}. Removed already: {}", gone.join(", ")))
+                }
+            })?;
             let version = cask.version.clone().unwrap_or_default();
             let extra = match zap {
                 true => caskroom::zap(&context, cask),
@@ -1591,6 +1686,7 @@ impl Ferro {
                 notes: removed.notes,
                 remaining: removed.remaining,
                 caveats: None,
+                runs,
             });
         }
         Ok(done)

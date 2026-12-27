@@ -3,15 +3,19 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
 
+use super::foresight::{Foreseen, Leaving, is_closed, with, written};
 use super::run::{Answer, Call, find, quoted, system_path};
-use super::{Context, Work, approval, container, record, uninstall};
-use crate::fs::{failed, is_executable, is_link, is_real_dir, normalize, present, resolved};
+use super::{Context, Work, approval, container, record, steps, uninstall};
+use crate::fs::{
+    failed, is_executable, is_link, is_real_dir, normalize, present, resolved, takes_files,
+    writable,
+};
 use crate::{BrewError, glob};
 
 /// A kind of file with a place of its own.
@@ -426,12 +430,8 @@ impl Script {
     }
 
     pub(super) fn call(&self, context: &Context<'_>, path: &Path) -> Call {
-        let root = context.prefix.root().display();
         Call {
-            env: vec![(
-                "PATH".to_owned(),
-                format!("{root}/bin:{root}/sbin:/usr/bin:/bin:/usr/sbin:/sbin"),
-            )],
+            env: vec![("PATH".to_owned(), context.path())],
             ..Call::new(path)
                 .args(&self.args)
                 .input(self.input.as_str())
@@ -540,6 +540,18 @@ pub(super) fn check(
                 };
                 return Err(occupied(token, target, owner));
             }
+            let everyone = context.is_for_everyone(target);
+            if everyone && context.administrator {
+                return Ok(());
+            }
+            if everyone {
+                return Err(unavailable(format!(
+                    "its {} goes in {}, which only an administrator can change, and it was not \
+                     allowed",
+                    kind.name,
+                    target.parent().unwrap_or(target).display()
+                )));
+            }
             if !writable(target.parent().unwrap_or(target)) {
                 return Err(unavailable(format!(
                     "its {} goes in {}, which only an administrator can change",
@@ -557,7 +569,7 @@ pub(super) fn check(
         }
         Artifact::Pkg { path, .. } if !context.administrator => Err(BrewError::NeedsRoot {
             reason: format!("{token} has a package of macOS, which only an administrator installs"),
-            commands: vec![pkg(path, false).shown()],
+            commands: vec![pkg(context, path, false, None).typed()],
         }),
         Artifact::Installer(script) if !context.vendor_programs => Err(unavailable(format!(
             "it is installed by a program of its own (`{}`), which was not allowed to run",
@@ -573,42 +585,177 @@ pub(super) fn check(
     }
 }
 
-/// Whether something can be put in a directory, or in the one it will be made in.
-pub(super) fn writable(directory: &Path) -> bool {
-    let mut at = directory;
-    while !at.is_dir() {
-        match at.parent() {
-            Some(parent) if !present(at) => at = parent,
-            _ => return false,
-        }
-    }
-    // What the mode says is not enough: access lists, a disk that is read-only.
-    // One name, so that what an interruption leaves is removed by the next one.
-    let probe = at.join(".ferro-write-test");
-    let made = match fs::File::create_new(&probe) {
-        Err(error) if error.kind() != ErrorKind::AlreadyExists => return false,
-        made => made.is_ok(),
-    };
-    fs::remove_file(&probe).map_or_else(
-        |error| made || error.kind() == ErrorKind::NotFound,
-        |()| true,
-    )
+/// Whether what is there is what the cask that has `source` moved there.
+pub(super) fn is_theirs(source: &Path, target: &Path) -> bool {
+    // Older versions of Homebrew linked an AppImage instead of moving it.
+    (is_link(target) && resolved(target) == *source)
+        || (is_link(source) && resolved(source) == *target)
 }
 
-/// Removes a link as the administrator.
-fn unlink(path: &Path) -> Call {
-    Call::new("/bin/rm").args(["-f".as_ref(), "--".as_ref(), path])
+/// Whether what is there is a directory that this user cannot move, wherever it is: what goes
+/// to another directory is changed itself.
+pub(super) fn is_held(path: &Path) -> bool {
+    is_real_dir(path) && !ferro_platform::may_write(path)
 }
 
-fn pkg(path: &Path, untrusted: bool) -> Call {
-    let call = Call::new("/usr/sbin/installer")
-        .args(["-pkg".as_ref(), path, "-target".as_ref(), "/".as_ref()])
-        .root(true);
+/// What installs a package of macOS, with what is chosen of it in the file `choices`.
+fn pkg(context: &Context<'_>, path: &Path, untrusted: bool, choices: Option<&Path>) -> Call {
+    let names = ["LOGNAME", "USER", "USERNAME"];
+    let call = Call::new("/usr/sbin/installer");
+    let mut call = call.args(["-pkg".as_ref(), path, "-target".as_ref(), "/".as_ref()]);
     if untrusted {
-        call.args(["-allowUntrusted"])
-    } else {
-        call
+        call = call.args(["-allowUntrusted"]);
     }
+    if let Some(file) = choices {
+        call = call.args(["-applyChoiceChangesXML".as_ref(), file]);
+    }
+    Call {
+        env: names
+            .map(|name| (name.to_owned(), context.user.to_owned()))
+            .to_vec(),
+        ..call.root(true)
+    }
+}
+
+/// What is chosen of a package, when it says something.
+fn chosen(choices: Option<&Value>) -> Option<&Value> {
+    choices.filter(|choices| choices.as_array().is_none_or(|all| !all.is_empty()))
+}
+
+/// Makes a directory where only the administrator can.
+fn making(directory: &Path) -> Call {
+    Call::new("/bin/mkdir")
+        .args(["-p".as_ref(), "--".as_ref(), directory])
+        .root(true)
+}
+
+/// Whether a link is where only the administrator puts one: `/usr/local/bin`, not the prefix.
+fn is_out_of_reach(context: &Context<'_>, link: &Path) -> bool {
+    !link.starts_with(context.prefix.root()) && !writable(link.parent().unwrap_or(link))
+}
+
+/// Whether the link at `target` is the one of the cask, or of another version of it.
+fn is_our_link(context: &Context<'_>, token: &str, source: &Path, target: &Path) -> bool {
+    is_link(target)
+        && (resolved(target) == *source
+            || matches!(context.owner(target), Some((name, true)) if name == token))
+}
+
+/// What putting one thing in place runs, in `seen`. `before`: what the version that leaves
+/// runs, of which a link that stays the same takes its part away.
+pub(super) fn foresee(
+    context: &Context<'_>,
+    (token, staged): (&str, &Path),
+    artifact: &Artifact<'_>,
+    adopt: bool,
+    (leaving, before): (&Leaving, &mut Foreseen),
+    seen: &mut Foreseen,
+) {
+    match artifact {
+        Artifact::Pkg {
+            path,
+            untrusted,
+            choices,
+        } => {
+            (seen.package, seen.needed) = (true, true);
+            let choices = chosen(*choices);
+            let file = choices.map(|_| Path::new("choices.xml"));
+            let line = context.line(&pkg(context, path, *untrusted, file));
+            seen.now.push(match choices {
+                Some(choices) => with(&line, &format!("choices.xml: {}", written(choices))),
+                None => line,
+            });
+        }
+        Artifact::Installer(script) => {
+            (seen.installer, seen.needed) = (true, true);
+            let path = script.path(context, staged);
+            let path = path
+                .unwrap_or_else(|| staged.join(record::expand(&script.executable, context.home)));
+            seen.now.push(context.line(&script.call(context, &path)));
+        }
+        Artifact::Manual(path) => {
+            (seen.installer, seen.needed) = (true, true);
+            seen.now.push(Call::new("open").args([path]).shown());
+        }
+        Artifact::Moved { source, target, .. } => {
+            // There already: it is taken over as it is, or it is in the way.
+            let stays = present(target) && !leaving.places.contains(target);
+            if leaving.kept.contains(target) || !context.is_for_everyone(target) || (stays && adopt)
+            {
+                return;
+            }
+            (seen.everyone, seen.needed) = (true, true);
+            let parent = target.parent().unwrap_or(target);
+            seen.now
+                .extend((!parent.is_dir()).then(|| making(parent).typed()));
+            seen.now.push(super::moving(source, target).typed());
+        }
+        Artifact::Linked { source, target, .. } if is_out_of_reach(context, target) => {
+            let removal = steps::unlinking(target).typed();
+            let leaves = before.later.contains(&removal);
+            match found(context, token, source, target) {
+                Found::Same => return before.later.retain(|command| *command != removal),
+                _ if leaves => {}
+                Found::Ours => seen.later.push(removal),
+                Found::Nothing => {}
+                Found::Formula(_) | Found::Other(_) => return,
+            }
+            seen.links = true;
+            let parent = target.parent().unwrap_or(target);
+            seen.later
+                .extend((!parent.is_dir()).then(|| making(parent).typed()));
+            seen.later.push(steps::linking(source, target).typed());
+        }
+        _ => {}
+    }
+}
+
+/// What taking one thing away runs. `keep`: directories that are filled again.
+pub(super) fn foresee_removal(
+    context: &Context<'_>,
+    token: &str,
+    artifact: &Artifact<'_>,
+    keep: &[PathBuf],
+    seen: &mut Foreseen,
+) {
+    match artifact {
+        Artifact::Moved { source, target, .. } => {
+            if present(target)
+                && is_theirs(source, target)
+                && !context.protected(target)
+                && !keep.contains(target)
+            {
+                foresee_taking(context, target, seen);
+            }
+        }
+        Artifact::Linked { source, target, .. }
+            if is_out_of_reach(context, target) && is_our_link(context, token, source, target) =>
+        {
+            seen.later.push(steps::unlinking(target).typed());
+        }
+        _ => {}
+    }
+}
+
+/// What [`Work::take_away`] runs.
+pub(super) fn foresee_taking(context: &Context<'_>, path: &Path, seen: &mut Foreseen) {
+    if context.is_for_everyone(path) {
+        let aside = super::moving(path, &context.prefix.staging()).typed();
+        seen.now
+            .push(with(&aside, "aside, and removed once all is done"));
+        seen.needed = true;
+    } else if is_closed(path) {
+        seen.needed = true;
+        seen.now.push(giving(context, path).typed());
+    }
+}
+
+/// Gives something to the user, for it to be moved.
+fn giving(context: &Context<'_>, path: &Path) -> Call {
+    let user = Path::new(context.user);
+    Call::new("/usr/sbin/chown")
+        .args(["-R".as_ref(), "--".as_ref(), user, path])
+        .root(true)
 }
 
 impl Work<'_> {
@@ -658,6 +805,9 @@ impl Work<'_> {
                     self.refill(source, target)?;
                 } else if present(target) {
                     self.adopt(source, target, adopt, updates_itself)?;
+                } else if self.context.is_for_everyone(target) {
+                    self.make_parent_as_root(target)?;
+                    self.move_as_root(source, target)?;
                 } else {
                     self.make_parent(target)?;
                     let moved = self.journal.rename(source, target);
@@ -717,23 +867,18 @@ impl Work<'_> {
                 untrusted,
                 choices,
             } => {
-                let mut call = pkg(path, *untrusted);
                 if !path.exists() {
                     return Err(self.refused(format!(
                         "the package `{}` is not in what was downloaded",
                         path.strip_prefix(&self.staged).unwrap_or(path).display()
                     )));
                 }
-                if let Some(choices) =
-                    choices.filter(|c| c.as_array().is_none_or(|c| !c.is_empty()))
-                {
-                    let file = self.aside.join("choices.xml");
-                    fs::write(&file, plist(choices)).map_err(failed("write", &file))?;
-                    call = call.args(["-applyChoiceChangesXML".as_ref(), file.as_path()]);
+                let mut file = None;
+                if let Some(choices) = chosen(*choices) {
+                    let path = file.insert(self.aside.join("choices.xml"));
+                    fs::write(&*path, plist(choices)).map_err(failed("write", path))?;
                 }
-                let user = self.context.user.to_owned();
-                let names = ["LOGNAME", "USER", "USERNAME"];
-                call.env = names.map(|name| (name.to_owned(), user.clone())).to_vec();
+                let call = pkg(self.context, path, *untrusted, file.as_deref());
                 self.context.must(&call).map(drop)
             }
             Artifact::Installer(script) => {
@@ -744,6 +889,13 @@ impl Work<'_> {
                     ))
                 })?;
                 if path.starts_with(&self.staged) {
+                    // The one of the system was told, before this was downloaded.
+                    let name = script.executable.as_str();
+                    if !name.contains('/') && find(name, system_path()).is_some() {
+                        return Err(self.refused(format!(
+                            "its installer `{name}` is the name of a program of this system too"
+                        )));
+                    }
                     executable(&path)?;
                 }
                 self.context
@@ -777,6 +929,17 @@ impl Work<'_> {
         self.journal
             .create_dir_all(parent)
             .map_err(failed("create", parent))
+    }
+
+    /// The same, where only the administrator can.
+    fn make_parent_as_root(&mut self, target: &Path) -> Result<(), BrewError> {
+        let parent = target.parent().unwrap_or(target);
+        let missing: Vec<&Path> = parent.ancestors().take_while(|dir| !dir.is_dir()).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let back = Call::new("/bin/rmdir").args(["--"]).args(missing);
+        self.rooted(making(parent), back)
     }
 
     fn write(&mut self, path: &Path, content: &str, mode: u32) -> Result<(), BrewError> {
@@ -842,18 +1005,17 @@ impl Work<'_> {
         // The link of the older version, which the administrator is to remove.
         let leaving = self.unlinked.iter().any(|path| path == target);
         let parent = target.parent().unwrap_or(target);
-        // `/usr/local/bin`, which belongs to the administrator.
-        let closed = !target.starts_with(self.context.prefix.root()) && !writable(parent);
+        let closed = is_out_of_reach(self.context, target);
         match found(self.context, self.token, source, target) {
             Found::Same if leaving => {
-                let removal = unlink(target).root(true);
+                let removal = steps::unlinking(target);
                 self.later.retain(|(call, _)| *call != removal);
                 self.unlinked.retain(|path| path != target);
                 return Ok(());
             }
             Found::Same => return Ok(()),
             _ if leaving => {}
-            Found::Ours if closed => self.later(unlink(target), false),
+            Found::Ours if closed => self.later(steps::unlinking(target), false),
             Found::Formula(name) => {
                 self.notes.push(format!(
                     "the {} {} stays the one of {name}",
@@ -871,11 +1033,9 @@ impl Work<'_> {
         }
         if closed {
             if !parent.is_dir() {
-                let make = Call::new("/bin/mkdir").args(["-p".as_ref(), parent]);
-                self.later(make, false);
+                self.later(making(parent), false);
             }
-            let link = Call::new("/bin/ln").args(["-n", "-s", "--"]);
-            self.later(link.args([source, target]), false);
+            self.later(steps::linking(source, target), false);
             return Ok(());
         }
         self.make_parent(target)?;
@@ -954,9 +1114,7 @@ impl Work<'_> {
                         .push(format!("{} was not there any more", target.display()));
                     return Ok(());
                 }
-                // Older versions of Homebrew linked an AppImage instead of moving it.
-                let theirs = is_link(target) && resolved(target) == *source;
-                if !theirs && !(is_link(source) && resolved(source) == *target) {
+                if !is_theirs(source, target) {
                     self.notes.push(format!(
                         "{} stays: it is not what {} put there",
                         target.display(),
@@ -971,7 +1129,13 @@ impl Work<'_> {
                         self.token
                     )));
                 }
-                if !keep.contains(target) || !is_real_dir(target) || !writable(target) {
+                let stays = keep.contains(target)
+                    && is_real_dir(target)
+                    && ferro_platform::may_write(target);
+                // macOS can refuse all the same. What takes the administrator then was not
+                // told: it is filled again, or it fails.
+                let rooted = self.context.is_for_everyone(target) || is_closed(target);
+                if !stays || !(rooted || takes_files(target)) {
                     return self.take_away(target);
                 }
                 let aside = self.aside.join(format!("bundle-{}", self.placed.len()));
@@ -988,10 +1152,7 @@ impl Work<'_> {
                 Ok(())
             }
             Artifact::Linked { source, target, .. } => {
-                let ours = is_link(target)
-                    && (resolved(target) == *source
-                        || matches!(self.context.owner(target), Some((name, true)) if name == self.token));
-                if !ours {
+                if !is_our_link(self.context, self.token, source, target) {
                     if present(target) && !matches!(self.context.owner(target), Some((_, false))) {
                         self.notes.push(format!(
                             "{} stays: it is not what {} put there",
@@ -1001,10 +1162,8 @@ impl Work<'_> {
                     }
                     return Ok(());
                 }
-                if !target.starts_with(self.context.prefix.root())
-                    && !writable(target.parent().unwrap_or(target))
-                {
-                    self.later(unlink(target), false);
+                if is_out_of_reach(self.context, target) {
+                    self.later(steps::unlinking(target), false);
                     self.unlinked.push(target.clone());
                     return Ok(());
                 }
@@ -1040,6 +1199,17 @@ impl Work<'_> {
     /// Takes something away through the journal. What belongs to the administrator is
     /// first given to the user, when that is allowed.
     pub(super) fn take_away(&mut self, path: &Path) -> Result<(), BrewError> {
+        if self.context.administrator && self.context.is_for_everyone(path) {
+            let aside = self.aside.join(format!("root-{}", self.rooted.len()));
+            self.move_as_root(path, &aside)?;
+            // It goes with the directory of the operation, but for what is not the user's.
+            let me = fs::metadata(self.context.home).map(|meta| meta.uid()).ok();
+            if !steps::owned(&aside, me) {
+                self.later(uninstall::remove(&aside), false);
+            }
+            // Its directory stays, even empty: nothing tells whether it was made for it.
+            return Ok(());
+        }
         let error = match self.journal.remove(path) {
             Ok(()) => return Ok(()),
             Err(error) => error,
@@ -1047,14 +1217,7 @@ impl Work<'_> {
         if error.kind() != ErrorKind::PermissionDenied || error.raw_os_error() == Some(1) {
             return Err(self.context.denied(path, "remove", error));
         }
-        let own = Call::new("/usr/sbin/chown")
-            .args([
-                "-R".as_ref(),
-                "--".as_ref(),
-                Path::new(self.context.user),
-                path,
-            ])
-            .root(true);
+        let own = giving(self.context, path);
         if !self.context.administrator {
             return Err(BrewError::NeedsRoot {
                 reason: format!("{} belongs to the administrator", path.display()),

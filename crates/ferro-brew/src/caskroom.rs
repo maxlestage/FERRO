@@ -12,6 +12,7 @@
 mod approval;
 mod artifact;
 mod container;
+mod foresight;
 mod protected;
 mod record;
 mod run;
@@ -23,14 +24,17 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::fs::{Journal, failed, is_link, is_real_dir, present, remove_any, resolved};
+use crate::fs::{Journal, failed, is_link, is_real_dir, present, remove_any, resolved, writable};
 use crate::survey::{self, Cask};
 use crate::{BrewError, Prefix, Receipt, valid_name};
 use artifact::{Artifact, Phase, Site};
 
 pub use container::{may_need, needs};
+pub use foresight::{Foreseen, Given, foresee, foresee_removal};
 pub use record::Places;
-pub use run::{Answer, Call, Runner, System};
+pub(crate) use run::word;
+pub use run::{Answer, Call, Runner, System, plain};
+pub(crate) use uninstall::is_of_the_system;
 
 /// A cask to install, as the catalog has it for this machine.
 #[derive(Clone, Copy, Debug, Default)]
@@ -83,6 +87,8 @@ pub struct Context<'a> {
     pub user: &'a str,
     pub linux: bool,
     pub runner: &'a dyn Runner,
+    /// Where a Mac has what is for all its users: `/Library`.
+    pub library: &'a Path,
     /// The user accepts that `sudo` asks for their password. Otherwise what needs it is
     /// refused, or left for them to type when the rest does without.
     pub administrator: bool,
@@ -149,6 +155,26 @@ impl<'a> Context<'a> {
             .replace("$HOMEBREW_PREFIX", &path(self.prefix.root()))
             .replace("$HOMEBREW_CELLAR", &path(self.prefix.cellar()))
             .replace("$APPDIR", &path(self.appdir()))
+    }
+
+    /// The `PATH` of the programs of a vendor.
+    fn path(&self) -> String {
+        let root = self.prefix.root().display();
+        format!("{root}/bin:{root}/sbin:/usr/bin:/bin:/usr/sbin:/sbin")
+    }
+
+    /// Whether a place is in the directories of all the users, where only an administrator
+    /// puts something: Homebrew does it with `sudo`.
+    fn is_for_everyone(&self, path: &Path) -> bool {
+        let parent = path.parent().unwrap_or(path);
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut above = parent.ancestors().filter(|dir| dir.is_dir());
+        let there = above.next().unwrap_or(parent);
+        !self.linux
+            && parent != self.library
+            && parent.starts_with(self.library)
+            && real(there).starts_with(real(self.library))
+            && !writable(parent)
     }
 
     fn protected(&self, path: &Path) -> bool {
@@ -237,16 +263,31 @@ struct Work<'a> {
     trash: Vec<PathBuf>,
     empty: Vec<String>,
     later: Vec<(Call, bool)>,
+    /// What takes the administrator too, but was not told before: it is left for the user.
+    untold: Vec<String>,
     /// What `later` removes: files, and links.
     leaving: Vec<PathBuf>,
     unlinked: Vec<PathBuf>,
-    /// The older version was removed up to its end: see [`Work::settle`].
-    settled: bool,
+    /// Files of the older version were removed for good: see [`Work::settle`].
+    gone: bool,
+    /// What a failure does not put back, for the user.
+    stays: Vec<String>,
+    /// What the administrator did, undone by these, each at its place in the journal.
+    rooted: Vec<Rooted>,
     /// The applications that were closed.
     reopen: Vec<String>,
     /// Those of the older version its user allowed, by the place of the new one, and what
     /// their signature requires, if it can be used.
     allowed: Vec<(PathBuf, Option<String>)>,
+}
+
+/// What undoes something that the administrator did.
+struct Rooted {
+    /// What the journal had by then: the rest is undone before.
+    mark: usize,
+    back: Call,
+    /// For a move, what goes back, and to where nothing may be.
+    moved: Option<(PathBuf, PathBuf)>,
 }
 
 /// Whether `version` can be the name of a directory of the Caskroom.
@@ -372,6 +413,15 @@ fn removable(
             } => steps::check(context, site, *phase, steps).map_err(|problem| {
                 BrewError::Refused(format!("{} cannot be removed: {problem}", site.token))
             })?,
+            // Told before anything is touched, as for a package of macOS.
+            Artifact::Moved { source, target, .. }
+                if !context.administrator
+                    && present(target)
+                    && artifact::is_theirs(source, target)
+                    && (artifact::is_held(target) || context.is_for_everyone(target)) =>
+            {
+                return Err(of_the_administrator(site.token, target));
+            }
             _ => {}
         }
     }
@@ -404,7 +454,27 @@ fn targets(artifacts: &[Artifact<'_>]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The directories of bundles that come again.
+fn kept(artifacts: &[Artifact<'_>], next: &[Artifact<'_>]) -> Vec<PathBuf> {
+    let bundle = |artifact: &Artifact<'_>| match artifact {
+        Artifact::Moved { kind, target, .. } => Some((*kind, target.clone())),
+        _ => None,
+    };
+    let next: Vec<_> = next.iter().filter_map(bundle).collect();
+    let mut kept: Vec<_> = artifacts.iter().filter_map(bundle).collect();
+    kept.retain(|bundle| next.contains(bundle) && is_real_dir(&bundle.1));
+    kept.into_iter().map(|(_, target)| target).collect()
+}
+
+/// Moves something as the administrator.
+fn moving(from: &Path, to: &Path) -> Call {
+    Call::new("/bin/mv")
+        .args(["--".as_ref(), from, to])
+        .root(true)
+}
+
 /// The version that is there, and what it has.
+#[derive(Debug)]
 struct Old<'a> {
     cask: &'a Cask,
     version: &'a str,
@@ -496,6 +566,11 @@ pub fn check_without(
     let mut replaced = Vec::new();
     if let Some(old) = &old {
         replaced = frees(context, old)?;
+        let before = before(context, old);
+        let (theirs, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
+        if let Some(held) = uninstall::held(&before, &theirs, &targets(&artifacts)) {
+            return Err(of_the_administrator(order.token, &held));
+        }
     }
     for cask in going {
         replaced.extend(frees(context, &Old::of(context, cask)?)?);
@@ -506,12 +581,26 @@ pub fn check_without(
     Ok(())
 }
 
-/// The places that an installed cask leaves when it goes, if it can.
-fn frees(context: &Context<'_>, old: &Old<'_>) -> Result<Vec<PathBuf>, BrewError> {
-    let before = Context {
+/// The same, with the places an installed cask was put in.
+fn before<'a>(context: &Context<'a>, old: &'a Old<'_>) -> Context<'a> {
+    Context {
         places: &old.places,
         ..*context
-    };
+    }
+}
+
+/// The refusal to replace, or remove, what only an administrator can.
+fn of_the_administrator(token: &str, path: &Path) -> BrewError {
+    BrewError::Refused(format!(
+        "{token} cannot be replaced nor removed: only an administrator can change {}, which was \
+         not allowed",
+        path.display()
+    ))
+}
+
+/// The places that an installed cask leaves when it goes, if it can.
+fn frees(context: &Context<'_>, old: &Old<'_>) -> Result<Vec<PathBuf>, BrewError> {
+    let before = before(context, old);
     let (removed, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
     removable(&before, old.site(), &removed)?;
     // Not what the user put there since.
@@ -795,9 +884,12 @@ fn journaled<'a>(
         trash: Vec::new(),
         empty: Vec::new(),
         later: Vec::new(),
+        untold: Vec::new(),
         leaving: Vec::new(),
         unlinked: Vec::new(),
-        settled: false,
+        gone: false,
+        stays: Vec::new(),
+        rooted: Vec::new(),
         reopen: Vec::new(),
         allowed: Vec::new(),
     };
@@ -812,18 +904,20 @@ fn journaled<'a>(
         }
     };
     if let Err(mut error) = result {
-        if state.settled {
+        if state.gone {
             error = BrewError::OlderGone {
                 name: token.to_owned(),
                 error: error.to_string(),
             };
         }
-        let problems = state.journal.undo();
+        let (mut problems, stays) = state.undo();
         reopened();
+        // What could not go back is still there.
+        staged.keep = !problems.is_empty();
+        problems.extend(stays);
         if problems.is_empty() {
             return Err(error);
         }
-        staged.keep = true;
         return Err(BrewError::NotUndone {
             error: error.to_string(),
             problems,
@@ -841,6 +935,59 @@ fn journaled<'a>(
 }
 
 impl<'a> Work<'a> {
+    /// Has the administrator do `call`, which `back` undoes.
+    fn rooted(&mut self, call: Call, back: Call) -> Result<(), BrewError> {
+        self.context.must(&call.root(true))?;
+        self.rooted.push(Rooted {
+            mark: self.journal.mark(),
+            back: back.root(true),
+            moved: None,
+        });
+        Ok(())
+    }
+
+    /// Has the administrator move something to where there is nothing. The journal knows it
+    /// too, for an interruption to be told: nothing asks for a password then.
+    fn move_as_root(&mut self, from: &Path, to: &Path) -> Result<(), BrewError> {
+        let context = self.context;
+        let mut refused = None;
+        let moved = self.journal.rename_by(from, to, || {
+            let done = context.must(&moving(from, to));
+            done.map(drop).map_err(|error| {
+                refused = Some(error);
+                std::io::Error::other("not moved")
+            })
+        });
+        if let Err(error) = moved {
+            return Err(refused.unwrap_or_else(|| failed("move", from)(error)));
+        }
+        self.rooted.push(Rooted {
+            mark: self.journal.mark(),
+            back: moving(to, from),
+            moved: Some((to.to_path_buf(), from.to_path_buf())),
+        });
+        Ok(())
+    }
+
+    /// Undoes all that was done, in reverse. Returns what could not be, then what is not
+    /// undone.
+    fn undo(mut self) -> (Vec<String>, Vec<String>) {
+        for rooted in std::mem::take(&mut self.rooted).into_iter().rev() {
+            // What stays is tried again, and told, by the journal.
+            let _ = self.journal.undo_to(rooted.mark);
+            let moved = rooted.moved.as_ref();
+            if moved.is_some_and(|(now, before)| !present(now) || present(before)) {
+                continue;
+            }
+            match self.context.must(&rooted.back) {
+                Err(error) if moved.is_none() => self.stays.push(error.to_string()),
+                Err(error) => tracing::warn!("{error}"),
+                Ok(_) => {}
+            }
+        }
+        (self.journal.undo(), self.stays)
+    }
+
     /// Takes the installed version away; the directories of bundles that `next` fills
     /// again stay, empty, and are returned.
     fn leave(
@@ -856,18 +1003,7 @@ impl<'a> Work<'a> {
         self.notes.extend(notes);
         self.staged = context.staged(self.token, old.version);
         removable(context, site, &artifacts)?;
-        // The directory of a bundle that comes again.
-        let mut kept = Vec::new();
-        for artifact in &artifacts {
-            if let Artifact::Moved { kind, target, .. } = artifact
-                && next.iter().any(|new| {
-                    matches!(new, Artifact::Moved { kind: k, target: t, .. } if (k, t) == (kind, target))
-                })
-                && is_real_dir(target)
-            {
-                kept.push(target.clone());
-            }
-        }
+        let mut kept = kept(&artifacts, next);
         for artifact in &artifacts {
             if let Artifact::Steps { phase, steps } = artifact {
                 match phase {

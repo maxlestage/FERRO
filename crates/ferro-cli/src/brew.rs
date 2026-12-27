@@ -8,7 +8,7 @@ use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
 use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::plan::{Mode, Plan, is_another, other_tap};
 use ferro_core::homebrew::store::Refreshed;
-use ferro_core::homebrew::{BrewError, Fate, Installed};
+use ferro_core::homebrew::{BrewError, Consent, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
     CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, LastIntel, Leaving, RetiredState,
@@ -160,27 +160,14 @@ pub fn run(
             zap,
             yes,
         } => {
-            put_right(ferro, false, out)?;
-            let (mut packages, casks) = cask::split_installed(ferro, packages, kind)?;
-            if *force {
-                let there = ferro.brew_place()?.prefix;
-                packages.retain(|name| {
-                    let name = ferro.brew_name(name);
-                    name.is_ok_and(|name| there.installed(&name).is_some())
-                });
-            }
-            let mut removed = Vec::new();
-            if !casks.is_empty() {
-                let casks = cask::uninstall(ferro, &casks, *zap, *ignore_dependencies, *yes, out)?;
-                removed.extend(casks.iter().map(|c| json!(c)));
-            }
-            if !packages.is_empty() {
-                removed.extend(uninstall(ferro, &packages, *ignore_dependencies, out)?);
-            }
-            if out.json {
-                out.json(&json!({ "uninstalled": removed }));
-            } else {
-                out.summary(removed.len(), "removed");
+            let removal = Removal {
+                ignore_dependencies: *ignore_dependencies,
+                force: *force,
+                zap: *zap,
+                yes: *yes,
+            };
+            if let Some(accepted) = agree_removal(ferro, packages, kind, removal, out)? {
+                remove(ferro, packages, kind, removal, accepted, out)?;
             }
         }
         BrewCommand::Update => {
@@ -568,6 +555,63 @@ pub fn run(
     Ok(ExitCode::SUCCESS)
 }
 
+/// What was asked with a removal.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Removal {
+    pub ignore_dependencies: bool,
+    pub force: bool,
+    pub zap: bool,
+    pub yes: bool,
+}
+
+/// Has accepted, before anything is removed, what removing the applications among `names`
+/// runs; `None`: it was not.
+pub fn agree_removal(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    removal: Removal,
+    out: &Output,
+) -> Result<Option<Accepted>, Error> {
+    put_right(ferro, false, out)?;
+    let (_, casks) = cask::split_installed(ferro, names, kind)?;
+    cask::agree_removal(ferro, &casks, removal, out)
+}
+
+/// Removes packages and applications, of which `accepted` was.
+pub fn remove(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    removal: Removal,
+    accepted: Accepted,
+    out: &Output,
+) -> Result<(), Error> {
+    let (mut packages, casks) = cask::split_installed(ferro, names, kind)?;
+    if removal.force {
+        let there = ferro.brew_place()?.prefix;
+        packages.retain(|name| {
+            let name = ferro.brew_name(name);
+            name.is_ok_and(|name| there.installed(&name).is_some())
+        });
+    }
+    let mut removed = Vec::new();
+    if !casks.is_empty() {
+        let casks = cask::uninstall(ferro, &casks, removal, accepted, out)?;
+        removed.extend(casks.iter().map(|c| json!(c)));
+    }
+    if !packages.is_empty() {
+        let force = removal.ignore_dependencies;
+        removed.extend(uninstall(ferro, &packages, force, out)?);
+    }
+    if out.json {
+        out.json(&json!({ "uninstalled": removed }));
+    } else {
+        out.summary(removed.len(), "removed");
+    }
+    Ok(())
+}
+
 /// What was asked with an installation.
 #[derive(Clone, Debug, Default)]
 pub struct Asked {
@@ -583,16 +627,24 @@ pub struct Asked {
     pub agreed: Option<Agreed>,
 }
 
+/// What was accepted, by application.
+pub type Accepted = Vec<(String, Consent)>;
+
 /// What was accepted of all that a command is to do. Each part is planned again when its turn
 /// comes, and does not ask again.
 #[derive(Clone, Debug, Default)]
 pub struct Agreed {
     /// Those that were last compiled for Intel Macs, shown with all that comes with them.
     lasts: Vec<String>,
-    /// The applications installed by a program of their vendor.
-    pub vendors: Vec<String>,
+    /// The applications whose commands were accepted, and these commands: programs of their
+    /// vendors, and what only an administrator can do.
+    pub vendors: Accepted,
     /// The applications stay as they are: it was not accepted.
     pub declined: bool,
+    /// The same for these alone: the applications of a Brewfile are asked about one by one.
+    pub refused: Vec<String>,
+    /// Those whose commands were refused together, each time.
+    pub kept_out: Vec<Vec<String>>,
 }
 
 /// Has accepted, before anything is done, all that has to be: of `packages`, and of the
@@ -616,7 +668,7 @@ pub fn agree(
         }
     }
     if let Some(casks) = casks {
-        let plan = ferro.cask_plan(casks, mode, &cask::options(asked, out))?;
+        let plan = cask::planned(ferro, casks, mode, &cask::options(asked, out))?;
         if !asked.dry_run && !asked.yes {
             cask::agree(ferro, &plan, mode, &mut agreed, out)?;
         }
@@ -1977,6 +2029,22 @@ fn bundle(
             ExitCode::FAILURE
         });
     }
+    // All that is to be accepted, before anything changes: the plan takes away the links of
+    // the packages that an entry says are in the way.
+    let mut agreed = cask::agree_bundle(ferro, &needs, options.yes, out)?;
+    let run: Vec<bool> = needs
+        .commands
+        .iter()
+        .map(|(line, package, command)| {
+            options.yes
+                || out.can_ask() && !agreed.refused.contains(package) && {
+                    out.line(&format!(
+                        "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
+                    ));
+                    out.ask("Run it?")
+                }
+        })
+        .collect();
     let plan = ferro.brew_bundle_plan(&file, &needs)?;
     show_plan(ferro, &plan, false, out)?;
     out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
@@ -1988,7 +2056,7 @@ fn bundle(
         show_done(&done, Mode::Install, NOTHING_NEWER, out);
     }
     out.go_on()?;
-    let casks = cask::bundle(ferro, &needs, options.yes, out)?;
+    let casks = cask::bundle(ferro, &needs, options.yes, &mut agreed, out)?;
     out.go_on()?;
     out.last(Vec::new());
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
@@ -1997,12 +2065,16 @@ fn bundle(
         out.note(&format!("  {line}"));
     }
     let mut left = needs.gaps;
-    left.retain(|gap| !gap.possible);
-    for (line, package, command) in &needs.commands {
-        out.line(&format!(
-            "Line {line} asks to run, for {package}:\n\n  {command}\n"
-        ));
-        if !options.yes && !out.ask("Run it?") {
+    left.retain(|gap| {
+        !gap.possible
+            || agreed
+                .refused
+                .iter()
+                .any(|name| gap.what.starts_with(&format!("{name} ")))
+    });
+    for ((line, package, command), run) in needs.commands.iter().zip(run) {
+        out.line(&format!("For {package}: {command}"));
+        if !run || agreed.refused.contains(package) {
             out.line("It was not run.");
             left.push(BundleGap {
                 line: *line,

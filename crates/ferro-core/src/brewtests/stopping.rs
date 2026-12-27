@@ -170,8 +170,11 @@ fn an_application_that_is_gone_is_not_a_mere_stop() {
     };
     font(&mut world, "1.0", true);
     // What the administrator does is done last, and has no way back.
-    let end = serde_json::json!({ "type": "terminate_process", "name": "test", "sudo": true });
-    let removal = serde_json::json!({ "uninstall_postflight_steps": [{ "steps": [end] }] });
+    let closed = world.dir.path().join("closed");
+    for held in ["held", ".ferro-write-test"] {
+        std::fs::create_dir_all(closed.join(held)).unwrap();
+    }
+    let removal = serde_json::json!({ "uninstall": [{ "delete": closed.join("held") }] });
     world.catalog.casks[0].artifacts.push(removal);
     let mut ferro = world.ferro();
     cask(&mut ferro, Mode::Install, &options).unwrap();

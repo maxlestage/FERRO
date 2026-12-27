@@ -520,6 +520,33 @@ impl<'a> Runner<'a> {
         self.resolve(&location)
     }
 
+    /// The pattern a location of a step is about, for the user to read; `None`: it is one
+    /// path.
+    pub(crate) fn pattern(&self, location: &Value) -> Attempt<Option<String>> {
+        let location = Location::deserialize(location).map_err(|e| unreadable(&e))?;
+        if !glob::is_pattern(&self.fill_path(&location, |_| String::new())?) {
+            return Ok(None);
+        }
+        let path = self.fill_path(&location, str::to_owned)?;
+        Ok(Some(match location.base {
+            None | Some(Base::Absolute | Base::Relative | Base::SearchPath) => path,
+            Some(base) => {
+                let root = self.directory(base, location.formula.as_deref())?;
+                text(&root.join(path))?
+            }
+        }))
+    }
+
+    /// A word that a program is given, with what the templates of the catalog stand for.
+    pub(crate) fn text(&self, text: &str) -> Attempt<String> {
+        match self.fill_with(text, str::to_owned)? {
+            (text, false) => Ok(text),
+            (_, true) => Err(format!(
+                "this version of FERRO does not know a word in `{text}`"
+            )),
+        }
+    }
+
     /// Whether the conditions of a step are met.
     pub(crate) fn allowed(&mut self, guards: &[Value]) -> Attempt<bool> {
         for value in guards {
