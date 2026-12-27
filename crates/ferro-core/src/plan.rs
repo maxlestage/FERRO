@@ -103,6 +103,12 @@ impl Plan {
         }
     }
 
+    /// Whether an upgrade leaves `name` as it is, for a reason that is in its notes.
+    pub fn leaves(&self, name: &str) -> bool {
+        let same = |step: &PlanStep| step.formula.package.name == name;
+        self.left_out.contains_key(name) && !self.steps.iter().any(same)
+    }
+
     /// The steps that build from source: what must be accepted before installing.
     pub fn builds(&self) -> impl Iterator<Item = &PlanStep> {
         self.steps.iter().filter(|step| step.build)

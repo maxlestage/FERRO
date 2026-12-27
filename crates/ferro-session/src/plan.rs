@@ -448,14 +448,16 @@ fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
     let command = |name: &str| format!("ferro upgrade {name}");
     let plan = ferro.plan_upgrade(&[])?;
     let all = said(&plan);
+    let mut outdated = ferro.outdated()?;
+    // Why is among what is said.
+    outdated.retain(|package| package.pinned.is_none() && !plan.leaves(&package.name));
     match own(ferro, plan, "", "") {
         Ok(part) => planned.parts.push(part),
         Err(Refusal::Trouble(_)) => {
             // Some are built from source: the others do not wait for them. What is said of
             // those that do not change (withdrawn, pinned) is not lost with this plan.
             planned.warnings.extend(all);
-            let outdated = ferro.outdated()?.into_iter();
-            let names = outdated.filter(|package| package.pinned.is_none());
+            let names = outdated.into_iter();
             let names = names.map(|package| package.name).collect();
             let plan = |names: &[String]| {
                 let named = names.join(" ");
