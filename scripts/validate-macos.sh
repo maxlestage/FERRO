@@ -424,7 +424,7 @@ starts() {
 last() {
     $intel || return 0
     part "What Homebrew last compiled for Intel Macs"
-    local name list=()
+    local name one=git list=()
     # Those that Homebrew has here already are not ours to try.
     for name in git ffmpeg imagemagick gnupg vim wget python@3.14 node@24 graphviz tesseract \
         awscli postgresql@18; do
@@ -433,8 +433,13 @@ last() {
     echo "${#list[@]} packages: ${list[*]}"
     versions > "$work/before"
     check "refused without the option" not "$ferro" brew install "${list[@]}" --yes < /dev/null
+    # FERRO has Python and Node.js itself, and says that instead.
+    for name in "${list[@]}"; do
+        case $name in python@* | node@*) ;; *) one=$name ;; esac
+    done
+    check "one alone too" not "$ferro" brew install "$one" --yes < /dev/null
     cp "$work/out" "$work/said"
-    check "it says how to ask" grep -e "--last-intel" "$work/said"
+    check "it says how to ask" grep -e "--last-intel $one" "$work/said"
     check "refused when nobody accepts" not "$ferro" brew install --last-intel "${list[@]}" < /dev/null
     cp "$work/out" "$work/said"
     check "it says of what day they are" grep "2026-08-27" "$work/said"
@@ -443,9 +448,10 @@ last() {
     # What came with them too.
     versions | cut -d ' ' -f 1 > "$work/names"
     cut -d ' ' -f 1 "$work/before" | comm -13 - "$work/names" > "$work/came"
+    # What reads its input would take the names that are left, and nothing would say so.
     while IFS= read -r name; do
-        check "$name: no library is missing (brew linkage)" brew linkage --test "$name"
-        check "$name: signatures" signed "$prefix/opt/$name"
+        check "$name: no library is missing (brew linkage)" brew linkage --test "$name" < /dev/null
+        check "$name: signatures" signed "$prefix/opt/$name" < /dev/null
     done < "$work/came"
     for name in "${list[@]}"; do
         check "$name: Homebrew sees it" brew list --versions "$name"
