@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 57],
+    pub history_list: [(&'static str, &'static str); 58],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.59 · ",
+        "Version 0.60 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.59: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.60: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1198,11 +1198,15 @@ pub const EN: Texts = Texts {
             "0.59",
             "Coming back, for Homebrew's packages too: ferro rollback undoes the last command as a whole, with the packages it brought or took away, and a snapshot puts packages and applications back at the same version. The plan is shown first, and what cannot come back is said before anything changes. On Intel Macs, a package Homebrew no longer compiles is named when FERRO has its own.",
         ),
+        (
+            "0.60",
+            "For Intel Macs, which Homebrew no longer compiles for: with --last-intel, FERRO installs the last version it made for them, of August 2026. Only when you ask for it, each time, and after a clear warning: these versions get no corrections any more. FERRO's own packages, which are current, are proposed first, and ferro audit --vulnerabilities says what is known against the others.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.59.",
+        lead: "Short answers, true to FERRO 0.60.",
     },
     faq_list: [
         (
@@ -1211,7 +1215,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Does FERRO replace Homebrew?",
-            "It can. FERRO installs the compiled packages of Homebrew, its applications and its fonts without Homebrew, and takes over those already on your machine where they are. ferro brew retire puts Homebrew aside, ferro brew restore puts it back. The packages of third-party taps, programs in Ruby, stay with Homebrew. FERRO is an independent project, not affiliated with Homebrew.",
+            "It can. FERRO installs the compiled packages of Homebrew, its applications and its fonts without Homebrew, and takes over those already on your machine where they are. ferro brew retire puts Homebrew aside, ferro brew restore puts it back. The packages of third-party taps, programs in Ruby, stay with Homebrew. On Intel Macs, for which Homebrew no longer compiles new versions, FERRO installs its own current packages and, only if you ask with --last-intel, the last ones Homebrew made, which get no corrections any more. FERRO is an independent project, not affiliated with Homebrew.",
         ),
         (
             "Which systems does it run on?",
@@ -1340,7 +1344,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.59 · ",
+        "Version 0.60 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2272,7 +2276,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.59 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.60 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2677,11 +2681,15 @@ pub const FR: Texts = Texts {
             "0.59",
             "Revenir en arrière, aussi avec les paquets de Homebrew : ferro rollback annule la dernière commande en entier, avec les paquets qu'elle avait apportés ou retirés, et un instantané remet les paquets et les applications à la même version. Le plan est montré d'abord, et ce qui ne peut pas revenir est dit avant que rien ne change. Sur les Mac Intel, quand Homebrew ne compile plus un paquet et que FERRO a le sien, il le dit.",
         ),
+        (
+            "0.60",
+            "Pour les Mac Intel, pour lesquels Homebrew ne compile plus : avec --last-intel, FERRO installe la dernière version qu'il avait faite pour eux, d'août 2026. Seulement quand on le demande, à chaque fois, et après un avertissement clair : ces versions ne reçoivent plus de correctifs. Les paquets propres à FERRO, eux à jour, sont proposés d'abord, et ferro audit --vulnerabilities dit ce qu'on connaît contre les autres.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.59.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.60.",
     },
     faq_list: [
         (
@@ -2690,7 +2698,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "FERRO remplace-t-il Homebrew ?",
-            "Il le peut. FERRO installe les paquets compilés de Homebrew, ses applications et ses polices sans Homebrew, et reprend ceux de votre machine là où ils sont. ferro brew retire met Homebrew de côté, ferro brew restore le remet. Les paquets des dépôts tiers, qui sont des programmes en Ruby, restent à Homebrew. FERRO est un projet indépendant, sans lien avec Homebrew.",
+            "Il le peut. FERRO installe les paquets compilés de Homebrew, ses applications et ses polices sans Homebrew, et reprend ceux de votre machine là où ils sont. ferro brew retire met Homebrew de côté, ferro brew restore le remet. Les paquets des dépôts tiers, qui sont des programmes en Ruby, restent à Homebrew. Sur les Mac Intel, pour lesquels Homebrew ne compile plus de nouvelles versions, FERRO installe ses propres paquets à jour et, seulement si vous le demandez avec --last-intel, les derniers que Homebrew avait faits, qui ne reçoivent plus de correctifs. FERRO est un projet indépendant, sans lien avec Homebrew.",
         ),
         (
             "Sur quels systèmes fonctionne-t-il ?",
@@ -2827,7 +2835,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.59 · ",
+        "Versión 0.60 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3747,7 +3755,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.59: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.60: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4149,11 +4157,15 @@ pub const ES: Texts = Texts {
             "0.59",
             "Volver atrás, también con los paquetes de Homebrew: ferro rollback deshace la última orden entera, con los paquetes que trajo o quitó, y una instantánea devuelve los paquetes y las aplicaciones a la misma versión. El plan se muestra primero, y lo que no puede volver se dice antes de que nada cambie. En los Mac Intel, cuando Homebrew ya no compila un paquete y FERRO tiene el suyo, lo dice.",
         ),
+        (
+            "0.60",
+            "Para los Mac Intel, para los que Homebrew ya no compila: con --last-intel, FERRO instala la última versión que hizo para ellos, de agosto de 2026. Solo cuando se pide, cada vez, y tras una advertencia clara: estas versiones ya no reciben correcciones. Los paquetes propios de FERRO, que están al día, se proponen primero, y ferro audit --vulnerabilities dice lo que se conoce contra los demás.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.59.",
+        lead: "Respuestas breves, fieles a FERRO 0.60.",
     },
     faq_list: [
         (
@@ -4162,7 +4174,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿FERRO sustituye a Homebrew?",
-            "Puede hacerlo. FERRO instala los paquetes compilados de Homebrew, sus aplicaciones y sus fuentes sin Homebrew, y toma los que ya están en tu máquina donde están. ferro brew retire aparta Homebrew, ferro brew restore lo devuelve. Los paquetes de repositorios de terceros, que son programas en Ruby, siguen siendo de Homebrew. FERRO es un proyecto independiente, sin relación con Homebrew.",
+            "Puede hacerlo. FERRO instala los paquetes compilados de Homebrew, sus aplicaciones y sus fuentes sin Homebrew, y toma los que ya están en tu máquina donde están. ferro brew retire aparta Homebrew, ferro brew restore lo devuelve. Los paquetes de repositorios de terceros, que son programas en Ruby, siguen siendo de Homebrew. En los Mac Intel, para los que Homebrew ya no compila versiones nuevas, FERRO instala sus propios paquetes al día y, solo si lo pides con --last-intel, los últimos que hizo Homebrew, que ya no reciben correcciones. FERRO es un proyecto independiente, sin relación con Homebrew.",
         ),
         (
             "¿En qué sistemas funciona?",
