@@ -308,7 +308,7 @@ compared. An address there is that of a mirror of `https://raw.githubusercontent
   at the version last compiled; those that hold nothing for a given processor are still
   updated. FERRO installs them, and says of the others that Homebrew no longer has them
   for these Macs. FERRO's own registry has current versions for Intel Macs, taken from
-  the vendors themselves: Node.js, CMake, the Docker client, kubectl, tmux and others.
+  the vendors themselves: Python, a JDK, .NET, Node.js, CMake, the Docker client, kubectl, tmux and others.
 - **`audit`, `watch`, `quarantine`, `conflict`, `snapshot`, `use`** are about the packages of
   FERRO's own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is

@@ -18,9 +18,13 @@ use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
 /// The packages of FERRO's own registry that Homebrew has under another name: FERRO's,
 /// then Homebrew's. All the others that both have are called the same. A name in common
 /// proves nothing: `task` is a program for lists of things to do at Homebrew.
-pub(crate) const SAME: [(&str, &str); 4] = [
+pub(crate) const SAME: [(&str, &str); 8] = [
     ("delta", "git-delta"),
     ("protoc", "protobuf"),
+    ("python3.12", "python@3.12"),
+    ("python3.13", "python@3.13"),
+    ("python3.14", "python@3.14"),
+    ("python3.15", "python@3.15"),
     ("task", "go-task"),
     ("typos", "typos-cli"),
 ];

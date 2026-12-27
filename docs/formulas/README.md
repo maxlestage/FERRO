@@ -593,8 +593,9 @@ package. A registry whose policy is `--provenance declared` refuses those packag
 (see [trust policies](../commands/README.md#trust-policies)). Every official formula
 declares its repository, and the CI checks that its artifacts come from it or from
 crates.io. The exceptions are the vendors that publish on a host of their own: Docker
-(`download.docker.com`), Go (`go.dev`), Helm (`get.helm.sh`), kubectl (`dl.k8s.io`) and
-Node.js (`nodejs.org`); a test holds each of them to that host.
+(`download.docker.com`), .NET (`builds.dotnet.microsoft.com`), Go (`go.dev`), Helm
+(`get.helm.sh`), kubectl (`dl.k8s.io`), Node.js (`nodejs.org`) and rustup
+(`static.rust-lang.org`); a test holds each of them to that host.
 
 ## Build attestations
 

@@ -1,0 +1,50 @@
+schema = 1
+
+[package]
+name = "dotnet"
+version = "10.0.405"
+description = "The .NET SDK for C# and F#, long-term support"
+homepage = "https://dotnet.microsoft.com"
+repository = "https://github.com/dotnet/dotnet"
+license = "MIT"
+categories = ["dotnet", "runtime"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# The newest .NET SDK with long-term support, from its own site. On Linux it needs the GNU C
+# library (2.27 or newer), libstdc++, OpenSSL and ICU (`libicu` and a number on Debian).
+# It sends Microsoft how it is used, unless it is told not to:
+# export DOTNET_CLI_TELEMETRY_OPTOUT=1
+# The programs it builds, and its tools, look for it there:
+# export DOTNET_ROOT="$(dirname "$(realpath ~/.ferro/bin/dotnet)")"
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz"
+sha256 = "e9a9245d260d7d1b988906d5758749454d2b1448fd3cabee219cf753eedcec32"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz"
+sha256 = "760e29533f567fcf68635b7dcfb3518d268e2e1465986a50ce0a8f0a05a68610"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz"
+sha256 = "503f51433c556f1e9c7dacfd2f30d0c77fa4a4d0d9fb0d80859255a15f7fd56f"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-arm64.tar.gz"
+sha256 = "3b0d8c79e3d1344218bc998a5e6bef2024a6d033826d246911a23d810097af69"
+
+[install]
+bin = ["dotnet", "dnx"]
+
+[test]
+commands = ["dotnet --version"]

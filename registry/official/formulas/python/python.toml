@@ -1,0 +1,66 @@
+schema = 1
+
+[package]
+name = "python"
+version = "3.15.3+20261215"
+description = "The Python programming language, its newest version, with pip"
+homepage = "https://www.python.org"
+repository = "https://github.com/astral-sh/python-build-standalone"
+license = "Python-2.0"
+categories = ["python", "runtime"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# The newest stable Python, from the builds that uv installs too: python.org publishes none
+# that can be unpacked anywhere. The number after `+` is the day of the build: the same Python
+# comes again with newer libraries (OpenSSL, SQLite). It goes from one line to the next: a
+# project that must stay on a line takes the package of that line (`python3.14`), which can be
+# there too. On Linux it needs the GNU C library (2.17 or newer). What pip compiles needs a C
+# compiler, clang by default:
+# CC=gcc python3 -m pip install ...
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
+sha256 = "84b278fa787bc1df60ca98b94e717170ac663718e63e0babaa5777d152578646"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz"
+sha256 = "db6b7cd50c3ef04829f2d188d1ca78c4c3a5779f3dc9818229d83d08686ad198"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "8b24d2ebd7326059c68fabc9101526523421fc54b3a56e89e77b113111677da5"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "f3cc37a6c2bc9e6e7b1dbae6c4b831a9c40721e06030b8421d0dc1669057e46d"
+strip_components = 1
+
+[install]
+bin = ["bin/python3", "bin/pip3", "bin/pydoc3", "bin/idle3"]
+
+# pip would write inside this package, and an upgrade would lose it (PEP 668).
+[[install.file]]
+path = "lib/python3.15/EXTERNALLY-MANAGED"
+text = """
+[externally-managed]
+Error=This Python is a package of FERRO, which replaces its files at each upgrade.
+ Make a virtual environment for what pip installs:
+ python3 -m venv path/to/venv
+ path/to/venv/bin/pip install <package>
+"""
+
+[test]
+commands = ["python3 --version", "pip3 --version"]
