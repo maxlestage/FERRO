@@ -398,7 +398,7 @@ finishers() {
 
     # What is there already is not FERRO's to replace.
     sudo mkdir -p "$jdk"
-    check "graalvm-jdk: what is there is not replaced" refused "$jdk" \
+    check "graalvm-jdk: what is there is not replaced" refused "$jdk is in the way" \
         "$ferro" brew install --cask --yes graalvm-jdk
     check "it is still there, of the system" owner root:wheel "$jdk"
     check "and as empty as before" sudo rmdir "$jdk"
