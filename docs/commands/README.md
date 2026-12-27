@@ -2366,7 +2366,7 @@ one of its packages is asked for, the interface asks whether FERRO may take care
 installed ([what that means](../homebrew/README.md)). "Not now" changes nothing.
 
 **What is not done here** is what needs the administrator, what a program of its maker
-installs, and what is built from source: it is said, with the command to type in a
+installs or removes, and what is built from source: it is said, with the command to type in a
 terminal. What the engine warns of is shown in the interface, never written over it. No
 color says anything that is not written too (`NO_COLOR`, `ui.color = never`). `ferro ui`
 needs a terminal; the other commands do not.

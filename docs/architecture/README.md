@@ -19,8 +19,8 @@ understood, tested and replaced on its own.
 | `ferro-resolver` | Choosing versions: requirements, installed and pinned packages, backtracking, conflicts, cycles, installation order |
 | `ferro-installer` | Transactional installation and removal, from a binary or from source |
 | `ferro-tui` | `ferro ui`: the interactive interface (ratatui) on a session, its state apart from the terminal |
-| `ferro-session` | What an interface needs of the engine, without waiting for it: one thread reads, another changes, a third downloads the catalog of Homebrew; a plan shown, agreed to, made again and compared before it is done; waiting for another FERRO, stopping, what was done read from the installation |
-| `ferro-messages` | What a session is asked and tells: the lists, the plan, the progress, the end. Data only, without the engine |
+| `ferro-session` | What an interface needs of the engine, without waiting for it: one thread reads, another changes, a third downloads the catalog of Homebrew; a plan shown, agreed to, made again and compared before it is done; waiting for another FERRO, stopping, what was done read from the installation; the same over two pipes |
+| `ferro-messages` | What a session is asked and tells: the lists, the plan, the progress, the end; the number of the protocol. Data only: it depends on `serde`, and a test keeps it so |
 | `ferro-services` | Services: systemd units and launchd agents of the user, start, stop, state |
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), the same conditions for every build, the record of its toolchain, logs, collecting the artifacts; two builds compared and their differences explained |
 | `ferro-downloader` | HTTPS downloads: time limits, retries, resume, stop on request |
@@ -38,7 +38,8 @@ Bundles, audits and trust policies live in `ferro-core`.
 flowchart TD
     CLI["ferro-cli"] --> CORE["ferro-core"]
     CLI --> TUI["ferro-tui"]
-    TUI --> SESSION["ferro-session"]
+    CLI --> SESSION["ferro-session"]
+    TUI --> SESSION
     SESSION --> CORE
     SESSION --> MESSAGES["ferro-messages"]
     CORE --> REG["ferro-registry"]
@@ -122,13 +123,60 @@ asked (`Ask`) and tells (`Tell`), over a channel. It holds to a few rules:
   while it still waits;
 - what was done is read from the installation, whatever the engine answered: a failure can
   come after some packages;
-- it never asks for the administrator nor runs a program of a maker: the engine refuses
-  before anything is downloaded, and the command to type is told;
+- it never asks for the administrator nor runs a program of a maker: the engine refuses to
+  plan it, before anything is downloaded or removed, and the command to type is told. Should
+  something ask for `sudo` all the same, it is not run;
 - a Homebrew that FERRO does not follow is not followed because one of its packages was
   asked for: the session says so, and waits to be told to;
 - asked to stop, it stops all that was asked for, what is going on and what waits; a
   removal and a service are not stopped in the middle;
 - dropped, it stops at the next moment where nothing is left half done.
+
+**The same session over two pipes** (`ferro session`, 0.55) is for an interface that is
+another program: it does not contain the engine, only `ferro-messages`. It writes what it
+asks on the standard input of `ferro session` and reads what it is told on its standard
+output, one JSON message a line, in UTF-8. The command is hidden, as `ferro hook-env` is: in a
+terminal it says what it is and leaves. No port is opened, and nothing that is asked is a
+command to run: a package, what is wanted of it, a text to search, the number of a plan.
+
+```json
+{"plan": {"install": {"name": "jq", "source": "homebrew", "kind": "package"}}}
+{"go": {"plan": 1}}
+```
+
+- *The protocol has a number*, which `hello` tells with the version of FERRO, the directory of
+  the installation and the languages of the user. A field that is not known is ignored; a
+  message that is not is answered `not_understood`, or passed over by the interface. The number
+  rises for what the other end would misread; `crates/ferro-messages/tests/protocol-1.jsonl`
+  has a message of each kind, which every later version of protocol 1 has to read.
+- *A line that is no message* (not JSON, not UTF-8, longer than 64 KB) is answered
+  `not_understood`, with the reason, and the next one is read. No more than 64 KB of a line are
+  ever kept. One that is cut by the end asks nothing.
+- *The pipes belong to the messages.* The first thing done is to take both and to put
+  `/dev/null` in the place of the standard input and output: whatever the engine writes, or a
+  program it runs, a build, `git` or the manager of the services, cannot be taken for a message,
+  and none of them can read what is asked. Warnings are messages, the logs go to
+  `logs/ferro.log`, and the standard error has only what FERRO dies of. It also leaves the
+  terminal the interface was started from: nothing can ask a question there, and Ctrl+C there
+  is for the interface.
+- *Text of others is only text.* What a terminal would obey, or that turns a text around, is
+  taken out of every message.
+- *Closing the standard input ends it*, as dropping a session does: the package in hand is
+  finished, the lock is given back, the last messages are told, and it leaves.
+- *It never waits for whoever reads.* An interface that hangs, or sleeps, does not hold an
+  installation in the middle nor the lock: the work goes on to its end, and what was not read
+  is kept. There, a list, a result or a number of bytes takes the place of the one before, so that this
+  stays small. When the interface closes that pipe, or leaves 10,000 messages unread, nobody
+  is there any more: FERRO finishes the package in hand and leaves. The last messages wait
+  five seconds for whoever reads.
+- *Killed*, it leaves what any `ferro` that is killed does, and the next change puts it right.
+- *An installation that cannot be opened* (settings that cannot be read, a newer database) is
+  told in the answer to what needed it, and looked at again the next time.
+
+Not promised: this protocol is private to FERRO until an interface uses it. It can change with
+any version, its number included, and nothing else should be built on it: `--json` is there for
+scripts. What `ferro ui` does not do is not done here either: builds from source, registries,
+profiles, `sudo`.
 
 The command line asks at the first Ctrl+C, and gives the signal back what the system does
 with it for the second one. A terminal sends Ctrl+C to the programs FERRO runs as well: a
