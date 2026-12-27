@@ -4412,6 +4412,76 @@ fn a_formula_follows_the_place_where_its_vendor_publishes() {
 }
 
 #[test]
+fn a_language_goes_from_one_line_to_the_next_with_all_that_names_it() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let mirror = world.server.url("");
+    let releases = "github.com/astral-sh/python-build-standalone/releases";
+    let triple = |platform: Platform| match (platform.os, platform.arch) {
+        (Os::Macos, arch) => format!("{arch}-apple-darwin"),
+        (_, arch) => format!("{arch}-unknown-linux-gnu"),
+    };
+    // One made for each platform, which holds the directory of its line.
+    let mut sums = String::new();
+    for platform in Platform::ALL {
+        let name = format!(
+            "cpython-3.16.0+20270112-{}-install_only_stripped.tar.gz",
+            triple(platform)
+        );
+        let archive = ferro_testkit::tar_gz(&[
+            ferro_testkit::Entry::bin("python/bin/python3", "#!/bin/sh\n"),
+            ferro_testkit::Entry::file("python/lib/python3.16/os.py", ""),
+        ]);
+        sums.push_str(&format!("{}  {name}\n", ferro_testkit::sha256(&archive)));
+        world
+            .server
+            .serve(&format!("/{releases}/download/20270112/{name}"), archive);
+    }
+    world
+        .server
+        .serve(&format!("/{releases}/latest/download/SHA256SUMS"), sums);
+
+    let formula = |name: &str| {
+        let mut text = format!(
+            "schema = 1\n\n[package]\nname = \"{name}\"\nversion = \"3.15.3+20261215\"\ndescription = \"Python\"\nhomepage = \"https://www.python.org\"\nrepository = \"https://github.com/astral-sh/python-build-standalone\"\nlicense = \"Python-2.0\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n"
+        );
+        for platform in Platform::ALL {
+            text.push_str(&format!(
+                "\n[[binary]]\nos = \"{}\"\narch = \"{}\"\nurl = \"https://{releases}/download/20261215/cpython-3.15.3+20261215-{}-install_only_stripped.tar.gz\"\nsha256 = \"{}\"\nstrip_components = 1\n",
+                platform.os,
+                platform.arch,
+                triple(platform),
+                "0".repeat(64)
+            ));
+        }
+        text + "\n[install]\nbin = [\"bin/python3\"]\n\n[[install.file]]\npath = \"lib/python3.15/NOTE\"\ntext = \"\"\"\n[x]\nLeave it.\n\"\"\"\n"
+    };
+    let bump = |name: &str| {
+        let file = world.dir.path().join(format!("{name}.toml"));
+        std::fs::write(&file, formula(name)).unwrap();
+        let bump = ferro
+            .formula_bump(&file, None, false, Some(&mirror))
+            .unwrap();
+        (bump, std::fs::read_to_string(&file).unwrap())
+    };
+    let (bumped, text) = bump("python");
+    assert_eq!(
+        (bumped.status, bumped.to.as_deref(), bumped.artifacts),
+        ("updated", Some("3.16.0+20270112"), 4),
+        "{bumped:?}"
+    );
+    assert!(text.contains("path = \"lib/python3.16/NOTE\""), "{text}");
+    assert!(
+        !text.contains("3.15") && !text.contains("20261215"),
+        "{text}"
+    );
+    // The package of a line never leaves it.
+    let (stays, text) = bump("python3.15");
+    assert_eq!(stays.status, "skipped", "{stays:?}");
+    assert_eq!(text, formula("python3.15"));
+}
+
+#[test]
 fn a_file_for_another_processor_is_not_brought_into_a_formula() {
     let world = World::new();
     let ferro = world.ferro();

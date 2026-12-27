@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::bump::{
-    Day, at, github_repository, gitlab_repository, put, released_version, vendor_of,
+    Day, Vendor, at, github_repository, gitlab_repository, put, released_version, vendor_of,
 };
 use crate::tested::Work;
 use crate::{Error, Ferro};
@@ -72,6 +72,10 @@ pub struct ProjectLook {
     /// Where its repository is now, when that is not what its formula says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved: Option<String>,
+    /// Since when its vendor follows this line no longer: nothing newer will come. It is not
+    /// written in the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
 }
 
 /// What came of asking the projects of a registry.
@@ -243,14 +247,14 @@ impl Asker<'_> {
             Said::NotFound(status) => return Err(format!("{address} answered {status}")),
             Said::Unknown(why) => return Err(why),
         };
-        let version = (vendor.read)(&page);
+        let version = (vendor.read)(&page, &formula.package.name);
         let version = version.ok_or_else(|| format!("{address} names no version"))?;
         let (on, by_file) = match vendor.day {
             Day::Page(read) => (read(&page, &version), false),
             Day::Listing(read) => (read(&page, &version), true),
             Day::File => {
                 let old = &formula.package.version;
-                let file = formula.binaries[0].url.replace(old, &version);
+                let file = (vendor.moved)(&formula.binaries[0].url, old, &version);
                 let date = self.downloader.modified(&at(self.mirror, &file));
                 let date = date.map_err(|error| error.to_string())?;
                 (date.as_deref().and_then(day_of_file), true)
@@ -263,6 +267,15 @@ impl Asker<'_> {
             on,
             by_file,
         }))
+    }
+
+    /// Since when the line of `version` is one that its vendor follows no longer.
+    fn ended(&self, vendor: &Vendor, version: &str) -> Option<String> {
+        let ended = vendor.ended.as_ref()?;
+        match self.page(ended.page) {
+            Said::Yes(page) => (ended.since)(&String::from_utf8_lossy(&page), version),
+            Said::NotFound(_) | Said::Unknown(_) => None,
+        }
     }
 
     fn release_of(&self, formula: &Formula, api: &Api) -> Result<Option<Release>, String> {
@@ -304,6 +317,8 @@ impl Asker<'_> {
             look.unknown = Some(format!("not asked: {why}"));
             return (look, known);
         };
+        // Whether its repository answers or not.
+        look.ended = vendor.and_then(|vendor| self.ended(vendor, &package.version));
         let mut unknown = |why: String| look.unknown = Some(format!("not known this time: {why}"));
         let mut new = Project {
             repository: followed.clone(),
@@ -410,8 +425,8 @@ impl Ferro {
         let release = project.release.as_ref()?;
         let vendor = vendor_of(formula);
         let from = match vendor {
-            Some(vendor) => vendor.host(),
-            None => project
+            Some(vendor) if vendor.host() != "github.com" => vendor.host(),
+            _ => project
                 .repository
                 .trim_start_matches("https://")
                 .trim_end_matches('/')

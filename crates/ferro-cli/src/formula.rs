@@ -388,6 +388,12 @@ fn said_by(package: &ProjectLook, not_written: usize) -> Vec<Line> {
         let text = format!("its repository answers as {to}: correct `repository` in its formula");
         lines.push(Line::Attention(line(text)));
     }
+    if let Some(since) = &package.ended {
+        let text = format!(
+            "its vendor follows this line no longer (since {since}): withdraw its formula, or remove it"
+        );
+        lines.push(Line::Attention(line(text)));
+    }
     if let Some(why) = &package.unknown {
         lines.push(Line::Unknown(line(why.clone())));
     }
@@ -493,6 +499,16 @@ mod tests {
                 good("mkcert       1.4.4 on 2022-04-26 (the day of its file)"),
             ),
             (package("tree"), good("tree         it has no release")),
+            (
+                ProjectLook {
+                    answered: false,
+                    ended: Some("2026-10-01".to_owned()),
+                    ..package("python3.10")
+                },
+                attention(
+                    "python3.10   its vendor follows this line no longer (since 2026-10-01): withdraw its formula, or remove it",
+                ),
+            ),
             (
                 ProjectLook {
                     not_found: Some(404),

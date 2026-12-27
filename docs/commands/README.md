@@ -2467,7 +2467,18 @@ command of the package: `ls` in the formula of `tool` would only try the system.
 one formula. The latest release is the one GitHub's `releases/latest` leads to (never a
 pre-release), or GitLab's; for artifacts on `nodejs.org` (the newest version with
 long-term support), `go.dev`, `dl.k8s.io`, `get.helm.sh` and `download.docker.com`, the
-one these sites give.
+one these sites give. So it is for the languages:
+
+| Artifacts of | The latest release |
+|---|---|
+| python-build-standalone (on GitHub) | The newest stable Python that has a file for the four platforms, with the day of its build |
+| Eclipse Temurin (on GitHub) | The newest JDK with long-term support that has a build for Intel Macs, by `api.adoptium.net` |
+| `static.rust-lang.org/rustup` | The one of its `release-stable.toml` |
+| `builds.dotnet.microsoft.com` | The newest SDK with long-term support that Microsoft still follows |
+
+Of Python, a JDK or .NET, a package whose name ends with a number stays on that line:
+`python3.12`, `openjdk21`.
+
 The new version replaces the old one in the formula and in the addresses of its
 artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
 formula is checked before it is written. When an artifact is not where the new
@@ -2517,6 +2528,7 @@ still there. The answers are written in `my-registry/formulas/PROJECTS.health`
 ! tool         its repository is archived (since 2026-12-07)
 ✓ vale         3.20.0 on 2026-12-01
 ! vale         its repository answers as github.com/vale-cli/vale: correct `repository` in its formula
+! python3.10   its vendor follows this line no longer (since 2026-10-01): withdraw its formula, or remove it
 5 projects answered of 6. formulas/PROJECTS.health written: sign the registry again (`ferro tap sign`)
 ```
 
@@ -2535,6 +2547,8 @@ still there. The answers are written in `my-registry/formulas/PROJECTS.health`
 - More than three repositories not found for the first time together: the service is the likelier
   cause, and none is written down.
 - A package that is withdrawn, with no other version yet, keeps its line.
+- For the packages of Python, python.org is asked which lines have ended
+  (`peps.python.org/api/release-cycle.json`). It is said each time, and not written in the file.
 - When a delegation covers every package (`*`), it is the one that signs the file, and the last
   line names it: `ferro tap sign --delegation <name>`.
 - Nothing is written when nothing changed, except once in three weeks, for the day.

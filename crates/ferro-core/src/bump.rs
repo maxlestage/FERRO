@@ -11,11 +11,11 @@
 //!
 //! The CI runs it on the official registry every week (`.github/workflows/catalog.yml`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use ferro_cache::ArtifactCache;
-use ferro_model::{Formula, Version, parse_version};
+use ferro_model::{Formula, Version, parse_version, written_version};
 use ferro_security::{Sha256Hex, printable};
 use serde::Serialize;
 
@@ -95,10 +95,14 @@ pub(crate) struct Vendor {
     pub(crate) artifacts: &'static str,
     /// Where it says its latest version.
     pub(crate) versions: &'static str,
-    /// Reads it there.
-    pub(crate) read: fn(&str) -> Option<String>,
+    /// Reads it there, for the package of this name.
+    pub(crate) read: fn(&str, &str) -> Option<String>,
     /// Where the day of a version is.
     pub(crate) day: Day,
+    /// An address or a path of a formula, brought from one version to another.
+    pub(crate) moved: fn(&str, &str, &str) -> String,
+    /// Where it says until when it follows each of its lines, for a package that is one.
+    pub(crate) ended: Option<Ended>,
     /// Which versions these are, when there may be newer ones.
     pub(crate) which: Option<&'static str>,
 }
@@ -111,6 +115,13 @@ impl Vendor {
     }
 }
 
+/// The lines that a vendor follows no longer.
+pub(crate) struct Ended {
+    pub(crate) page: &'static str,
+    /// Since when that of a version is one: `(page, version)`.
+    pub(crate) since: fn(&str, &str) -> Option<String>,
+}
+
 /// Where a vendor says when a version was released.
 pub(crate) enum Day {
     /// In the page of its versions: `(page, version)`.
@@ -121,47 +132,98 @@ pub(crate) enum Day {
     File,
 }
 
-static VENDORS: [Vendor; 5] = [
+static VENDORS: [Vendor; 9] = [
     Vendor {
         artifacts: "https://nodejs.org/dist/",
         versions: "https://nodejs.org/dist/index.json",
-        read: node_version,
+        read: |page, _| node_version(page),
         day: Day::Page(node_day),
+        moved: plainly_moved,
+        ended: None,
         which: Some("with long-term support"),
     },
     Vendor {
         artifacts: "https://go.dev/dl/",
         versions: "https://go.dev/dl/?mode=json",
-        read: go_version,
+        read: |page, _| go_version(page),
         day: Day::File,
+        moved: plainly_moved,
+        ended: None,
         which: None,
     },
     Vendor {
         artifacts: "https://dl.k8s.io/release/",
         versions: "https://dl.k8s.io/release/stable.txt",
-        read: written_version,
+        read: |page, _| plain_version(page),
         day: Day::File,
+        moved: plainly_moved,
+        ended: None,
         which: None,
     },
     Vendor {
         artifacts: "https://get.helm.sh/",
         versions: "https://get.helm.sh/helm-latest-version",
-        read: written_version,
+        read: |page, _| plain_version(page),
         day: Day::File,
+        moved: plainly_moved,
+        ended: None,
         which: None,
     },
     // One directory for each platform, all filled together.
     Vendor {
         artifacts: "https://download.docker.com/",
         versions: "https://download.docker.com/linux/static/stable/x86_64/",
-        read: docker_version,
+        read: |page, _| docker_version(page),
         day: Day::Listing(docker_day),
+        moved: plainly_moved,
+        ended: None,
         which: None,
+    },
+    // Every version of Python is built again, and published again, under each of its tags.
+    Vendor {
+        artifacts: "https://github.com/astral-sh/python-build-standalone/releases/download/",
+        versions: "https://github.com/astral-sh/python-build-standalone/releases/latest/download/SHA256SUMS",
+        read: python_version,
+        day: Day::Page(python_day),
+        moved: python_moved,
+        ended: Some(Ended {
+            page: "https://peps.python.org/api/release-cycle.json",
+            since: python_ended,
+        }),
+        which: None,
+    },
+    // Those of macOS on Intel: the versions that have it have the others, and JDK 27 has not.
+    Vendor {
+        artifacts: "https://github.com/adoptium/temurin",
+        versions: "https://api.adoptium.net/v3/info/release_names?release_type=ga&vendor=eclipse&image_type=jdk&lts=true&os=mac&architecture=x64&page_size=20",
+        read: jdk_version,
+        day: Day::File,
+        moved: jdk_moved,
+        ended: None,
+        which: Some("with long-term support"),
+    },
+    Vendor {
+        artifacts: "https://static.rust-lang.org/rustup/archive/",
+        versions: "https://static.rust-lang.org/rustup/release-stable.toml",
+        read: |page, _| rustup_version(page),
+        day: Day::File,
+        moved: plainly_moved,
+        ended: None,
+        which: None,
+    },
+    Vendor {
+        artifacts: "https://builds.dotnet.microsoft.com/dotnet/Sdk/",
+        versions: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json",
+        read: dotnet_version,
+        day: Day::Page(dotnet_day),
+        moved: plainly_moved,
+        ended: None,
+        which: Some("with long-term support"),
     },
 ];
 
 /// A page that is a tag and nothing else (`v1.38.0`).
-fn written_version(page: &str) -> Option<String> {
+fn plain_version(page: &str) -> Option<String> {
     page.trim()
         .strip_prefix('v')
         .filter(|version| parse_version(version).is_ok_and(|v| v.pre.is_empty()))
@@ -185,7 +247,7 @@ fn node_version(page: &str) -> Option<String> {
                 .iter()
                 .all(|file| has(release, file))
         })
-        .filter_map(|release| written_version(release["version"].as_str()?))
+        .filter_map(|release| plain_version(release["version"].as_str()?))
         .max_by_key(|version| parse_version(version).ok())
 }
 
@@ -195,6 +257,160 @@ fn node_day(page: &str, version: &str) -> Option<String> {
     let named = format!("v{version}");
     let release = releases.iter().find(|r| r["version"] == named.as_str())?;
     Some(release["date"].as_str()?.to_owned())
+}
+
+/// An address where the version is written as it is.
+fn plainly_moved(text: &str, old: &str, new: &str) -> String {
+    text.replace(old, new)
+}
+
+/// Whether a package follows the line of `version`: one whose name ends with a number follows
+/// that one and no other (`python3.13`, `openjdk21`).
+fn follows(name: &str, version: &str) -> bool {
+    let own = name.trim_start_matches(|c: char| !c.is_ascii_digit());
+    if own.is_empty() || !own.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return true;
+    }
+    let own = own.replace('.', "");
+    parse_version(version).is_ok_and(|version| {
+        own == version.major.to_string() || own == format!("{}{}", version.major, version.minor)
+    })
+}
+
+/// The line of a version of Python: `3.15` of `3.15.3+20261215`.
+fn python_line(version: &str) -> Option<String> {
+    let version = parse_version(version).ok()?;
+    Some(format!("{}.{}", version.major, version.minor))
+}
+
+/// The newest version of Python that has a file for each of the four platforms, with the day
+/// it was built, which tells apart two builds of one version: `3.15.3+20261215`. `python3.12`
+/// is that line and no other.
+fn python_version(page: &str, name: &str) -> Option<String> {
+    let mut files: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for file in page
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+    {
+        let file = file.strip_prefix("cpython-");
+        let file = file.and_then(|f| f.strip_suffix("-install_only_stripped.tar.gz"));
+        if let Some((version, platform)) = file.and_then(|file| file.split_once('-')) {
+            files.entry(version).or_default().insert(platform);
+        }
+    }
+    let platforms = [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+    ];
+    files
+        .into_iter()
+        .filter(|(_, has)| platforms.iter().all(|platform| has.contains(platform)))
+        .map(|(version, _)| version)
+        // An alpha is written `3.16.0a3`.
+        .filter(|version| {
+            let (number, _) = version.split_once('+').unwrap_or((version, ""));
+            number.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+        .filter(|version| follows(name, version))
+        .filter(|version| parse_version(version).is_ok())
+        .max_by_key(|version| parse_version(version).ok())
+        .map(str::to_owned)
+}
+
+/// The day of `3.15.3+20261215`.
+fn python_day(page: &str, version: &str) -> Option<String> {
+    let (_, day) = version.split_once('+').filter(|_| page.contains(version))?;
+    Some(format!(
+        "{}-{}-{}",
+        day.get(..4)?,
+        day.get(4..6)?,
+        day.get(6..)?
+    ))
+}
+
+/// The tag of its files is the day they were built, and the directory of its modules has the
+/// name of its line.
+fn python_moved(text: &str, old: &str, new: &str) -> String {
+    let mut moved = text.replace(old, new);
+    if let (Some((_, old)), Some((_, new))) = (old.split_once('+'), new.split_once('+')) {
+        moved = moved.replace(&format!("/{old}/"), &format!("/{new}/"));
+    }
+    if let (Some(old), Some(new)) = (python_line(old), python_line(new)) {
+        moved = moved.replace(&format!("/python{old}/"), &format!("/python{new}/"));
+    }
+    moved
+}
+
+/// Since when the line of `version` gets nothing more, not even for its security.
+fn python_ended(page: &str, version: &str) -> Option<String> {
+    let lines: serde_json::Value = serde_json::from_str(page).ok()?;
+    let line = &lines[python_line(version)?.as_str()];
+    let ended = line["status"] == "end-of-life";
+    let since = line["end_of_life"].as_str().filter(|_| ended)?;
+    Some(printable(since, 20))
+}
+
+/// The newest of the JDKs with long-term support: `jdk-25.0.5.1+2`.
+fn jdk_version(page: &str, name: &str) -> Option<String> {
+    let page: serde_json::Value = serde_json::from_str(page).ok()?;
+    let names = page["releases"].as_array()?.iter();
+    names
+        .filter_map(|name| name.as_str()?.strip_prefix("jdk-"))
+        .filter(|version| follows(name, version))
+        .filter(|version| parse_version(version).is_ok_and(|v| v.pre.is_empty()))
+        .max_by_key(|version| parse_version(version).ok())
+        .map(str::to_owned)
+}
+
+/// `25.0.5.1+2` is `jdk-25.0.5.1%2B2` in the address of its release, `25.0.5.1_2` in the name
+/// of its files, and 25 in that of its repository.
+fn jdk_moved(text: &str, old: &str, new: &str) -> String {
+    let mut moved = text.replace(old, new);
+    for plus in ["%2B", "_"] {
+        moved = moved.replace(&old.replace('+', plus), &new.replace('+', plus));
+    }
+    let major = |version: &str| version.split(['.', '+']).next().unwrap_or("").to_owned();
+    let (old, new) = (major(old), major(new));
+    moved
+        .replace(
+            &format!("/temurin{old}-binaries"),
+            &format!("/temurin{new}-binaries"),
+        )
+        .replace(&format!("/OpenJDK{old}U-"), &format!("/OpenJDK{new}U-"))
+}
+
+/// `version = '1.29.4'`.
+fn rustup_version(page: &str) -> Option<String> {
+    let page: toml::Table = toml::from_str(page).ok()?;
+    let version = page.get("version")?.as_str()?;
+    let stable = parse_version(version).is_ok_and(|v| v.pre.is_empty());
+    stable.then(|| version.to_owned())
+}
+
+/// The newest line of .NET with long-term support that is out and still followed.
+fn dotnet_line(page: &str, follows: impl Fn(&str) -> bool) -> Option<serde_json::Value> {
+    let page: serde_json::Value = serde_json::from_str(page).ok()?;
+    let lines = page["releases-index"].as_array()?.iter();
+    let sdk = |line: &serde_json::Value| parse_version(line["latest-sdk"].as_str()?).ok();
+    lines
+        .filter(|line| line["release-type"] == "lts")
+        .filter(|line| line["support-phase"] == "active" || line["support-phase"] == "maintenance")
+        .filter(|line| sdk(line).is_some_and(|version| version.pre.is_empty()))
+        .filter(|line| line["latest-sdk"].as_str().is_some_and(&follows))
+        .max_by_key(|line| sdk(line))
+        .cloned()
+}
+
+fn dotnet_version(page: &str, name: &str) -> Option<String> {
+    let line = dotnet_line(page, |version| follows(name, version))?;
+    Some(line["latest-sdk"].as_str()?.to_owned())
+}
+
+fn dotnet_day(page: &str, version: &str) -> Option<String> {
+    let line = dotnet_line(page, |latest| latest == version)?;
+    Some(line["latest-release-date"].as_str()?.to_owned())
 }
 
 /// The vendor that publishes the artifacts of `formula`, when they all come from one that is
@@ -629,6 +845,7 @@ impl Ferro {
             && let Ok(old) = parse_version(&old)
             && let Some((other, version)) = beside.iter().find(|(_, version)| *version > old)
         {
+            let version = written_version(version);
             return skipped(format!("{version} is there, in {other}, and is newer"));
         }
         let new = match wanted {
@@ -669,12 +886,16 @@ impl Ferro {
         let downloader = self.downloader()?;
         let mut artifacts: HashMap<String, (PathBuf, String)> = HashMap::new();
         let mut lines: Vec<String> = Vec::new();
-        let mut in_package = false;
+        let moved_by =
+            vendor_of(&formula).map_or(plainly_moved as fn(&str, &str, &str) -> _, |v| v.moved);
+        let moved = |text: &str| moved_by(text, &old, &new);
+        let (mut in_package, mut in_file) = (false, false);
         let mut pending: Option<String> = None;
         for line in text.lines() {
             let trimmed = line.trim();
             if trimmed.starts_with('[') {
                 in_package = trimmed == "[package]";
+                in_file = trimmed == "[[install.file]]";
                 if let Some(url) = pending.take() {
                     return skipped(format!("{url} has no sha256 line after it"));
                 }
@@ -684,7 +905,7 @@ impl Ferro {
                 continue;
             }
             if let Some(url) = string_value(line, "url") {
-                let moved = url.replace(&old, &new);
+                let moved = moved(url);
                 if !artifacts.contains_key(&moved) {
                     let target = work.0.join(format!("artifact-{}", artifacts.len()));
                     match downloader.download(&at(mirror, &moved), &target, &mut |_, _| {}) {
@@ -706,7 +927,17 @@ impl Ferro {
                 continue;
             }
             if let Some(attestation) = string_value(line, "attestation") {
-                lines.push(line.replace(attestation, &attestation.replace(&old, &new)));
+                lines.push(line.replace(attestation, &moved(attestation)));
+                continue;
+            }
+            // The repository of a vendor may be that of a line, and the place of a text too.
+            let key = match (in_package, in_file) {
+                (true, _) => "repository",
+                (_, true) => "path",
+                _ => "",
+            };
+            if let Some(value) = string_value(line, key).filter(|_| !key.is_empty()) {
+                lines.push(line.replace(value, &moved(value)));
                 continue;
             }
             lines.push(line.to_owned());
@@ -768,7 +999,8 @@ impl Ferro {
                 return Ok(Err(format!("no latest version: {error}")));
             }
             let text = std::fs::read(&page).unwrap_or_default();
-            return Ok((vendor.read)(&String::from_utf8_lossy(&text))
+            let text = String::from_utf8_lossy(&text);
+            return Ok((vendor.read)(&text, &formula.package.name)
                 .ok_or_else(|| format!("{address} names no version")));
         }
         let repository = formula.package.repository.as_deref();
@@ -935,7 +1167,7 @@ mod tests {
         assert_eq!(node_version(&node).as_deref(), Some("26.15.1"));
         let go = r#"[{"version":"go1.28rc1","stable":false},{"version":"go1.27.5","stable":true},{"version":"go1.26.9","stable":true}]"#;
         assert_eq!(go_version(go).as_deref(), Some("1.27.5"));
-        assert_eq!(written_version("v1.38.0\n").as_deref(), Some("1.38.0"));
+        assert_eq!(plain_version("v1.38.0\n").as_deref(), Some("1.38.0"));
         let docker = r#"<a href="docker-29.9.3.tgz">docker-29.9.3.tgz</a>
             <a href="docker-29.10.2.tgz">docker-29.10.2.tgz</a>
             <a href="docker-30.0.0-rc.1.tgz">docker-30.0.0-rc.1.tgz</a>
@@ -943,13 +1175,131 @@ mod tests {
         assert_eq!(docker_version(docker).as_deref(), Some("29.10.2"));
         // An error page is not a version, nor a day.
         for vendor in &VENDORS {
-            assert_eq!((vendor.read)("<html>Not found</html>"), None);
-            assert_eq!((vendor.read)(""), None);
+            assert_eq!((vendor.read)("<html>Not found</html>", "tool"), None);
+            assert_eq!((vendor.read)("", "tool"), None);
             if let Day::Page(day) | Day::Listing(day) = vendor.day {
                 assert_eq!(day("<html>Not found</html>", "1.0.0"), None);
             }
         }
-        assert_eq!(written_version("v1.39.0-alpha.0"), None);
+        assert_eq!(plain_version("v1.39.0-alpha.0"), None);
+    }
+
+    #[test]
+    fn a_language_is_followed_line_by_line() {
+        let mut sums = String::new();
+        for version in ["3.12.16", "3.14.9", "3.14.11", "3.15.3", "3.16.0a3"] {
+            for platform in [
+                "aarch64-apple-darwin",
+                "x86_64-apple-darwin",
+                "x86_64-unknown-linux-gnu",
+                "aarch64-unknown-linux-gnu",
+            ] {
+                let file = format!("cpython-{version}+20261215-{platform}");
+                sums.push_str(&format!("00  {file}-install_only_stripped.tar.gz\n"));
+                sums.push_str(&format!("00  {file}-debug-full.tar.zst\n"));
+            }
+        }
+        // One that is not there for every platform.
+        sums.push_str(
+            "00  cpython-3.15.4+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz\n",
+        );
+        let python = |name: &str| python_version(&sums, name);
+        assert_eq!(python("python").as_deref(), Some("3.15.3+20261215"));
+        assert_eq!(python("python3.14").as_deref(), Some("3.14.11+20261215"));
+        assert_eq!(python("python3.12").as_deref(), Some("3.12.16+20261215"));
+        assert_eq!(python("python3.1"), None);
+        assert_eq!(python("python3.11"), None, "its vendor builds it no longer");
+        assert_eq!(
+            python_day(&sums, "3.15.3+20261215").as_deref(),
+            Some("2026-12-15")
+        );
+
+        let jdk = r#"{"releases":["jdk-25.0.5+8","jdk-25.0.5.1+2","jdk-25+36","jdk-21.0.13.1+2","jdk8u492-b09"]}"#;
+        assert_eq!(jdk_version(jdk, "openjdk").as_deref(), Some("25.0.5.1+2"));
+        assert_eq!(
+            jdk_version(jdk, "openjdk21").as_deref(),
+            Some("21.0.13.1+2")
+        );
+        assert_eq!(jdk_version(jdk, "openjdk17"), None);
+
+        let rustup = "schema-version = '1'\nversion = '1.29.4'\n";
+        assert_eq!(rustup_version(rustup).as_deref(), Some("1.29.4"));
+        assert_eq!(rustup_version("version = '1.30.0-beta.1'\n"), None);
+
+        let line = |channel: &str, sdk: &str, kind: &str, phase: &str| {
+            format!(
+                r#"{{"channel-version":"{channel}","latest-sdk":"{sdk}","latest-release-date":"2026-12-08","release-type":"{kind}","support-phase":"{phase}"}}"#
+            )
+        };
+        let index = [
+            line("12.0", "12.0.100-rc.1", "lts", "go-live"),
+            line("11.0", "11.0.101", "sts", "active"),
+            line("10.0", "10.0.405", "lts", "active"),
+            line("8.0", "8.0.422", "lts", "maintenance"),
+            line("6.0", "6.0.428", "lts", "eol"),
+        ];
+        let index = format!(r#"{{"releases-index":[{}]}}"#, index.join(","));
+        assert_eq!(
+            dotnet_version(&index, "dotnet").as_deref(),
+            Some("10.0.405")
+        );
+        assert_eq!(
+            dotnet_version(&index, "dotnet8").as_deref(),
+            Some("8.0.422")
+        );
+        assert_eq!(dotnet_version(&index, "dotnet6"), None);
+        assert_eq!(
+            dotnet_day(&index, "10.0.405").as_deref(),
+            Some("2026-12-08")
+        );
+    }
+
+    #[test]
+    fn a_line_that_its_vendor_has_ended_is_known() {
+        // As https://peps.python.org/api/release-cycle.json has them.
+        let page = r#"{"3.16":{"status":"feature","end_of_life":"2032-10"},
+            "3.12":{"status":"security","end_of_life":"2028-10"},
+            "3.10":{"status":"end-of-life","end_of_life":"2026-10-01"}}"#;
+        let ended = |version: &str| python_ended(page, version);
+        assert_eq!(ended("3.10.20+20261215").as_deref(), Some("2026-10-01"));
+        assert_eq!(ended("3.12.16+20261215"), None);
+        assert_eq!(ended("3.9.1+20261215"), None);
+        assert_eq!(python_ended("<html>", "3.10.20+20261215"), None);
+    }
+
+    #[test]
+    fn an_address_follows_its_version_as_its_vendor_writes_it() {
+        let python = |text: &str| python_moved(text, "3.15.3+20261215", "3.16.0+20270112");
+        let releases = "https://github.com/astral-sh/python-build-standalone/releases/download";
+        assert_eq!(
+            python(&format!(
+                "{releases}/20261215/cpython-3.15.3+20261215-x.tar.gz"
+            )),
+            format!("{releases}/20270112/cpython-3.16.0+20270112-x.tar.gz")
+        );
+        assert_eq!(python("lib/python3.15/NOTE"), "lib/python3.16/NOTE");
+        // The same version, built again.
+        assert_eq!(
+            python_moved(
+                "/20261215/cpython-3.15.3+20261215-x",
+                "3.15.3+20261215",
+                "3.15.3+20270112"
+            ),
+            "/20270112/cpython-3.15.3+20270112-x"
+        );
+        let from = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_mac_hotspot_25.0.5.1_2.tar.gz";
+        assert_eq!(
+            jdk_moved(from, "25.0.5.1+2", "29+35"),
+            "https://github.com/adoptium/temurin29-binaries/releases/download/jdk-29%2B35/OpenJDK29U-jdk_x64_mac_hotspot_29_35.tar.gz"
+        );
+        assert_eq!(
+            jdk_moved(
+                "https://github.com/adoptium/temurin25-binaries",
+                "25.0.5.1+2",
+                "29+35"
+            ),
+            "https://github.com/adoptium/temurin29-binaries"
+        );
     }
 
     #[test]
