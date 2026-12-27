@@ -214,6 +214,36 @@ impl Receipt {
             .collect()
     }
 
+    /// The same, with all that is said of each: a receipt that takes the place of this one
+    /// says it again.
+    pub fn needs(&self) -> Vec<Need> {
+        let items = self.0.get("runtime_dependencies");
+        let items = items.and_then(Value::as_array).into_iter().flatten();
+        let number = |item: &Value, key: &str| {
+            let number = item.get(key).and_then(Value::as_u64);
+            number.and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+        };
+        items
+            .filter_map(|item| {
+                let text = |key| item.get(key).and_then(Value::as_str);
+                let version = match text("pkg_version") {
+                    Some(version) => version.to_owned(),
+                    None => crate::version::join(
+                        text("version").unwrap_or_default(),
+                        number(item, "revision"),
+                    ),
+                };
+                Some(Need {
+                    name: item.as_str().or_else(|| text("full_name"))?.to_owned(),
+                    version,
+                    rebuild: number(item, "bottle_rebuild"),
+                    compatibility: number(item, "compatibility_version"),
+                    direct: item.get("declared_directly") == Some(&Value::Bool(true)),
+                })
+            })
+            .collect()
+    }
+
     /// Whether it tells them apart from the others.
     pub fn tells_direct(&self) -> bool {
         let needs = self.0.get("runtime_dependencies");
@@ -348,6 +378,44 @@ mod tests {
             std::fs::write(dir.path().join(FILE), broken).unwrap();
             assert_eq!(Receipt::read(dir.path()), None, "{broken}");
         }
+    }
+
+    #[test]
+    fn what_a_package_needs_is_said_again_as_it_was() {
+        let needs = |receipt: &Receipt| {
+            let origin = Origin {
+                homebrew_version: "7.0.1",
+                on_request: true,
+                time: 12,
+                arch: "x86_64",
+                dependencies: receipt.needs(),
+            };
+            Receipt::poured(&BrewFormula::default(), &origin).as_value()["runtime_dependencies"]
+                .clone()
+        };
+        let written = receipt(
+            r#"{"runtime_dependencies":[
+                {"full_name":"oniguruma","version":"6.9.10","revision":2,"bottle_rebuild":1,
+                 "pkg_version":"6.9.10_2","declared_directly":true,"compatibility_version":4},
+                {"full_name":"pcre2","version":"10.47","revision":0,"bottle_rebuild":0,
+                 "pkg_version":"10.47","declared_directly":false}]}"#,
+        );
+        let again = needs(&written);
+        assert_eq!(again[0], written.as_value()["runtime_dependencies"][0]);
+        assert_eq!(again[1]["pkg_version"], "10.47");
+        assert_eq!(again[1]["declared_directly"], false);
+        // Older ones say less.
+        let old = receipt(
+            r#"{"runtime_dependencies":[{"full_name":"a","version":"1","revision":3},"b",7]}"#,
+        );
+        let old: Vec<_> = old
+            .needs()
+            .into_iter()
+            .map(|n| (n.name, n.version))
+            .collect();
+        let text = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(old, [text("a", "1_3"), text("b", "")]);
+        assert!(receipt("{}").needs().is_empty());
     }
 
     #[test]

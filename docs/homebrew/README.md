@@ -167,6 +167,53 @@ a change that cannot be undone; the other packages can still be changed.
 After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
 back to it, `ferro brew cleanup` removes it.
 
+## When the catalog has moved on
+
+Homebrew's catalog only describes the last version of each package. With each one that is
+installed, FERRO keeps what the catalog said of that very version: its steps, its service,
+what it needs, the address and the SHA-256 of its file. That serves once the catalog has a
+newer version, no longer has the package, or cannot be reached:
+
+```console
+$ ferro brew postinstall jq
+jq: the steps are those of 1.8.2, as Homebrew's catalog of 2026-12-27 described it
+✓ jq           done again
+
+$ ferro brew reinstall jq
+warning: jq is put back at 1.8.2, as Homebrew's catalog of 2026-12-27 described it: Homebrew has 1.8.3 now (`ferro upgrade jq`)
+```
+
+- **Installing again puts back the version that is there**, from the cache, or else from the
+  servers of Homebrew if they still have it: `ferro brew reinstall`, `ferro install --force`,
+  applications too. The digest, the policy and the [attestations](../commands/README.md#ferro-config)
+  are asked for as for any installation. The package stays pinned, linked and asked for as it was. A
+  package that Homebrew has disabled since can be put back too, and FERRO says that it is.
+- **Called `brew`**, once [Homebrew is put aside](#taking-over-from-homebrew), `reinstall` does as Homebrew's:
+  it takes the newer version when the catalog has one that installs here, and only puts back the one
+  that is there when it has none. A package that is pinned stays as it is: `reinstall` says so, goes
+  on with the others and ends as a failure.
+- **The services, the steps, what a removal undoes, `deps --installed` and `missing`** are about the
+  version that is installed.
+- **`info <package>` and `deps <package>`** are about the version Homebrew publishes now, as with
+  Homebrew, and `info` says which one is installed too. About the installed one when the catalog no
+  longer has the package or cannot be had, `info --json=v1` and `--json=v2` too.
+- **The catalog of today comes first** for the version it has. When the other one is used,
+  FERRO says so, with its day; `--json` gives it as `described_on`.
+- **Not everything can be put back.** For a package that nothing was kept of (installed by an
+  older FERRO or by Homebrew, and already behind the catalog), the newer version takes its
+  place, and FERRO says so first; if there is none, it is refused. An application whose vendor
+  publishes no fixed file has no digest, and is not put back at an older version; one that
+  updates itself is installed at the version of today. What a package needs and is not there any
+  more comes at the version of today, and FERRO says so when it was another one.
+- **An installation that was interrupted is put right first**, before FERRO looks at what is there to
+  plan the next one, whatever it is about.
+
+What is kept is in `homebrew/entries` of [FERRO's directory](../architecture/README.md#storage),
+and nothing of it in Homebrew's prefix. It is written before the package is put in place, or,
+for what Homebrew itself installed and FERRO takes care of, before another catalog is
+downloaded, with the next installation, and when Homebrew is put aside. It goes with the version, once no prefix that FERRO used has it. A file there that is damaged, or was
+changed, is not used, and FERRO says so.
+
 ## What is checked
 
 - **The catalog** is the one Homebrew signs. FERRO verifies its signature (PS512)
@@ -176,7 +223,9 @@ back to it, `ferro brew cleanup` removes it.
   may lead only inside the prefix.
 - **The formulas are never executed.** What has to be done after an installation comes
   from the signed catalog as a list of simple steps, which FERRO carries out itself. A
-  step FERRO does not know is an error, never skipped in silence.
+  step FERRO does not know is an error, never skipped in silence. A package whose
+  instructions exist only in Ruby is refused before anything is downloaded; in Homebrew's
+  own catalog there is none left (27 December 2026: 0 of 8,804, 166 with steps).
 - **`ferro verify`** compares every file with what was put in place, and `--deep` with
   the archive Homebrew signed, prepared again. A package that Homebrew installed has no
   such record: FERRO says so.

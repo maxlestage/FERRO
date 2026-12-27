@@ -3,6 +3,7 @@
 //! As for the packages, nothing is kept in FERRO's database: a cask is installed when
 //! its directory in the `Caskroom` says so, whoever installed it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -19,8 +20,9 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_security::Sha256Hex;
 
 use crate::brew::{Place, home, made_on, today};
+use crate::brewkept::{has_now, put_back};
 use crate::graph::Kind;
-use crate::othertap::full_name;
+use crate::othertap::{cask_of_homebrew, full_name};
 use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
@@ -45,6 +47,9 @@ pub struct CaskStep {
     pub cask: CaskEntry,
     pub replaces: Option<String>,
     pub on_request: bool,
+    /// The version of Homebrew that made the catalog it is from, when that is not the one
+    /// there is now, but an older one: it was kept for the version that is installed.
+    pub kept: Option<String>,
 }
 
 /// What installing or upgrading casks comes to.
@@ -120,6 +125,18 @@ pub struct CaskInfo {
     pub from: Option<String>,
     /// The catalog has another one of the same name.
     pub namesake: bool,
+    /// See [`BrewInfo::kept`](crate::BrewInfo::kept).
+    pub kept: Option<String>,
+}
+
+/// An installed application to put back at its version.
+struct Again {
+    here: Cask,
+    entry: CaskEntry,
+    /// See [`CaskStep::kept`].
+    kept: Option<String>,
+    /// Where its description is from.
+    said: String,
 }
 
 /// Where casks are installed, and for whom.
@@ -405,7 +422,7 @@ impl Ferro {
         if !self.brew_enabled() {
             return Ok(None);
         }
-        let token = name.strip_prefix("homebrew/cask/").unwrap_or(name);
+        let token = cask_of_homebrew(name).unwrap_or(name);
         let place = self.brew_place()?;
         if let Some((tap, token)) = full_name(name) {
             let of_tap = |here: &Cask| here.other_tap() == Some(tap.as_str());
@@ -474,8 +491,14 @@ impl Ferro {
             return Ok(info);
         }
         let place = self.brew_place()?;
-        let index = self.brew_index()?;
-        let cask = Self::cask_entry(&index, name)?;
+        let found = self.brew_index().and_then(|index| {
+            let cask = Self::cask_entry(&index, name)?;
+            Ok((index, cask))
+        });
+        let (index, cask) = match found {
+            Ok(found) => found,
+            Err(error) => return self.cask_kept_info(name)?.ok_or(error),
+        };
         let cask = cask.localised(&languages(place.tag.is_linux()))?;
         let refusal = self.cask_system(&place, true, |system| Ok(cask::refusal(&cask, system)))?;
         let retired = leaving::cask(&index, &cask, &today());
@@ -483,6 +506,7 @@ impl Ferro {
         Ok(CaskInfo {
             from: None,
             namesake: false,
+            kept: None,
             retired: retired.map(|retired| (retired, made_on(&index))),
             elsewhere: installed.as_ref().is_some_and(|here| {
                 !health::is_homebrews(health::cask_source(here).as_deref(), Kind::Cask)
@@ -491,6 +515,29 @@ impl Ferro {
             refusal: refusal.map(|error| error.to_string()),
             cask,
         })
+    }
+
+    /// The same of an installed application that the catalog there is does not describe, as
+    /// it was described when it did.
+    fn cask_kept_info(&self, name: &str) -> Result<Option<CaskInfo>, Error> {
+        let here = self.cask_installed(name)?.filter(Cask::is_published);
+        let Some((here, version)) = here.and_then(|c| Some((c.clone(), c.version?))) else {
+            return Ok(None);
+        };
+        let Some(kept) = self.brew_kept::<CaskEntry>(&here.token, &version) else {
+            return Ok(None);
+        };
+        let languages = languages(self.brew_place()?.tag.is_linux());
+        Ok(Some(CaskInfo {
+            kept: Some(kept.day()),
+            cask: kept.entry.localised(&languages)?,
+            installed: Some(here),
+            refusal: None,
+            retired: None,
+            elsewhere: false,
+            from: None,
+            namesake: false,
+        }))
     }
 
     /// The installed casks that have a newer version. `greedy`: also those that update
@@ -551,7 +598,21 @@ impl Ferro {
         options: &CaskOptions,
     ) -> Result<CaskPlan, Error> {
         self.policy_usable()?;
-        let index = self.brew_index()?;
+        let index = match self.brew_index() {
+            Ok(index) => index,
+            // What is installed can be put back without it, when enough was kept.
+            Err(error) => {
+                let ground = self.cask_ground(options.clone())?;
+                let mut again = mode == Mode::Reinstall;
+                for name in names {
+                    again = again && self.cask_again(None, &ground, name)?.is_some();
+                }
+                return match again {
+                    true => self.cask_plan_from(None, names, mode, options),
+                    false => Err(error),
+                };
+            }
+        };
         let mut plan = self.cask_plan_with(&index, names, mode, options)?;
         if mode == Mode::Upgrade {
             // Only told: a plan is made without it.
@@ -593,13 +654,24 @@ impl Ferro {
         mode: Mode,
         options: &CaskOptions,
     ) -> Result<CaskPlan, Error> {
+        self.cask_plan_from(Some(index), names, mode, options)
+    }
+
+    /// The same, for what can also be done without a catalog.
+    fn cask_plan_from(
+        &self,
+        index: Option<&Index>,
+        names: &[String],
+        mode: Mode,
+        options: &CaskOptions,
+    ) -> Result<CaskPlan, Error> {
         let place = self.brew_place()?;
         let ground = self.cask_ground(options.clone())?;
         let languages = languages(ground.linux);
         let mut plan = CaskPlan::default();
         let mut wanted: Vec<String> = names.to_vec();
         let all = names.is_empty() && mode == Mode::Upgrade;
-        if all {
+        if let (true, Some(index)) = (all, index) {
             for cask in self.cask_outdated_in(index, options.greedy)? {
                 match cask.pinned {
                     true => plan.warnings.push(format!(
@@ -662,7 +734,7 @@ impl Ferro {
     /// The packages these casks need that are not there.
     fn cask_packages<'a>(
         &self,
-        index: &Index,
+        index: Option<&Index>,
         parts: impl IntoIterator<Item = &'a CaskPlan>,
     ) -> Result<Plan, Error> {
         let mut needed: Vec<String> = Vec::new();
@@ -673,7 +745,15 @@ impl Ferro {
                 }
             }
         }
-        self.brew_plan_needed(index, &needed)
+        match (index, needed.first()) {
+            (Some(index), _) => self.brew_plan_needed(index, &needed),
+            (None, None) => Ok(Plan::default()),
+            (None, Some(name)) => Err(BrewError::Unavailable {
+                name: name.clone(),
+                reason: "Homebrew's catalog is not here".to_owned(),
+            }
+            .into()),
+        }
     }
 
     /// Packages that something needs: not asked for by name.
@@ -688,7 +768,7 @@ impl Ferro {
     fn cask_steps(
         &self,
         place: &Place,
-        index: &Index,
+        index: Option<&Index>,
         ground: &Ground,
         languages: &[String],
         name: &str,
@@ -698,47 +778,74 @@ impl Ferro {
             return Ok(plan);
         }
         let mut plan = CaskPlan::default();
-        let token = Self::cask_entry(index, name)?.token;
-        let present = self.cask_installed(&token)?;
-        let upgrade = match (&present, mode) {
-            (None, Mode::Upgrade) => {
-                return Err(BrewError::NotInstalled { name: token }.into());
+        let again = match mode {
+            Mode::Reinstall => self.cask_again(index, ground, name)?,
+            _ => None,
+        };
+        let administrator = ground.options.administrator;
+        let (casks, present, upgrade, kept) = if let Some(again) = again {
+            plan.warnings.push(again.said);
+            for need in &again.entry.depends_on.casks {
+                if self.cask_installed(need)?.is_none() {
+                    plan.warnings
+                        .push(format!("{name} needs {need}, which is not installed"));
+                }
             }
-            (Some(cask), Mode::Upgrade) => {
-                let entry = Self::cask_entry(index, &token)?;
-                // Named: also when it updates itself.
-                if !cask::is_outdated(cask, &entry, true) {
+            let cask = again.entry.localised(languages)?;
+            self.cask_system(place, administrator, |system| {
+                match cask::refusal(&cask, system) {
+                    Some(error) => Err(error.into()),
+                    None => Ok(()),
+                }
+            })?;
+            (vec![cask], Some(again.here), true, again.kept)
+        } else {
+            let index = index.ok_or(Error::NoHomebrew)?;
+            let token = Self::cask_entry(index, name)?.token;
+            let present = self.cask_installed(&token)?;
+            let upgrade = match (&present, mode) {
+                (None, Mode::Upgrade) => {
+                    return Err(BrewError::NotInstalled { name: token }.into());
+                }
+                (Some(cask), Mode::Upgrade) => {
+                    let entry = Self::cask_entry(index, &token)?;
+                    // Named: also when it updates itself.
+                    if !cask::is_outdated(cask, &entry, true) {
+                        let version = cask.version.clone().unwrap_or_default();
+                        plan.already.push((token, version));
+                        return Ok(plan);
+                    }
+                    if entry.auto_updates
+                        && let Some(version) =
+                            caskroom::ahead(&ground.context(), cask, &entry.version)
+                    {
+                        plan.already.push((token, version));
+                        return Ok(plan);
+                    }
+                    true
+                }
+                (Some(cask), Mode::Install) => {
                     let version = cask.version.clone().unwrap_or_default();
                     plan.already.push((token, version));
                     return Ok(plan);
                 }
-                if entry.auto_updates
-                    && let Some(version) = caskroom::ahead(&ground.context(), cask, &entry.version)
-                {
-                    plan.already.push((token, version));
-                    return Ok(plan);
+                (Some(_), Mode::Reinstall) => true,
+                (None, _) => false,
+            };
+            let casks = self.cask_system(place, administrator, |system| {
+                let casks = cask::installable(index, &token, system)?;
+                let localised = casks.iter().map(|cask| cask.localised(languages));
+                let casks = localised.collect::<Result<Vec<_>, _>>()?;
+                // The one of this language can ask for something else.
+                match casks.iter().find_map(|cask| cask::refusal(cask, system)) {
+                    Some(error) => Err(error.into()),
+                    None => Ok(casks),
                 }
-                true
-            }
-            (Some(cask), Mode::Install) => {
-                let version = cask.version.clone().unwrap_or_default();
-                plan.already.push((token, version));
-                return Ok(plan);
-            }
-            (Some(_), Mode::Reinstall) => true,
-            (None, _) => false,
+            })?;
+            (casks, present, upgrade, None)
         };
-        let administrator = ground.options.administrator;
-        let casks = self.cask_system(place, administrator, |system| {
-            let casks = cask::installable(index, &token, system)?;
-            let localised = casks.iter().map(|cask| cask.localised(languages));
-            let casks = localised.collect::<Result<Vec<_>, _>>()?;
-            // The one of this language can ask for something else.
-            match casks.iter().find_map(|cask| cask::refusal(cask, system)) {
-                Some(error) => Err(error.into()),
-                None => Ok(casks),
-            }
-        })?;
+        let token = casks.last().map(|cask| cask.token.clone());
+        let token = token.unwrap_or_default();
         for cask in casks {
             let asked = cask.token == token;
             // One that another needed stays so when it is upgraded.
@@ -753,7 +860,19 @@ impl Ferro {
                     }));
                 }
             }
-            if let Some(retired) = leaving::cask(index, &cask, &today()) {
+            let before = present.as_ref().and_then(|here| here.version.as_ref());
+            if let Some(before) = before
+                && (asked && mode == Mode::Reinstall && !self.brew_latest)
+                && !(cask.auto_updates || *before == cask.version)
+            {
+                plan.warnings.push(format!(
+                    "{token}: nothing kept here can put {before} back, so {} takes its place",
+                    cask.version
+                ));
+            }
+            let retired = index.filter(|_| kept.is_none());
+            let retired = retired.and_then(|index| leaving::cask(index, &cask, &today()));
+            if let Some(retired) = retired {
                 plan.warnings.push(format!(
                     "{} is on its way out of Homebrew: {}",
                     cask.token,
@@ -781,6 +900,7 @@ impl Ferro {
                     _ => None,
                 },
                 on_request: asked,
+                kept: kept.clone().filter(|_| asked),
                 cask,
             };
             let order = self.cask_order(&step, ground);
@@ -788,6 +908,85 @@ impl Ferro {
             plan.steps.push(step);
         }
         Ok(plan)
+    }
+
+    /// What puts the installed application `name` back at the version it has, when the
+    /// catalog of today does not. One that updates itself takes the version of today.
+    fn cask_again(
+        &self,
+        index: Option<&Index>,
+        ground: &Ground,
+        name: &str,
+    ) -> Result<Option<Again>, Error> {
+        let Some(here) = self.cask_installed(name)?.filter(Cask::is_published) else {
+            return Ok(None);
+        };
+        let (token, Some(version)) = (here.token.clone(), here.version.clone()) else {
+            return Ok(None);
+        };
+        let today = today();
+        let current = index.map(|i| i.resolve_cask(&token)).transpose()?;
+        let now = match &current {
+            Some(CaskLookup::Cask(cask)) => {
+                let disabled = cask.disabled.as_ref().filter(|_| cask.is_disabled(&today));
+                match disabled {
+                    Some(disabled) if cask.version == version => {
+                        let why = leaving::refused(disabled);
+                        return Ok(Some(Again {
+                            said: format!("{token} {version} is only put back: {why}"),
+                            entry: CaskEntry {
+                                disabled: None,
+                                ..(**cask).clone()
+                            },
+                            kept: None,
+                            here,
+                        }));
+                    }
+                    None if cask.version == version || cask.auto_updates => return Ok(None),
+                    None if self.brew_latest && self.cask_installs(ground, cask)? => {
+                        return Ok(None);
+                    }
+                    Some(_) => "Homebrew has disabled it since".to_owned(),
+                    None => has_now(&token, &cask.version),
+                }
+            }
+            Some(CaskLookup::Renamed { cask, .. }) => {
+                format!("it is called {} now (`ferro upgrade {token}`)", cask.token)
+            }
+            Some(_) => "Homebrew no longer publishes it".to_owned(),
+            None => "its catalog of today cannot be had".to_owned(),
+        };
+        let Some(kept) = self.cask_kept(&here) else {
+            return Ok(None);
+        };
+        if kept.entry.auto_updates
+            && let Some(newer) = caskroom::ahead(&ground.context(), &here, &version)
+            && newer != version
+        {
+            return Err(BrewError::Unavailable {
+                name: token,
+                reason: format!("it brought itself to {newer}, and only {version} is known here"),
+            }
+            .into());
+        }
+        Ok(Some(Again {
+            said: put_back(&token, &version, &kept.day(), &now),
+            kept: Some(kept.homebrew_version),
+            entry: CaskEntry {
+                disabled: None,
+                ..kept.entry
+            },
+            here,
+        }))
+    }
+
+    /// Whether the version of the catalog can be installed here.
+    fn cask_installs(&self, ground: &Ground, cask: &CaskEntry) -> Result<bool, Error> {
+        let place = self.brew_place()?;
+        let cask = cask.localised(&languages(ground.linux))?;
+        self.cask_system(&place, ground.options.administrator, |system| {
+            Ok(cask::refusal(&cask, system).is_none())
+        })
     }
 
     /// The order of a step, but for what is only known once it is downloaded.
@@ -872,7 +1071,12 @@ impl Ferro {
         self.brew_recover(&place)?;
         let tokens: Vec<String> = plan.steps.iter().map(|s| s.cask.token.clone()).collect();
         let _locks = survey::casks_locked(&place.prefix, &tokens)?;
-        let index = self.brew_known()?.ok_or(Error::NoHomebrew)?;
+        let index = match self.brew_known() {
+            Ok(index) => index,
+            Err(_) if plan.steps.iter().all(|step| step.kept.is_some()) => None,
+            Err(error) => return Err(error),
+        };
+        self.cask_keep_steps(index.as_ref(), plan)?;
         let mut done: Vec<CaskDone> = Vec::new();
         let mut failure = None;
         for (step, file) in plan.steps.iter().zip(fetched) {
@@ -888,7 +1092,7 @@ impl Ferro {
             };
             let id = self.db.begin(action, &cask.token, &cask.version)?;
             tracing::debug!("{}: about to be {title}", cask.token);
-            match self.cask_put(&place, &index, &ground, step, &file, progress) {
+            match self.cask_put(&place, index.as_ref(), &ground, step, &file, progress) {
                 Ok(result) => {
                     self.cask_remember(cask, file.digest.as_deref());
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
@@ -918,6 +1122,12 @@ impl Ferro {
         if !done.is_empty() && !self.brew_adopted()? {
             self.brew_adopt()?;
         }
+        if let Some(index) = &index {
+            self.brew_keep_all(index);
+        }
+        if failure.is_none() {
+            self.brew_sweep(&place);
+        }
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
         }
@@ -940,10 +1150,26 @@ impl Ferro {
         Err(error)
     }
 
+    /// Keeps what is known of the applications about to be put in place, in every language.
+    fn cask_keep_steps(&self, index: Option<&Index>, plan: &CaskPlan) -> Result<(), Error> {
+        let mut current = Vec::new();
+        for step in &plan.steps {
+            let (token, version) = (&step.cask.token, &step.cask.version);
+            match index.filter(|_| step.kept.is_none()) {
+                Some(index) => current.extend(index.cask(token)?.filter(|c| c.version == *version)),
+                None => self.brew_keep_other::<CaskEntry>(token, version),
+            }
+        }
+        if let Some(index) = index {
+            self.brew_keep(index, current);
+        }
+        Ok(())
+    }
+
     fn cask_put(
         &self,
         place: &Place,
-        index: &Index,
+        index: Option<&Index>,
         ground: &Ground,
         step: &CaskStep,
         file: &Fetched,
@@ -964,16 +1190,20 @@ impl Ferro {
             direct.extend(self.brew_installed(name)?.map(|needed| needed.keg.name));
         }
         let mut formulas = Vec::new();
-        for formula in index.closure(&direct)? {
-            if let Some(needed) = place.prefix.installed(&formula.name) {
-                let direct = direct.contains(&formula.name);
-                formulas.push((formula.name, needed.keg.version, direct));
+        for name in self.cask_needs(place, index, &direct)? {
+            if let Some(needed) = place.prefix.installed(&name) {
+                let direct = direct.contains(&name);
+                formulas.push((name, needed.keg.version, direct));
             }
         }
         let order = Order {
             file_name: &file.name,
             digest: file.digest.as_deref(),
-            homebrew_version: index.homebrew_version(),
+            homebrew_version: match (&step.kept, index) {
+                (Some(version), _) => version,
+                (None, Some(index)) => index.homebrew_version(),
+                (None, None) => return Err(Error::NoHomebrew),
+            },
             casks: &casks,
             formulas: &formulas,
             ..self.cask_order(step, ground)
@@ -985,6 +1215,33 @@ impl Ferro {
             Some(_) => caskroom::upgrade(&context, &order, staged)?,
             None => caskroom::install(&context, &order, staged)?,
         })
+    }
+
+    /// All that the packages `direct` bring: as the catalog says, or as their receipts do
+    /// when it does not know them.
+    fn cask_needs(
+        &self,
+        place: &Place,
+        index: Option<&Index>,
+        direct: &[String],
+    ) -> Result<Vec<String>, Error> {
+        match index.map(|index| index.closure(direct)) {
+            Some(Ok(all)) => return Ok(all.into_iter().map(|f| f.name).collect()),
+            Some(Err(error)) if !matches!(error, BrewError::Missing { .. }) => {
+                return Err(error.into());
+            }
+            _ => {}
+        }
+        let mut all = Vec::new();
+        for name in direct {
+            if let Some(package) = place.prefix.installed(name) {
+                all.extend(place.prefix.dependencies(&package));
+            }
+            all.push(name.clone());
+        }
+        let mut seen = HashSet::new();
+        all.retain(|name| seen.insert(name.clone()));
+        Ok(all)
     }
 
     /// Downloads a cask and checks it against its digest, when it has one.
@@ -1146,15 +1403,23 @@ impl Ferro {
                 casks.push(cask);
             }
         }
-        if !force && let Some(index) = self.brew_known()? {
+        if !force {
+            let index = self.brew_known()?;
             let going = |token: &str| casks.iter().any(|c| c.token == token);
             for other in self.cask_list()? {
                 // The catalog says nothing of what another one of this name needs.
                 if !other.is_published() {
                     continue;
                 }
-                let needs = index.cask(&other.token)?.map(|c| c.depends_on.casks);
-                let needs = needs.unwrap_or_default();
+                let current = index.as_ref().map(|i| i.cask(&other.token)).transpose()?;
+                let needs = match (current.flatten(), &other.needed) {
+                    (Some(current), _) => current.depends_on.casks,
+                    // What it needed when it was installed.
+                    (None, Some([_, casks])) => {
+                        casks.iter().map(|(name, _)| name.clone()).collect()
+                    }
+                    (None, None) => Vec::new(),
+                };
                 let needed = casks.iter().find(|cask| needs.contains(&cask.token));
                 if let Some(cask) = needed.filter(|_| !going(&other.token)) {
                     return Err(Error::BrewNeeded {
@@ -1208,6 +1473,7 @@ impl Ferro {
             self.db.finish(id, status, detail.as_deref())?;
             let mut removed = removed?;
             self.cask_forget(&cask.token);
+            self.brew_unkeep::<CaskEntry>(&cask.token);
             for path in extra {
                 removed
                     .notes

@@ -32,6 +32,16 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
         }
         return Ok(None);
     }
+    // Whose package a name is, and what is there, is looked at first. What keeps it from that
+    // is told when Homebrew's are changed.
+    let changes = match &cli.command {
+        Command::Install { dry_run, .. } | Command::Upgrade { dry_run, .. } => !dry_run,
+        Command::Uninstall { .. } => true,
+        _ => false,
+    };
+    if changes && !cli.explain {
+        let _ = ferro.brew_put_right();
+    }
     match &cli.command {
         Command::Install {
             packages,
@@ -194,14 +204,14 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 return Ok(None);
             }
             let own = (!ferro.list()?.is_empty()).then_some(&cli.command);
-            both(ferro, cli, own, out, |_, out| {
+            both(ferro, cli, own, out, |ferro, out| {
                 if out.json {
                     let casks = casks.iter().map(cask::json);
-                    let packages = packages.iter().map(brew::package_json);
-                    out.json(&packages.chain(casks).collect::<Vec<Value>>());
+                    let packages = brew::packages_json(ferro, &packages)?;
+                    out.json(&packages.into_iter().chain(casks).collect::<Vec<Value>>());
                 }
                 for package in &packages {
-                    out.line(&list_line(package, *versions, *dependencies));
+                    out.line(&list_line(ferro, package, *versions, *dependencies)?);
                 }
                 for cask in &casks {
                     out.line(&cask::list_line(cask, *versions));
@@ -338,8 +348,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 for package in &packages {
                     let version = package.pinned.as_deref().unwrap_or_default();
                     out.line(&format!(
-                        "{:<14} {version:<10} (homebrew)",
-                        package.keg.name
+                        "{:<14} {version:<10} ({})",
+                        package.keg.name,
+                        othertap::origin(package)
                     ));
                 }
                 Ok(())
@@ -623,22 +634,31 @@ fn both(
     result.map(Some)
 }
 
-fn list_line(package: &Installed, versions: bool, dependencies: bool) -> String {
+fn list_line(
+    ferro: &Ferro,
+    package: &Installed,
+    versions: bool,
+    dependencies: bool,
+) -> Result<String, Error> {
     let name = &package.keg.name;
     if !versions && !dependencies {
-        return name.clone();
+        return Ok(name.clone());
     }
-    let mut line = format!("{name:<16} {}  (homebrew)", package.keg.version);
+    let mut line = format!(
+        "{name:<16} {}  ({})",
+        package.keg.version,
+        othertap::origin(package)
+    );
     if dependencies {
         if !package.receipt.on_request() {
             line.push_str("  (dependency)");
         }
-        let needs = package.receipt.dependencies();
+        let needs = ferro.brew_needs(package)?;
         if !needs.is_empty() {
             line.push_str(&format!("  needs: {}", needs.join(", ")));
         }
     }
-    line
+    Ok(line)
 }
 
 fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
@@ -649,6 +669,7 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
         })?;
     let BrewWhy { needed_by, chains } = ferro.brew_why(name)?;
     let asked = package.receipt.on_request();
+    let needs = ferro.brew_needs(&package)?;
     if out.json {
         out.json(&json!({
             "name": name,
@@ -657,7 +678,7 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
             "pinned": package.pinned,
             "needed_by": needed_by,
             "chains": chains,
-            "dependencies": package.receipt.dependencies(),
+            "dependencies": needs,
             "path": package.keg.path,
             "source": "homebrew",
         }));
@@ -669,8 +690,9 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
         }
     };
     out.line(&format!(
-        "{}  (homebrew)",
-        out.paint_bold(&format!("{name} {}", package.keg.version))
+        "{}  ({})",
+        out.paint_bold(&format!("{name} {}", package.keg.version)),
+        othertap::origin(&package)
     ));
     let how = if asked {
         "asked for"
@@ -688,7 +710,7 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
     if !asked && chains.is_empty() {
         row("Asked for:", "nothing that needs it".to_owned());
     }
-    row("Needs:", package.receipt.dependencies().join(", "));
+    row("Needs:", needs.join(", "));
     row("In:", package.keg.path.display().to_string());
     Ok(())
 }

@@ -210,6 +210,20 @@ is_there() {
         grep -qvxFf "$work/found"
 }
 
+# Whether what Homebrew's catalog said of each of its packages FERRO says installed ($list)
+# is kept, whole: another catalog may take its place at any time. (1.0 is made here.)
+is_described() {
+    [ "${name%%-*}" = brew ] || return 0
+    local package version entry
+    while read -r package version; do
+        [ -n "$version" ] && [ "$version" != 1.0 ] || continue
+        entry=$disk/home/homebrew/entries/formula/$package/$version
+        [ "$(head -n 1 "$entry" 2>/dev/null)" = \
+            "ferro-homebrew-entry 1 $(tail -n +2 "$entry" 2>/dev/null | sha256sum | cut -c1-64)" ] ||
+            return 1
+    done <<<"$list"
+}
+
 # What FERRO says of files that are not there any more, or not known any more.
 lost="not all as they were installed|the files of .* are not there|its files are missing|is not recorded: it stays there"
 
@@ -265,6 +279,8 @@ judge() {
         broken "$when" "after the restart, neither the old nor the new is said installed: $(echo "$list" | tr '\n' ' ')"
     elif ! is_there old && ! is_there new; then
         broken "$when" "after the restart, a package that is not whole is said installed"
+    elif ! is_described; then
+        broken "$when" "after the restart, what the catalog said of an installed package is not kept"
     fi
     # (What this script removes itself, it does not have written.)
     if [ "$done" = yes ] && [ "$way" != cleaned ] && ! cmp -s "$work/found" "$work/new"; then
@@ -279,6 +295,8 @@ judge() {
     of_the_user "$when" "once put back in order"
     "${kind}_picture" >"$work/found"
     list=$(said || echo "ferro list fails")
+    [ "$way" = older ] || is_described ||
+        broken "$when" "once put back in order, what the catalog said of a package is not kept"
     if [ "$name" = own-older-upgrade ] && [ "$list" = "$(cat "$work/old.said")" ]; then
         # It did not mark the files it was installing: whose they are is not known, and
         # they stay where they are.

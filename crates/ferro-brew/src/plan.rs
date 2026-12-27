@@ -8,7 +8,7 @@ use crate::pour::Linking;
 use crate::relocate::Recipe;
 use crate::runtime::{self, Needs};
 use crate::{
-    BrewError, BrewFormula, Index, Installed, Lookup, Prefix, Tag, leaving, link, version,
+    BrewError, BrewFormula, Index, Installed, Lookup, Need, Prefix, Tag, leaving, link, version,
 };
 
 /// Where packages are to be installed.
@@ -49,6 +49,28 @@ pub struct Step {
     pub linking: Linking,
     /// Other versions of it, linked, which give it their place.
     pub unlink: Vec<String>,
+    /// The formula is not the one of the catalog there is now, but one kept for the version
+    /// that is installed.
+    pub kept: Option<Kept>,
+}
+
+/// What a formula kept from an older catalog comes with.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Kept {
+    /// When that catalog was made, in seconds since 1970.
+    pub made: i64,
+    /// The version of Homebrew that made it.
+    pub homebrew_version: String,
+    /// What the installed package needs, as its receipt says: the catalog there is now
+    /// describes another version.
+    pub needs: Vec<Need>,
+}
+
+impl Kept {
+    /// The day of that catalog.
+    pub fn day(&self) -> String {
+        ferro_model::format_date(self.made)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -162,17 +184,25 @@ pub fn namesake(name: &str, tap: Option<&str>, mode: Mode) -> String {
 
 /// Why this package cannot be installed here, if it cannot.
 pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
+    if formula.is_disabled(system.today)
+        && let Some(disabled) = &formula.disabled
+    {
+        return Some(BrewError::Unavailable {
+            name: formula.name.clone(),
+            reason: leaving::refused(disabled),
+        });
+    }
+    unfit(formula, system)
+}
+
+/// The same, whether Homebrew disabled it or not.
+fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
     let refused = |reason: String| {
         Some(BrewError::Unavailable {
             name: formula.name.clone(),
             reason,
         })
     };
-    if formula.is_disabled(system.today)
-        && let Some(disabled) = &formula.disabled
-    {
-        return refused(leaving::refused(disabled));
-    }
     if formula.incompatible {
         return refused("it is for another system or processor".to_owned());
     }
@@ -200,7 +230,38 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
         }
         _ => {}
     }
+    if formula.ruby_post_install {
+        // Put in place without them, it would look installed and not work.
+        return refused(
+            "Homebrew finishes it with instructions in Ruby, which FERRO does not run".to_owned(),
+        );
+    }
     Recipe::new(formula, system.prefix, system.tag).err()
+}
+
+/// Puts `here`, which is installed, in place again at the version it has, as it is now:
+/// linked or not, asked for or not. That Homebrew has disabled it since does not take it
+/// away from who has it.
+pub fn again(
+    here: &Installed,
+    formula: BrewFormula,
+    kept: Option<Kept>,
+    system: &System<'_>,
+) -> Result<Step, BrewError> {
+    if let Some(refusal) = unfit(&formula, system) {
+        return Err(refusal);
+    }
+    Ok(Step {
+        formula,
+        on_request: here.receipt.on_request(),
+        replaces: None,
+        linking: match here.linked {
+            true => Linking::Full,
+            false => Linking::OptOnly,
+        },
+        unlink: Vec::new(),
+        kept,
+    })
 }
 
 /// What to do for `names` to be installed.
@@ -313,11 +374,16 @@ impl<'a> Planner<'a> {
         Ok(false)
     }
 
-    /// The installed package `name`, when it is not one of Homebrew's catalog.
-    fn other(&self, name: &str) -> Option<&Installed> {
+    /// The installed package `name`, which can be `homebrew/core/jq`.
+    fn there(&self, name: &str) -> Option<&Installed> {
         let name = name.strip_prefix("homebrew/").unwrap_or(name);
         let name = name.strip_prefix("core/").unwrap_or(name);
-        self.installed.get(name).filter(|here| !is_published(here))
+        self.installed.get(name)
+    }
+
+    /// The same, when it is not one of Homebrew's catalog.
+    fn other(&self, name: &str) -> Option<&Installed> {
+        self.there(name).filter(|here| !is_published(here))
     }
 
     /// Says of `here`, which was asked for and is not one of Homebrew's catalog, that it
@@ -380,9 +446,9 @@ impl<'a> Planner<'a> {
                 }
                 Lookup::Cask(cask) => return Err(BrewError::Cask { name: cask }),
                 Lookup::Unknown => {
-                    return Err(match installed.get(name) {
+                    return Err(match self.there(name) {
                         Some(here) => BrewError::Gone {
-                            name: name.clone(),
+                            name: here.keg.name.clone(),
                             version: here.keg.version.clone(),
                         },
                         None => BrewError::Missing {
@@ -685,6 +751,7 @@ impl<'a> Planner<'a> {
             linking,
             unlink,
             formula,
+            kept: None,
         })
     }
 }
@@ -696,7 +763,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Bottle, Catalog, Keg, Need, Origin, Receipt, Retired};
+    use crate::{Bottle, Catalog, Keg, Origin, Receipt, Retired};
 
     struct Machine {
         _dir: TempDir,
@@ -859,6 +926,33 @@ mod tests {
             machine.plan(&["nothing"], Mode::Install),
             Err(BrewError::Missing { .. })
         ));
+    }
+
+    #[test]
+    fn what_only_ruby_can_finish_is_refused_before_anything() {
+        let ruby = |name, needs| BrewFormula {
+            ruby_post_install: true,
+            ..formula(name, "2", needs)
+        };
+        let machine = Machine::new(vec![
+            ruby("data", &[]),
+            formula("tool", "2", &["data"]),
+            formula("library", "2", &["data"]),
+        ]);
+        let error = machine.plan(&["data"], Mode::Install).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("data cannot be installed") && error.contains("in Ruby"),
+            "{error}"
+        );
+        let error = machine.plan(&["tool"], Mode::Install).unwrap_err();
+        assert!(matches!(error, BrewError::Dependency { .. }), "{error}");
+        // The one that is here stays, with what needs its new version.
+        machine.has(&formula("data", "1", &[]), true);
+        machine.has(&formula("library", "1", &["data"]), true);
+        for name in ["data", "library"] {
+            assert!(machine.plan(&[name], Mode::Upgrade).is_err(), "{name}");
+        }
     }
 
     #[test]

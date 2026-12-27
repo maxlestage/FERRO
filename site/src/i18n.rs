@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 53],
+    pub history_list: [(&'static str, &'static str); 54],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.55 · ",
+        "Version 0.56 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.55: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.56: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1182,11 +1182,15 @@ pub const EN: Texts = Texts {
             "0.55",
             "What a graphical application will need: the session of ferro ui, plan before any change included, can now serve another program, which only exchanges data with FERRO. That program cannot ask for a command, an administrator or a file, and the policies hold there too. There is no window yet. In ferro ui, an application that only an administrator can remove is told of before the yes. SQLite and the other components are up to date.",
         ),
+        (
+            "0.56",
+            "Taking over from Homebrew, further: FERRO keeps, with each package of Homebrew that is installed, what the signed catalog said of that version. Putting it back, finishing it, checking it or starting its service works even when Homebrew has moved on, dropped the package or does not answer. A package that only Ruby can finish is refused before it is installed, and lists say where each one comes from.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.55.",
+        lead: "Short answers, true to FERRO 0.56.",
     },
     faq_list: [
         (
@@ -1324,7 +1328,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.55 · ",
+        "Version 0.56 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2239,7 +2243,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.55 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.56 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2628,11 +2632,15 @@ pub const FR: Texts = Texts {
             "0.55",
             "Ce qu'il faudra à une application graphique : la session de ferro ui, avec son plan avant tout changement, peut maintenant servir un autre programme, qui n'échange que des données avec FERRO. Ce programme ne peut demander ni une commande, ni un administrateur, ni un fichier, et les politiques y valent aussi. Il n'y a pas encore de fenêtre. Dans ferro ui, une application que seul un administrateur peut retirer est signalée avant le oui. SQLite et les autres composants sont à jour.",
         ),
+        (
+            "0.56",
+            "Prendre la suite de Homebrew, plus loin : FERRO garde, avec chaque paquet de Homebrew installé, ce que le catalogue signé disait de cette version. Le remettre, le terminer, le vérifier ou démarrer son service marche même quand Homebrew est passé à la suivante, a retiré le paquet ou ne répond pas. Un paquet que seul du Ruby peut terminer est refusé avant d'être installé, et les listes disent d'où vient chacun.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.55.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.56.",
     },
     faq_list: [
         (
@@ -2778,7 +2786,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.55 · ",
+        "Versión 0.56 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3678,7 +3686,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.55: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.56: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4064,11 +4072,15 @@ pub const ES: Texts = Texts {
             "0.55",
             "Lo que necesitará una aplicación gráfica: la sesión de ferro ui, con su plan antes de cualquier cambio, ya puede servir a otro programa, que solo intercambia datos con FERRO. Ese programa no puede pedir ni una orden, ni un administrador, ni un archivo, y las políticas valen también ahí. Todavía no hay ventana. En ferro ui, una aplicación que solo un administrador puede quitar se señala antes del sí. SQLite y los demás componentes están al día.",
         ),
+        (
+            "0.56",
+            "Tomar el relevo de Homebrew, más lejos: FERRO guarda, con cada paquete de Homebrew instalado, lo que el catálogo firmado decía de esa versión. Volver a ponerlo, terminarlo, comprobarlo o iniciar su servicio funciona incluso cuando Homebrew ha pasado a la siguiente, ha retirado el paquete o no responde. Un paquete que solo Ruby puede terminar se rechaza antes de instalarse, y las listas dicen de dónde viene cada uno.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.55.",
+        lead: "Respuestas breves, fieles a FERRO 0.56.",
     },
     faq_list: [
         (

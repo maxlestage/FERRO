@@ -27,16 +27,30 @@ pub fn split(
     let (mut packages, mut casks) = (Vec::new(), Vec::new());
     for name in names {
         match !kind.formula && is_cask(ferro, name)? {
-            true => casks.push(name.clone()),
+            // `homebrew/name` is said of both.
+            true => casks.push(match of_homebrew(name) {
+                Some(token) => format!("homebrew/cask/{token}"),
+                None => name.clone(),
+            }),
             false => packages.push(name.clone()),
         }
     }
     Ok((packages, casks))
 }
 
+/// What `homebrew/name` names, in the catalog of Homebrew.
+fn of_homebrew(name: &str) -> Option<&str> {
+    name.strip_prefix("homebrew/").filter(|n| valid_name(n))
+}
+
 fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     if name.starts_with("homebrew/cask/") {
         return Ok(true);
+    }
+    if let Some(short) = of_homebrew(name) {
+        // One that is here can be gone from the catalog.
+        return Ok(installed(ferro, name)?
+            || (ferro.brew_installed(name)?.is_none() && in_catalog(ferro, short)?));
     }
     if ferro_core::full_name(name).is_some() {
         // Only what is installed is known of another tap.
@@ -48,6 +62,11 @@ fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     if ferro.cask_installed(name)?.is_some() {
         return Ok(true);
     }
+    in_catalog(ferro, name)
+}
+
+/// Whether Homebrew's catalog has an application of this name, and no package.
+fn in_catalog(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     Ok(match ferro.brew_index()?.resolve(name)? {
         Lookup::Formula(_) | Lookup::Renamed { .. } => false,
         Lookup::Cask(_) => true,
@@ -57,7 +76,8 @@ fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
 
 /// Whether `name` is an installed application, and no installed package.
 fn installed(ferro: &Ferro, name: &str) -> Result<bool, Error> {
-    Ok((valid_name(name) || ferro_core::full_name(name).is_some())
+    let is_name = valid_name(name) || of_homebrew(name).is_some();
+    Ok((is_name || ferro_core::full_name(name).is_some())
         && ferro.brew_installed(name)?.is_none()
         && ferro.cask_installed(name)?.is_some())
 }
@@ -346,9 +366,13 @@ pub fn json(cask: &Cask) -> Value {
 pub fn list_line(cask: &Cask, versions: bool) -> String {
     match versions {
         true => format!(
-            "{:<16} {}  (homebrew cask)",
+            "{:<16} {}  ({} cask)",
             cask.token,
-            cask.version.as_deref().unwrap_or("?")
+            cask.version.as_deref().unwrap_or("?"),
+            match cask.from_file {
+                true => othertap::source("file"),
+                false => cask.other_tap().unwrap_or("homebrew"),
+            }
         ),
         false => cask.token.clone(),
     }
@@ -371,6 +395,7 @@ pub fn info_json(info: &CaskInfo) -> Value {
         "refusal": info.refusal,
     });
     let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
+    let said = brew::with_kept(said, info.kept.as_deref());
     brew::with_retired(said, info.retired.as_ref())
 }
 
@@ -451,6 +476,7 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
     let refusal = info.refusal.as_deref();
     let state = brew::state_row(&cask.token, info.retired.as_ref(), refusal, info.elsewhere);
     row("State", &state);
+    row("Described", &brew::kept_row(info.kept.as_deref()));
     if let Some(refusal) = refusal {
         out.warning(refusal);
     }

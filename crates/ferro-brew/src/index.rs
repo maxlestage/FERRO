@@ -11,9 +11,11 @@ use serde::de::DeserializeOwned;
 
 use crate::api::{BrewFormula, Catalog};
 use crate::fs::alone;
-use crate::{BrewError, CaskEntry, Tag, leaving};
+use crate::{BrewError, CaskEntry, Tag, api, leaving};
 
-/// Changes with the tables below, or with what a formula or a cask holds.
+/// Changes with the tables below, or with what a formula or a cask holds. What is kept of
+/// installed packages (`ferro-core`, `brewkept.rs`) has them too, and is not downloaded
+/// again: a field may be added there with a default, not change its meaning.
 const FORMAT: i64 = 5;
 
 /// What a name leads to.
@@ -79,7 +81,8 @@ fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
     let hit = Hit {
         name: row.get(0)?,
         version: row.get(1)?,
-        description: row.get(2)?,
+        // An index that an earlier FERRO made has it as it was published.
+        description: api::shown(&row.get::<_, String>(2)?),
         retired: None,
     };
     Ok((hit, row.get(3)?))
@@ -89,11 +92,11 @@ fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
 /// found all the same: it is only not said to be on its way out.
 fn marked<T: DeserializeOwned>(
     found: Vec<(Hit, String)>,
-    retired: impl Fn(&T) -> Option<Retirement>,
+    retired: impl Fn(T) -> Option<Retirement>,
 ) -> Vec<Hit> {
     let marked = found.into_iter().map(|(mut hit, data)| {
         let read = serde_json::from_str(&data).ok();
-        hit.retired = read.and_then(|read| retired(&read));
+        hit.retired = read.and_then(&retired);
         hit
     });
     marked.collect()
@@ -186,7 +189,10 @@ impl Index {
             .and_then(|mut s| s.query_row([name], |r| r.get(0)).optional())
             .map_err(|e| failed(&e))?;
         data.map(|text| {
-            serde_json::from_str(&text).map_err(|e| BrewError::Index(format!("{name}: {e}")))
+            let mut formula: BrewFormula = serde_json::from_str(&text)
+                .map_err(|e| BrewError::Index(format!("{name}: {e}")))?;
+            formula.clean();
+            Ok(formula)
         })
         .transpose()
     }
@@ -347,7 +353,10 @@ impl Index {
                     .collect()
             })
             .map_err(|e| failed(&e))?;
-        Ok(marked(found, |f| leaving::formula(self, f, today)))
+        Ok(marked(found, |mut formula: BrewFormula| {
+            formula.clean();
+            leaving::formula(self, &formula, today)
+        }))
     }
 
     /// Why the formula, or the cask, of exactly this name is not offered: Homebrew disabled
@@ -394,7 +403,10 @@ impl Index {
             .and_then(|mut s| s.query_row([token], |r| r.get(0)).optional())
             .map_err(|e| failed(&e))?;
         data.map(|text| {
-            serde_json::from_str(&text).map_err(|e| BrewError::Index(format!("{token}: {e}")))
+            let mut cask: CaskEntry = serde_json::from_str(&text)
+                .map_err(|e| BrewError::Index(format!("{token}: {e}")))?;
+            cask.clean();
+            Ok(cask)
         })
         .transpose()
     }
@@ -477,7 +489,10 @@ impl Index {
                     .collect()
             })
             .map_err(|e| failed(&e))?;
-        Ok(marked(found, |c| leaving::cask(self, c, today)))
+        Ok(marked(found, |mut cask: CaskEntry| {
+            cask.clean();
+            leaving::cask(self, &cask, today)
+        }))
     }
 
     /// The formulas that provide `command`.
@@ -668,6 +683,71 @@ mod tests {
         // One that the catalog lacks is said, with what needs it.
         let error = index.closure(&["curl".into()]).unwrap_err().to_string();
         assert!(error.contains("curl needs"), "{error}");
+    }
+
+    /// As the FERRO before the texts were cleaned made them, with the same tables.
+    #[test]
+    fn an_older_index_commands_no_terminal_either() {
+        let raw = "A \u{1b}[2Jtool";
+        let retired = || {
+            Some(crate::Retired {
+                date: "2026-01-01".to_owned(),
+                because: raw.to_owned(),
+                replacement: Some(raw.to_owned()),
+            })
+        };
+        let formula = BrewFormula {
+            name: "tool".to_owned(),
+            version: "1".to_owned(),
+            description: raw.to_owned(),
+            homepage: raw.to_owned(),
+            license: Some(raw.to_owned()),
+            keg_only: Some(raw.to_owned()),
+            caveats: Some(raw.to_owned()),
+            conflicts: vec![("other".to_owned(), raw.to_owned())],
+            bottle: Some(crate::Bottle {
+                sha256: "0".repeat(64),
+                cellar: ":any".to_owned(),
+                tag: None,
+            }),
+            deprecated: retired(),
+            ..BrewFormula::default()
+        };
+        let cask = CaskEntry {
+            token: "tool-app".to_owned(),
+            version: "1".to_owned(),
+            names: vec![raw.to_owned()],
+            description: raw.to_owned(),
+            homepage: raw.to_owned(),
+            caveats: Some(raw.to_owned()),
+            deprecated: retired(),
+            ..CaskEntry::default()
+        };
+        let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+        let catalog = Catalog {
+            formulas: vec![formula],
+            casks: vec![cask],
+            ..Catalog::default()
+        };
+        let dir = TempDir::new("brew-index-raw");
+        let path = dir.path().join("index.db");
+        Index::write(&path, &catalog, &tag).unwrap();
+        let index = Index::open(&path, &tag).unwrap().unwrap();
+        let all = [
+            format!("{:?}", index.get("tool").unwrap().unwrap()),
+            format!("{:?}", index.cask("tool-app").unwrap().unwrap()),
+            format!("{:?}", index.search("tool", "2026-12-23", 10).unwrap()),
+            format!(
+                "{:?}",
+                index.search_casks("tool", "2026-12-23", 10).unwrap()
+            ),
+        ];
+        for text in all {
+            assert!(
+                text.contains("[2Jtool") && !text.contains("u{1b}"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

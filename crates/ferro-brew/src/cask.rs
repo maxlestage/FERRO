@@ -233,7 +233,21 @@ impl CaskEntry {
                 }
             }
         }
+        entry.clean();
         Ok(entry)
+    }
+
+    /// Takes off the texts that are shown what would command the terminal, as
+    /// [`BrewFormula::clean`](crate::BrewFormula::clean).
+    pub fn clean(&mut self) {
+        let lines = [&mut self.description, &mut self.homepage];
+        for text in lines.into_iter().chain(&mut self.names) {
+            *text = api::shown(text);
+        }
+        self.caveats = self.caveats.as_deref().map(ferro_security::printable_lines);
+        for retired in [&mut self.deprecated, &mut self.disabled] {
+            retired.iter_mut().for_each(api::Retired::clean);
+        }
     }
 
     /// Takes a field of the catalog; `false` when this FERRO does not know it.
@@ -423,6 +437,7 @@ impl CaskEntry {
                 BrewError::Index(format!("{}, in its language: {problem}", self.token))
             })?;
         }
+        localised.clean();
         Ok(localised)
     }
 

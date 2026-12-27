@@ -6,7 +6,7 @@ use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::version::{compare, split};
-use ferro_core::homebrew::{BrewError, BrewFormula, Installed, Lookup, Receipt, Retired};
+use ferro_core::homebrew::{BrewError, BrewFormula, Index, Installed, Lookup, Receipt, Retired};
 use ferro_core::{BrewOutdated, CaskOutdated, Elsewhere, Error, Ferro, Kind, look_at_all, today};
 use serde_json::{Value, json};
 
@@ -14,8 +14,10 @@ use crate::args::BrewKind;
 use crate::{cask, othertap};
 
 /// `brew info --json=v1` (packages only) or `v2`. Without names, all that is installed.
+/// Without a catalog, what is known here of what is installed.
 pub fn info(
     ferro: &Ferro,
+    index: Option<&Index>,
     names: &[String],
     kind: &BrewKind,
     version: &str,
@@ -31,8 +33,10 @@ pub fn info(
     } else {
         cask::split(ferro, names, kind)?
     };
-    let index = ferro.brew_index()?;
-    let outdated = ferro.brew_outdated()?;
+    let outdated = match index {
+        Some(_) => ferro.brew_outdated()?,
+        None => Vec::new(),
+    };
     // As the last `outdated` found it: nobody is asked here.
     let elsewhere = ferro.brew_elsewhere(&look_at_all(false))?;
     let is_behind = |kind: Kind, name: &str| {
@@ -46,9 +50,9 @@ pub fn info(
         let name = called.as_ref().unwrap_or(name);
         // The catalog has another one under this name.
         let other = here(name).filter(|here| is_another(here));
-        let known = match other {
-            Some(_) => Lookup::Unknown,
-            None => index.resolve(name)?,
+        let known = match (other, index) {
+            (None, Some(index)) => index.resolve(name)?,
+            _ => Lookup::Unknown,
         };
         let (formula, installed) = match known {
             Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => {
@@ -57,18 +61,29 @@ pub fn info(
             }
             // Of another source, or no longer published: what its receipt says.
             Lookup::Cask(_) | Lookup::Unknown => {
-                let installed = here(name).ok_or_else(|| BrewError::Missing {
-                    name: name.clone(),
-                    needed_by: None,
-                })?;
+                let called = ferro.brew_installed(name)?.map(|p| p.keg.name);
+                let Some(installed) = called.and_then(|name| here(&name)) else {
+                    // Without a catalog, that is what there is to say.
+                    ferro.brew_info(name)?;
+                    return Err(BrewError::Missing {
+                        name: name.clone(),
+                        needed_by: None,
+                    }
+                    .into());
+                };
+                let known = match (other, ferro.brew_info(name)) {
+                    // As it was described when Homebrew still published it.
+                    (None, Ok(info)) => info.formula,
+                    (None, Err(_)) => BrewFormula::default(),
+                    (Some(_), info) => BrewFormula {
+                        dependencies: info?.formula.dependencies,
+                        ..BrewFormula::default()
+                    },
+                };
                 let formula = BrewFormula {
                     name: installed.keg.name.clone(),
                     version: installed.keg.version.clone(),
-                    dependencies: match other {
-                        Some(_) => ferro.brew_info(name)?.formula.dependencies,
-                        None => Vec::new(),
-                    },
-                    ..BrewFormula::default()
+                    ..known
                 };
                 (formula, Some(installed))
             }
@@ -82,13 +97,30 @@ pub fn info(
     if version == "v1" {
         return Ok(formulae.into());
     }
-    let outdated = match casks.is_empty() {
+    let outdated = match casks.is_empty() || index.is_none() {
         true => Vec::new(),
         false => ferro.cask_outdated(false)?,
     };
     let mut entries = Vec::new();
     for name in &casks {
-        let info = ferro.cask_info(name)?;
+        let info = match ferro.cask_info(name) {
+            Ok(info) => info,
+            // Nothing is kept of it: what its receipt says.
+            Err(error) => {
+                let here = ferro.cask_installed(name)?;
+                let Some(here) = here.filter(Cask::is_published) else {
+                    return Err(error);
+                };
+                let entry = CaskEntry {
+                    token: here.token.clone(),
+                    version: here.version.clone().unwrap_or_default(),
+                    artifacts: here.artifacts.clone(),
+                    ..CaskEntry::default()
+                };
+                entries.push(application(&entry, Some(&here), false));
+                continue;
+            }
+        };
         let old = match info.from {
             Some(_) => is_behind(Kind::Cask, &info.cask.token),
             None => outdated.iter().any(|o| o.name == info.cask.token),

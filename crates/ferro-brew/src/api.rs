@@ -116,7 +116,7 @@ pub struct BrewFormula {
     /// `clt_installed`: it needs Apple's Command Line Tools.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pour_only_if: Option<String>,
-    /// It has instructions in Ruby that FERRO cannot follow.
+    /// It is finished by instructions in Ruby, which FERRO cannot follow: it is refused.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ruby_post_install: bool,
 }
@@ -126,7 +126,32 @@ fn is_zero(number: &u32) -> bool {
     *number == 0
 }
 
+impl Retired {
+    pub(crate) fn clean(&mut self) {
+        self.because = shown(&self.because);
+        self.replacement = self.replacement.as_deref().map(shown);
+    }
+}
+
 impl BrewFormula {
+    /// Takes off the texts that are shown what would command the terminal. An index or an
+    /// entry that an earlier FERRO made can have them as they were published.
+    pub fn clean(&mut self) {
+        for text in [&mut self.description, &mut self.homepage] {
+            *text = shown(text);
+        }
+        for text in [&mut self.license, &mut self.keg_only] {
+            *text = text.as_deref().map(shown);
+        }
+        for (_, because) in &mut self.conflicts {
+            *because = shown(because);
+        }
+        self.caveats = self.caveats.as_deref().map(ferro_security::printable_lines);
+        for retired in [&mut self.deprecated, &mut self.disabled] {
+            retired.iter_mut().for_each(Retired::clean);
+        }
+    }
+
     /// Where its bottle is, at `base` ([`BOTTLES`], or a mirror of it).
     pub fn bottle_url(&self, base: &str) -> Option<String> {
         let bottle = self.bottle.as_ref()?;
@@ -213,6 +238,15 @@ pub(crate) fn decode(text: &str) -> (bool, &str) {
 
 pub(crate) fn text(value: &Value) -> Option<String> {
     value.as_str().map(|s| decode(s).1.to_owned())
+}
+
+/// The most that is shown of what is written on one line: the longest is far from it.
+const LONGEST: usize = 1_000;
+
+/// A text that is only shown, on one line. Whoever writes a package chooses it, and no
+/// terminal must obey it.
+pub(crate) fn shown(text: &str) -> String {
+    ferro_security::printable(text, LONGEST)
 }
 
 /// A list, or a single value as a list of one.
@@ -466,7 +500,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
             service.insert(field.to_owned(), value.clone());
         }
     }
-    Ok(BrewFormula {
+    let mut formula = BrewFormula {
         name: name.to_owned(),
         version: version::join(&stable, number(get("revision"))),
         version_scheme: number(get("version_scheme")),
@@ -512,7 +546,9 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
             other => text(other),
         }),
         ruby_post_install: get("post_install_defined") == Some(&Value::Bool(true)),
-    })
+    };
+    formula.clean();
+    Ok(formula)
 }
 
 impl Catalog {
@@ -714,6 +750,24 @@ mod tests {
                 .as_deref(),
             Some("all")
         );
+    }
+
+    #[test]
+    fn no_text_of_the_catalog_commands_the_terminal() {
+        let raw = serde_json::json!({
+            "stable_version": "1",
+            "desc": "A \u{1b}[2Jtool\nof\u{202e} ours",
+            "homepage": "https://example.com/\u{7}",
+            "caveats": "First:\n\tone \u{1b}]0;x\u{7}\r\nthen\u{202e} two",
+            "deprecate_args": { ":date": "2026-01-01", ":because": "is \u{1b}[31mold" },
+            "conflicts": [["other", { ":because": "both\u{1b}c have it" }]],
+        });
+        let read = formula("tool", &raw, &tags().0).unwrap();
+        assert_eq!(read.description, "A [2Jtool of ours");
+        assert_eq!(read.homepage, "https://example.com/");
+        assert_eq!(read.caveats.unwrap(), "First:\n\tone ]0;x\nthen two");
+        assert_eq!(read.deprecated.unwrap().because, "is [31mold");
+        assert_eq!(read.conflicts[0].1, "both c have it");
     }
 
     #[test]

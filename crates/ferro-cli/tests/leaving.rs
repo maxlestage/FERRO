@@ -367,6 +367,22 @@ fn only_what_is_deprecated_is_not_an_upgrade() {
 }
 
 #[test]
+fn what_an_upgrade_leaves_as_it_is_is_not_up_to_date() {
+    let world = World::new();
+    world.publish(&catalog());
+    world.keg("healthy", "0", &[], json!({}));
+    assert_eq!(world.ferro("brew pin healthy").code, Some(0));
+    for command in ["brew upgrade", "upgrade"] {
+        let said = world.ferro(command);
+        assert_eq!(said.code, Some(0), "{said:?}");
+        let left = "healthy is pinned at 0: left alone";
+        assert!(said.err.contains(left), "{said:?}");
+        assert!(said.out.contains("Nothing to upgrade."), "{said:?}");
+        assert!(!format!("{said:?}").contains("up to date"), "{said:?}");
+    }
+}
+
+#[test]
 fn an_upgrade_says_once_what_gets_nothing_newer() {
     let world = World::new();
     world.full();

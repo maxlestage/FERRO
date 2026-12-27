@@ -417,6 +417,42 @@ fn info_describes_the_one_that_is_installed() {
 }
 
 #[test]
+fn a_package_is_told_with_where_it_comes_from() {
+    let world = World::new();
+    world.keg(
+        "local",
+        &[],
+        &json!({ "tap": null, "path": "/tmp/local.rb" }),
+    );
+    let sources = [
+        ("app", "acme/tools"),
+        ("small", "homebrew"),
+        ("made", "homebrew"),
+        ("local", "a file"),
+    ];
+    let listed = world.ferro("list --versions");
+    assert_eq!(listed.row("viewer"), "1  (acme/tools cask)");
+    for (name, source) in sources {
+        let row = listed.row(name);
+        assert!(row.starts_with(&format!("1  ({source})")), "{listed:?}");
+        let said = world.ferro(&format!("why {name}"));
+        let first = format!("{name} 1  ({source})\n");
+        assert!(said.out.starts_with(&first), "{said:?}");
+        assert_eq!(world.ferro(&format!("brew pin {name}")).code, Some(0));
+    }
+    let pins = world.ferro("pins");
+    for (name, source) in sources {
+        assert!(pins.row(name).ends_with(&format!("({source})")), "{pins:?}");
+    }
+    // One of Homebrew's applications, without saying that it is one.
+    for command in ["info", "brew info", "brew desc"] {
+        let said = world.ferro(&format!("{command} homebrew/base"));
+        assert_eq!(said.code, Some(0), "{said:?}");
+        assert!(said.out.contains("The base of Homebrew"), "{said:?}");
+    }
+}
+
+#[test]
 fn an_application_that_had_the_name_of_theirs_is_not_theirs() {
     let world = World::new();
     world.cask("panel", "acme/tools");

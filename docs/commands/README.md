@@ -123,7 +123,8 @@ error: no version of shared satisfies every requirement:
 ```
 
 With `--force`, a pinned package is installed again at its pinned version; asking for
-another version of it is a conflict.
+another version of it is a conflict. A package of Homebrew is put back at the version it has,
+[also when Homebrew's catalog has moved on](../homebrew/README.md#when-the-catalog-has-moved-on).
 
 Each package is then installed as one transaction: downloaded (or taken from the
 cache), verified against the SHA-256 of its formula, extracted into a staging
@@ -2220,6 +2221,8 @@ ferro brew deps --tree wget        # what needs what
 ferro brew missing                 # installed packages that lack something (exit code 1)
 ferro brew desc wget jq            # one line each
 ferro brew home wget               # the web page
+ferro brew reinstall wget          # the version that is there, put back
+ferro brew postinstall wget        # its steps after an installation, done again
 ferro brew info --json=v2 wget     # the document Homebrew's command prints
 ```
 
@@ -2228,6 +2231,11 @@ ferro brew info --json=v2 wget     # the document Homebrew's command prints
 | `--json` | FERRO's own answer, as for every command |
 | `info --json=v1`, `info --json=v2` | The document of `brew info`, for scripts written for it (`--installed` for all) |
 | `outdated --json=v1`, `outdated --json=v2` | The document of `brew outdated` |
+
+Where Homebrew's catalog no longer describes the version that is installed, [what it said of
+it is used](../homebrew/README.md#when-the-catalog-has-moved-on): `described_on`, in `info
+--json` and in each step of a plan, is the day of that catalog. It is left out of `info`, and
+`null` in a plan, when it is the one of today.
 
 Once Homebrew is retired, its `brew` command calls `ferro brew`, and a bare `--json` there
 answers as Homebrew does.

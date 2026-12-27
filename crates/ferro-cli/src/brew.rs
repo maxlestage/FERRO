@@ -123,6 +123,9 @@ pub fn run(
         }
         BrewCommand::Reinstall { packages, casks } => {
             let options = Asked::of(casks);
+            if as_brew() {
+                return reinstall_as_brew(ferro, packages, kind, &options, out);
+            }
             install(ferro, packages, Mode::Reinstall, kind, &options, out)?;
         }
         BrewCommand::Upgrade {
@@ -148,6 +151,7 @@ pub fn run(
             zap,
             yes,
         } => {
+            put_right(ferro, false, out)?;
             let (mut packages, casks) = cask::split_installed(ferro, packages, kind)?;
             if *force {
                 let there = ferro.brew_place()?.prefix;
@@ -215,7 +219,14 @@ pub fn run(
             packages, format, ..
         } if out.json && (format.is_some() || as_brew()) => {
             let format = format.as_deref().unwrap_or("v1");
-            out.json(&brewjson::info(ferro, packages, kind, format)?);
+            let index = index_or_receipts(ferro, out);
+            out.json(&brewjson::info(
+                ferro,
+                index.as_ref(),
+                packages,
+                kind,
+                format,
+            )?);
         }
         BrewCommand::Info { packages, .. } => {
             let names = match packages.is_empty() {
@@ -228,18 +239,18 @@ pub fn run(
                     out.line("");
                 }
                 let (_, casks) = cask::split(ferro, std::slice::from_ref(name), kind)?;
-                if casks.is_empty() {
+                let Some(cask) = casks.first() else {
                     let info = ferro.brew_info(name)?;
                     said.push(info_json(&info));
                     if !out.json {
                         show_info(ferro, &info, out)?;
                     }
-                } else {
-                    let info = ferro.cask_info(name)?;
-                    said.push(cask::info_json(&info));
-                    if !out.json {
-                        cask::show_info(&info, out);
-                    }
+                    continue;
+                };
+                let info = ferro.cask_info(cask)?;
+                said.push(cask::info_json(&info));
+                if !out.json {
+                    cask::show_info(&info, out);
                 }
             }
             match (out.json, packages.len()) {
@@ -325,12 +336,13 @@ pub fn run(
         } => {
             // What it needs itself; the catalog says the rest.
             let formula = ferro.brew_info(package)?.formula;
-            let index = ferro.brew_index()?;
+            let index = ferro.brew_index().ok();
+            let needs = |name: &str| dependencies(ferro, index.as_ref(), name);
             if out.json {
-                out.json(&tree_json(&index, &formula.name, &formula.dependencies)?);
+                out.json(&tree_json(&needs, &formula.name, &formula.dependencies)?);
             } else {
                 out.line(&formula.name);
-                show_tree(&index, &formula.dependencies, "", out)?;
+                show_tree(&needs, &formula.dependencies, "", out)?;
             }
         }
         BrewCommand::Deps {
@@ -339,9 +351,9 @@ pub fn run(
         } => names(&ferro.brew_info(package)?.closure, out),
         BrewCommand::Deps { .. } => {
             let mut all = serde_json::Map::new();
-            let index = ferro.brew_index()?;
+            let index = index_or_receipts(ferro, out);
             for installed in ferro.brew_list()? {
-                let needs = needs(&index, &installed)?;
+                let needs = needs(ferro, index.as_ref(), &installed)?;
                 let name = installed.keg.name;
                 out.line(&format!("{name}: {}", needs.join(" ")));
                 all.insert(name, json!(needs));
@@ -350,7 +362,7 @@ pub fn run(
         }
         BrewCommand::Missing { packages } => {
             let mut found = serde_json::Map::new();
-            let index = ferro.brew_index()?;
+            let index = index_or_receipts(ferro, out);
             let all = ferro.brew_list()?;
             // `acme/tools/app` is `app` here.
             let called = |name: &String| Ok(ferro.brew_called(name)?.unwrap_or(name.clone()));
@@ -361,7 +373,7 @@ pub fn run(
                 if !packages.is_empty() && !packages.contains(&name) {
                     continue;
                 }
-                let mut missing = needs(&index, installed)?;
+                let mut missing = needs(ferro, index.as_ref(), installed)?;
                 missing.retain(|need| !all.iter().any(|p| p.keg.name == *need));
                 if !missing.is_empty() {
                     out.line(&format!("{name}: {}", missing.join(" ")));
@@ -553,6 +565,58 @@ impl Asked {
     }
 }
 
+/// Installs again as Homebrew does: at the version of today, and none that is pinned.
+fn reinstall_as_brew(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    asked: &Asked,
+    out: &mut Output,
+) -> Result<ExitCode, Error> {
+    ferro.brew_put_right()?;
+    ferro.brew_reinstall_latest();
+    let (_, casks) = cask::split_installed(ferro, names, kind)?;
+    let mut free = Vec::new();
+    let mut pinned = false;
+    for name in names {
+        let version = match casks.contains(name) {
+            true => ferro.cask_installed(name)?.and_then(|cask| cask.pinned),
+            false => ferro.brew_installed(name)?.and_then(|here| here.pinned),
+        };
+        if version.is_some() {
+            pinned = true;
+            // As a failure of one that does not keep the others from it.
+            out.error(&BrewError::Refused(format!(
+                "{name} is pinned: `brew unpin {name}` lets it be installed again"
+            )));
+        } else {
+            free.push(name.clone());
+        }
+    }
+    if !free.is_empty() || !pinned {
+        install(ferro, &free, Mode::Reinstall, kind, asked, out)?;
+    }
+    Ok(match pinned {
+        true => ExitCode::FAILURE,
+        false => ExitCode::SUCCESS,
+    })
+}
+
+/// Before a plan is made: what an interruption left is put back in order, unless nothing is
+/// to change, and it is only told.
+fn put_right(ferro: &mut Ferro, dry_run: bool, out: &Output) -> Result<(), Error> {
+    if !dry_run {
+        return ferro.brew_put_right();
+    }
+    if ferro.brew_is_interrupted()? {
+        out.warning(
+            "an operation was interrupted, or is under way: what is shown is without it, and \
+             the next command that changes something puts it right first",
+        );
+    }
+    Ok(())
+}
+
 /// Installs, installs again or upgrades, and shows it.
 pub fn install(
     ferro: &mut Ferro,
@@ -564,6 +628,7 @@ pub fn install(
 ) -> Result<(), Error> {
     // The packages of FERRO's own registries may have been first.
     out.go_on()?;
+    put_right(ferro, asked.dry_run, out)?;
     let all = names.is_empty();
     let (packages, casks) = match mode {
         Mode::Upgrade => cask::split_installed(ferro, names, kind)?,
@@ -610,7 +675,8 @@ pub fn install(
             // The same words as `ferro outdated`.
             let over = nothing
                 && match all {
-                    true => gets_nothing_newer(ferro),
+                    // A warning told of those that stay as they are.
+                    true => !plan.warnings.is_empty() || gets_nothing_newer(ferro),
                     false => !plan.over.is_empty() || !next.over.is_empty(),
                 };
             // Not even that there is nothing: another one has it, which is said below.
@@ -795,6 +861,7 @@ pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
                 "version": step.formula.version,
                 "replaces": step.replaces,
                 "on_request": step.on_request,
+                "described_on": step.kept.as_ref().map(|kept| kept.day()),
             })
         })
         .collect();
@@ -809,6 +876,16 @@ pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
         "warnings": plan.warnings,
         "installed": done,
     })
+}
+
+/// With what they need by the names of today.
+pub fn packages_json(ferro: &Ferro, packages: &[Installed]) -> Result<Vec<Value>, Error> {
+    let packages = packages.iter().map(|package| {
+        let mut said = package_json(package);
+        said["dependencies"] = json!(ferro.brew_needs(package)?);
+        Ok(said)
+    });
+    packages.collect()
 }
 
 pub fn package_json(package: &Installed) -> Value {
@@ -845,8 +922,8 @@ fn list(
         if out.json {
             let casks = casks.iter().map(cask::json);
             out.json(
-                &all.iter()
-                    .map(package_json)
+                &packages_json(ferro, &all)?
+                    .into_iter()
                     .chain(casks)
                     .collect::<Vec<_>>(),
             );
@@ -917,9 +994,8 @@ fn list(
     } else if out.json {
         let casks = found_casks.iter().map(cask::json);
         out.json(
-            &found
-                .iter()
-                .map(package_json)
+            &packages_json(ferro, &found)?
+                .into_iter()
                 .chain(casks)
                 .collect::<Vec<_>>(),
         );
@@ -986,28 +1062,62 @@ fn say_of_each(
     Ok(())
 }
 
-/// All that an installed package needs; as its receipt says when Homebrew no longer
-/// publishes it, or never did.
-fn needs(index: &Index, installed: &Installed) -> Result<Vec<String>, Error> {
-    if is_another(installed) {
-        return Ok(installed.receipt.dependencies());
-    }
+/// The catalog; without one, what the receipts of the packages say is used, and it is told.
+fn index_or_receipts(ferro: &Ferro, out: &Output) -> Option<Index> {
+    let index = ferro.brew_index();
+    index
+        .map_err(|error| {
+            out.warning(&format!(
+                "{error}: what each package was installed with is shown"
+            ))
+        })
+        .ok()
+}
+
+/// All that an installed package needs; as its receipt says when it is not the version
+/// that Homebrew publishes, or when Homebrew no longer publishes it, or never did.
+fn needs(
+    ferro: &Ferro,
+    index: Option<&Index>,
+    installed: &Installed,
+) -> Result<Vec<String>, Error> {
     let name = &installed.keg.name;
+    let Some(index) = index.filter(|_| !is_another(installed)) else {
+        return ferro.brew_needs(installed);
+    };
+    let current = index.get(name)?;
+    if current.is_none_or(|f| f.version != installed.keg.version)
+        && installed.receipt.needed().is_some()
+    {
+        return ferro.brew_needs(installed);
+    }
     match index.closure(std::slice::from_ref(name)) {
         Ok(all) => {
             let all = all.into_iter().map(|f| f.name);
             Ok(all.filter(|n| n != name).collect())
         }
-        Err(BrewError::Missing { .. }) => Ok(installed.receipt.dependencies()),
+        Err(BrewError::Missing { .. }) => ferro.brew_needs(installed),
         Err(error) => Err(error.into()),
     }
 }
 
-fn dependencies(index: &Index, name: &str) -> Result<Vec<String>, Error> {
-    Ok(index.get(name)?.map(|f| f.dependencies).unwrap_or_default())
+/// What the package `name` needs itself; as it was when it was installed, if the catalog
+/// does not have it.
+fn dependencies(ferro: &Ferro, index: Option<&Index>, name: &str) -> Result<Vec<String>, Error> {
+    let known = index.map(|index| index.get(name)).transpose()?.flatten();
+    let known = known.or_else(|| Some(ferro.brew_info(name).ok()?.formula));
+    Ok(known.map(|f| f.dependencies).unwrap_or_default())
 }
 
-fn show_tree(index: &Index, needed: &[String], before: &str, out: &Output) -> Result<(), Error> {
+/// What each package needs, by its name.
+type NeedsOf<'a> = &'a dyn Fn(&str) -> Result<Vec<String>, Error>;
+
+fn show_tree(
+    needs: NeedsOf<'_>,
+    needed: &[String],
+    before: &str,
+    out: &Output,
+) -> Result<(), Error> {
     for (at, name) in needed.iter().enumerate() {
         let last = at + 1 == needed.len();
         out.line(&format!(
@@ -1015,14 +1125,14 @@ fn show_tree(index: &Index, needed: &[String], before: &str, out: &Output) -> Re
             if last { "└──" } else { "├──" }
         ));
         let before = format!("{before}{}", if last { "    " } else { "│   " });
-        show_tree(index, &dependencies(index, name)?, &before, out)?;
+        show_tree(needs, &needs(name)?, &before, out)?;
     }
     Ok(())
 }
 
-fn tree_json(index: &Index, name: &str, needed: &[String]) -> Result<Value, Error> {
+fn tree_json(needs: NeedsOf<'_>, name: &str, needed: &[String]) -> Result<Value, Error> {
     let needed = needed.iter();
-    let needed = needed.map(|name| tree_json(index, name, &dependencies(index, name)?));
+    let needed = needed.map(|name| tree_json(needs, name, &needs(name)?));
     Ok(json!({ "name": name, "dependencies": needed.collect::<Result<Vec<_>, _>>()? }))
 }
 
@@ -1197,7 +1307,22 @@ pub fn info_json(info: &BrewInfo) -> Value {
         "needs": info.closure,
     });
     let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
+    let said = with_kept(said, info.kept.as_deref());
     with_retired(said, info.retired.as_ref())
+}
+
+/// The day of the catalog that describes a package, when it is not the one there is now.
+pub fn with_kept(mut said: Value, kept: Option<&str>) -> Value {
+    if let Some(day) = kept {
+        said["described_on"] = json!(day);
+    }
+    said
+}
+
+/// The row that says so.
+pub fn kept_row(kept: Option<&str>) -> String {
+    let said = kept.map(|day| format!("as Homebrew's catalog of {day} did"));
+    said.unwrap_or_default()
 }
 
 /// What `ferro info --json` says of a package on its way out, and the day of the catalog it
@@ -1286,6 +1411,7 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
         info.elsewhere,
     );
     row("State", &state);
+    row("Described", &kept_row(info.kept.as_deref()));
     if let Some(refusal) = refusal {
         out.warning(refusal);
     }
@@ -1624,6 +1750,9 @@ fn bundle(
         }
         names(&listed, out);
         return Ok(ExitCode::SUCCESS);
+    }
+    if let BrewBundleCommand::Install = command {
+        put_right(ferro, false, out)?;
     }
     let needs = ferro.brew_bundle_needs(&file, options.upgrade)?;
     if let BrewBundleCommand::Check = command {

@@ -271,6 +271,12 @@ possible.
 ├── registries/<name>/    formulas/<package>/*.toml (a link for a local registry)
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
+├── homebrew/             about the packages of Homebrew, which are in its prefix: its signed
+│   │                     catalog as last verified, by system (*.db)
+│   ├── entries/{formula,cask}/<name>/<version>
+│   │                     what that catalog said of each installed version
+│   ├── files/<name>/     the files put in place, with their digests, for `ferro verify`
+│   └── casks/<token>.json where an application was downloaded from, and its digest
 ├── recovered/            what an interruption left and could not be put back, and your
 │                         files that `install --force` took the place of (made when
 │                         needed; never removed by FERRO)
@@ -286,6 +292,21 @@ possible.
 
 /etc/ferro/policy.toml    the rules of the whole machine, for every account: read, never written
 ```
+
+An entry of `homebrew/entries` is one line, `ferro-homebrew-entry 1 <SHA-256 of the rest>`, then
+JSON: the entry of the signed catalog as FERRO read it, the day of that catalog and its system, when
+it was kept and the prefixes that have this version (`homebrew.prefix` can change, and change back:
+the entry goes with the last of them). One of a package that another program has put in place again
+since is replaced by what the catalog says of this version, if it still has it. It
+is not in the prefix, which Homebrew shares: `brew` rewrites its receipts, the directory of a
+package is only what its archive holds, and a command that only reads may have an entry to keep.
+Nor is it in the database, as it describes what is on the disk, whoever put it there. It is on the
+disk before the package is, and goes after it; what is left over by a power cut goes with the
+next installation or `ferro brew cleanup`. An environment that has none for a version reads that
+of another one: they may share a prefix, and an entry is the same for both. The digest tells an entry that is
+damaged or was edited, not one that was forged: whoever can write there can also change the
+catalog beside it, once verified, and `ferro` itself. Its format is read for as long as a package
+may stay: a change of meaning takes a new number.
 
 An isolated profile has its own of all these in `envs/<name>/`, but for `cache/` and
 `policy/`, which are those of `~/.ferro` for all.

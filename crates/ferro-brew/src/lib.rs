@@ -81,6 +81,9 @@ pub enum BrewError {
     Bottle { name: String, problem: String },
     #[error("{name} cannot be installed: {reason}")]
     Unavailable { name: String, reason: String },
+    /// It is installed, and what comes after an installation cannot be done again.
+    #[error("the installation of {name} cannot be finished: {reason}")]
+    Unfinished { name: String, reason: String },
     #[error("{of} cannot be installed, because of {name}, which it needs: {reason}")]
     Dependency {
         name: String,

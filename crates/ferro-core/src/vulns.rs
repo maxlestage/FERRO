@@ -22,7 +22,7 @@ use ferro_brew::index::{Index, Lookup};
 use ferro_brew::plan::{self, Mode, Planner};
 use ferro_brew::prefix::Prefix;
 use ferro_brew::survey::Cask;
-use ferro_brew::{Installed, valid_name, version};
+use ferro_brew::{BrewFormula, Installed, valid_name, version};
 use ferro_model::InstalledPackage;
 use ferro_registry::OFFICIAL_REGISTRY;
 use serde::Serialize;
@@ -478,7 +478,7 @@ impl Ferro {
         let place = self.brew_place()?;
         let index = self.brew_index()?;
         let today = crate::brew::today();
-        let system = Self::brew_system(&place, &index, &today)?;
+        let system = Self::brew_system(&place, Some(&index), &today)?;
         let planner = Planner::new(&index, &system)?;
         for package in brewed.into_iter().filter(|p| p.other_homebrew.is_none()) {
             let name = &package.name;
@@ -627,6 +627,12 @@ impl Ferro {
                 if !wanted(&id) {
                     continue;
                 }
+                // No longer published: which project it is the package of was kept.
+                let kept = match core && formula.is_none() {
+                    true => self.brew_kept::<BrewFormula>(name, whole),
+                    false => None,
+                };
+                let formula = formula.as_deref().or(kept.as_ref().map(|kept| &kept.entry));
                 let mut subject = Subject::new(name, whole, Owner::Homebrew, beside);
                 needs.tell(&mut subject, &id);
                 subject.upstream = version::split(whole).0.to_owned();
@@ -655,7 +661,7 @@ impl Ferro {
                 } else {
                     None
                 };
-                if let Some(formula) = &formula
+                if let Some(formula) = formula
                     && subject.checked.reason.is_none()
                 {
                     let addresses = [&formula.source, &formula.head, &formula.homepage];

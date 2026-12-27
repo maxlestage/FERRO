@@ -79,6 +79,7 @@ impl World {
             replaces: None,
             linking: Linking::Full,
             unlink: Vec::new(),
+            kept: None,
         };
         Plan {
             steps: self.formulas.iter().map(step).collect(),

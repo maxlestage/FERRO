@@ -23,7 +23,7 @@ pub fn columns() -> Option<usize> {
 }
 
 pub use pipes::{leave_terminal, take_pipes};
-pub use processes::{end_all, is_interrupted, output};
+pub use processes::{end_all, is_interrupted, is_running, output};
 pub use twins::{Draft, Twins};
 
 #[cfg(not(unix))]
@@ -71,6 +71,26 @@ pub fn path_contains(dir: &Path) -> bool {
     let wanted = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     std::env::split_paths(&path)
         .any(|entry| entry == dir || entry.canonicalize().is_ok_and(|entry| entry == wanted))
+}
+
+/// Reads a file that this program wrote, of `most` bytes at the most. Something else in its
+/// place is an error: a pipe would be waited for, and what never ends would fill the memory.
+pub fn read_ordinary(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let refused = |why| Err(io::Error::new(io::ErrorKind::InvalidData, why));
+    let flags = rustix::fs::OFlags::NONBLOCK.bits().cast_signed();
+    let mut options = std::fs::OpenOptions::new();
+    let file = options.read(true).custom_flags(flags).open(path)?;
+    if !file.metadata()?.is_file() {
+        return refused("it is not a file");
+    }
+    let mut read = Vec::new();
+    file.take(most + 1).read_to_end(&mut read)?;
+    match read.len() as u64 > most {
+        true => refused("it is too long"),
+        false => Ok(read),
+    }
 }
 
 /// Creates the symbolic link `link` pointing to `target`.
@@ -160,6 +180,21 @@ mod tests {
         let platform = current_platform().unwrap();
         assert!(Platform::ALL.contains(&platform));
         assert!(describe().contains(platform.arch.as_str()));
+    }
+
+    #[test]
+    fn only_a_file_of_the_expected_size_is_read() {
+        let dir = std::env::temp_dir().join(format!("ferro-ordinary-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("file");
+        std::fs::write(&file, "12345").unwrap();
+        assert_eq!(read_ordinary(&file, 5).unwrap(), b"12345");
+        let refused = |path: &Path, most| read_ordinary(path, most).unwrap_err().kind();
+        for path in [&*file, &*dir, Path::new("/dev/zero")] {
+            assert_eq!(refused(path, 4), io::ErrorKind::InvalidData);
+        }
+        assert_eq!(refused(&dir.join("none"), 4), io::ErrorKind::NotFound);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// What it holds can be removed by a user who is not root; nothing else changes.

@@ -8,7 +8,7 @@ use ferro_brew::left::{self, Left};
 use ferro_brew::plan::{self, Mode};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
-use ferro_brew::{BrewError, Installed, Lookup, Prefix, Survey, shellenv, survey};
+use ferro_brew::{BrewError, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey};
 use ferro_registry::OFFICIAL_REGISTRY;
 
 use crate::brew::{home, is_other, today};
@@ -222,25 +222,24 @@ impl Ferro {
 
     // ----- Services ----------------------------------------------------------------------
 
-    fn brew_service_of(&self, place: &Place, name: &str) -> Result<Option<Service>, Error> {
+    /// The service of the version of a package that is installed, and what to say of where
+    /// its description is from, when it is not from the catalog of today.
+    pub(crate) fn brew_service_of(
+        &self,
+        place: &Place,
+        index: Option<&Index>,
+        keg: &Keg,
+    ) -> Result<Option<(Service, Option<String>)>, Error> {
         // The catalog has the service of another package.
-        if is_other(&place.prefix, name) {
+        if is_other(&place.prefix, &keg.name) {
             return Ok(None);
         }
-        let Some(formula) = self
-            .brew_known()?
-            .map(|index| index.get(name))
-            .transpose()?
-            .flatten()
-        else {
+        let Some((formula, from)) = self.brew_described_or_near(index, keg)? else {
             return Ok(None);
         };
-        Ok(Service::read(
-            &formula,
-            &place.prefix,
-            &home(),
-            place.tag.is_linux(),
-        ))
+        let service = Service::read(&formula, &place.prefix, &home(), place.tag.is_linux());
+        let from = from.map(|from| format!("{}: its service is {from}", keg.name));
+        Ok(service.map(|service| (service, from)))
     }
 
     /// The installed packages of Homebrew that run in the background.
@@ -248,11 +247,13 @@ impl Ferro {
         let place = self.brew_place()?;
         let manager = Manager::for_system(&place.prefix, &home());
         let registered = manager.registered();
+        let index = self.brew_known().ok().flatten();
         let mut services = Vec::new();
         for package in place.prefix.all() {
+            let service = self.brew_service_of(&place, index.as_ref(), &package.keg)?;
+            let service = service.map(|(service, _)| service);
             let name = package.keg.name;
             let known = registered.iter().find(|r| r.formula == name);
-            let service = self.brew_service_of(&place, &name)?;
             if service.is_none() && known.is_none() {
                 continue;
             }
@@ -275,7 +276,9 @@ impl Ferro {
         name: &str,
         action: ServiceAction,
     ) -> Result<Vec<String>, Error> {
-        self.lock()?;
+        if action != ServiceAction::Stop {
+            self.lock()?;
+        }
         let place = self.brew_place()?;
         let installed = self.brew_need(name)?;
         let keg = &installed.keg;
@@ -287,21 +290,31 @@ impl Ferro {
         if let Some(reason) = self.brew_service_refusal() {
             return Err(crate::services::refused(&keg.name, &reason));
         }
-        let service = self.brew_service_of(&place, &keg.name)?;
-        let service = service.ok_or_else(|| BrewError::Unavailable {
-            name: keg.name.clone(),
-            reason: match plan::is_another(&installed) {
+        let index = self.brew_known().ok().flatten();
+        let service = self.brew_service_of(&place, index.as_ref(), keg)?;
+        let Some((service, from)) = service else {
+            let described = self.brew_described_or_near(index.as_ref(), keg)?;
+            return Err(BrewError::Service(match plan::is_another(&installed) {
                 true => format!(
-                    "{}: FERRO does not know its service",
+                    "{}: {}: FERRO does not know its service",
+                    keg.name,
                     plan::why_other(&installed)
                 ),
-                false => "it does not run in the background".to_owned(),
-            },
-        })?;
-        Ok(match action {
+                false if described.is_none() => format!(
+                    "{}: nothing is kept of what Homebrew said of {}, and its catalog of today \
+                     does not have it: FERRO does not know whether it has a service",
+                    keg.name, keg.version
+                ),
+                false => format!("{} does not run in the background", keg.name),
+            })
+            .into());
+        };
+        let mut messages: Vec<String> = from.into_iter().collect();
+        messages.extend(match action {
             ServiceAction::Start => manager.start(&service, keg)?,
             _ => manager.restart(&service, keg)?,
-        })
+        });
+        Ok(messages)
     }
 
     // ----- A place for the packages ------------------------------------------------------
@@ -363,6 +376,7 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Vec<BrewDone>, Error> {
         self.lock()?;
+        self.brew_put_right()?;
         let before = self.brew_place()?;
         self.brew_movable(&before)?;
         let packages = before.prefix.all();
@@ -448,7 +462,12 @@ impl Ferro {
         let shim = shellenv::shim(&ferro);
         let now = ferro_model::format_timestamp(ferro_db::now());
         let now: String = now.chars().filter(char::is_ascii_digit).collect();
-        Ok(retire::retire(&place.as_homebrew(), Some(&shim), &now)?)
+        let retired = retire::retire(&place.as_homebrew(), Some(&shim), &now)?;
+        // From now on, only FERRO can put these packages back.
+        if let Ok(Some(index)) = self.brew_known() {
+            self.brew_keep_all(&index);
+        }
+        Ok(retired)
     }
 
     /// Puts Homebrew back.

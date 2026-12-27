@@ -154,6 +154,31 @@ fn what_is_known_of_each_package_and_what_is_not() {
 }
 
 #[test]
+fn a_package_that_left_the_catalog_is_still_asked_about() {
+    let (world, ferro) = World::new();
+    let lost = || {
+        let packages = ours(ferro.vulnerabilities(&[]).unwrap().packages);
+        packages.into_iter().find(|p| p.name == "lost").unwrap()
+    };
+    let formula = BrewFormula {
+        name: "lost".into(),
+        version: "1.0".into(),
+        source: "https://github.com/a/lost/archive/v1.0.zip".into(),
+        ..BrewFormula::default()
+    };
+    publish(&ferro, vec![formula], &[]);
+    // Another catalog is about to come.
+    assert!(ferro.brew_update().is_err());
+    publish(&ferro, Vec::new(), &[]);
+    let found = json!({ "results": [{ "vulns": [{ "id": "CVE-2024-3094" }] }] });
+    world.server.serve(BATCH, found.to_string());
+    world.server.answer_to(QUERY, "a/lost", XZ);
+    let lost = lost();
+    assert_ne!(lost.reason, Some(NotChecked::NotInCatalog), "{lost:?}");
+    assert!(world.server.sent(BATCH)[0].contains("github.com/a/lost"));
+}
+
+#[test]
 fn an_answer_in_pages_is_read_to_its_end() {
     let (world, ferro) = World::new();
     world.answers();

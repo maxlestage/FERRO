@@ -70,7 +70,7 @@ pub fn leaving(
 }
 
 /// Why what Homebrew disabled does not install.
-pub(crate) fn refused(disabled: &Retired) -> String {
+pub fn refused(disabled: &Retired) -> String {
     let instead = disabled.replacement.as_ref();
     let instead = instead.map(|r| format!("; use {r} instead"));
     format!(

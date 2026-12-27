@@ -26,6 +26,20 @@ pub fn full_name(text: &str) -> Option<(String, &str)> {
     (!matches!(tap.as_str(), "homebrew/core" | "homebrew/cask")).then_some((tap, name))
 }
 
+/// The name in `homebrew/jq` and in `homebrew/core/jq`, a package of Homebrew's catalog.
+pub(crate) fn of_homebrew(text: &str) -> Option<&str> {
+    let name = text.strip_prefix("homebrew/")?;
+    let name = name.strip_prefix("core/").unwrap_or(name);
+    valid_name(name).then_some(name)
+}
+
+/// The same for an application: `homebrew/firefox`, `homebrew/cask/firefox`.
+pub(crate) fn cask_of_homebrew(text: &str) -> Option<&str> {
+    let token = text.strip_prefix("homebrew/")?;
+    let token = token.strip_prefix("cask/").unwrap_or(token);
+    valid_name(token).then_some(token)
+}
+
 /// Something installed that the lists of new versions say nothing of.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct NotCompared {
@@ -215,8 +229,9 @@ impl Ferro {
                 ..BrewFormula::default()
             },
             refusal: None,
-            closure: here.receipt.dependencies(),
+            closure: self.brew_needs(&here)?,
             retired: None,
+            kept: None,
             elsewhere: false,
             from: health::source(&here),
             namesake: matches!(found, Some(Lookup::Formula(f)) if f.name == here.keg.name),
@@ -252,6 +267,7 @@ impl Ferro {
             cask,
             refusal: None,
             retired: None,
+            kept: None,
             elsewhere: false,
             from: health::cask_source(&here),
             namesake: found.is_some(),
@@ -263,7 +279,7 @@ impl Ferro {
     /// stays as it is: another one of this name does not take its place.
     pub(crate) fn cask_stays(
         &self,
-        index: &Index,
+        index: Option<&Index>,
         name: &str,
         mode: Mode,
     ) -> Result<Option<CaskPlan>, Error> {
@@ -280,7 +296,8 @@ impl Ferro {
         };
         let token = here.token.clone();
         let mut why = here.why_other();
-        if index.cask(&token)?.is_some() {
+        let namesake = index.map(|index| index.cask(&token)).transpose()?;
+        if namesake.flatten().is_some() {
             why = format!("{why}. {}", plan::namesake(&token, here.other_tap(), mode));
         }
         if mode == Mode::Reinstall {

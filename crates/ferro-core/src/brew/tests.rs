@@ -12,6 +12,7 @@ use crate::ServiceAction;
 
 mod finishing;
 mod graph;
+mod kept;
 mod leaving;
 mod locks;
 mod rules;
