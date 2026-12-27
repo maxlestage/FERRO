@@ -18,7 +18,7 @@
 mod fill;
 mod plan;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ferro_downloader::{Downloader, Mirror};
@@ -403,7 +403,9 @@ impl Ferro {
         let mut files = Counted::default();
         made.files.values().for_each(|f| files.add(Some(f.bytes)));
         let mut notes: Vec<String> = made.official.iter().filter_map(expired).collect();
-        notes.extend(made.files.values().filter_map(FileThere::unattested));
+        // The files of several systems say the same.
+        let unattested = made.files.values().filter_map(FileThere::unattested);
+        notes.extend(unattested.collect::<BTreeSet<String>>());
         Ok(MirrorInfo {
             place,
             made_on: Some(made.on).filter(|on| !on.is_empty()),

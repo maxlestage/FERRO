@@ -727,6 +727,8 @@ impl Ferro {
             directory: directory.clone(),
             ..MirrorCheck::default()
         };
+        // The files of several systems say the same.
+        let mut unattested = BTreeSet::new();
         let count = made.files.len();
         for (i, (digest, file)) in made.files.iter().enumerate() {
             self.go_on(i, count)?;
@@ -746,7 +748,7 @@ impl Ferro {
                         let why = format!("the build attestation of {}: {why}", file.of);
                         check.problems.push(why);
                     }
-                    check.notes.extend(file.unattested());
+                    unattested.extend(file.unattested());
                     continue;
                 }
                 (Some(Ok(_)), _) => "damaged".to_owned(),
@@ -757,6 +759,7 @@ impl Ferro {
                 .problems
                 .push(format!("{} ({digest}): {problem}", file.of));
         }
+        check.notes.extend(unattested);
         for (digest, _, bytes) in files_in(&directory) {
             if !made.files.contains_key(digest.as_str()) {
                 check.unneeded.add(Some(bytes));

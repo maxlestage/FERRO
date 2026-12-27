@@ -568,6 +568,17 @@ fn an_attestation_that_could_not_be_had_is_not_forgotten() {
         shown
     };
     assert!(notes()[0].contains("required"), "{:?}", notes());
+    // The file of another system, of the same package: it is said once.
+    let file = world.mirror().join(DOCUMENT);
+    let before = fs::read(&file).unwrap();
+    let mut document: Value = serde_json::from_slice(&before).unwrap();
+    let files = document["made"]["files"].as_object_mut().unwrap();
+    let one = files.values().next().unwrap().clone();
+    files.insert(sha256(b"another"), one);
+    fs::write(&file, document.to_string()).unwrap();
+    let info = keeper.mirror_show(&world.mirror().display().to_string());
+    assert_eq!(info.unwrap().notes.len(), 1);
+    fs::write(&file, before).unwrap();
     world.server.refuse("/attested.json", 200);
     assert!(world.fill(&keeper, &update()).unwrap().missed.is_empty());
     assert!(notes().is_empty());
