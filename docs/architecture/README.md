@@ -137,7 +137,9 @@ another program: it does not contain the engine, only `ferro-messages`. It write
 asks on the standard input of `ferro session` and reads what it is told on its standard
 output, one JSON message a line, in UTF-8. The command is hidden, as `ferro hook-env` is: in a
 terminal it says what it is and leaves. No port is opened, and nothing that is asked is a
-command to run: a package, what is wanted of it, a text to search, the number of a plan.
+command to run: a package, what is wanted of it, a text to search, the number of a plan. A
+package is one that a registry or Homebrew has: the file of a formula, which can have anything
+downloaded, is refused.
 
 ```json
 {"plan": {"install": {"name": "jq", "source": "homebrew", "kind": "package"}}}
@@ -156,19 +158,27 @@ command to run: a package, what is wanted of it, a text to search, the number of
   `/dev/null` in the place of the standard input and output: whatever the engine writes, or a
   program it runs, a build, `git` or the manager of the services, cannot be taken for a message,
   and none of them can read what is asked. Warnings are messages, the logs go to
-  `logs/ferro.log`, and the standard error has only what FERRO dies of. It also leaves the
-  terminal the interface was started from: nothing can ask a question there, and Ctrl+C there
-  is for the interface.
+  `logs/ferro.log`, and the standard error has only what FERRO dies of. Pipes that do not wait
+  (`O_NONBLOCK`), as some programs make them, are made to; one that fails, which is not its end,
+  is left as one that is closed, with the reason on the standard error and exit code 1.
+- *It leaves the terminal* the interface was started from (`setsid`): nothing can ask a question
+  there, and Ctrl+C there is for the interface. The system refuses that to the leader of a group
+  of processes, which then stays, terminal included: **an interface does not start it as
+  one** (`process_group(0)`, or a shell with job control).
 - *Text of others is only text.* What a terminal would obey, or that turns a text around, is
   taken out of every message.
 - *Closing the standard input ends it*, as dropping a session does: the package in hand is
-  finished, the lock is given back, the last messages are told, and it leaves.
+  finished, the lock is given back, the last messages are told, and it leaves. The lists, the
+  searches and the plans that were not answered yet are not any more, or only as stopped: an
+  interface that wants an answer waits for it before it closes.
 - *It never waits for whoever reads.* An interface that hangs, or sleeps, does not hold an
   installation in the middle nor the lock: the work goes on to its end, and what was not read
-  is kept. There, a list, a result or a number of bytes takes the place of the one before, so that this
-  stays small. When the interface closes that pipe, or leaves 10,000 messages unread, nobody
+  is kept. There, a list, a result or a number of bytes takes the place of the one before, so
+  that this stays small. When the interface closes that pipe, or leaves 10,000 messages unread, nobody
   is there any more: FERRO finishes the package in hand and leaves. The last messages wait
-  five seconds for whoever reads.
+  five seconds for whoever reads. A closed pipe is only seen by writing in it: with nothing to
+  tell, it stays until its next message, or until its standard input is closed. An interface
+  closes that one to end it.
 - *Killed*, it leaves what any `ferro` that is killed does, and the next change puts it right.
 - *An installation that cannot be opened* (settings that cannot be read, a newer database) is
   told in the answer to what needed it, and looked at again the next time.
