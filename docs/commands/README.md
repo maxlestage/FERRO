@@ -730,16 +730,30 @@ environment what it says, exactly like `ferro bundle sync --prune` (registries a
 packages installed at their versions or removed, pins set, the same formula or
 nothing), then starts its services again, and says so when it was taken on another
 machine. A snapshot is a bundle with these extras: `ferro bundle import` reads it
-too. `create` never replaces a snapshot; `ferro clean` removes those beyond
+too, but for what it says of Homebrew's packages. `create` never replaces a snapshot;
+`ferro clean` removes those beyond
 `snapshots.keep` (10 by default), after asking.
+
+The packages and applications of Homebrew that FERRO takes care of are in it too: their
+version, whether they were asked for, linked, pinned, and their services that were running.
+`restore` shows what changes for them, and asks (`--yes` accepts); those that cannot be put
+back at their version are said first, stay as they are, and the command ends as a failure.
+Those installed since are removed, as FERRO's own are.
+[How long, and what cannot come back](../homebrew/README.md#coming-back).
+
+A snapshot of FERRO 0.58 or before says nothing of them: they stay. Those versions read a
+snapshot saved by this one, and restore their own packages from it without a word of Homebrew's;
+what `export` writes, they refuse. Used on the same FERRO home, they also remove what is kept to
+put a version back, as soon as it is not installed.
 
 ## `ferro cleanup`
 
 Puts back in order what was interrupted, as any command that changes something does,
 removes what is left of it (staging directories, unfinished downloads), and removes the
 cached artifacts nothing needs: neither an installed package, those of Homebrew included,
-nor `ferro rollback` of one of the last 20 operations (the version an installation
-replaced, a removed package). The cache is the same for the default environment and every
+nor `ferro rollback` of one of the last 20 operations, or of the last command that changed
+packages of Homebrew (the version an installation replaced, a removed package). The cache is the
+same for the default environment and every
 isolated profile: what any of them needs stays, and all of it does while the database of
 one cannot be read. `--all` also removes the cached artifacts of installed
 packages (they are downloaded again if needed, as long as they are still published).
@@ -1587,7 +1601,8 @@ project, versioned with it. The profile used last is marked in `ferro profile li
 ## `ferro history`
 
 The last operations, most recent first (`--limit <n>`, 20 by default): number,
-date, installation or removal, package, version (and the version it replaced), and
+date, installation or removal (`brew-…` for the packages of Homebrew), package, version (and
+the version it replaced), and
 how it ended: `done`, `failed` with the reason, or `interrupted`. Rollbacks say which
 operation they undid, and undone operations which rollback undid them.
 
@@ -1621,9 +1636,18 @@ first), when the package is pinned at another version, when another package need
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
 
+For the packages and applications of [Homebrew](../homebrew/README.md#coming-back), the whole last
+command is undone, dependencies included, with or without `--all`: one of its packages alone would
+often not go with the others. What changes is shown and asked for (`--yes` accepts). What changed since,
+or cannot be had again, is left as it is and said, and the exit code is then `1`. Without an
+argument, the last operation decides whose packages it is about; `--all` undoes both when the
+last command changed both. What they did under FERRO 0.58 or before can be undone when it replaced
+a version; for the rest, those did not write what was there before.
+
 ## `ferro audit [--deep] [package]...`
 
-Checks the installed packages named, or all of them. At installation FERRO records
+Checks the installed packages named, or all of them (for those of Homebrew, it is
+[`ferro verify --deep`](../homebrew/README.md#what-is-checked)). At installation FERRO records
 the SHA-256 of every file of a package (and the target of every link); the audit
 compares the files on disk with it, and reports what follows. With `--deep`, it also
 takes the formula of the package's registry for that version (signed, when the
@@ -2045,6 +2069,9 @@ the reports of those before it.
 
 ## `ferro quarantine <package> [--reason …]`, `inspect`, `restore`, `list`
 
+For the packages of FERRO's own registries; `ferro brew unlink` takes the commands of one of
+Homebrew off the `PATH`.
+
 ```sh
 ferro quarantine inspect tool     # a deep verification and the provenance, changing nothing
 ferro quarantine tool             # keep it from running
@@ -2065,7 +2092,8 @@ installing the package again replaces its files and ends the quarantine.
 
 ## `ferro watch [package]... [--interval 5] [--once] [--quarantine]`
 
-The installed packages kept under watch, as long as it runs (Ctrl-C stops it):
+The installed packages of FERRO's own registries kept under watch, as long as it runs (Ctrl-C
+stops it):
 
 ```
 Watching 26 packages, every 5 s (Ctrl-C stops).
@@ -2118,7 +2146,7 @@ What stands in the way, found and explained, each with what would settle it:
 | `registry` | an installed package whose name now exists in several registries |
 | `plan`, `policy` | what would stop the installation of the packages given |
 
-Without packages, the installed ones are checked; with packages, also what
+Without packages, the installed ones of FERRO's own registries are checked; with packages, also what
 installing them would meet, before anything is downloaded. Exit code 1 when there
 is a conflict.
 
