@@ -157,18 +157,16 @@ upgrade() {
     # The same catalog for both: the one of the machine can be of last week.
     brew update --quiet
     brew list --versions $past
-    brew outdated --formula --json=v2 | jq -r '.formulae[].name' | sort > "$work/all"
-    # Those of other sources, with their source in their name, FERRO names apart.
-    grep -v / "$work/all" > "$work/theirs"
-    for name in $(grep / "$work/all"); do
-        check "$name: said not to be compared" \
-            grep -q "$name" <("$ferro" brew outdated --formula 2>&1)
-    done
+    # Those of other sources have their source in their name.
+    brew outdated --formula --json=v2 | jq -r '.formulae[].name' | sort > "$work/theirs"
     "$ferro" brew outdated --formula --json=v2 2> /dev/null |
         jq -r '.formulae[].name' | sort > "$work/ours"
+    for name in $(grep / "$work/theirs"); do
+        check "$name: its newer version is seen too" grep -qx "$name" "$work/ours"
+    done
     echo "outdated: Homebrew $(wc -l < "$work/theirs"), FERRO $(wc -l < "$work/ours")"
     # A few: the image has large ones.
-    some=$(comm -12 "$work/theirs" "$work/ours" | grep -Ev 'gcc|llvm|python|openssl' | head -n 4)
+    some=$(comm -12 "$work/theirs" "$work/ours" | grep -Ev '/|gcc|llvm|python|openssl' | head -n 4)
     # Those made old above can come; most others can no longer, on Intel.
     $intel && some=$past
     # On Intel, Homebrew also counts what it no longer compiles.
