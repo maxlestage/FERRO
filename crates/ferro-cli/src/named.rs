@@ -13,9 +13,17 @@ pub fn own(ferro: &Ferro, command: &mut Command) -> Result<(), Error> {
         }
         Ok(())
     };
+    // What these do to another package than the one that is meant cannot be made good, or is not
+    // seen: they refuse a name that can be that of two.
+    let alone = |name: &mut String| -> Result<(), Error> {
+        if let Some(own) = ferro.own_alone(name)? {
+            *name = own;
+        }
+        Ok(())
+    };
     match command {
-        Command::Uninstall { packages, .. }
-        | Command::Upgrade { packages, .. }
+        Command::Uninstall { packages, .. } => several(packages, alone),
+        Command::Upgrade { packages, .. }
         | Command::Audit { packages, .. }
         | Command::Sbom { packages, .. }
         | Command::Watch { packages, .. }
@@ -31,14 +39,14 @@ pub fn own(ferro: &Ferro, command: &mut Command) -> Result<(), Error> {
         | Command::Unpin { package }
         | Command::Versions { package }
         | Command::Switch { package, .. }
-        | Command::Why { package, .. }
         | Command::Services {
             command:
                 ServicesCommand::Info { package }
                 | ServicesCommand::Start { package }
                 | ServicesCommand::Stop { package }
                 | ServicesCommand::Restart { package },
-        }
+        } => called(package),
+        Command::Why { package, .. }
         | Command::Quarantine {
             command:
                 Some(QuarantineCommand::Inspect { package } | QuarantineCommand::Restore { package }),
@@ -48,7 +56,7 @@ pub fn own(ferro: &Ferro, command: &mut Command) -> Result<(), Error> {
             command: None,
             package: Some(package),
             ..
-        } => called(package),
+        } => alone(package),
         Command::Rollback {
             package: Some(package),
             ..

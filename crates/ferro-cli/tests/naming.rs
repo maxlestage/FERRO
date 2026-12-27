@@ -246,24 +246,45 @@ fn a_package_of_a_line_is_the_one_that_has_this_name() {
 
     world.keg("python@3.14");
     world.keg("node@24");
+    let said = world.ferro("versions python@3.14", 0);
+    assert!(!said.contains("24.1.0"), "{said}");
     for command in ["why", "versions"] {
-        let said = world.ferro(&format!("{command} python@3.14"), 0);
-        assert!(!said.contains("24.1.0"), "{command}: {said}");
         let said = world.ferro(&format!("{command} python3.14"), 0);
         assert!(said.contains("24.1.0"), "{command}: {said}");
     }
+    // Where a mistake would cost something, both have to be told apart by their names.
+    let refused = |command: &str| {
+        let said = world.ferro(&format!("{command} python@3.14"), 1);
+        let both = "`python3.14`, of FERRO, or `homebrew/python@3.14`";
+        assert!(said.contains(both), "{command}: {said}");
+    };
+    let all = [
+        "why",
+        "uninstall --yes",
+        "quarantine",
+        "rollback --yes",
+        "rollback --dry-run",
+    ];
+    all.iter().for_each(|command| refused(command));
+    let said = world.ferro("why homebrew/python@3.14", 0);
+    assert!(!said.contains("24.1.0"), "{said}");
     // It is looked for at Homebrew, whose catalog is not here.
     let said = world.ferro("info python@3.14", 1);
     assert!(said.contains("the catalog of Homebrew"), "{said}");
-    world.ferro("uninstall --yes python@3.14 node@24", 0);
+    world.ferro("uninstall --yes homebrew/python@3.14 homebrew/node@24", 0);
     assert!(!theirs("python@3.14") && !theirs("node@24"));
     assert!(ours("python3.14") && ours("node24") && ours("node"));
 
-    let said = world.ferro("why python@3.14", 0);
-    assert!(said.contains("python3.14 24.1.0"), "{said}");
-    world.ferro("uninstall --yes python@3.14 node@24", 0);
+    // Gone, it is still in the history.
+    all.iter().for_each(|command| refused(command));
+    assert!(ours("python3.14"));
+    let said = world.ferro("versions python@3.14", 0);
+    assert!(said.contains("24.1.0"), "{said}");
+    let said = world.ferro("rollback --dry-run homebrew/python@3.14", 0);
+    assert!(said.contains("python@3.14 1"), "{said}");
+    world.ferro("uninstall --yes python3.14 node24", 0);
     assert!(!ours("python3.14") && !ours("node24"));
-    // One of a Homebrew that FERRO does not take care of has no name of FERRO's.
+    // One of a Homebrew that FERRO does not take care of has no name of FERRO's, and is there.
     world.keg("python@3.14");
     std::fs::create_dir_all(world.prefix().join("Library/Homebrew")).unwrap();
     let undone = world.ferro("rollback --yes python3.14", 0);
@@ -272,19 +293,60 @@ fn a_package_of_a_line_is_the_one_that_has_this_name() {
     let followed = std::fs::read_to_string(&config).unwrap();
     let api = format!("[homebrew]\napi = \"{}\"\n", world.server.url(""));
     std::fs::write(&config, api).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
-        .args(["uninstall", "--yes", "python@3.14"])
-        .env("FERRO_HOME", world.home())
-        .env("HOME", world.dir.path())
-        .env("HOMEBREW_PREFIX", world.prefix())
-        .env_remove("FERRO_HOMEBREW")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(!ours("python3.14") && theirs("python@3.14"));
+    let said = |command: &str, code: i32| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(command.split(' '))
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path())
+            .env("HOMEBREW_PREFIX", world.prefix())
+            .env_remove("FERRO_HOMEBREW")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned()
+    };
+    assert!(said("versions python@3.14", 0).contains("24.1.0"));
+    let refused = said("uninstall --yes python@3.14", 1);
+    assert!(refused.contains("`homebrew/python@3.14`"), "{refused}");
+    assert!(ours("python3.14") && theirs("python@3.14"));
     std::fs::write(&config, followed).unwrap();
 
     // One that goes from line to line is not the package of a line.
     world.ferro("uninstall --yes node@24", 1);
     assert!(ours("node"));
+}
+
+/// The name of FERRO's `node24` at Homebrew can be another one of `node` there: once that one is
+/// gone, the same command is not about FERRO's.
+#[test]
+fn the_same_words_do_not_remove_a_second_package() {
+    let world = World::new();
+    let registries = world.home().join("registries");
+    for name in ["node24", "node"] {
+        publish_tool(&world.server, &registries, "test", name, "24.1.0", &[]);
+    }
+    world.ferro("install --yes test/node24", 0);
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    for table in ["installed", "transactions"] {
+        let official = format!("UPDATE {table} SET registry = 'official'");
+        database.execute(&official, []).unwrap();
+    }
+    drop(database);
+    let ours = || world.home().join("packages/node24").exists();
+    world.keg("node");
+    world.ferro("uninstall --yes homebrew/node", 0);
+    let said = world.ferro("uninstall --yes node@24", 1);
+    assert!(
+        said.contains("`node24`, of FERRO, or `homebrew/node`"),
+        "{said}"
+    );
+    assert!(ours());
+    // Never here, and there is one package that has it.
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    let of_node = "DELETE FROM transactions WHERE package = 'node'";
+    database.execute(of_node, []).unwrap();
+    drop(database);
+    world.ferro("uninstall --yes node@24", 0);
+    assert!(!ours());
+    world.ferro("uninstall --yes node@24", 1);
 }

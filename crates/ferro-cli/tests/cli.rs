@@ -4743,10 +4743,25 @@ fn a_package_of_a_line_answers_to_its_name_at_homebrew() {
     world.publish("python", "3.14", &[]);
     world.ok(&["install", "test/python"]);
     made_official(&world);
-    world.ok(&["uninstall", "python@3.14"]);
     let left = |name: &str| world.home().join("packages").join(name).exists();
+    // The same words would be about one, then about the other.
+    for command in ["uninstall", "why", "quarantine"] {
+        let said = world.fails(&[command, "python@3.14"]);
+        assert!(
+            said.contains("`python3.14`, of FERRO, or `python`"),
+            "{said}"
+        );
+    }
+    assert!(left("python") && left("python3.14"));
+    // With the registry, it is the one that `ferro install` takes.
+    let said = world.ok(&["pin", "official/python@3.14"]);
+    assert!(said.contains("python3.14   pinned"), "{said}");
+    world.ok(&["unpin", "official/python@3.14"]);
+    let said = world.ok(&["why", "official/python@3.14"]);
+    assert!(said.contains("python3.14 3.14.1"), "{said}");
+    world.ok(&["uninstall", "python"]);
     assert!(!left("python") && left("python3.14"));
-    world.ok(&["uninstall", "python@3.14"]);
+    world.ok(&["uninstall", "official/python@3.14"]);
     assert!(!left("python3.14"));
 
     // Gone, it is still the one a rollback brings back.

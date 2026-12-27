@@ -91,7 +91,10 @@ the catalog of Homebrew; `homebrew/<name>` always means that one (see
 [the packages of Homebrew](../homebrew/README.md)). `python@3.14` is the package of that line,
 `python3.14`, when FERRO has it; the commands about what is installed (`upgrade`, `uninstall`,
 `verify`, `why`, `pin`, `rollback`…) understand it too. The package of Homebrew of this very name is
-meant first when it is installed. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
+meant first when it is installed. Four commands do not choose: `uninstall`, `rollback`, `why` and
+`quarantine` refuse `python.14`, and give both names, when Homebrew's is installed or is in the
+history, or when `python` is itself at this version. So the same command, given twice, never removes
+a second package. `official/python.14` is always `python3.14`. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
 its name: its commands are not those of `python`.
 
 | Option | Effect |
@@ -383,8 +386,9 @@ get nothing newer from Homebrew any more are [named too](#when-a-package-is-on-i
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
 `pin` holds an installed package at its version: `upgrade` leaves it alone, and
-`install --force` refuses another version. `ferro pin node@22` also checks that the
-installed version is a 22.x.y. `unpin` releases it; `pins` lists them. Uninstalling a
+`install --force` refuses another version. `ferro pin node@22` holds
+`node22`, the package of that line, when it is installed; otherwise it holds `node`, and checks that
+the installed version is a 22.x.y. `unpin` releases it; `pins` lists them. Uninstalling a
 package releases its pin.
 
 ## `ferro autoremove`
