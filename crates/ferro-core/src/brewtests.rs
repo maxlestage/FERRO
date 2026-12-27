@@ -316,6 +316,26 @@ fn a_changed_file_is_found() {
 }
 
 #[test]
+fn the_service_written_in_a_package_is_not_an_unexpected_file() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &[]);
+    world.catalog.formulas[0].service = Some(serde_json::json!({
+        "service_run_args": [["$HOMEBREW_PREFIX/opt/app/bin/app"]],
+    }));
+    let mut ferro = world.ferro();
+    // Written in the first moments of an installation: more than once, to see one.
+    for mode in [Mode::Install, Mode::Reinstall, Mode::Reinstall] {
+        install(&mut ferro, &["app"], mode).unwrap();
+        let names = ["app".to_owned()];
+        let report = ferro.brew_verify(&names, true, &mut Silent).unwrap();
+        assert!(report.intact(), "{report:?}");
+    }
+}
+
+#[test]
 fn a_file_that_is_not_the_one_signed_is_refused() {
     if !ready() {
         return;

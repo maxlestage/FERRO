@@ -50,17 +50,19 @@ impl Unfinished {
     /// To call with [`crate::pour::lock`] held, before anything is put in place.
     pub fn begin(prefix: &Prefix, tasks: Vec<Task>) -> Result<Unfinished, BrewError> {
         let path = path(prefix);
-        let since = SystemTime::now();
         let start = || {
+            let mut file = fs::File::create(&path)?;
+            // The time that files get, which is a little behind that of the clock: what is
+            // made in the first moments would pass for what was there before.
+            let since = file.metadata()?.modified()?;
             let mut line = serde_json::to_vec(&Start { since, tasks })?;
             line.push(b'\n');
-            let mut file = fs::File::create(&path)?;
             file.write_all(&line)?;
             ferro_platform::flush_file(&file)?;
-            Ok(file)
+            Ok((file, since))
         };
         match start() {
-            Ok(file) => Ok(Unfinished { path, file, since }),
+            Ok((file, since)) => Ok(Unfinished { path, file, since }),
             Err(error) => Err(failed("write", &path)(error)),
         }
     }
