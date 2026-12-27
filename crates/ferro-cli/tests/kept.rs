@@ -53,7 +53,8 @@ on="$(dirname "$0")/on"
 case "$1 $2" in
   "bootstrap "*) : > "$on" ;;
   "bootout "*) rm "$on" ;;
-  "print gui/"*/*) [ -e "$on" ] && echo "	state = running" ;;
+  "print gui/"*/*) [ -e "$on" ] || exit 113
+                   printf '\tstate = running\n\tpid = 42\n' ;;
 esac
 "#;
 
