@@ -204,13 +204,16 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Mirrors.** [A mirror](../commands/README.md#ferro-mirror) is only another place to read files from:
   nothing in it is trusted because it is there, not even its own `mirror.json`, from which nothing is
   installed. Its packages must have the SHA-256 that a catalog gives, its catalogs the signature of
-  Homebrew or of FERRO's CI, its attestations are verified again, offline, and `ferro self update`
-  asks as much of the `ferro` it has. The policies, and the records of what is installed, see the
+  Homebrew or of FERRO's CI, and `ferro self update` asks as much of the `ferro` it has. An attestation
+  that it has is used, and kept, only when it proves that this file was built in the project of this
+  package; anything else is not an answer, and the project is asked. The policies, and the records of what is installed, see the
   address where a file is published. A file of the mirror that is not the right one is not used: the
   one of its address is, or, with `download.mirror_only`, the installation stops. A catalog of the
-  mirror only serves when the published one cannot be had, is said to, with its date, and never takes the
+  mirror only serves when no address has the published one, is said to, with its date, and never takes the
   place of a newer one. Making a mirror verifies all of this too, and a file whose attestation is false
-  stays out of it. An address with a password is refused, and none is written in it.
+  stays out of it. An address with a password is refused, and none is written in it. Others may write on
+  the disk of a mirror: a link in the place of one of its directories is refused, and nothing is
+  written or removed through it.
 - **Build attestations.** Projects that build their releases in a CI publish
   attestations signed through [Sigstore](https://www.sigstore.dev): GitHub
   (`actions/attest`), npm (`--provenance`), PyPI (PEP 740). FERRO finds them on its
@@ -448,6 +451,8 @@ keys it tells is not recorded in `ferro history`.
   nothing more. That an attestation is missing from a mirror (the project had none, or could not be
   asked that day) is not proof either: with a network the project is asked, and
   `security.attestations required` refuses the package without one.
+- **The `ferro` of a mirror, on a machine that has none.** It is what checks the rest, and nobody checks it
+  there: [verify it before](../commands/README.md#ferro-mirror), on a machine you trust.
 - **The first installation.** `install.sh` checks the SHA-256 of the binary it
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.
   Once FERRO is installed, `ferro self update` verifies the signature of every next

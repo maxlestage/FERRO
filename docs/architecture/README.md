@@ -344,7 +344,8 @@ looked for there first, by that digest. What is published under an address that 
 (`homebrew.api`, those of FERRO) is asked for there, and the copy only serves when that fails: `Answer`
 says so (`mirrored`), for whoever must not take an old one for the last. Everything else (`head`, `post`, git) does
 not know mirrors, and is refused with `download.mirror_only`. A mirror that does not answer is told
-once, and left alone for the rest of the command.
+once, and left alone for five minutes, by all the downloaders of a command (`MirrorState`). What FERRO
+publishes has several addresses: they are all asked before the mirror is (`Asker`).
 
 `ferro-core` makes it (`mirror/plan.rs`, `mirror/fill.rs`). The plan of each system is the one of a
 machine that has nothing: with no database for FERRO's packages, and in the default prefix of that system
@@ -357,7 +358,8 @@ for Homebrew's. What is written goes in an order that holds at any moment:
 4. `mirror.json` again, with what is there.
 
 So a catalog never names, among the packages of the mirror, one whose file is not there. When a file
-cannot be had, what needs it is not said to be there, and nothing is removed. A file that is there is
+cannot be had, what needs it is not said to be there, and nothing is removed. A plan says why it cannot be
+sure of what is of no use (`uncertain`): nothing is removed then either. A file that is there is
 read whole again at each `update`: disks that are kept in a drawer lose some.
 
 ## The versions of a directory

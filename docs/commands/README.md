@@ -1297,9 +1297,9 @@ Homebrew and of FERRO; and FERRO itself. The name of a package is looked for as 
 | Option | |
 |---|---|
 | `--system <system>` | For this system, and not this one: `arm64_tahoe`, `sonoma`, `x86_64_linux`, `arm64_linux`…, as Homebrew calls them. Can be repeated; `update` adds it to those of the mirror |
-| `--prune` | `update` only: removes the files that nothing needs any more. Without it, it says how much they weigh. Nothing is removed when something could not be downloaded |
+| `--prune` | `update` only: removes the files that nothing needs any more, once you agreed. Without it, it says how much they weigh. [Nothing is removed](#when-something-is-no-longer-published) when they may be the last there are |
 | `--dry-run` | Says what would be downloaded, and its size, and writes nothing there |
-| `--yes` | Without asking. Without a terminal, nothing is downloaded unless it is given |
+| `--yes` | Without asking. Without a terminal, nothing is downloaded nor removed unless it is given |
 
 ```
 $ ferro mirror create /media/disk/mirror ripgrep homebrew/jq
@@ -1318,7 +1318,11 @@ counted apart.
 What cannot be in it is named, with the reason, and the rest is done: a package that does not exist
 for that system, an application whose vendor gives no digest (nothing would tell a copy from another
 file), or a file that no server gives any more. In that last case the exit code is 1, and
-`ferro mirror update` tries again. `show` names them too.
+`ferro mirror update` tries again. `show` names them too. The same goes for a build attestation that
+could not be had: its package is there, and a machine with `security.attestations required` refuses it.
+
+An application that its vendor publishes by language is there in one, that of the machine that makes
+the mirror, which FERRO names. A machine of another language does not find its own in it.
 
 **To use it**, on each machine:
 
@@ -1333,9 +1337,11 @@ ferro config set download.mirror_only true              # nothing else is asked,
   when that fails, and FERRO says so, with its date. It never takes the place of a newer one.
 - With `download.mirror_only`, FERRO asks the mirror alone. What it does not have is an error that
   gives the command to add it; what has to ask someone else (`ferro audit --vulnerabilities`, a
-  registry of git) is refused, and says why.
+  registry of git) is refused, and says why. `ferro update`, `ferro outdated` and `ferro doctor` give
+  the date of the catalog of Homebrew then: nobody else says whether there is a newer one.
+- A mirror that does not answer is waited for 15 seconds, once, when something else may be asked.
 
-Without these settings, nothing changes. A FERRO that does not know them (0.55 and before) refuses
+Without these settings, nothing changes. A FERRO that does not know them (0.56 and before) refuses
 `config.toml` once one of them is changed.
 
 **On a machine that has nothing**, FERRO is in the mirror too:
@@ -1347,11 +1353,31 @@ mkdir -p ~/.local/bin && tar xzf /media/disk/mirror/ferro/ferro-linux-x86_64.tar
 ~/.local/bin/ferro install ripgrep homebrew/jq
 ```
 
+That `ferro` is what will check everything else, and nothing checks it: whoever can write on the disk,
+or on the server, can put another one there. So make sure of it first, right before, where you have the
+means to:
+
+- on a machine that has a FERRO you trust, `ferro mirror verify /media/disk/mirror` reads it with its
+  signature, and all the rest;
+- without one, with a network and a tool that knows Sigstore, such as `gh`, that of GitHub:
+
+  ```sh
+  cd /media/disk/mirror/ferro
+  gh attestation verify ferro-linux-x86_64.tar.gz --repo maxlestage/FERRO \
+    --bundle ferro-linux-x86_64.tar.gz.sigstore.json
+  ```
+
+Both say that FERRO's CI built this file, and not that it is the last one. The `.sha256` beside it proves
+nothing: whoever changes one changes the other. With neither, you trust the disk, and those who had it
+in their hands. A FERRO that is there from before 0.57 does not know mirrors: `create` and `update` say
+so when the one published is older than yours.
+
 Do run `ferro update`: the `ferro` of the mirror has the catalog of the day it was built, which can
 name other versions than those of the mirror. A published official catalog can be taken for 45 days
 ([why](../security/README.md#what-is-not-there-yet)). After that, a new machine keeps the one of its
-`ferro`, and FERRO's own packages may be missing from the mirror, until this one is updated. The
-catalog of Homebrew has no such limit.
+`ferro`, and FERRO's own packages may be missing from the mirror. `show`, `verify` and that `ferro update`
+say so, and what to do: `ferro mirror update`, on a machine that has a network. The catalog of
+Homebrew has no such limit.
 
 What is not in a mirror: the registries you added (their packages are; add the registry on the other
 machine), the dependencies that Cargo downloads during a build, and the applications without a
@@ -1364,6 +1390,24 @@ FERRO writes a mirror at a time, where its disk has locks. Its names have no `:`
 and no link nor permission is needed: exFAT and FAT disks will do, but for files of 4 GB and more on
 FAT, which are named as missing. `mirror.json` says what was asked for and what is there: no
 address, no path, no name of a user or a machine.
+
+### When something is no longer published
+
+That is what a mirror is for: `ferro mirror update` goes on with what can still be had.
+
+- **Homebrew's catalog**, for one of its systems or for all of them: the signed one that is in the
+  mirror stays, and says what the packages are, with its date. A system whose catalog the mirror never
+  had is left without Homebrew's packages, and the others are brought up to date.
+- **FERRO and its catalog**: those of the mirror stay, once verified again.
+- **A package**: its files stay, though nothing names them any more.
+
+The exit code is 1 when a server did not answer, as it may the next time, and 0 when it answered that
+there is no longer any.
+
+`--prune` removes nothing at all as long as one of these cannot be had, or a package that the mirror
+had, of a registry that is not here any more for instance: FERRO says which. A mirror of what is
+installed no longer asks for what is not installed on the machine that updates it: this is named
+before you agree. To keep a package whatever is installed, name it.
 
 ## Versions side by side
 
@@ -2347,7 +2391,7 @@ ferro config path
 | `download.timeout_secs` | `60` | Seconds without data before a download is given up |
 | `download.retries` | `3` | How many times a failed download is tried again |
 | `download.parallel` | `4` | Packages prepared at the same time (downloaded into the cache, extracted) before installing several (1 to 16; `1`: one after the other) |
-| `download.mirror` | (empty) | [A mirror](#ferro-mirror): a directory, or an HTTPS address, without a password in it. Once it is changed, a FERRO that does not know it (0.55 and before) refuses `config.toml` |
+| `download.mirror` | (empty) | [A mirror](#ferro-mirror): a directory, or an HTTPS address, without a password in it. Once it is changed, a FERRO that does not know it (0.56 and before) refuses `config.toml` |
 | `download.mirror_only` | `false` | Ask nothing but the mirror. The same goes for an older FERRO |
 | `cache.enabled` | `true` | Keep verified artifacts to install them again without downloading |
 | `cache.max_size_mb` | `1024` | Above this size, after an installation, the artifacts nothing needs go, least recently used first; those of installed packages and of recent rollbacks stay. `0`: no limit |

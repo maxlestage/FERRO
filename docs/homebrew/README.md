@@ -230,6 +230,9 @@ checked as if they came from Homebrew, on any machine, and no key of anyone else
 applications are there too, from their vendors, when these give a digest in the catalog. Nothing newer
 ever comes from a mirror alone: it holds what there was the last time it was updated.
 
+Once Homebrew no longer publishes a catalog, for Intel Macs for instance, `ferro mirror update` keeps the
+last one that is there, says its date, and [goes on with the rest](../commands/README.md#when-something-is-no-longer-published).
+
 ## What is checked
 
 - **The catalog** is the one Homebrew signs. FERRO verifies its signature (PS512)
