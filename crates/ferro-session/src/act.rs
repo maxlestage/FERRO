@@ -69,6 +69,11 @@ impl Worker {
 
     pub(crate) fn run(mut self, asked: &Receiver<(Change, Stop)>) {
         while let Ok((change, stop)) = asked.recv() {
+            // Many can wait: none of them is worked out for nothing.
+            if stop.asked() {
+                self.pass_over(&change);
+                continue;
+            }
             match change {
                 Change::Plan(want) => match self.plan(&want, &stop) {
                     Ok(planned) if !stop.asked() => self.show(planned, false),
@@ -89,6 +94,20 @@ impl Worker {
                 },
             }
         }
+    }
+
+    /// Answers what was asked, and stopped before it began.
+    fn pass_over(&mut self, change: &Change) {
+        let agreed = match change {
+            Change::Go(number) => self.shown.take().filter(|(of, _)| of == number),
+            Change::Plan(_) | Change::Follow => None,
+        };
+        let left = agreed.map(|(_, planned)| planned.changes().cloned().collect());
+        self.tell(Tell::End(End {
+            left: left.unwrap_or_default(),
+            stopped: true,
+            ..End::default()
+        }));
     }
 
     fn tell(&self, tell: Tell) {
@@ -447,5 +466,46 @@ mod tests {
         assert_eq!(Unprivileged.run(&call).unwrap().stdout, "done\n");
         let refused = Unprivileged.run(&call.root(true)).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn what_is_stopped_before_it_begins_is_answered_without_opening_anything() {
+        let dir = ferro_testkit::TempDir::new("session-stopped");
+        let paths = Paths::at(dir.path().join("ferro"));
+        let (to, told) = std::sync::mpsc::channel();
+        let mut worker = Worker::new(paths.clone(), BrewAccess::default(), to);
+        let start = Want::Start(Id {
+            name: "app".to_owned(),
+            source: Source::Ferro,
+            kind: Kind::Package,
+        });
+        let planned = worker.plan(&start, &Stop::default()).unwrap();
+        let agreed: Vec<_> = planned.changes().cloned().collect();
+        worker.show(planned, false);
+        let stop = Stop::default();
+        stop.ask();
+        let (ask, asked) = std::sync::mpsc::channel();
+        for change in [
+            Change::Plan(start),
+            Change::Go(1),
+            Change::Go(1),
+            Change::Follow,
+        ] {
+            ask.send((change, stop.clone())).unwrap();
+        }
+        drop(ask);
+        std::fs::remove_dir_all(&paths.root).unwrap();
+        worker.run(&asked);
+        // Opened, it would be there again.
+        assert!(!paths.root.exists());
+        let end = |left| {
+            Tell::End(End {
+                left,
+                stopped: true,
+                ..End::default()
+            })
+        };
+        let told: Vec<Tell> = told.iter().skip(1).collect();
+        assert_eq!(told, [end(vec![]), end(agreed), end(vec![]), end(vec![])]);
     }
 }

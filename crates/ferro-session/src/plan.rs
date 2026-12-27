@@ -154,14 +154,17 @@ pub(crate) fn plan(ferro: &Ferro, want: &Want) -> Result<Planned, Refusal> {
     };
     match want {
         Want::Install(id) => {
+            let target = match id.source {
+                Source::Ferro => Some([of_a_registry(&id.name)?]),
+                Source::Homebrew => None,
+            };
             planned.command = format!("ferro install {}", to_install(ferro, id)?);
-            let part = match (id.source, id.kind) {
-                (Source::Ferro, _) => {
-                    let target = [Target::parse(&id.name)?];
-                    let plan = ferro.plan_install(&target, InstallOptions::default())?;
+            let part = match (&target, id.kind) {
+                (Some(target), _) => {
+                    let plan = ferro.plan_install(target, InstallOptions::default())?;
                     own(ferro, plan, &id.name, &planned.command)?
                 }
-                (Source::Homebrew, kind) => {
+                (None, kind) => {
                     followed(ferro)?;
                     for (path, why) in ferro.brew_place()?.passed_over {
                         let path = path.display();
@@ -193,8 +196,15 @@ pub(crate) fn plan(ferro: &Ferro, want: &Want) -> Result<Planned, Refusal> {
         }
         Want::UpgradeAll => upgrade_all(ferro, &mut planned)?,
         Want::Remove(id) => {
-            planned.command = format!("ferro uninstall {}", installed(ferro, id)?);
-            planned.parts.push(removal(ferro, id, &planned.command)?);
+            let (id, version, warnings) = removal(ferro, id)?;
+            planned.command = uninstall(ferro, &id)?;
+            let change = Change {
+                id: id.clone(),
+                how: How::Remove { version },
+                asked: true,
+            };
+            let part = Part::new(Act::Remove(id), vec![change], warnings);
+            planned.parts.push(part);
         }
         Want::Start(id) | Want::Stop(id) => {
             let start = matches!(want, Want::Start(_));
@@ -219,9 +229,30 @@ pub(crate) fn plan(ferro: &Ferro, want: &Want) -> Result<Planned, Refusal> {
     Ok(planned)
 }
 
+/// A package that a registry has. The file of a formula, which can have anything downloaded,
+/// is not shown as one: it is for whoever can read it first.
+fn of_a_registry(name: &str) -> Result<Target, Refusal> {
+    match Target::parse(name)? {
+        Target::File(_) => {
+            let text = format!("{name} is a file: it is installed with `ferro install`, once read");
+            Err(trouble::failed(Some(name), text).into())
+        }
+        package => Ok(package),
+    }
+}
+
+/// The name of a package of Homebrew, without its source: `jq` for `homebrew/core/jq`.
+fn bare(id: &Id) -> String {
+    let name = &id.name;
+    match id.source {
+        Source::Ferro => name.clone(),
+        Source::Homebrew => name.rsplit('/').next().unwrap_or(name).to_owned(),
+    }
+}
+
 /// What to type for this package, and not another one of this name.
 fn to_install(ferro: &Ferro, id: &Id) -> Result<String, Error> {
-    let name = &id.name;
+    let name = &bare(id);
     // Without Homebrew's catalog, it is said in full.
     let taken = ferro.brew_takes(name).unwrap_or_default();
     Ok(match (id.source, id.kind) {
@@ -240,7 +271,7 @@ fn to_install(ferro: &Ferro, id: &Id) -> Result<String, Error> {
 
 /// The same for one that is installed.
 fn installed(ferro: &Ferro, id: &Id) -> Result<String, Error> {
-    let name = &id.name;
+    let name = &bare(id);
     let tap = match (id.source, id.kind) {
         (Source::Ferro, _) => return Ok(name.clone()),
         (_, Kind::Package) => ferro.brew_installed(name)?.and_then(|p| other_tap(&p)),
@@ -537,7 +568,13 @@ fn sift(
     Ok(())
 }
 
-fn removal(ferro: &Ferro, id: &Id, command: &str) -> Result<Part, Refusal> {
+fn uninstall(ferro: &Ferro, id: &Id) -> Result<String, Error> {
+    Ok(format!("ferro uninstall {}", installed(ferro, id)?))
+}
+
+/// What is removed when `id` is: under its own name, that `id` can call otherwise, its
+/// version, and what there is to say.
+fn removal(ferro: &Ferro, id: &Id) -> Result<(Id, String, Vec<String>), Refusal> {
     let name = &id.name;
     let mut warnings = Vec::new();
     let stopped = || "its service is stopped".to_owned();
@@ -549,7 +586,8 @@ fn removal(ferro: &Ferro, id: &Id, command: &str) -> Result<Part, Refusal> {
             format!("{name} is needed by {by}: remove what needs it first"),
         )
     };
-    let version = match (id.source, id.kind) {
+    let called = |name: String| Id { name, ..id.clone() };
+    let (found, version) = match (id.source, id.kind) {
         (Source::Ferro, _) => {
             let (Some(package), kept) = ferro.versions(name)? else {
                 return Err(missing().into());
@@ -577,7 +615,7 @@ fn removal(ferro: &Ferro, id: &Id, command: &str) -> Result<Part, Refusal> {
             {
                 warnings.push(stopped());
             }
-            package.version
+            (id.clone(), package.version)
         }
         (_, Kind::Package) => match ferro.brew_removal(std::slice::from_ref(name), false) {
             Ok(packages) => {
@@ -591,7 +629,7 @@ fn removal(ferro: &Ferro, id: &Id, command: &str) -> Result<Part, Refusal> {
                     let others = package.others.join(", ");
                     warnings.push(format!("its older versions go too: {others}"));
                 }
-                package.keg.version
+                (called(package.keg.name), package.keg.version)
             }
             Err(Error::BrewNeeded { needed_by, .. }) => return Err(needed(&needed_by).into()),
             Err(error) => return Err(error.into()),
@@ -600,16 +638,14 @@ fn removal(ferro: &Ferro, id: &Id, command: &str) -> Result<Part, Refusal> {
             let cask = ferro.cask_installed(name)?.ok_or_else(missing)?;
             // What would need the administrator, or a program of its maker, is known now.
             let can = ferro.cask_can_go(name, &options());
-            can.map_err(|error| refused(error, name, command))?;
-            cask.version.unwrap_or_default()
+            let found = called(cask.token);
+            if let Err(error) = can {
+                return Err(refused(error, &found.name, &uninstall(ferro, &found)?));
+            }
+            (found, cask.version.unwrap_or_default())
         }
     };
-    let change = Change {
-        id: id.clone(),
-        how: How::Remove { version },
-        asked: true,
-    };
-    Ok(Part::new(Act::Remove(id.clone()), vec![change], warnings))
+    Ok((found, version, warnings))
 }
 
 /// Whether a change is in place.

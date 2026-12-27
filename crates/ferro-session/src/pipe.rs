@@ -31,6 +31,8 @@ enum Heard {
     /// A line that is no message, and why.
     Wrong(String),
     Over,
+    /// One of the pipes failed, which is not its end.
+    Failed(io::Error),
 }
 
 /// The two pipes of a session.
@@ -65,13 +67,14 @@ impl Pipe {
 
     /// Answers on `output` what `input` asks, until one of them is closed. The package that is
     /// being put in place is finished then, and the installation left; whatever happens to the
-    /// last messages.
+    /// last messages. A pipe that fails is not one that is closed: it is left the same way, and
+    /// the error is returned.
     pub fn serve(
         self,
         paths: &Paths,
         input: impl Read + Send + 'static,
         output: impl Write + Send + 'static,
-    ) {
+    ) -> io::Result<()> {
         let (to, told) = channel();
         let session = Session::start(paths, &to);
         let hears = self.leave();
@@ -83,9 +86,12 @@ impl Pipe {
         spawn(move || {
             // Dropped once it is over.
             let _writing = writing;
-            if write(&from, output).is_err() {
+            if let Err(error) = write(&from, output) {
                 from.drop_all();
-                leave.ask();
+                let _ = leave.0.send(match error.kind() {
+                    io::ErrorKind::BrokenPipe => Heard::Over,
+                    _ => Heard::Failed(error),
+                });
             }
         });
         let leave = self.leave;
@@ -98,17 +104,23 @@ impl Pipe {
             unread.close();
         });
 
+        let mut ended = Ok(());
         for heard in self.heard {
             match heard {
                 Heard::Ask(ask) => session.ask(ask),
                 Heard::Wrong(why) => drop(to.send(Tell::NotUnderstood(why))),
                 Heard::Over => break,
+                Heard::Failed(error) => {
+                    ended = Err(error);
+                    break;
+                }
             }
         }
         session.end();
         drop(to);
         // The installation is left: nothing is lost with whoever does not read.
         let _ = written.recv_timeout(LAST);
+        ended
     }
 }
 
@@ -132,9 +144,10 @@ fn listen(input: impl Read, to: &Sender<Heard>) {
                 }
             }
             // A line that was cut asks nothing.
-            _ => Heard::Over,
+            Ok(_) => Heard::Over,
+            Err(error) => Heard::Failed(error),
         };
-        let over = matches!(heard, Heard::Over);
+        let over = matches!(heard, Heard::Over | Heard::Failed(_));
         if to.send(heard).is_err() || over {
             return;
         }
@@ -255,8 +268,48 @@ mod tests {
             Heard::Ask(ask) => format!("{ask:?}"),
             Heard::Wrong(why) => format!("wrong: {why}"),
             Heard::Over => "over".to_owned(),
+            Heard::Failed(error) => format!("failed: {:?}", error.kind()),
         });
         heard.collect()
+    }
+
+    /// One of which nothing can be read, nor written.
+    struct Broken(io::ErrorKind);
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+    }
+
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_pipe_that_fails_does_not_pass_for_one_that_is_closed() {
+        let why = io::ErrorKind::WouldBlock;
+        let input = (&b"\"lists\"\n\"li"[..]).chain(Broken(why));
+        assert_eq!(heard(input), ["Lists", "failed: WouldBlock"]);
+
+        let dir = ferro_testkit::TempDir::new("session-broken");
+        let paths = Paths::at(dir.path());
+        let served = Pipe::default().serve(&paths, Broken(why), io::sink());
+        assert_eq!(served.unwrap_err().kind(), why);
+        // The pipe of what is asked stays open: only the answer fails.
+        let serve = |fails| {
+            let (input, mut asks) = io::pipe().unwrap();
+            asks.write_all(b"\"hello\"\n").unwrap();
+            Pipe::default().serve(&paths, input, Broken(fails))
+        };
+        assert_eq!(serve(why).unwrap_err().kind(), why);
+        serve(io::ErrorKind::BrokenPipe).unwrap();
     }
 
     #[test]

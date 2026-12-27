@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use ferro_session::messages::{
     Ask, Card, Change, End, Hello, How, Id, Kind, Lists, PROTOCOL, Reason, Source, Step, Tell,
-    Want, What,
+    Trouble, Want, What,
 };
 use ferro_testkit::{Entry, TempDir, TestServer, publish_source, publish_tool};
 use serde_json::Value;
@@ -188,6 +188,14 @@ impl Talk {
         })
     }
 
+    fn trouble(&mut self) -> Trouble {
+        self.until(|told| match told {
+            Tell::Trouble(trouble) => Some(trouble.clone()),
+            Tell::Plan { .. } | Tell::End(_) => panic!("{told:?}"),
+            _ => None,
+        })
+    }
+
     /// Agrees to it as soon as it is shown.
     fn go(&mut self, want: Want) -> Card {
         let (plan, card) = self.plan(want);
@@ -337,6 +345,76 @@ fn what_is_no_message_is_answered_and_the_session_goes_on() {
     talk.leaves();
 }
 
+/// A formula says where what it installs comes from. The file of one is not a package that a
+/// registry has, and would be shown as if it were.
+#[test]
+fn the_file_of_a_formula_is_not_installed_from_here() {
+    let world = World::new();
+    let file = world.publish("app", &[]);
+    let here = world.dir.path().join("here");
+    std::fs::create_dir(&here).unwrap();
+    for name in ["mine.toml", "app"] {
+        std::fs::rename(&file, here.join(name)).unwrap();
+        std::fs::copy(here.join(name), &file).unwrap();
+    }
+    let mut command = world.command(&["session"]);
+    command.current_dir(&here);
+    let mut talk = Talk::with(command);
+    let whole = here.join("mine.toml").display().to_string();
+    for name in [&whole, "mine.toml", "./mine.toml", "../here/mine.toml"] {
+        talk.ask(&Ask::Plan(Want::Install(own(name))));
+        let trouble = talk.trouble();
+        assert!(trouble.text.contains("is a file"), "{trouble:?}");
+        // Nowhere else is it one either.
+        for want in [Want::Upgrade, Want::Remove] {
+            talk.ask(&Ask::Plan(want(own(name))));
+            talk.trouble();
+        }
+    }
+    // The path of one is nothing in Homebrew's catalog; and a file named as a package is not
+    // taken for it.
+    let id = Id {
+        source: Source::Homebrew,
+        ..own(&whole)
+    };
+    talk.ask(&Ask::Plan(Want::Install(id)));
+    talk.trouble();
+    let (_, card) = talk.plan(Want::Install(own("app")));
+    assert_eq!(card.command, "ferro install app");
+    talk.leaves();
+    assert!(world.installed().is_empty());
+}
+
+/// Some programs give pipes that do not wait: what they ask later is read all the same, and
+/// what they do not read yet is kept.
+#[test]
+fn pipes_that_do_not_wait_are_waited_for() {
+    use rustix::fs::{OFlags, fcntl_setfl};
+    let world = World::new();
+    let (input, mut asks) = std::io::pipe().unwrap();
+    let (told, output) = std::io::pipe().unwrap();
+    fcntl_setfl(&input, OFlags::NONBLOCK).unwrap();
+    fcntl_setfl(&output, OFlags::NONBLOCK).unwrap();
+    let mut command = world.command(&["session"]);
+    let mut session = command.stdin(input).stdout(output).spawn().unwrap();
+    // The ends that it was given are its own now.
+    drop(command);
+    let mut told = BufReader::new(told);
+    let mut line = String::new();
+    asks.write_all(b"\"hello\"\n").unwrap();
+    told.read_line(&mut line).unwrap();
+    assert!(line.contains("\"hello\""), "{line}");
+    // It had nothing more to read, and now has more to say than a pipe holds.
+    let many = 5_000;
+    asks.write_all("?\n".repeat(many).as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    asks.write_all(b"\"hello\"\n").unwrap();
+    drop(asks);
+    let lines = told.lines().map(Result::unwrap).count();
+    assert_eq!(lines, many + 1);
+    assert!(session.wait().unwrap().success());
+}
+
 /// One that cannot be opened is no reason to say nothing.
 #[test]
 fn an_installation_that_cannot_be_opened_is_told_in_messages() {
@@ -421,8 +499,9 @@ fn another_ferro_is_waited_for_until_it_is_done_or_not() {
     assert_eq!(world.installed(), ["app"]);
 }
 
-/// Several packages, each needing the one before.
+/// Several packages, each needing the one before, downloaded one after the other.
 fn many(world: &World, count: usize) -> Vec<String> {
+    world.set("[download]\nparallel = 1\n");
     let all: Vec<String> = (0..count).map(|n| format!("p{n:02}")).collect();
     for (at, name) in all.iter().enumerate() {
         let needs: Vec<&str> = all[..at].last().map(String::as_str).into_iter().collect();
@@ -431,12 +510,20 @@ fn many(world: &World, count: usize) -> Vec<String> {
     all
 }
 
+/// The installation goes no further than before `package`, however long a test takes to act.
+fn hold(world: &World, package: &str) -> String {
+    let path = format!("/{package}-1.0.0.tar.gz");
+    world.server.hold_after(&path, 100);
+    path
+}
+
 #[test]
 fn left_during_an_installation_it_finishes_a_package_and_frees_the_rest() {
     let world = World::new();
-    let all = many(&world, 30);
+    let all = many(&world, 12);
+    let held = hold(&world, "p08");
     let mut talk = world.talk();
-    talk.go(Want::Install(own("p29")));
+    talk.go(Want::Install(own("p11")));
     talk.installs("p03");
     let (status, said) = talk.leave();
     assert!(status.success() && said.is_empty(), "{status}: {said}");
@@ -444,12 +531,13 @@ fn left_during_an_installation_it_finishes_a_package_and_frees_the_rest() {
     assert!(end.stopped && end.troubles.is_empty(), "{end:?}");
     // Those that were begun, and no other.
     let done = names(&end.done);
-    assert!((4..30).contains(&done.len()), "{done:?}");
+    assert!((4..9).contains(&done.len()), "{done:?}");
     assert_eq!(done, all[..done.len()]);
     assert_eq!(world.installed(), done);
     world.is_sound();
     // Nobody holds it.
-    assert!(world.ferro(&["install", "p29"]).status.success());
+    world.server.release(&held);
+    assert!(world.ferro(&["install", "p11"]).status.success());
     assert_eq!(world.installed(), all);
 }
 
@@ -457,9 +545,10 @@ fn left_during_an_installation_it_finishes_a_package_and_frees_the_rest() {
 #[test]
 fn when_what_it_tells_is_read_no_more_it_leaves() {
     let world = World::new();
-    many(&world, 30);
+    many(&world, 12);
+    let held = hold(&world, "p08");
     let (mut talk, told) = Talk::unread(world.command(&["session"]));
-    talk.ask(&Ask::Plan(Want::Install(own("p29"))));
+    talk.ask(&Ask::Plan(Want::Install(own("p11"))));
     let mut told = BufReader::new(told);
     told.read_line(&mut String::new()).unwrap();
     talk.ask(&Ask::Go { plan: 1 });
@@ -469,12 +558,15 @@ fn when_what_it_tells_is_read_no_more_it_leaves() {
         told.read_line(&mut line).unwrap();
     }
     drop(told);
+    // It may have told all it has to before that, and be waiting for what is held.
+    talk.ask(&Ask::Hello);
     let (status, said) = talk.ended();
     assert!(status.success() && said.is_empty(), "{status}: {said}");
     let installed = world.installed();
-    assert!((1..30).contains(&installed.len()), "{installed:?}");
+    assert!((1..9).contains(&installed.len()), "{installed:?}");
     world.is_sound();
-    assert!(world.ferro(&["install", "p29"]).status.success());
+    world.server.release(&held);
+    assert!(world.ferro(&["install", "p11"]).status.success());
 
     // With nothing going on, the first message that nobody can read is enough.
     let (mut talk, told) = Talk::unread(world.command(&["session"]));
@@ -528,8 +620,9 @@ fn killed_at_any_moment_it_leaves_what_the_next_one_puts_right() {
     let mut pauses = [0, 1, 3, 7, 13, 21].into_iter();
     loop {
         let mut talk = world.talk();
-        let card = talk.go(Want::Install(own("p23")));
+        let (plan, card) = talk.plan(Want::Install(own("p23")));
         let Some(pause) = pauses.next() else {
+            talk.ask(&Ask::Go { plan });
             let end = talk.end();
             assert!(end.troubles.is_empty() && end.left.is_empty(), "{end:?}");
             talk.leaves();
@@ -538,10 +631,14 @@ fn killed_at_any_moment_it_leaves_what_the_next_one_puts_right() {
         let first = card.changes.first().unwrap();
         assert!(matches!(first.how, How::Install { .. }), "{first:?}");
         let name = first.id.name.clone();
+        // Killed late, it has not done all of it.
+        let held = hold(&world, &card.changes[3].id.name);
+        talk.ask(&Ask::Go { plan });
         talk.installs(&name);
         std::thread::sleep(Duration::from_millis(pause));
         talk.child.kill().unwrap();
         assert_eq!(talk.child.wait().unwrap().signal(), Some(9));
+        world.server.release(&held);
     }
     assert_eq!(world.installed(), all);
     world.is_sound();
@@ -654,10 +751,7 @@ fn only_messages_are_written_and_nothing_else_reads_what_is_asked() {
         } else {
             // What it runs is to be read first: it is not built from here.
             talk.ask(&Ask::Plan(Want::Install(own("built"))));
-            let trouble = talk.until(|told| match told {
-                Tell::Trouble(trouble) => Some(trouble.clone()),
-                _ => None,
-            });
+            let trouble = talk.trouble();
             assert_eq!(trouble.reason, Reason::Build);
             assert_eq!(trouble.commands, ["ferro install built"]);
         }
@@ -704,7 +798,7 @@ fn a_session_and_the_rest() {
     };
     assert_eq!(built.unwrap()[0].name, "built");
     noise();
-    served.join().unwrap();
+    served.join().unwrap().unwrap();
 }
 
 /// What an engine warns of travels as a message, and so does the text of others: without what

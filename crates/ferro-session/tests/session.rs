@@ -779,6 +779,37 @@ fn the_packages_of_homebrew_are_beside_the_others() {
     assert_eq!(told(&end.done), ["no app 1.0"]);
 }
 
+/// The catalog and the command line have several names for one of them; what is told has the
+/// one that is there.
+#[test]
+fn a_removal_is_told_under_the_name_of_what_is_there() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("jq", "1.7", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("jq")));
+    for want in [Want::Install, Want::Upgrade, Want::Remove] {
+        let (_, card) = talk.plan(want(theirs("homebrew/core/jq")));
+        let (_, bare) = talk.plan(want(theirs("jq")));
+        assert_eq!(card.command, bare.command);
+    }
+
+    // Stopped before it began, it is not said to be gone.
+    let other = world.busy();
+    let (plan, _) = talk.plan(Want::Remove(theirs("homebrew/core/jq")));
+    talk.session.ask(Ask::Go { plan });
+    talk.until(|told| matches!(told, Tell::Waiting).then_some(()));
+    talk.session.ask(Ask::Stop);
+    let end = talk.end();
+    assert!(end.stopped && end.done.is_empty(), "{end:?}");
+    assert_eq!(told(&end.left), ["no jq 1.7"]);
+    drop(other);
+    let end = talk.done(Want::Remove(theirs("homebrew/core/jq")));
+    assert_eq!(told(&end.done), ["no jq 1.7"]);
+    assert_eq!(names(&talk.lists().installed), ["slow"]);
+}
+
 #[test]
 fn what_another_tap_has_is_not_taken_for_its_namesake() {
     let Some(mut world) = World::homebrew() else {

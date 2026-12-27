@@ -750,7 +750,6 @@ const COMMANDS: &[(&str, Asks)] = &[
         Asked(&[
             r#"{"install": {"name": "new", "source": "ferro", "kind": "package"}}"#,
             r#"{"install": {"name": "built", "source": "ferro", "kind": "package"}}"#,
-            r#"{"install": {"name": "DIR/file.toml", "source": "ferro", "kind": "package"}}"#,
             r#"{"install": {"name": "brewed", "source": "homebrew", "kind": "package"}}"#,
             r#"{"install": {"name": "font-test", "source": "homebrew", "kind": "application"}}"#,
             r#"{"upgrade": {"name": "old", "source": "ferro", "kind": "package"}}"#,
@@ -1058,6 +1057,14 @@ fn every_command_that_installs_or_starts_something_asks_the_policy() {
     for name in &known {
         assert!(all.iter().any(|n| n == name), "`{name}` does not exist");
     }
+
+    // Without any policy either, a session installs no file: there is nothing to ask one about.
+    let file = format!("{}/file.toml", world.dir.path().display());
+    let want = json!({ "install": { "name": file, "source": "ferro", "kind": "package" } });
+    let before = world.state();
+    let (did, said) = world.whole_session(&want.to_string());
+    assert!(!did && said.contains("is a file"), "{said}");
+    assert_eq!(world.state(), before);
 
     let refusing = "[packages]\ndeny = [\"*\"]\n[registries]\ndeny = [\"other\"]\n\
                     [services]\nallow = false\n";
