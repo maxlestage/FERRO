@@ -70,6 +70,8 @@ pub struct Audit {
     pub missing: Vec<String>,
     /// Files that were not installed by FERRO.
     pub added: Vec<String>,
+    /// How many files Python compiled for itself: they are not compared.
+    pub compiled: usize,
     /// What else deserves attention, worst first.
     pub notes: Vec<String>,
     /// Whether it, or a version kept beside it, was withdrawn as dangerous.
@@ -216,7 +218,9 @@ impl Ferro {
         } else {
             BTreeMap::new()
         };
-        for file in &reference {
+        let known = names(&reference);
+        let is_compiled = |path: &str| ferro_installer::is_compiled(path, |p| known.contains(p));
+        for file in reference.iter().filter(|file| !is_compiled(&file.path)) {
             match present.get(&file.path) {
                 None => audit.missing.push(file.path.clone()),
                 Some(digest) if *digest != file.digest => audit.changed.push(file.path.clone()),
@@ -259,6 +263,7 @@ impl Ferro {
             changed: Vec::new(),
             missing: Vec::new(),
             added: Vec::new(),
+            compiled: 0,
             notes: Vec::new(),
             dangerous: false,
         };
@@ -297,7 +302,18 @@ impl Ferro {
             } else {
                 BTreeMap::new()
             };
-            for file in &recorded {
+            let known = names(&recorded);
+            let is_compiled =
+                |path: &str| ferro_installer::is_compiled(path, |p| known.contains(p));
+            let as_installed = |path: &String, digest: &String| {
+                let mut same = recorded.iter().filter(|file| file.path == *path);
+                same.any(|file| file.digest == *digest)
+            };
+            let compiled = present.iter().filter(|(path, _)| is_compiled(path));
+            audit.compiled = compiled
+                .filter(|(path, digest)| !as_installed(path, digest))
+                .count();
+            for file in recorded.iter().filter(|file| !is_compiled(&file.path)) {
                 match present.get(&file.path) {
                     None => audit.missing.push(file.path.clone()),
                     Some(digest) if *digest != file.digest => audit.changed.push(file.path.clone()),
@@ -305,6 +321,12 @@ impl Ferro {
                 }
             }
             audit.added = unknown(&present, &recorded);
+            if audit.compiled > 0 {
+                audit.notes.push(format!(
+                    "Python compiled {} of its modules for itself (`__pycache__`): these files are not compared",
+                    audit.compiled
+                ));
+            }
             if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
                 audit.status = Status::Failure;
                 let remedy = match &withdrawn {
@@ -521,11 +543,17 @@ enum Offer {
     Not { problem: String, remedy: String },
 }
 
+fn names(files: &[InstalledFile]) -> HashSet<&str> {
+    files.iter().map(|file| file.path.as_str()).collect()
+}
+
 /// The files present that are not in the list.
 fn unknown(present: &BTreeMap<String, String>, known: &[InstalledFile]) -> Vec<String> {
-    let known: HashSet<&str> = known.iter().map(|file| file.path.as_str()).collect();
+    let known = names(known);
     let added = present.iter().filter(|(path, digest)| {
-        !known.contains(path.as_str()) && !ferro_installer::is_mark(path, digest)
+        !known.contains(path.as_str())
+            && !ferro_installer::is_mark(path, digest)
+            && !ferro_installer::is_compiled(path, |p| known.contains(p))
     });
     added.map(|(path, _)| path.clone()).collect()
 }

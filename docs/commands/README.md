@@ -1505,6 +1505,7 @@ compares); one whose registry no longer has its version is compared with the for
 | Installed from an unsigned registry while `security.require_signatures` is on | warning |
 | Installed from a formula file | warning: nobody vouches for it but you |
 | Built from source | noted |
+| What Python compiled of a module of the package, in `__pycache__` | noted, with how many: Python writes these files again when it likes, so they are not compared |
 
 Each line shows the provenance of the package: `community (signed by ed25519:…),
 precompiled, from its repository` (or `from crates.io`, or `from go.dev, not its
@@ -1706,7 +1707,7 @@ The proof of what is installed and of its state, for every package or those name
 | Checked | Without `--deep` | With `--deep` |
 |---|---|---|
 | Every file | against the SHA-256 recorded at installation | also against the artifact of its registry, verified again (from the cache, or downloaded), so a change hidden in FERRO's database is found |
-| Files missing, files not installed by FERRO | ✓ | ✓ |
+| Files missing, files not installed by FERRO (but what Python compiles for itself in `__pycache__`, which is noted) | ✓ | ✓ |
 | Its commands on the `PATH` lead into it | ✓ | ✓ |
 | Its dependencies are installed | ✓ | ✓ |
 | Its registry still trusted with the keys it was signed with, its policy | ✓ | ✓ |

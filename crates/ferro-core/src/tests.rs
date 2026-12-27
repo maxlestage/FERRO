@@ -4534,6 +4534,49 @@ fn watch_reports_changes_as_they_happen() {
     assert_eq!(kinds, [("tool", "removed"), ("other", "installed")]);
 }
 
+#[test]
+fn what_python_compiles_in_a_package_is_not_a_change_of_it() {
+    let world = World::new();
+    let archive = ferro_testkit::tar_gz(&[
+        ferro_testkit::Entry::bin("bin/snake", "#!/bin/sh\n"),
+        ferro_testkit::Entry::file("lib/os.py", "import sys\n"),
+        ferro_testkit::Entry::file("lib/__pycache__/os.cpython-315.pyc", "of the vendor"),
+    ]);
+    let digest = ferro_testkit::sha256(&archive);
+    let url = world.server.serve("/snake.tar.gz", archive);
+    let formula = ferro_testkit::tool_formula("snake", "1.0.0", &url, &digest, &[])
+        .replace("strip_components = 1\n", "");
+    let place = world.paths().registries().join("test/formulas/snake");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("snake.toml"), formula).unwrap();
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["snake"], InstallOptions::default()).unwrap();
+    let (mut watch, _) = ferro.watch_start(&[]).unwrap();
+    let audit = |ferro: &Ferro| ferro.audit(&[]).unwrap().remove(0);
+    assert_eq!(audit(&ferro).compiled, 0);
+
+    // It writes what the vendor had there again, and more.
+    let cache = world
+        .paths()
+        .package_dir("snake", "1.0.0")
+        .join("lib/__pycache__");
+    std::fs::write(cache.join("os.cpython-315.pyc"), "of Python").unwrap();
+    std::fs::write(cache.join("os.cpython-315.opt-1.pyc"), "of Python").unwrap();
+    assert!(ferro.watch_next(&mut watch).unwrap().is_empty());
+    let used = audit(&ferro);
+    assert!(!used.is_changed(), "{used:?}");
+    assert_eq!((used.status, used.compiled), (Status::Ok, 2));
+    // It is said, as nobody compared them.
+    assert!(used.notes.iter().any(|note| note.contains("not compared")));
+
+    // What is of no module of the package is not Python's work.
+    std::fs::write(cache.join("planted.cpython-315.pyc"), "x").unwrap();
+    assert_eq!(ferro.watch_next(&mut watch).unwrap().len(), 1);
+    let planted = audit(&ferro);
+    assert_eq!(planted.added, ["lib/__pycache__/planted.cpython-315.pyc"]);
+    assert_eq!(planted.status, Status::Failure);
+}
+
 // ----- ferro env --------------------------------------------------------------------
 
 #[test]

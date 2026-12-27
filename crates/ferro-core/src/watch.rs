@@ -200,7 +200,9 @@ impl Ferro {
             };
 
             // Its files: digested again only when the file system says they changed.
-            for (path, digest) in &recorded {
+            let is_compiled =
+                |path: &str| ferro_installer::is_compiled(path, |p| recorded.contains_key(p));
+            for (path, digest) in recorded.iter().filter(|(path, _)| !is_compiled(path)) {
                 let file = directory.join(path);
                 let now = stamp(&file);
                 let (before, reported) = seen.files.get(path).copied().unwrap_or((None, false));
@@ -245,7 +247,8 @@ impl Ferro {
 
             // Files that were not installed.
             for path in files_under(&directory) {
-                if !recorded.contains_key(&path) && seen.unexpected.insert(path.clone()) {
+                let unexpected = !recorded.contains_key(&path) && !is_compiled(&path);
+                if unexpected && seen.unexpected.insert(path.clone()) {
                     events.push(event(&package.name, "unexpected", path, None, None));
                 }
             }
