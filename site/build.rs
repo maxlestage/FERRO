@@ -51,7 +51,7 @@ fn main() {
     let mut out = String::from(
         "/// The official catalog, from `registry/official/formulas` at compile time.\n",
     );
-    writeln!(out, "pub const CATALOG: [Package; {}] = [", entries.len()).unwrap();
+    writeln!(out, "pub static CATALOG: [Package; {}] = [", entries.len()).unwrap();
     for entry in entries {
         out.push_str(&entry);
     }

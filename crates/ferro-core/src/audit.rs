@@ -7,8 +7,9 @@
 //! what was recorded, and the provenance with the trust given today.
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
-use ferro_model::{InstalledFile, InstalledPackage, Version, parse_version};
+use ferro_model::{Formula, InstalledFile, InstalledPackage, Version, parse_version};
 use ferro_registry::{OFFICIAL_REGISTRY, Verified};
 use serde::Serialize;
 
@@ -31,16 +32,17 @@ pub struct Provenance {
     /// The build attestation of its artifact, verified at installation: who built
     /// it, where and from which commit.
     pub attestation: Option<ferro_attest::Attestation>,
+    /// The files its formula wrote: they are from none of that.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<ferro_model::AddedText>,
 }
 
 impl Provenance {
     pub fn of(package: &InstalledPackage) -> Provenance {
         // The formula kept at installation says where the project lives.
-        let repository = package
-            .formula
-            .as_deref()
-            .and_then(|text| ferro_formula::parse(text, &package.name).ok())
-            .and_then(|formula| formula.package.repository);
+        let formula = kept_formula(package);
+        let added = formula.as_ref().map(Formula::added_texts);
+        let repository = formula.and_then(|formula| formula.package.repository);
         Provenance {
             registry: package.registry.clone(),
             signed_by: package.signed_by.clone(),
@@ -49,6 +51,7 @@ impl Provenance {
             built: package.built,
             origin: ferro_model::origin(&package.source_url, repository.as_deref()),
             repository,
+            added: added.unwrap_or_default(),
             attestation: package
                 .attestation
                 .as_deref()
@@ -70,6 +73,12 @@ pub struct Audit {
     pub missing: Vec<String>,
     /// Files that were not installed by FERRO.
     pub added: Vec<String>,
+    /// How many files of `__pycache__` are written as Python does by itself, and are not
+    /// verified.
+    pub compiled: usize,
+    /// What the changed files held, by the artifact of the registry (a deep audit).
+    #[serde(skip)]
+    pub expected: BTreeMap<String, String>,
     /// What else deserves attention, worst first.
     pub notes: Vec<String>,
     /// Whether it, or a version kept beside it, was withdrawn as dangerous.
@@ -167,13 +176,16 @@ impl Ferro {
             })
             .map(|(_, formula)| formula.clone());
         let formula = match from_registry {
-            Some(formula) => formula,
+            // The texts it adds are those of the installation: that the registry has others now
+            // was said, and is no change of what is here.
+            Some(mut formula) => {
+                if let Some(kept) = kept_formula(package) {
+                    formula.install.files = kept.install.files;
+                }
+                formula
+            }
             None => {
-                let kept = package
-                    .formula
-                    .as_deref()
-                    .and_then(|text| ferro_formula::parse(text, &package.name).ok());
-                let Some(kept) = kept else {
+                let Some(kept) = kept_formula(package) else {
                     audit.notes.push(format!(
                         "its registry no longer has {} {}, and FERRO kept no formula: compared with the database only",
                         package.name, package.version
@@ -216,14 +228,15 @@ impl Ferro {
         } else {
             BTreeMap::new()
         };
-        for file in &reference {
-            match present.get(&file.path) {
-                None => audit.missing.push(file.path.clone()),
-                Some(digest) if *digest != file.digest => audit.changed.push(file.path.clone()),
-                Some(_) => {}
-            }
+        let found = Found::of(&directory, &present, &reference);
+        for path in &found.changed {
+            let file = reference.iter().find(|file| file.path == *path);
+            let digest = file.map(|file| (path.clone(), file.digest.clone()));
+            audit.expected.extend(digest);
         }
-        audit.added.extend(unknown(&present, &reference));
+        audit.changed.extend(found.changed);
+        audit.missing.extend(found.missing);
+        audit.added.extend(found.added);
         // Some were found by the comparison with the database already.
         for list in [&mut audit.changed, &mut audit.missing, &mut audit.added] {
             list.sort();
@@ -259,6 +272,8 @@ impl Ferro {
             changed: Vec::new(),
             missing: Vec::new(),
             added: Vec::new(),
+            compiled: 0,
+            expected: BTreeMap::new(),
             notes: Vec::new(),
             dangerous: false,
         };
@@ -297,14 +312,22 @@ impl Ferro {
             } else {
                 BTreeMap::new()
             };
-            for file in &recorded {
-                match present.get(&file.path) {
-                    None => audit.missing.push(file.path.clone()),
-                    Some(digest) if *digest != file.digest => audit.changed.push(file.path.clone()),
-                    Some(_) => {}
-                }
+            let found = Found::of(&directory, &present, &recorded);
+            (audit.changed, audit.missing) = (found.changed, found.missing);
+            (audit.added, audit.compiled) = (found.added, found.compiled);
+            if audit.compiled > 0 {
+                let remedy = match (&withdrawn, self.put_back(package)) {
+                    (None, Ok(what)) => format!("; `ferro install --force {what}` removes them"),
+                    _ => String::new(),
+                };
+                audit.notes.push(format!(
+                    "{} in `__pycache__`, not verified: Python writes them, and runs them in place of the modules{remedy}",
+                    match audit.compiled {
+                        1 => "1 file".to_owned(),
+                        some => format!("{some} files"),
+                    }
+                ));
             }
-            audit.added = unknown(&present, &recorded);
             if !(audit.changed.is_empty() && audit.missing.is_empty() && audit.added.is_empty()) {
                 audit.status = Status::Failure;
                 let remedy = match &withdrawn {
@@ -323,6 +346,22 @@ impl Ferro {
 
         // The provenance, against the trust given today.
         let registry = package.registry.as_str();
+        // What its formula wrote, against what the registry's writes now.
+        if withdrawn.is_none()
+            && let Some(paths) = self.other_texts(package)
+        {
+            let remedy = match self.put_back(package) {
+                Ok(what) => format!("`ferro install --force {what}` puts them in place"),
+                Err(why) => why,
+            };
+            warn(
+                &mut audit,
+                format!(
+                    "its registry `{registry}` has other texts than those installed ({}), for the same version: {remedy}",
+                    paths.join(", ")
+                ),
+            );
+        }
         if let Some(withdrawn) = &withdrawn {
             if withdrawn.withdrawal.severity == WithdrawalSeverity::Dangerous {
                 audit.status = Status::Failure;
@@ -427,6 +466,24 @@ impl Ferro {
         Ok(audit)
     }
 
+    /// The files that the formula of its registry writes otherwise than the one a package was
+    /// installed with, or that only one of them writes. `None`: it has not this version, or
+    /// they are the same.
+    fn other_texts(&self, package: &InstalledPackage) -> Option<Vec<String>> {
+        let kept = kept_formula(package)?.install.files;
+        let mut formulas = self.registries.formulas();
+        let (_, now) = formulas.find(|(registry, formula)| {
+            *registry == package.registry
+                && formula.package.name == package.name
+                && formula.package.version == package.version
+        })?;
+        let now = &now.install.files;
+        let paths = kept.iter().filter(|file| !now.contains(file));
+        let paths = paths.chain(now.iter().filter(|file| !kept.contains(file)));
+        let paths: std::collections::BTreeSet<String> = paths.map(|f| f.path.clone()).collect();
+        (!paths.is_empty()).then(|| paths.into_iter().collect())
+    }
+
     /// The registry `name`, when it is signed and verified.
     pub(crate) fn verified(&self, name: &str) -> Option<&Verified> {
         let mut registries = self.registries.verified().iter();
@@ -521,13 +578,51 @@ enum Offer {
     Not { problem: String, remedy: String },
 }
 
-/// The files present that are not in the list.
-fn unknown(present: &BTreeMap<String, String>, known: &[InstalledFile]) -> Vec<String> {
-    let known: HashSet<&str> = known.iter().map(|file| file.path.as_str()).collect();
-    let added = present.iter().filter(|(path, digest)| {
-        !known.contains(path.as_str()) && !ferro_installer::is_mark(path, digest)
-    });
-    added.map(|(path, _)| path.clone()).collect()
+fn names(files: &[InstalledFile]) -> HashSet<&str> {
+    files.iter().map(|file| file.path.as_str()).collect()
+}
+
+/// The formula kept with a package when it was installed.
+fn kept_formula(package: &InstalledPackage) -> Option<Formula> {
+    ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()
+}
+
+/// The files of a package, compared with a list of them.
+#[derive(Default)]
+struct Found {
+    changed: Vec<String>,
+    missing: Vec<String>,
+    added: Vec<String>,
+    /// What is as Python writes it by itself, and is not as installed.
+    compiled: usize,
+}
+
+impl Found {
+    fn of(root: &Path, present: &BTreeMap<String, String>, known: &[InstalledFile]) -> Found {
+        let mut found = Found::default();
+        let paths = names(known);
+        let compiled = |path: &str| {
+            ferro_installer::compiled_by_python(root, path, |module| paths.contains(module))
+        };
+        for file in known {
+            match present.get(&file.path) {
+                None => found.missing.push(file.path.clone()),
+                Some(digest) if *digest == file.digest => {}
+                Some(_) if compiled(&file.path) => found.compiled += 1,
+                Some(_) => found.changed.push(file.path.clone()),
+            }
+        }
+        for (path, digest) in present {
+            if paths.contains(path.as_str()) || ferro_installer::is_mark(path, digest) {
+                continue;
+            }
+            match compiled(path) {
+                true => found.compiled += 1,
+                false => found.added.push(path.clone()),
+            }
+        }
+        found
+    }
 }
 
 /// Whether the keys a package was signed with (`ed25519:…, ed25519:…`, or

@@ -138,7 +138,7 @@ pub use services::ServiceInfo;
 pub use snapshot::{Restored, SnapshotInfo, snapshot_json};
 pub use takeover::{BrewService, BrewStatus, BrewWhy, ServiceAction, Setup};
 pub use taps::{
-    SignatureStatus, TapInfo, TapProjects, TapUpdate, cosign_delegation, cosign_registry,
+    SignatureStatus, TapAdds, TapInfo, TapProjects, TapUpdate, cosign_delegation, cosign_registry,
     cosign_rotation, delegate_registry, generate_key, public_key, rotate_registry, sign_delegation,
     sign_registry,
 };
@@ -501,7 +501,8 @@ impl Ferro {
     fn resolve(&self, target: &Target) -> Result<(Formula, String), Error> {
         match target {
             Target::Package(spec) => {
-                let found = self.find(spec)?;
+                let line = self.registries.line_of(spec);
+                let found = self.find(line.as_ref().unwrap_or(spec))?;
                 Ok((found.formula, found.registry))
             }
             Target::File(path) => Ok((ferro_formula::load(path)?, "file".to_owned())),

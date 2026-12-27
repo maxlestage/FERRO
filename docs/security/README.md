@@ -29,9 +29,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   macOS, what the limits below say), an empty home to write in, thrown away, an environment with
   nothing of yours, 60 seconds. `build.sandbox = "off"` does not change it. Where FERRO cannot
   isolate, nothing runs, unless you add `--allow-no-isolation`; a program that detaches
-  itself can then outlive its time. `verify --run` runs nothing of a package whose files
-  changed, nor of one that was [withdrawn](#withdrawn-versions) as dangerous or that needs
-  such a one.
+  itself can then outlive its time. What Python compiled beside the modules of a package is not
+  used there: they are compiled again from their verified sources. `verify --run` runs nothing of
+  a package whose files changed, nor of one that was [withdrawn](#withdrawn-versions) as
+  dangerous or that needs such a one.
 - **FERRO itself, signed.** Every binary of FERRO is signed by its CI: a build
   attestation (SLSA provenance) made with Sigstore, published next to it as
   `<archive>.sigstore.json` with its SHA-256 and its manifest. `ferro self update`
@@ -200,7 +201,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   package registry the project publishes to, or from elsewhere (`formula check`,
   `info`, `audit`), and a registry can be made to refuse the last kind (`ferro tap
   policy --provenance declared`). This compares addresses: it says where an artifact
-  is downloaded from; build attestations, below, say how it was built.
+  is downloaded from; build attestations, below, say how it was built. A text that a formula
+  [adds itself](../formulas/README.md#installfile) comes from no repository: it is shown, with its
+  path, wherever the package is, and `declared` refuses the formulas that have one.
 - **Mirrors.** [A mirror](../commands/README.md#ferro-mirror) is only another place to read files from:
   nothing in it is trusted because it is there, not even its own `mirror.json`, from which nothing is
   installed. Its packages must have the SHA-256 that a catalog gives, its catalogs the signature of
@@ -383,6 +386,12 @@ keys it tells is not recorded in `ferro history`.
   agree. A number of maintainers who must, a published history of what each one changed and
   copies of the catalog on other servers wait for a second maintainer. Any other registry can
   already ask for several keys (`--threshold`).
+- **What Python compiles in its packages.** Python writes, in the `__pycache__` beside its
+  modules, a compiled copy that it then runs in place of the module. `ferro verify`, `audit` and
+  `watch` accept such a file when it is as Python writes it by itself, for the module that is
+  beside it: the same size and the same time in its first bytes. What it holds is **not
+  verified**: a program that runs as you can write one that says otherwise than the module. The
+  first two say how many there are, and `ferro install --force <package>` removes them.
 - **Authenticity, beyond signed registries.** The official formulas are embedded in
   the `ferro` binary, or in a catalog signed as the binary is, so they are as trustworthy
   as the binary. Registries added

@@ -95,6 +95,9 @@ pub struct FormulaCheck {
     pub platforms: Vec<Given>,
     pub repository: Option<String>,
     pub provenance: Vec<ArtifactOrigin>,
+    /// The files it writes itself in its package.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub adds: Vec<ferro_model::AddedText>,
     /// The registry it was compared with has the same: it was not looked at further.
     pub unchanged: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1113,6 +1116,7 @@ fn read(item: &mut Item, known: Option<&Known>, strict: bool) {
     item.check.name = Some(package.name.clone());
     item.check.version = Some(package.version.clone());
     item.check.repository = package.repository.clone();
+    item.check.adds = formula.added_texts();
     item.check.platforms = platforms
         .map(|(platform, how)| Given { platform, how })
         .collect();

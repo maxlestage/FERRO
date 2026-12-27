@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use ferro_model::{InstalledPackage, PackageName, PackageSpec, parse_version};
 use ferro_project::Want;
 
+use crate::plan::Asking;
 use crate::{Error, Ferro, InstallOptions, Plan, Target};
 
 /// How the version of a package a directory asks for gets there.
@@ -64,7 +65,11 @@ impl Ferro {
             },
         };
         if active.is_none() {
-            let plan = self.plan_install(&[Target::Package(spec)], InstallOptions::default())?;
+            // A version of this package, whose commands are those the directory runs:
+            // `python3.14`, the package of a line, has no `python3`.
+            self.policy_usable()?;
+            let options = InstallOptions::default();
+            let plan = self.install_plan(&[Target::Package(spec)], options, Asking::REALLY)?;
             return Ok(Provision::Install(plan));
         }
         // The exact version the registries give for what was asked.

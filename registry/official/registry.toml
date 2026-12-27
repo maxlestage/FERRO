@@ -12,8 +12,10 @@ rules = "strict"
 # The packages whose vendor publishes on a host of its own, and that host.
 [hosts]
 docker = "download.docker.com"
+dotnet = "builds.dotnet.microsoft.com"
 go = "go.dev"
 helm = "get.helm.sh"
 kubectl = "dl.k8s.io"
 node = "nodejs.org"
+rustup = "static.rust-lang.org"
 rythme = "pub-557c67d3ac8344c8a14acaf22f106562.r2.dev"

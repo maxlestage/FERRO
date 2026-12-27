@@ -40,13 +40,13 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.57.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.58.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
 > los proyectos las publican, y audita lo que instaló. También instala los paquetes de
 > Homebrew y puede [tomar el relevo](docs/homebrew/README.md) de un Homebrew ya presente. Toda la especificación
-> está realizada; su catálogo oficial tiene 124 paquetes, mantenidos al día por la CI, y prepara varios paquetes a la vez
+> está realizada; su catálogo oficial tiene 132 paquetes, mantenidos al día por la CI, y prepara varios paquetes a la vez
 > ([medido](docs/development/README.md#measurements); ver la
 > [hoja de ruta](docs/development/README.md#roadmap-from-015)).
 

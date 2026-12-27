@@ -83,6 +83,9 @@ pub fn run_isolated(isolation: Option<&Isolation>, what: &Contained<'_>) -> io::
     command.envs(variables.filter(|(name, _)| same.contains(name)));
     command.env("PATH", joined(what.path)?);
     command.env("HOME", &home).env("TMPDIR", &temporary);
+    // Python keeps what it compiled there, and runs none of what is kept in the packages:
+    // nobody verified it.
+    command.env("PYTHONPYCACHEPREFIX", home.join(".pycache"));
 
     let started = Instant::now();
     let mut child = command.spawn()?;
@@ -244,6 +247,9 @@ mod tests {
                 "{ended:?}"
             );
             assert!(!ended.output.contains("CARGO"), "{}", ended.output);
+            // No Python runs what is kept compiled in the packages.
+            let kept = format!("\nPYTHONPYCACHEPREFIX={home}/.pycache\n");
+            assert!(ended.output.contains(&kept), "{}", ended.output);
         }
     }
 

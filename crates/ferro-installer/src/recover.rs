@@ -5,13 +5,14 @@
 //! which versions are installed, and changes in one step; the files and the links of
 //! the package are made to be what it says, the old state or the new one.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferro_config::Paths;
 use ferro_db::Database;
 use ferro_formula::command_name;
-use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus};
+use ferro_model::{InstalledFile, InstalledPackage, TransactionRecord, TransactionStatus};
 
 use crate::{InstallError, io_error};
 
@@ -58,6 +59,50 @@ pub fn is_mark(path: &str, digest: &str) -> bool {
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     let id = path.strip_prefix(MARK).unwrap_or_default();
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && digest == EMPTY
+}
+
+/// The module of the package whose compiled form Python keeps in `path`: `os.py` for
+/// `__pycache__/os.cpython-315.pyc`. `has`: whether a file was installed with the package.
+fn module_of(path: &str, has: impl Fn(&str) -> bool) -> Option<String> {
+    let (cache, file) = path.rsplit_once('/')?;
+    let directory = match cache.rsplit_once('/') {
+        Some((directory, "__pycache__")) => format!("{directory}/"),
+        None if cache == "__pycache__" => String::new(),
+        _ => return None,
+    };
+    let module = file.strip_suffix(".pyc")?.split('.').next()?;
+    Some(format!("{directory}{module}.py")).filter(|module| has(module))
+}
+
+/// Whether `path`, in the package `root`, is as Python writes by itself what it compiled of a
+/// module of the package, once it ran it: for the source beside it as it is now. It writes it,
+/// and writes it again, when it likes, and runs it in place of the source. Its header is all
+/// that this looks at: anybody can write the same, and what follows it is not verified. But the
+/// other kinds, which Python runs without a look at the source, are never its own doing.
+/// `has`: whether a file was installed with the package.
+pub fn compiled_by_python(root: &Path, path: &str, has: impl Fn(&str) -> bool) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let Some(module) = module_of(path, has) else {
+        return false;
+    };
+    let is_file = |path: &Path| {
+        fs::symlink_metadata(path)
+            .ok()
+            .filter(|file| file.is_file())
+    };
+    let (compiled, source) = (root.join(path), is_file(&root.join(module)));
+    let (Some(_), Some(source)) = (is_file(&compiled), source) else {
+        return false;
+    };
+    // Its version, its kind (0: by the date), then the date and the size of the source, as
+    // four bytes each.
+    let mut header = [0; 16];
+    let read = fs::File::open(&compiled).and_then(|mut file| file.read_exact(&mut header));
+    let low = |number: u64| u32::try_from(number & 0xffff_ffff).unwrap_or_default();
+    let date = low(source.mtime().cast_unsigned()).to_le_bytes();
+    let size = low(source.size()).to_le_bytes();
+    read.is_ok() && header[4..] == [[0; 4], date, size].concat()
 }
 
 impl Room {
@@ -622,10 +667,17 @@ pub(crate) fn settle(
 }
 
 /// Whether a directory holds exactly what was recorded, which an old FERRO did not do.
-fn is_whole(at: &Path, package: &InstalledPackage) -> bool {
+pub(crate) fn is_whole(at: &Path, package: &InstalledPackage) -> bool {
     !package.files.is_empty()
         && at.is_dir()
-        && crate::installed_files(at).is_ok_and(|found| found == package.files)
+        && crate::installed_files(at).is_ok_and(|found| {
+            let known: HashSet<&str> = package.files.iter().map(|f| f.path.as_str()).collect();
+            // What Python may have written since, whatever it holds.
+            let lasting =
+                |file: &&InstalledFile| module_of(&file.path, |p| known.contains(p)).is_none();
+            let recorded = package.files.iter().filter(lasting);
+            found.iter().filter(lasting).eq(recorded)
+        })
 }
 
 /// The links of a package: those of the recorded versions there, no other of FERRO's.

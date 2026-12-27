@@ -1,0 +1,64 @@
+schema = 1
+
+[package]
+name = "python3.13"
+version = "3.13.18+20261215"
+description = "The Python programming language, version 3.13, with pip"
+homepage = "https://www.python.org"
+repository = "https://github.com/astral-sh/python-build-standalone"
+license = "Python-2.0"
+categories = ["python", "runtime"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# Python 3.13 and its fixes, from the builds that uv installs too: python.org publishes none
+# that can be unpacked anywhere. The number after `+` is the day of the build: the same Python
+# comes again with newer libraries (OpenSSL, SQLite). On Linux it needs the GNU C library (2.17
+# or newer). What pip compiles needs a C compiler, clang by default:
+# CC=gcc python3.13 -m pip install ...
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
+sha256 = "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
+strip_components = 1
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz"
+sha256 = "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"
+strip_components = 1
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d"
+strip_components = 1
+
+[install]
+bin = ["bin/python3.13", "bin/pip3.13", "bin/pydoc3.13", "bin/idle3.13"]
+
+# pip would write inside this package, and an upgrade would lose it (PEP 668).
+[[install.file]]
+path = "lib/python3.13/EXTERNALLY-MANAGED"
+text = """
+[externally-managed]
+Error=This Python is a package of FERRO, which replaces its files at each upgrade.
+ Make a virtual environment for what pip installs:
+ python3.13 -m venv path/to/venv
+ path/to/venv/bin/pip install <package>
+"""
+
+[test]
+commands = ["python3.13 --version", "pip3.13 --version"]

@@ -40,13 +40,13 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.57.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.58.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
 > installed. It also installs the packages of Homebrew and can
 > [take over](docs/homebrew/README.md) from a Homebrew already there. The whole specification is implemented; its
-> official catalog has 124 packages, kept up to date by the CI, and it prepares several packages at a time
+> official catalog has 132 packages, kept up to date by the CI, and it prepares several packages at a time
 > ([measured](docs/development/README.md#measurements); see the
 > [roadmap](docs/development/README.md#roadmap-from-015)).
 

@@ -377,8 +377,11 @@ pub fn projects(name: &str, addresses: &[&str]) -> Vec<Project> {
             found.push(project);
         }
     };
-    // `python@3.12` is Python.
-    let name = name.split('@').next().unwrap_or(name);
+    // `python@3.12` is Python, and so is `python3.12`.
+    let name = match name.split('@').next().unwrap_or(name) {
+        line if line.starts_with("python3.") => "python",
+        name => name,
+    };
     // The project publishes its binaries in a repository of their own.
     let addresses: Vec<&str> = match PUBLISHED_APART.iter().find(|(known, _)| *known == name) {
         Some((_, apart)) => {
@@ -675,7 +678,10 @@ const APART: &[&str] = &[
 
 /// Packages of the repository a project publishes its binaries in, about which no entry
 /// is: the table has the one of its sources.
-const PUBLISHED_APART: &[(&str, &str)] = &[("tmux", "github.com/tmux/tmux-builds")];
+const PUBLISHED_APART: &[(&str, &str)] = &[
+    ("python", "github.com/astral-sh/python-build-standalone"),
+    ("tmux", "github.com/tmux/tmux-builds"),
+];
 
 /// The packages of FERRO's own registry written in Rust whose name on crates.io is not in
 /// the table: it is not known, or the crate of that name is of somebody else (`rtk`).
@@ -684,7 +690,7 @@ const PUBLISHED_APART: &[(&str, &str)] = &[("tmux", "github.com/tmux/tmux-builds
 const IN_RUST: &[&str] = &[
     "ast-grep", "atuin", "biome", "bottom", "delta", "difftastic", "dprint", "dua-cli", "dust",
     "fd", "fnm", "git-cliff", "gitui", "herdr", "hexyl", "hyperfine", "jaq", "just", "lsd",
-    "nushell", "oha", "pastel", "procs", "rtk", "ruff", "stylua", "tailspin", "tealdeer",
+    "nushell", "oha", "pastel", "procs", "rtk", "ruff", "rustup", "stylua", "tailspin", "tealdeer",
     "television", "tokei", "tree-sitter", "typos", "typst", "watchexec", "xh", "yazi", "zellij",
     "zola", "zoxide",
 ];
@@ -976,6 +982,11 @@ mod tests {
         let python = shown("python@3.12", &["https://www.python.org/ftp/x.tgz"]);
         assert_eq!(python, ["github.com/python/cpython", "Bitnami python"]);
         assert_eq!(python, shown("python", &[]));
+        // Those of FERRO: who builds them is not the project.
+        let built = "https://github.com/astral-sh/python-build-standalone";
+        for name in ["python", "python3.12"] {
+            assert_eq!(python, shown(name, &[built]), "{name}");
+        }
         // `openjdk@8` is 1.8.0-402, where entries say 8u402.
         for name in ["openjdk", "openjdk@8", "openjdk@21"] {
             let source = "https://github.com/openjdk/jdk8u/archive/jdk8u402-ga.tar.gz";

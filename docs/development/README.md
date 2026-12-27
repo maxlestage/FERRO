@@ -318,6 +318,7 @@ starts the CI on Mondays when three weeks of them are left, if nothing else did.
 | docker-buildx | 0.39.1 | Apache-2.0 | binary / binary | binary / binary |
 | docker-compose | 5.8.1 | Apache-2.0 | binary / binary | binary / binary |
 | doctl | 2.20.0 | Apache-2.0 | binary / binary | binary / binary |
+| dotnet (`dotnet`, `dnx`) | 10.0.405 | MIT | binary / binary | binary / binary |
 | dprint | 0.67.2 | MIT | binary / binary | binary / binary |
 | dua-cli (`dua`) | 3.2.0 | MIT | binary / binary | binary / binary |
 | duf | 0.9.1 | MIT | binary / binary | binary / binary |
@@ -368,6 +369,7 @@ starts the CI on Mondays when three weeks of them are left, if nothing else did.
 | node (`node`, `npm`, `npx`) | 26.15.1 | MIT | binary / binary | binary / binary |
 | nushell (`nu`) | 0.118.0 | MIT | binary / binary | binary / binary |
 | oha | 1.17.0 | MIT | binary / binary | binary / binary |
+| openjdk (`java`, `javac`, `jar`, `jshell` and 26 others) | 25.0.5.1+2 | GPL-2.0-only WITH Classpath-exception-2.0 | binary / binary | binary / binary |
 | opentofu (`tofu`) | 1.13.13 | MPL-2.0 | binary / binary | binary / binary |
 | oras | 1.5.0 | Apache-2.0 | binary / binary | binary / binary |
 | ouch | 0.8.3 | MIT | binary / binary | binary / binary |
@@ -378,10 +380,16 @@ starts the CI on Mondays when three weeks of them are left, if nothing else did.
 | powershell (`pwsh`) | 7.7.1 | MIT | binary / binary | binary / binary |
 | procs | 0.14.12 | MIT | binary / binary | binary / binary |
 | protoc | 37.1 | BSD-3-Clause | binary / binary | binary / binary |
+| python (`python3`, `pip3`, `pydoc3`, `idle3`) | 3.15.3+20261215 | Python-2.0 | binary / binary | binary / binary |
+| python3.12 (`python3.12`, `pip3.12`, `pydoc3.12`, `idle3.12`) | 3.12.16+20261215 | Python-2.0 | binary / binary | binary / binary |
+| python3.13 (`python3.13`, `pip3.13`, `pydoc3.13`, `idle3.13`) | 3.13.18+20261215 | Python-2.0 | binary / binary | binary / binary |
+| python3.14 (`python3.14`, `pip3.14`, `pydoc3.14`, `idle3.14`) | 3.14.11+20261215 | Python-2.0 | binary / binary | binary / binary |
+| python3.15 (`python3.15`, `pip3.15`, `pydoc3.15`, `idle3.15`) | 3.15.3+20261215 | Python-2.0 | binary / binary | binary / binary |
 | rclone | 1.76.1 | MIT | binary / binary | binary / binary |
 | ripgrep (`rg`) | 16.0.0 | Unlicense OR MIT | binary / binary | binary / binary |
 | rtk | 1.4.0 | Apache-2.0 | binary / binary | binary / binary |
 | ruff | 0.17.8 | MIT | binary / binary | binary / binary |
+| rustup (`rustup`, `cargo`, `rustc` and 11 others) | 1.29.4 | MIT OR Apache-2.0 | binary / binary | binary / binary |
 | rythme | 4.0.2 | LicenseRef-Rythme | binary / binary | binary / binary |
 | sccache | 0.22.0 | Apache-2.0 | binary / binary | binary / binary |
 | sd | 1.1.0 | MIT | binary / binary | binary / binary |
@@ -439,6 +447,53 @@ MD5. On Linux, ast-grep, cmake, colima (x86_64), lima, ninja, node, powershell a
 tree-sitter are linked against the GNU C library (tree-sitter needs 2.39 or newer).
 trufflehog is left out: when it runs, it replaces its own file with a newer one, which
 no digest covers any more.
+
+The languages come from those who build them for the four platforms, each file compared with
+the digest its vendor gives, by `ferro formula bump` too:
+
+- **Python**, from [python-build-standalone](https://github.com/astral-sh/python-build-standalone),
+  the builds that uv installs: python.org has none that can be unpacked anywhere. `python` is the
+  newest version, and goes from a line to the next; `python3.12` to `python3.15` stay on theirs,
+  and all can be there together. The same version is built again with newer libraries, OpenSSL
+  among them: the day of the build is in the version (`3.15.3+20261215`), so that `ferro upgrade`
+  brings it. The virtual environment of a project is better made with the package of a line: one
+  made with `python3` has to be made again when `python` goes to the next. No package has the
+  command `python`. `python@3.13`, with an `@`, is `python3.13` too; a line that has no package
+  here is Homebrew's.
+- **openjdk**, from [Eclipse Temurin](https://adoptium.net): the newest JDK with long-term
+  support. JDK 27 is not there: Temurin has no build of it for Intel Macs, and two JDKs would
+  have the same commands. Homebrew's `openjdk` is the newest JDK of all: `homebrew/openjdk`, and
+  `openjdk@21` for an older one, still come from it. So do the names `java` and `python3`, which
+  are Homebrew's own.
+- **rustup**, which installs the toolchains, as Homebrew's does. `cargo` and `rustc` are there
+  once `rustup default stable` has been run. FERRO upgrades rustup, which would look for a newer
+  one of its own after each update and end with an error, as it is not in `~/.cargo`: run
+  `rustup set auto-self-update disable` once. A version kept beside another
+  (`rustup@1.29.3`) does not run: rustup only knows its own names. `rustup self uninstall` is not
+  the way to remove it: it deletes `~/.cargo` and `~/.rustup`, with the toolchains and the
+  programs that `cargo install` put there. `ferro uninstall rustup` leaves them.
+- **dotnet**, from Microsoft: the newest SDK with long-term support. It needs ICU on Linux, and
+  sends how it is used to Microsoft unless `DOTNET_CLI_TELEMETRY_OPTOUT=1` is set.
+  `dotnet workload install` writes inside the package: `ferro verify` then reports it as
+  modified, and an upgrade, which replaces the package, loses the workloads. Install them again
+  after it.
+
+What looks for these finds them from their command, whatever their version:
+
+```sh
+export JAVA_HOME="$(dirname "$(dirname "$(realpath ~/.ferro/bin/java)")")"
+export DOTNET_ROOT="$(dirname "$(realpath ~/.ferro/bin/dotnet)")"
+```
+
+pip does not write in the packages of Python, which an upgrade replaces: they have the
+[mark](https://peps.python.org/pep-0668/) that makes it refuse, and say how to make a virtual
+environment. Python itself writes there what it compiles, in `__pycache__`: `ferro verify`,
+`audit` and `watch` do not take that for a change, and the first two say how many of these
+files were [not verified](../security/README.md#what-is-not-there-yet).
+
+When Python ends a line, `ferro formula bump --health` says it, and the CI makes a warning of
+it: its formula is then withdrawn or removed. On Linux they need the GNU C library: 2.17, or
+2.27 for dotnet.
 
 `npm install -g` writes inside the package of Node.js, and `ferro verify` then reports it
 as modified. Give npm a directory of its own: `npm config set prefix ~/.local`.
@@ -521,7 +576,7 @@ order, and what is there already is built upon, not made again:
 | Phase | Content | There already | State |
 |---|---|---|---|
 | 34. macOS validation (0.40) | FERRO tried on real Macs, Intel and Apple silicon, beside a real Homebrew, which judges the result with Apple's own tools ([`scripts/validate-macos.sh`](../../scripts/validate-macos.sh)); an operation that survives a power cut | The tests of the CI on both kinds of Mac; interrupted operations undone | Done: 233 checks on the Macs of the CI, macOS 15 (Intel) and macOS 26 (Apple silicon), packages, applications, services, upgrades, Homebrew put aside and back; [power cuts](#power-cuts) tried on Linux only |
-| Autonomy | Homebrew needed less: programs taken from their vendors themselves, for the four platforms | The official registry, `ferro formula bump` | First part done: 31 packages more (Node.js, CMake, the Docker client, kubectl, tmux…), each run by the CI without Homebrew; their versions followed where each vendor gives them, a file for another processor refused; the files of installed Homebrew packages kept by `ferro cleanup`, and [what the catalog said of them](../homebrew/README.md#when-the-catalog-has-moved-on), so that they are put back, and their services and steps known, once the catalog has moved on; [`ferro mirror`](../commands/README.md#ferro-mirror), a copy of one's own of packages, applications, catalogs and FERRO itself, from which a new machine is installed without the servers they come from. Then: Homebrew's last catalogs for Intel Macs saved, more vendors (Python, JDK, Rust, .NET), and what no vendor publishes compiled by the CI |
+| Autonomy | Homebrew needed less: programs taken from their vendors themselves, for the four platforms | The official registry, `ferro formula bump` | First parts done: 31 packages more (Node.js, CMake, the Docker client, kubectl, tmux…), each run by the CI without Homebrew; their versions followed where each vendor gives them, a file for another processor refused; then the languages: Python and its lines, a JDK, rustup and .NET; the files of installed Homebrew packages kept by `ferro cleanup`, and [what the catalog said of them](../homebrew/README.md#when-the-catalog-has-moved-on), so that they are put back, and their services and steps known, once the catalog has moved on; [`ferro mirror`](../commands/README.md#ferro-mirror), a copy of one's own of packages, applications, catalogs and FERRO itself, from which a new machine is installed without the servers they come from. Then: Homebrew's last catalogs for Intel Macs saved, and what no vendor publishes compiled by the CI |
 | 35. Security Intelligence (0.41) | Known vulnerabilities (OSV) of what is installed, dependencies included; the version that corrects each; asked for, as it tells a service what is installed | `ferro audit`, `verify`, `quarantine`, `watch`, `policy` | **Done**: [`ferro audit --vulnerabilities`](../commands/README.md#ferro-audit---vulnerabilities-package) asks OSV about FERRO's packages and Homebrew's, gives the version that corrects each, and says what it could not check, and why |
 | 36. Dependency graph (0.42) | The whole graph, drawn and exported; dependencies shared, deprecated or abandoned; what an upgrade changes for the others | `ferro why`, `conflict` (before an installation too), `autoremove`, `--explain` | **Done**: `ferro graph` draws FERRO's packages, those of Homebrew and its applications, or sums them up when there are many, and writes them for Graphviz, Mermaid or as JSON; what is shared, no longer needed, missing, refused, in a circle, or on its way out according to Homebrew's catalog and the registries; `ferro graph --upgrade` and `upgrade --explain` tell what an upgrade changes for the packages that use it. One model, which the trees of `ferro why` are drawn from |
 | 37. Cache Engine 2.0 (0.43) | Files stored once and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | **Done** for the files: those another profile or another version has already are [cloned](../architecture/README.md#an-installation), once compared with the artifact, on APFS, Btrfs and XFS; `ferro cache info` counts them; [measured](#files-cloned-between-profiles) on Btrfs and XFS, not on a Mac yet. A store by content was measured on 24 packages of Homebrew and left out: inside one environment, 1 % of what is installed is there twice. Differential downloads are left out for now: patches would save 17 % of the downloads on the same packages, but no server offers any, and making and hosting them is for the owner of the project to decide |

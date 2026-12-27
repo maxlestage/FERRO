@@ -62,6 +62,85 @@ fn ask(world: &World, today: &str) -> ProjectsLook {
         .unwrap()
 }
 
+#[test]
+fn the_languages_say_their_versions_and_the_lines_they_have_ended() {
+    let world = World::new();
+    let server = &world.server;
+    let project = |path: &str| {
+        let answer = format!(r#"{{"full_name":"{path}","archived":false}}"#);
+        server.serve(&format!("/api.github.com/repos/{path}"), answer);
+    };
+    let python = "https://github.com/astral-sh/python-build-standalone";
+    project("astral-sh/python-build-standalone");
+    let file = "cpython-{v}-x86_64-apple-darwin-install_only_stripped.tar.gz";
+    let url = format!("{python}/releases/download/20261124/{file}");
+    formula(&world, "python", "3.15.2+20261124", python, &url);
+    formula(&world, "python3.10", "3.10.20+20261124", python, &url);
+    let mut sums = String::new();
+    for platform in [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+    ] {
+        let version = "3.15.3+20261215";
+        sums.push_str(&format!(
+            "00  cpython-{version}-{platform}-install_only_stripped.tar.gz\n"
+        ));
+    }
+    let latest =
+        "/github.com/astral-sh/python-build-standalone/releases/latest/download/SHA256SUMS";
+    server.serve(latest, sums);
+    server.serve(
+        "/peps.python.org/api/release-cycle.json",
+        r#"{"3.15":{"status":"bugfix","end_of_life":"2031-10"},
+            "3.10":{"status":"end-of-life","end_of_life":"2026-10-01"}}"#,
+    );
+
+    let jdk = "https://github.com/adoptium/temurin25-binaries";
+    project("adoptium/temurin25-binaries");
+    let at = |tag: &str, file: &str| {
+        format!("{jdk}/releases/download/jdk-{tag}/OpenJDK25U-jdk_x64_mac_hotspot_{file}.tar.gz")
+    };
+    formula(
+        &world,
+        "openjdk",
+        "25.0.4.1+1",
+        jdk,
+        &at("25.0.4.1%2B1", "25.0.4.1_1"),
+    );
+    server.serve(
+        "/api.adoptium.net/v3/info/release_names",
+        r#"{"releases":["jdk-25.0.5.1+2","jdk-25.0.5+8"]}"#,
+    );
+    let file = at("25.0.5.1%2B2", "25.0.5.1_2").replace("https:/", "");
+    server.serve(&file, "");
+    server.answer_with(&file, "Last-Modified", "Wed, 18 Nov 2026 21:05:53 GMT");
+
+    let looks = ask(&world, "2026-12-28");
+    let ended = |name: &str| look(&looks, name).ended.clone();
+    assert_eq!(ended("python3.10").as_deref(), Some("2026-10-01"));
+    assert!(ended("python").is_none() && ended("openjdk").is_none());
+    // GitHub has nothing to do with it.
+    server.refuse(
+        "/api.github.com/repos/astral-sh/python-build-standalone",
+        403,
+    );
+    let refused = ask(&world, "2026-12-28");
+    assert!(look(&refused, "python3.10").ended.is_some());
+    let unknown = look(&looks, "python3.10").unknown.as_deref();
+    assert!(unknown.unwrap().contains("names no version"), "{unknown:?}");
+    let lines = lines(&world);
+    assert_eq!(
+        lines[..2],
+        [
+            r#""openjdk" = { repository = "https://github.com/adoptium/temurin25-binaries", newest = "25.0.5.1+2", released = "2026-11-18", by = "file" }"#,
+            r#""python" = { repository = "https://github.com/astral-sh/python-build-standalone", latest = "3.15.3+20261215", released = "2026-12-15" }"#,
+        ],
+        "{looks:#?}"
+    );
+}
+
 fn file(world: &World) -> PathBuf {
     world.registry().join(PLACE)
 }
@@ -794,7 +873,7 @@ fn a_release_without_a_version_is_not_the_end_of_the_releases() {
     github(&world, "tool", false, Some(("v1.2.3", "2026-01-01")));
     ask(&world, "2026-12-07");
     let known = lines(&world);
-    for tag in ["nightly", "v1.2.3.4"] {
+    for tag in ["nightly", "v1.2.3.4.5"] {
         github(&world, "tool", false, Some((tag, "2026-12-13")));
         let looks = ask(&world, "2026-12-14");
         assert_eq!(

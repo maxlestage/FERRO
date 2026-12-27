@@ -103,7 +103,7 @@ impl Installer<'_> {
         let package = trial.directory.join("package");
         let _ = ferro_platform::remove_tree(&package);
         let compiled = self.compile(db, formula, &workshop, &package, progress)?;
-        crate::check_commands(&formula.package.name, &compiled.bins, &package)?;
+        crate::check_commands(&formula.package.name, &compiled.bins, &[], &package)?;
         let _ = ferro_platform::remove_tree(&workshop.sources);
         Ok(Tried {
             package,

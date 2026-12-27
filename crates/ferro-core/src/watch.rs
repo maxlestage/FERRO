@@ -200,6 +200,9 @@ impl Ferro {
             };
 
             // Its files: digested again only when the file system says they changed.
+            let is_compiled = |path: &str| {
+                ferro_installer::compiled_by_python(&directory, path, |p| recorded.contains_key(p))
+            };
             for (path, digest) in &recorded {
                 let file = directory.join(path);
                 let now = stamp(&file);
@@ -212,6 +215,8 @@ impl Ferro {
                     None => Some(("missing", None)),
                     Some(_) => match digest_of(&file) {
                         Some(actual) if actual == *digest => None,
+                        // Python wrote it again.
+                        Some(_) if is_compiled(path) => None,
                         Some(actual) => Some(("modified", Some(actual))),
                         None => Some(("missing", None)),
                     },
@@ -245,7 +250,8 @@ impl Ferro {
 
             // Files that were not installed.
             for path in files_under(&directory) {
-                if !recorded.contains_key(&path) && seen.unexpected.insert(path.clone()) {
+                let unexpected = !recorded.contains_key(&path) && !is_compiled(&path);
+                if unexpected && seen.unexpected.insert(path.clone()) {
                     events.push(event(&package.name, "unexpected", path, None, None));
                 }
             }

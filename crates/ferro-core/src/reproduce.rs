@@ -96,7 +96,7 @@ impl Ferro {
                     p.built
                         && spec.registry.as_ref().is_none_or(|r| *r == p.registry)
                         && spec.version.as_ref().is_none_or(|asked| {
-                            version.is_some_and(|version| asked.to_req().matches(&version))
+                            version.is_some_and(|version| asked.matches(&version))
                         })
                 };
                 let name = spec.name.as_str();

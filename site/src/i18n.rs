@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 55],
+    pub history_list: [(&'static str, &'static str); 56],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.57 · ",
+        "Version 0.58 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.57: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.58: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1190,11 +1190,15 @@ pub const EN: Texts = Texts {
             "0.57",
             "A copy of your own: ferro mirror create puts on a disk or a server the packages, the applications, the catalogs and FERRO itself, for the systems you choose. A new machine installs from it without any network, or when Homebrew's servers no longer answer. Nothing in it is trusted because it is there: signatures, digests and rules are checked as they are from the network.",
         ),
+        (
+            "0.58",
+            "The languages, straight from those who publish them: Python (the newest, and 3.12 to 3.15 side by side), OpenJDK, rustup and the .NET SDK, on Mac and Linux, without Homebrew. 132 packages in FERRO's own registry. A new build of the same Python, with newer libraries, comes as an ordinary upgrade.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.57.",
+        lead: "Short answers, true to FERRO 0.58.",
     },
     faq_list: [
         (
@@ -1332,7 +1336,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.57 · ",
+        "Version 0.58 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -1567,6 +1571,7 @@ pub const FR: Texts = Texts {
             "Définir et lancer des applications faites de plusieurs conteneurs",
         ),
         ("doctl", "L'outil en ligne de commande de DigitalOcean"),
+        ("dotnet", "Le SDK .NET pour C# et F#, à support long"),
         (
             "dprint",
             "Une plateforme de formatage de code configurable et extensible par greffons",
@@ -1735,6 +1740,10 @@ pub const FR: Texts = Texts {
             "Un générateur de charge HTTP avec une interface dans le terminal",
         ),
         (
+            "openjdk",
+            "Le kit de développement Java (Eclipse Temurin), à support long",
+        ),
+        (
             "opentofu",
             "Décrit et provisionne une infrastructure cloud sous forme de code",
         ),
@@ -1766,6 +1775,14 @@ pub const FR: Texts = Texts {
         ("procs", "Un remplaçant moderne de ps"),
         ("protoc", "Le compilateur de Protocol Buffers"),
         (
+            "python",
+            "Le langage Python, dans sa dernière version, avec pip",
+        ),
+        ("python3.12", "Le langage Python, version 3.12, avec pip"),
+        ("python3.13", "Le langage Python, version 3.13, avec pip"),
+        ("python3.14", "Le langage Python, version 3.14, avec pip"),
+        ("python3.15", "Le langage Python, version 3.15, avec pip"),
+        (
             "rclone",
             "Synchronise fichiers et dossiers avec le stockage dans le cloud",
         ),
@@ -1780,6 +1797,10 @@ pub const FR: Texts = Texts {
         (
             "ruff",
             "Un analyseur de code et formateur Python extrêmement rapide",
+        ),
+        (
+            "rustup",
+            "L'installateur des outils Rust, avec rustc et cargo",
         ),
         (
             "rythme",
@@ -2247,7 +2268,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.57 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.58 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2644,11 +2665,15 @@ pub const FR: Texts = Texts {
             "0.57",
             "Une copie à soi : ferro mirror create met sur un disque ou un serveur les paquets, les applications, les catalogues et FERRO lui-même, pour les systèmes de votre choix. Une machine neuve s'installe à partir d'elle sans aucun réseau, ou quand les serveurs de Homebrew ne répondent plus. Rien n'y est cru parce qu'il y est : signatures, empreintes et règles sont vérifiées comme depuis le réseau.",
         ),
+        (
+            "0.58",
+            "Les langages, pris chez ceux qui les publient : Python (la dernière version, et 3.12 à 3.15 côte à côte), OpenJDK, rustup et le SDK .NET, sur Mac et Linux, sans Homebrew. 132 paquets dans le registre propre à FERRO. Une nouvelle compilation du même Python, avec des bibliothèques plus récentes, arrive comme une mise à jour ordinaire.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.57.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.58.",
     },
     faq_list: [
         (
@@ -2794,7 +2819,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.57 · ",
+        "Versión 0.58 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3030,6 +3055,10 @@ pub const ES: Texts = Texts {
             "La herramienta de línea de comandos de DigitalOcean",
         ),
         (
+            "dotnet",
+            "El SDK de .NET para C# y F#, con soporte a largo plazo",
+        ),
+        (
             "dprint",
             "Una plataforma de formateo de código configurable y ampliable con plugins",
         ),
@@ -3185,6 +3214,10 @@ pub const ES: Texts = Texts {
             "Un generador de carga HTTP con interfaz en la terminal",
         ),
         (
+            "openjdk",
+            "El kit de desarrollo de Java (Eclipse Temurin), con soporte a largo plazo",
+        ),
+        (
             "opentofu",
             "Declara y aprovisiona infraestructura en la nube como código",
         ),
@@ -3210,6 +3243,14 @@ pub const ES: Texts = Texts {
         ("procs", "Un sustituto moderno de ps"),
         ("protoc", "El compilador de Protocol Buffers"),
         (
+            "python",
+            "El lenguaje Python, en su última versión, con pip",
+        ),
+        ("python3.12", "El lenguaje Python, versión 3.12, con pip"),
+        ("python3.13", "El lenguaje Python, versión 3.13, con pip"),
+        ("python3.14", "El lenguaje Python, versión 3.14, con pip"),
+        ("python3.15", "El lenguaje Python, versión 3.15, con pip"),
+        (
             "rclone",
             "Sincroniza archivos y carpetas con el almacenamiento en la nube",
         ),
@@ -3224,6 +3265,10 @@ pub const ES: Texts = Texts {
         (
             "ruff",
             "Un analizador de código (linter) y formateador de Python extremadamente rápido",
+        ),
+        (
+            "rustup",
+            "El instalador de las herramientas de Rust, con rustc y cargo",
         ),
         (
             "rythme",
@@ -3694,7 +3739,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.57: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.58: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4088,11 +4133,15 @@ pub const ES: Texts = Texts {
             "0.57",
             "Una copia propia: ferro mirror create pone en un disco o un servidor los paquetes, las aplicaciones, los catálogos y el propio FERRO, para los sistemas que elija. Una máquina nueva se instala a partir de ella sin ninguna red, o cuando los servidores de Homebrew ya no responden. Nada se cree porque esté ahí: firmas, huellas y reglas se comprueban igual que desde la red.",
         ),
+        (
+            "0.58",
+            "Los lenguajes, tomados de quienes los publican: Python (la última versión, y de 3.12 a 3.15 una al lado de otra), OpenJDK, rustup y el SDK de .NET, en Mac y Linux, sin Homebrew. 132 paquetes en el registro propio de FERRO. Una nueva compilación del mismo Python, con bibliotecas más recientes, llega como una actualización corriente.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.57.",
+        lead: "Respuestas breves, fieles a FERRO 0.58.",
     },
     faq_list: [
         (
