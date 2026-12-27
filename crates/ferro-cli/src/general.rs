@@ -8,7 +8,10 @@ use ferro_core::homebrew::{BrewError, Installed, valid_name};
 use ferro_core::{Autoremove, BrewWhy, Error, Ferro, SearchResult, VerifyReport, full_name};
 use serde_json::{Value, json};
 
-use crate::args::{BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand};
+use crate::args::{
+    BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand, SnapshotCommand,
+};
+use crate::back;
 use crate::brew::{self, Asked};
 use crate::cask;
 use crate::graph;
@@ -37,6 +40,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
     let changes = match &cli.command {
         Command::Install { dry_run, .. } | Command::Upgrade { dry_run, .. } => !dry_run,
         Command::Uninstall { .. } => true,
+        Command::Rollback { dry_run, .. }
+        | Command::Snapshot {
+            command: SnapshotCommand::Restore { dry_run, .. },
+        } => !dry_run,
         _ => false,
     };
     if changes && !cli.explain {
@@ -459,6 +466,67 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             None => Ok(None),
         },
         Command::Services { command } => services(ferro, cli, command, out),
+        // What only knows FERRO's own says so of the others, which are installed.
+        Command::Audit {
+            packages,
+            vulnerabilities: false,
+            ..
+        } => only_own(ferro, packages, "audit", |name| {
+            format!("`ferro verify --deep {name}` compares it with what Homebrew signed")
+        }),
+        Command::Watch { packages, .. } => only_own(ferro, packages, "watch", |name| {
+            format!("`ferro verify {name}` says what changed in it")
+        }),
+        Command::Conflict { packages } => only_own(ferro, packages, "conflict", |_| {
+            "nothing of Homebrew's is installed over the file of another".to_owned()
+        }),
+        Command::Quarantine {
+            command: None,
+            package: Some(package),
+            ..
+        } => {
+            let package = std::slice::from_ref(package);
+            only_own(ferro, package, "quarantine", |name| {
+                format!("`ferro brew unlink {name}` takes its commands off the PATH")
+            })
+        }
+        Command::Rollback {
+            package,
+            transaction,
+            all,
+            dry_run,
+            yes,
+        } => {
+            let asked = back::Undo {
+                package: package.as_deref(),
+                transaction: *transaction,
+                all: *all,
+                dry_run: *dry_run,
+                yes: *yes,
+            };
+            let Some((plan, own)) = back::concerned(ferro, &asked)? else {
+                return Ok(None);
+            };
+            if own {
+                // What keeps FERRO's own from it is said before anything changes.
+                ferro.plan_rollback_batch()?;
+            }
+            // Homebrew's first: it is what a question is asked about.
+            let went = back::rollback(ferro, plan, &asked, out)?;
+            out.split();
+            let mut own_went = Ok(ExitCode::SUCCESS);
+            if own && !matches!(went, back::Went::Refused) {
+                own_went = crate::own(ferro, cli, &cli.command, out);
+            }
+            if let Some(said) = went.json() {
+                out.json_only(&said);
+            }
+            out.join();
+            Ok(Some(match own_went? {
+                ExitCode::SUCCESS => went.code(),
+                code => code,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -564,6 +632,33 @@ fn adopted(ferro: &Ferro) -> Result<Vec<Installed>, Error> {
         true => ferro.brew_list(),
         false => Ok(Vec::new()),
     }
+}
+
+/// Whether FERRO takes care of packages of Homebrew, which the commands about its own alone
+/// did not look at.
+pub fn has_theirs(ferro: &Ferro) -> bool {
+    ferro.brew_enabled() && adopted(ferro).is_ok_and(|packages| !packages.is_empty())
+}
+
+/// Leaves the command to FERRO's own packages, unless one of `names` is of Homebrew alone.
+fn only_own(
+    ferro: &Ferro,
+    names: &[String],
+    command: &str,
+    instead: impl Fn(&str) -> String,
+) -> Result<Option<ExitCode>, Error> {
+    for name in names {
+        if ferro.versions(name)?.0.is_none()
+            && let Some(theirs) = ferro.brew_owns(name)?
+        {
+            let what = format!(
+                "{name} is a package of Homebrew: `ferro {command}` is only about FERRO's own; {}",
+                instead(&theirs)
+            );
+            return Err(BrewError::Refused(what).into());
+        }
+    }
+    Ok(None)
 }
 
 fn not_for_homebrew(option: &str, packages: &[String]) -> Error {

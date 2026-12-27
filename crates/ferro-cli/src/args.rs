@@ -285,7 +285,7 @@ pub enum Command {
         command: TapCommand,
     },
     /// Undo the last operation, the last of a package, the whole last command (--all),
-    /// or the one given
+    /// or the one given. For packages of Homebrew, always the whole last command
     Rollback {
         /// Undo the last operation of this package
         #[arg(conflicts_with_all = ["transaction", "all"])]
@@ -300,7 +300,7 @@ pub enum Command {
         /// Show what would be done, and change nothing
         #[arg(long)]
         dry_run: bool,
-        /// Accept a build from source without asking
+        /// Accept a build from source, and what changes of Homebrew's, without asking
         #[arg(short, long)]
         yes: bool,
     },
@@ -920,7 +920,7 @@ pub enum SnapshotCommand {
         /// Show what would change, and change nothing
         #[arg(long)]
         dry_run: bool,
-        /// Accept the builds from source without asking
+        /// Accept the builds from source, and what changes of Homebrew's, without asking
         #[arg(short, long)]
         yes: bool,
     },

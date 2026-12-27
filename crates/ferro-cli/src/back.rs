@@ -1,0 +1,266 @@
+//! Coming back to the packages of Homebrew as they were: `ferro rollback`, and the part of
+//! `ferro snapshot restore` about them.
+
+use std::process::ExitCode;
+
+use ferro_core::{BackBy, BackStep, BrewBack, BrewBackDone, BrewUndo, Error, Ferro};
+use ferro_model::TransactionRecord;
+use serde_json::{Value, json};
+
+use crate::output::Output;
+
+/// What `ferro rollback` is asked for.
+pub struct Undo<'a> {
+    pub package: Option<&'a str>,
+    pub transaction: Option<i64>,
+    pub all: bool,
+    pub dry_run: bool,
+    pub yes: bool,
+}
+
+/// What of Homebrew's a rollback is about, and whether FERRO's own packages have a part in it.
+/// `None`: it is about those alone.
+pub fn concerned(ferro: &Ferro, asked: &Undo) -> Result<Option<(BrewBack, bool)>, Error> {
+    if let Some(id) = asked.transaction {
+        return Ok(match ferro.is_of_homebrew(id)? {
+            true => Some((ferro.brew_plan_rollback(&BrewUndo::Operation(id))?, false)),
+            false => None,
+        });
+    }
+    let named = asked.package;
+    let name = named.map(|name| name.strip_prefix("homebrew/").unwrap_or(name));
+    let which = match name {
+        Some(name) => BrewUndo::Package(name.to_owned()),
+        None => BrewUndo::Last,
+    };
+    let own = match name == named {
+        true => ferro.last_undoable(name)?,
+        false => None,
+    };
+    let back = match ferro.brew_plan_rollback(&which) {
+        Ok(back) => back,
+        // Said about all of them.
+        Err(Error::NothingToRollBack | Error::NothingToRollBackFor(_)) if name == named => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let last = |record: &TransactionRecord| Some(record.id) > own.as_ref().map(|own| own.id);
+    let together = |record: &TransactionRecord| {
+        let own = own.as_ref().and_then(|own| own.batch);
+        asked.all && own.is_some() && own == record.batch
+    };
+    if back.undoes.iter().any(together) {
+        return Ok(Some((back, true)));
+    }
+    Ok(back.undoes.iter().any(last).then_some((back, false)))
+}
+
+/// Undoes it. What was asked of FERRO's own packages too is left to the caller, which prints
+/// [`Went::json`] afterwards.
+pub fn rollback(
+    ferro: &mut Ferro,
+    back: BrewBack,
+    asked: &Undo,
+    out: &mut Output,
+) -> Result<Went, Error> {
+    out.banner();
+    let undoes = back.undoes.clone();
+    for record in back.undoes.iter().rev() {
+        let what = record.action.strip_prefix("brew-");
+        out.note(&format!(
+            "Undoing #{}: {} {} {} (homebrew)",
+            record.id,
+            what.unwrap_or(&record.action),
+            record.package,
+            record.version
+        ));
+    }
+    show(ferro, &back, out)?;
+    if asked.dry_run {
+        out.note(&out.paint_bold("Dry run: nothing was changed."));
+        return Ok(Went::Planned(back));
+    }
+    if !back.is_empty() && !out.agreed(asked.yes, "Do this?") {
+        return Ok(Went::Refused);
+    }
+    let gone = perform(ferro, back, asked.yes, false, out)?;
+    if let Went::Done(back, _) = &gone {
+        // The last one is what the others are for.
+        let newer = |step: &&BackStep| step.now.is_some() && step.then.is_some();
+        let one = back.steps.iter().rfind(newer);
+        if let Some(step) = one.filter(|_| undoes.iter().any(|r| r.action == "brew-upgrade")) {
+            out.hint(&format!(
+                "The next `ferro upgrade` brings the newer version again: `ferro pin {}` keeps this one.",
+                step.name
+            ));
+        }
+    }
+    Ok(gone)
+}
+
+/// How far it went.
+pub enum Went {
+    /// Only shown.
+    Planned(BrewBack),
+    Refused,
+    Done(BrewBack, BrewBackDone),
+}
+
+impl Went {
+    /// For `--json`; nothing when it was refused.
+    pub fn json(&self) -> Option<Value> {
+        let (back, notes) = match self {
+            Went::Refused => return None,
+            Went::Planned(back) => (back, None),
+            Went::Done(back, done) => (back, Some(&done.notes)),
+        };
+        let mut said = json!(back);
+        said["source"] = json!("homebrew");
+        said["dry_run"] = json!(notes.is_none());
+        said["notes"] = json!(notes.into_iter().flatten().collect::<Vec<_>>());
+        Some(said)
+    }
+
+    /// What could not come back makes the command fail: a script is to know it.
+    pub fn code(&self) -> ExitCode {
+        match self {
+            Went::Planned(_) => ExitCode::SUCCESS,
+            Went::Done(back, _) if back.left.is_empty() => ExitCode::SUCCESS,
+            _ => ExitCode::FAILURE,
+        }
+    }
+}
+
+/// Makes Homebrew's packages those of a snapshot, as `back` says, which was accepted. Those
+/// whose file cannot be had are said; with `yes`, the others come back all the same.
+pub fn restore(
+    ferro: &mut Ferro,
+    back: BrewBack,
+    yes: bool,
+    out: &mut Output,
+) -> Result<Went, Error> {
+    perform(ferro, back, yes, true, out)
+}
+
+/// Does what `back` says, which was accepted. When files cannot be had, nothing changed: it
+/// is planned, shown and asked for again without them. With `yes` nobody answers: `go_on`
+/// says whether the others come back.
+fn perform(
+    ferro: &mut Ferro,
+    mut back: BrewBack,
+    yes: bool,
+    go_on: bool,
+    out: &mut Output,
+) -> Result<Went, Error> {
+    loop {
+        if back.is_empty() {
+            return Ok(Went::Done(back, BrewBackDone::default()));
+        }
+        let names = back.steps.iter().map(|step| step.name.clone());
+        let went = out.stoppable(names.collect(), |out| ferro.brew_go_back(&back, out));
+        let missing = match went {
+            Ok(done) => {
+                show_done(&done, out);
+                return Ok(Went::Done(back, done));
+            }
+            Err(Error::BrewNotHad { missing }) if go_on || !yes => missing,
+            Err(error) => return Err(error),
+        };
+        // What each lacks is said with the plan.
+        let names: Vec<&str> = missing.iter().map(|(name, _)| name.as_str()).collect();
+        out.warning(&format!(
+            "{} cannot be had again. Nothing was changed yet; without it:",
+            names.join(", ")
+        ));
+        back = ferro.brew_plan_without(&back, &missing)?;
+        show(ferro, &back, out)?;
+        if !back.is_empty() && !out.agreed(yes, "Do this?") {
+            return Ok(Went::Refused);
+        }
+    }
+}
+
+/// What coming back comes to.
+pub fn show(ferro: &Ferro, back: &BrewBack, out: &Output) -> Result<(), Error> {
+    for step in &back.steps {
+        out.note(&format!("  {}", line(step)));
+    }
+    for left in &back.left {
+        let stays = match (&left.now, &left.wanted) {
+            (Some(now), _) => format!("{} stays at {now}", left.name),
+            (None, Some(wanted)) => format!("{} {wanted} does not come back", left.name),
+            (None, None) => format!("{} stays as it is", left.name),
+        };
+        out.warning(&format!("{stays}: {}", left.why));
+    }
+    for warning in &back.warnings {
+        out.warning(warning);
+    }
+    if !back.is_empty() {
+        let root = ferro.brew_place()?.prefix.root().display().to_string();
+        out.step(&format!("In {root}"));
+    }
+    Ok(())
+}
+
+fn line(step: &BackStep) -> String {
+    let what = match step.application {
+        true => "homebrew cask",
+        false => "homebrew",
+    };
+    let name = &step.name;
+    let then = step.then.as_deref().unwrap_or_default();
+    let now = step.now.as_deref().unwrap_or_default();
+    match &step.by {
+        BackBy::Switching => format!("{name} {now} → {then} ({what}), which is still here"),
+        BackBy::Installing { cached, day } => {
+            let mut line = match now {
+                "" => format!("{name} {then} ({what}), installed again"),
+                now => format!("{name} {now} → {then} ({what})"),
+            };
+            line.push_str(match cached {
+                true => ", from the cache",
+                false => ", downloaded",
+            });
+            if let Some(day) = day {
+                line.push_str(&format!(", as Homebrew described it on {day}"));
+            }
+            line
+        }
+        BackBy::Removing => format!("{name} {now} ({what}), removed"),
+        BackBy::Marking { to } => format!("{name} {now} ({what}): {}", to.join(", ")),
+    }
+}
+
+fn show_done(done: &BrewBackDone, out: &Output) {
+    for step in &done.done {
+        let detail = match (&step.by, &step.now, &step.then) {
+            (BackBy::Marking { to }, ..) => to.join(", "),
+            (_, Some(now), Some(then)) => format!("{now} → {then}"),
+            (_, None, Some(then)) => format!("{then} installed again"),
+            (_, now, None) => format!("{} removed", now.as_deref().unwrap_or_default()),
+        };
+        out.done(&step.name, &detail);
+        for (_, note) in done.notes.iter().filter(|(name, _)| *name == step.name) {
+            out.note(&format!("    {note}"));
+        }
+    }
+    if !done.done.is_empty() {
+        out.summary(done.done.len(), "as before");
+    }
+}
+
+/// What `ferro snapshot create` says of Homebrew's: what could not come back.
+pub fn doubts(doubts: &[(String, Vec<String>)], out: &Output) {
+    for (why, names) in doubts {
+        let shown = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+        let more = match names.len().checked_sub(8) {
+            None | Some(0) => String::new(),
+            Some(more) => format!(" and {more} more"),
+        };
+        out.warning(&format!(
+            "{shown}{more} could not be put back from this snapshot once gone or upgraded: {why}"
+        ));
+    }
+}

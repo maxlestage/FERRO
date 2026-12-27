@@ -256,8 +256,165 @@ fn every_command_knows_the_version_that_is_installed() {
     world.ok("brew uninstall server");
     let entries = world.home().join("homebrew/entries/formula");
     let left = std::fs::read_dir(entries).unwrap().flatten();
-    let left: Vec<_> = left.map(|entry| entry.file_name()).collect();
-    assert_eq!(left, ["library"]);
+    let mut left: Vec<_> = left.map(|entry| entry.file_name()).collect();
+    left.sort();
+    // `ferro rollback` puts the server back.
+    assert_eq!(left, ["library", "server"]);
+    let said = world.ok("rollback --yes");
+    assert!(
+        said.contains("server 1 (homebrew), installed again"),
+        "{said}"
+    );
+    assert!(world.ok("brew list --versions").contains("server 1"));
+}
+
+/// What is installed, `name version` each, but for the versions that are kept.
+fn installed(world: &World) -> Vec<String> {
+    let said = world.ok("brew list --versions");
+    let words = said.lines().map(|line| line.split(' ').take(2));
+    words
+        .map(|words| words.collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+#[test]
+fn an_upgrade_is_undone_once_it_is_accepted() {
+    let Some(world) = World::new() else { return };
+    let on = world.dir.path().join("bin/on");
+    world.ok("services start server");
+    world.publish(2, &["2"]);
+    world.ok("upgrade --yes");
+    let after = ["library 2", "more 2", "server 2"];
+    assert_eq!(installed(&world), after);
+    assert!(on.exists());
+
+    // Shown, and nobody answers.
+    let said = world.ok("rollback --dry-run");
+    for line in [
+        "server 2 → 1 (homebrew), which is still here",
+        "library 2 → 1 (homebrew), which is still here",
+        "more 2 (homebrew), removed",
+        "Dry run: nothing was changed.",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
+    let (good, _, err) = world.ferro("rollback");
+    assert!(!good && err.contains("Nothing was changed"), "{err}");
+    assert_eq!(installed(&world), after);
+
+    let done = world.json("rollback --yes --json");
+    assert_eq!(done["undoes"].as_array().unwrap().len(), 3, "{done}");
+    assert_eq!(done["left"], json!([]), "{done}");
+    assert_eq!(done["source"], "homebrew");
+    assert_eq!(installed(&world), ["library 1", "server 1"]);
+    let told = json!([["server", "its service was restarted"]]);
+    assert_eq!(done["notes"], told, "{done}");
+    let history = world.json("history --json");
+    assert!(history[0]["reverts"].is_i64(), "{history}");
+
+    // What was left alone fails the command, and says why.
+    world.ok("upgrade --yes");
+    world.ok("brew pin library");
+    let (good, _, err) = world.ferro("rollback --yes");
+    assert!(!good, "{err}");
+    assert!(err.contains("library stays at 2: it is pinned"), "{err}");
+    assert!(err.contains("`ferro pin server` keeps this one"), "{err}");
+    assert_eq!(installed(&world), ["library 2", "server 1"]);
+}
+
+#[test]
+fn a_policy_is_asked_about_what_comes_back() {
+    let Some(world) = World::new() else { return };
+    world.publish(2, &["2"]);
+    world.ok("upgrade --yes");
+    world.ok("snapshot create now");
+    world.ok("brew uninstall server more");
+    let policy = world.home().join("policy.toml");
+    std::fs::write(&policy, "[packages]\ndeny = [\"server\"]\n").unwrap();
+    for command in ["rollback --yes", "snapshot restore now --yes"] {
+        let (good, out, err) = world.ferro(command);
+        assert!(
+            !good && err.contains("server 2 does not come back"),
+            "{out}{err}"
+        );
+        assert!(err.contains(&policy.display().to_string()), "{err}");
+        assert_eq!(installed(&world), ["library 2", "more 2"]);
+    }
+}
+
+#[test]
+fn a_snapshot_is_restored_whole_or_says_what_is_not() {
+    let Some(world) = World::new() else { return };
+    let said = world.ok("snapshot create before");
+    assert!(said.contains("0 package(s) and 2 of Homebrew"), "{said}");
+    assert!(world.ok("snapshot list").contains("and 2 of Homebrew"));
+    world.publish(2, &["2"]);
+    world.ok("upgrade --yes");
+    world.ok("brew uninstall server");
+    world.no_catalog();
+    let there = installed(&world);
+    assert_eq!(there, ["library 2", "more 2"]);
+
+    let plan = world.json("snapshot restore before --dry-run --json");
+    let steps = plan["homebrew"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 3, "{plan}");
+    let (good, _, err) = world.ferro("snapshot restore before");
+    assert!(!good && err.contains("Nothing was changed"), "{err}");
+    assert_eq!(installed(&world), there);
+    let done = world.json("snapshot restore before --yes --json");
+    assert_eq!(done["homebrew"]["dry_run"], false, "{done}");
+    assert_eq!(installed(&world), ["library 1", "server 1"]);
+    let same = world.ok("snapshot restore before --dry-run");
+    assert!(same.contains("are those of the snapshot"), "{same}");
+
+    // One of an older FERRO says nothing of them: they stay.
+    let file = world.home().join("snapshots/before.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let old = text.lines().filter(|line| !line.starts_with("#|"));
+    let old: String = old.map(|line| format!("{line}\n")).collect();
+    std::fs::write(&file, old).unwrap();
+    let (good, _, err) = world.ferro("snapshot restore before --yes");
+    assert!(good && err.contains("Homebrew stay as they are"), "{err}");
+    assert_eq!(installed(&world), ["library 1", "server 1"]);
+}
+
+#[test]
+fn a_snapshot_does_not_change_what_ferro_does_not_take_care_of() {
+    let Some(world) = World::new() else { return };
+    world.ok("snapshot create before");
+    world.ok("brew pin server");
+    // As if FERRO had not been asked to.
+    let config = "[homebrew]\napi = \"http://127.0.0.1:9\"\n[download]\nretries = 0\n";
+    std::fs::write(world.home().join("config.toml"), config).unwrap();
+    let (good, _, err) = world.ferro("snapshot restore before --yes");
+    assert!(good && err.contains("FERRO does not take care of"), "{err}");
+    let (_, _, err) = world.ferro("snapshot create after");
+    assert!(err.contains("Homebrew are not in it"), "{err}");
+    let pinned = world.dir.path().join("prefix/var/homebrew/pinned/server");
+    assert!(pinned.is_symlink());
+}
+
+#[test]
+fn what_is_only_about_the_packages_of_ferro_says_so() {
+    let Some(world) = World::new() else { return };
+    for (command, instead) in [
+        ("audit server", "`ferro verify --deep server`"),
+        ("watch --once server", "`ferro verify server`"),
+        ("quarantine server", "`ferro brew unlink server`"),
+        ("conflict server", "over the file of another"),
+    ] {
+        let (good, _, err) = world.ferro(command);
+        assert!(!good && err.contains(instead), "{command}: {err}");
+        assert!(err.contains("server is a package of Homebrew"), "{err}");
+    }
+    let said = world.ok("audit");
+    assert!(!said.contains("No package is installed"), "{said}");
+    assert!(said.contains("`ferro verify --deep`"), "{said}");
+    let said = world.ok("conflict");
+    assert!(
+        said.contains("Those of Homebrew are not compared"),
+        "{said}"
+    );
 }
 
 #[test]
